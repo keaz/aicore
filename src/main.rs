@@ -53,7 +53,7 @@ use aicore::perf_gate::{
     build_trend_report, host_target_label, load_budget, load_compare_baseline, run_perf_gate,
 };
 use aicore::project::init_project;
-use aicore::project_root::{find_project_root, project_dir};
+use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
 use aicore::release_ops::{
     check_compatibility_policy, check_lts_policy, compatibility_policy,
@@ -446,6 +446,10 @@ enum Command {
         seed: Option<u64>,
         #[arg(long, value_name = "ID_OR_ARTIFACT")]
         replay: Option<String>,
+        /// The folder for `test_results.json` and the replay files [default:
+        /// `.aic-cache/test` in the project].
+        #[arg(long, value_name = "DIR")]
+        output_dir: Option<PathBuf>,
         #[arg(long)]
         json: bool,
         #[arg(long, conflicts_with = "check_golden")]
@@ -1481,8 +1485,14 @@ fn run_cli() -> anyhow::Result<i32> {
 
     let exit = match cli.command {
         Command::Init { path } => {
-            init_project(&path)?;
+            let project = init_project(&path)?;
             println!("initialized AICore project at {}", path.display());
+            if let Some(directory) = project.changed_from {
+                println!(
+                    "the package is `{}`, because `{directory}` is not a valid name for a module",
+                    project.package
+                );
+            }
             EXIT_OK
         }
         Command::Setup { std_root } => {
@@ -2650,15 +2660,12 @@ fn run_cli() -> anyhow::Result<i32> {
                                     link,
                                 },
                             )?;
-                            let manifest_path = manifest
-                                .as_deref()
-                                .unwrap_or_else(|| std::path::Path::new("build.json"));
                             if let Some(message) = process_built_artifact(
                                 &input,
                                 &out,
                                 artifact,
                                 verify_hash.as_deref(),
-                                manifest_path,
+                                manifest.as_deref(),
                                 &target_label,
                                 static_link,
                             )? {
@@ -2713,15 +2720,12 @@ fn run_cli() -> anyhow::Result<i32> {
                             link,
                         },
                     )?;
-                    let manifest_path = manifest
-                        .as_deref()
-                        .unwrap_or_else(|| std::path::Path::new("build.json"));
                     if let Some(message) = process_built_artifact(
                         &input,
                         &out,
                         artifact,
                         verify_hash.as_deref(),
-                        manifest_path,
+                        manifest.as_deref(),
                         &target_label,
                         static_link,
                     )? {
@@ -2879,6 +2883,7 @@ fn run_cli() -> anyhow::Result<i32> {
             filter,
             seed,
             replay,
+            output_dir,
             json,
             update_golden,
             check_golden,
@@ -2894,7 +2899,7 @@ fn run_cli() -> anyhow::Result<i32> {
             let mut replay_mock_io_capture: Option<bool> = None;
 
             if let Some(replay_ref) = replay {
-                let loaded = load_test_replay_artifact(&path, &replay_ref)?;
+                let loaded = load_test_replay_artifact(&path, output_dir.as_deref(), &replay_ref)?;
                 effective_path = loaded.path;
                 effective_mode = loaded.mode;
                 effective_filter = loaded.filter;
@@ -2953,25 +2958,31 @@ fn run_cli() -> anyhow::Result<i32> {
             restore_test_runtime_env(isolation);
             let mut report = report_result?;
 
-            if report.failed > 0 {
-                let replay_meta = persist_test_replay_artifact(
+            let has_own_dir = output_dir.is_some();
+            let output_dir = output_dir.unwrap_or_else(|| default_test_output_dir(&effective_path));
+            let written = if has_own_dir {
+                std::fs::create_dir_all(&output_dir)
+            } else {
+                create_ignored_dir(&output_dir)
+            }
+            .map_err(anyhow::Error::from)
+            .and_then(|()| {
+                write_test_files(
+                    &output_dir,
                     &effective_path,
                     effective_mode,
-                    effective_filter.clone(),
+                    effective_filter,
                     test_seed,
-                    &report,
-                )?;
-                report.replay = Some(replay_meta);
-            } else {
-                report.replay = None;
-            }
-
-            if matches!(effective_mode, TestModeArg::All)
-                && (report.by_category.contains_key("attribute-test")
-                    || report.by_category.contains_key("property-test"))
-            {
-                let report_path = test_results_path(&effective_path);
-                std::fs::write(&report_path, serde_json::to_string_pretty(&report)?)?;
+                    &mut report,
+                )
+            });
+            if let Err(error) = written {
+                // The report must not get lost with its file.
+                print_harness_report(&report);
+                anyhow::bail!(
+                    "cannot write the results of the tests to {}: {error}; `--output-dir` names another folder",
+                    output_dir.display()
+                );
             }
 
             if json {
@@ -4779,14 +4790,14 @@ struct LoadedTestReplayArtifact {
 #[derive(Debug, Clone)]
 struct EnvGuard(Vec<(String, Option<String>)>);
 
-fn replay_artifact_dir(path: &Path) -> PathBuf {
-    if path.is_dir() {
-        path.join(".aic-replay")
-    } else {
-        path.parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(".aic-replay")
-    }
+const TEST_RESULTS_FILE: &str = "test_results.json";
+const TEST_REPLAY_DIR: &str = "replay";
+const TEST_REPLAY_SCHEMA: &str = "aic-test-replay-v2";
+/// How many replay files stay in a folder. The oldest ones go first.
+const TEST_REPLAY_LIMIT: usize = 20;
+
+fn default_test_output_dir(path: &Path) -> PathBuf {
+    find_project_root(path).join(".aic-cache").join("test")
 }
 
 fn current_time_ms_string() -> String {
@@ -4800,20 +4811,21 @@ fn current_trace_id() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn replay_artifact_path_for(base_path: &Path, replay_ref: &str) -> PathBuf {
-    let candidate = PathBuf::from(replay_ref);
-    if candidate.exists() {
-        candidate
-    } else {
-        replay_artifact_dir(base_path).join(format!("{replay_ref}.json"))
-    }
-}
-
+/// Reads a replay file. `replay_ref` is its path or its id. The path of the tests in
+/// it starts at the root of the project of `base_path`.
 fn load_test_replay_artifact(
     base_path: &Path,
+    output_dir: Option<&Path>,
     replay_ref: &str,
 ) -> anyhow::Result<LoadedTestReplayArtifact> {
-    let artifact_path = replay_artifact_path_for(base_path, replay_ref);
+    let mut artifact_path = PathBuf::from(replay_ref);
+    if !artifact_path.is_file() {
+        artifact_path = output_dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| default_test_output_dir(base_path))
+            .join(TEST_REPLAY_DIR)
+            .join(format!("{replay_ref}.json"));
+    }
     let text = std::fs::read_to_string(&artifact_path).map_err(|err| {
         anyhow::anyhow!(
             "failed to read replay artifact {} ({err})",
@@ -4826,9 +4838,9 @@ fn load_test_replay_artifact(
             artifact_path.display()
         )
     })?;
-    if artifact.schema != "aic-test-replay-v1" {
+    if artifact.schema != TEST_REPLAY_SCHEMA {
         anyhow::bail!(
-            "unsupported replay schema `{}` in {}",
+            "unsupported replay schema `{}` in {}; run the tests again for a new file",
             artifact.schema,
             artifact_path.display()
         );
@@ -4840,8 +4852,14 @@ fn load_test_replay_artifact(
             artifact_path.display()
         );
     };
+    let root = find_project_root(base_path);
+    let path = if artifact.path == "." {
+        project_dir(&root).to_path_buf()
+    } else {
+        root.join(artifact.path)
+    };
     Ok(LoadedTestReplayArtifact {
-        path: PathBuf::from(artifact.path),
+        path,
         mode,
         filter: artifact.filter,
         seed: artifact.seed,
@@ -4902,7 +4920,29 @@ fn restore_test_runtime_env(guard: EnvGuard) {
     }
 }
 
+/// Writes the results of a run of the tests, and a replay file when a test failed.
+fn write_test_files(
+    output_dir: &Path,
+    path: &Path,
+    mode: TestModeArg,
+    filter: Option<String>,
+    seed: u64,
+    report: &mut aicore::test_harness::HarnessReport,
+) -> anyhow::Result<()> {
+    report.replay = if report.failed > 0 {
+        let replay = persist_test_replay_artifact(output_dir, path, mode, filter, seed, report)?;
+        Some(replay)
+    } else {
+        None
+    };
+    let results = report_for_file(report, &find_project_root(path))?;
+    let text = serde_json::to_string_pretty(&results)? + "\n";
+    std::fs::write(output_dir.join(TEST_RESULTS_FILE), text)?;
+    Ok(())
+}
+
 fn persist_test_replay_artifact(
+    output_dir: &Path,
     path: &Path,
     mode: TestModeArg,
     filter: Option<String>,
@@ -4911,8 +4951,10 @@ fn persist_test_replay_artifact(
 ) -> anyhow::Result<ReplayMetadata> {
     use std::hash::{Hash, Hasher};
 
+    let report = &report_for_file(report, &find_project_root(path))?;
+    let path = &report.root;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    path.to_string_lossy().hash(&mut hasher);
+    path.hash(&mut hasher);
     mode.as_str().hash(&mut hasher);
     filter.hash(&mut hasher);
     seed.hash(&mut hasher);
@@ -4921,7 +4963,7 @@ fn persist_test_replay_artifact(
         case.details.hash(&mut hasher);
     }
     let replay_id = format!("{:016x}", hasher.finish());
-    let artifact_dir = replay_artifact_dir(path);
+    let artifact_dir = output_dir.join(TEST_REPLAY_DIR);
     std::fs::create_dir_all(&artifact_dir)?;
     let artifact_path = artifact_dir.join(format!("{replay_id}.json"));
     let generated_at_ms = std::time::SystemTime::now()
@@ -4929,9 +4971,9 @@ fn persist_test_replay_artifact(
         .as_millis() as u64;
     let trace_id = current_trace_id();
     let artifact = TestReplayArtifact {
-        schema: "aic-test-replay-v1".to_string(),
+        schema: TEST_REPLAY_SCHEMA.to_string(),
         replay_id: replay_id.clone(),
-        path: path.to_string_lossy().to_string(),
+        path: path.clone(),
         mode: mode.as_str().to_string(),
         filter,
         seed,
@@ -4954,6 +4996,7 @@ fn persist_test_replay_artifact(
         generated_at_ms,
     };
     std::fs::write(&artifact_path, serde_json::to_string_pretty(&artifact)?)?;
+    remove_old_replay_files(&artifact_dir, &artifact_path)?;
 
     Ok(ReplayMetadata {
         replay_id,
@@ -4978,14 +5021,69 @@ fn env_flag_enabled_value(raw: &str) -> bool {
     )
 }
 
-fn test_results_path(path: &Path) -> PathBuf {
-    if path.is_dir() {
-        path.join("test_results.json")
-    } else {
-        path.parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("test_results.json")
+/// Keeps `newest` and the replay files that are next in age, up to the limit. Other
+/// files in the folder stay.
+fn remove_old_replay_files(dir: &Path, newest: &Path) -> anyhow::Result<()> {
+    let mut old = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_replay = name.strip_suffix(".json").is_some_and(|id| {
+            id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        });
+        if !is_replay || path == newest {
+            continue;
+        }
+        // Another run of the tests can remove files at the same time.
+        if let Ok(changed) = std::fs::metadata(&path).and_then(|data| data.modified()) {
+            old.push((changed, path));
+        }
     }
+    old.sort();
+    let extra = (old.len() + 1).saturating_sub(TEST_REPLAY_LIMIT);
+    for (_, path) in old.into_iter().take(extra) {
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The report with paths that start at the root of the project, for a file that can
+/// go to another machine or into git.
+fn report_for_file(
+    report: &aicore::test_harness::HarnessReport,
+    root: &Path,
+) -> anyhow::Result<aicore::test_harness::HarnessReport> {
+    let dir = project_dir(root);
+    let in_project = |path: &Path| -> std::io::Result<String> {
+        let relative = relative_path(dir, path)?;
+        Ok(relative.to_string_lossy().replace('\\', "/"))
+    };
+    let mut result = report.clone();
+    result.root = in_project(Path::new(&report.root))?;
+    for case in &mut result.cases {
+        // A test function has `file::name`, a fixture only its file.
+        case.file = match case.file.rsplit_once("::") {
+            Some((file, name)) if !Path::new(&case.file).exists() => {
+                format!("{}::{name}", in_project(Path::new(file))?)
+            }
+            _ => in_project(Path::new(&case.file))?,
+        };
+        for prefix in [dir.to_path_buf(), std::fs::canonicalize(dir)?] {
+            if prefix.is_absolute() && prefix.parent().is_some() {
+                let prefix = format!("{}{}", prefix.display(), std::path::MAIN_SEPARATOR);
+                case.details = case.details.replace(&prefix, "");
+            }
+        }
+    }
+    if let Some(replay) = &mut result.replay {
+        replay.artifact_path = in_project(Path::new(&replay.artifact_path))?;
+    }
+    Ok(result)
 }
 
 fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
@@ -5284,7 +5382,7 @@ fn process_built_artifact(
     output: &Path,
     artifact: BuildArtifact,
     verify_hash: Option<&str>,
-    manifest_path: &Path,
+    manifest_path: Option<&Path>,
     target: &str,
     static_link: bool,
 ) -> anyhow::Result<Option<String>> {
@@ -5299,16 +5397,18 @@ fn process_built_artifact(
 
     let content_addressed_path = content_addressed_artifact_path(output, artifact, &output_sha256);
     materialize_content_addressed_artifact(output, &content_addressed_path)?;
-    write_build_manifest(
-        manifest_path,
-        input,
-        output,
-        artifact,
-        &output_sha256,
-        &content_addressed_path,
-        target,
-        static_link,
-    )?;
+    if let Some(manifest_path) = manifest_path {
+        write_build_manifest(
+            manifest_path,
+            input,
+            output,
+            artifact,
+            &output_sha256,
+            &content_addressed_path,
+            target,
+            static_link,
+        )?;
+    }
     Ok(None)
 }
 
@@ -5325,22 +5425,26 @@ fn content_addressed_artifact_path(
     artifact: BuildArtifact,
     output_sha256: &str,
 ) -> PathBuf {
-    let parent = output.parent().unwrap_or_else(|| std::path::Path::new("."));
     let file_name = output
         .file_name()
         .unwrap_or_else(|| std::ffi::OsStr::new("artifact"));
-    parent
-        .join(".aic")
+    aic_dir_of(output)
         .join("artifacts")
         .join(artifact.as_str())
         .join(output_sha256)
         .join(file_name)
 }
 
+/// The directory for the copies of a built file, next to it.
+fn aic_dir_of(output: &Path) -> PathBuf {
+    output.parent().unwrap_or(Path::new("")).join(".aic")
+}
+
 fn materialize_content_addressed_artifact(
     output: &Path,
     content_addressed_path: &Path,
 ) -> anyhow::Result<()> {
+    create_ignored_dir(&aic_dir_of(output))?;
     if let Some(parent) = content_addressed_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -5348,6 +5452,8 @@ fn materialize_content_addressed_artifact(
     Ok(())
 }
 
+/// Writes the manifest of `aic build --manifest`. Its paths lead from the directory
+/// of the manifest to the files, so it has no path of this machine.
 fn write_build_manifest(
     manifest_path: &Path,
     input: &Path,
@@ -5358,16 +5464,14 @@ fn write_build_manifest(
     target: &str,
     static_link: bool,
 ) -> anyhow::Result<()> {
-    if let Some(parent) = manifest_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
+    let dir = project_dir(manifest_path.parent().unwrap_or(Path::new("")));
+    std::fs::create_dir_all(dir)?;
     let manifest = serde_json::json!({
-        "input_path": input.to_string_lossy(),
-        "output_path": output.to_string_lossy(),
+        "input_path": relative_path(dir, input)?.to_string_lossy(),
+        "output_path": relative_path(dir, output)?.to_string_lossy(),
         "output_sha256": output_sha256,
-        "content_addressed_artifact_path": content_addressed_path.to_string_lossy(),
+        "content_addressed_artifact_path":
+            relative_path(dir, content_addressed_path)?.to_string_lossy(),
         "artifact_kind": artifact.as_str(),
         "target": target,
         "static_link": static_link,

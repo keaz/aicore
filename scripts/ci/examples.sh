@@ -1292,12 +1292,14 @@ validate_wasm_manifest() {
   local expected_output="$2"
   python3 - "$manifest" "$expected_output" <<'PY'
 import json, pathlib, sys
-data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+manifest = pathlib.Path(sys.argv[1])
+data = json.loads(manifest.read_text())
 if data.get("target") != "wasm32":
     raise SystemExit(f"manifest target mismatch: {data.get('target')!r}")
 if data.get("artifact_kind") != "exe":
     raise SystemExit(f"manifest artifact kind mismatch: {data.get('artifact_kind')!r}")
-actual = pathlib.Path(data.get("output_path", "")).resolve()
+# The paths start at the folder of the manifest.
+actual = (manifest.parent / data.get("output_path", "")).resolve()
 expected = pathlib.Path(sys.argv[2]).resolve()
 if actual != expected:
     raise SystemExit(f"manifest output path mismatch: {actual!s} != {expected!s}")

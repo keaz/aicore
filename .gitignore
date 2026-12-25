@@ -1,8 +1,8 @@
 /target
 
 # Artefacts written by `aic build`, `aic test`, `aic testgen` and the
-# example/self-host scripts. `aic build` writes its manifest to
-# `build.json` in the working directory unless `--manifest` is given.
+# example/self-host scripts. Compilers before issue 542 also wrote
+# `build.json`, `test_results.json` and `.aic-replay/`.
 build.json
 .aic/
 .aic-cache/

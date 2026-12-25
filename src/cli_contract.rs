@@ -318,6 +318,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--seed",
             "--replay",
             "--json",
+            "--output-dir",
             "--update-golden",
             "--check-golden",
             "--timeout",

@@ -108,8 +108,6 @@ fn copy_task_cli_tooling_fixture() -> tempfile::TempDir {
         project.path(),
     );
     let _ = fs::remove_dir_all(project.path().join(".aic-cache"));
-    let _ = fs::remove_dir_all(project.path().join(".aic-replay"));
-    let _ = fs::remove_file(project.path().join("test_results.json"));
     project
 }
 
@@ -1007,6 +1005,7 @@ fn cli_help_snapshots_are_stable() {
         "--filter <FILTER>",
         "--seed <N>",
         "--replay <ID_OR_ARTIFACT>",
+        "--output-dir <DIR>",
         "--json",
         "--update-golden",
         "--check-golden",
@@ -6326,7 +6325,7 @@ fn test_division_by_zero() -> () {
     assert_eq!(report["total"], 2, "report={report:#}");
     assert_eq!(report["failed"], 0, "report={report:#}");
 
-    let report_file = dir.path().join("test_results.json");
+    let report_file = dir.path().join(".aic-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -8163,7 +8162,7 @@ fn prop_fails(x: Int) -> () {
     assert!(details.contains("counterexample="), "details={details}");
     assert!(details.contains("shrunk="), "details={details}");
 
-    let report_file = dir.path().join("test_results.json");
+    let report_file = dir.path().join(".aic-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -8298,7 +8297,7 @@ fn test_rand_and_time_are_deterministic() -> () effects { io, rand, time } capab
 
     assert_eq!(first_report, second_report, "reports must be deterministic");
 
-    let report_file = dir.path().join("test_results.json");
+    let report_file = dir.path().join(".aic-cache/test/test_results.json");
     assert!(
         report_file.exists(),
         "missing report file: {}",
@@ -8344,7 +8343,7 @@ fn prop_replay_failure(x: Int) -> () {
     let artifact_json: serde_json::Value = serde_json::from_str(&artifact_text).expect("json");
     assert_eq!(
         artifact_json["schema"].as_str(),
-        Some("aic-test-replay-v1"),
+        Some("aic-test-replay-v2"),
         "artifact={artifact_json:#?}"
     );
     assert_eq!(artifact_json["seed"], 777, "artifact={artifact_json:#?}");
@@ -8364,6 +8363,183 @@ fn prop_replay_failure(x: Int) -> () {
         replay_report["cases"][0]["file"], first_report["cases"][0]["file"],
         "replay report should target same failing case"
     );
+}
+
+/// The files that git shows in `dir`, without the ones of the last commit.
+fn git_status(dir: &std::path::Path) -> String {
+    run_git(dir, &["status", "--short", "--untracked-files=all"])
+}
+
+fn run_git(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(["-c", "user.name=test", "-c", "user.email=test@localhost"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("utf-8")
+}
+
+#[test]
+fn a_new_project_shows_only_files_of_its_author_in_git() {
+    let dir = tempdir().expect("tempdir");
+    let created = run_aic_in_dir(dir.path(), &["init", "my-calc"]);
+    let text = String::from_utf8_lossy(&created.stdout).to_string();
+    assert!(text.contains("the package is `my_calc`"), "{text}");
+    let project = dir.path().join("my-calc");
+    let manifest = fs::read_to_string(project.join("aic.toml")).expect("read manifest");
+    assert!(manifest.contains("name = \"my_calc\""), "{manifest}");
+
+    let run = |args: &[&str], code: i32| {
+        let output = run_aic_in_dir(&project, args);
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    run(&["fmt", "--check", "src/main.aic"], 0);
+    run_git(&project, &["init", "-q"]);
+    run_git(&project, &["add", "-A"]);
+    run_git(&project, &["commit", "-q", "-m", "init"]);
+
+    run(&["check"], 0);
+    run(&["test"], 0);
+    assert_eq!(run(&["run"], 0), "10\n");
+    run(&["build", "src/main.aic"], 0);
+    // The build puts nothing into the current directory for an output somewhere else.
+    let elsewhere = dir.path().join("out");
+    fs::create_dir(&elsewhere).expect("mkdir out");
+    fs::remove_file(project.join("main")).expect("remove the program");
+    let program = elsewhere.join("app").to_string_lossy().to_string();
+    run(&["build", "src/main.aic", "-o", &program], 0);
+    assert!(!project.join("main").exists() && !project.join("build.json").exists());
+    assert_eq!(git_status(&project), "");
+
+    fs::write(
+        project.join("tests/sum.aic"),
+        "#[test]\nfn test_sum() -> () {\n    assert_eq(1 + 1, 3);\n}\n",
+    )
+    .expect("write a test");
+    run(&["test", "tests/sum.aic"], 1);
+    let all = run(&["test"], 1);
+    assert_eq!(git_status(&project), "?? tests/sum.aic\n");
+
+    // The id is enough from each directory of the project.
+    let id = all.split("replay: id=").nth(1).expect("a replay id");
+    let id = id.split_whitespace().next().expect("a replay id");
+    let again = run_aic_in_dir(&project.join("src"), &["test", "..", "--replay", id]);
+    let text = String::from_utf8_lossy(&again.stdout).to_string();
+    assert!(text.contains("tests/sum.aic::test_sum"), "{text}");
+
+    // `init` keeps the rules that are there.
+    fs::write(project.join(".gitignore"), "mine\n").expect("write rules");
+    run(&["init", "."], 0);
+    let rules = fs::read_to_string(project.join(".gitignore")).expect("read rules");
+    assert_eq!(rules, "mine\n");
+}
+
+#[test]
+fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
+    let dir = tempdir().expect("tempdir");
+    let project = dir.path().join("app");
+    let write = |path: &str, text: &str| {
+        let path = project.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    };
+    write(
+        "aic.toml",
+        "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n",
+    );
+    write(
+        "tests/values.aic",
+        "#[property(iterations = 3)]\nfn prop_values(x: Int, y: Int) -> () {\n    assert_eq(x, y + 1);\n}\n",
+    );
+    write("tests/golden/spaces.aic", "fn main() -> Int { 0 }\n");
+    write("tests/golden/spaces.golden", "other\n");
+    write("ci/replay/notes.json", "{}");
+    for number in 0..30 {
+        write(&format!("ci/replay/{number:016x}.json"), "{}");
+    }
+
+    let whole = project.to_string_lossy().to_string();
+    let out = project.join("ci").to_string_lossy().to_string();
+    let run = |cwd: &std::path::Path, args: &[&str]| {
+        let output = run_aic_in_dir(cwd, args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    };
+    run(
+        dir.path(),
+        &["test", &whole, "--output-dir", &out, "--json"],
+    );
+    assert!(!project.join(".aic-cache/test").exists());
+
+    let results = fs::read_to_string(project.join("ci/test_results.json")).expect("results");
+    let mut kept: Vec<String> = fs::read_dir(project.join("ci/replay"))
+        .expect("read replays")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .to_string()
+        })
+        .collect();
+    kept.sort();
+    assert_eq!(kept.len(), 21, "20 replays and the notes: {kept:?}");
+    assert!(kept.contains(&"notes.json".to_string()), "{kept:?}");
+
+    let report: serde_json::Value = serde_json::from_str(&results).expect("json");
+    assert_eq!(report["root"], ".", "{report:#}");
+    let replay_path = report["replay"]["artifact_path"].as_str().expect("path");
+    let replay = fs::read_to_string(project.join(replay_path)).expect("read the new replay");
+    let machine = fs::canonicalize(dir.path()).expect("canonical");
+    for text in [&results, &replay] {
+        for path in [dir.path(), machine.as_path()] {
+            assert!(!text.contains(&*path.to_string_lossy()), "{text}");
+        }
+    }
+
+    // Each way to write the path gives the same values.
+    let values = |text: &str| {
+        let report: serde_json::Value = serde_json::from_str(text).expect("json");
+        let cases = report["cases"].as_array().expect("cases");
+        let case = cases
+            .iter()
+            .find(|case| case["category"] == "property-test");
+        case.expect("property case")["details"].to_string()
+    };
+    let expected = values(&results);
+    let id = report["replay"]["replay_id"].as_str().expect("id");
+    for (cwd, args) in [
+        ("app", vec!["test", "--json"]),
+        ("app/tests", vec!["test", "..", "--json"]),
+        ("app/tests", vec!["test", "values.aic", "--json"]),
+        (
+            "app",
+            vec!["test", "--json", "--output-dir", "ci", "--replay", id],
+        ),
+        ("app", vec!["test", "--json", "--replay", replay_path]),
+    ] {
+        assert_eq!(
+            values(&run(&dir.path().join(cwd), &args)),
+            expected,
+            "{args:?}"
+        );
+    }
+
+    let old = replay.replace("aic-test-replay-v2", "aic-test-replay-v1");
+    write("old.json", &old);
+    let refused = run_aic_in_dir(&project, &["test", "--replay", "old.json"]);
+    let error = String::from_utf8_lossy(&refused.stderr).to_string();
+    assert!(error.contains("unsupported replay schema"), "{refused:?}");
+
+    // The report of the tests is there, also when its file cannot be written.
+    let blocked = run_aic_in_dir(&project, &["test", "--output-dir", "old.json"]);
+    let text = String::from_utf8_lossy(&blocked.stdout).to_string();
+    assert!(text.contains("prop_values"), "{blocked:?}");
+    let error = String::from_utf8_lossy(&blocked.stderr).to_string();
+    assert!(error.contains("cannot write the results"), "{blocked:?}");
 }
 
 #[test]
@@ -10264,7 +10440,10 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
         let manifest: Value =
             serde_json::from_str(&fs::read_to_string(&manifest).expect("read build manifest"))
                 .expect("build manifest json");
-        assert_eq!(manifest["input_path"], path, "input path stays as written");
+        assert_eq!(
+            manifest["input_path"], "../app/src/main.aic",
+            "({cwd}) {path}"
+        );
 
         ok(&["ir", path]);
         ok(&["ast", "--json", path]);

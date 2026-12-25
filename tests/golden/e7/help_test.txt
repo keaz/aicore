@@ -8,6 +8,7 @@ Options:
       --filter <FILTER>          
       --seed <N>                 
       --replay <ID_OR_ARTIFACT>  
+      --output-dir <DIR>         The folder for `test_results.json` and the replay files [default: `.aic-cache/test` in the project]
       --json                     
       --update-golden            
       --check-golden             

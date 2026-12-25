@@ -257,7 +257,7 @@ Stable `build` flags include:
 - `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`)
 - `-O<LEVEL>` shorthand (for example `-O2`)
 - `--verify-hash <sha256>`
-- `--manifest <path>` (defaults to `build.json` for single-target builds)
+- `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
 
 `--compiler-mode reference` and `--compiler-mode fallback` use the Rust reference compiler path. `--compiler-mode experimental` routes the build through `AIC_SELFHOST_COMPILER` or the latest local self-host artifact without claiming production readiness. `--compiler-mode selfhost`, `supported`, and `default` require the self-host mode gate to pass before invoking the self-host compiler. When `--compiler-mode` and `AIC_COMPILER_MODE` are both absent, `aic build compiler/aic/tools/aic_selfhost -o <artifact>` is the controlled default self-host compiler source path after default evidence exists. That implicit default applies only to the unmodified executable build shape; builds with target, artifact, link, debug, release, optimization, offline, verify-hash, or manifest modifiers retain the reference path unless a mode is explicit. Other inputs also retain the reference path unless a mode is explicit. Missing default evidence blocks the implicit self-host compiler source build and tells maintainers to run the bootstrap/provenance gates or force fallback.
 
@@ -281,6 +281,7 @@ Stable `test` flags include:
 - `--seed <N>`
 - `--replay <id-or-artifact>`
 - `--json`
+- `--output-dir <DIR>`
 - `--update-golden`
 - `--check-golden`
 - `--timeout <SECONDS>` (default 60, 0 for no limit)
@@ -312,8 +313,9 @@ Replay contract:
   - `mock_io_capture`
   - `trace_id` (optional)
   - `generated_at_ms`
-- Replay artifacts are written to `.aic-replay/<replay_id>.json`.
-- `aic test --replay <id-or-artifact>` re-runs with captured deterministic context.
+- Replay artifacts are written to `replay/<replay_id>.json` in the [folder of the results](#files-that-aic-build-and-aic-test-write). The 20 newest stay.
+- `aic test --replay <id-or-artifact>` re-runs with captured deterministic context. The path in the artifact starts at the root of the project, so an artifact from CI works on another machine. Run it in the same project, and with the same `--output-dir` when you give an id.
+- The values of a property test depend on the seed, the path of the file in its project and the name of the test. They do not depend on the machine or on the way the path is written.
 
 Assertion contract:
 
@@ -1060,6 +1062,31 @@ Agent tooling references:
 - `docs/agent-tooling/README.md`
 - `docs/agent-tooling/protocol-v1.md`
 - `examples/agent/lsp_workflow.json`
+
+## Files that `aic build` and `aic test` write
+
+| Command | Files |
+|---|---|
+| `aic build` | the output, and a copy of it in `.aic/artifacts/` next to it |
+| `aic build --manifest <path>` | also the manifest: the hash of the output, and its paths from the folder of the manifest |
+| `aic test` | `test_results.json` and `replay/` in `.aic-cache/test/` of the project; outside a project, in the folder of the tests |
+| `aic test --output-dir <DIR>` | the same files in `<DIR>`, for CI |
+
+`.aic/` and `.aic-cache/test/` hide themselves from git with a `.gitignore` of their own. `aic init` writes a `.gitignore` for the project too, with a line for the default output `main`.
+
+`test_results.json` has the report of `aic test --json` for the last run, in each mode. Its paths start at the root of the project; the report on stdout has the paths as you wrote them.
+
+### Migration
+
+Earlier versions wrote these files where git sees them. You can delete `build.json`, `test_results.json` and `.aic-replay/`.
+
+| Before | Now |
+|---|---|
+| `build.json` in the current folder after each `aic build` | only with `--manifest build.json` |
+| paths in the manifest as in the command line | paths from the folder of the manifest |
+| `test_results.json` in the folder of the tests, after a run with attribute or property tests | `.aic-cache/test/test_results.json` of the project after each run, or `<DIR>/test_results.json` with `--output-dir <DIR>` |
+| `.aic-replay/<id>.json`, schema `aic-test-replay-v1` | `replay/<id>.json` next to the results, schema `aic-test-replay-v2`. Run the tests again for a new file. |
+| other values in a property test for another way to write the path | the same values, so the values of a given seed changed once |
 
 ## Breaking-change policy
 

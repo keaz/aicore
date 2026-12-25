@@ -191,7 +191,14 @@ fn build_wasm_target_emits_wasm_magic_and_manifest_target() {
     let dir = tempdir().expect("temp dir");
     let input = write_fixture_source(dir.path());
     let input_arg = input.to_string_lossy().to_string();
-    let args = vec!["build", input_arg.as_str(), "--target", "wasm32"];
+    let args = vec![
+        "build",
+        input_arg.as_str(),
+        "--target",
+        "wasm32",
+        "--manifest",
+        "build.json",
+    ];
     let run = run_aic_in_dir(dir.path(), &args);
     if !assert_wasm_build_succeeded_or_skip(&run) {
         return;
@@ -268,32 +275,31 @@ fn expected_default_target_label() -> &'static str {
 }
 
 #[test]
-fn build_creates_default_manifest_and_content_addressed_artifact() {
+fn build_writes_a_manifest_on_request_and_a_content_addressed_artifact() {
     let dir = tempdir().expect("temp dir");
     let input = write_fixture_source(dir.path());
     let output = dir.path().join("demo-bin");
 
     let input_arg = input.to_string_lossy().to_string();
     let output_arg = output.to_string_lossy().to_string();
-    let args = vec!["build", input_arg.as_str(), "-o", output_arg.as_str()];
+    let mut args = vec!["build", input_arg.as_str(), "-o", output_arg.as_str()];
     let run = run_aic_in_dir(dir.path(), &args);
-    assert!(
-        run.status.success(),
-        "build failed:\nstdout={}\nstderr={}",
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
+    assert!(run.status.success(), "{run:?}");
+    assert!(!dir.path().join("build.json").exists(), "no manifest");
 
-    let manifest_path = dir.path().join("build.json");
-    assert!(manifest_path.exists(), "default build.json missing");
+    args.extend(["--manifest", "out/build.json"]);
+    let run = run_aic_in_dir(dir.path(), &args);
+    assert!(run.status.success(), "{run:?}");
+    let manifest_path = dir.path().join("out/build.json");
     assert!(output.exists(), "output artifact missing");
 
     let manifest_raw = fs::read_to_string(&manifest_path).expect("read manifest");
     let manifest: Value = serde_json::from_str(&manifest_raw).expect("parse manifest");
     let output_digest = sha256_hex(&output);
 
-    assert_eq!(manifest["input_path"].as_str(), Some(input_arg.as_str()));
-    assert_eq!(manifest["output_path"].as_str(), Some(output_arg.as_str()));
+    let input_name = input.file_name().expect("name").to_string_lossy();
+    assert_eq!(manifest["input_path"], format!("../{input_name}"));
+    assert_eq!(manifest["output_path"], "../demo-bin");
     assert_eq!(
         manifest["output_sha256"].as_str(),
         Some(output_digest.as_str())
@@ -312,7 +318,7 @@ fn build_creates_default_manifest_and_content_addressed_artifact() {
         cas_path_raw.contains(&output_digest),
         "content-addressed path does not contain digest: {cas_path_raw}"
     );
-    let cas_path = PathBuf::from(cas_path_raw);
+    let cas_path = dir.path().join("out").join(cas_path_raw);
     assert!(cas_path.exists(), "content-addressed artifact missing");
     assert_eq!(
         fs::read(&output).expect("read output"),
@@ -337,6 +343,8 @@ fn build_accepts_explicit_host_target() {
         output_arg.as_str(),
         "--target",
         target_arg,
+        "--manifest",
+        "build.json",
     ];
     let run = run_aic_in_dir(dir.path(), &args);
     assert!(

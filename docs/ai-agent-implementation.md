@@ -807,11 +807,11 @@ Diagnostics:
   - when `AIC_TEST_NO_REAL_IO=1`, accidental real `fs`/`net`/`proc` calls are rejected with structured `sandbox_policy_violation` diagnostics
 - Replay metadata and deterministic rerun:
   - failing `aic test --json` runs emit `replay` metadata (`replay_id`, artifact path, seed/time/mock/trace context)
-  - replay artifacts persist under `.aic-replay/`
+  - replay artifacts persist under `.aic-cache/test/replay/` of the project, at most 20 (`remove_old_replay_files` in `src/main.rs`)
   - `aic test --replay <id|artifact>` replays with captured deterministic context
 - CI/automation output:
   - JSON mode emits machine-readable report to stdout
-  - attribute/property runs persist `test_results.json` at the selected test root
+  - each run persists `test_results.json` in `.aic-cache/test/` of the project, or in `--output-dir`; `report_for_file` gives it paths from the root of the project
 - Sample fixtures:
   - `examples/e7/harness/`
   - `examples/e7/test_framework/`

@@ -9,7 +9,7 @@ aic build examples/e7/cli_smoke.aic \
   --verify-hash <expected-sha256>
 ```
 
-If `--manifest` is omitted for single-target builds, `aic build` writes `build.json` in the current working directory.
+Without `--manifest`, `aic build` writes no manifest.
 
 The manifest contains:
 
@@ -18,6 +18,10 @@ The manifest contains:
 - `output_sha256`
 - `content_addressed_artifact_path`
 - `artifact_kind`
+- `target`
+- `static_link`
+
+The paths start at the folder of the manifest: `output_path` is `cli_smoke.hermetic` here. So the manifest has no path of the machine.
 
 `content_addressed_artifact_path` points to a materialized content-addressed copy under:
 

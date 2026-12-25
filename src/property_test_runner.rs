@@ -18,7 +18,7 @@ use crate::codegen::EditedSource;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::driver::{has_errors, run_frontend_with_options};
 use crate::effects::every_effect_clause;
-use crate::project_root::package_cache_root;
+use crate::project_root::{package_cache_root, path_in_project};
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings, TestProgram};
@@ -846,10 +846,14 @@ fn main() -> Int {every_effect} {{
     program
 }
 
+/// A failure must come back on another machine, and when the path is written in
+/// another way, so the seed depends on the path in the project.
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     seed.hash(&mut hasher);
-    file.to_string_lossy().hash(&mut hasher);
+    path_in_project(file)
+        .unwrap_or_else(|_| file.to_string_lossy().into_owned())
+        .hash(&mut hasher);
     name.hash(&mut hasher);
     hasher.finish()
 }

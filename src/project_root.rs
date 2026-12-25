@@ -4,6 +4,7 @@
 //! search, so all ways to write one path name the same project.
 
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 const MANIFEST_NAME: &str = "aic.toml";
@@ -57,6 +58,49 @@ pub fn project_dir(root: &Path) -> &Path {
     } else {
         root
     }
+}
+
+/// Creates `dir` for files that the compiler can make again. The `.gitignore` in it
+/// hides them from git, also in a project that has no rule for them.
+pub fn create_ignored_dir(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let rules = dir.join(".gitignore");
+    if !rules.exists() {
+        fs::write(rules, "*\n")?;
+    }
+    Ok(())
+}
+
+/// The path that leads from the directory `dir` to `path`, `.` for `dir` itself.
+/// Both must exist. On Windows a path on another drive stays absolute.
+pub fn relative_path(dir: &Path, path: &Path) -> io::Result<PathBuf> {
+    let dir = fs::canonicalize(project_dir(dir))?;
+    // A file keeps its name when it is a link.
+    let path = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !path.is_dir() => {
+            fs::canonicalize(project_dir(parent))?.join(name)
+        }
+        _ => fs::canonicalize(project_dir(path))?,
+    };
+    let (from, to): (Vec<_>, Vec<_>) = (dir.components().collect(), path.components().collect());
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    if shared == 0 {
+        return Ok(path);
+    }
+    let up = from[shared..].iter().map(|_| Component::ParentDir);
+    let relative: PathBuf = up.chain(to[shared..].iter().copied()).collect();
+    Ok(if relative.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        relative
+    })
+}
+
+/// [`relative_path`] from the root of the project to `path`, with `/` between the
+/// parts. It is the same text on each machine and for each way to write `path`.
+pub fn path_in_project(path: &Path) -> io::Result<String> {
+    let relative = relative_path(&find_project_root(path), path)?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
 fn has_manifest(dir: &Path) -> bool {
@@ -145,6 +189,48 @@ mod tests {
 
         let inside = app.join("src/../src/main.aic");
         assert_eq!(find_project_root(&inside), app.join("src/.."));
+    }
+
+    #[test]
+    fn a_relative_path_leads_from_the_directory_to_the_file() {
+        let dir = tempdir().expect("tempdir");
+        let app = dir.path().join("app");
+        write(app.join("aic.toml"));
+        write(app.join("src/main.aic"));
+        write(dir.path().join("out/build.json"));
+
+        for (from, to, expected) in [
+            ("app", "app/src/main.aic", "src/main.aic"),
+            ("app/src", "app/src/../src/main.aic", "main.aic"),
+            ("out", "app/src/main.aic", "../app/src/main.aic"),
+            ("app/src", "out/build.json", "../../out/build.json"),
+            ("app", "app", "."),
+            ("app/src", "app", ".."),
+        ] {
+            let found = relative_path(&dir.path().join(from), &dir.path().join(to));
+            assert_eq!(found.expect(to), Path::new(expected), "{from} {to}");
+        }
+        assert!(relative_path(&app, &app.join("missing/file")).is_err());
+
+        // The tests run in the package directory.
+        let text = |path: &str| path_in_project(Path::new(path)).expect(path);
+        let main = "examples/core/shared_import_tails/src/main.aic";
+        assert_eq!(text(main), "src/main.aic");
+        let whole = std::env::current_dir().expect("directory").join(main);
+        assert_eq!(path_in_project(&whole).expect("absolute"), "src/main.aic");
+        assert_eq!(text("examples/core/shared_import_tails"), ".");
+    }
+
+    #[test]
+    fn an_ignored_directory_keeps_the_rules_that_it_has() {
+        let dir = tempdir().expect("tempdir");
+        let ignored = dir.path().join("a/b");
+        create_ignored_dir(&ignored).expect("create");
+        let rules = ignored.join(".gitignore");
+        assert_eq!(fs::read_to_string(&rules).expect("read"), "*\n");
+        fs::write(&rules, "*.tmp\n").expect("write");
+        create_ignored_dir(&ignored).expect("create again");
+        assert_eq!(fs::read_to_string(&rules).expect("read"), "*.tmp\n");
     }
 
     #[test]

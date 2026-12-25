@@ -129,6 +129,8 @@ aic check src/main.aic
 aic run src/main.aic
 ```
 
+The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `aic` writes.
+
 `aic init` does not copy `std/` into the project. `std` imports resolve from the global toolchain install.
 
 ## Troubleshooting
