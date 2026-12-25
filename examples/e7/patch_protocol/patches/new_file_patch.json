@@ -1,0 +1,79 @@
+{
+  "operations": [
+    {
+      "kind": "create_file",
+      "target_file": "src/demo/limits.aic",
+      "content": "module demo.limits;\n"
+    },
+    {
+      "kind": "add_item",
+      "target_file": "src/demo/limits.aic",
+      "source": "const LIMIT: Int = 100;"
+    },
+    {
+      "kind": "add_function",
+      "target_file": "src/demo/limits.aic",
+      "function": {
+        "name": "clamp",
+        "visibility": "pub",
+        "params": [
+          {
+            "name": "x",
+            "ty": "Int"
+          }
+        ],
+        "return_type": "Int",
+        "body": "if x > LIMIT {\n    LIMIT\n} else {\n    x\n}"
+      }
+    },
+    {
+      "kind": "add_import",
+      "target_file": "src/main.aic",
+      "module": "demo.limits"
+    },
+    {
+      "kind": "add_match_arm",
+      "target_function": "handle_result",
+      "match_index": 0,
+      "arm_pattern": "Ok(v) if v > 9",
+      "before_pattern": "Ok(v)",
+      "body": "clamp(v)"
+    },
+    {
+      "kind": "modify_match_arm",
+      "target_function": "handle_result",
+      "match_index": 0,
+      "arm_pattern": "Err(e)",
+      "new_pattern": "Err(code)",
+      "new_body": "0 - code"
+    },
+    {
+      "kind": "add_function",
+      "after_symbol": "handle_result",
+      "function": {
+        "name": "first",
+        "return_type": "Int",
+        "body": "1"
+      }
+    },
+    {
+      "kind": "add_function",
+      "after_symbol": "handle_result",
+      "function": {
+        "name": "second",
+        "return_type": "Int",
+        "body": "first() + 1"
+      }
+    },
+    {
+      "kind": "add_doc_comment",
+      "symbol": "second",
+      "text": "The number after `first`."
+    },
+    {
+      "kind": "replace_function_body",
+      "target_function": "main",
+      "new_body": "println_int(handle_result(Ok(420)));\nprintln_int(handle_result(Err(7)));\nprintln_int(second());\n0"
+    }
+  ]
+}

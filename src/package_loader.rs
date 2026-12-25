@@ -268,6 +268,9 @@ impl<'a> Loader<'a> {
     fn index_root(&mut self, root: &Path, exclusions: &[PathBuf]) {
         let mut files = Vec::new();
         collect_aic_files(root, &mut files);
+        // A file that is not written yet.
+        let is_new = |file: &&PathBuf| file.starts_with(root) && !file.exists();
+        files.extend(self.sources.keys().filter(is_new).cloned());
         let files = files
             .into_iter()
             .map(canonical_or_self)
@@ -635,7 +638,7 @@ impl<'a> Loader<'a> {
         }
 
         let mut files = self.conventional_candidates(&import.path).into_iter();
-        if let Some(path) = files.find(|file| file.exists()) {
+        if let Some(path) = files.find(|file| self.has_file(file)) {
             return Ok(Some(path));
         }
 
@@ -649,6 +652,11 @@ impl<'a> Loader<'a> {
             .with_help(help),
         );
         Ok(None)
+    }
+
+    /// Whether a file is on the disk, or has a text before it is written.
+    fn has_file(&self, path: &Path) -> bool {
+        path.is_file() || self.sources.contains_key(path)
     }
 
     /// The file of a module of `std`.
@@ -672,7 +680,7 @@ impl<'a> Loader<'a> {
     /// root without scanning the project, when that file declares `module a.b;`.
     fn conventional_module_file(&mut self, path: &[String]) -> Option<PathBuf> {
         for candidate in self.conventional_candidates(path) {
-            if !candidate.is_file() {
+            if !self.has_file(&candidate) {
                 continue;
             }
             let canonical = canonical_or_self(candidate);

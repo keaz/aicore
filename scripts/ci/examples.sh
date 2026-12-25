@@ -1884,6 +1884,18 @@ PY
     python3 -m json.tool "$ARTIFACT_DIR/patch_apply.json" >/dev/null
     grep -q '"ok": true' "$ARTIFACT_DIR/patch_apply.json"
     "${AIC[@]}" check "$patch_project" >/dev/null
+    # A `pub fn` in a new file, its import, and the arm that calls it.
+    new_file_project="$ARTIFACT_DIR/patch_protocol_new_file_project"
+    cp -R "examples/e7/patch_protocol" "$new_file_project"
+    if "${AIC[@]}" patch --apply "$new_file_project/patches/failing_new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_failing_new_file.json"; then
+      echo "expected failing new file patch to fail but passed" >&2
+      exit 1
+    fi
+    grep -q '"operation_index": 1' "$ARTIFACT_DIR/patch_failing_new_file.json"
+    diff -r "examples/e7/patch_protocol" "$new_file_project"
+    "${AIC[@]}" patch --apply "$new_file_project/patches/new_file_patch.json" --project "$new_file_project" --json >"$ARTIFACT_DIR/patch_new_file.json"
+    "${AIC[@]}" check "$new_file_project" >/dev/null
+    test "$("${AIC[@]}" run "$new_file_project")" = "$(printf '100\n-7\n2')"
     invalid_patch_project="$ARTIFACT_DIR/patch_protocol_invalid_project"
     cp -R "examples/e7/patch_protocol" "$invalid_patch_project"
     if "${AIC[@]}" patch --apply "$invalid_patch_project/patches/invalid_semantic_patch.json" --project "$invalid_patch_project" --json >"$ARTIFACT_DIR/patch_invalid.json"; then

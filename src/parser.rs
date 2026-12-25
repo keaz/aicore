@@ -382,6 +382,21 @@ pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
     (program, diagnostics)
 }
 
+/// Like [`parse`], also with the range of each item in the source: from its first token,
+/// which can be an attribute or `pub`, to its last one, such as the `;` of a constant.
+/// `Item::span` leaves some of these out.
+pub(crate) fn parse_with_item_ranges(
+    source: &str,
+    file: &str,
+) -> (Option<Program>, Vec<Span>, Vec<Diagnostic>) {
+    let (tokens, mut diagnostics) = lex(source, file);
+    let mut parser = Parser::new(file, tokens);
+    parser.source = source;
+    let program = parser.parse_program();
+    diagnostics.extend(parser.diagnostics);
+    (program, parser.item_ranges, diagnostics)
+}
+
 /// Token-proportional parser step budget: every token may be inspected this many
 /// times on average before the parser is considered stuck.
 pub const PARSER_STEPS_PER_TOKEN: usize = 128;
@@ -457,6 +472,8 @@ struct Parser<'a> {
     /// Items synthesized while parsing another item (the payload structs of
     /// struct-like enum variants); emitted right after that item.
     pending_items: Vec<Item>,
+    /// See [`parse_with_item_ranges`].
+    item_ranges: Vec<Span>,
     /// What a `{` means in the expression being parsed.
     braces: BraceContext,
     source: &'a str,
@@ -580,6 +597,7 @@ impl<'a> Parser<'a> {
             for_counter: 0,
             tuple_binding_counter: 0,
             pending_items: Vec::new(),
+            item_ranges: Vec::new(),
             braces: BraceContext::Operand,
             source: "",
             block_statement: None,
@@ -643,6 +661,9 @@ impl<'a> Parser<'a> {
                 Some(item) => {
                     items.push(item);
                     items.append(&mut self.pending_items);
+                    let last = &self.tokens[self.index.saturating_sub(1)];
+                    let range = Span::new(self.tokens[item_start].span.start, last.span.end);
+                    self.item_ranges.resize(items.len(), range);
                 }
                 None => {
                     if self.at_kind(|k| matches!(k, TokenKind::Eof)) {

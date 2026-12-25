@@ -1,0 +1,30 @@
+{
+  "operations": [
+    {
+      "kind": "create_file",
+      "target_file": "src/demo/limits.aic",
+      "content": "module demo.limits;\n"
+    },
+    {
+      "kind": "add_function",
+      "target_file": "src/demo/limits.aic",
+      "function": {
+        "name": "clamp",
+        "visibility": "pub",
+        "params": [
+          {
+            "name": "x",
+            "ty": "Int"
+          }
+        ],
+        "return_type": "Int",
+        "body": "x > 0"
+      }
+    },
+    {
+      "kind": "add_import",
+      "target_file": "src/main.aic",
+      "module": "demo.limits"
+    }
+  ]
+}

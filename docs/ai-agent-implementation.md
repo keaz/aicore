@@ -2529,6 +2529,17 @@ uses `if` and `exit 1`.
 - README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
 - `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
 
+## Patch Operations (#531)
+
+- `src/patch_protocol.rs` has the document, its operations and `PatchedProject`: the project with the texts that are not written yet. `src/patch_protocol/edits.rs` plans the edits of one operation in the text of one file. `src/patch_protocol/write.rs` writes all files or none.
+- `PatchedProject::apply` runs the operations one after the other on texts in memory. A document with a conflict leaves the project as it was. `aic session merge` applies the documents of its plan to one `PatchedProject`, so it copies nothing.
+- The type check runs the frontend with these texts (`run_frontend_with_sources`) on the project in its place, so a dependency such as `../util` is found. The package loader finds a file that has a text and is not on the disk (`has_file` and `index_root` in `src/package_loader.rs`). The check runs once, after the last operation: the main program, then each changed file that no checked program uses. When there is an error, `find_errors` looks at the texts after each operation, from the last one back, for the operation that brought it.
+- `Tails` in `edits.rs` keeps the order of the document. It has the end of what earlier operations put after each anchor, and it follows the edits of every operation.
+- `parser::parse_with_item_ranges` gives the range of each item with its attributes, its `pub` and its `;`. `Item::span` leaves these out. Use it when text goes before or after an item.
+- To add an operation: a variant of `PatchOperation` with its `target`, a function in `edits.rs`, an arm in `plan_operation` and in `Progress::claim`, its symbols in `touched_symbols_for_document` (`src/session.rs`), the schema `patch-request.schema.json`, and `patch-authoring.md`.
+- Text that goes into a file gets its indentation from `indent_lines`, which leaves the lines inside a string as they are.
+- Tests: `src/patch_protocol/tests.rs` (`with_fault` makes a write fail at a chosen step), `patch_command_*` in `tests/e7_cli_tests.rs`, and `a_merge_sees_the_files_and_items_that_documents_add` in `src/session.rs`. Example: `examples/e7/patch_protocol/patches/new_file_patch.json`.
+
 ## Comments and Examples of Std (#534)
 
 - `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.aic` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` has the number of placeholder lines for each unfinished module; a module that is not in it must have none. `--update` writes smaller numbers and refuses larger ones.

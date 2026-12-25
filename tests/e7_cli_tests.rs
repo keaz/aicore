@@ -3490,6 +3490,44 @@ fn patch_command_example_fixture_preview_and_apply_are_deterministic() {
 }
 
 #[test]
+fn patch_command_adds_a_function_in_a_new_file_with_its_import_and_arm() {
+    let project = copy_patch_protocol_fixture();
+    let root = project.path();
+    let patch = |mode: &str, name: &str| {
+        let patch = format!("patches/{name}.json");
+        let output = run_aic_in_dir(root, &["patch", mode, &patch, "--project", ".", "--json"]);
+        let response: Value = serde_json::from_slice(&output.stdout).expect("patch json");
+        (output.status.code(), response)
+    };
+    let before = files_below(root);
+
+    let (code, response) = patch("--apply", "failing_new_file_patch");
+    assert_eq!(code, Some(1));
+    assert_eq!(response["conflicts"][0]["kind"], "validate_semantics");
+    assert_eq!(response["conflicts"][0]["operation_index"], json!(1));
+    assert_eq!(response["files_changed"], json!([]));
+    assert_eq!(patch("--preview", "new_file_patch").0, Some(0));
+    assert_eq!(files_below(root), before);
+
+    let (code, response) = patch("--apply", "new_file_patch");
+    assert_eq!(code, Some(0), "{response}");
+    let new_file = root.join("src/demo/limits.aic");
+    assert_eq!(
+        response["files_changed"],
+        json!([
+            canonical_slash(&new_file),
+            canonical_slash(&root.join("src/main.aic"))
+        ])
+    );
+    let main = fs::read_to_string(root.join("src/main.aic")).expect("read main");
+    let first = main.find("fn first()").expect("first");
+    let second = main.find("fn second()").expect("second");
+    assert!(first < second, "{main}");
+    let check = run_aic_in_dir(root, &["check", "."]);
+    assert_eq!(check.status.code(), Some(0));
+}
+
+#[test]
 fn patch_command_invalid_semantic_fixture_is_rejected_without_writes() {
     let project = copy_patch_protocol_fixture();
     let source_path = project.path().join("src/main.aic");

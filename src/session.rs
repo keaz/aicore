@@ -7,12 +7,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::cli_contract::CLI_CONTRACT_VERSION;
 use crate::diagnostics::Diagnostic;
-use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions};
+use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions};
 use crate::machine_paths;
-use crate::package_workflow::read_manifest;
-use crate::patch_protocol::{self, PatchDocument, PatchOperation};
+use crate::patch_protocol::{self, PatchDocument, PatchOperation, PatchedProject};
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
-use crate::work_dir::WorkDir;
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
@@ -521,15 +519,10 @@ pub fn validate_merge(
         });
     }
 
-    let temp = copy_project_to_temp(&project_root)?;
-    let temp_root = temp.path();
+    let mut project = PatchedProject::new(&project_root);
     let mut merged_files = BTreeSet::new();
     for operation in &plan.operations {
-        let response = patch_protocol::apply_patch_document(
-            temp_root,
-            &operation.document,
-            patch_protocol::PatchMode::Apply,
-        )?;
+        let response = project.apply(&operation.document);
         if !response.ok {
             conflicts.push(SessionConflictEntry {
                 kind: "patch_conflict".to_string(),
@@ -547,7 +540,7 @@ pub fn validate_merge(
             continue;
         }
         for file in response.files_changed {
-            merged_files.insert(relativize_path(temp_root, Path::new(&file)));
+            merged_files.insert(relativize_path(&project_root, Path::new(&file)));
         }
     }
 
@@ -567,8 +560,14 @@ pub fn validate_merge(
         });
     }
 
-    let entry = resolve_merge_entry(temp_root)?;
-    let output = run_frontend_with_options(&entry, FrontendOptions { offline })?;
+    let entry = project.main_file()?.with_context(|| {
+        format!(
+            "unable to resolve merge entrypoint under {}",
+            project_root.display()
+        )
+    })?;
+    let output =
+        run_frontend_with_sources(&entry, FrontendOptions { offline }, &project.sources())?;
     let diagnostics = output.diagnostics;
     let valid = !has_errors(&diagnostics);
     Ok(SessionMergeResponse {
@@ -578,7 +577,7 @@ pub fn validate_merge(
         plan: display_path(plan_path),
         ok: valid,
         valid,
-        entry: relativize_path(temp_root, &entry),
+        entry: relativize_path(&project_root, &entry),
         merged_files: merged_files.into_iter().collect(),
         operations,
         conflicts,
@@ -913,65 +912,101 @@ fn touched_symbols_for_document(
     symbols: &[SymbolRecord],
     document: &PatchDocument,
 ) -> Result<Vec<SessionSymbol>, String> {
-    let mut touched = Vec::new();
+    let mut touched = Vec::<SessionSymbol>::new();
+    // The items that earlier operations of the document add.
+    let mut added = Vec::<SessionSymbol>::new();
     for operation in &document.operations {
+        let target = operation.target();
+        let file = (target.file).map(|raw| relativize_path(project_root, &project_root.join(raw)));
+        let is_new = matches!(
+            operation,
+            PatchOperation::AddFunction { .. } | PatchOperation::AddItem { .. }
+        );
+        let symbol = match target.symbol {
+            // The anchor of a new item only says which file it goes to.
+            Some(_) if is_new && file.is_some() => None,
+            Some(name) => {
+                let earlier = added.iter().find(|symbol| {
+                    symbol.name == name
+                        && target.kinds.iter().any(|kind| kind.as_str() == symbol.kind)
+                        && (file.is_none() || symbol.file == file)
+                });
+                Some(match earlier {
+                    Some(symbol) => symbol.clone(),
+                    None => resolve_named_symbol(
+                        project_root,
+                        symbols,
+                        target.kinds,
+                        name,
+                        target.file,
+                    )?,
+                })
+            }
+            None => None,
+        };
+        let file = (file.or_else(|| symbol.as_ref()?.file.clone()))
+            .unwrap_or_else(|| "src/main.aic".to_string());
+        let new_items: Vec<_> = (operation.new_items()?.into_iter())
+            .map(|(kind, name)| pending_symbol(kind.as_str(), &name, &file))
+            .collect();
         match operation {
-            PatchOperation::ModifyMatchArm {
-                target_file,
-                target_function,
-                ..
-            } => touched.push(resolve_named_symbol(
-                project_root,
-                symbols,
-                SymbolKind::Function,
-                target_function,
-                target_file.as_deref(),
-            )?),
-            PatchOperation::AddField {
-                target_file,
-                target_struct,
-                ..
-            } => touched.push(resolve_named_symbol(
-                project_root,
-                symbols,
-                SymbolKind::Struct,
-                target_struct,
-                target_file.as_deref(),
-            )?),
-            PatchOperation::AddFunction {
-                target_file,
-                after_symbol,
-                function,
-            } => touched.push(synthetic_add_function_symbol(
-                project_root,
-                symbols,
-                function.name.trim(),
-                target_file.as_deref(),
-                after_symbol.as_deref(),
-            )?),
+            PatchOperation::AddFunction { .. } | PatchOperation::AddItem { .. } => {
+                touched.extend(new_items.iter().cloned());
+            }
+            PatchOperation::CreateFile { .. } => touched.push(pending_symbol("file", &file, &file)),
+            // Two sessions can add the same import.
+            PatchOperation::AddImport { .. } => {}
+            PatchOperation::AddDocComment { .. }
+            | PatchOperation::ReplaceFunctionBody { .. }
+            | PatchOperation::AddMatchArm { .. }
+            | PatchOperation::ModifyMatchArm { .. }
+            | PatchOperation::AddField { .. } => touched.extend(symbol),
         }
+        added.extend(new_items);
     }
     touched.sort_by(|lhs, rhs| lhs.key.cmp(&rhs.key));
     touched.dedup_by(|lhs, rhs| lhs.key == rhs.key);
     Ok(touched)
 }
 
+/// A symbol that is not in the project yet, and that no session can lock.
+fn pending_symbol(kind: &str, name: &str, file: &str) -> SessionSymbol {
+    let key = match kind {
+        "file" => format!("pending:file:{file}"),
+        _ => format!("pending:{kind}:{file}:{name}"),
+    };
+    SessionSymbol {
+        key,
+        kind: kind.to_string(),
+        name: name.to_string(),
+        module: None,
+        file: Some(file.to_string()),
+        span_start: None,
+        span_end: None,
+        synthetic: true,
+    }
+}
+
 fn resolve_named_symbol(
     project_root: &Path,
     symbols: &[SymbolRecord],
-    kind: SymbolKind,
+    kinds: &[SymbolKind],
     name: &str,
     target_file: Option<&str>,
 ) -> Result<SessionSymbol, String> {
+    let kind = match kinds {
+        [kind] => kind.as_str(),
+        _ => "symbol",
+    };
     let target_name = name.trim();
     if target_name.is_empty() {
-        return Err(format!("{} target name must not be empty", kind.as_str()));
+        return Err(format!("{kind} target name must not be empty"));
     }
     let expected_file = target_file
         .map(|value| relativize_path(project_root, &resolve_support_path(project_root, value)));
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| symbol.kind == kind && symbol.name == target_name)
+        .filter(|symbol| kinds.contains(&symbol.kind) && symbol.name == target_name)
         .filter(|symbol| {
             expected_file.as_ref().is_none_or(|file| {
                 relativize_path(project_root, Path::new(&symbol.location.file)) == file.as_str()
@@ -987,7 +1022,7 @@ fn resolve_named_symbol(
     match candidates.as_slice() {
         [] => Err(format!(
             "unable to resolve {} `{}`{}",
-            kind.as_str(),
+            kind,
             target_name,
             expected_file
                 .map(|file| format!(" in {}", file))
@@ -996,7 +1031,7 @@ fn resolve_named_symbol(
         [symbol] => Ok(symbol_to_session_symbol(project_root, symbol)),
         many => Err(format!(
             "ambiguous {} `{}` across {}",
-            kind.as_str(),
+            kind,
             target_name,
             many.iter()
                 .map(|symbol| normalize_symbol_file(symbol))
@@ -1004,48 +1039,6 @@ fn resolve_named_symbol(
                 .join(", ")
         )),
     }
-}
-
-fn synthetic_add_function_symbol(
-    project_root: &Path,
-    symbols: &[SymbolRecord],
-    function_name: &str,
-    target_file: Option<&str>,
-    after_symbol: Option<&str>,
-) -> Result<SessionSymbol, String> {
-    let function_name = function_name.trim();
-    if function_name.is_empty() {
-        return Err("add_function requires non-empty function.name".to_string());
-    }
-    let file = if let Some(target_file) = target_file {
-        relativize_path(
-            project_root,
-            &resolve_support_path(project_root, target_file),
-        )
-    } else if let Some(after_symbol) = after_symbol {
-        resolve_named_symbol(
-            project_root,
-            symbols,
-            SymbolKind::Function,
-            after_symbol,
-            None,
-        )?
-        .file
-        .ok_or_else(|| format!("unable to resolve file for after_symbol `{after_symbol}`"))?
-    } else {
-        relativize_path(project_root, &project_root.join("src/main.aic"))
-    };
-
-    Ok(SessionSymbol {
-        key: format!("pending:function:{}:{}", file, function_name),
-        kind: "function".to_string(),
-        name: function_name.to_string(),
-        module: None,
-        file: Some(file),
-        span_start: None,
-        span_end: None,
-        synthetic: true,
-    })
 }
 
 fn resolve_cli_target(
@@ -1521,68 +1514,6 @@ fn sort_locks(locks: &mut [StoredLock]) {
     });
 }
 
-fn resolve_merge_entry(project_root: &Path) -> anyhow::Result<PathBuf> {
-    if let Some(manifest) = read_manifest(project_root)? {
-        return Ok(project_root.join(manifest.main));
-    }
-    let fallback = project_root.join("src/main.aic");
-    if fallback.exists() {
-        Ok(fallback)
-    } else {
-        bail!(
-            "unable to resolve merge entrypoint under {}",
-            project_root.display()
-        )
-    }
-}
-
-fn copy_project_to_temp(project_root: &Path) -> anyhow::Result<WorkDir> {
-    let temp = WorkDir::new("session-merge").context("failed to create a temporary folder")?;
-    copy_tree(project_root, temp.path())?;
-    Ok(temp)
-}
-
-fn copy_tree(source_root: &Path, destination_root: &Path) -> anyhow::Result<()> {
-    fs::create_dir_all(destination_root)
-        .with_context(|| format!("failed to create {}", destination_root.display()))?;
-    let mut entries = fs::read_dir(source_root)
-        .with_context(|| format!("failed to read {}", source_root.display()))?
-        .collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let source_path = entry.path();
-        let name = source_path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-        if matches!(
-            name,
-            ".git" | "target" | ".aic-checkpoints" | ".aic-sessions"
-        ) {
-            continue;
-        }
-        let destination_path = destination_root.join(entry.file_name());
-        let ty = entry.file_type()?;
-        if ty.is_dir() {
-            copy_tree(&source_path, &destination_path)?;
-        } else if ty.is_file() {
-            if let Some(parent) = destination_path.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("failed to create {}", parent.display()))?;
-            }
-            fs::copy(&source_path, &destination_path).with_context(|| {
-                format!(
-                    "failed to copy {} into {}",
-                    source_path.display(),
-                    destination_path.display()
-                )
-            })?;
-        }
-    }
-    Ok(())
-}
-
 fn resolve_support_path(project_root: &Path, raw: &str) -> PathBuf {
     let path = PathBuf::from(raw);
     if path.is_absolute() {
@@ -1838,5 +1769,86 @@ mod tests {
             .conflicts
             .iter()
             .any(|conflict| conflict.kind == "symbol_overlap"));
+    }
+
+    /// One plan entry for each document, each with a session of its own.
+    fn write_plan(root: &Path, documents: &[serde_json::Value]) -> PathBuf {
+        let mut entries = Vec::new();
+        for (index, operations) in documents.iter().enumerate() {
+            let session = create_session(root, None, Some(10)).expect("create session");
+            let patch = format!("patch_{index}.json");
+            let document = json!({ "operations": operations });
+            fs::write(root.join(&patch), document.to_string()).expect("write patch");
+            entries.push(json!({
+                "session_id": session.session.id,
+                "operation_id": format!("op-{index}"),
+                "patch": patch
+            }));
+        }
+        let plan = root.join("plan.json");
+        fs::write(&plan, json!({ "operations": entries }).to_string()).expect("write plan");
+        plan
+    }
+
+    #[test]
+    fn a_merge_sees_the_files_and_items_that_documents_add() {
+        let dir = tempdir().expect("tempdir");
+        // A dependency outside of the project.
+        let root = dir.path().join("app");
+        write_session_fixture(&root);
+        let mut manifest = fs::read_to_string(root.join("aic.toml")).expect("read manifest");
+        manifest.push_str("\n[dependencies]\nutil = { path = \"../util\" }\n");
+        fs::write(root.join("aic.toml"), manifest).expect("write manifest");
+        write_session_fixture(&dir.path().join("util"));
+        let util = "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n";
+        fs::write(dir.path().join("util/src/main.aic"), util).expect("write util");
+
+        let new_file = |name: &str| {
+            json!([
+                {
+                    "kind": "create_file",
+                    "target_file": format!("src/demo/{name}.aic"),
+                    "content": format!("module demo.{name};\nfn {name}() -> Int {{\n    1\n}}\n")
+                },
+                {
+                    "kind": "replace_function_body",
+                    "target_function": name,
+                    "new_body": "twice(2)"
+                },
+                {
+                    "kind": "add_import",
+                    "target_file": format!("src/demo/{name}.aic"),
+                    "module": "util.main"
+                },
+                { "kind": "add_import", "module": "std.vec" }
+            ])
+        };
+        let plan = write_plan(&root, &[new_file("left"), new_file("right")]);
+        let response = validate_merge(&root, &plan, false, Some(100)).expect("merge validation");
+        assert!(response.valid, "{:#?}", response);
+        assert_eq!(
+            response.merged_files,
+            ["src/demo/left.aic", "src/demo/right.aic", "src/main.aic"]
+        );
+        let keys: Vec<_> = (response.operations[0].symbols.iter())
+            .map(|symbol| symbol.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "pending:file:src/demo/left.aic",
+                "pending:function:src/demo/left.aic:left"
+            ]
+        );
+        assert!(!root.join("src/demo").exists());
+
+        let item = |value: &str| json!([{ "kind": "add_item", "source": format!("const LIMIT: Int = {value};") }]);
+        let plan = write_plan(&root, &[item("1"), item("2")]);
+        let response = detect_conflicts(&root, &plan).expect("conflicts");
+        let conflict = response.conflicts.first().expect("a conflict");
+        assert_eq!(conflict.kind, "symbol_overlap");
+        assert!(conflict
+            .message
+            .ends_with("pending:const:src/main.aic:LIMIT"));
     }
 }

@@ -776,13 +776,15 @@ JSON payload:
 
 Patch behavior:
 
-- supported operation kinds are `add_function`, `modify_match_arm`, and `add_field`
+- supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `add_match_arm`, `modify_match_arm`, and `add_field`
+- operations with the same anchor keep the order of the document, and an operation can name what an earlier one added
 - `preview` is deterministic and write-free for a fixed project + patch document
 - `apply` writes only after every operation parses cleanly and the patched project passes frontend type/effect validation
-- semantically invalid intermediate states are rejected as `conflicts[].kind = "validate_semantics"` with the failing `operation_index`
+- a project that is semantically invalid after the last operation is rejected as `conflicts[].kind = "validate_semantics"` with the `operation_index` that brought the error; the states in between may be invalid
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write is attempted
 - apply uses staged temp outputs plus atomic rename commit per touched file
-- apply is all-or-nothing across touched files:
+- `files_changed[]` is empty when there is a conflict
+- apply is all-or-nothing across touched and new files:
   - `write_prepare` / `precondition` conflicts abort before commit
   - `commit` conflicts trigger rollback to original file contents
 
@@ -905,7 +907,8 @@ Session behavior:
 - lock ownership is exclusive per resolved symbol key; active conflicting acquisitions return `ok: false` with `denied_by`
 - expired leases are reclaimable deterministically; successful reclaims surface `reclaimed_from`
 - `conflicts` consumes patch-backed plan documents and reports unknown sessions, unresolved symbols, overlapping symbol edits, and merge-time lock violations without mutating the workspace
-- `merge` is validation-only: it applies plan patches inside an isolated temp workspace, rejects individually invalid patch documents as `conflicts[]`, then runs the frontend on the merged result and rejects type/effect-invalid combined state with structured `diagnostics[]`
+- the items and files that a patch adds are symbols with a `pending:` key, such as `pending:function:src/main.aic:helper` and `pending:file:src/new.aic`; they need no lock, and two sessions that add the same one are an overlap
+- `merge` is validation-only: it applies plan patches in memory, rejects individually invalid patch documents as `conflicts[]`, then runs the frontend on the merged result and rejects type/effect-invalid combined state with structured `diagnostics[]`
 - current lock keys are based on deterministic source selectors (`kind`, module/name, project-relative file, span start) rather than persistent IR ids
 
 ## `aic metrics` JSON output

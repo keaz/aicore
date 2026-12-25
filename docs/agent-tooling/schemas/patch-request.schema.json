@@ -11,7 +11,13 @@
       "minItems": 1,
       "items": {
         "oneOf": [
+          { "$ref": "#/$defs/create_file_operation" },
+          { "$ref": "#/$defs/add_import_operation" },
           { "$ref": "#/$defs/add_function_operation" },
+          { "$ref": "#/$defs/add_item_operation" },
+          { "$ref": "#/$defs/add_doc_comment_operation" },
+          { "$ref": "#/$defs/replace_function_body_operation" },
+          { "$ref": "#/$defs/add_match_arm_operation" },
           { "$ref": "#/$defs/modify_match_arm_operation" },
           { "$ref": "#/$defs/add_field_operation" }
         ]
@@ -19,6 +25,26 @@
     }
   },
   "$defs": {
+    "create_file_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_file", "content"],
+      "properties": {
+        "kind": { "const": "create_file" },
+        "target_file": { "type": "string", "pattern": "\\.aic$" },
+        "content": { "type": "string" }
+      }
+    },
+    "add_import_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "module"],
+      "properties": {
+        "kind": { "const": "add_import" },
+        "target_file": { "type": "string" },
+        "module": { "type": "string", "minLength": 1 }
+      }
+    },
     "add_function_operation": {
       "type": "object",
       "additionalProperties": false,
@@ -30,16 +56,70 @@
         "function": { "$ref": "#/$defs/function_spec" }
       }
     },
+    "add_item_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source"],
+      "properties": {
+        "kind": { "const": "add_item" },
+        "target_file": { "type": "string" },
+        "after_symbol": { "type": "string" },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_doc_comment_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "symbol", "text"],
+      "properties": {
+        "kind": { "const": "add_doc_comment" },
+        "target_file": { "type": "string" },
+        "symbol": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 }
+      }
+    },
+    "replace_function_body_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function", "new_body"],
+      "properties": {
+        "kind": { "const": "replace_function_body" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "new_body": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_match_arm_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function", "match_index", "arm_pattern", "body"],
+      "not": { "required": ["after_pattern", "before_pattern"] },
+      "properties": {
+        "kind": { "const": "add_match_arm" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "match_index": { "type": "integer", "minimum": 0 },
+        "arm_pattern": { "type": "string", "minLength": 1 },
+        "body": { "type": "string", "minLength": 1 },
+        "after_pattern": { "type": "string", "minLength": 1 },
+        "before_pattern": { "type": "string", "minLength": 1 }
+      }
+    },
     "modify_match_arm_operation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "target_function", "match_index", "arm_pattern", "new_body"],
+      "required": ["kind", "target_function", "match_index", "arm_pattern"],
+      "anyOf": [
+        { "required": ["new_pattern"] },
+        { "required": ["new_body"] }
+      ],
       "properties": {
         "kind": { "const": "modify_match_arm" },
         "target_file": { "type": "string" },
         "target_function": { "type": "string", "minLength": 1 },
         "match_index": { "type": "integer", "minimum": 0 },
         "arm_pattern": { "type": "string", "minLength": 1 },
+        "new_pattern": { "type": "string", "minLength": 1 },
         "new_body": { "type": "string", "minLength": 1 }
       }
     },
@@ -60,6 +140,7 @@
       "required": ["name", "return_type", "body"],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
+        "visibility": { "enum": ["priv", "pub", "pub(crate)"] },
         "params": {
           "type": "array",
           "items": { "$ref": "#/$defs/param_spec" }

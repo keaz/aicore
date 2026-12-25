@@ -384,14 +384,81 @@ fn daemon_parse_check_build_outputs_validate_against_advertised_schemas() {
 #[test]
 fn patch_request_fixture_validates_against_published_schema() {
     let schema = read_json("docs/agent-tooling/schemas/patch-request.schema.json");
-    let fixture = read_json("examples/e7/patch_protocol/patches/valid_patch.json");
     let compiled = JSONSchema::compile(&schema).expect("compile patch request schema");
-    let result = compiled.validate(&fixture);
-    assert!(
-        result.is_ok(),
-        "patch request fixture does not satisfy schema: {:?}",
-        result.err().map(|errs| errs.collect::<Vec<_>>())
-    );
+    for name in ["valid_patch", "new_file_patch", "failing_new_file_patch"] {
+        let fixture = read_json(&format!("examples/e7/patch_protocol/patches/{name}.json"));
+        let result = compiled.validate(&fixture);
+        assert!(
+            result.is_ok(),
+            "{name} does not satisfy schema: {:?}",
+            result.err().map(|errs| errs.collect::<Vec<_>>())
+        );
+    }
+}
+
+/// The schema and the reader agree about documents that are right or wrong in a field.
+#[test]
+fn patch_request_schema_agrees_with_the_reader() {
+    let schema = read_json("docs/agent-tooling/schemas/patch-request.schema.json");
+    let compiled = JSONSchema::compile(&schema).expect("compile patch request schema");
+    let arm = |kind: &str, rest: Value| {
+        let mut arm = json!({
+            "kind": kind,
+            "target_function": "f",
+            "match_index": 0,
+            "arm_pattern": "1"
+        });
+        let fields = arm.as_object_mut().expect("an object");
+        fields.extend(rest.as_object().expect("an object").clone());
+        arm
+    };
+    let function = |visibility: &str| {
+        let function = json!({
+            "name": "f",
+            "visibility": visibility,
+            "return_type": "Int",
+            "body": "1"
+        });
+        json!({ "kind": "add_function", "function": function })
+    };
+    for (operation, is_right) in [
+        (
+            json!({ "kind": "add_item", "source": "const A: Int = 1;" }),
+            true,
+        ),
+        (json!({ "kind": "add_item" }), false),
+        (
+            json!({ "kind": "add_doc_comment", "symbol": "f", "text": "One." }),
+            true,
+        ),
+        (json!({ "kind": "add_doc_comment", "text": "One." }), false),
+        (
+            json!({ "kind": "create_file", "target_file": "a.aic", "content": "" }),
+            true,
+        ),
+        (json!({ "kind": "create_file", "content": "" }), false),
+        (
+            json!({ "kind": "remove_function", "target_function": "f" }),
+            false,
+        ),
+        (function("pub(crate)"), true),
+        (function("public"), false),
+        (
+            arm(
+                "add_match_arm",
+                json!({ "body": "1", "before_pattern": "2" }),
+            ),
+            true,
+        ),
+        (arm("add_match_arm", json!({})), false),
+        (arm("modify_match_arm", json!({ "new_pattern": "2" })), true),
+    ] {
+        let document = json!({ "operations": [operation] });
+        assert_eq!(compiled.is_valid(&document), is_right, "{document}");
+        let read =
+            serde_json::from_value::<aicore::patch_protocol::PatchDocument>(document.clone());
+        assert_eq!(read.is_ok(), is_right, "{document}");
+    }
 }
 
 #[test]

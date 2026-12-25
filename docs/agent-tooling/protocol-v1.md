@@ -197,7 +197,7 @@ Behavior:
 - `create` persists deterministic session ids under `.aic-sessions/state.json`
 - `lock acquire` enforces exclusive symbol ownership with reclaimable expiry leases and stale crashed-owner state-lock recovery
 - `conflicts` reports overlap and ownership problems as structured `conflicts[]`, not transport errors
-- `merge` applies a plan inside an isolated temp workspace, rejects individually invalid patch documents as structured `conflicts[]`, and rejects type/effect-invalid combined state as structured `diagnostics[]`
+- `merge` applies a plan in memory, rejects individually invalid patch documents as structured `conflicts[]`, and rejects type/effect-invalid combined state as structured `diagnostics[]`
 - state-lock timeout errors include lock metadata and remediation guidance for deterministic operator recovery
 
 ## Structured patch workflow (AG-T7)
@@ -212,7 +212,7 @@ aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project 
 Behavior:
 
 - patch documents follow `docs/agent-tooling/schemas/patch-request.schema.json`
-- supported operation kinds are `add_function`, `modify_match_arm`, and `add_field`
+- supported operation kinds are `create_file`, `add_import`, `add_function`, `add_item`, `add_doc_comment`, `replace_function_body`, `add_match_arm`, `modify_match_arm`, and `add_field`
 - `preview` computes deterministic `applied_edits[]` and `previews[]` without filesystem writes
 - `apply` stages temporary outputs and uses atomic rename commit per touched file
 - apply precondition/prepare failures (`precondition`, `write_prepare`) abort before commit, and commit failures (`commit`) trigger rollback

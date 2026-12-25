@@ -1,0 +1,736 @@
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+use tempfile::{tempdir, TempDir};
+
+use super::write::{with_fault, Fault};
+use super::*;
+
+struct Project(TempDir);
+
+const MAIN: &str = "src/main.aic";
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let project = Self(tempdir().expect("tempdir"));
+        for (name, text) in files {
+            let path = project.path(name);
+            fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+            fs::write(path, text).expect("write source");
+        }
+        project
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        machine_paths::canonical_machine_path_buf(&self.0.path().join(name))
+    }
+
+    fn text(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).expect("read source")
+    }
+
+    fn patch(&self, mode: PatchMode, operations: Value) -> PatchResponse {
+        let document = json!({ "operations": operations });
+        let document = serde_json::from_value(document).expect("a patch document");
+        apply_patch_document(self.0.path(), &document, mode).expect("a response")
+    }
+
+    /// Every file and folder with the text of the files.
+    fn state(&self) -> BTreeMap<PathBuf, Option<String>> {
+        let mut state = BTreeMap::new();
+        let mut folders = vec![self.0.path().to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).expect("read folder") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    folders.push(path.clone());
+                }
+                let text = fs::read_to_string(&path).ok();
+                state.insert(path, text);
+            }
+        }
+        state
+    }
+
+    /// Refuses the patch in both modes, changes nothing, and gives the one conflict.
+    fn conflict(&self, operations: Value) -> PatchConflict {
+        let before = self.state();
+        self.patch(PatchMode::Preview, operations.clone());
+        let mut response = self.patch(PatchMode::Apply, operations);
+        assert!(!response.ok);
+        assert!(response.files_changed.is_empty());
+        assert_eq!(self.state(), before);
+        assert_eq!(response.conflicts.len(), 1, "{:#?}", response.conflicts);
+        response.conflicts.remove(0)
+    }
+}
+
+/// `source` after the operations.
+fn patched(source: &str, operations: Value) -> String {
+    let project = Project::new(&[(MAIN, source)]);
+    let response = project.patch(PatchMode::Apply, operations);
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+    project.text(MAIN)
+}
+
+fn refused(source: &str, operations: Value) -> (usize, String, String) {
+    let conflict = Project::new(&[(MAIN, source)]).conflict(operations);
+    (conflict.operation_index, conflict.kind, conflict.message)
+}
+
+fn function(name: &str, after: Value) -> Value {
+    json!({
+        "kind": "add_function",
+        "after_symbol": after,
+        "function": { "name": name, "return_type": "Int", "body": "1" }
+    })
+}
+
+const RESULT: &str = "module demo.patch;
+struct Config {
+    port: Int
+}
+fn handle_result(x: Result[Int, Int]) -> Int {
+    match x {
+        Ok(v) => v,
+        Err(e) => e,
+    }
+}
+fn main() -> Int {
+    handle_result(Ok(1))
+}
+";
+
+#[test]
+fn patch_document_preview_and_apply_modify_source() {
+    let project = Project::new(&[(MAIN, RESULT)]);
+    let operations = json!([
+        {
+            "kind": "add_field",
+            "target_file": MAIN,
+            "target_struct": "Config",
+            "field": { "name": "timeout", "ty": "Int" }
+        },
+        {
+            "kind": "modify_match_arm",
+            "target_function": "handle_result",
+            "match_index": 0,
+            "arm_pattern": "Err(e)",
+            "new_body": "0 - e"
+        },
+        {
+            "kind": "add_function",
+            "after_symbol": "handle_result",
+            "function": {
+                "name": "validate_port",
+                "visibility": "pub",
+                "params": [{ "name": "c", "ty": "Config" }],
+                "return_type": "Bool",
+                "body": "c.port >= 0"
+            }
+        }
+    ]);
+
+    let preview = project.patch(PatchMode::Preview, operations.clone());
+    assert!(preview.ok, "conflicts: {:#?}", preview.conflicts);
+    assert_eq!(preview.mode, "preview");
+    let file = machine_paths::canonical_machine_path(&project.path(MAIN));
+    assert_eq!(preview.files_changed, [file.as_str()]);
+    assert!(preview.applied_edits.iter().all(|edit| edit.file == file));
+    assert!(format_patch_response_text(&preview).contains("patch preview"));
+    assert_eq!(project.text(MAIN), RESULT);
+
+    let apply = project.patch(PatchMode::Apply, operations);
+    assert!(apply.ok, "conflicts: {:#?}", apply.conflicts);
+    assert_eq!(apply.applied_edits, preview.applied_edits);
+    let expected = RESULT
+        .replace("port: Int\n", "port: Int,\n    timeout: Int,\n")
+        .replace("Err(e) => e", "Err(e) => 0 - e")
+        .replace(
+            "}\nfn main",
+            "}\n\npub fn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}\nfn main",
+        );
+    assert_eq!(project.text(MAIN), expected);
+}
+
+#[test]
+fn patch_document_rejects_unknown_fields_and_values() {
+    let read = |function: Value| {
+        let operation = json!({ "kind": "add_function", "function": function });
+        serde_json::from_value::<PatchDocument>(json!({ "operations": [operation] }))
+            .map_err(|error| error.to_string())
+    };
+    let error = read(json!({ "name": "f", "return_type": "Int", "body": "0", "unexpected": 1 }));
+    assert!(error.expect_err("an unknown field").contains("unexpected"));
+    let error =
+        read(json!({ "name": "f", "return_type": "Int", "body": "0", "visibility": "public" }));
+    assert!(error.expect_err("an unknown value").contains("pub(crate)"));
+}
+
+/// The acceptance of issue 531: a function in a new file, its import, and an arm that
+/// calls it.
+#[test]
+fn one_document_adds_a_function_in_a_new_file_its_import_and_an_arm() {
+    let main = "module demo.main;
+
+fn key(k: Int) -> Int {
+    match k {
+        1 => 10,
+        _ => 0,
+    }
+}
+
+fn main() -> Int {
+    key(1)
+}
+";
+    let project = Project::new(&[(MAIN, main)]);
+    let operations = |body: &str| {
+        json!([
+            {
+                "kind": "create_file",
+                "target_file": "src/demo/keys.aic",
+                "content": "module demo.keys;\n"
+            },
+            {
+                "kind": "add_function",
+                "target_file": "src/demo/keys.aic",
+                "function": {
+                    "name": "divide",
+                    "visibility": "pub",
+                    "params": [{ "name": "k", "ty": "Int" }],
+                    "return_type": "Int",
+                    "body": body
+                }
+            },
+            { "kind": "add_import", "module": "demo.keys" },
+            {
+                "kind": "add_match_arm",
+                "target_function": "key",
+                "match_index": 0,
+                "arm_pattern": "2",
+                "body": "divide(k)"
+            }
+        ])
+    };
+
+    let conflict = project.conflict(operations("true"));
+    assert_eq!(conflict.kind, "validate_semantics");
+    // The program uses the new file only after the import.
+    assert_eq!(conflict.operation_index, 1);
+
+    let response = project.patch(PatchMode::Apply, operations("100 / k"));
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+    assert_eq!(response.files_changed.len(), 2);
+    assert_eq!(
+        project.text("src/demo/keys.aic"),
+        "module demo.keys;\n\npub fn divide(k: Int) -> Int {\n    100 / k\n}\n"
+    );
+    let expected = main
+        .replace("demo.main;\n", "demo.main;\n\nimport demo.keys;\n")
+        .replace("1 => 10,\n", "1 => 10,\n        2 => divide(k),\n");
+    assert_eq!(project.text(MAIN), expected);
+    // Nothing else is left in the folders.
+    assert_eq!(project.state().len(), 4);
+}
+
+#[test]
+fn operations_with_one_anchor_keep_the_order_of_the_document() {
+    let source = "fn main() -> Int {\n    0\n} // the end\n\nfn last() -> Int {\n    0\n}\n\n\n";
+    let text = patched(
+        source,
+        json!([
+            function("first", json!("main")),
+            function("first_a", json!("first")),
+            function("second", json!("main")),
+            function("first_b", json!("first")),
+            function("end_a", Value::Null),
+            function("third", json!("main")),
+            function("end_b", Value::Null),
+        ]),
+    );
+    let names: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("fn "))
+        .filter_map(|line| line.split('(').next())
+        .collect();
+    let expected = [
+        "main", "first", "first_a", "first_b", "second", "third", "last", "end_a", "end_b",
+    ];
+    assert_eq!(names, expected);
+    assert!(text.contains("} // the end\n\nfn first() -> Int {\n    1\n}\n\nfn first_a()"));
+    assert!(text.ends_with("fn end_b() -> Int {\n    1\n}\n"));
+    assert!(!text.contains("\n\n\n"));
+}
+
+#[test]
+fn items_go_after_every_kind_of_item() {
+    let source = "const A: Int = 1; // one\ntype Id = Int;\nfn main() -> Int {\n    A\n}\n";
+    let text = patched(
+        source,
+        json!([
+            { "kind": "add_item", "after_symbol": "A", "source": "const B: Int = 2; // two\n" },
+            { "kind": "add_item", "after_symbol": "Id", "source": "enum Key {\n    Digit { d: Int },\n    Clear,\n}" },
+            function("f", json!("B")),
+        ]),
+    );
+    let expected = "const A: Int = 1; // one
+
+const B: Int = 2; // two
+
+fn f() -> Int {
+    1
+}
+type Id = Int;
+
+enum Key {
+    Digit { d: Int },
+    Clear,
+}
+fn main() -> Int {
+    A
+}
+";
+    assert_eq!(text, expected);
+
+    let refusal = |source_of_item: &str| {
+        refused(
+            source,
+            json!([{ "kind": "add_item", "source": source_of_item }]),
+        )
+    };
+    let (_, kind, message) = refusal("const A: Int = 2;");
+    assert_eq!(kind, "plan");
+    assert!(message.starts_with("`A` already exists"), "{message}");
+    assert!(refusal("import std.io;").2.contains("no `import`"));
+    assert!(refusal("// only a comment").2.contains("has no item"));
+    assert!(refusal("struct {").2.contains("has errors"));
+    let (_, _, message) = refused(source, json!([function("f", json!("missing"))]));
+    assert!(message.contains("`missing`"), "{message}");
+}
+
+#[test]
+fn an_import_goes_after_the_others_and_is_added_once() {
+    let import = json!({ "kind": "add_import", "module": "std.vec" });
+    let rest = "fn main() -> Int {\n    0\n}\n";
+    for (before, after) in [
+        ("", "import std.vec;\n\n"),
+        ("module a.b;\n", "module a.b;\n\nimport std.vec;\n\n"),
+        (
+            "module a.b;\n\nimport std.io; // out\n\n",
+            "module a.b;\n\nimport std.io; // out\nimport std.vec;\n\n",
+        ),
+        (
+            "import std.vec;\nimport std.io;\n",
+            "import std.vec;\nimport std.io;\n",
+        ),
+    ] {
+        let text = patched(&format!("{before}{rest}"), json!([import, import]));
+        assert_eq!(text, format!("{after}{rest}"));
+    }
+    for module in ["", "std.", "std.io; import std.vec", "std io"] {
+        let operation = json!([{ "kind": "add_import", "module": module }]);
+        let (_, kind, message) = refused(rest, operation);
+        assert_eq!(kind, "plan");
+        assert!(message.contains("not the path of a module"), "{message}");
+    }
+}
+
+#[test]
+fn a_comment_goes_above_the_whole_item() {
+    let source = "module a.b;\n#[deprecated]\npub fn old() -> Int {\n    0\n}\nfn main() -> Int {\n    0\n}\n";
+    let comment = |symbol: &str| json!({ "kind": "add_doc_comment", "symbol": symbol, "text": "One.\n\nTwo." });
+    let plain = source.replace("#[deprecated]\n", "");
+    let text = patched(&plain, json!([comment("old")]));
+    let expected = "module a.b;\n/// One.\n///\n/// Two.\npub fn old()";
+    assert!(text.starts_with(expected), "{text}");
+    let (index, kind, message) = refused(&text, json!([comment("main"), comment("old")]));
+    assert_eq!((index, kind.as_str()), (1, "plan"));
+    assert!(message.contains("already"), "{message}");
+}
+
+#[test]
+fn a_new_body_replaces_the_whole_block() {
+    let source = "trait Named {\n    fn name(self) -> String;\n}\nfn main() -> Int {\n    let x = 1;\n    x\n}\n";
+    let body = |target: &str, body: &str| json!({ "kind": "replace_function_body", "target_function": target, "new_body": body });
+    let text = patched(
+        source,
+        json!([body(
+            "main",
+            "let text = r\"a\n  b\";\n\nif text == \"\" {\n    1\n} else {\n    0\n}\n"
+        )]),
+    );
+    // The second line of the string keeps its spaces.
+    let expected = "fn main() -> Int {
+    let text = r\"a
+  b\";
+
+    if text == \"\" {
+        1
+    } else {
+        0
+    }
+}
+";
+    assert!(text.ends_with(expected), "{text}");
+    let (_, _, message) = refused(source, json!([body("name", "\"\"")]));
+    assert!(message.contains("has no body"), "{message}");
+    let (_, _, message) = refused(source, json!([body("missing", "1")]));
+    assert!(message.contains("missing"), "{message}");
+
+    // The new body would drop the change of the arm.
+    let (index, kind, _) = refused(
+        RESULT,
+        json!([
+            {
+                "kind": "modify_match_arm",
+                "target_function": "handle_result",
+                "match_index": 0,
+                "arm_pattern": "Err(e)",
+                "new_body": "0"
+            },
+            body("handle_result", "1")
+        ]),
+    );
+    assert_eq!((index, kind.as_str()), (1, "overlap"));
+}
+
+fn arm(pattern: &str, after: Value) -> Value {
+    json!({
+        "kind": "add_match_arm",
+        "target_function": "f",
+        "match_index": 0,
+        "arm_pattern": pattern,
+        "body": "9",
+        "after_pattern": after
+    })
+}
+
+fn with_match(arms: &str) -> String {
+    format!(
+        "fn f(x: Int) -> Int {{\n    match x {{{arms}}}\n}}\nfn main() -> Int {{\n    f(1)\n}}\n"
+    )
+}
+
+#[test]
+fn an_arm_goes_before_the_one_that_takes_the_rest() {
+    let end = "\n    ";
+    for (arms, operations, expected) in [
+        (
+            " 1 => 1, _ => 0 ",
+            json!([arm("2", Value::Null), arm("3", Value::Null)]),
+            " 1 => 1, 2 => 9, 3 => 9, _ => 0 ".to_string(),
+        ),
+        (
+            " n => n ",
+            json!([arm("2", Value::Null)]),
+            " 2 => 9, n => n ".to_string(),
+        ),
+        (
+            &format!("\n        1 => 1,\n        n if n > 1 => {{\n            2\n        }}\n        _ => 0{end}"),
+                        json!([
+                arm("2", json!("1")),
+                arm("5", json!("2")),
+                arm("3", json!("n")),
+                arm("4", json!("1")),
+                arm("6", json!("2"))
+            ]),
+            format!("\n        1 => 1,\n        2 => 9,\n        5 => 9,\n        6 => 9,\n        4 => 9,\n        n if n > 1 => {{\n            2\n        }},\n        3 => 9,\n        _ => 0{end}"),
+        ),
+    ] {
+        let text = patched(&with_match(arms), operations);
+        assert_eq!(text, with_match(&expected));
+    }
+}
+
+#[test]
+fn an_arm_goes_after_the_last_one() {
+    let source = |arms: &str| {
+        format!("fn f(x: Bool) -> Int {{\n    match x {{\n        true => 1{arms}\n    }}\n}}\nfn main() -> Int {{\n    f(true)\n}}\n")
+    };
+    let mut first = arm("false if x", Value::Null);
+    first["before_pattern"] = json!("true");
+    let text = patched(&source(",\n        false => 2"), json!([first]));
+    let expected =
+        source(",\n        false => 2").replace("true =>", "false if x => 9,\n        true =>");
+    assert_eq!(text, expected);
+    first["after_pattern"] = json!("true");
+    assert!(refused(&source(""), json!([first]))
+        .2
+        .contains("or `before_pattern`"));
+
+    for (before, after) in [
+        ("", ",\n        false => 9,"),
+        (",", ",\n        false => 9,"),
+        (" // yes", ", // yes\n        false => 9,"),
+        (", // yes", ", // yes\n        false => 9,"),
+    ] {
+        // Without the new arm the program has an error.
+        let text = patched(&source(before), json!([arm("false", Value::Null)]));
+        assert_eq!(text, source(after));
+    }
+}
+
+#[test]
+fn an_arm_that_cannot_be_found_or_added_is_a_conflict() {
+    let source = with_match(" 1 => 1, n if n > 5 => 5, n if n > 3 => 3, n => n ");
+    let modify = |pattern: &str, new_pattern: Value, new_body: Value| {
+        json!([{
+            "kind": "modify_match_arm",
+            "target_function": "f",
+            "match_index": 0,
+            "arm_pattern": pattern,
+            "new_pattern": new_pattern,
+            "new_body": new_body
+        }])
+    };
+    let null = Value::Null;
+    for (operations, part) in [
+        (json!([arm("1", null.clone())]), "has an arm `1` already"),
+        (
+            json!([arm("7", json!("6"))]),
+            "available arms: 1, n if n > 5, n if n > 3, n",
+        ),
+        (
+            modify("1", null.clone(), null.clone()),
+            "requires `new_pattern` or",
+        ),
+        (
+            modify("1", json!(" "), null.clone()),
+            "non-empty `new_pattern`",
+        ),
+        (modify("1", json!("n if n > 3"), null.clone()), "already"),
+        (modify("8", null.clone(), json!("1")), "was not found"),
+    ] {
+        let (_, kind, message) = refused(&source, operations);
+        assert_eq!(kind, "plan");
+        assert!(message.contains(part), "{message}");
+    }
+
+    let source = with_match(" 1 => 1, n if n > 5 => 5, _ => 0 ");
+    let (_, _, message) = refused(&source, modify("n", json!("m"), null.clone()));
+    assert!(message.contains("has the guard `if n > 5`"), "{message}");
+    let text = patched(
+        &source,
+        modify("n if n > 5", json!("m if m > 6"), json!("m")),
+    );
+    assert_eq!(text, with_match(" 1 => 1, m if m > 6 => m, _ => 0 "));
+    // The name of the pattern is enough for a new body.
+    let text = patched(&source, modify("n", null, json!("6")));
+    assert_eq!(text, with_match(" 1 => 1, n if n > 5 => 6, _ => 0 "));
+
+    let mut far = arm("7", Value::Null);
+    far["match_index"] = json!(1);
+    assert!(refused(&source, json!([far])).2.contains("out of range"));
+}
+
+#[test]
+fn patch_conflict_is_reported_for_missing_struct() {
+    let operation = json!([{
+        "kind": "add_field",
+        "target_file": MAIN,
+        "target_struct": "Missing",
+        "field": { "name": "timeout", "ty": "Int" }
+    }]);
+    assert_eq!(refused(RESULT, operation).1, "plan");
+}
+
+/// The program has errors after the first operation, and none after the last one.
+#[test]
+fn only_the_end_of_the_document_has_to_pass_the_type_check() {
+    let source = "struct P {\n    x: Int\n}\nfn main() -> Int {\n    P { x: 1 }.x\n}\n";
+    let field = json!({
+        "kind": "add_field",
+        "target_struct": "P",
+        "field": { "name": "y", "ty": "Int" }
+    });
+    let body = json!({
+        "kind": "replace_function_body",
+        "target_function": "main",
+        "new_body": "P { x: 1, y: 2 }.y"
+    });
+    let text = patched(source, json!([field, body]));
+    assert!(text.contains("P { x: 1, y: 2 }.y"));
+
+    // The conflict names the operation that brought the error.
+    let other = function("other", json!("main"));
+    let (index, kind, message) = refused(source, json!([other, field, function("f", json!("P"))]));
+    assert_eq!((index, kind.as_str()), (1, "validate_semantics"));
+    assert!(!message.contains("without the patch"), "{message}");
+}
+
+#[test]
+fn patch_semantic_validation_rejects_invalid_function_body() {
+    let mut broken = function("broken", json!("main"));
+    broken["function"]["body"] = json!("true");
+    let (index, kind, message) = refused(RESULT, json!([broken]));
+    assert_eq!((index, kind.as_str()), (0, "validate_semantics"));
+    assert!(message.contains("semantic validation failed"), "{message}");
+
+    let source = RESULT.replace("Ok(1)", "Ok(true)");
+    let (_, _, message) = refused(&source, json!([function("f", json!("main"))]));
+    assert!(message.contains("without the patch too"), "{message}");
+}
+
+#[test]
+fn a_file_that_the_program_does_not_use_is_checked_too() {
+    let main = "module app.main;\nimport util.main;\nfn main() -> Int {\n    twice(1)\n}\n";
+    let manifest = |name: &str, rest: &str| {
+        format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n{rest}")
+    };
+    let project = Project::new(&[
+        (
+            "app/aic.toml",
+            &manifest("app", "\n[dependencies]\nutil = { path = \"../util\" }\n"),
+        ),
+        ("app/src/main.aic", main),
+        (
+            "app/src/lib.aic",
+            "module app.lib;\nfn one() -> Int {\n    1\n}\n",
+        ),
+        ("util/aic.toml", &manifest("util", "")),
+        (
+            "util/src/main.aic",
+            "module util.main;\npub fn twice(x: Int) -> Int {\n    x + x\n}\n",
+        ),
+    ]);
+    let patch = |body: &str| {
+        let operation = json!({
+            "kind": "replace_function_body",
+            "target_function": "one",
+            "new_body": body
+        });
+        let document = json!({ "operations": [operation] });
+        let document = serde_json::from_value(document).expect("a patch document");
+        apply_patch_document(&project.path("app"), &document, PatchMode::Apply).expect("a response")
+    };
+    let response = patch("missing()");
+    assert_eq!(response.conflicts[0].kind, "validate_semantics");
+    assert!(response.conflicts[0].message.contains("lib.aic"));
+    // The dependency is outside of the project.
+    let response = patch("2");
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+}
+
+#[test]
+fn patch_overlapping_match_arm_operations_are_rejected() {
+    let modify = |body: &str| {
+        json!({
+            "kind": "modify_match_arm",
+            "target_function": "handle_result",
+            "match_index": 0,
+            "arm_pattern": "Err(e)",
+            "new_body": body
+        })
+    };
+    let (index, kind, _) = refused(RESULT, json!([modify("0 - e"), modify("e + 1")]));
+    assert_eq!((index, kind.as_str()), (1, "overlap"));
+}
+
+#[test]
+fn a_new_file_must_be_free_and_in_the_project() {
+    let project = Project::new(&[(MAIN, RESULT)]);
+    let create = |file: &str| json!({ "kind": "create_file", "target_file": file, "content": "" });
+    for (file, part) in [
+        (MAIN, "exists already"),
+        ("src/notes.txt", "ends in `.aic`"),
+        ("../other.aic", "not in the project"),
+        ("src/new/../../../other.aic", "not in the project"),
+        ("src/main.aic/x.aic", "is a file"),
+    ] {
+        let conflict = project.conflict(json!([create(file)]));
+        assert_eq!(conflict.kind, "resolve_target");
+        assert!(conflict.message.contains(part), "{}", conflict.message);
+    }
+    let conflict = project.conflict(json!([create("src/a.aic"), create("src/a.aic")]));
+    assert_eq!(conflict.operation_index, 1);
+    let bad = json!([{ "kind": "create_file", "target_file": "src/a.aic", "content": "fn" }]);
+    assert_eq!(project.conflict(bad).kind, "validate");
+}
+
+/// Two old files and a new one in a new folder.
+fn write_operations() -> Value {
+    json!([
+        {
+            "kind": "create_file",
+            "target_file": "new/folder/file.aic",
+            "content": "fn three() -> Int {\n    3\n}\n"
+        },
+        {
+            "kind": "replace_function_body",
+            "target_file": "a/one.aic",
+            "target_function": "one",
+            "new_body": "11"
+        },
+        {
+            "kind": "replace_function_body",
+            "target_file": "z/two.aic",
+            "target_function": "two",
+            "new_body": "22"
+        }
+    ])
+}
+
+fn write_project() -> Project {
+    Project::new(&[
+        ("a/one.aic", "fn one() -> Int {\n    1\n}\n"),
+        ("z/two.aic", "fn two() -> Int {\n    2\n}\n"),
+    ])
+}
+
+#[test]
+fn a_failed_write_leaves_every_file_as_it_was() {
+    let project = write_project();
+    let before = project.state();
+    let last = project.path("z/two.aic");
+    for (fault, kind) in [
+        (Fault::Stage(last), "write_prepare"),
+        (Fault::Replace(0), "commit"),
+        (Fault::Replace(1), "commit"),
+        (Fault::Replace(2), "commit"),
+    ] {
+        let response = with_fault(fault, || {
+            project.patch(PatchMode::Apply, write_operations())
+        });
+        assert!(!response.ok && response.files_changed.is_empty());
+        assert_eq!(response.conflicts.len(), 1);
+        assert_eq!(response.conflicts[0].kind, kind);
+        assert_eq!(project.state(), before);
+    }
+    let response = project.patch(PatchMode::Apply, write_operations());
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+    assert!(project.text("z/two.aic").contains("22"));
+    // Three files and four folders, and no temporary file.
+    assert_eq!(project.state().len(), 7);
+}
+
+#[test]
+fn a_file_that_changes_in_the_meantime_stops_the_patch() {
+    for file in ["a/one.aic", "new/folder/file.aic"] {
+        let project = write_project();
+        let path = project.path(file);
+        let other = "fn other() -> Int {\n    0\n}\n";
+        let write = move || fs::write(&path, other).expect("write in the meantime");
+        let response = with_fault(Fault::Meanwhile(Box::new(write)), || {
+            project.patch(PatchMode::Apply, write_operations())
+        });
+        assert!(!response.ok);
+        assert_eq!(response.conflicts[0].kind, "precondition");
+        assert_eq!(project.text(file), other);
+        assert!(!project.text("z/two.aic").contains("22"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_patched_file_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new(&[(MAIN, RESULT)]);
+    let path = project.path(MAIN);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("set the mode");
+    let response = project.patch(PatchMode::Apply, json!([function("f", json!("main"))]));
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+    let mode = fs::metadata(&path).expect("metadata").permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
