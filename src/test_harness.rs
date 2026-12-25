@@ -219,7 +219,7 @@ fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> 
     }
 
     let work = WorkDir::new("harness")?;
-    let program = TestProgram::compile(&front, path, work.path(), "run-pass-bin", settings)?;
+    let program = TestProgram::compile(&front, path, None, work.path(), "run-pass-bin", settings)?;
 
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");

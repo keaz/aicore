@@ -4026,11 +4026,7 @@ impl<'a> Generator<'a> {
         if !self.generating_entry_file_function() {
             return (0, 0);
         }
-        if let Some(source_map) = &self.source_map {
-            source_map.line_col(span.start)
-        } else {
-            (0, 0)
-        }
+        self.entry_line_col(span.start)
     }
 
     fn generating_entry_file_function(&self) -> bool {
@@ -4052,7 +4048,7 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) {
-        let (line, column) = self.span_line_col(span);
+        let [line, column] = self.panic_position(span, fctx);
         let outer = self.note_place(span.start, fctx);
         fctx.lines.push(format!(
             "  call void @aic_rt_panic(i8* {}, i64 {}, i64 {}, i64 {}, i64 {})",

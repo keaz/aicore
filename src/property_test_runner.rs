@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::{Arc, Mutex};
 
+use crate::codegen::EditedSource;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::driver::{has_errors, run_frontend_with_options};
 use crate::effects::every_effect_clause;
@@ -255,7 +256,7 @@ fn run_property_case(
     }
 
     let source = fs::read_to_string(&case.file)?;
-    let transformed = transform_source_for_property_case(&source, case)?;
+    let transformed = transform_source_for_property_case(&source, case);
     let binary = compile_property_case(&case.file, &transformed, settings)?;
 
     let case_seed = compute_case_seed(seed, &case.file, &case.name);
@@ -286,7 +287,7 @@ fn run_property_case(
             _ => failure,
         };
         let hint = shrunk.as_ref().and_then(|values| {
-            let hint = binary.debug_hint(&transformed, &case.params, values, settings)?;
+            let hint = binary.debug_hint(&transformed.text, &case.params, values, settings)?;
             Some(format!(" hint={hint}"))
         });
         return Err(CaseFailure {
@@ -315,13 +316,13 @@ fn run_property_case(
 
 fn compile_property_case(
     file: &Path,
-    transformed: &str,
+    transformed: &EditedSource,
     settings: &RunSettings,
 ) -> anyhow::Result<PropertyBinary> {
     let work = create_harness_temp_dir(file, "aicore-property-test")?;
 
     let test_file = work.path().join("property_case.aic");
-    fs::write(&test_file, transformed)?;
+    fs::write(&test_file, &transformed.text)?;
 
     let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
     if has_errors(&front.diagnostics) {
@@ -331,7 +332,14 @@ fn compile_property_case(
         );
     }
 
-    let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", settings)?;
+    let program = TestProgram::compile(
+        &front,
+        file,
+        Some(transformed),
+        work.path(),
+        "property-test-bin",
+        settings,
+    )?;
 
     Ok(PropertyBinary { work, program })
 }
@@ -794,9 +802,9 @@ fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
     parts
 }
 
-fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyhow::Result<String> {
+fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> EditedSource {
     let tests = TestFile::new(source);
-    let runnable = tests.runnable(&["std.io", "std.env", "std.testing"]);
+    let mut program = tests.runnable(&["std.io", "std.env", "std.testing"]);
     let test = tests.functions().iter().find(|it| it.name == case.name);
     let every_effect = every_effect_clause(test.map_or("", |it| it.signature.as_str()));
     let mut values = String::new();
@@ -812,8 +820,8 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
         .map(|it| format!("property_value_{it}"))
         .collect();
     let args = args.join(", ");
-    Ok(format!(
-        r#"{runnable}
+    program.text.push_str(&format!(
+        r#"
 fn main() -> Int {every_effect} {{
     let property_source = match env.get("AIC_PROP_SOURCE") {{
         Ok(text) => text,
@@ -834,7 +842,8 @@ fn main() -> Int {every_effect} {{
 }}
 "#,
         case.name
-    ))
+    ));
+    program
 }
 
 fn compute_case_seed(seed: u64, file: &Path, name: &str) -> u64 {
@@ -1181,6 +1190,18 @@ fn prop_long(x: Int) -> () effects { panic } {
         assert_eq!(
             of("prop_long").left,
             Some(format!("{:?}", "ab".repeat(400)))
+        );
+    }
+
+    #[test]
+    fn a_failed_assertion_has_the_position_of_its_call() {
+        let source = "fn half(n: Int) -> Int { n / 2 }\n\
+                      #[property] fn prop_one_line(a: Int) -> () { let b = half(a); assert(b < 200); }\n";
+        let report = run_file(source);
+        let details = failure(&report, "prop_one_line");
+        assert!(
+            details.contains("panic at 2:63: assert failed"),
+            "{details}"
         );
     }
 

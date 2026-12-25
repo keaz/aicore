@@ -24,10 +24,12 @@ use self::runtime::runtime_c_source;
 pub(crate) mod divisor_facts;
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
+pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod async_keep;
 mod debug_info;
+mod edited_source;
 mod generator_arbitrary;
 mod generator_arith;
 mod generator_borrow;
@@ -2406,9 +2408,24 @@ pub fn emit_llvm_with_resolution_and_options(
     file: &str,
     options: CodegenOptions,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_of_edited_source(program, resolution, file, options, None)
+}
+
+/// The program can panic at a position in the entry file. When that file has the text of
+/// `edited`, the message has the position in the file that `edited` comes from.
+pub(crate) fn emit_llvm_of_edited_source(
+    program: &ir::Program,
+    resolution: Option<&crate::resolver::Resolution>,
+    file: &str,
+    options: CodegenOptions,
+    edited: Option<&EditedSource>,
+) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
+    if let Some(edited) = edited {
+        gen.use_edited_source(edited);
+    }
     gen.generate();
     let mut attrs = BTreeMap::from([
         ("file".to_string(), json!(file)),
@@ -4273,6 +4290,7 @@ struct Generator<'a> {
     resolution: Option<&'a crate::resolver::Resolution>,
     file: &'a str,
     source_map: Option<SourceMap>,
+    edited: Option<edited_source::EditedPositions>,
     debug: Option<debug_info::DebugInfo>,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
 use crate::driver::{
     diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput,
@@ -210,7 +211,7 @@ fn run_attribute_case(
         anyhow::bail!("{}", diagnostics_pretty(&case.attribute_errors));
     }
     let source = fs::read_to_string(&case.file)?;
-    let transformed = transform_source_for_test(&source, &case.name)?;
+    let transformed = transform_source_for_test(&source, &case.name);
 
     let mut work = create_harness_temp_dir(&case.file, "aicore-attr-test")?;
 
@@ -219,7 +220,7 @@ fn run_attribute_case(
     }
 
     let test_file = work.path().join("test_case.aic");
-    fs::write(&test_file, transformed)?;
+    fs::write(&test_file, &transformed.text)?;
 
     let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
 
@@ -227,7 +228,14 @@ fn run_attribute_case(
         anyhow::bail!("attribute test typecheck failed: {:#?}", front.diagnostics);
     }
 
-    let program = TestProgram::compile(&front, &case.file, work.path(), "attr-test-bin", settings)?;
+    let program = TestProgram::compile(
+        &front,
+        &case.file,
+        Some(&transformed),
+        work.path(),
+        "attr-test-bin",
+        settings,
+    )?;
 
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");
@@ -283,16 +291,16 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
     Ok(WorkDir::create_in(&parent, prefix)?)
 }
 
-fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<String> {
+fn transform_source_for_test(source: &str, test_name: &str) -> EditedSource {
     let tests = TestFile::new(source);
     let test = tests.functions().iter().find(|it| it.name == test_name);
     let signature = test.map_or("", |it| it.signature.as_str());
-    Ok(format!(
-        "{}\nfn main() -> Int {} {{\n    {}();\n    0\n}}\n",
-        tests.runnable(&["std.io"]),
-        every_effect_clause(signature),
-        test_name
-    ))
+    let mut program = tests.runnable(&["std.io"]);
+    program.text.push_str(&format!(
+        "\nfn main() -> Int {} {{\n    {test_name}();\n    0\n}}\n",
+        every_effect_clause(signature)
+    ));
+    program
 }
 
 /// Whether `aic test` runs functions of a file with this text.
@@ -377,6 +385,48 @@ fn test_sum() -> () {
         }
     }
 
+    /// The runner adds imports, effects and `assert`, and gives `main` another name.
+    #[test]
+    fn a_position_does_not_depend_on_what_the_runner_adds() {
+        let dir = tempdir().expect("tempdir");
+        let source = r#"module panics; import std.traits; fn zero() -> Int { let z = 0; 1 / z }
+struct Pair { a: Int }
+impl Eq[Pair] {
+    fn eq(self: Pair, other: Pair) -> Bool { let same = self.a == other.a; same || early(self.a) }
+}
+fn early(n: Int) -> Bool { let z = n - n; n / (z + 1) < 0 }
+fn below_5(n: Int) -> Int effects { panic } { assert(n < 5); n }
+fn call(check: Fn(Bool) -> () effects { panic }) -> () effects { panic } { check(false); }
+fn main() -> Int { let z = 0; 2 / z }
+#[test] fn first_line() -> () { let _ = zero(); }
+#[test] fn of_main() -> () { let x = 1; let y = main(); assert_eq(x, y); }
+#[test] fn on_one_line() -> () { let a = 1; assert(a > 1); }
+#[test] fn generic() -> () { assert(true); assert_ne("a", "a"); }
+#[test] fn with_eq() -> () { assert_eq(Pair { a: below_5(1) }, Pair { a: 2 }); }
+#[test] fn argument() -> () { assert_eq(below_5(1), below_5(9)); }
+#[test] fn function_value() -> () { assert(true); call(assert); }
+"#;
+        fs::write(dir.path().join("panics.aic"), source).expect("write tests");
+        let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
+        let expected = [
+            ("first_line", " at 1:65: division_by_zero"),
+            ("of_main", " at 9:31: division_by_zero"),
+            ("on_one_line", " at 12:45: assert failed"),
+            ("generic", " at 13:44: assert_ne failed"),
+            ("with_eq", " at 14:30: assert_eq failed"),
+            ("argument", " at 7:47: assert failed"),
+            // The function value does not know who calls it.
+            ("function_value", ": assert failed"),
+        ];
+        assert_eq!(report.total, expected.len(), "{report:#?}");
+        for (name, position) in expected {
+            let case = report.cases.iter().find(|it| it.file.ends_with(name));
+            let details = &case.expect("case").details;
+            let message = format!("AICore panic{position}");
+            assert!(details.contains(&message), "{name}: {details}");
+        }
+    }
+
     #[test]
     fn transform_adds_the_assertions_and_a_main() {
         let source = r#"
@@ -388,7 +438,7 @@ fn test_addition() -> () {
 }
 "#;
 
-        let transformed = transform_source_for_test(source, "test_addition").expect("transform");
+        let transformed = transform_source_for_test(source, "test_addition").text;
         assert!(!transformed.contains("#[test]"));
         for name in ["fn assert(", "fn assert_eq[T](", "fn assert_ne[T]("] {
             assert!(transformed.contains(name), "{transformed}");

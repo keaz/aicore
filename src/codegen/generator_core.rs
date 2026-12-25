@@ -65,6 +65,7 @@ impl<'a> Generator<'a> {
             resolution,
             file,
             source_map,
+            edited: None,
             debug,
             diagnostics: Vec::new(),
             out: Vec::new(),
@@ -1371,6 +1372,7 @@ impl<'a> Generator<'a> {
         };
         fctx.lines.push("entry:".to_string());
         fctx.mem.param_modes = self.modes_of_symbol(func.symbol).to_vec();
+        self.take_position(func.symbol, &mut fctx);
 
         for (idx, param) in func.params.iter().enumerate() {
             let Some(ty) = sig.params.get(idx).cloned() else {
@@ -6305,6 +6307,7 @@ impl<'a> Generator<'a> {
 
             let llvm_name = mangle(&instance.mangled);
             self.hand_measure_over(Some(symbol), fctx);
+            self.pass_position(Some(symbol), span, fctx);
             if instance.ret == LType::Unit {
                 fctx.lines.push(format!(
                     "  call void @{}({})",
@@ -6408,6 +6411,7 @@ impl<'a> Generator<'a> {
         };
         self.finish_borrows(&values, fctx);
         self.hand_measure_over(call_symbol, fctx);
+        self.pass_position(call_symbol, span, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",

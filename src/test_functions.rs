@@ -3,6 +3,7 @@
 //! The tokens say what a test is. So line breaks, comments and strings do not
 //! matter, and a file with a syntax error keeps its tests: they fail with it.
 
+use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Token, TokenKind};
 use crate::parser;
@@ -127,13 +128,13 @@ impl<'a> TestFile<'a> {
     /// The file with functions that a new `main` can call: without the attributes of
     /// the tests, except those that can panic, with the effects of the assertions,
     /// and with another name for its own `main`.
-    pub(crate) fn runnable(&self, imports: &[&str]) -> String {
+    pub(crate) fn runnable(&self, imports: &[&str]) -> EditedSource {
         self.with_assertions(imports, self.edits.iter())
     }
 
     /// The file with the assertions that a test can call.
     pub(crate) fn checkable(&self) -> String {
-        self.with_assertions(&["std.io"], [].iter())
+        self.with_assertions(&["std.io"], [].iter()).text
     }
 
     fn kind(&self, index: usize) -> &TokenKind {
@@ -347,14 +348,14 @@ impl<'a> TestFile<'a> {
 
     /// The file with `edits`, and the assertions when it does not import `std.testing`,
     /// whose `assert`, `assert_eq` and `assert_ne` print structured reports. Each line
-    /// keeps its number, because the message of a panic has the position.
+    /// keeps its number.
     fn with_assertions<'e>(
         &self,
         imports: &[&str],
         edits: impl Iterator<Item = &'e Edit>,
-    ) -> String {
+    ) -> EditedSource {
         let mut edits = edits
-            .map(|edit| (edit.start, edit.end, edit.text.clone()))
+            .map(|edit| (edit.start..edit.end, edit.text.as_str()))
             .collect::<Vec<_>>();
         let has_module = matches!(self.kind(0), TokenKind::KwModule);
         let module_end = self
@@ -362,31 +363,29 @@ impl<'a> TestFile<'a> {
             .iter()
             .find(|token| has_module && matches!(token.kind, TokenKind::Semi))
             .map_or(0, |token| token.span.end);
-        for module in imports.iter().filter(|module| !self.imports(module)) {
-            let text = match module_end {
+        let missing = imports.iter().filter(|module| !self.imports(module));
+        let imports: Vec<_> = missing
+            .map(|module| match module_end {
                 0 => format!("import {module}; "),
                 _ => format!(" import {module};"),
-            };
-            edits.push((module_end, module_end, text));
-        }
+            })
+            .collect();
+        edits.extend(
+            imports
+                .iter()
+                .map(|it| (module_end..module_end, it.as_str())),
+        );
 
         // An import goes before an attribute at the start of the file.
-        edits.sort_by_key(|(start, end, _)| (*start, *end));
-        let mut out = String::new();
-        let mut copied = 0;
-        for (start, end, text) in edits {
-            out.push_str(&self.source[copied..start]);
-            out.push_str(&text);
-            copied = end;
-        }
-        out.push_str(&self.source[copied..]);
-        out.push('\n');
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        let mut program = EditedSource::new(self.source, &edits);
+        program.text.push('\n');
         if !self.imports("std.testing") {
             let missing = |(name, _): &&(&str, &str)| !self.has_function(name);
             let missing = ASSERTIONS.iter().filter(missing);
-            out.extend(missing.map(|(_, function)| *function));
+            program.push_helpers(missing.map(|(_, function)| *function));
         }
-        out
+        program
     }
 }
 

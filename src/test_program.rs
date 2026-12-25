@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::codegen::{
-    compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
-    CodegenOptions, CompileOptions, LinkOptions,
+    compile_with_clang_artifact_with_options, emit_llvm_of_edited_source, ArtifactKind,
+    CodegenOptions, CompileOptions, EditedSource, LinkOptions,
 };
 use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::ir;
@@ -115,6 +115,7 @@ impl TestProgram {
     pub(crate) fn compile(
         front: &FrontendOutput,
         source: &Path,
+        edited: Option<&EditedSource>,
         work: &Path,
         name: &str,
         settings: &RunSettings,
@@ -136,11 +137,12 @@ impl TestProgram {
             }
             None => None,
         };
-        let llvm = emit_llvm_with_resolution_and_options(
+        let llvm = emit_llvm_of_edited_source(
             &lowered,
             Some(&front.resolution),
             &front.file,
             CodegenOptions::default(),
+            edited,
         )
         .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
         let exe = work.join(name);
