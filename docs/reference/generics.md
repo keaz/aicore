@@ -17,7 +17,9 @@ where_item       = ident ":" trait_bounds ;
 type_args        = "[" type ("," type)* ","? "]" ;
 call_type_args   = "::" type_args ;   (* before a call's arguments: f::[Int](x) *)
 
-fn_decl          = "fn" ident generics? "(" ... ")" "->" type where_clause? ... ;
+fn_generics      = "[" fn_generic_param ("," fn_generic_param)* ","? "]" ;
+fn_generic_param = generic_param | "effect" ident ;    (* an effect variable *)
+fn_decl          = "fn" ident fn_generics? "(" ... ")" "->" type where_clause? ... ;
 struct_decl      = "struct" ident generics? "{" ... "}" ... ;
 enum_decl        = "enum" ident generics? "{" ... "}" ;
 trait_decl       = "trait" ident generics? supertraits? (";" | "{" (trait_method | trait_const)* "}") ;
@@ -82,6 +84,7 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method |
   - `Some(v)` => `Option[T]`
   - `None` => `Option[<?>]` until constrained
   - `Ok(v)` / `Err(e)` => `Result[T, E]` forms with partial inference until constrained
+- A function or method can have effect variables beside its type parameters: `fn twice[T, effect E](f: Fn(T) -> T effects { E }, x: T) -> T effects { E }`. They stand for the effects of the functions that a call hands over. A call never writes them, so `::[Int]` counts the type parameters only. [Effect variables](./effects.md#effect-variables) has the rules.
 - Generic function values cannot be used as first-class values without specialization (`E1282`): `let f: Fn(Int) -> Int = id;` fails for `fn id[T](x: T) -> T`. Wrap the call in a closure with concrete types: `|x: Int| -> Int { id(x) }`.
 - Concrete generic instantiations are recorded in IR metadata (`generic_instantiations`) with deterministic mangled keys.
 - Mangled keys escape each component and join the type arguments with `_S`: `pair[Int, Bool]` is `fn_pair_SInt_SBool`. Generic functions that share a bare name across modules (a user `first[T]` and a `first[T]` in another module) are recorded as separate instantiations; their keys include the function symbol as `#<symbol>`, escaped as `_x23_` (`fn_first_x23_1_SInt`).
@@ -465,6 +468,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - `where S::Item: Display` asks for a trait of the associated type. It can stand at functions, methods, `impl` blocks, structs, enums and traits. A call with another type is `E1258`.
 - `S: Source[Item = Int]` accepts only the types whose `Item` is `Int`, and inside of the function `S::Item` and `Int` are the same type. This form can stand in `[..]` and in `where`, at everything that has bounds, and the type can use other type parameters: `fn copy[T, S: Source[Item = T]](from: S, to: Vec[T]) -> Vec[T]`. A type with another `Item` is `E1348`.
 - `B: Source[Item = A::Item]` says that two associated types are the same.
+- An associated type can be a function type, and its [effects](./effects.md#effects-in-function-types) are a part of it. `S: Source[Item = Fn(Int) -> Int]` refuses a source with `type Item = Fn(Int) -> Int effects { io };` (`E1348`), and `S: Source[Item = Fn(Int) -> Int effects { E }]` with an [effect variable](./effects.md#effect-variables) accepts both.
 - Inference uses both directions: in `copy(numbers, list)` the type of `numbers` says what `T` is.
 
 ### Limits

@@ -1,0 +1,53 @@
+// The errors about effects in function types (VERIFY-T3, #492). `aic check` fails.
+import std.io;
+
+fn apply(rule: Fn(Int) -> Int, x: Int) -> Int {
+    rule(x)
+}
+
+fn shout(x: Int) -> Int effects { io } capabilities { io } {
+    print_int(x);
+    x
+}
+
+// E2016: `apply` takes pure functions, and `shout` prints.
+fn too_many() -> Int {
+    apply(shout, 1)
+}
+
+fn for_each[effect E](x: Int, action: Fn(Int) -> Int effects { E }) -> Int effects { E } {
+    action(x)
+}
+
+// E2001, E2009: `E` is `io` here, so the caller has it too.
+fn quiet() -> Int {
+    for_each(1, shout)
+}
+
+// E2002: a contract calls only pure functions.
+fn checked(x: Int, is_good: Fn(Int) -> Bool effects { io }) -> Int requires is_good(x) {
+    x
+}
+
+fn both[effect E](a: Option[Fn() -> Int effects { E }], b: Option[Fn() -> Int effects { E }]) -> Int {
+    1
+}
+
+// E2017: inside of `Option` the effects must be equal, so `E` has two values.
+fn two_values(a: Option[Fn() -> Int effects { io }], b: Option[Fn() -> Int]) -> Int {
+    both(a, b)
+}
+
+// E2019: the caller knows what `E` is, and has the capability for it.
+fn powerful[effect E](action: Fn() -> Int effects { E }) -> Int effects { E } capabilities { E } {
+    action()
+}
+
+// E2020: no parameter says what `E` is.
+fn unknown[effect E](x: Int) -> Int effects { E } {
+    x
+}
+
+fn main() -> Int {
+    0
+}

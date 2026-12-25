@@ -70,7 +70,8 @@
      struct invariant, and an empty one, `P {}`, in a struct invariant
      (write it in parentheses);
    - a tuple type or an `Fn` type as the target of an `impl`;
-   - a `where` clause after empty generics `[]`.
+   - a `where` clause after empty generics `[]`, or after generics that start
+     with an effect variable.
 
    Operator precedence, from lowest to highest. All binary operators are
    left associative. A range has at most one `..` or `..=`. A closure,
@@ -126,14 +127,14 @@ function_item      = "total"? "unsafe"? function_decl
                    | intrinsic_decl ;
 function_decl      = "fn" ident signature effects_clause? capabilities_clause?
                      contract* block ;
-signature          = generics? "(" param_list? ")" "->" type
-                   | "[" generic_list "]" "(" param_list? ")" "->" type where_clause ;
+signature          = fn_generics? "(" param_list? ")" "->" return_type
+                   | "[" fn_where_list "]" "(" param_list? ")" "->" return_type where_clause ;
 
 (* An extern declaration must state its effects (E2010); it takes no
    generics, capabilities or contracts. *)
-extern_decl        = "extern" string "fn" ident "(" param_list? ")" "->" type
+extern_decl        = "extern" string "fn" ident "(" param_list? ")" "->" return_type
                      effects_clause ";" ;
-intrinsic_decl     = "intrinsic" "fn" ident generics? "(" param_list? ")" "->" type
+intrinsic_decl     = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" return_type
                      effects_clause? capabilities_clause? ";" ;
 
 param_list         = param ( "," param )* ","? ;
@@ -141,6 +142,11 @@ param              = attribute* ident ":" type ;
 generics           = "[" generic_list? "]" ;
 generic_list       = generic_param ( "," generic_param )* ","? ;
 generic_param      = ident ( ":" bound_list )? ;
+(* Only functions and methods have effect variables (E2019). *)
+fn_generics        = "[" fn_generic_list? "]" ;
+fn_generic_list    = fn_generic_param ( "," fn_generic_param )* ","? ;
+fn_generic_param   = generic_param | "effect" ident ;
+fn_where_list      = generic_param ( "," fn_generic_param )* ","? ;
 bound_list         = bound ( "+" bound )* ;
 (* `Source[Item = Int]` also says what the associated type `Item` is. Another type
    argument, or a bound in the brackets, is an error (E1059). *)
@@ -156,8 +162,8 @@ contract           = "requires" head_expr | "ensures" head_expr ;
 (* Methods, in `impl` and `trait` blocks, may take a receiver first. *)
 method_decl        = "fn" ident method_signature effects_clause? capabilities_clause?
                      contract* block ;
-method_signature   = generics? "(" method_params? ")" "->" type
-                   | "[" generic_list "]" "(" method_params? ")" "->" type where_clause ;
+method_signature   = fn_generics? "(" method_params? ")" "->" return_type
+                   | "[" fn_where_list "]" "(" method_params? ")" "->" return_type where_clause ;
 method_params      = attribute* receiver ( "," param_list? )?
                    | param_list ;
 (* The comma between the receiver and the first parameter is required
@@ -216,7 +222,8 @@ impl_member        = attribute* ( visibility? ( impl_method | const_decl ) | imp
 impl_type          = "type" ident "=" type ";" ;
 impl_method        = ( "total" "unsafe"? | "async"? "unsafe"? ) method_decl ;
 
-(* `effect` is a name except before another name at the start of an item. *)
+(* `effect` is a name except before another name at the start of an item or in the
+   type parameters of a function. *)
 effect_decl        = "effect" ident ";" ;
 
 type_alias         = "type" ident generics? "=" type ";" ;
@@ -235,7 +242,11 @@ paren_type         = "(" ")" | "(" type ")" associated_path
    no type arguments (E1084). *)
 associated_path    = ( "::" ident )* ;
 dyn_type           = "dyn" module_path ;
-fn_type            = "Fn" "(" type_list? ")" "->" type ;
+fn_type            = "Fn" "(" type_list? ")" "->" return_type effects_clause? ;
+(* A clause after the type that a function returns belongs to that function. The
+   returned `Fn` type gets one in parentheses: `-> (Fn(Int) -> Int effects { io })`. *)
+return_type        = paren_type | "_" | dyn_type | module_path type_args? associated_path
+                   | "Fn" "(" type_list? ")" "->" return_type ;
 (* `a.util.Id` is the `Id` of the module `a.util`. `type_path` is the name of a struct,
    or of an enum with one of its variants. *)
 type_path          = module_path ( "::" ident )* ;
@@ -355,8 +366,8 @@ guard              = "if" expr_nb ;
 (* A closure body that starts with `{` is a block body, so the closure
    ends at the matching `}`. A closure with a return type needs a block
    body (E1074). *)
-closure_expr       = closure_params ( "->" type block | block | closure_body ) ;
-closure_nb         = closure_params ( "->" type block | block | closure_body_nb ) ;
+closure_expr       = closure_params ( "->" return_type block | block | closure_body ) ;
+closure_nb         = closure_params ( "->" return_type block | block | closure_body_nb ) ;
 closure_params     = "||" | "|" ( closure_param ( "," closure_param )* ","? )? "|" ;
 closure_param      = ident ( ":" type )? ;
 closure_body       = body_operand ( binary_op operand )* ( range_op binary_expr | logic_jump )?

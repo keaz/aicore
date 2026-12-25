@@ -23,6 +23,7 @@ Rules:
 - Result propagation `?` preserves the effects of its operand expression.
 - Standard effect set: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge` ([Effects reference](reference/effects.md#panic-and-divergence)).
 - A program can declare effects of its own: `effect db;` ([Declared effects](reference/effects.md#declared-effects)). Every rule here treats them like those of the language.
+- The effects of a function value are in its type, `Fn(Int) -> Int effects { io }`, and count where the value is called. A function with an effect variable, `[T, effect E]`, has the effects of the functions that it gets ([Effects in function types](reference/effects.md#effects-in-function-types)).
 - Capability tokens use the same names except `panic` and `diverge`, which grant no authority (`capabilities { panic }` is `E2007`).
 - `total fn` declares that a function returns for every input ([Total functions](reference/effects.md#total-functions)).
 - Effect declarations are canonicalized (sorted, without duplicates) during frontend loading.
@@ -67,6 +68,7 @@ Diagnostics:
 - `E2009`: missing capability authority for declared/transitive effects.
 - `E2010`: `extern` declaration without an `effects { ... }` clause (callers inherit extern effects; see `docs/reference/effects.md`).
 - `E2012`..`E2015`: a `total fn` breaks a totality rule (see `docs/reference/effects.md`).
+- `E2016`..`E2020`: effects in function types and effect variables (see `docs/reference/effects.md`).
 - `E2021`..`E2024`: a wrong `effect` declaration, a name of the language, an effect that callers cannot name, and one that no function has.
 
 Examples:
@@ -74,4 +76,5 @@ Examples:
 - Valid capability+protocol usage: `examples/verify/capability_protocol_ok.aic`
 - Invalid capability usage: `examples/verify/capability_missing_invalid.aic`
 - Invalid protocol usage: `examples/verify/file_protocol_invalid.aic`
+- Effects in function types: `examples/core/effect_polymorphism.aic` (valid) and `examples/core/effect_polymorphism_invalid.aic` (the errors)
 - Extern effects: `examples/core/extern_effects.aic` (valid) and `examples/core/extern_effects_pure_caller_invalid.aic` (`E2001`)

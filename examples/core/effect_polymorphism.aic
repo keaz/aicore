@@ -1,0 +1,105 @@
+// Effects in function types (VERIFY-T3, #492). The type of a function value says
+// which effects a call of it can have, and an effect variable passes them on.
+// Prints the lines at the end of the file. The exit code is 0.
+import std.io;
+import std.panic;
+import std.vec;
+
+/// The payments of the shop.
+effect payment;
+
+type Order = Int;
+
+/// Pure: whoever passes a function here knows that it only computes.
+fn price_of(order: Order, rule: Fn(Order) -> Int) -> Int {
+    rule(order)
+}
+
+/// `E` is what `action` does, whatever that is.
+fn for_each[T, effect E](items: Vec[T], action: Fn(T) -> () effects { E }) -> () effects { E } {
+    for item in items {
+        action(item);
+    };
+}
+
+fn compose[A, B, C, effect E, effect F](
+    first: Fn(A) -> B effects { E },
+    second: Fn(B) -> C effects { F }
+) -> (Fn(A) -> C effects { E, F }) {
+    |x| second(first(x))
+}
+
+/// A field has fixed effects. A handler can have fewer.
+struct Handler {
+    name: String,
+    run: Fn(Order) -> Int effects { io, payment },
+}
+
+fn charge(order: Order) -> Int effects { payment } capabilities { payment } {
+    order * 10
+}
+
+fn handle(handler: Handler, order: Order) -> Int effects { io, payment } capabilities { io, payment } {
+    let run = handler.run;
+    run(order)
+}
+
+/// Only returns a function that prints, so it has no effect itself.
+fn logger(prefix: Int) -> (Fn(Int) -> Int effects { io }) {
+    |x| { print_int(prefix + x); x }
+}
+
+/// A method of a trait can have an effect variable too.
+trait Source[T] {
+    fn feed[effect E](self: T, sink: Fn(Int) -> Int effects { E }) -> Int effects { E };
+}
+
+struct Queue { first: Int, second: Int }
+
+impl Source[Queue] {
+    fn feed[effect E](self: Queue, sink: Fn(Int) -> Int effects { E }) -> Int effects { E } {
+        sink(self.first) + sink(self.second)
+    }
+}
+
+/// `catch` takes the panic of the closure away, so `panic` is no effect here.
+fn safe_divide(a: Int, b: Int) -> Int {
+    let result = panic.catch(|| if b == 0 { panic("no divisor") } else { a / b });
+    result.unwrap_or(-1)
+}
+
+fn main() -> Int effects { io, payment } capabilities { io, payment } {
+    // Pure closures, and a function with effects as a value.
+    print_int(price_of(7, |order| order * 3));
+    let handlers = [
+        Handler { name: "free", run: |order| 0 },
+        Handler { name: "paid", run: charge },
+        Handler { name: "loud", run: |order| { print_int(order); charge(order) } },
+    ];
+    for_each(handlers, |handler| print_int(handle(handler, 4)));
+
+    // `E` is empty in the first call of `feed` and `io` in the second.
+    let queue = Queue { first: 1, second: 2 };
+    print_int(queue.feed(|x| x * 100));
+    print_int(queue.feed(logger(1000)));
+
+    let priced = compose(|order: Order| order + 1, charge);
+    print_int(priced(1));
+
+    print_int(vec.fold_vec([1, 2, 3], 0, |sum, x| sum + x));
+    print_int(safe_divide(129, 3) + safe_divide(9, 0));
+    0
+}
+
+// 21
+// 0
+// 40
+// 4
+// 40
+// 300
+// 1001
+// 1002
+// 3
+// 20
+// 6
+// 42

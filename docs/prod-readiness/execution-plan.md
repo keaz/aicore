@@ -652,7 +652,11 @@ Notes:
   - *Private targets:* the command gives test functions for the file of the target (new kind `module-tests`), and an error with `--emit-dir`. The program must pass `aic check`.
   - *Limits:* no parameters that are functions, `RefMut` or types with a `drop` method. The command writes no `#[property]` tests: a property gets 100 values from -100 to 100 and cannot refuse one, so a `requires n >= 1000` would never see a value that it accepts.
   - No new codes; `E4018` and `E4019` are free again. Example `examples/verify/generated_tests/`, which `scripts/ci/examples.sh` runs with `aic test`.
-- **5.6** Using a function that has effects as a value reports `E1283` today.
+- **5.6** The type of a function value has its effects: `Fn(Int) -> Int effects { io }`. [Effects](../reference/effects.md#effects-in-function-types) has the rules.
+  - *Decisions:* a `Fn` type without a clause is pure. An effect counts where a value is called. A value with fewer effects fits where more are allowed, and inside of a type the effects are equal. A function has the effects of its arguments through a variable, `[T, effect E]`, that a call never writes. Types have no effect variables.
+  - *Library:* every function of `std` that calls its argument has such a variable. `panic.catch`, tasks and `serve_requests` take `panic` away.
+  - *Limit:* `iter.map` and `iter.filter` take pure functions only, because the iterator has no place for the effects.
+  - `E1283` is retired. Codes `E2016`, `E2017`, `E2019`, `E2020`. Examples `examples/core/effect_polymorphism.aic` (prints 42 last) and `effect_polymorphism_invalid.aic`.
 - **5.7** A program declares effects of its own: `pub effect db;`. [Effects](../reference/effects.md#declared-effects) has the rules.
   - *Decisions:* an effect belongs to its module, so equal names in two modules are two effects, and a caller imports the module of the effect. It needs the capability with its name. It does not include other effects, and the names of the language are taken (`E2022`). A function cannot be more visible than its effects (`E2023`).
   - *Checks:* the names in the clauses of methods and of trait methods are now checked too (`E2003`, `E2004`, `E2007`, `E2008`); before, a misspelt effect there passed `aic check`.

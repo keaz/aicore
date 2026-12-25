@@ -28,7 +28,8 @@ These names are contextual keywords. They are ordinary identifiers except in one
 - `total` directly before `fn` or `unsafe fn` marks a total function.
 - `as` after an operand starts a cast.
 - `Fn` before `(` in a type starts a function type.
-- `effect` before a name at the start of an item declares an [effect](./effects.md#declared-effects).
+- `effect` before a name at the start of an item declares an [effect](./effects.md#declared-effects). In the type parameters of a function or method (`[T, effect E]`) it declares an [effect variable](./effects.md#effect-variables).
+- An `effects` clause after a `Fn` type belongs to that type, except where the type is what a function returns: `fn f() -> Fn() -> Int effects { io }` gives the clause to `f`. Write `-> (Fn() -> Int effects { io })` to give it to the type.
 - `self` without `: Type` as the first method parameter is the receiver. A `,` separates it from the next parameter, as between any two parameters: `fn plus(self, n: Int)`. A missing `,` is `E1024` with a fix that inserts it.
 
 ```ebnf
@@ -74,11 +75,11 @@ function_item  = "total"? "unsafe"? function_decl
                | intrinsic_decl ;
 function_decl  = "fn" ident signature effects_clause? capabilities_clause?
                  contract* block ;
-signature      = generics? "(" param_list? ")" "->" type
-               | "[" generic_list "]" "(" param_list? ")" "->" type where_clause ;
-extern_decl    = "extern" string "fn" ident "(" param_list? ")" "->" type
+signature      = fn_generics? "(" param_list? ")" "->" return_type
+               | "[" fn_where_list "]" "(" param_list? ")" "->" return_type where_clause ;
+extern_decl    = "extern" string "fn" ident "(" param_list? ")" "->" return_type
                  effects_clause ";" ;
-intrinsic_decl = "intrinsic" "fn" ident generics? "(" param_list? ")" "->" type
+intrinsic_decl = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" return_type
                  effects_clause? capabilities_clause? ";" ;
 
 struct_decl    = "struct" ident generics? struct_body ;

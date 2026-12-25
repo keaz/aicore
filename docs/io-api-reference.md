@@ -259,7 +259,7 @@ fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net }
 fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }
 fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
 fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }
-fn serve_requests(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView) -> Result[Int, ServerError] effects { net }
+fn serve_requests[effect E](conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[Int, ServerError] effects { net, E }
 fn close[S: TcpSocket](socket: S) -> Result[Bool, ServerError] effects { net }
 fn response(status: UInt16, headers: Map[String, String], body: String) -> ResponseView
 fn text_response(status: UInt16, body: String) -> ResponseView
@@ -969,8 +969,8 @@ struct RetryResult[T] {
 }
 
 fn default_retry_config() -> RetryConfig
-fn retry[T](config: RetryConfig, operation: Fn() -> Result[T, String]) -> RetryResult[T] effects { time, rand }
-fn with_timeout[T](timeout_ms: Int, operation: Fn() -> T) -> Result[T, String] effects { time }
+fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E }
+fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E }
 ```
 
 Notes:
@@ -1018,12 +1018,12 @@ struct PoolStats {
     destroyed: Int,
 }
 
-fn new_pool[T](
+fn new_pool[T, effect E](
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-    health_check: Fn(T) -> Bool,
-    destroy: Fn(T) -> (),
-) -> Result[Pool[T], PoolError] effects { concurrency }
+    create: Fn() -> Result[T, PoolError] effects { E },
+    health_check: Fn(T) -> Bool effects { E },
+    destroy: Fn(T) -> () effects { E },
+) -> Result[Pool[T], PoolError] effects { concurrency, E }
 
 fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency }
 fn release[T](conn: PooledConn[T]) -> () effects { concurrency }
@@ -1034,7 +1034,8 @@ fn close_pool[T](pool: Pool[T]) -> () effects { concurrency }
 
 Notes:
 
-- Use typed callback bindings (`Fn() -> Result[Conn, PoolError]`, etc.) and a typed `pool_result: Result[Pool[Conn], PoolError]` binding for stable inference.
+- The pool calls the three functions in a thread of its own, so their effects count for the caller of `new_pool` and not for `acquire`.
+- Use typed callback bindings (`Fn() -> Result[Conn, PoolError] effects { net }`, etc.) and a typed `pool_result: Result[Pool[Conn], PoolError]` binding for stable inference.
 - `discard(...)` is for broken resources; it destroys and rotates capacity.
 - `pool_stats(...)` is safe for runtime observability and CI assertions. It returns all-zero stats when the manager does not answer within 20 ms; retry when that matters.
 - Every `acquire(...)` round and `pool_stats(...)` call opens a reply channel and closes it before returning, which frees its runtime slot, so a process can make any number of these calls. See `docs/io-runtime/connection-pool.md#channel-usage`.

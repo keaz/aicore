@@ -95,11 +95,12 @@ struct IntRwLock { handle: Int }
 
 Typechecker compatibility rule: `std.concurrent.spawn`, `spawn_named`, `scope_spawn`, `send`, and `try_send`
 enforce that payload type `T` is `Send` at compile time, while keeping stable public signatures. The same holds for `try_spawn`, `try_spawn_named` and `try_scope_spawn`.
+A task runs its closure later, so the effects of the closure count for the function that starts the task, except `panic`: `join` returns a panic as `Err(Panic)` ([Effect variables](reference/effects.md#effect-variables)).
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
 ```aic fragment
-fn try_spawn[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
-fn try_spawn_named[T](name: String, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
+fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
+fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn task_handle_u32[T](task: Task[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
@@ -107,8 +108,8 @@ fn scope_handle_u32(scope: Scope) -> Result[ConcurrencyHandleU32, ConcurrencyErr
 fn sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 fn receiver_handle_u32[T](rx: Receiver[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 
-fn try_scoped[T](f: Fn(Scope) -> T) -> Result[T, ConcurrencyError] effects { concurrency }
-fn try_scope_spawn[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency }
+fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E }
+fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
@@ -178,7 +179,7 @@ fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effect
 fn atomic_load_bool(a: AtomicBool) -> Bool effects { concurrency }
 fn atomic_store_bool(a: AtomicBool, value: Bool) -> () effects { concurrency }
 fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency }
-fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency }
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E }
 fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency }
 fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }
 

@@ -12,6 +12,8 @@ capabilities_clause = "capabilities" "{" capability_name ("," capability_name)* 
 effect_name     = module_path ;   (* `io`, `db`, or with the module: `storage.db` *)
 capability_name = module_path ;
 effect_decl     = "effect" ident ";" ;
+effect_param    = "effect" ident ;            (* after the type parameters: `[T, effect E]` *)
+fn_type         = "Fn" "(" ( type ("," type)* )? ")" "->" type effects_clause? ;
 
 fn_decl         = "total"? "unsafe"? "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
 async_fn_decl   = "async" "fn" ident ... "->" type effects_clause? capabilities_clause? ... block ;
@@ -33,7 +35,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - unknown capability names are rejected
   - duplicate capability names are rejected
   - accepted capability sets are sorted deterministically
-- Direct-call rule: callee declared effects must be a subset of caller declared effects.
+- Direct-call rule: callee declared effects must be a subset of caller declared effects. For a function value they are in [its type](#effects-in-function-types).
 - Trait rule: a method of an `impl` can have fewer effects than the method of the trait, but not more (`E1108`). Which of the two sets a call needs is in [Default method bodies](./generics.md#default-method-bodies).
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
 - Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`). A method needs the effects, but no `capabilities`: only free functions and the default bodies of trait methods are checked for them.
@@ -50,7 +52,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - `FileHandle`: `file_read_line`, `file_write_str`, terminal `file_close`
   - TCP/UDP/process handles (`TcpStream`, `UdpSocket`, `ProcHandle`): terminal lifecycle via `tcp_close`, `udp_close`, `wait`, `kill`
   - async net operation handles: terminal wait via `async_wait_int` / `async_wait_string`
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), and `E2021`..`E2024` for [declared effects](#declared-effects).
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), and `E2021`..`E2024` for [declared effects](#declared-effects).
 
 ## Declared effects
 
@@ -102,6 +104,104 @@ fn main() -> Int { 0 }
 `aic check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `aic doc`, `aic context` and the hover of the language server show it at every function with the effect.
 
 `examples/core/user_effects/` is a runnable project with two effects in two modules; its `src/main_invalid.aic` shows the errors.
+
+## Effects in function types
+
+The type of a function value says which effects a call of the value can have (#492):
+
+```aic
+import std.io;
+
+fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
+
+struct Button { on_click: Fn(Int) -> Int effects { io }, clicks: Int }
+
+fn click(b: Button) -> Int effects { io } capabilities { io } {
+    let act = b.on_click;
+    act(b.clicks)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let shout = |x: Int| { print_int(x); x };     // Fn(Int) -> Int effects { io }
+    click(Button { on_click: shout, clicks: apply(|x| x + 1, 1) })
+}
+```
+
+- `Fn(Int) -> Int` without a clause is a pure function, as `fn f(x: Int) -> Int` is. `apply(shout, 1)` is `E2016`.
+- **The effects count where the value is called**, and not where a closure is written. `click` needs `io`, because it calls `act`. A function that only returns a closure with `io` does not.
+- A closure has no clause of its own (`E2019`). Its effects come from its body, as its return type can.
+- A function with effects can be a value like every other one. Its clause is a part of the type of the value.
+- A call of a value follows the rules for a call by name: `E2001`, the capability (`E2009`), and contracts, which can call only pure values (`E2002`). A `total fn` cannot call a value at all (`E2013`), because no type says that a function ends.
+- `panic` and `diverge` are effects here too: a closure that calls `panic(..)` is not pure.
+
+**Fewer effects fit.** A value can go where its type allows more effects than the value has: into a parameter, a `let` with a type, an assignment, a field, a result, behind a `Ref`, and into a part of a literal whose type is known, such as `Some(|x| x)` for `Option[Fn(Int) -> Int effects { io }]`. **Inside of a type the effects must be equal.** A finished `Vec[Fn() -> Int]` is no `Vec[Fn() -> Int effects { io }]`, as a `Vec[UInt8]` is no `Vec[Int]`. The same holds for the parameters and the result of a `Fn` type: `Fn(Fn() -> Int) -> Int` and `Fn(Fn() -> Int effects { io }) -> Int` are two types.
+
+The paths of an `if` or a `match`, the `break` values of a `loop` and the elements of a list literal have all effects together: `if quiet { plain } else { shout }` has `io`. For a trait, function types that differ only in their effects are one type, so two `impl` blocks for them are `E1351`.
+
+**A clause after the return type of a function belongs to that function.** Parentheses give it to a `Fn` type that is returned:
+
+```aic
+import std.io;
+
+fn printer(prefix: Int) -> (Fn(Int) -> Int effects { io }) {
+    |x| { print_int(prefix + x); x }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let show = printer(100);
+    show(1) - 1
+}
+```
+
+A `Fn` type has no `capabilities` clause. Whoever calls the value needs the capability for each of its effects.
+
+`E2016` has a fix that adds the effects to the type of a parameter or a `let` in the same file. When the function does not have them itself yet, a second run of `aic diag apply-fixes` adds its clause.
+
+```aic error=E2016
+import std.io;
+
+fn twice(f: Fn(Int) -> Int) -> Int { f(1) + f(2) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    twice(|x| { print_int(x); x })
+}
+```
+
+### Effect variables
+
+A function that calls a value for its caller often does not care which effects the value has. It says so with an effect variable, `effect E`, after its type parameters:
+
+```aic
+import std.io;
+import std.vec;
+
+fn each[T, effect E](items: Vec[T], f: Fn(T) -> () effects { E }) -> () effects { E } {
+    for item in items { f(item); };
+}
+
+fn total(items: Vec[Int]) -> Int { vec.fold_vec(items, 0, |sum, x| sum + x) }   // no effects
+
+fn main() -> Int effects { io } capabilities { io } {
+    let items = [20, 22];
+    each(items, |x| print_int(x));      // `E` is `io`
+    total(items) - 42                   // the variable of `fold_vec` is empty
+}
+```
+
+- The variable can stand in the `effects` of the function and in the `Fn` types of its signature and body, alone or beside other names: `effects { concurrency, E }`. In the function it is an effect like others: a call of `f` needs it.
+- A call never writes it. `each::[Int](items, f)` has one type argument. The compiler takes the smallest set that fits: all effects of the arguments whose types name `E`, without the names that stand beside `E` there.
+- Two arguments can need two values, because inside of a type the effects must be equal: `a: Option[Fn() -> Int effects { E }]` and `b: Option[Fn() -> Int effects { E }]` with `io` in one and nothing in the other. That is `E2017`.
+- It is no capability (`E2019`). The caller knows what `E` is, and needs the capability.
+- Some parameter type must use it, otherwise no call can say what it is (`E2020`). The associated type of a bound can say it too: `S: Source[Item = Fn(Int) -> Int effects { E }]`.
+- A method and a method of a trait can have effect variables. The method of the `impl` has the same number of them, and they go by their place, not by their name.
+- Structs, enums, traits, `impl` heads and `type` aliases have none (`E2019`). A field has fixed effects, or the type parameter of the struct is the whole function type: `Holder[Fn() -> Int effects { db }]`.
+- A function with an effect variable cannot be a value (`E1282`), as a generic one cannot. Wrap the call in a closure.
+
+`std` uses effect variables where it takes a function: `Option`, `Result`, `std.vec`, `std.retry`, `std.concurrent`, `std.pool` and `std.http_server`. A task, a pool or a server runs its closure later and in another thread. The effects count for the function that hands the closure over. `panic.catch`, the functions that start a task and the HTTP server take the effect `panic` away, because no panic leaves them: `body: Fn() -> T effects { panic, E }` with `effects { E }` for the function.
+
+`iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
+
+`examples/core/effect_polymorphism.aic` runs, and `examples/core/effect_polymorphism_invalid.aic` shows the errors.
 
 ## Foreign (`extern`) functions
 
