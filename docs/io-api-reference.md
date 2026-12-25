@@ -774,6 +774,8 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net }
+fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
@@ -851,8 +853,9 @@ Notes:
 - `tls_connect` / `tls_upgrade` are explicit hostname-aware wrappers for StartTLS-style upgrades over existing TCP handles.
 - With `verify_server: true`, the host name is matched against `subjectAltName` DNS entries only, never the subject CN, on OpenSSL 3.x and 4.x alike; a CN-only certificate fails with `TlsError::HostnameMismatch`. Supported OpenSSL versions: see `docs/std-api/tls.md`.
 - `tls_connect_addr` performs TCP connect + TLS handshake in one call, and `timeout_ms` is the limit for both together.
-- `tls_accept` / `tls_accept_timeout` provide server-side TLS wrapping over listener handles. The limit counts for the wait for a client, and then again for the handshake, so a client that sends nothing cannot hold the server.
-- `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have no limit for the handshake.
+- `tls_accept` / `tls_accept_timeout` provide server-side TLS wrapping over listener handles. The limit counts for the wait for a client, and then again for the handshake. The other clients wait in that time.
+- `tls_accept_stream` makes the handshake as a server on a connection of `tcp_accept`. A server for more than one client calls it in a task of the connection, so a client that sends nothing holds only its own task: [server example](std-api/tls.md#server-example-many-clients).
+- `tls_connect_timeout` makes the handshake as a client on an open connection, with a limit. `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
 - A handshake that the other side ends gives `TlsError::ConnectionClosed`.
 - A stream or listener that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is only for a wrong argument or configuration, and for a build without TLS.
 - `tls_recv_exact*` and `tls_recv_framed*` take everything or nothing, as in `std.net`, and return `TlsError::Timeout` when the time is over. The functions of `ByteStream` do the same for both kinds of streams.

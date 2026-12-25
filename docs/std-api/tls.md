@@ -83,6 +83,8 @@ fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net }
 
+fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 
@@ -239,6 +241,46 @@ fn main() -> Int effects { net } capabilities { net } {
 }
 ```
 
+## Server Example (many clients)
+
+The loop only accepts connections. Each client makes its handshake in a task of its own, so one that sends nothing holds nobody else. A closure keeps what it holds (`E1327`), so the connection goes to the task through a channel.
+
+```aic
+module docs.std_api.tls_server;
+
+import std.concurrent;
+import std.fs;
+import std.net;
+import std.option;
+import std.tls;
+
+fn answer(connections: Receiver[TcpStream], config: TlsConfig) -> () effects { net, concurrency } {
+    let Ok(connection) = recv(connections) else { return };
+    let Ok(client) = tls_accept_stream(connection, config, 5000) else { return };
+    let _sent = tls_send(client, "hello");
+}
+
+fn main() -> Int effects { net, fs, concurrency, diverge } capabilities { net, fs, concurrency } {
+    let Ok(certificate) = fs.read_text("server_cert.pem") else { return 1 };
+    let Ok(key) = fs.read_text("server_key.pem") else { return 1 };
+    let config = TlsConfig {
+        verify_server: false,
+        ca_cert_pem: None(),
+        client_cert_pem: Some(certificate),
+        client_key_pem: Some(key),
+        server_name: None(),
+    };
+    let Ok(listener) = tcp_listen("127.0.0.1:9443") else { return 1 };
+    while true {
+        let Ok(connection) = tcp_accept(listener, 60000) else { continue };
+        let Ok((gives, takes)) = try_buffered_channel::[TcpStream](1) else { continue };
+        let _sent = send(gives, connection);
+        let _task = try_spawn(|| -> () { answer(takes, config) });
+    };
+    0
+}
+```
+
 ## Server Example (accept wrapper)
 
 ```aic
@@ -310,7 +352,8 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_recv` / `tls_recv_bytes` surface peer EOF/close as `TlsError::ConnectionClosed`; timeout remains the non-close path (`TlsError::Timeout`).
 - `tls_recv_exact*`, `tls_recv_framed*` and the functions of `ByteStream` with these names take everything or nothing. A call that fails leaves the bytes that came in the stream, also the length of a frame. So the same call can come again after a `Timeout`, and `tls_recv_bytes` can read the part.
 - A stream that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is for a wrong argument or configuration.
-- The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have no limit for the handshake.
+- The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect_timeout` has a limit for the handshake on an open connection; `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
+- `tls_accept_timeout` serves one client at a time: while one makes its handshake, or sends nothing, the others wait. A server for more than one client calls `tcp_accept`, and `tls_accept_stream` in a task of the connection. The server example below does that.
 - `tls_close` takes the `TlsStream` over. Using it afterwards is `E1277`.
 - `TlsStream` also participates in runtime handle cleanup on scope drop (RAII close path).
 - `ByteStream` provides protocol-agnostic byte I/O by adapting `TcpStream` and `TlsStream`.

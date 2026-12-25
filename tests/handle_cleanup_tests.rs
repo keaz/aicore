@@ -1748,7 +1748,7 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     println_str(of_io(io.stream_copy(io.tcp_reader(s2.second(), 6, 2000), io.stdout_writer())));
     println_str(of_io(io.write_stream(io.tcp_writer(s2.second()), "x")));
 
-    println_str(f"{of_tls(tls_connect_with_config(s2.second(), unsafe_insecure_tls_config(None())))} {of_tls(tls_accept_timeout(l2.second(), server_config(), 10))}");
+    println_str(f"{of_tls(tls_connect_with_config(s2.second(), unsafe_insecure_tls_config(None())))} {of_tls(tls_accept_timeout(l2.second(), server_config(), 10))} {of_tls(tls_accept_stream(s2.second(), server_config(), 10))}");
     tcp(l2, s2);
     udp_all(u2);
     tls_all(a2);
@@ -1763,13 +1763,56 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     assert_program(
         dir.path(),
         &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
-        "unreadok; end; ok ok ok ok; invalid input; invalid input; closed closed; \
+        "unreadok; end; ok ok ok ok; invalid input; invalid input; closed closed closed; \
          closed closed closed; closed closed closed; closed closed closed closed; \
          closed closed closed closed; closed closed closed; closed closed closed; never open; \
          invalid input invalid input invalid input; invalid input invalid input invalid input; \
          invalid input invalid input invalid input invalid input; \
          invalid input invalid input invalid input invalid input; \
          invalid input invalid input invalid input; invalid input invalid input invalid input",
+    );
+}
+
+/// A server that makes each handshake in a task of the connection answers the other clients while
+/// silent ones wait.
+#[test]
+fn a_silent_client_does_not_hold_a_tls_server() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn answers(connection: Receiver[TcpStream]) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    let Ok(s) = recv(connection) else { return "no connection"; };
+    let Ok(client) = tls_accept_stream(s, server_config(), 20000) else { return "no handshake"; };
+    match tls_send(client, "hello") { Ok(_) => "answered", Err(err) => tls_error(err) }
+}
+fn serves(l: TcpListener, count: Int) -> () effects { net, concurrency } capabilities { net, concurrency } {
+    for _ in 0..count {
+        // A channel gives the connection to the task for good.
+        let Ok((gives, takes)) = try_buffered_channel::[TcpStream](1) else { return; };
+        let _ = send(gives, accepted(l));
+        let _task = try_spawn(|| -> String { answers(takes) });
+    }
+}
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let l = listener();
+    let other = l.second();
+    let _server = try_spawn(|| -> () { serves(other, 5) });
+    let start = monotonic_ms();
+    let _silent = (stream(address(l)), stream(address(l)), stream(address(l)));
+    for _ in 0..2 {
+        let config = unsafe_insecure_tls_config(Some("localhost"));
+        println_str(match tls_connect_timeout(stream(address(l)), config, 10000) {
+            Ok(client) => match tls_recv(client, 16, 10000) { Ok(text) => text, Err(err) => tls_error(err) },
+            Err(err) => tls_error(err),
+        });
+    };
+    println_str(if monotonic_ms() - start < 9000 { "in time" } else { "late" });
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        "hello; hello; in time",
     );
 }
 
@@ -1792,6 +1835,9 @@ fn drips(s: TcpStream) -> String effects { net, time } capabilities { net, time 
     };
     "closed"
 }
+fn shown(result: Result[TlsStream, TlsError]) -> String {
+    match result { Ok(_) => "good", Err(ProtocolError) => "wrong argument", Err(err) => tls_error(err) }
+}
 fn accepts(l: TcpListener, timeout_ms: Int) -> String effects { net } capabilities { net } {
     match tls_accept_timeout(l, server_config(), timeout_ms) { Ok(_) => "accepted", Err(err) => tls_error(err) }
 }
@@ -1806,6 +1852,13 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     let start = monotonic_ms();
     println_str(f"{connects(l, 300)} {in_time(start)}");
     let _gone = accepted(l);
+    let config = unsafe_insecure_tls_config(Some("localhost"));
+    let start = monotonic_ms();
+    let silent = tls_connect_timeout(stream(address(l)), config, 300);
+    println_str(f"{shown(silent)} {in_time(start)}");
+    let _gone = accepted(l);
+    println_str(shown(tls_connect_timeout(stream(address(l)), config, -1)));
+    println_str(shown(tls_accept_stream(accepted(l), server_config(), -1)));
 
     let silent = stream(address(l));
     let start = monotonic_ms();
@@ -1834,7 +1887,8 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     assert_program(
         dir.path(),
         &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
-        "timeout in time; timeout in time; closed; timeout in time; closed; closed; timeout; connected; accepted",
+        "timeout in time; timeout in time; wrong argument; wrong argument; \
+         timeout in time; closed; timeout in time; closed; closed; timeout; connected; accepted",
     );
 }
 

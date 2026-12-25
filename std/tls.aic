@@ -238,6 +238,32 @@ intrinsic fn aic_tls_accept_intrinsic(
     has_client_key_pem: Bool,
     timeout_ms: Int,
 ) -> Result[Int, TlsError] effects { net };
+/// The runtime part of `tls_accept_stream`.
+intrinsic fn aic_tls_accept_stream_intrinsic(
+    tcp_fd: Int,
+    verify_server: Bool,
+    ca_cert_pem: String,
+    has_ca_cert_pem: Bool,
+    client_cert_pem: String,
+    has_client_cert_pem: Bool,
+    client_key_pem: String,
+    has_client_key_pem: Bool,
+    timeout_ms: Int,
+) -> Result[Int, TlsError] effects { net };
+/// The runtime part of `tls_connect_timeout`.
+intrinsic fn aic_tls_connect_timeout_intrinsic(
+    tcp_fd: Int,
+    verify_server: Bool,
+    ca_cert_pem: String,
+    has_ca_cert_pem: Bool,
+    client_cert_pem: String,
+    has_client_cert_pem: Bool,
+    client_key_pem: String,
+    has_client_key_pem: Bool,
+    server_name: String,
+    has_server_name: Bool,
+    timeout_ms: Int,
+) -> Result[Int, TlsError] effects { net };
 /// `aic_tls_send_intrinsic` in `std.tls`.
 ///
 /// ## Example
@@ -566,7 +592,7 @@ fn option_present(value: Option[String]) -> Bool {
 /// Makes the TLS handshake as a client on an open TCP connection. `stream` cannot be used after
 /// that: the TLS stream has the connection, and a handshake that fails closes it.
 ///
-/// The handshake has no time limit. `tls_connect_addr` has one.
+/// The handshake has no time limit. `tls_connect_timeout` and `tls_connect_addr` have one.
 ///
 /// ## Errors
 /// `ConnectionClosed` when the peer ends the connection or the program closed `stream`, and
@@ -592,7 +618,7 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
 }
 
 /// `tls_connect_with_config` with `hostname` as the server name. The handshake has no time limit;
-/// `tls_connect_addr` has one.
+/// `tls_connect_timeout` has one.
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let applied = TlsConfig {
         verify_server: config.verify_server,
@@ -635,9 +661,89 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
     }
 }
 
+/// Makes the TLS handshake as a client on an open TCP connection, for example after the command
+/// of a protocol that starts without TLS. The handshake takes at most `timeout_ms`. `stream`
+/// cannot be used after that: the TLS stream has the connection, and a handshake that fails
+/// closes it.
+///
+/// ## Errors
+/// `Timeout` when the time is over, and the errors of `tls_connect_with_config`. A negative
+/// limit is `ProtocolError`.
+fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
+    let raw = aic_tls_connect_timeout_intrinsic(
+        stream.handle,
+        config.verify_server,
+        option_text(config.ca_cert_pem),
+        option_present(config.ca_cert_pem),
+        option_text(config.client_cert_pem),
+        option_present(config.client_cert_pem),
+        option_text(config.client_key_pem),
+        option_present(config.client_key_pem),
+        option_text(config.server_name),
+        option_present(config.server_name),
+        timeout_ms,
+    );
+    match raw {
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Makes the TLS handshake as a server on a connection that `tcp_accept` returned. The handshake
+/// takes at most `timeout_ms`. `stream` cannot be used after that: the TLS stream has the
+/// connection, and a handshake that fails closes it.
+///
+/// A server for more than one client accepts the connections in a loop, and calls this function
+/// in a task of the connection. So a client that sends nothing holds only its own task. The
+/// connection goes to the task through a channel, because a closure keeps what it holds.
+///
+/// ## Example
+/// ```aic
+/// import std.concurrent;
+///
+/// // Accepts `count` clients. Each one gets a task of its own.
+/// fn serve(listener: TcpListener, config: TlsConfig, count: Int) -> () effects { net, concurrency } capabilities { concurrency } {
+///     for _ in 0..count {
+///         let Ok(stream) = net.tcp_accept(listener, 60000) else { return };
+///         let Ok((gives, takes)) = concurrent.try_buffered_channel::[TcpStream](1) else { return };
+///         let _sent = concurrent.send(gives, stream);
+///         let _task = concurrent.try_spawn(|| -> () {
+///             let Ok(stream) = concurrent.recv(takes) else { return };
+///             let Ok(client) = tls.tls_accept_stream(stream, config, 5000) else { return };
+///             let _sent = tls.tls_send(client, "hello");
+///         });
+///     }
+/// }
+/// ```
+///
+/// ## Errors
+/// `Timeout` when the client did not end the handshake in time, `ConnectionClosed` when it ended
+/// the connection or the program closed `stream`, and `ProtocolError` for a wrong configuration
+/// and a negative limit.
+fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
+    let raw = aic_tls_accept_stream_intrinsic(
+        stream.handle,
+        config.verify_server,
+        option_text(config.ca_cert_pem),
+        option_present(config.ca_cert_pem),
+        option_text(config.client_cert_pem),
+        option_present(config.client_cert_pem),
+        option_text(config.client_key_pem),
+        option_present(config.client_key_pem),
+        timeout_ms,
+    );
+    match raw {
+        Ok(handle) => Ok(aic_tls_own_handle_intrinsic(TlsStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
 /// Waits at most `timeout_ms` for a connection, and then makes the TLS handshake as a server. The
 /// client has `timeout_ms` for the handshake too, so the call takes at most twice that time. A
 /// handshake that fails closes the connection of the client; the listener stays open.
+///
+/// The other clients wait in this time, also when the client sends nothing. A server for more
+/// than one client uses `tcp_accept` and `tls_accept_stream`.
 ///
 /// ## Errors
 /// `Timeout` when no client came, and when a client did not end the handshake in time.

@@ -305,6 +305,8 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_proc_wait_intrinsic"
         // The new stream owns the connection.
         | "aic_tls_connect_intrinsic"
+        | "aic_tls_connect_timeout_intrinsic"
+        | "aic_tls_accept_stream_intrinsic"
         | "aic_conc_close_channel_intrinsic"
         | "aic_conc_mutex_close_intrinsic"
         | "aic_conc_rwlock_close_intrinsic"

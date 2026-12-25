@@ -5962,6 +5962,63 @@ cleanup:
     return result;
 }
 
+/* Makes the handshake as a client. `timeout_ms` is its limit, and INT64_MAX is none. The new
+ * stream takes the connection over, and an error closes it. */
+int64_t aic_rt_tls_connect_timeout(
+    int64_t tcp_handle,
+    int64_t verify_server,
+    const char* ca_cert_ptr,
+    int64_t ca_cert_len,
+    int64_t ca_cert_cap,
+    int64_t has_ca_cert,
+    const char* client_cert_ptr,
+    int64_t client_cert_len,
+    int64_t client_cert_cap,
+    int64_t has_client_cert,
+    const char* client_key_ptr,
+    int64_t client_key_len,
+    int64_t client_key_cap,
+    int64_t has_client_key,
+    const char* server_name_ptr,
+    int64_t server_name_len,
+    int64_t server_name_cap,
+    int64_t has_server_name,
+    int64_t timeout_ms,
+    int64_t* out_tls_handle
+) {
+    AIC_RT_SANDBOX_BLOCK_NET("tls_connect", 2);
+    if (timeout_ms < 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+        return 5;
+    }
+    int64_t tls_rc = aic_rt_tls_connect_core(
+        tcp_handle,
+        verify_server,
+        ca_cert_ptr,
+        ca_cert_len,
+        ca_cert_cap,
+        has_ca_cert,
+        client_cert_ptr,
+        client_cert_len,
+        client_cert_cap,
+        has_client_cert,
+        client_key_ptr,
+        client_key_len,
+        client_key_cap,
+        has_client_key,
+        server_name_ptr,
+        server_name_len,
+        server_name_cap,
+        has_server_name,
+        timeout_ms == INT64_MAX ? INT64_MAX : aic_rt_net_deadline(timeout_ms),
+        out_tls_handle
+    );
+    if (tls_rc != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
+    return tls_rc;
+}
+
 int64_t aic_rt_tls_connect(
     int64_t tcp_handle,
     int64_t verify_server,
@@ -5983,8 +6040,7 @@ int64_t aic_rt_tls_connect(
     int64_t has_server_name,
     int64_t* out_tls_handle
 ) {
-    AIC_RT_SANDBOX_BLOCK_NET("tls_connect", 2);
-    int64_t tls_rc = aic_rt_tls_connect_core(
+    return aic_rt_tls_connect_timeout(
         tcp_handle,
         verify_server,
         ca_cert_ptr,
@@ -6006,10 +6062,6 @@ int64_t aic_rt_tls_connect(
         INT64_MAX,
         out_tls_handle
     );
-    if (tls_rc != 0) {
-        (void)aic_rt_net_tcp_close(tcp_handle);
-    }
-    return tls_rc;
 }
 
 int64_t aic_rt_tls_connect_addr(
@@ -6075,6 +6127,55 @@ int64_t aic_rt_tls_connect_addr(
     return tls_rc;
 }
 
+/* Makes the handshake as a server on a connection that aic_rt_net_tcp_accept returned. The new
+ * stream takes the connection over, and an error closes it. */
+int64_t aic_rt_tls_accept_stream(
+    int64_t tcp_handle,
+    int64_t verify_server,
+    const char* ca_cert_ptr,
+    int64_t ca_cert_len,
+    int64_t ca_cert_cap,
+    int64_t has_ca_cert,
+    const char* client_cert_ptr,
+    int64_t client_cert_len,
+    int64_t client_cert_cap,
+    int64_t has_client_cert,
+    const char* client_key_ptr,
+    int64_t client_key_len,
+    int64_t client_key_cap,
+    int64_t has_client_key,
+    int64_t timeout_ms,
+    int64_t* out_tls_handle
+) {
+    AIC_RT_SANDBOX_BLOCK_NET("tls_accept", 2);
+    if (timeout_ms < 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+        return 5;
+    }
+    int64_t tls_rc = aic_rt_tls_accept_core(
+        tcp_handle,
+        verify_server,
+        ca_cert_ptr,
+        ca_cert_len,
+        ca_cert_cap,
+        has_ca_cert,
+        client_cert_ptr,
+        client_cert_len,
+        client_cert_cap,
+        has_client_cert,
+        client_key_ptr,
+        client_key_len,
+        client_key_cap,
+        has_client_key,
+        aic_rt_net_deadline(timeout_ms),
+        out_tls_handle
+    );
+    if (tls_rc != 0) {
+        (void)aic_rt_net_tcp_close(tcp_handle);
+    }
+    return tls_rc;
+}
+
 int64_t aic_rt_tls_accept(
     int64_t listener_handle,
     int64_t verify_server,
@@ -6105,7 +6206,7 @@ int64_t aic_rt_tls_accept(
     }
     /* The client gets the whole time again. So one that comes at the end of the wait is
      * not turned away. */
-    int64_t tls_rc = aic_rt_tls_accept_core(
+    return aic_rt_tls_accept_stream(
         tcp_handle,
         verify_server,
         ca_cert_ptr,
@@ -6120,13 +6221,9 @@ int64_t aic_rt_tls_accept(
         client_key_len,
         client_key_cap,
         has_client_key,
-        aic_rt_net_deadline(timeout_ms),
+        timeout_ms,
         out_tls_handle
     );
-    if (tls_rc != 0) {
-        (void)aic_rt_net_tcp_close(tcp_handle);
-    }
-    return tls_rc;
 }
 
 int64_t aic_rt_tls_send(

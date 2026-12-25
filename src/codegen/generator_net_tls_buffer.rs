@@ -507,8 +507,10 @@ impl<'a> Generator<'a> {
     ) -> Option<Option<Value>> {
         let canonical = match name {
             "aic_tls_connect_intrinsic" => "tls_connect",
+            "aic_tls_connect_timeout_intrinsic" => "tls_connect_timeout",
             "aic_tls_connect_addr_intrinsic" => "tls_connect_addr",
             "aic_tls_accept_intrinsic" => "tls_accept",
+            "aic_tls_accept_stream_intrinsic" => "tls_accept_stream",
             "aic_tls_send_intrinsic" => "tls_send",
             "aic_tls_send_timeout_intrinsic" => "tls_send_timeout",
             "aic_tls_recv_intrinsic" => "tls_recv",
@@ -542,7 +544,19 @@ impl<'a> Generator<'a> {
                     "Result[Int, TlsError]",
                 ) =>
             {
-                Some(self.gen_tls_connect_call(name, args, span, fctx))
+                Some(self.gen_tls_connect_call(name, canonical, args, span, fctx))
+            }
+            "tls_connect_timeout"
+                if self.sig_matches_shape(
+                    name,
+                    &[
+                        "Int", "Bool", "String", "Bool", "String", "Bool", "String", "Bool",
+                        "String", "Bool", "Int",
+                    ],
+                    "Result[Int, TlsError]",
+                ) =>
+            {
+                Some(self.gen_tls_connect_call(name, canonical, args, span, fctx))
             }
             "tls_connect_addr"
                 if self.sig_matches_shape(
@@ -556,7 +570,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_tls_connect_addr_call(name, args, span, fctx))
             }
-            "tls_accept"
+            "tls_accept" | "tls_accept_stream"
                 if self.sig_matches_shape(
                     name,
                     &[
@@ -565,7 +579,7 @@ impl<'a> Generator<'a> {
                     "Result[Int, TlsError]",
                 ) =>
             {
-                Some(self.gen_tls_accept_call(name, args, span, fctx))
+                Some(self.gen_tls_accept_call(name, canonical, args, span, fctx))
             }
             "tls_send"
                 if self.sig_matches_shape(name, &["Int", "String"], "Result[Int, TlsError]") =>
@@ -717,17 +731,21 @@ impl<'a> Generator<'a> {
         Some(bool_i64)
     }
 
+    /// `canonical` is `tls_connect`, or `tls_connect_timeout`, which has a time limit as its last
+    /// argument.
     pub(super) fn gen_tls_connect_call(
         &mut self,
         name: &str,
+        canonical: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 10 {
+        let arity = if canonical == "tls_connect" { 10 } else { 11 };
+        if args.len() != arity {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "aic_tls_connect_intrinsic expects ten arguments",
+                format!("aic_{canonical}_intrinsic expects {arity} arguments"),
                 self.file,
                 span,
             ));
@@ -743,6 +761,16 @@ impl<'a> Generator<'a> {
         let has_client_key_pem = self.gen_expr(&args[7], fctx)?;
         let server_name = self.gen_expr(&args[8], fctx)?;
         let has_server_name = self.gen_expr(&args[9], fctx)?;
+        let limit = match args.get(10) {
+            Some(timeout_ms) => {
+                let timeout_ms = self.gen_expr(timeout_ms, fctx)?;
+                format!(
+                    "i64 {}, ",
+                    timeout_ms.repr.unwrap_or_else(|| "0".to_string())
+                )
+            }
+            None => String::new(),
+        };
 
         if tcp_fd.ty != LType::Int
             || ca_cert_pem.ty != LType::String
@@ -752,43 +780,21 @@ impl<'a> Generator<'a> {
         {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_tls_connect_intrinsic expects (Int, Bool, String, Bool, String, Bool, String, Bool, String, Bool)",
+                format!("aic_{canonical}_intrinsic expects (Int, Bool, String, Bool, String, Bool, String, Bool, String, Bool) and then the limit"),
                 self.file,
                 span,
             ));
             return None;
         }
 
-        let verify_server_i64 = self.bool_arg_to_i64(
-            &verify_server,
-            "aic_tls_connect_intrinsic",
-            args[1].span,
-            fctx,
-        )?;
-        let has_ca_cert_i64 = self.bool_arg_to_i64(
-            &has_ca_cert_pem,
-            "aic_tls_connect_intrinsic",
-            args[3].span,
-            fctx,
-        )?;
-        let has_client_cert_i64 = self.bool_arg_to_i64(
-            &has_client_cert_pem,
-            "aic_tls_connect_intrinsic",
-            args[5].span,
-            fctx,
-        )?;
-        let has_client_key_i64 = self.bool_arg_to_i64(
-            &has_client_key_pem,
-            "aic_tls_connect_intrinsic",
-            args[7].span,
-            fctx,
-        )?;
-        let has_server_name_i64 = self.bool_arg_to_i64(
-            &has_server_name,
-            "aic_tls_connect_intrinsic",
-            args[9].span,
-            fctx,
-        )?;
+        let verify_server_i64 = self.bool_arg_to_i64(&verify_server, name, args[1].span, fctx)?;
+        let has_ca_cert_i64 = self.bool_arg_to_i64(&has_ca_cert_pem, name, args[3].span, fctx)?;
+        let has_client_cert_i64 =
+            self.bool_arg_to_i64(&has_client_cert_pem, name, args[5].span, fctx)?;
+        let has_client_key_i64 =
+            self.bool_arg_to_i64(&has_client_key_pem, name, args[7].span, fctx)?;
+        let has_server_name_i64 =
+            self.bool_arg_to_i64(&has_server_name, name, args[9].span, fctx)?;
 
         let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_pem, args[2].span, fctx)?;
         let (client_cert_ptr, client_cert_len, client_cert_cap) =
@@ -802,7 +808,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_tls_connect(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i64* {})",
+            "  {} = call i64 @aic_rt_{canonical}(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, {limit}i64* {})",
             err,
             tcp_fd.repr.clone().unwrap_or_else(|| "0".to_string()),
             verify_server_i64,
@@ -975,9 +981,11 @@ impl<'a> Generator<'a> {
         self.wrap_tls_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
+    /// `canonical` is `tls_accept` for a listener, or `tls_accept_stream` for a connection.
     pub(super) fn gen_tls_accept_call(
         &mut self,
         name: &str,
+        canonical: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -985,13 +993,13 @@ impl<'a> Generator<'a> {
         if args.len() != 9 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "aic_tls_accept_intrinsic expects nine arguments",
+                format!("aic_{canonical}_intrinsic expects nine arguments"),
                 self.file,
                 span,
             ));
             return None;
         }
-        let listener_handle = self.gen_expr(&args[0], fctx)?;
+        let tcp_handle = self.gen_expr(&args[0], fctx)?;
         let verify_server = self.gen_expr(&args[1], fctx)?;
         let ca_cert_pem = self.gen_expr(&args[2], fctx)?;
         let has_ca_cert_pem = self.gen_expr(&args[3], fctx)?;
@@ -1001,7 +1009,7 @@ impl<'a> Generator<'a> {
         let has_client_key_pem = self.gen_expr(&args[7], fctx)?;
         let timeout_ms = self.gen_expr(&args[8], fctx)?;
 
-        if listener_handle.ty != LType::Int
+        if tcp_handle.ty != LType::Int
             || ca_cert_pem.ty != LType::String
             || client_cert_pem.ty != LType::String
             || client_key_pem.ty != LType::String
@@ -1009,37 +1017,19 @@ impl<'a> Generator<'a> {
         {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_tls_accept_intrinsic expects (Int, Bool, String, Bool, String, Bool, String, Bool, Int)",
+                format!("aic_{canonical}_intrinsic expects (Int, Bool, String, Bool, String, Bool, String, Bool, Int)"),
                 self.file,
                 span,
             ));
             return None;
         }
 
-        let verify_server_i64 = self.bool_arg_to_i64(
-            &verify_server,
-            "aic_tls_accept_intrinsic",
-            args[1].span,
-            fctx,
-        )?;
-        let has_ca_cert_i64 = self.bool_arg_to_i64(
-            &has_ca_cert_pem,
-            "aic_tls_accept_intrinsic",
-            args[3].span,
-            fctx,
-        )?;
-        let has_client_cert_i64 = self.bool_arg_to_i64(
-            &has_client_cert_pem,
-            "aic_tls_accept_intrinsic",
-            args[5].span,
-            fctx,
-        )?;
-        let has_client_key_i64 = self.bool_arg_to_i64(
-            &has_client_key_pem,
-            "aic_tls_accept_intrinsic",
-            args[7].span,
-            fctx,
-        )?;
+        let verify_server_i64 = self.bool_arg_to_i64(&verify_server, name, args[1].span, fctx)?;
+        let has_ca_cert_i64 = self.bool_arg_to_i64(&has_ca_cert_pem, name, args[3].span, fctx)?;
+        let has_client_cert_i64 =
+            self.bool_arg_to_i64(&has_client_cert_pem, name, args[5].span, fctx)?;
+        let has_client_key_i64 =
+            self.bool_arg_to_i64(&has_client_key_pem, name, args[7].span, fctx)?;
 
         let (ca_ptr, ca_len, ca_cap) = self.string_parts(&ca_cert_pem, args[2].span, fctx)?;
         let (client_cert_ptr, client_cert_len, client_cert_cap) =
@@ -1051,9 +1041,9 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", handle_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_tls_accept(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64* {})",
+            "  {} = call i64 @aic_rt_{canonical}(i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i64* {})",
             err,
-            listener_handle.repr.clone().unwrap_or_else(|| "0".to_string()),
+            tcp_handle.repr.clone().unwrap_or_else(|| "0".to_string()),
             verify_server_i64,
             ca_ptr,
             ca_len,

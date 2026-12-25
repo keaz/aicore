@@ -5205,7 +5205,9 @@ fn unit_std_tls_public_apis_delegate_to_runtime_intrinsics() {
     for (intrinsic, arity) in [
         ("aic_tls_connect_intrinsic", 10usize),
         ("aic_tls_connect_addr_intrinsic", 11usize),
+        ("aic_tls_connect_timeout_intrinsic", 11usize),
         ("aic_tls_accept_intrinsic", 9usize),
+        ("aic_tls_accept_stream_intrinsic", 9usize),
         ("aic_tls_send_intrinsic", 2usize),
         ("aic_tls_send_timeout_intrinsic", 3usize),
         ("aic_tls_recv_intrinsic", 3usize),

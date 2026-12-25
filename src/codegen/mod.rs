@@ -1063,6 +1063,27 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_tls_connect_timeout_intrinsic",
+        runtime_symbol: "aic_rt_tls_connect_timeout",
+        signatures: &[IntrinsicSignatureShape {
+            params: &[
+                "Int", "Bool", "String", "Bool", "String", "Bool", "String", "Bool", "String",
+                "Bool", "Int",
+            ],
+            ret: "Result[Int, TlsError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_tls_accept_stream_intrinsic",
+        runtime_symbol: "aic_rt_tls_accept_stream",
+        signatures: &[IntrinsicSignatureShape {
+            params: &[
+                "Int", "Bool", "String", "Bool", "String", "Bool", "String", "Bool", "Int",
+            ],
+            ret: "Result[Int, TlsError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_tls_connect_addr_intrinsic",
         runtime_symbol: "aic_rt_tls_connect_addr",
         signatures: &[IntrinsicSignatureShape {

@@ -10407,6 +10407,11 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "aic_tls_accept_stream_intrinsic(tcp_fd: Int, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "aic_tls_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, TlsError] effects { net, concurrency }"
     },
     {
@@ -10458,6 +10463,11 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "aic_tls_connect_intrinsic(tcp_fd: Int, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, server_name: String, has_server_name: Bool) -> Result[Int, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_connect_timeout_intrinsic(tcp_fd: Int, verify_server: Bool, ca_cert_pem: String, has_ca_cert_pem: Bool, client_cert_pem: String, has_client_cert_pem: Bool, client_key_pem: String, has_client_key_pem: Bool, server_name: String, has_server_name: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
     },
     {
       "module": "std.tls",
@@ -10687,6 +10697,14 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }",
       "modes": {
         "listener": "borrows"
@@ -10855,6 +10873,14 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }",
+      "modes": {
+        "stream": "takes"
+      }
     },
     {
       "module": "std.tls",
