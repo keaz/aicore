@@ -193,11 +193,12 @@ impl<'a> TestFile<'a> {
         let name = name.clone();
         // The compiler lets a `#[should_panic]` function break contracts.
         let is_kept = kind == TestKind::Test { should_panic: true };
-        for attribute in attributes.iter().filter(|_| !is_kept) {
+        for TestAttribute { start, end, .. } in attributes.iter().filter(|_| !is_kept) {
+            let blank = |letter| if letter == '\n' { '\n' } else { ' ' };
             self.edits.push(Edit {
-                start: attribute.start,
-                end: attribute.end,
-                text: String::new(),
+                start: *start,
+                end: *end,
+                text: self.source[*start..*end].chars().map(blank).collect(),
             });
         }
         let (body, signature) = self.read_signature(index);
@@ -328,8 +329,25 @@ impl<'a> TestFile<'a> {
             .any(|path| path == module || path.starts_with(&format!("{module} ")))
     }
 
-    /// The assertions of a file that does not import `std.testing`, whose
-    /// `assert`, `assert_eq` and `assert_ne` print structured reports.
+    /// Whether the file has a function `name` that is no method.
+    fn has_function(&self, name: &str) -> bool {
+        let mut depth = 0usize;
+        self.tokens.windows(2).any(|pair| {
+            match pair[0].kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => depth = depth.saturating_sub(1),
+                TokenKind::KwFn if depth == 0 => {
+                    return matches!(&pair[1].kind, TokenKind::Ident(it) if it == name);
+                }
+                _ => {}
+            }
+            false
+        })
+    }
+
+    /// The file with `edits`, and the assertions when it does not import `std.testing`,
+    /// whose `assert`, `assert_eq` and `assert_ne` print structured reports. Each line
+    /// keeps its number, because the message of a panic has the position.
     fn with_assertions<'e>(
         &self,
         imports: &[&str],
@@ -346,23 +364,10 @@ impl<'a> TestFile<'a> {
             .map_or(0, |token| token.span.end);
         for module in imports.iter().filter(|module| !self.imports(module)) {
             let text = match module_end {
-                0 => format!("import {module};\n"),
-                _ => format!("\nimport {module};"),
+                0 => format!("import {module}; "),
+                _ => format!(" import {module};"),
             };
             edits.push((module_end, module_end, text));
-        }
-        let has_std_testing = self.imports("std.testing");
-        if !has_std_testing {
-            for pair in self.tokens.windows(2) {
-                let TokenKind::Ident(name) = &pair[0].kind else {
-                    continue;
-                };
-                let is_assertion = matches!(name.as_str(), "assert" | "assert_eq" | "assert_ne");
-                if is_assertion && matches!(pair[1].kind, TokenKind::LParen) {
-                    let span = pair[0].span;
-                    edits.push((span.start, span.end, format!("test_{name}_internal")));
-                }
-            }
         }
 
         // An import goes before an attribute at the start of the file.
@@ -376,35 +381,51 @@ impl<'a> TestFile<'a> {
         }
         out.push_str(&self.source[copied..]);
         out.push('\n');
-        if !has_std_testing {
-            out.push_str(ASSERT_HELPERS);
+        if !self.imports("std.testing") {
+            let missing = |(name, _): &&(&str, &str)| !self.has_function(name);
+            let missing = ASSERTIONS.iter().filter(missing);
+            out.extend(missing.map(|(_, function)| *function));
         }
         out
     }
 }
 
-const ASSERT_HELPERS: &str = r#"
-fn test_assert_internal(cond: Bool) -> () effects { panic } {
+/// Functions of a file go before the ones of an import, so `std.testing` can be there too.
+const ASSERTIONS: [(&str, &str); 3] = [
+    (
+        "assert",
+        r#"
+fn assert(cond: Bool) -> () effects { panic } {
     if cond {
         ()
     } else {
         panic("assert failed")
     }
 }
-
-fn test_assert_eq_internal[T](left: T, right: T) -> () effects { panic } {
+"#,
+    ),
+    (
+        "assert_eq",
+        r#"
+fn assert_eq[T](left: T, right: T) -> () effects { panic } {
     if left == right {
         ()
     } else {
         panic("assert_eq failed: left != right")
     }
 }
-
-fn test_assert_ne_internal[T](left: T, right: T) -> () effects { panic } {
+"#,
+    ),
+    (
+        "assert_ne",
+        r#"
+fn assert_ne[T](left: T, right: T) -> () effects { panic } {
     if left != right {
         ()
     } else {
         panic("assert_ne failed: left == right")
     }
 }
-"#;
+"#,
+    ),
+];

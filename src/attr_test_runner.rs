@@ -349,7 +349,36 @@ fn test_fails() -> () { assert_eq(1, 2); }
     }
 
     #[test]
-    fn transform_rewrites_assert_calls_and_injects_main() {
+    fn a_panic_in_a_test_has_the_position_in_its_file() {
+        let dir = tempdir().expect("tempdir");
+        let source = r#"module panics;
+import std.vec;
+
+/// The file has an assertion of its own.
+fn assert(cond: Bool) -> () effects { panic } {
+    if !cond { panic("mine"); };
+}
+
+#[test]
+fn test_sum() -> () {
+    let largest = 9223372036854775807;
+    assert_eq(largest + 1, 0);
+}
+
+#[test] fn test_own() -> () { assert(false); }
+"#;
+        fs::write(dir.path().join("panics.aic"), source).expect("write tests");
+        let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
+        assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
+        for (name, position) in [("test_sum", "at 12:15: "), ("test_own", "at 6:22: mine")] {
+            let case = report.cases.iter().find(|it| it.file.ends_with(name));
+            let details = &case.expect("case").details;
+            assert!(details.contains(position), "{details}");
+        }
+    }
+
+    #[test]
+    fn transform_adds_the_assertions_and_a_main() {
         let source = r#"
 #[test]
 fn test_addition() -> () {
@@ -361,9 +390,12 @@ fn test_addition() -> () {
 
         let transformed = transform_source_for_test(source, "test_addition").expect("transform");
         assert!(!transformed.contains("#[test]"));
-        assert!(transformed.contains("test_assert_eq_internal("));
-        assert!(transformed.contains("test_assert_ne_internal("));
-        assert!(transformed.contains("test_assert_internal(true)"));
+        for name in ["fn assert(", "fn assert_eq[T](", "fn assert_ne[T]("] {
+            assert!(transformed.contains(name), "{transformed}");
+        }
+        // Each line of the file keeps its number.
+        let line = |text: &str| text.lines().position(|it| it == "    assert(true);");
+        assert_eq!(line(&transformed), line(source));
         assert!(transformed.contains(
             "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic, diverge }"
         ));
