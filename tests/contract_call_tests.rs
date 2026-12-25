@@ -180,6 +180,71 @@ fn a_condition_on_the_way_counts() {
     )]);
 }
 
+const TABLES: &str = r#"
+trait Table[Self] {
+    const LIMIT: Int;
+    fn id(self) -> Int;
+    fn check(self) -> Int { pos(Self::LIMIT) }
+}
+struct Users { n: Int }
+struct Rows { n: Int }
+struct Both[A, B] { first: A, second: B }
+impl Table[Users] { const LIMIT: Int = -3; fn id(self) -> Int { self.n } }
+impl Table[Rows] { const LIMIT: Int = 9; fn id(self) -> Int { self.n } }
+impl[A: Table, B: Table] Table[Both[A, B]] {
+    const LIMIT: Int = A::LIMIT + B::LIMIT;
+    fn id(self) -> Int { 0 }
+}
+impl Users { const IS_OPEN: Bool = false; }
+const TOP: Int = Rows::LIMIT + 1;
+type Mixed = Both[Users, Rows];
+type Low = Both[Users, Users];
+fn row(n: Int) -> Int requires n <= Rows::LIMIT { n }
+fn below_top(n: Int) -> Int requires n < TOP { n }
+fn of_table[T: Table](t: T, n: Int) -> Int requires n <= T::LIMIT { n }
+"#;
+
+#[test]
+fn a_constant_of_a_type_has_its_value() {
+    let errors_with = |function: &str| errors(&format!("{TABLES}{function}"));
+    let cases = [
+        (
+            "fn f() -> Int { row(10) }",
+            "E4006 'row' requires `n <= Rows::LIMIT`, but `n` is `10` and `Rows::LIMIT` is `9` here",
+        ),
+        (
+            "fn f() -> Int { pos(Users::LIMIT) }",
+            "E4006 'pos' requires `x >= 0`, but `x` is `-3` here",
+        ),
+        (
+            "fn f() -> Int { pos(Low::LIMIT) }",
+            "E4006 'pos' requires `x >= 0`, but `x` is `-6` here",
+        ),
+        (
+            "fn f() -> Int { below_top(10) }",
+            "E4006 'below_top' requires `n < TOP`, but `n` is `10` and `TOP` is `10` here",
+        ),
+        (
+            "fn f() -> Int { only(Users::IS_OPEN) }",
+            "E4006 'only' requires `on`, but `on` is `false` here",
+        ),
+    ];
+    for (function, message) in cases {
+        assert_eq!(errors_with(function), [message], "{function}");
+    }
+    // `Users::check` and `of_table(Users { .. }, 5)` panic, but one text of the
+    // program stands for all types there.
+    let fine = [
+        "fn f() -> Int { row(Rows::LIMIT) + pos(Mixed::LIMIT) + below_top(9) }",
+        "fn f() -> Int { if Users::IS_OPEN { pos(-1) } else { 0 } }",
+        "fn f() -> Int { of_table(Users { n: 1 }, 5) + Users { n: 1 }.check() }",
+        "fn f[T: Table](t: T) -> Int { pos(T::LIMIT) }",
+    ];
+    for function in fine {
+        assert_eq!(errors_with(function), [""; 0], "{function}");
+    }
+}
+
 #[test]
 fn a_call_that_can_be_right_is_no_error() {
     assert_no_errors(&[

@@ -99,7 +99,7 @@ error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for ex
 ```
 
 - The error names the part of the clause that is false, and what is known about each name in it. Its second place is the clause.
-- Known are the values of literals and constants, of a `let` without `mut`, and of the fields of a struct literal; and what the conditions on the way to the call say: `if`, `&&`, `||`, `while`, `match` with numbers, an early `return`, `assert` and the `requires` clauses of the function itself. A name that the program can change has an unknown value.
+- Known are the values of literals and constants, also of a constant of a type (`Header::SIZE`), of a `let` without `mut`, and of the fields of a struct literal; and what the conditions on the way to the call say: `if`, `&&`, `||`, `while`, `match` with numbers, an early `return`, `assert` and the `requires` clauses of the function itself. A name that the program can change has an unknown value.
 - A call that can be right is no error. Then the clause is checked when the program runs.
 - Places that the program certainly cannot reach are not checked: `if false { average(1, 0) } else { 0 }` is no error.
 - The compiler sees the clauses of functions, methods and `&self`/`&mut self` methods that the call names. It does not see them through a function value or a `dyn` value.

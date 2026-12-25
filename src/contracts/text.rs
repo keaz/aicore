@@ -31,6 +31,11 @@ pub(super) fn expr(expr: &ir::Expr) -> String {
             _ if crate::ast::is_dereference(field) => format!("*{}", nested(base)),
             _ => format!("{}.{field}", nested(base)),
         },
+        ir::ExprKind::Call {
+            callee,
+            is_path: true,
+            ..
+        } => render_expr(callee),
         ir::ExprKind::Call { callee, args, .. } => {
             let name = render_expr(callee);
             // The compiler makes a call of a variant without a value.

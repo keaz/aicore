@@ -12,7 +12,7 @@ use crate::ast::{
     BinOp, IntPatternValue as ExactInt, RangeBound, UnaryOp, CAST_BUILTIN_PREFIX,
     FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
 };
-use crate::const_eval::IntKind;
+use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
 use crate::ir;
 use crate::ownership::base_of;
@@ -499,6 +499,19 @@ impl<'p> Run<'p, '_> {
         self.steps += 1;
         if self.steps > MAX_STEPS {
             return Err(Stop::Unknown);
+        }
+        match self.program.constant_of_type(expr.node) {
+            Some(ConstValue::Int {
+                value,
+                kind: Some(kind),
+            }) => {
+                return Ok(Value::Int {
+                    value: *value,
+                    kind: *kind,
+                });
+            }
+            Some(ConstValue::Bool(value)) => return Ok(Value::Bool(*value)),
+            _ => {}
         }
         match &expr.kind {
             ir::ExprKind::Int(value, _) => match self.type_of(expr) {

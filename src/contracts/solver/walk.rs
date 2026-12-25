@@ -16,7 +16,7 @@ use crate::ast::{
     BinOp, IntPatternValue as ExactInt, UnaryOp, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN,
     REFERENCE_FIELD,
 };
-use crate::const_eval::IntKind;
+use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
 use crate::contracts::text;
 use crate::ir;
@@ -539,6 +539,19 @@ impl<'p> Walk<'p, '_> {
     fn value(&mut self, expr: &'p ir::Expr) -> Value {
         if self.state.is_none() {
             return Value::Other;
+        }
+        match self.program.constant_of_type(expr.node) {
+            Some(ConstValue::Int {
+                value,
+                kind: Some(kind),
+            }) => {
+                return Value::Int {
+                    term: Term::Int(*value),
+                    kind: *kind,
+                };
+            }
+            Some(ConstValue::Bool(value)) => return Value::Bool(Term::Bool(*value)),
+            _ => {}
         }
         match &expr.kind {
             ir::ExprKind::Int(value, _) => match self.type_of(expr) {

@@ -110,9 +110,9 @@ pub struct Program {
     /// not part of the serialized IR.
     #[serde(skip)]
     pub value_symbols: BTreeMap<NodeId, SymbolId>,
-    /// The value of each path of an associated constant (`Header::SIZE`) in a module
-    /// constant or in the default value of a field. Filled by the driver after type
-    /// checking; not part of the serialized IR.
+    /// The value of each path of an associated constant (`Header::SIZE`) whose type
+    /// is known. Filled by the driver after type checking; not part of the serialized
+    /// IR.
     #[serde(skip)]
     pub constant_values: BTreeMap<NodeId, crate::const_eval::ConstValue>,
     /// What each function does with the resource handles it gets. Filled by

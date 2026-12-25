@@ -306,6 +306,41 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
     assert_findings(&cases);
 }
 
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn a_constant_of_a_type_has_its_value() {
+    let table = "trait Table[Self] { const TOP: Int; fn id(self) -> Int; }
+struct Row { n: Int }
+impl Table[Row] { const TOP: Int = 8; fn id(self) -> Int { self.n } }
+impl Row { const IS_OPEN: Bool = true; }
+";
+    let findings_with = |function: &str| findings(&format!("{table}{function}"));
+    let clause = "'f' is proved by the solver; the check at run time stays";
+    let proved = [
+        "fn f(n: Int) -> Int requires n < Row::TOP ensures result < 2 * Row::TOP { n + n % Row::TOP }",
+        "fn f(n: Int) -> Bool ensures result == (n > 8) { Row::IS_OPEN && n > Row::TOP }",
+    ];
+    for function in proved {
+        let findings = findings_with(function);
+        assert!(
+            findings.iter().any(|it| it.contains(clause)),
+            "{function}: {findings:#?}"
+        );
+    }
+    assert_eq!(
+        findings_with("fn f(n: Int) -> Int ensures result <= Row::TOP { n }"),
+        ["E4008 'f' can return a value that breaks `result <= Row::TOP`: `9` for `n = 9`"]
+    );
+    // Only the run knows the type.
+    let of_all =
+        "fn f[T: Table](t: T, n: Int) -> Int requires n < T::TOP ensures result < T::TOP { n }";
+    let findings = findings_with(of_all);
+    assert!(
+        findings.iter().all(|it| it.starts_with("E4003 ")),
+        "{findings:#?}"
+    );
+}
+
 /// A call in a closure may never run, so it is not an error.
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]

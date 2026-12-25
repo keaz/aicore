@@ -3400,10 +3400,7 @@ impl<'a> Checker<'a> {
         for pending in &defaults {
             self.evaluate_pending_compile_time_value(pending, &mut Vec::new());
         }
-        let consts = self.compile_time_evals.consts.values().cloned();
-        for pending in consts.collect::<Vec<_>>().iter().chain(&defaults) {
-            self.record_constants_of(pending);
-        }
+        self.record_constant_values();
         self.activate_module_file(None);
     }
 

@@ -254,16 +254,10 @@ impl Checker<'_> {
             .push(Diagnostic::error("E2015", message, self.file, total_use.span).with_help(help));
     }
 
-    /// The values of the associated constants that `pending` names, for the code
-    /// generator.
-    pub(super) fn record_constants_of(&mut self, pending: &PendingCompileTimeValue) {
-        let mut nodes = Vec::new();
-        visit_expr(&pending.expr, &mut |expr| {
-            if self.constants.uses.contains_key(&expr.node) {
-                nodes.push(expr.node);
-            }
-        });
-        for node in nodes {
+    /// Records the value of each use of an associated constant whose type is known.
+    pub(super) fn record_constant_values(&mut self) {
+        let uses: Vec<_> = self.constants.uses.keys().copied().collect();
+        for node in uses {
             let constant = self.constant_of(node, &BTreeMap::new());
             if let Some(value) = constant.and_then(|it| self.evaluate_constant(&it)) {
                 self.constant_values.insert(node, value);

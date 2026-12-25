@@ -151,6 +151,15 @@ pub(super) fn prove_ensures(
     }
 }
 
+/// The integer and `Bool` constants of a program.
+#[derive(Debug)]
+pub(super) struct Constants {
+    /// The constants of modules whose names stand for one constant.
+    pub(super) names: BTreeMap<String, Value>,
+    /// The constants of types (`Header::SIZE`), by the node of each use.
+    pub(super) paths: BTreeMap<ir::NodeId, Value>,
+}
+
 /// What is known at one place of the program. A fact is about a name that
 /// nothing can write to, so it stays true.
 #[derive(Debug, Clone)]
@@ -158,7 +167,7 @@ pub(super) struct Env<'f> {
     /// The names in scope; a later one hides an earlier one.
     names: Vec<Name>,
     /// The constants of the program, when the place knows them.
-    constants: Option<Rc<BTreeMap<String, Value>>>,
+    constants: Option<Rc<Constants>>,
     /// Whether a condition narrows a field of a struct too. Before the type
     /// checker has marked each `*r`, a field can be behind a reference.
     narrows_fields: bool,
@@ -207,7 +216,7 @@ impl<'f> Env<'f> {
 
     /// A place outside of all functions, in a program that the type checker
     /// accepted.
-    pub(super) fn checked(constants: Rc<BTreeMap<String, Value>>) -> Self {
+    pub(super) fn checked(constants: Rc<Constants>) -> Self {
         Self {
             names: Vec::new(),
             constants: Some(constants),
@@ -257,17 +266,23 @@ impl<'f> Env<'f> {
         self.names.iter().rev().find(|it| *it.name == *name)
     }
 
-    /// What is known about the value of a name or of a field.
+    /// What is known about the value of a name, of a field or of the constant of a
+    /// type.
     pub(super) fn value_of_place(&self, place: &ir::Expr) -> Value {
         match &place.kind {
             ir::ExprKind::Var(name) => match self.get(name) {
                 Some(name) => name.value.clone(),
                 None => {
                     let constants = self.constants.as_ref();
-                    let constant = constants.and_then(|constants| constants.get(name));
+                    let constant = constants.and_then(|constants| constants.names.get(name));
                     constant.cloned().unwrap_or(Value::Other)
                 }
             },
+            ir::ExprKind::Call { is_path: true, .. } => {
+                let constants = self.constants.as_ref();
+                let constant = constants.and_then(|constants| constants.paths.get(&place.node));
+                constant.cloned().unwrap_or(Value::Other)
+            }
             ir::ExprKind::FieldAccess { base, field } => self.value_of_place(base).field(field),
             _ => Value::Other,
         }
@@ -736,12 +751,12 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             ir::ExprKind::Int(_, Some(literal)) => {
                 Some(const_eval::literal_suffix_kind(literal.kind))
             }
-            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
-                match self.env.value_of_place(expr) {
-                    Value::Int { kind, .. } => kind,
-                    _ => return,
-                }
-            }
+            ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. } => match self.env.value_of_place(expr) {
+                Value::Int { kind, .. } => kind,
+                _ => return,
+            },
             ir::ExprKind::Unary { expr, .. } => return self.limit_to_types_in(expr),
             ir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.limit_to_types_in(lhs);
@@ -765,12 +780,12 @@ impl<'e, 'f> Evaluation<'e, 'f> {
     pub(super) fn logic(&self, expr: &ir::Expr) -> Outcomes {
         match &expr.kind {
             ir::ExprKind::Bool(value) => Outcomes::only(*value),
-            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
-                match self.env.value_of_place(expr) {
-                    Value::Bool(outcomes) => outcomes,
-                    _ => Outcomes::ANY,
-                }
-            }
+            ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. } => match self.env.value_of_place(expr) {
+                Value::Bool(outcomes) => outcomes,
+                _ => Outcomes::ANY,
+            },
             ir::ExprKind::Unary {
                 op: UnaryOp::Not,
                 expr,
@@ -831,7 +846,9 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             });
         }
         let (range, panics) = match &expr.kind {
-            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+            ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. } => {
                 return Some(Number {
                     range: self.env.value_of_place(expr).range()?,
                     panics: false,
@@ -877,7 +894,9 @@ impl<'e, 'f> Evaluation<'e, 'f> {
     /// What is known about the value of `expr`, when it has one.
     pub(super) fn value(&self, expr: &ir::Expr) -> Value {
         match &expr.kind {
-            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
+            ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. } => {
                 return self.env.value_of_place(expr);
             }
             ir::ExprKind::StructInit { fields, .. } => {
@@ -937,12 +956,12 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             }
             ir::ExprKind::Unary { expr, .. } => self.kind(expr),
             ir::ExprKind::Binary { lhs, rhs, .. } => self.kind(lhs).or_else(|| self.kind(rhs)),
-            ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => {
-                match self.env.value_of_place(expr) {
-                    Value::Int { kind, .. } => kind,
-                    _ => None,
-                }
-            }
+            ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. } => match self.env.value_of_place(expr) {
+                Value::Int { kind, .. } => kind,
+                _ => None,
+            },
             _ => cast(expr).map(|(kind, _)| kind),
         }
     }

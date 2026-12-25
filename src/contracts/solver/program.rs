@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ast::decode_internal_const;
-use crate::const_eval::{literal_suffix_kind, IntKind};
+use crate::const_eval::{literal_suffix_kind, ConstValue, IntKind};
 use crate::contracts::calls::functions;
 use crate::core_traits::{built_in, CoreTrait};
 use crate::ir;
@@ -55,6 +55,8 @@ pub(super) struct TypedProgram<'p> {
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
     /// The values of the constants whose names stand for one constant.
     constants: BTreeMap<&'p str, Constant<'p>>,
+    /// The value of each path of a constant of a type (`Header::SIZE`).
+    constant_values: &'p BTreeMap<ir::NodeId, ConstValue>,
 }
 
 #[derive(Clone, Copy)]
@@ -129,6 +131,7 @@ impl<'p> TypedProgram<'p> {
             types,
             functions: functions(program).map(|it| (it.symbol, it)).collect(),
             constants: only_unique(constants),
+            constant_values: &program.constant_values,
         }
     }
 
@@ -140,6 +143,11 @@ impl<'p> TypedProgram<'p> {
 
     pub(super) fn constant(&self, name: &str) -> Option<Constant<'p>> {
         self.constants.get(name).copied()
+    }
+
+    /// The value of the constant of a type that the expression `node` names.
+    pub(super) fn constant_of_type(&self, node: ir::NodeId) -> Option<&'p ConstValue> {
+        self.constant_values.get(&node)
     }
 
     /// Whether the call `node` is one of a `&mut self` method.

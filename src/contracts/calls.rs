@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::intervals::{
-    contradicting_requires, prove_requires, Env, Evaluation, ProofState, TypeNames,
+    contradicting_requires, prove_requires, Constants, Env, Evaluation, ProofState, TypeNames,
 };
 use super::values::{IntRange, Outcomes, Value};
 use crate::ast::{decode_internal_const, BinOp, IntPatternValue, RangeBound};
+use crate::const_eval::ConstValue;
 use crate::ir;
 use crate::span::Span;
 use crate::totality::{for_each_child, loop_never_exits, Child};
@@ -30,7 +31,7 @@ pub(super) struct BrokenCall<'p> {
 /// no call can fulfill (`E4001`).
 pub(super) struct Callees<'p> {
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
-    constants: Rc<BTreeMap<String, Value>>,
+    constants: Rc<Constants>,
     types: BTreeMap<ir::TypeId, String>,
 }
 
@@ -154,24 +155,41 @@ pub(super) fn functions(program: &ir::Program) -> impl Iterator<Item = &ir::Func
     })
 }
 
-/// The integer and `Bool` constants whose names stand for one constant.
-fn constants(program: &ir::Program, types: &dyn TypeNames) -> BTreeMap<String, Value> {
-    let mut constants = BTreeMap::new();
+fn constants(program: &ir::Program, types: &dyn TypeNames) -> Constants {
+    let paths = program.constant_values.iter();
+    let paths = paths.filter_map(|(node, value)| {
+        let value = match value {
+            ConstValue::Int { value, kind } => {
+                Value::int(IntRange::exactly(value.to_i128()?), *kind)
+            }
+            ConstValue::Bool(value) => Value::Bool(Outcomes::only(*value)),
+            _ => return None,
+        };
+        Some((*node, value))
+    });
+    let paths = paths.collect::<BTreeMap<_, _>>();
+
+    let mut names = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
-    let nothing = Env::checked(Rc::default());
+    let only_paths = Env::checked(Rc::new(Constants {
+        names: BTreeMap::new(),
+        paths: paths.clone(),
+    }));
     for func in functions(program) {
         let Some(name) = decode_internal_const(&func.name) else {
             continue;
         };
         let value = func.body.tail.as_ref();
-        let value = value.map_or(Value::Other, |it| Evaluation::of_body(&nothing).value(it));
+        let value = value.map_or(Value::Other, |it| {
+            Evaluation::of_body(&only_paths).value(it)
+        });
         let value = Value::of_type(func.ret_type, types).when(&value);
-        if constants.insert(name.to_string(), value).is_some() {
+        if names.insert(name.to_string(), value).is_some() {
             ambiguous.insert(name.to_string());
         }
     }
-    constants.retain(|name, _| !ambiguous.contains(name));
-    constants
+    names.retain(|name, _| !ambiguous.contains(name));
+    Constants { names, paths }
 }
 
 struct Walk<'p, 'c> {
@@ -555,11 +573,14 @@ fn describe_values(clause: &ir::Expr, entry: &Env, values: &mut Vec<(String, Str
     });
 }
 
-/// Calls `f` for each name in `clause`, and for each field instead of its name.
+/// Calls `f` for each name and each constant of a type in `clause`, and for each
+/// field instead of its name.
 pub(super) fn each_place<'e>(clause: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
     if matches!(
         clause.kind,
-        ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. }
+        ir::ExprKind::Var(_)
+            | ir::ExprKind::FieldAccess { .. }
+            | ir::ExprKind::Call { is_path: true, .. }
     ) {
         return f(clause);
     }
