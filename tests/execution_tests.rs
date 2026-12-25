@@ -1026,6 +1026,38 @@ fn main() -> Int effects { panic } {
 }
 
 #[test]
+fn a_stack_trace_has_each_call() {
+    const DEPTH: usize = 20;
+    let src = format!(
+        r#"
+import std.io;
+import std.vec;
+
+fn down(xs: Vec[Int], depth: Int) -> Int {{
+    if depth == 0 {{ xs[7] }} else {{ down(xs, depth - 1) + 1 }}
+}}
+
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    println_int(down([1, 2, 3], {DEPTH}));
+    0
+}}
+"#
+    );
+    let env = [("AIC_BACKTRACE", "1")];
+    let (code, _, stderr) =
+        compile_and_run_with_setup_and_args_and_input_and_env(&src, &[], "", &env, |_| {});
+    assert_ne!(code, 0, "stderr={stderr}");
+    let (_, trace) = stderr.split_once("stack backtrace:\n").expect(&stderr);
+    // One call for each depth and one for 0. `main` and the runtime have some more lines.
+    assert!(trace.lines().count() > DEPTH + 1, "{trace}");
+    // Linux shows the names only for a program that exports them.
+    if cfg!(target_os = "macos") {
+        assert_eq!(trace.matches(" aic_down ").count(), DEPTH + 1, "{trace}");
+        assert!(trace.contains(" aic_main "), "{trace}");
+    }
+}
+
+#[test]
 fn exec_async_ping_flow() {
     let src = r#"
 import std.io;

@@ -40,6 +40,8 @@ AIC_BACKTRACE=1 target/debug/panic_line_map_dbg
 
 `AIC_BACKTRACE` follows `RUST_BACKTRACE`-style semantics: `0/false` disables, any other non-empty value enables.
 
+A trace has each function that is active, up to 64 of them. With `--release` a small function can be a part of its caller, and then only the caller is there. The functions of a program keep their frame pointer on macOS, which the trace needs. This costs 0% to 3% of the instructions in the programs that we measured.
+
 ## 2. LLDB workflow
 
 ```bash

@@ -2678,6 +2678,9 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     } else if can_unwind {
         llvm_to_compile = unwind::run_main_in_runtime(&llvm_to_compile);
     }
+    if target_is_macos(options.target_triple.as_deref()) {
+        llvm_to_compile = add_function_attribute(&llvm_to_compile, KEEP_FRAME_POINTER);
+    }
     // Last, because the other passes look for `call`.
     llvm_to_compile = if can_unwind {
         unwind::add_cleanup(&llvm_to_compile)
@@ -2922,6 +2925,10 @@ fn runtime_compile_flags(
     }
     flags
 }
+
+/// `backtrace` follows the frame pointers on macOS, so the trace of a panic loses the
+/// caller of each function without one. Linux has the unwind tables for it.
+const KEEP_FRAME_POINTER: &str = r#""frame-pointer"="non-leaf""#;
 
 /// Adds `attribute` to every function that `llvm_ir` defines.
 fn add_function_attribute(llvm_ir: &str, attribute: &str) -> String {
