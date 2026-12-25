@@ -154,10 +154,13 @@ pub fn run_harness_with_settings(
         let category = classify(&file).filter(|category| mode_matches(mode, category))?;
         Some((file, category))
     });
+    let files = files.collect::<Vec<_>>();
+    let count = files.len();
     let results = Mutex::new(Vec::new());
     run_all(
-        files.enumerate(),
+        files.into_iter().enumerate(),
         settings.jobs,
+        count,
         |(index, (file, category))| {
             let result = match category.as_str() {
                 "run-pass" => run_pass_case(&file, settings),

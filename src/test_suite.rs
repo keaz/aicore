@@ -322,10 +322,11 @@ pub(crate) fn run_files<C: Send, R: Send>(
         let mut results = results.lock().expect("results of the tests");
         results.push((case, result));
     };
+    let most = files.values().map(Vec::len).sum();
     let jobs = files
         .into_iter()
         .map(|(file, cases)| Job::Build(file, cases));
-    run_all(jobs, at_once, |job| match job {
+    run_all(jobs, at_once, most, |job| match job {
         Job::Build(file, cases) => {
             let programs = build(&file, &cases);
             let mut jobs = Vec::new();

@@ -62,10 +62,12 @@ impl<J> Drop for Running<'_, J> {
 }
 
 /// Does `work` for each of `jobs`, for at most `at_once` of them at the same time. The
-/// result of `work` is more jobs.
+/// result of `work` is more jobs. There are never more than `most` jobs that are not
+/// done, so more threads than that have nothing to do.
 pub(crate) fn run_all<J: Send>(
     jobs: impl IntoIterator<Item = J>,
     at_once: NonZeroUsize,
+    most: usize,
     work: impl Fn(J) -> Vec<J> + Sync,
 ) -> anyhow::Result<()> {
     let jobs = Jobs {
@@ -82,8 +84,15 @@ pub(crate) fn run_all<J: Send>(
                 drop(running);
             }
         };
-        let threads = (0..at_once.get()).map(|_| scope.spawn(run));
-        let threads = threads.collect::<Vec<_>>();
+        let mut threads = Vec::new();
+        for _ in 0..at_once.get().min(most) {
+            match std::thread::Builder::new().spawn_scoped(scope, run) {
+                Ok(thread) => threads.push(thread),
+                Err(error) if threads.is_empty() => return Err(error.into()),
+                // The system has no more threads for this process.
+                Err(_) => break,
+            }
+        }
         let results = threads.into_iter().map(|thread| thread.join());
         let results = results.collect::<Vec<_>>();
         match results.iter().any(Result::is_err) {
@@ -117,7 +126,7 @@ mod tests {
                     Vec::new()
                 }
             };
-            run_all([(0, 0)], at_once(threads), work).expect("run");
+            run_all([(0, 0)], at_once(threads), 121, work).expect("run");
             let mut done = done.into_inner().expect("done");
             assert_eq!(done.len(), 1 + 3 + 9 + 27 + 81);
             if threads == 1 {
@@ -128,7 +137,7 @@ mod tests {
             done.dedup();
             assert_eq!(done.len(), 121);
         }
-        run_all(Vec::<()>::new(), at_once(3), |()| Vec::new()).expect("no jobs");
+        run_all(Vec::<()>::new(), at_once(3), 0, |()| Vec::new()).expect("no jobs");
     }
 
     #[test]
@@ -140,8 +149,22 @@ mod tests {
             running.fetch_sub(1, Ordering::SeqCst);
             Vec::new()
         };
-        run_all(0..40, at_once(3), work).expect("run");
+        run_all(0..40, at_once(3), 40, work).expect("run");
         assert!((1..=3).contains(&most.into_inner()));
+    }
+
+    /// `--jobs 1000000` must not start a million threads.
+    #[test]
+    fn there_are_no_more_threads_than_jobs() {
+        let threads = Mutex::new(std::collections::HashSet::new());
+        let work = |_| {
+            let thread = std::thread::current().id();
+            threads.lock().expect("threads").insert(thread);
+            std::thread::sleep(Duration::from_millis(1));
+            Vec::new()
+        };
+        run_all(0..5, at_once(usize::MAX), 5, work).expect("run");
+        assert!((1..=5).contains(&threads.into_inner().expect("threads").len()));
     }
 
     #[test]
@@ -152,7 +175,7 @@ mod tests {
             done.fetch_add(1, Ordering::SeqCst);
             Vec::new()
         };
-        let error = run_all(0..20, at_once(2), work).expect_err("a panic");
+        let error = run_all(0..20, at_once(2), 20, work).expect_err("a panic");
         assert!(error.to_string().contains("panicked"), "{error}");
         assert_eq!(done.into_inner(), 19);
     }
