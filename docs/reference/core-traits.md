@@ -179,7 +179,7 @@ How deep the value can be:
 
 `x < y`, `x.hash()` and `f"{x}"` on a type parameter need the bound: `fn newest[T: Ord]`. Without it the error is `E1355`, `E1228` or `E1204`, and the help names the bound.
 
-`==` and `!=` work without a bound. Every call is then checked with its type: when the type has no `Eq`, the error is `E1291` at the call. This was the rule before the traits existed, and programs depend on it.
+`==` and `!=` work without a bound. Every call is then checked with its type: when the type has no `Eq`, the error is `E1291` at the call. A bound with another trait, such as `T: Debug`, changes nothing here. With `T: Eq` the missing trait is `E1258`, as for other bounds. This was the rule before the traits existed, and programs depend on it.
 
 ## Memory
 

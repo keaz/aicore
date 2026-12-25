@@ -580,6 +580,14 @@ fn types_without_a_trait_are_errors_that_name_the_reason() {
             &["E1291", "which 'has' needs for type parameter 'T'"],
         ),
         (
+            // A bound with another trait says nothing about `==`.
+            "import std.traits; struct F { f: Fn(Int) -> Int }
+            impl Debug[F] { fn debug(self: F) -> String { \"f\" } }
+            fn same[T: Debug](a: T, b: T) -> Bool { a == b }
+            fn f(a: F, b: F) -> Bool { same(a, b) }",
+            &["E1291", "which 'same' needs for type parameter 'T'"],
+        ),
+        (
             "struct P { x: Int } fn f(a: P, b: P) -> Bool { a < b }",
             &[
                 "E1355",

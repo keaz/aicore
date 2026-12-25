@@ -1062,6 +1062,54 @@ fn main() -> Int {
 }
 
 #[test]
+fn a_type_without_the_trait_of_a_bound_is_one_error() {
+    assert_errors(
+        r##"
+import std.map;
+import std.string;
+import std.traits;
+struct Act { run: Fn(Int) -> Int }
+impl Debug[Act] { fn debug(self: Act) -> String { "act" } }
+trait Source[S] { type Item; fn pull(self: S) -> Self::Item; }
+trait Graph[G] { type Edges: Source; fn edges(self: G) -> Self::Edges; }
+struct Acts { n: Int }
+impl Source[Acts] { type Item = Act; fn pull(self: Acts) -> Act { Act { run: |x: Int| -> Int { x } } } }
+impl Graph[Act] { type Edges = Acts; fn edges(self: Act) -> Acts { Acts { n: 1 } } }
+fn text[S: Source](s: S) -> String where S::Item: Display { f"{s.pull()}" }
+fn deep[G: Graph](g: G) -> String where G::Edges::Item: Display { f"{g.edges().pull()}" }
+fn same[S: Source](s: S) -> Bool where S::Item: Eq { s.pull() == s.pull() }
+fn named[S: Source[Item = T], T](s: S, x: T) -> Bool where S::Item: Eq { s.pull() == x }
+fn keyed[S: Source](s: S) -> Int where S::Item: Hash + Eq { map.size(map.insert(map.new_map(), s.pull(), 1)) }
+fn debugged[S: Source](s: S) -> Bool where S::Item: Debug { s.pull() == s.pull() }
+fn main() -> Int {
+    let s = Acts { n: 1 };
+    let a = text(s);
+    let b = deep(s.pull());
+    let c = same(s);
+    let d = named(s, s.pull());
+    let e = keyed(s);
+    let f = debugged(s);
+    0
+}
+"##,
+        &[
+            ("E1258", "text(s)", "'S::Item: Display'"),
+            ("E1258", "deep(s", "'G::Edges::Item: Display'"),
+            ("E1258", "same(s)", "'S::Item: Eq'"),
+            ("E1258", "named(s", "'S::Item: Eq'"),
+            ("E1258", "keyed(s)", "'S::Item: Eq'"),
+            ("E1258", "keyed(s)", "'S::Item: Hash'"),
+            // This bound says nothing about `==`.
+            (
+                "E1291",
+                "debugged(s)",
+                "which 'debugged' needs for type parameter 'S::Item'",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_type_parameter_that_only_a_path_names_is_written_at_the_call() {
     assert_errors(
         r##"

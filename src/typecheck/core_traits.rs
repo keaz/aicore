@@ -788,15 +788,16 @@ impl Checker<'_> {
         self.record_core_methods(site, &needs);
         let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
         let sig = self.fn_sig_for_key(&site.callee);
-        let bounds = self.traits_of_param(sig, param);
-        // A missing trait of a bound is `E1258`.
-        let has_bound = bounds.iter().any(|it| self.core_trait_of(it).is_some());
+        // A missing trait of a bound is `E1258`. Only `==` works without a bound.
+        let is_reported = core != CoreTrait::Eq
+            || (self.traits_asked_at(site, param, bound).iter())
+                .any(|it| self.core_trait_of(it) == Some(core));
         let is_total = |sig: Option<&FnSig>| {
             let facts = sig.and_then(|sig| self.total_fns.get(&sig.symbol?));
             facts.is_some_and(|facts| facts.is_total)
         };
         let diagnostic = match gap {
-            Some(reason) if !has_bound => Diagnostic::error(
+            Some(reason) if !is_reported => Diagnostic::error(
                 "E1291",
                 format!(
                     "`==`/`!=` is not supported for values of type '{bound}', which '{callee}' needs for type parameter '{param}'"

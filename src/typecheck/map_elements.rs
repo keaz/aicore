@@ -272,8 +272,7 @@ impl Checker<'_> {
         bound: &str,
     ) {
         // A missing trait of a bound is `E1258`.
-        let sig = self.fn_sig_for_key(&site.callee);
-        let bounds = self.traits_of_param(sig, param);
+        let bounds = self.traits_asked_at(site, param, bound);
         let bounds: Vec<_> = (bounds.iter())
             .filter_map(|bound| self.core_trait_of(bound))
             .collect();

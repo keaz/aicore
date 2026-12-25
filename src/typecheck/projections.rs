@@ -244,17 +244,47 @@ impl Checker<'_> {
     pub(super) fn bounds_in_scope(&self, ty: &str) -> Cow<'_, [String]> {
         let known = self.type_param_bounds_in_scope.get(ty);
         let known = known.map(Vec::as_slice).unwrap_or_default();
-        let Some((of, item, _)) = projection::parts_of(ty) else {
+        let declared = self.declared_bounds(ty);
+        if declared.is_empty() {
             return Cow::Borrowed(known);
-        };
-        let info = self.resolution.traits.get(of);
-        let Some(declared) = info.and_then(|info| info.types.get(item)) else {
-            return Cow::Borrowed(known);
-        };
+        }
         let mut all = known.to_vec();
-        let declared = self.with_supertraits(declared);
         all.extend(declared.into_iter().filter(|it| !known.contains(it)));
         Cow::Owned(all)
+    }
+
+    /// The traits that the declaration of the associated type `ty` asks for. A type
+    /// parameter has none.
+    fn declared_bounds(&self, ty: &str) -> Vec<String> {
+        let parts = projection::parts_of(ty);
+        let declared = parts.and_then(|(of, item, _)| {
+            let info = self.resolution.traits.get(of)?;
+            info.types.get(item)
+        });
+        declared.map_or_else(Vec::new, |bounds| self.with_supertraits(bounds))
+    }
+
+    /// The traits that the function called at `site` asks of `ty`, the type that its
+    /// type parameter or associated type `param` is there. The check of the bounds
+    /// reports a missing one (`E1258`).
+    pub(super) fn traits_asked_at(
+        &self,
+        site: &GenericCallSite,
+        param: &str,
+        ty: &str,
+    ) -> Vec<String> {
+        let sig = self.fn_sig_for_key(&site.callee);
+        let mut asked = self.traits_of_param(sig, param);
+        asked.extend(self.declared_bounds(param));
+        let ty = self.normalize_type(ty);
+        // `where S::Item: Eq` can be about `param` under another name.
+        for item in sig.into_iter().flat_map(|sig| &sig.item_bounds) {
+            let owner = self.binding_at(site, &item.owner);
+            if owner.is_some_and(|owner| self.normalize_type(&owner) == ty) {
+                asked.extend(self.with_supertraits(&item.bounds));
+            }
+        }
+        asked
     }
 
     /// Brings what `generics` and the traits in their bounds say about associated types
