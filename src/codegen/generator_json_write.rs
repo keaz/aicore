@@ -259,7 +259,7 @@ impl Generator<'_> {
     }
 
     /// Whether a value of `ty` can contain another one of the same type.
-    fn holds_itself(&mut self, ty: &LType) -> bool {
+    pub(super) fn holds_itself(&mut self, ty: &LType) -> bool {
         let goal = render_type(ty);
         if let Some(known) = self.recursive_json_types.get(&goal) {
             return *known;

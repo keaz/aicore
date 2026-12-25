@@ -3684,6 +3684,18 @@ void aic_rt_println_str(const char* ptr, int64_t len, int64_t cap) {
     }
 }
 
+/* The values of a property for `aic test`, which reads them from the real standard output.
+   So this is the only output that the test isolation lets through. */
+void aic_rt_test_report(const char* ptr, int64_t len, int64_t cap) {
+    (void)cap;
+    if (ptr == NULL || len <= 0) {
+        return;
+    }
+    aic_rt_file_lock(stdout);
+    fwrite(ptr, 1, (size_t)len, stdout);
+    aic_rt_file_unlock(stdout);
+}
+
 void aic_rt_println_int(int64_t x) {
     char buf[64];
     int written = snprintf(buf, sizeof(buf), "%" PRId64 "\n", x);

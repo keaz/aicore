@@ -28,6 +28,7 @@ use self::generator_arith::{ArithOp, OverflowOperand};
 
 mod async_keep;
 mod debug_info;
+mod generator_arbitrary;
 mod generator_arith;
 mod generator_borrow;
 mod generator_box;
@@ -1803,6 +1804,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
 /// tables; `aic verify-intrinsics` enforces this, and a codegen unit test
 /// checks that each name below is dispatched by the generator.
 const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
+    "aic_arbitrary_intrinsic",
     "aic_box_new_intrinsic",
     "aic_bytes_is_valid_utf8_intrinsic",
     "aic_bytes_to_string_lossy_intrinsic",
@@ -1816,6 +1818,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_conc_detach_intrinsic",
     "aic_conc_guard_end_intrinsic",
     "aic_conc_own_handle_intrinsic",
+    "aic_debug_text_intrinsic",
     "aic_env_all_vars_intrinsic",
     "aic_env_arch_intrinsic",
     "aic_env_arg_at_intrinsic",
@@ -2003,6 +2006,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_string_trim_end_intrinsic",
     "aic_string_trim_intrinsic",
     "aic_string_trim_start_intrinsic",
+    "aic_test_report_intrinsic",
     "aic_time_format_iso8601_intrinsic",
     "aic_time_format_rfc3339_intrinsic",
     "aic_time_monotonic_ms_intrinsic",

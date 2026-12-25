@@ -9531,10 +9531,10 @@ impl<'a> Checker<'a> {
                         self.call_symbols.remove(&expr.node);
                         self.call_type_args.remove(&expr.node);
                         let _ = self.use_core_trait(core, ty, contract_mode, expr.span);
-                        if core == CoreTrait::Deserialize {
-                            self.rewrite_from_json_call(ty, base, expr);
-                        } else {
+                        if core.has_receiver() {
                             self.rewrite_core_call(core, base, others, expr);
+                        } else {
+                            self.rewrite_maker_call(core, ty, base, expr);
                         }
                     }
                     return ret_ty;

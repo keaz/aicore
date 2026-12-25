@@ -150,6 +150,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_eprint_str(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_eprint_int(i64)\n");
         text.push_str("declare void @aic_rt_println_str(i8*, i64, i64)\n");
+        text.push_str("declare void @aic_rt_test_report(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_println_int(i64)\n");
         text.push_str("declare void @aic_rt_print_bool(i64)\n");
         text.push_str("declare void @aic_rt_println_bool(i64)\n");
@@ -6223,6 +6224,9 @@ impl<'a> Generator<'a> {
             return result;
         }
         if let Some(result) = self.gen_regex_builtin_call(builtin_name, args, span, fctx) {
+            return result;
+        }
+        if let Some(result) = self.gen_testing_builtin_call(builtin_name, args, fctx) {
             return result;
         }
 

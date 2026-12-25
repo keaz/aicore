@@ -226,7 +226,7 @@ impl Generator<'_> {
     }
 
     /// The address of part `index` of the value in the slot `place`.
-    fn push_place_of_part(
+    pub(super) fn push_place_of_part(
         &mut self,
         ty: &LType,
         place: &str,

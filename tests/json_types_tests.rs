@@ -133,6 +133,7 @@ const NUMBERS: &[&str] = &[
     "std.retry.RetryConfig",
     "std.retry.RetryResult",
     "std.router.RouteMatch",
+    "std.testing.Gen",
     "std.time.DateTime",
     "std.tls.TlsAsyncIntSelection",
     "std.tls.TlsAsyncIntSelectionU32",

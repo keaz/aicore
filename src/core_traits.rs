@@ -1,11 +1,12 @@
-//! The core traits: those of `std.traits`, and `Serialize` and `Deserialize` of
-//! `std.json`. Which built-in types have them.
+//! The core traits: those of `std.traits`, `Serialize` and `Deserialize` of `std.json`,
+//! and `Arbitrary` of `std.testing`. Which built-in types have them.
 //!
 //! The implementations for the types of the language and of `std` are rules of
 //! the compiler, because the operators must work without an import. The checker
 //! asks [`built_in`] and the declarations of the program
 //! (`Checker::core_trait_failure`); the code generator makes the functions
-//! (`codegen/generator_traits.rs`, and `codegen/generator_json_write.rs` for JSON).
+//! (`codegen/generator_traits.rs`, `codegen/generator_json_write.rs` for JSON, and
+//! `codegen/generator_arbitrary.rs`).
 
 use std::collections::BTreeMap;
 
@@ -17,6 +18,8 @@ use crate::typecheck::MethodImpls;
 pub const MODULE: &str = "std.traits";
 /// The module of `Serialize` and `Deserialize`.
 pub const JSON_MODULE: &str = "std.json";
+/// The module of `Arbitrary`.
+pub const TESTING_MODULE: &str = "std.testing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CoreTrait {
@@ -28,10 +31,11 @@ pub enum CoreTrait {
     Clone,
     Serialize,
     Deserialize,
+    Arbitrary,
 }
 
 impl CoreTrait {
-    pub const ALL: [CoreTrait; 8] = [
+    pub const ALL: [CoreTrait; 9] = [
         CoreTrait::Eq,
         CoreTrait::Ord,
         CoreTrait::Hash,
@@ -40,14 +44,15 @@ impl CoreTrait {
         CoreTrait::Clone,
         CoreTrait::Serialize,
         CoreTrait::Deserialize,
+        CoreTrait::Arbitrary,
     ];
 
     /// The module that declares the trait.
     pub fn module(self) -> &'static str {
-        if self.is_json() {
-            JSON_MODULE
-        } else {
-            MODULE
+        match self {
+            CoreTrait::Serialize | CoreTrait::Deserialize => JSON_MODULE,
+            CoreTrait::Arbitrary => TESTING_MODULE,
+            _ => MODULE,
         }
     }
 
@@ -66,9 +71,19 @@ impl CoreTrait {
     }
 
     /// Whether the method has the value in front of the dot, as in `x.cmp(y)`.
-    /// `from_json` makes the value.
+    /// `from_json` and `arbitrary` make the value.
     pub fn has_receiver(self) -> bool {
-        self != CoreTrait::Deserialize
+        self.maker().is_none()
+    }
+
+    /// The function of the module that a call such as `T::from_json(value)` becomes. Its
+    /// type parameter is the type of the value.
+    pub fn maker(self) -> Option<&'static str> {
+        match self {
+            CoreTrait::Deserialize => Some("aic_json_from_value"),
+            CoreTrait::Arbitrary => Some("aic_arbitrary_value"),
+            _ => None,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -81,6 +96,7 @@ impl CoreTrait {
             CoreTrait::Clone => "Clone",
             CoreTrait::Serialize => "Serialize",
             CoreTrait::Deserialize => "Deserialize",
+            CoreTrait::Arbitrary => "Arbitrary",
         }
     }
 
@@ -94,6 +110,7 @@ impl CoreTrait {
             CoreTrait::Clone => "clone",
             CoreTrait::Serialize => "to_json",
             CoreTrait::Deserialize => "from_json",
+            CoreTrait::Arbitrary => "arbitrary",
         }
     }
 
@@ -109,6 +126,7 @@ impl CoreTrait {
             CoreTrait::Clone => "$clone",
             CoreTrait::Serialize => "$to_json",
             CoreTrait::Deserialize => "$from_json",
+            CoreTrait::Arbitrary => "$arbitrary",
         }
     }
 
@@ -129,6 +147,7 @@ impl CoreTrait {
             CoreTrait::Deserialize => {
                 format!("fn {method}(value: JsonValue) -> Result[{ty}, JsonError]")
             }
+            CoreTrait::Arbitrary => format!("fn {method}(gen: RefMut[Gen]) -> {ty}"),
         }
     }
 
@@ -213,6 +232,14 @@ pub fn built_in(core: CoreTrait, base: &str) -> Option<BuiltIn> {
             _ => {}
         }
     }
+    if core == CoreTrait::Arbitrary {
+        match base {
+            "()" => return Some(BuiltIn::Yes),
+            // A test makes them from a `Vec`, which says what is in them.
+            "Bytes" | "Deque" | "Map" | "Set" => return Some(BuiltIn::No),
+            _ => {}
+        }
+    }
     Some(match base {
         "!" | "Bool" | "Char" | "String" | "Int" | "ISize" | "USize" | "UInt" | "Int8"
         | "Int16" | "Int32" | "Int64" | "Int128" | "UInt8" | "UInt16" | "UInt32" | "UInt64"
@@ -291,6 +318,20 @@ mod tests {
                 assert_eq!(built_in(core, base), Some(BuiltIn::No), "{base}");
             }
             assert_eq!(built_in(core, "Decimal"), None);
+        }
+    }
+
+    #[test]
+    fn tests_get_plain_values_lists_and_boxes() {
+        let has = |base: &str| built_in(CoreTrait::Arbitrary, base);
+        for base in ["Int128", "UInt8", "Float32", "Char", "String", "()"] {
+            assert_eq!(has(base), Some(BuiltIn::Yes), "{base}");
+        }
+        for base in ["Vec", "Option", "Result", "Tuple", "Box"] {
+            assert_eq!(has(base), Some(BuiltIn::ByParts), "{base}");
+        }
+        for base in ["Map", "Set", "Deque", "Bytes", "JsonValue", "Fn", "RefMut"] {
+            assert_eq!(has(base), Some(BuiltIn::No), "{base}");
         }
     }
 }

@@ -4,6 +4,10 @@
 use super::*;
 use crate::span::Span;
 
+/// More types than a program has in one value. Only a type that grows with each step has
+/// so many.
+const MAX_TYPES: usize = 10_000;
+
 /// A field or payload in the declaration of a type.
 struct Part {
     /// Such as "the field 'price'".
@@ -229,6 +233,96 @@ impl Checker<'_> {
                     ),
                 ))
             }
+            CoreTrait::Arbitrary => {
+                let info = self.core_struct(ty);
+                if info.is_some_and(|info| info.invariant.is_some()) {
+                    return Some((
+                        "it has an `invariant`, and a derived generator does not know it"
+                            .to_string(),
+                        format!("make only values that keep the invariant: {}", written()),
+                    ));
+                }
+                if self.can_be_made(ty) {
+                    return None;
+                }
+                Some((
+                    "each value of it needs another one first, so there is no first value"
+                        .to_string(),
+                    "give it a way to end: a variant without the type itself, or an `Option` or a `Vec` around it".to_string(),
+                ))
+            }
         }
+    }
+
+    /// Whether `arbitrary` can make a value of `ty` in a finite number of steps.
+    fn can_be_made(&self, ty: &str) -> bool {
+        let wanted = self.normalize_type(ty);
+        let mut ways_of = BTreeMap::new();
+        let mut left = vec![wanted.clone()];
+        while let Some(ty) = left.pop() {
+            if ways_of.len() > MAX_TYPES {
+                // `E1337` says it.
+                return true;
+            }
+            if !ways_of.contains_key(&ty) {
+                let ways = self.ways_to_make(&ty);
+                left.extend(ways.iter().flatten().cloned());
+                ways_of.insert(ty, ways);
+            }
+        }
+        let mut made = BTreeSet::new();
+        loop {
+            let is_new = |ty: &str, ways: &[Vec<String>], made: &BTreeSet<String>| {
+                let is_made = |way: &Vec<String>| way.iter().all(|part| made.contains(part));
+                !made.contains(ty) && ways.iter().any(is_made)
+            };
+            let new = ways_of.iter().filter(|(ty, ways)| is_new(ty, ways, &made));
+            let new: Vec<_> = new.map(|(ty, _)| ty.clone()).collect();
+            if new.is_empty() || made.contains(&wanted) {
+                return made.contains(&wanted);
+            }
+            made.extend(new);
+        }
+    }
+
+    /// The parts that each way to make a value of `ty` needs. A way without parts always
+    /// works: a number, or a list without an item.
+    fn ways_to_make(&self, ty: &str) -> Vec<Vec<String>> {
+        let base = Self::unqualified_name(base_type_name(ty));
+        let args = || extract_generic_args(ty).unwrap_or_default();
+        if self.is_type_param(ty) || self.written_impl_of(CoreTrait::Arbitrary, base).is_some() {
+            return vec![Vec::new()];
+        }
+        match base {
+            "Box" | "Tuple" => return vec![args()],
+            "Result" => return args().into_iter().map(|part| vec![part]).collect(),
+            "Option" | "Vec" => return vec![Vec::new()],
+            _ => {}
+        }
+        let of_parts = |generics: &[String], parts: Vec<ir::TypeId>| {
+            let parts = parts.into_iter().map(|part| (String::new(), part));
+            let parts = self.applied_parts(ty, generics, parts);
+            parts.into_iter().map(|(_, part)| part).collect()
+        };
+        if let Some(info) = self.core_struct(ty) {
+            return vec![of_parts(
+                &info.generics,
+                info.fields.values().copied().collect(),
+            )];
+        }
+        let Some(info) = self.core_enum(ty) else {
+            return vec![Vec::new()];
+        };
+        let ways = info.variants.iter().map(|(variant, payload)| {
+            let Some(payload) = *payload else {
+                return Vec::new();
+            };
+            let parts = match self.fields_of_variant(base, variant, payload) {
+                Some(fields) => fields.values().copied().collect(),
+                None => vec![payload],
+            };
+            of_parts(&info.generics, parts)
+        });
+        ways.collect()
     }
 }

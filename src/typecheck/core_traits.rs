@@ -2,13 +2,10 @@
 //! have them, and what the operators, the interpolation and the methods need.
 
 use super::*;
-use crate::core_traits::{built_in, is_json_key, BuiltIn, CoreImpls, CoreTrait, JSON_MODULE};
+use crate::core_traits::{built_in, is_json_key, BuiltIn, CoreImpls, CoreTrait};
 
 /// The intrinsics of `std.vec` that compare values of their type parameter `T`.
 const EQ_INTRINSICS: [&str; 2] = ["aic_vec_contains_intrinsic", "aic_vec_index_of_intrinsic"];
-
-/// The function of `std.json` behind `T::from_json(value)`.
-const FROM_JSON_FUNCTION: &str = "aic_json_from_value";
 
 /// What a use of a core trait runs or relies on.
 #[derive(Debug, Default)]
@@ -217,6 +214,9 @@ impl Checker<'_> {
                     {
                         "; the method `debug` of the trait `Debug` returns a text"
                     }
+                    CoreTrait::Arbitrary if matches!(base, "Bytes" | "Deque" | "Map" | "Set") => {
+                        "; take a `Vec`, and make the value from it"
+                    }
                     _ => "",
                 };
                 return Some(format!("'{ty}' has no {what}{why}"));
@@ -320,7 +320,7 @@ impl Checker<'_> {
 
     /// The fields of a variant such as `Move { x: Int }`, which are in a struct of
     /// their own.
-    fn fields_of_variant(
+    pub(super) fn fields_of_variant(
         &self,
         enum_name: &str,
         variant: &str,
@@ -540,30 +540,35 @@ impl Checker<'_> {
             CoreTrait::Ord => "Ordering".to_string(),
             CoreTrait::Hash => "UInt64".to_string(),
             CoreTrait::Display | CoreTrait::Debug => "String".to_string(),
-            CoreTrait::Clone => receiver_ty.to_string(),
+            CoreTrait::Clone | CoreTrait::Arbitrary => receiver_ty.to_string(),
             CoreTrait::Serialize => "Result[JsonValue, JsonError]".to_string(),
             CoreTrait::Deserialize => format!("Result[{receiver_ty}, JsonError]"),
         })
     }
 
     /// Makes `Order::from_json(value)` a call of the function of `std.json` that reads
-    /// a `ty`. The value that a method belongs to is there only after the call.
-    pub(super) fn rewrite_from_json_call(
+    /// a `ty`, and `Order::arbitrary(gen)` one of `std.testing`. The value that a method
+    /// belongs to is there only after the call.
+    pub(super) fn rewrite_maker_call(
         &mut self,
+        core: CoreTrait,
         ty: &str,
-        value: &ir::Expr,
+        argument: &ir::Expr,
         call_expr: &ir::Expr,
     ) {
-        let key = (JSON_MODULE.to_string(), FROM_JSON_FUNCTION.to_string());
+        let Some(maker) = core.maker() else {
+            return;
+        };
+        let key = (core.module().to_string(), maker.to_string());
         let Some(info) = self.resolution.module_function_infos.get(&key) else {
             return;
         };
         let symbol = info.symbol;
-        let callee = ir::ExprKind::Var(FROM_JSON_FUNCTION.to_string());
+        let callee = ir::ExprKind::Var(maker.to_string());
         let kind = ir::ExprKind::Call {
             is_path: false,
             callee: Box::new(self.synthetic_expr(callee, call_expr.span)),
-            args: vec![value.clone()],
+            args: vec![argument.clone()],
             arg_names: Vec::new(),
             symbol: None,
             type_args: Vec::new(),

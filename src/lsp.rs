@@ -183,7 +183,7 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         name: "derive",
         snippet: "derive(${1:Eq, Debug})]",
         detail: "core traits of a struct or enum by its parts",
-        documentation: "Gives a struct or enum the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone`, or the JSON traits `Serialize` or `Deserialize`, by its fields or payloads. Use `#[derive(Ord, Debug)]`.",
+        documentation: "Gives a struct or enum the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone`, the JSON traits `Serialize` or `Deserialize`, or `Arbitrary` for property tests, by its fields or payloads. Use `#[derive(Ord, Debug)]`.",
     },
     AttributeCompletion {
         name: "get",

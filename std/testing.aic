@@ -19,6 +19,9 @@
 /// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char`
 /// and `String`. Compare other values with `assert(left == right)`.
 ///
+/// `Arbitrary` makes the values for functions with `#[property]`, which `aic test`
+/// runs many times. A `Gen` makes the choices for them.
+///
 /// ## Example
 /// ```aic
 /// import std.testing;
@@ -30,8 +33,10 @@
 /// ```
 module std.testing;
 
+import std.char;
 import std.io;
 import std.string;
+import std.vec;
 
 /// Values an assertion can print: numbers, `Bool`, `Char` and `String`.
 trait AssertValue[T] {
@@ -238,3 +243,284 @@ fn assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effec
 fn fail(message: String) -> () effects { panic } {
     panic(assertion_report("fail", false, "", "", message));
 }
+
+/// Makes the values of a type for property tests: `aic test` gives them to the functions
+/// with `#[property]`. Numbers, `Bool`, `Char`, `String`, `()`, tuples, `Option`, `Result`,
+/// `Vec` and `Box` have it. `#[derive(Arbitrary)]` gives it to a struct or an enum. Write
+/// an `impl` for a type that allows only some values.
+///
+/// ```aic
+/// import std.testing;
+///
+/// struct Percent { value: Int } invariant value >= 0 && value <= 100
+///
+/// impl Arbitrary[Percent] {
+///     fn arbitrary(gen: RefMut[Gen]) -> Percent {
+///         Percent { value: gen.int_in(0, 100) }
+///     }
+/// }
+/// ```
+trait Arbitrary[T] {
+    /// A value that the choices of `gen` decide.
+    fn arbitrary(gen: RefMut[Gen]) -> T;
+}
+
+/// Makes the choices for the values of a property test. A generator (`Arbitrary`) gets it
+/// from `aic test`. `seeded_gen` makes one for other code.
+///
+/// Each choice is a number, and 0 stands for the simplest one. To make a counterexample
+/// smaller, `aic test` runs the property again with fewer and smaller numbers. So a
+/// generator should decide everything with its `gen`, and nothing with a clock or a
+/// random number.
+struct Gen {
+    seed: UInt64,
+    given: Vec[UInt64],
+    is_given: Bool,
+    choices: Vec[UInt64],
+    depth: Int,
+}
+
+impl Gen {
+    /// A number from `low` to `high`, with both ends. The simplest one is the nearest to 0.
+    fn int_in(&mut self, low: Int, high: Int) -> Int requires low <= high {
+        aic_gen_int_in(&mut self, low, high)
+    }
+
+    /// `false` or `true`. `false` is the simpler one.
+    fn bool(&mut self) -> Bool {
+        aic_arbitrary_bool(&mut self)
+    }
+
+    /// A number from 0 to `count - 1`, to choose one of `count` ways. The way 0 should be
+    /// the simplest one. For a recursive type it has to be one that ends, because a value
+    /// with very many parts gets only zeros at last.
+    fn pick(&mut self, count: Int) -> Int requires count > 0 {
+        aic_gen_int_in(&mut self, 0, count - 1)
+    }
+}
+
+/// A `Gen` for code that runs without `aic test`. The same seed gives the same values.
+fn seeded_gen(seed: UInt64) -> Gen {
+    Gen { seed: seed, given: vec.new_vec(), is_given: false, choices: vec.new_vec(), depth: 0 }
+}
+
+/// The value behind `T::arbitrary(gen)`. The compiler calls it.
+fn aic_arbitrary_value[T](gen: RefMut[Gen]) -> T {
+    let marker: Option[T] = None();
+    aic_arbitrary_intrinsic(gen, marker)
+}
+
+/// Makes a value of the type `T`. Only `aic_arbitrary_value` calls it.
+intrinsic fn aic_arbitrary_intrinsic[T](gen: RefMut[Gen], marker: Option[T]) -> T;
+
+/// The text of the trait `Debug` for `value`, or `<Type>` when its type has none. The
+/// compiler looks for the trait of `T`.
+intrinsic fn aic_debug_text_intrinsic[T](value: T) -> String;
+
+/// The next random number of `gen`: SplitMix64, which is quick and has no bad seeds.
+fn aic_gen_random(gen: RefMut[Gen]) -> UInt64 {
+    gen.seed = gen.seed.wrapping_add(11400714819323198485u64);
+    let first = gen.seed;
+    let second = (first ^ (first >> 30u64)).wrapping_mul(13787848793156543929u64);
+    let third = (second ^ (second >> 27u64)).wrapping_mul(10723151780598845931u64);
+    third ^ (third >> 31u64)
+}
+
+/// Chooses a number from 0 to `last`: the next one of the given choices, or `random`. A
+/// value with very many choices gets only zeros at last, so that it ends.
+fn aic_gen_choose(gen: RefMut[Gen], last: UInt64, random: UInt64) -> UInt64 {
+    if last == 0u64 {
+        return 0u64;
+    }
+    let at = gen.choices.len();
+    let wanted = if gen.is_given {
+        gen.given.get(at).unwrap_or(0u64)
+    } else if at < 2000 {
+        random
+    } else {
+        0u64
+    };
+    let choice = if wanted > last { last } else { wanted };
+    gen.choices = vec.push(gen.choices, choice);
+    choice
+}
+
+/// A random position in a range with `ups` numbers above the first one and `downs` below
+/// it. A long range gives small numbers and its ends more often than others, because most
+/// faults are there.
+fn aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64 {
+    let last = ups + downs;
+    let how = aic_gen_random(gen);
+    if last <= 1000u64 {
+        return how % (last + 1u64);
+    }
+    let number = aic_gen_random(gen);
+    let kind = how % 8u64;
+    if kind == 0u64 {
+        return ups;
+    }
+    if kind == 1u64 {
+        return last;
+    }
+    if kind < 4u64 {
+        return if last == 18446744073709551615u64 { number } else { number % (last + 1u64) };
+    }
+    let small = number >> ((how >> 8u64) % 64u64);
+    let is_down = (how >> 16u64) % 2u64 == 1u64;
+    if is_down && downs > 0u64 {
+        let down = if small < downs { small } else { downs };
+        return ups + down;
+    }
+    if small < ups { small } else { ups }
+}
+
+/// `Gen::int_in`. The order of the choices: 0 or the number nearest to it, the numbers
+/// above that one up to `high`, and then those below it down to `low`.
+fn aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int {
+    let first = if low > 0 {
+        low
+    } else if high < 0 {
+        high
+    } else {
+        0
+    };
+    let ups = high.wrapping_sub(first).wrapping_to_u64();
+    let downs = first.wrapping_sub(low).wrapping_to_u64();
+    let random = aic_gen_random_in(gen, ups, downs);
+    let choice = aic_gen_choose(gen, ups + downs, random);
+    if choice <= ups {
+        first.wrapping_add(choice.wrapping_to_int())
+    } else {
+        first.wrapping_sub((choice - ups).wrapping_to_int())
+    }
+}
+
+/// Whether a list with `count` items gets one more, up to `most`. Each length is as likely
+/// as the others. The lists in a recursive type get shorter with its depth.
+fn aic_gen_one_more(gen: RefMut[Gen], count: Int, most: Int) -> Bool {
+    let limit = if gen.depth == 0 {
+        most
+    } else {
+        5 - gen.depth
+    };
+    if count >= limit {
+        return false;
+    }
+    let ways = (limit - count + 1).wrapping_to_u64();
+    let random = if aic_gen_random(gen) % ways == 0u64 { 0u64 } else { 1u64 };
+    aic_gen_choose(gen, 1u64, random) == 1u64
+}
+
+/// `Bool::arbitrary`.
+fn aic_arbitrary_bool(gen: RefMut[Gen]) -> Bool {
+    aic_gen_int_in(gen, 0, 1) == 1
+}
+
+/// The `arbitrary` of all integer types: from -100 to 100, or from 0 without a sign.
+fn aic_arbitrary_int(gen: RefMut[Gen], is_signed: Bool) -> Int {
+    aic_gen_int_in(gen, if is_signed { -100 } else { 0 }, 100)
+}
+
+/// `Float::arbitrary`: a fraction from -10000 to 10000, never NaN or without an end.
+fn aic_arbitrary_float(gen: RefMut[Gen]) -> Float {
+    let whole = aic_gen_int_in(gen, -10000, 10000);
+    let part = aic_gen_int_in(gen, 1, 100);
+    whole.to_f64() / part.to_f64()
+}
+
+/// `Char::arbitrary`: a letter, digit, space or sign of ASCII, with the letter `a` first.
+fn aic_arbitrary_char(gen: RefMut[Gen]) -> Char {
+    let at = aic_gen_int_in(gen, 0, 94);
+    let code = if at < 26 {
+        97 + at
+    } else if at < 52 {
+        65 + at - 26
+    } else if at < 62 {
+        48 + at - 52
+    } else if at < 78 {
+        32 + at - 62
+    } else if at < 85 {
+        58 + at - 78
+    } else if at < 91 {
+        91 + at - 85
+    } else {
+        123 + at - 91
+    };
+    char.int_to_char(code).unwrap_or('a')
+}
+
+/// `String::arbitrary`: up to 12 characters of `aic_arbitrary_char`.
+fn aic_arbitrary_string(gen: RefMut[Gen]) -> String {
+    let mut text = "";
+    let mut count = 0;
+    while aic_gen_one_more(gen, count, 12) {
+        let next = aic_arbitrary_char(gen);
+        text = f"{text}{next}";
+        count += 1;
+    };
+    text
+}
+
+/// `Vec[T]::arbitrary`: up to 8 items.
+fn aic_arbitrary_vec[T](gen: RefMut[Gen]) -> Vec[T] {
+    let mut items: Vec[T] = vec.new_vec();
+    while aic_gen_one_more(gen, items.len(), 8) {
+        items = vec.push(items, aic_arbitrary_value::[T](gen));
+    };
+    items
+}
+
+/// Chooses a variant for the compiler. The first `simple` variants of the `count` end
+/// soonest. Deep in a value of a recursive type only those are left.
+fn aic_arbitrary_variant(gen: RefMut[Gen], count: Int, simple: Int) -> Int {
+    let ways = if gen.depth < 5 { count } else { simple };
+    aic_gen_int_in(gen, 0, ways - 1)
+}
+
+/// The compiler goes into a value of a recursive type (`step` is 1) or out of it (-1).
+fn aic_arbitrary_step(gen: RefMut[Gen], step: Int) -> () {
+    gen.depth += step;
+}
+
+/// The `Gen` that `source` describes: `seed 7`, or the choices of an earlier run with spaces
+/// between them, `3 0 17`. `aic test` starts each run of a property with it.
+fn gen_from_text(source: String) -> Gen {
+    let mut gen = seeded_gen(0u64);
+    let mut numbers: Vec[UInt64] = vec.new_vec();
+    let parts = string.split(source, " ");
+    for i in 0..parts.len() {
+        match string.parse_int(parts[i]) {
+            Ok(number) => {
+                numbers = vec.push(numbers, number.wrapping_to_u64());
+            },
+            Err(_) => (),
+        };
+    };
+    if string.starts_with(source, "seed ") {
+        gen.seed = numbers.get(0).unwrap_or(0u64);
+    } else {
+        gen.is_given = true;
+        gen.given = numbers;
+    };
+    gen
+}
+
+/// Shows the choices of `gen` to `aic test`, which looks for simpler ones after a failure.
+fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
+    let mut choices = "";
+    for i in 0..gen.choices.len() {
+        choices = f"{choices}{gen.choices[i].wrapping_to_int()} ";
+    };
+    aic_test_report_intrinsic(f"aic-property\n{choices}\n");
+}
+
+/// Shows an argument of a property to `aic test`: its `debug()` text, or `<Type>` for a type
+/// without `Debug`. The size of the text in bytes comes first, so that it can have any
+/// characters.
+fn property_value[T](value: T) -> () effects { io } capabilities { io } {
+    let text = aic_debug_text_intrinsic(value);
+    aic_test_report_intrinsic(f"aic-property\n{string.byte_length(text)}\n{text}\n");
+}
+
+/// Writes `text` to the standard output, also when `aic test` hides the output of the test.
+intrinsic fn aic_test_report_intrinsic(text: String) -> () effects { io };

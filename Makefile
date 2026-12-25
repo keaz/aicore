@@ -157,6 +157,7 @@ STD_AND_CLI_TESTS := \
 	supertrait_tests \
 	error_conversion_tests \
 	derive_tests \
+	arbitrary_tests \
 	json_types_tests \
 	generic_impl_tests \
 	user_effects_tests \

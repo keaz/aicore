@@ -8878,6 +8878,97 @@
     {
       "module": "std.testing",
       "kind": "fn",
+      "signature": "aic_arbitrary_bool(gen: RefMut[Gen]) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_char(gen: RefMut[Gen]) -> Char"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_float(gen: RefMut[Gen]) -> Float"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_int(gen: RefMut[Gen], is_signed: Bool) -> Int"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_intrinsic[T](gen: RefMut[Gen], marker: Option[T]) -> T",
+      "modes": {
+        "marker": "borrows"
+      }
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_step(gen: RefMut[Gen], step: Int) -> ()"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_string(gen: RefMut[Gen]) -> String"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_value[T](gen: RefMut[Gen]) -> T"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_variant(gen: RefMut[Gen], count: Int, simple: Int) -> Int"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_arbitrary_vec[T](gen: RefMut[Gen]) -> Vec[T]"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_debug_text_intrinsic[T](value: T) -> String",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_choose(gen: RefMut[Gen], last: UInt64, random: UInt64) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_one_more(gen: RefMut[Gen], count: Int, most: Int) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_random(gen: RefMut[Gen]) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_test_report_intrinsic(text: String) -> () effects { io }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
       "signature": "assert(condition: Bool) -> () effects { panic }"
     },
     {
@@ -8935,6 +9026,29 @@
       "module": "std.testing",
       "kind": "fn",
       "signature": "fail(message: String) -> () effects { panic }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "gen_from_text(source: String) -> Gen"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "property_choices(gen: Ref[Gen]) -> () effects { io }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "property_value[T](value: T) -> () effects { io }",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "seeded_gen(seed: UInt64) -> Gen"
     },
     {
       "module": "std.testing",
@@ -9025,6 +9139,21 @@
       "module": "std.testing",
       "kind": "impl",
       "signature": "AssertValue[USize];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "impl",
+      "signature": "Gen[];"
+    },
+    {
+      "module": "std.testing",
+      "kind": "struct",
+      "signature": "Gen { seed: UInt64, given: Vec[UInt64], is_given: Bool, choices: Vec[UInt64], depth: Int }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "trait",
+      "signature": "Arbitrary[T];"
     },
     {
       "module": "std.testing",

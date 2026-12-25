@@ -15,6 +15,7 @@ use super::FnOwnership;
 /// The intrinsics that keep none of their arguments and whose result is a new
 /// value, in name order.
 const BORROWING: &[&str] = &[
+    "aic_arbitrary_intrinsic",
     "aic_buffer_from_bytes_intrinsic",
     "aic_buffer_patch_u16_be_intrinsic",
     "aic_buffer_patch_u16_le_intrinsic",
@@ -100,6 +101,7 @@ const BORROWING: &[&str] = &[
     "aic_crypto_secure_eq_intrinsic",
     "aic_crypto_sha256_intrinsic",
     "aic_crypto_sha256_raw_intrinsic",
+    "aic_debug_text_intrinsic",
     "aic_env_get_intrinsic",
     "aic_env_remove_intrinsic",
     "aic_env_set_cwd_intrinsic",
@@ -243,6 +245,7 @@ const BORROWING: &[&str] = &[
     "aic_string_trim_end_intrinsic",
     "aic_string_trim_intrinsic",
     "aic_string_trim_start_intrinsic",
+    "aic_test_report_intrinsic",
     "aic_time_format_iso8601_intrinsic",
     "aic_time_format_rfc3339_intrinsic",
     "aic_time_parse_iso8601_intrinsic",

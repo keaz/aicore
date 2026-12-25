@@ -49,6 +49,7 @@ pub fn verify_static_with_context(
     for (index, item) in program.items.iter().enumerate() {
         let module_name = module_for_item(program, item_modules, index);
         let item_file = file_for_module(module_files, &module_name, file);
+        let before = diagnostics.len();
         match item {
             ir::Item::Function(func) => {
                 verify_function_contracts(func, &program.types, item_file, &mut diagnostics);
@@ -90,6 +91,14 @@ pub fn verify_static_with_context(
                 }
             }
             ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
+        }
+        if module_name.starts_with("std.") {
+            // How the compiler checks a contract of `std` says nothing about the program.
+            let of_std = diagnostics.split_off(before);
+            let errors = of_std
+                .into_iter()
+                .filter(|it| it.severity != Severity::Note);
+            diagnostics.extend(errors);
         }
     }
 

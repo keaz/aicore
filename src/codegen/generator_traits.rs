@@ -166,7 +166,7 @@ impl<'a> Generator<'a> {
                 let ty = self.type_of_module(core.module(), result, span)?;
                 self.gen_to_json(&value, &ty, span, fctx)
             }
-            CoreTrait::Deserialize => {
+            CoreTrait::Deserialize | CoreTrait::Arbitrary => {
                 self.refuse_core(core, &value.ty);
                 None
             }
@@ -467,7 +467,8 @@ impl<'a> Generator<'a> {
             CoreTrait::Clone
             | CoreTrait::Display
             | CoreTrait::Serialize
-            | CoreTrait::Deserialize => (llvm_ty.as_str(), format!("{llvm_ty} %v")),
+            | CoreTrait::Deserialize
+            | CoreTrait::Arbitrary => (llvm_ty.as_str(), format!("{llvm_ty} %v")),
         };
         let mut lines = vec![
             format!("define internal {ret} @{name}({params}) {{"),
@@ -480,8 +481,11 @@ impl<'a> Generator<'a> {
             CoreTrait::Hash => self.push_hash_body(ty, hash_use, &mut lines),
             CoreTrait::Debug => self.push_debug_body(ty, &mut lines),
             CoreTrait::Clone | CoreTrait::Display => self.push_clone_body(ty, &mut lines),
-            // They have functions of their own (`generator_json_write.rs`).
-            CoreTrait::Serialize | CoreTrait::Deserialize => self.refuse_core(core, ty),
+            // They have functions of their own (`generator_json_write.rs`,
+            // `generator_arbitrary.rs`).
+            CoreTrait::Serialize | CoreTrait::Deserialize | CoreTrait::Arbitrary => {
+                self.refuse_core(core, ty)
+            }
         }
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
@@ -1694,7 +1698,7 @@ impl<'a> Generator<'a> {
     }
 
     /// The checker accepts no program that comes here.
-    fn refuse_core(&mut self, core: CoreTrait, ty: &LType) {
+    pub(super) fn refuse_core(&mut self, core: CoreTrait, ty: &LType) {
         let message = format!("no `{}` for '{}' in codegen", core.name(), render_type(ty));
         self.diagnostics.push(Diagnostic::error(
             "E5006",

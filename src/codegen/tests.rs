@@ -3060,6 +3060,7 @@ fn main() -> Int { 0 }
 fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
     let sources = [
         include_str!("mod.rs"),
+        include_str!("generator_arbitrary.rs"),
         include_str!("generator_core.rs"),
         include_str!("generator_collections.rs"),
         include_str!("generator_concurrency.rs"),
