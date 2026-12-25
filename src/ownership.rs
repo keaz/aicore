@@ -923,7 +923,7 @@ impl<'a> Analysis<'a> {
                         }
                     }
                 }
-                ir::Item::Trait(_) => {}
+                ir::Item::Trait(_) | ir::Item::Effect(_) => {}
             }
         }
         for item in &program.items {

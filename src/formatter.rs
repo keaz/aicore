@@ -910,7 +910,7 @@ fn format_generic_params(generics: &[ir::GenericParam]) -> String {
 
 fn sorted_unique(items: &[String]) -> Vec<String> {
     let mut items = items.to_vec();
-    items.sort();
+    items.sort_by(|a, b| crate::effects::order(a, b));
     items.dedup();
     items
 }
@@ -997,6 +997,10 @@ impl<'a> Printer<'a> {
                 ir::Item::Impl(i) => {
                     self.impl_def(i);
                     i.span.end
+                }
+                ir::Item::Effect(e) => {
+                    self.effect_def(e);
+                    e.span.end
                 }
             });
         }
@@ -1594,6 +1598,14 @@ impl<'a> Printer<'a> {
         let close = self.close_brace_for(open);
         self.comments_before(close.unwrap_or(e.span.end), 4, prev);
         self.out.push('}');
+        self.trailing(e.span.end);
+        self.out.push('\n');
+    }
+
+    fn effect_def(&mut self, e: &ir::EffectDef) {
+        self.attributes(&[], e.span.start, e.span.end, 0, None);
+        self.out.push_str(visibility_prefix(e.visibility));
+        self.out.push_str(&format!("effect {};", e.name));
         self.trailing(e.span.end);
         self.out.push('\n');
     }

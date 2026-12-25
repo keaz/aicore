@@ -22,6 +22,7 @@ use crate::ast::{
 };
 use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
 use crate::lexer::{lex, TokenKind};
 use crate::machine_paths::canonical_machine_path_buf;
@@ -42,7 +43,7 @@ pub struct Place {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A struct, an enum, an alias, a trait, a function or a constant.
+    /// A struct, an enum, an alias, a trait, a function, a constant or an effect.
     Item,
     Variant,
     Field,
@@ -267,24 +268,6 @@ struct Checked {
     enums: BTreeMap<String, usize>,
 }
 
-pub(crate) fn functions_of(item: &ast::Item) -> &[ast::Function] {
-    match item {
-        ast::Item::Function(func) => std::slice::from_ref(func),
-        ast::Item::Impl(def) => &def.methods,
-        ast::Item::Trait(def) => &def.methods,
-        ast::Item::Struct(_) | ast::Item::Enum(_) => &[],
-    }
-}
-
-pub(crate) fn ir_functions_of(item: &ir::Item) -> &[ir::Function] {
-    match item {
-        ir::Item::Function(func) => std::slice::from_ref(func),
-        ir::Item::Impl(def) => &def.methods,
-        ir::Item::Trait(def) => &def.methods,
-        ir::Item::Struct(_) | ir::Item::Enum(_) => &[],
-    }
-}
-
 /// Where the functions that a call can name are written. `modules` has the module
 /// or the file of each item. A method that an `impl` leaves out is written in the
 /// trait.
@@ -295,7 +278,7 @@ pub(crate) fn written_functions<M: Ord>(
     let mut written = BTreeMap::new();
     for (item, found) in front.ast.items.iter().enumerate() {
         let is_item = matches!(found, ast::Item::Function(_));
-        for (method, func) in functions_of(found).iter().enumerate() {
+        for (method, func) in found.functions().iter().enumerate() {
             let method = (!is_item).then_some(method);
             let key = (&modules[item], func.span.start, func.name.as_str());
             written.entry(key).or_insert(FunctionAt { item, method });
@@ -306,13 +289,13 @@ pub(crate) fn written_functions<M: Ord>(
         let item = items
             .position(|it| matches!(it, ir::Item::Trait(def) if def.name == trait_name))
             .filter(|item| *item < front.ast.items.len())?;
-        let methods = functions_of(&front.ast.items[item]);
+        let methods = front.ast.items[item].functions();
         let method = Some(methods.iter().position(|it| it.name == name)?);
         Some(FunctionAt { item, method })
     };
     let mut functions = BTreeMap::new();
     for (index, item) in front.ir.items.iter().enumerate() {
-        for func in ir_functions_of(item) {
+        for func in item.functions() {
             let name = func.name.rsplit("::").next().unwrap_or(&func.name);
             let at = match (func.default_method, item) {
                 (ir::DefaultMethod::Inherited, ir::Item::Impl(def)) => {
@@ -374,7 +357,7 @@ impl Checked {
             }
         }
         for (item, found) in front.ir.items.iter().enumerate() {
-            for func in ir_functions_of(found) {
+            for func in found.functions() {
                 let Some(item) = item_with_code_of(front, &checked.functions, item, func) else {
                     continue;
                 };
@@ -609,6 +592,11 @@ impl<'a> Walk<'a> {
             ast::Item::Struct(def) => (&def.attrs, def.span),
             ast::Item::Enum(def) => (&def.attrs, def.span),
             ast::Item::Trait(def) => (&def.attrs, def.span),
+            ast::Item::Effect(def) => {
+                // The name can be `effect` too.
+                let after_keyword = Span::new(def.span.start + "effect".len(), def.span.end);
+                return self.place_in(item, &[], after_keyword, &self.source.word);
+            }
             ast::Item::Impl(_) => return None,
         };
         self.place_in(item, attrs, span, &self.source.word)
@@ -622,7 +610,7 @@ impl<'a> Walk<'a> {
     }
 
     fn function(&self, at: FunctionAt) -> &'a ast::Function {
-        &functions_of(&self.program.front.ast.items[at.item])[at.method.unwrap_or(0)]
+        &self.program.front.ast.items[at.item].functions()[at.method.unwrap_or(0)]
     }
 
     /// The method of the trait that the method `at` implements.
@@ -639,7 +627,7 @@ impl<'a> Walk<'a> {
             return None;
         };
         let name = &def.methods[at.method?].name;
-        let methods = functions_of(&program.front.ast.items[item]);
+        let methods = program.front.ast.items[item].functions();
         let method = methods.iter().position(|it| it.name == *name)?;
         Some(FunctionAt {
             item,
@@ -833,7 +821,8 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The name of a type or a trait at `start`, with or without a module.
+    /// The name of a type, a trait or an effect at `start`, with or without a
+    /// module.
     fn named(&mut self, path: &str, start: usize, group: Group) {
         let segments = self.source.path(start, path);
         let Some(((name, at), modules)) = segments.split_last() else {
@@ -848,9 +837,12 @@ impl<'a> Walk<'a> {
             Some(generic) if modules.is_empty() && group == Group::Types => generic.meaning.clone(),
             _ => self.one_item(path, group).map(|it| self.item_meaning(it)),
         };
-        let unknown = match is_builtin_type(name) {
-            true => Meaning::Fixed("a type of the language"),
-            false => Meaning::Unclear(Unclear::Plain),
+        let unknown = if group == Group::Effects && KNOWN_EFFECTS.contains(name) {
+            Meaning::Fixed("an effect of the language")
+        } else if is_builtin_type(name) {
+            Meaning::Fixed("a type of the language")
+        } else {
+            Meaning::Unclear(Unclear::Plain)
         };
         self.claim(Some(*at), meaning.unwrap_or(unknown));
     }
@@ -909,7 +901,7 @@ impl<'a> Walk<'a> {
                 _ => false,
             };
             if is_of_owner {
-                let methods = functions_of(def).iter().enumerate();
+                let methods = def.functions().iter().enumerate();
                 let methods = methods.filter(|(_, func)| self.is(&func.name));
                 found.extend(methods.map(|(method, _)| FunctionAt {
                     item,
@@ -1084,6 +1076,12 @@ impl<'a> Walk<'a> {
                 let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
                 self.header(def.span.start, end);
             }
+            ast::Item::Effect(def) => {
+                if self.is(&def.name) {
+                    let meaning = self.item_meaning(index);
+                    self.claim_declaration(meaning);
+                }
+            }
         }
         self.generics.clear();
     }
@@ -1145,16 +1143,19 @@ impl<'a> Walk<'a> {
             let clause = before
                 .rsplit_once('{')
                 .map_or("", |(clause, _)| clause.trim_end());
-            if clause.ends_with("effects") || clause.ends_with("capabilities") {
-                self.claim(Some(start), Meaning::Fixed("the name of an effect"));
-            } else if is_bound {
+            let is_effect = clause.ends_with("effects") || clause.ends_with("capabilities");
+            if is_effect || is_bound {
+                let group = match is_effect {
+                    true => Group::Effects,
+                    false => Group::Traits,
+                };
                 let rest = &self.source.text[path.len()..];
                 let first = path.len() + rest.len() - rest.trim_start().len();
                 let end = self.source.text[start..]
                     .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
                     .map_or(self.source.text.len(), |length| start + length);
                 let written: String = self.source.text[first..end].split_whitespace().collect();
-                self.named(&written, first, Group::Traits);
+                self.named(&written, first, group);
             } else {
                 let mut generics = self.generics.iter().rev().map(|it| &it.variable);
                 let generic = generics.find(|it| self.is(&it.name));
@@ -1466,7 +1467,7 @@ impl<'a> Walk<'a> {
         }
         let mut found = BTreeMap::new();
         for item in traits {
-            let methods = functions_of(&self.items()[item]);
+            let methods = self.items()[item].functions();
             if let Some(method) = methods.iter().position(|it| self.is(&it.name)) {
                 found.insert(item, method);
             }
@@ -1935,7 +1936,11 @@ impl Names {
         }
         for start in &source.words {
             let after = &source.text[start + source.word.len()..];
-            if source.word == "total" && has_word_at(after.trim_start(), 0, "fn") {
+            // No name of the program has a name directly after it.
+            let is_effect = source.word == "effect"
+                && !meanings.contains_key(start)
+                && after.trim_start().starts_with(is_first_letter);
+            if is_effect || source.word == "total" && has_word_at(after.trim_start(), 0, "fn") {
                 meanings.insert(*start, Meaning::Fixed("a word of the language"));
                 continue;
             }
@@ -2104,7 +2109,7 @@ impl Names {
         }
         match (kind, declared) {
             (Kind::Local | Kind::Parameter, _) => {
-                let functions = functions_of(declared).iter();
+                let functions = declared.functions().iter();
                 let mut spans = functions.map(|it| it.span).filter(|span| is_target(*span));
                 return is_used(&target.file, spans.next().unwrap_or(declared.span()));
             }
@@ -2138,7 +2143,11 @@ impl Names {
                 return Some(format!("`{new}` means something else {shown}"));
             }
         }
-        if is_builtin_type(new) {
+        let is_effect = matches!(declared, ast::Item::Effect(_));
+        if is_effect && KNOWN_EFFECTS.contains(&new) {
+            return Some(format!("`{new}` is an effect of the language"));
+        }
+        if !is_effect && is_builtin_type(new) {
             return Some(format!("`{new}` is a type of the language"));
         }
         for (program, _) in self
@@ -2166,8 +2175,14 @@ impl Names {
                     Some(false) => is_used(file, Span::new(0, usize::MAX)).is_some(),
                     None => false,
                 };
-                let groups = [Group::Types, Group::Traits, Group::Values];
-                if groups.into_iter().any(is_seen) {
+                let is_taken = match is_effect {
+                    // An effect that a module does not import has no meaning there.
+                    true => is_near && names.sees(new, Group::Effects) == Some(true),
+                    false => [Group::Types, Group::Traits, Group::Values]
+                        .into_iter()
+                        .any(is_seen),
+                };
+                if is_taken {
                     return Some(format!(
                         "`{new}` is declared already, and `{module}` sees it"
                     ));
@@ -2208,7 +2223,7 @@ impl Names {
             let is_changed = |index: usize, item: &ast::Item| {
                 let edits = edits.get(&program.files_of_items[index]);
                 edits.into_iter().flatten().any(|edit| {
-                    functions_of(item).iter().any(|func| {
+                    item.functions().iter().any(|func| {
                         func.name == self.word
                             && (func.span.start..func.span.end).contains(&edit.start)
                     })
@@ -2242,7 +2257,7 @@ impl Names {
                 })
                 .flat_map(|(_, item)| owners(item))
                 .collect();
-            let new_traits = traits_with(&|_, item| has_new(functions_of(item)));
+            let new_traits = traits_with(&|_, item| has_new(item.functions()));
             let mut related = BTreeSet::new();
             for (index, item) in items() {
                 let is_above = matches!(item, ast::Item::Trait(def)
@@ -2257,7 +2272,7 @@ impl Names {
                     || owners.any(|it| it == ALL_TYPES || changed.contains(&it))
             };
             let taken = items().find(|(index, item)| {
-                (has_new(functions_of(item)) || is_one_of(&new_traits, item))
+                (has_new(item.functions()) || is_one_of(&new_traits, item))
                     && (related.contains(index) || meets_changed(item))
             });
             if let Some((index, _)) = taken {
@@ -2299,6 +2314,10 @@ fn supertrait_names<'a>(items: &'a [ast::Item], item: &'a ast::Item) -> BTreeSet
         }
     }
     found
+}
+
+fn is_first_letter(c: char) -> bool {
+    c == '_' || c.is_ascii_alphabetic()
 }
 
 fn has_syntax_error(text: &str) -> bool {
@@ -3066,6 +3085,65 @@ mod tests {
                 *expected,
                 "{mark}"
             );
+        }
+    }
+
+    /// An effect is in effect sets and capability sets, also in those of `extern`
+    /// functions, and the equal name of another module stays.
+    #[test]
+    fn a_rename_of_an_effect_covers_every_clause() {
+        let project = Project::new(&[
+            (
+                "src/a/store.aic",
+                "module a.store;\n\
+                 pub effect db;\n\
+                 extern \"C\" fn c_save(n: Int32) -> Int32 effects { db, io };\n\
+                 pub struct Rows { n: Int }\n\
+                 impl Rows { pub fn sum(self) -> Int effects { db } { self.n } }\n\
+                 pub fn rows() -> Rows effects { db } capabilities { db } { Rows { n: 1 } }\n",
+            ),
+            (
+                "src/b/store.aic",
+                "module b.store;\n\
+                 pub effect db;\n\
+                 pub fn count() -> Int effects { db } capabilities { db } { 1 }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import a.store;\n\
+                 import b.store;\n\
+                 trait Sum[T] { fn total(self: T) -> Int effects { a.store.db }; }\n\
+                 fn db() -> Int effects { a.store.db, b.store.db } capabilities { a.store.db, b.store.db } { rows().sum() + count() }\n\
+                 fn effect(db: Int) -> Int { db }\n\
+                 fn main() -> Int { effect(1) }\n",
+            ),
+        ]);
+        for (file, mark) in [
+            ("src/a/store.aic", "effect ^db;"),
+            ("src/a/store.aic", "effects { ^db, io }"),
+            ("src/main.aic", "capabilities { a.store.^db"),
+        ] {
+            assert_eq!(
+                project.changed_lines(file, mark, "rows_db"),
+                [
+                    "a/store.aic: pub effect rows_db;",
+                    "a/store.aic: extern \"C\" fn c_save(n: Int32) -> Int32 effects { rows_db, io };",
+                    "a/store.aic: impl Rows { pub fn sum(self) -> Int effects { rows_db } { self.n } }",
+                    "a/store.aic: pub fn rows() -> Rows effects { rows_db } capabilities { rows_db } { Rows { n: 1 } }",
+                    "main.aic: trait Sum[T] { fn total(self: T) -> Int effects { a.store.rows_db }; }",
+                    "main.aic: fn db() -> Int effects { a.store.rows_db, b.store.db } capabilities { a.store.rows_db, b.store.db } { rows().sum() + count() }",
+                ],
+                "{mark}"
+            );
+        }
+        for (mark, new, expected) in [
+            ("effects { db, ^io }", "disk", "an effect of the language"),
+            ("^effect db;", "power", "a word of the language"),
+            ("effect ^db;", "net", "`net` is an effect of the language"),
+        ] {
+            let reason = project.refusal("src/a/store.aic", mark, new);
+            assert!(reason.contains(expected), "{mark}: {reason}");
         }
     }
 

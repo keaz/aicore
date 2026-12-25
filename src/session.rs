@@ -1144,6 +1144,7 @@ fn parse_kind_label(raw: &str) -> Option<SymbolKind> {
         "variant" => Some(SymbolKind::Variant),
         "trait" => Some(SymbolKind::Trait),
         "impl" => Some(SymbolKind::Impl),
+        "effect" => Some(SymbolKind::Effect),
         "module" => Some(SymbolKind::Module),
         _ => None,
     }

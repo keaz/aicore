@@ -15,9 +15,6 @@ use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, Severity, SuggestedFix,
 };
-use crate::effects::{
-    normalize_capability_declarations_with_context, normalize_effect_declarations_with_context,
-};
 use crate::ir;
 use crate::ir_builder;
 use crate::machine_paths;
@@ -333,6 +330,7 @@ fn run_frontend_passes(
             files: &load.module_files,
             entry_file: &file,
         },
+        sources,
     );
     diagnostics.extend(separated.diagnostics);
     let mut ir = ir_builder::build_loaded(
@@ -343,18 +341,7 @@ fn run_frontend_passes(
     ir_builder::add_modules_of_default_functions(&ast, &mut item_modules);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();
-    diagnostics.extend(normalize_effect_declarations_with_context(
-        &mut ir,
-        &file,
-        Some(&item_modules),
-        Some(&load.module_files),
-    ));
-    diagnostics.extend(normalize_capability_declarations_with_context(
-        &mut ir,
-        &file,
-        Some(&item_modules),
-        Some(&load.module_files),
-    ));
+    crate::effects::normalize(&mut ir);
     timings.effect_normalize_ms = elapsed_ms(normalize_started);
 
     let resolve_started = Instant::now();
@@ -553,7 +540,7 @@ fn apply_call_arg_orders(program: &mut ir::Program, orders: &BTreeMap<ir::NodeId
                     reorder_call_args_in_expr(invariant, orders);
                 }
             }
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(trait_def) => {
                 for method in &mut trait_def.methods {
                     if let Some(req) = method.requires.as_mut() {
@@ -815,7 +802,7 @@ fn apply_typed_hole_types(program: &mut ir::Program, holes: &typecheck::TypedHol
                     }
                 }
             }
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(trait_def) => trait_def.methods.iter_mut().for_each(apply_fn),
             ir::Item::Impl(impl_def) => impl_def.methods.iter_mut().for_each(apply_fn),
         }
@@ -867,7 +854,7 @@ fn apply_let_binding_types(
                 apply_let_binding_types_in_block(&mut func.body, pick(func.is_async));
             }
             ir::Item::Struct(_) => {}
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(trait_def) => {
                 for method in &mut trait_def.methods {
                     apply_let_binding_types_in_block(&mut method.body, pick(method.is_async));
@@ -1026,7 +1013,7 @@ fn apply_call_target_modules(
                     qualify_call_targets_in_expr(invariant, modules);
                 }
             }
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(trait_def) => {
                 for method in &mut trait_def.methods {
                     if let Some(req) = method.requires.as_mut() {
@@ -1331,7 +1318,7 @@ fn apply_call_symbols(program: &mut ir::Program, symbols: &BTreeMap<ir::NodeId, 
                     attach_call_symbols_in_expr(invariant, symbols);
                 }
             }
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(trait_def) => {
                 for method in &mut trait_def.methods {
                     if let Some(req) = method.requires.as_mut() {

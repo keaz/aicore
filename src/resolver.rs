@@ -397,6 +397,7 @@ pub fn resolve_with_package_context(
     let mut type_decl_kind_by_module_name: BTreeMap<(String, String), &'static str> =
         BTreeMap::new();
 
+    let mut declared_effects = BTreeSet::new();
     for (index, item) in program.items.iter().enumerate() {
         let module_name = module_for_item(program, item_modules, index);
         let item_file = file_for_module(module_files, &module_name, file);
@@ -578,6 +579,22 @@ pub fn resolve_with_package_context(
                 traits.entry(t.name.clone()).or_insert_with(|| {
                     TraitInfo::new(t, module_name.clone(), trait_visibility, methods)
                 });
+            }
+            ir::Item::Effect(effect) => {
+                if !declared_effects.insert((module_name.clone(), effect.name.clone())) {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E1100",
+                            format!(
+                                "duplicate symbol '{}', kinds 'effect' and 'effect'",
+                                effect.name
+                            ),
+                            item_file,
+                            effect.span,
+                        )
+                        .with_help("keep one declaration of the effect"),
+                    );
+                }
             }
             ir::Item::Impl(impl_def) => {
                 if impl_def.is_inherent {

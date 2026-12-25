@@ -36,7 +36,7 @@ fn declared_type(item: &ast::Item) -> Option<&str> {
         ast::Item::Struct(def) => Some(&def.name),
         ast::Item::Enum(def) => Some(&def.name),
         ast::Item::Function(func) => decode_internal_type_alias(&func.name),
-        ast::Item::Trait(_) | ast::Item::Impl(_) => None,
+        ast::Item::Trait(_) | ast::Item::Impl(_) | ast::Item::Effect(_) => None,
     }
 }
 

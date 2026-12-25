@@ -85,7 +85,7 @@ pub fn verify_static_with_context(
                     }
                 }
             }
-            ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+            ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
         }
     }
 
@@ -517,7 +517,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                     );
                 }
             }
-            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
         }
     }
 

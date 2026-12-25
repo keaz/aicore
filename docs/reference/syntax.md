@@ -28,6 +28,7 @@ These names are contextual keywords. They are ordinary identifiers except in one
 - `total` directly before `fn` or `unsafe fn` marks a total function.
 - `as` after an operand starts a cast.
 - `Fn` before `(` in a type starts a function type.
+- `effect` before a name at the start of an item declares an [effect](./effects.md#declared-effects).
 - `self` without `: Type` as the first method parameter is the receiver. A `,` separates it from the next parameter, as between any two parameters: `fn plus(self, n: Int)`. A missing `,` is `E1024` with a fix that inserts it.
 
 ```ebnf
@@ -61,6 +62,7 @@ item           = attribute* ( visibility? function_item
                             | visibility? enum_decl
                             | visibility? trait_decl
                             | visibility? impl_decl
+                            | visibility? effect_decl
                             | "priv"? type_alias
                             | "priv"? const_decl ) ;
 visibility     = "pub" | "pub" "(" "crate" ")" | "priv" ;
@@ -87,6 +89,7 @@ supertrait     = module_path type_args? ;
 impl_decl      = "impl" impl_head ( ";" | "{" impl_member* "}" ) ;
 impl_head      = generics? type_path type_args?
                | "[" generic_list "]" type_path type_args? where_clause ;
+effect_decl    = "effect" ident ";" ;
 type_alias     = "type" ident generics? "=" type ";" ;
 const_decl     = "const" ident ":" type "=" expr ";" ;
 ```
@@ -128,13 +131,14 @@ highest
 - `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
 - A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). Types, traits and constants can have the same path in front (`a.util.Id`, `util.Id::new(1)`, `util.LIMIT`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
 - An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
-- `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits and impls. `pub` on a `type` alias or a `const` is an error (`E1091`).
+- `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits, impls and effects. `pub` on a `type` alias or a `const` is an error (`E1091`).
 - Struct fields take the same modifiers. In a tuple struct, `pub (` can also start a public field with a tuple type: `struct Span(pub (Int, Int), pub(crate) Int);`. A word other than `crate` before a type, as in `pub(crat) Int`, is a misspelt `pub(crate)` (`E1090`).
 - `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
 - `#[no_share]` before a function or method with a body makes a second owner of a value in it an error (`E1372`, see [Memory](./memory.md#no_share)). On anything else it is `E1373`.
 - The attributes are `#[test]`, `#[should_panic]` and `#[property]` for [`aic test`](../examples/test-framework-workflow.md), `#[no_share]`, and those of a web handler (`#[get("/path")]`, `#[body]`, `#[validate(..)]` and others, `E1096` and `E1097`). An attribute that would do nothing is `E1376`: another name (`#[tset]`, `#[derive(Eq)]`), or an attribute of a test on something that `aic test` does not run, for example a method.
 - An `extern "C" fn` declaration is a signature that ends with `;`. It must declare its effects with `effects { ... }` (`E2010`); `effects { }` declares a pure C function. Generics (`E1065`), capabilities and contracts (`E1066`) are errors.
 - An `intrinsic fn` declaration is a signature that ends with `;`. A body or a contract is an error (`E1093`). It may declare generic parameters and effects. The type checker rejects capabilities on it (`E2121`), and its name must have a runtime lowering in the code generator (`E1315`); see `docs/intrinsics-runtime-bindings.md`.
+- `effect db;` declares an effect of the program (see [Declared effects](./effects.md#declared-effects)). It has a name and nothing else: a body, type parameters, a list of other effects and two names in one line are `E2021`.
 - `impl` declarations:
   - `impl Type { ... }` adds methods to a struct or an enum.
   - `impl Trait[Type];` and `impl Trait[Type] { ... }` implement a trait.

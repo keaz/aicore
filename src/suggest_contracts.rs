@@ -281,7 +281,7 @@ fn collect_functions<'a>(
                 });
             }
             // A method of a trait has no contract.
-            Item::Struct(_) | Item::Enum(_) | Item::Trait(_) => {}
+            Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Effect(_) => {}
             Item::Impl(def) => {
                 // The IR of `front` has the name with the type: `Money::eq`.
                 let Item::Impl(checked) = &front.ir.items[index] else {

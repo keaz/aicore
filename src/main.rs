@@ -575,6 +575,7 @@ enum QueryKindArg {
     Variant,
     Trait,
     Impl,
+    Effect,
     Module,
 }
 
@@ -587,6 +588,7 @@ impl QueryKindArg {
             QueryKindArg::Variant => symbol_query::SymbolKind::Variant,
             QueryKindArg::Trait => symbol_query::SymbolKind::Trait,
             QueryKindArg::Impl => symbol_query::SymbolKind::Impl,
+            QueryKindArg::Effect => symbol_query::SymbolKind::Effect,
             QueryKindArg::Module => symbol_query::SymbolKind::Module,
         }
     }
@@ -1275,7 +1277,9 @@ fn collect_contracts(
                     );
                 }
             }
-            aicore::ast::Item::Struct(_) | aicore::ast::Item::Enum(_) => {}
+            aicore::ast::Item::Struct(_)
+            | aicore::ast::Item::Enum(_)
+            | aicore::ast::Item::Effect(_) => {}
         }
     }
     AstContracts { functions }

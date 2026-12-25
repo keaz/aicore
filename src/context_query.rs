@@ -7,13 +7,14 @@ use serde::Serialize;
 
 use crate::ast;
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::effect_docs::{effects_at, EffectDoc};
+use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
-use crate::lsp_names::{
-    files_of_items, functions_of, ir_functions_of, item_with_code_of, written_functions,
-};
+use crate::lsp::symbol_docs_for_offset;
+use crate::lsp_names::{files_of_items, item_with_code_of, written_functions};
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::{self, ParameterMode};
-use crate::package_loader::resolve_entry_path;
+use crate::package_loader::{resolve_entry_path, ON_DISK};
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_manifest_root, find_project_root, project_dir};
@@ -34,6 +35,9 @@ pub struct ContextTarget {
     /// when its file has errors.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<ParameterMode>>,
+    /// The `///` text of an effect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -48,6 +52,9 @@ pub struct ContextDependency {
     /// The same as in [`ContextTarget::parameters`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<ParameterMode>>,
+    /// The `///` text of an effect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub effects: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -150,8 +157,10 @@ pub fn build_context_report(
         run_frontend_with_options(&entry, FrontendOptions::default())
             .with_context(|| format!("cannot load the program `{}`", entry.display()))
     });
+    let mut declared_effects = None;
     match front {
         Ok(front) => {
+            declared_effects = declared_effects_of(&front, &target_symbol);
             modes.add(&front);
             call_graph.add_program(&front);
         }
@@ -194,6 +203,7 @@ pub fn build_context_report(
                 ensures: symbol.ensures.clone(),
                 invariant: symbol.invariant.clone(),
                 parameters: None,
+                doc: None,
             });
         }
     }
@@ -214,9 +224,37 @@ pub fn build_context_report(
                     ensures: symbol.ensures.clone(),
                     invariant: symbol.invariant.clone(),
                     parameters: None,
+                    doc: None,
                 });
             }
         }
+    }
+
+    let declared_effects = declared_effects.or_else(|| {
+        // The program of the project does not have the function.
+        let names = target_symbol.effects.iter();
+        let mut names = names.chain(&target_symbol.capabilities);
+        names.find(|name| !KNOWN_EFFECTS.contains(&name.as_str()))?;
+        let file = Path::new(&target_symbol.location.file);
+        let front = run_frontend_with_options(file, FrontendOptions::default()).ok()?;
+        declared_effects_of(&front, &target_symbol)
+    });
+    for effect in declared_effects.into_iter().flatten() {
+        dependencies.push(ContextDependency {
+            signature: format!("effect {};", effect.name),
+            name: effect.name,
+            kind: SymbolKind::Effect,
+            module: effect.module,
+            relation: "effect".to_string(),
+            distance: 1,
+            parameters: None,
+            doc: effect.doc,
+            effects: Vec::new(),
+            capabilities: Vec::new(),
+            requires: None,
+            ensures: None,
+            invariant: None,
+        });
     }
 
     dependencies.sort_by(|lhs, rhs| {
@@ -307,6 +345,13 @@ pub fn build_context_report(
             signature: target_symbol.signature.clone(),
             module: target_symbol.module.clone(),
             parameters: target_symbol.parameters.clone(),
+            doc: (target_symbol.kind == SymbolKind::Effect)
+                .then(|| {
+                    let location = &target_symbol.location;
+                    let source = fs::read_to_string(&location.file).ok()?;
+                    symbol_docs_for_offset(&source, location.span_start).1
+                })
+                .flatten(),
         },
         dependencies,
         callers,
@@ -319,6 +364,13 @@ pub fn build_context_report(
     })
 }
 
+fn declared_effects_of(front: &FrontendOutput, target: &SymbolRecord) -> Option<Vec<EffectDoc>> {
+    let location = &target.location;
+    let file = Path::new(&location.file);
+    effects_at(front, &ON_DISK, file, location.span_start)
+        .filter(|_| target.kind == SymbolKind::Function)
+}
+
 pub fn format_context_report_text(report: &ContextReport) -> String {
     let mut lines = Vec::new();
     lines.push(format!(
@@ -327,6 +379,8 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
         qualified_name(&report.target.module, &report.target.name)
     ));
     lines.push(format!("signature: {}", report.signature));
+    let doc = report.target.doc.iter().flat_map(|doc| doc.lines());
+    lines.extend(doc.map(|line| format!("  {line}")));
     if report.target.kind == SymbolKind::Function {
         match &report.target.parameters {
             None => lines.push("parameter modes: unknown (the program has errors, or nothing implements the method)".to_string()),
@@ -377,6 +431,8 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
             for param in dependency.parameters.iter().flatten() {
                 lines.push(format!("      {} {}", param.name, param.describe()));
             }
+            let doc = dependency.doc.iter().flat_map(|doc| doc.lines());
+            lines.extend(doc.map(|line| format!("      {line}")));
         }
     }
 
@@ -445,6 +501,7 @@ fn parse_symbol_kind_label(raw: &str) -> Option<SymbolKind> {
         "variant" => Some(SymbolKind::Variant),
         "trait" => Some(SymbolKind::Trait),
         "impl" => Some(SymbolKind::Impl),
+        "effect" => Some(SymbolKind::Effect),
         "module" => Some(SymbolKind::Module),
         _ => None,
     }
@@ -603,11 +660,11 @@ impl CallGraph {
         let functions = written_functions(front, &files);
         let key = |symbol: &ir::SymbolId| -> Option<FunctionKey> {
             let at = functions.get(symbol)?;
-            let func = &functions_of(&front.ast.items[at.item])[at.method.unwrap_or(0)];
+            let func = &front.ast.items[at.item].functions()[at.method.unwrap_or(0)];
             Some((files[at.item].clone(), func.span.start))
         };
         for (index, item) in front.ir.items.iter().enumerate() {
-            for func in ir_functions_of(item) {
+            for func in item.functions() {
                 let is_written = item_with_code_of(front, &functions, index, func).is_some();
                 let Some(caller) = key(&func.symbol).filter(|_| is_written) else {
                     continue;
@@ -657,7 +714,7 @@ impl CallGraph {
                 imports: imports.collect(),
                 file: &file,
             };
-            for func in program.items.iter().flat_map(functions_of) {
+            for func in program.items.iter().flat_map(ast::Item::functions) {
                 let caller = (file.clone(), func.span.start);
                 let mut calls = Calls {
                     locals: func.params.iter().map(|it| it.name.clone()).collect(),
@@ -976,6 +1033,7 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     collect_type_names_for_function(function, &mut names, &mut generics);
                 }
             }
+            ast::Item::Effect(_) => {}
             ast::Item::Struct(strukt) => {
                 if target.kind == SymbolKind::Struct
                     && span_matches(target, strukt.span)
@@ -1175,7 +1233,7 @@ fn qualified_name(module: &Option<String>, name: &str) -> String {
 
 fn relation_rank(relation: &str) -> usize {
     match relation {
-        "signature_type" => 0,
+        "signature_type" | "effect" => 0,
         "call" => 1,
         _ => 2,
     }

@@ -30,6 +30,7 @@ pub enum SymbolKind {
     Variant,
     Trait,
     Impl,
+    Effect,
     Module,
 }
 
@@ -42,6 +43,7 @@ impl SymbolKind {
             SymbolKind::Variant => "variant",
             SymbolKind::Trait => "trait",
             SymbolKind::Impl => "impl",
+            SymbolKind::Effect => "effect",
             SymbolKind::Module => "module",
         }
     }
@@ -402,6 +404,22 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         ));
                     }
                 }
+                ast::Item::Effect(effect) => symbols.push(SymbolRecord {
+                    signature: format!("effect {};", effect.name),
+                    name: effect.name,
+                    kind: SymbolKind::Effect,
+                    module: module_name.clone(),
+                    location: location_for_span(&file, &source, effect.span),
+                    effects: Vec::new(),
+                    contracts: SymbolContracts::default(),
+                    capabilities: Vec::new(),
+                    generics: Vec::new(),
+                    requires: None,
+                    ensures: None,
+                    invariant: None,
+                    container: None,
+                    parameters: None,
+                }),
             }
         }
     }
@@ -786,16 +804,14 @@ fn symbol_matches_filters(symbol: &SymbolRecord, filters: &QueryFilters) -> bool
     }
 
     if !filters.effects.is_empty() {
-        let symbol_effects = symbol
-            .effects
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        if !filters
-            .effects
-            .iter()
-            .all(|effect| symbol_effects.iter().any(|value| value == &effect.as_str()))
-        {
+        // `db` finds `storage.db` too.
+        let is_named = |effect: &String| {
+            symbol.effects.iter().any(|written| {
+                let path = written.strip_suffix(effect.as_str());
+                path.is_some_and(|path| path.is_empty() || path.ends_with('.'))
+            })
+        };
+        if !filters.effects.iter().all(is_named) {
             return false;
         }
     }

@@ -25,7 +25,11 @@ pub struct SemanticDiffSummary {
 pub struct SemanticChange {
     pub kind: String,
     pub module: String,
+    /// Empty for a change of an effect.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub function: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
     pub breaking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old: Option<Value>,
@@ -56,23 +60,32 @@ struct FunctionSemantic {
     ensures: Option<String>,
 }
 
+/// What the files of a program declare.
+#[derive(Debug, Default)]
+struct Declarations {
+    functions: BTreeMap<FunctionKey, FunctionSemantic>,
+    /// The effects that another module can name: module, name and visibility.
+    effects: BTreeMap<(String, String), &'static str>,
+}
+
 pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDiffReport> {
-    let old_functions = collect_functions(old_file)?;
-    let new_functions = collect_functions(new_file)?;
-    Ok(compare_function_sets(&old_functions, &new_functions))
+    Ok(compare(
+        &collect_declarations(old_file)?,
+        &collect_declarations(new_file)?,
+    ))
 }
 
-fn collect_functions(entry_file: &Path) -> anyhow::Result<BTreeMap<FunctionKey, FunctionSemantic>> {
+fn collect_declarations(entry_file: &Path) -> anyhow::Result<Declarations> {
     let mut visited = BTreeSet::new();
-    let mut functions = BTreeMap::new();
-    collect_functions_recursive(entry_file, &mut visited, &mut functions)?;
-    Ok(functions)
+    let mut declarations = Declarations::default();
+    collect_declarations_recursive(entry_file, &mut visited, &mut declarations)?;
+    Ok(declarations)
 }
 
-fn collect_functions_recursive(
+fn collect_declarations_recursive(
     path: &Path,
     visited: &mut BTreeSet<PathBuf>,
-    functions: &mut BTreeMap<FunctionKey, FunctionSemantic>,
+    declarations: &mut Declarations,
 ) -> anyhow::Result<()> {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(canonical.clone()) {
@@ -110,22 +123,32 @@ fn collect_functions_recursive(
         .unwrap_or_else(|| "<root>".to_string());
 
     for item in program.items {
-        if let ast::Item::Function(function) = item {
-            if is_internal_generated_function(&function.name) {
-                continue;
+        match item {
+            ast::Item::Function(function) if !is_internal_generated_function(&function.name) => {
+                let key = FunctionKey {
+                    module: module.clone(),
+                    function: function.name.clone(),
+                };
+                let semantic = build_function_semantic(&function);
+                declarations.functions.insert(key, semantic);
             }
-            let key = FunctionKey {
-                module: module.clone(),
-                function: function.name.clone(),
-            };
-            functions.insert(key, build_function_semantic(&function));
+            ast::Item::Effect(effect) => {
+                let visibility = match effect.visibility {
+                    ast::Visibility::Public => "pub",
+                    ast::Visibility::Crate => "pub(crate)",
+                    ast::Visibility::Private => continue,
+                };
+                let key = (module.clone(), effect.name);
+                declarations.effects.insert(key, visibility);
+            }
+            _ => {}
         }
     }
 
     let base_dir = canonical.parent().unwrap_or_else(|| Path::new("."));
     for import in program.imports {
         if let Some(import_path) = resolve_import_path(base_dir, &import.path) {
-            collect_functions_recursive(&import_path, visited, functions)?;
+            collect_declarations_recursive(&import_path, visited, declarations)?;
         }
     }
 
@@ -183,11 +206,37 @@ fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
     }
 }
 
-fn compare_function_sets(
-    old_functions: &BTreeMap<FunctionKey, FunctionSemantic>,
-    new_functions: &BTreeMap<FunctionKey, FunctionSemantic>,
-) -> SemanticDiffReport {
+/// The changes of the effects that another module can name. One that becomes
+/// private is gone for the callers.
+fn effect_changes(old: &Declarations, new: &Declarations) -> Vec<SemanticChange> {
+    let keys: BTreeSet<_> = old.effects.keys().chain(new.effects.keys()).collect();
     let mut changes = Vec::new();
+    for key in keys {
+        let (before, after) = (old.effects.get(key), new.effects.get(key));
+        let (kind, breaking) = match (before, after) {
+            (None, _) => ("effect_added", false),
+            (_, None) => ("effect_removed", true),
+            (Some(before), Some(after)) if before == after => continue,
+            (_, Some(after)) => ("effect_visibility_changed", *after != "pub"),
+        };
+        let (module, effect) = key.clone();
+        changes.push(SemanticChange {
+            kind: kind.to_string(),
+            module,
+            function: String::new(),
+            effect: Some(effect),
+            breaking,
+            old: before.map(|visibility| json!({ "visibility": visibility })),
+            new: after.map(|visibility| json!({ "visibility": visibility })),
+            detail: None,
+        });
+    }
+    changes
+}
+
+fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
+    let (old_functions, new_functions) = (&old.functions, &new.functions);
+    let mut changes = effect_changes(old, new);
     let keys = old_functions
         .keys()
         .chain(new_functions.keys())
@@ -352,6 +401,7 @@ fn push_change(
         kind: kind.to_string(),
         module: key.module.clone(),
         function: key.function.clone(),
+        effect: None,
         breaking,
         old,
         new,
@@ -807,6 +857,38 @@ fn added() -> Int { 0 }
         assert!(kinds.contains(&"return_changed"));
         assert!(kinds.contains(&"effects_changed"));
         assert!(kinds.contains(&"ensures_changed"));
+    }
+
+    #[test]
+    fn diff_reports_the_effects_that_other_modules_can_name() {
+        let dir = tempdir().expect("tempdir");
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, format!("module demo.main;\n{text}")).expect("write file");
+            path
+        };
+        let old = write(
+            "v1.aic",
+            "pub effect db;\npub effect mail;\npub effect log;\neffect cache;\n",
+        );
+        let new = write(
+            "v2.aic",
+            "pub effect db;\neffect mail;\npub(crate) effect log;\npub effect pay;\n",
+        );
+        let report = diff_files(&old, &new).expect("diff");
+        let changes: Vec<_> = (report.changes.iter())
+            .map(|it| (it.kind.as_str(), it.effect.as_deref(), it.breaking))
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("effect_visibility_changed", Some("log"), true),
+                ("effect_removed", Some("mail"), true),
+                ("effect_added", Some("pay"), false),
+            ]
+        );
+        let text = serde_json::to_string(&report).expect("json");
+        assert!(!text.contains("function"), "{text}");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Warnings for imports, functions and variables that nothing uses
+//! Warnings for imports, functions, effects and variables that nothing uses
 //! (`--warn-unused`).
 //!
 //! The rule of the compiler (`crate::type_names`) says what a name stands for,
@@ -12,10 +12,9 @@ use std::path::Path;
 use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
+use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
-use crate::lsp_names::{
-    ir_functions_of, item_with_code_of, struct_let, written_functions, FunctionAt,
-};
+use crate::lsp_names::{item_with_code_of, struct_let, written_functions, FunctionAt};
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
 use crate::package_loader::Sources;
@@ -26,6 +25,7 @@ use crate::type_names::{dotted_path, Group, Modules, Names};
 const UNUSED_IMPORT_CODE: &str = "E6004";
 const UNUSED_FUNCTION_CODE: &str = "E6005";
 const UNUSED_VARIABLE_CODE: &str = "E6006";
+const UNUSED_EFFECT_CODE: &str = "E2024";
 
 /// The warnings for the entry file of a program, whose text is `source`. A
 /// program with errors has none, because an error can hide a use. `options` are
@@ -49,6 +49,7 @@ pub fn analyze_unused_warnings(
     let uses = Uses::collect(front, &modules);
     let mut diagnostics = unused_imports(front, options, &written, &uses, source);
     diagnostics.extend(unused_functions(front, &uses));
+    diagnostics.extend(unused_effects(front, &uses));
     let labels = labels_of_arguments(front, &uses.functions);
     for (index, item) in front.ast.items.iter().enumerate() {
         if uses.names.module_of(index) != uses.names.module() {
@@ -135,19 +136,57 @@ fn compiles_without(
         .is_ok_and(|front| !has_errors(&front.diagnostics))
 }
 
+fn is_main(item: &ast::Item) -> bool {
+    matches!(item, ast::Item::Function(it) if it.name == "main")
+}
+
+/// Whether another module can use the public items of the entry file.
+fn is_library(front: &FrontendOutput, uses: &Uses) -> bool {
+    let module = uses.names.module();
+    let mut items = front.ast.items.iter().enumerate();
+    let has_main =
+        items.any(|(index, item)| is_main(item) && uses.names.module_of(index) == module);
+    let is_imported = front.resolution.module_imports.iter();
+    !has_main
+        || is_imported
+            .filter(|(from, _)| *from != module)
+            .any(|(_, imports)| imports.contains(module))
+}
+
+/// The effects of the entry file that no function of it has.
+fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
+    let is_library = is_library(front, uses);
+    let is_used = |index: usize| uses.of_items.values().any(|used| used.contains(&index));
+    let mut diagnostics = Vec::new();
+    for (index, item) in front.ast.items.iter().enumerate() {
+        let ast::Item::Effect(def) = item else {
+            continue;
+        };
+        let is_public = is_library && def.visibility != ast::Visibility::Private;
+        if uses.names.module_of(index) != uses.names.module() || is_public || is_used(index) {
+            continue;
+        }
+        diagnostics.push(
+            Diagnostic::warning(
+                UNUSED_EFFECT_CODE,
+                format!("no function has the effect '{}'", def.name),
+                &front.file,
+                def.span,
+            )
+            .with_help("remove the declaration, or name the effect in `effects { ... }`"),
+        );
+    }
+    diagnostics
+}
+
 fn unused_functions(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
     let module = uses.names.module();
     let own = front.ast.items.iter().enumerate();
     let own: Vec<_> = own
         .filter(|(index, _)| uses.names.module_of(*index) == module)
         .collect();
-    let is_main = |item: &ast::Item| matches!(item, ast::Item::Function(it) if it.name == "main");
     let has_main = own.iter().any(|(_, item)| is_main(item));
-    let is_imported = front.resolution.module_imports.iter();
-    let is_library = !has_main
-        || is_imported
-            .filter(|(from, _)| *from != module)
-            .any(|(_, imports)| imports.contains(module));
+    let is_library = is_library(front, uses);
     // Something else than this file can call a function with an attribute, for
     // example `#[test]`, and the public functions of a library.
     let is_root = |item: &ast::Item| match item {
@@ -225,7 +264,7 @@ fn visit_calls(
     mut visit: impl FnMut(usize, &ir::Expr),
 ) {
     for (index, item) in front.ir.items.iter().enumerate() {
-        for func in ir_functions_of(item) {
+        for func in item.functions() {
             let Some(index) = item_with_code_of(front, functions, index, func) else {
                 continue;
             };
@@ -295,7 +334,7 @@ impl<'a> Uses<'a> {
         let functions = written_functions(front, &modules_of_items);
         // The methods that an `impl` takes from its trait.
         let inherited: BTreeMap<_, _> = (front.ir.items.iter().enumerate())
-            .flat_map(|(index, item)| ir_functions_of(item).iter().map(move |it| (index, it)))
+            .flat_map(|(index, item)| item.functions().iter().map(move |it| (index, it)))
             .filter(|(_, func)| func.default_method == ir::DefaultMethod::Inherited)
             .map(|(index, func)| (func.symbol, index))
             .collect();
@@ -432,6 +471,7 @@ impl<'a> Uses<'a> {
                 types.for_each(|ty| self.visit_type_expr(ty));
                 def.methods.iter().for_each(|it| self.visit_function(it));
             }
+            ast::Item::Effect(_) => {}
         }
     }
 
@@ -441,6 +481,9 @@ impl<'a> Uses<'a> {
         types.for_each(|ty| self.visit_type_expr(ty));
         let contracts = func.requires.iter().chain(&func.ensures);
         contracts.for_each(|expr| self.visit_expr(expr));
+        let effects = func.effects.iter().chain(&func.capabilities);
+        let declared = effects.filter(|name| !KNOWN_EFFECTS.contains(&name.as_str()));
+        declared.for_each(|name| self.visit_name(name, Group::Effects));
         self.visit_block(&func.body);
     }
 

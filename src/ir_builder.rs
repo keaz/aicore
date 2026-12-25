@@ -165,6 +165,12 @@ impl Builder {
             ast::Item::Enum(def) => ir::Item::Enum(self.lower_enum(def)),
             ast::Item::Trait(def) => ir::Item::Trait(self.lower_trait(def)),
             ast::Item::Impl(def) => ir::Item::Impl(self.lower_impl(def)),
+            ast::Item::Effect(def) => ir::Item::Effect(ir::EffectDef {
+                symbol: self.push_symbol(&def.name, ir::SymbolKind::Effect, def.span),
+                name: def.name.clone(),
+                visibility: def.visibility,
+                span: def.span,
+            }),
         }
     }
 

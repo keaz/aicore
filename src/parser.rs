@@ -10,6 +10,8 @@ use crate::ownership::NO_SHARE;
 use crate::span::Span;
 use crate::suggest;
 
+mod effects;
+
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary of a destructured tuple pattern in `let`.
 pub const TUPLE_LET_TMP_PREFIX: &str = "__tuple_let_";
@@ -426,6 +428,7 @@ enum AttributeTarget {
     Param,
     TypeAlias,
     Const,
+    Effect,
 }
 
 impl AttributeTarget {
@@ -642,12 +645,15 @@ impl<'a> Parser<'a> {
         } else if self.at_kind(|k| matches!(k, TokenKind::KwImpl)) {
             self.validate_attributes(&attrs, AttributeTarget::Impl);
             self.parse_impl(attrs, visibility).map(Item::Impl)
+        } else if self.at_effect_declaration() {
+            self.validate_attributes(&attrs, AttributeTarget::Effect);
+            self.parse_effect_declaration(visibility).map(Item::Effect)
         } else {
             let span = self.current_span();
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1003",
-                    "expected item declaration (`fn`, `async fn`, `unsafe fn`, `extern \"C\" fn`, `intrinsic fn`, `type`, `const`, `struct`, `enum`, `trait`, `impl`)",
+                    "expected item declaration (`fn`, `async fn`, `unsafe fn`, `extern \"C\" fn`, `intrinsic fn`, `type`, `const`, `struct`, `enum`, `trait`, `impl`, `effect`)",
                     self.file,
                     span,
                 )
@@ -998,6 +1004,7 @@ impl<'a> Parser<'a> {
             AttributeTarget::Param => "a parameter",
             AttributeTarget::TypeAlias => "a type alias",
             AttributeTarget::Const => "a const item",
+            AttributeTarget::Effect => "an effect",
         }
     }
 
@@ -2425,64 +2432,6 @@ impl<'a> Parser<'a> {
             }
             break;
         }
-    }
-
-    fn parse_effects_clause(&mut self) -> Option<Vec<String>> {
-        if !self.at_kind(|k| matches!(k, TokenKind::KwEffects)) {
-            return Some(Vec::new());
-        }
-
-        self.bump();
-        self.expect(
-            |k| matches!(k, TokenKind::LBrace),
-            "E1007",
-            "expected '{' after effects",
-        )?;
-        let mut effects = Vec::new();
-        while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
-            let (name, _) = self.expect_ident("E1008", "expected effect name")?;
-            effects.push(name);
-            if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
-                self.bump();
-            } else {
-                break;
-            }
-        }
-        self.expect(
-            |k| matches!(k, TokenKind::RBrace),
-            "E1009",
-            "expected '}' to close effects list",
-        )?;
-        Some(effects)
-    }
-
-    fn parse_capabilities_clause(&mut self) -> Option<Vec<String>> {
-        if !self.at_kind(|k| matches!(k, TokenKind::KwCapabilities)) {
-            return Some(Vec::new());
-        }
-
-        self.bump();
-        self.expect(
-            |k| matches!(k, TokenKind::LBrace),
-            "E1017",
-            "expected '{' after capabilities",
-        )?;
-        let mut capabilities = Vec::new();
-        while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
-            let (name, _) = self.expect_ident("E1018", "expected capability name")?;
-            capabilities.push(name);
-            if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
-                self.bump();
-            } else {
-                break;
-            }
-        }
-        self.expect(
-            |k| matches!(k, TokenKind::RBrace),
-            "E1019",
-            "expected '}' to close capabilities list",
-        )?;
-        Some(capabilities)
     }
 
     fn parse_trait_method_signature(
@@ -9691,6 +9640,7 @@ fn main() -> Int {
                 Item::Enum(e) => format!("enum {}", e.name),
                 Item::Trait(t) => format!("trait {}", t.name),
                 Item::Impl(i) => format!("impl {}", i.trait_name),
+                Item::Effect(e) => format!("effect {}", e.name),
             })
             .collect()
     }

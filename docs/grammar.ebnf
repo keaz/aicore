@@ -108,6 +108,7 @@ item               = attribute* ( visibility? function_item
                                 | visibility? enum_decl
                                 | visibility? trait_decl
                                 | visibility? impl_decl
+                                | visibility? effect_decl
                                 | "priv"? type_alias
                                 | "priv"? const_decl ) ;
 visibility         = "pub" | "pub" "(" "crate" ")" | "priv" ;
@@ -145,9 +146,9 @@ generic_param      = ident ( ":" bound_list )? ;
 bound_list         = module_path ( "+" module_path )* ;
 where_clause       = "where" where_pred ( "," where_pred )* ;
 where_pred         = ident ":" bound_list ;
-effects_clause     = "effects" "{" name_list? "}" ;
-capabilities_clause = "capabilities" "{" name_list? "}" ;
-name_list          = ident ( "," ident )* ","? ;
+effects_clause     = "effects" "{" effect_list? "}" ;
+capabilities_clause = "capabilities" "{" effect_list? "}" ;
+effect_list        = module_path ( "," module_path )* ","? ;
 contract           = "requires" head_expr | "ensures" head_expr ;
 
 (* Methods, in `impl` and `trait` blocks, may take a receiver first. *)
@@ -196,6 +197,9 @@ impl_head          = generics? type_path type_args?
                    | "[" generic_list "]" type_path type_args? where_clause ;
 impl_member        = attribute* visibility? ( "total" "unsafe"? | "async"? "unsafe"? )
                      method_decl ;
+
+(* `effect` is a name except before another name at the start of an item. *)
+effect_decl        = "effect" ident ";" ;
 
 type_alias         = "type" ident generics? "=" type ";" ;
 const_decl         = "const" ident ":" type "=" expr ";" ;
@@ -415,7 +419,7 @@ keyword            = "module" | "import" | "async" | "extern" | "intrinsic" | "u
                    | "await" ;
 (* Keywords with no syntax: the parser rejects them. *)
 reserved_word      = "null" ;
-contextual_keyword = "total" | "as" | "Fn" | "self" ;
+contextual_keyword = "total" | "as" | "Fn" | "self" | "effect" ;
 
 (* Any spelling that is not a keyword. A lone `_` is the token "_", and
    `__x` is "_" followed by `_x`. *)

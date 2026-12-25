@@ -285,7 +285,7 @@ fn collect_intrinsic_declarations(
                     push_intrinsic_function(method, file, out);
                 }
             }
-            ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+            ast::Item::Struct(_) | ast::Item::Enum(_) | ast::Item::Effect(_) => {}
         }
     }
 }

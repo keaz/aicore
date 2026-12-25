@@ -1004,7 +1004,7 @@ fn find_functions_by_name<'a>(program: &'a ast::Program, target: &str) -> Vec<&'
                     }
                 }
             }
-            ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+            ast::Item::Struct(_) | ast::Item::Enum(_) | ast::Item::Effect(_) => {}
         }
     }
 

@@ -11,6 +11,7 @@
 //! A program can write the module in front of a name, as in `a.util.Id` or
 //! `util.Id`. The pass replaces the path by the name of its own, so no later pass
 //! has to know paths. A path that leads nowhere stays for the checker to report.
+//! `src/type_names/effects.rs` has the rules for the names of effects.
 //!
 //! The new name is the written one, followed by the module between two letters
 //! that no source name can have: `Idǀaǁutilǂ` for `Id` of the module `a.util`.
@@ -26,7 +27,12 @@ use crate::ast::{
     encode_internal_type_alias, struct_variant_payload_name,
 };
 use crate::diagnostics::Diagnostic;
+use crate::package_loader::Sources;
 use crate::span::Span;
+
+mod effects;
+
+use effects::Callers;
 
 const OPEN: char = '\u{01C0}';
 const SEPARATOR: char = '\u{01C1}';
@@ -263,7 +269,7 @@ fn generated_mark(name: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// The module is empty when no other type of the program has the name.
-fn separate_name(name: &str, module: &str) -> String {
+pub(crate) fn separate_name(name: &str, module: &str) -> String {
     let module = match module {
         ROOT_MODULE => SEPARATOR.to_string(),
         module => module.replace('.', &SEPARATOR.to_string()),
@@ -280,6 +286,7 @@ pub(crate) enum Group {
     /// Constants, and the functions, which can hide a constant. A function keeps
     /// its name, because the checker finds functions by module.
     Values,
+    Effects,
 }
 
 impl Group {
@@ -288,6 +295,7 @@ impl Group {
             Group::Types => "type",
             Group::Traits => "trait",
             Group::Values => "constant",
+            Group::Effects => "effect",
         }
     }
 }
@@ -301,6 +309,8 @@ struct Declaration {
     /// A struct whose name is a value or a constructor: `Origin`, `Meters(5)`.
     is_positional: bool,
     visibility: ast::Visibility,
+    /// Where the item starts in its file, after a `pub`.
+    start: usize,
     /// Its own name, when it has one.
     renamed: Option<String>,
 }
@@ -345,9 +355,12 @@ pub struct Modules<'a> {
 }
 
 /// Gives the types and traits of `program` that share a name with another one
-/// a name of their own, everywhere in the program.
-pub fn separate(program: &ast::Program, modules: &Modules) -> Separated {
+/// a name of their own, everywhere in the program. The clauses for effects and
+/// capabilities get the names that the checker knows, and `sources` has the text
+/// for the fixes of wrong ones.
+pub fn separate(program: &ast::Program, modules: &Modules, sources: &Sources) -> Separated {
     let mut names = Names::collect(program, modules);
+    names.sources = Some(sources);
     names.choose(program);
     let mut items = names.items(program);
     if !names.wanted.is_empty() {
@@ -355,6 +368,7 @@ pub fn separate(program: &ast::Program, modules: &Modules) -> Separated {
         // else can stand for it.
         let wanted = std::mem::take(&mut names.wanted);
         names = Names::collect(program, modules);
+        names.sources = Some(sources);
         names.wanted = wanted;
         names.choose(program);
         items = names.items(program);
@@ -394,6 +408,7 @@ pub(crate) struct Names<'a> {
     /// The declarations without a name of their own that a path names.
     wanted: BTreeSet<(String, String, Group)>,
     has_paths: bool,
+    sources: Option<&'a Sources>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -409,6 +424,7 @@ impl<'a> Names<'a> {
             locals: Vec::new(),
             wanted: BTreeSet::new(),
             has_paths: false,
+            sources: None,
             diagnostics: Vec::new(),
         };
         for (index, item) in program.items.iter().enumerate() {
@@ -443,6 +459,7 @@ impl<'a> Names<'a> {
                         (func.name.as_str(), Group::Values, func.visibility)
                     }
                 }
+                ast::Item::Effect(def) => (def.name.as_str(), Group::Effects, def.visibility),
                 ast::Item::Impl(_) => continue,
             };
             let is_function = matches!(item, ast::Item::Function(func) if func.name == name);
@@ -473,6 +490,7 @@ impl<'a> Names<'a> {
                 is_function,
                 is_positional,
                 visibility,
+                start: item.span().start,
                 renamed: None,
             });
         }
@@ -484,11 +502,13 @@ impl<'a> Names<'a> {
         let mut items = Vec::new();
         for (index, item) in program.items.iter().enumerate() {
             self.current = self.module_of(index);
-            if !is_std(&self.current) {
-                let mut item = item.clone();
-                self.item(&mut item);
-                items.push((index, item));
+            if is_std(&self.current) {
+                self.effects_of_std(item);
+                continue;
             }
+            let mut item = item.clone();
+            self.item(&mut item);
+            items.push((index, item));
         }
         items
     }
@@ -528,6 +548,7 @@ impl<'a> Names<'a> {
                     }
                     Group::Traits => is_known_trait(name),
                     Group::Values => declaration.is_function,
+                    Group::Effects => false,
                 };
                 if is_std(module) || keeps_name {
                     continue;
@@ -753,7 +774,7 @@ impl<'a> Names<'a> {
     fn hidden_by(&self, name: &str, group: Group) -> Option<&'static str> {
         let (names, what) = match group {
             Group::Types => (&self.generics, "a type parameter"),
-            Group::Traits => return None,
+            Group::Traits | Group::Effects => return None,
             Group::Values => (&self.locals, "a variable"),
         };
         names.iter().any(|it| it == name).then_some(what)
@@ -894,7 +915,15 @@ impl<'a> Names<'a> {
 
     fn item(&mut self, item: &mut ast::Item) {
         match item {
-            ast::Item::Function(func) => self.function(func),
+            ast::Item::Function(func) => {
+                self.function(func);
+                let callers = Callers {
+                    visibility: func.visibility,
+                    function: func.name.clone(),
+                };
+                self.effect_clauses(func, Some(callers));
+            }
+            ast::Item::Effect(def) => self.effect_declaration(def),
             ast::Item::Struct(def) => {
                 self.with_generics(&mut def.generics, |names| {
                     for field in &mut def.fields {
@@ -930,11 +959,19 @@ impl<'a> Names<'a> {
                         }
                         supertrait.args.iter_mut().for_each(|arg| names.ty(arg));
                     }
-                    def.methods.iter_mut().for_each(|it| names.function(it));
+                    for method in &mut def.methods {
+                        names.function(method);
+                        let callers = Callers {
+                            visibility: def.visibility,
+                            function: format!("{}.{}", def.name, method.name),
+                        };
+                        names.effect_clauses(method, Some(callers));
+                    }
                 });
                 self.declared(&mut def.name, Group::Traits);
             }
             ast::Item::Impl(def) => self.with_generics(&mut def.generics, |names| {
+                let owner = def.trait_name.clone();
                 let group = match def.is_inherent {
                     true => Group::Types,
                     false => Group::Traits,
@@ -954,7 +991,15 @@ impl<'a> Names<'a> {
                     (None, _) => {}
                 }
                 def.trait_args.iter_mut().for_each(|arg| names.ty(arg));
-                def.methods.iter_mut().for_each(|it| names.function(it));
+                for method in &mut def.methods {
+                    // A method of a trait has the effects of the trait.
+                    let callers = def.is_inherent.then(|| Callers {
+                        visibility: method.visibility,
+                        function: format!("{owner}.{}", method.name),
+                    });
+                    names.function(method);
+                    names.effect_clauses(method, callers);
+                }
             }),
         }
     }

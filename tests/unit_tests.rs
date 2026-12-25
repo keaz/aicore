@@ -6,7 +6,6 @@ use std::{collections::BTreeSet, path::PathBuf};
 use aicore::codegen::emit_llvm;
 use aicore::contracts::verify_static;
 use aicore::diagnostics::Severity;
-use aicore::effects::check_effect_declarations;
 use aicore::formatter::format_program;
 use aicore::ir_builder::build;
 use aicore::parser::parse;
@@ -2881,20 +2880,25 @@ fn unit_contract_must_be_bool() {
     assert!(out.diagnostics.iter().any(|d| d.code == "E1201"));
 }
 
+/// The codes that the frontend reports for a program of one file.
+fn frontend_codes(source: &str) -> Vec<String> {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    fs::write(&path, source).expect("write source");
+    let front = run_frontend(&path).expect("frontend");
+    front.diagnostics.into_iter().map(|it| it.code).collect()
+}
+
 #[test]
 fn unit_effect_decl_unknown() {
-    let src = "fn f() -> () effects { weird } { () }";
-    let ir = lower(src);
-    let diags = check_effect_declarations(&ir, "unit.aic");
-    assert!(diags.iter().any(|d| d.code == "E2003"));
+    let codes = frontend_codes("fn f() -> () effects { weird } { () }");
+    assert_eq!(codes, ["E2003"]);
 }
 
 #[test]
 fn unit_effect_decl_duplicate() {
-    let src = "fn f() -> () effects { io, io } { () }";
-    let ir = lower(src);
-    let diags = check_effect_declarations(&ir, "unit.aic");
-    assert!(diags.iter().any(|d| d.code == "E2004"));
+    let codes = frontend_codes("fn f() -> () effects { io, io } capabilities { io } { () }");
+    assert_eq!(codes, ["E2004"]);
 }
 
 #[test]

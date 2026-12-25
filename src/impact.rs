@@ -243,7 +243,7 @@ impl Graph {
                         }
                     }
                 }
-                ir::Item::Struct(_) | ir::Item::Enum(_) => {}
+                ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             }
         }
 

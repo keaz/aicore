@@ -7,6 +7,7 @@ use crate::ast::{
 };
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
+use crate::effect_names::{EffectIndex, EffectNames};
 use crate::ir;
 use crate::match_usefulness;
 use crate::package_loader::{source_text, Sources, ON_DISK};
@@ -20,6 +21,7 @@ mod bound_calls;
 mod branch_types;
 mod core_traits;
 mod early_exit;
+mod effect_names;
 mod generic_parts;
 mod hidden_items;
 mod impl_checks;
@@ -36,6 +38,7 @@ mod unused_results;
 
 use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
+use effect_names::with_clause_fix;
 use generic_parts::GenericPart;
 pub(crate) use trait_methods::types_of_impl;
 pub use trait_methods::MethodImpls;
@@ -588,6 +591,7 @@ struct Checker<'a> {
     functions: BTreeMap<String, FnSig>,
     module_functions: BTreeMap<(String, String), FnSig>,
     function_module_by_symbol: BTreeMap<ir::SymbolId, String>,
+    effect_index: EffectIndex,
     /// Trait implemented by each trait-impl method, by the method's symbol.
     /// Calling such a method uses its trait.
     impl_method_traits: BTreeMap<ir::SymbolId, String>,
@@ -1448,6 +1452,7 @@ impl<'a> Checker<'a> {
             functions,
             module_functions,
             function_module_by_symbol,
+            effect_index: EffectIndex::new(program, item_modules.unwrap_or_default()),
             impl_method_traits,
             generic_arity,
             effect_usage: BTreeMap::new(),
@@ -1599,6 +1604,8 @@ impl<'a> Checker<'a> {
                     self.report_recursive_type(&enm.name, enm.span);
                     self.check_enum_definition(enm);
                 }
+                // `type_names::separate` and the resolver check it.
+                ir::Item::Effect(_) => {}
                 ir::Item::Trait(trait_def) => self.check_trait_signatures(trait_def),
                 ir::Item::Impl(impl_def) => {
                     self.enter_type_params(&impl_def.generics);
@@ -2496,26 +2503,6 @@ impl<'a> Checker<'a> {
         diag
     }
 
-    /// Byte offset where a new `import` line goes in the current file:
-    /// after the last `import` line, else after the `module` line, else at
-    /// the start of the file.
-    fn import_insertion_offset(&self) -> Option<usize> {
-        let source = self.source.as_deref()?;
-        let mut offset = 0usize;
-        let mut after_module = None;
-        let mut after_import = None;
-        for line in source.split_inclusive('\n') {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("import ") {
-                after_import = Some(offset + line.len());
-            } else if trimmed.starts_with("module ") && after_import.is_none() {
-                after_module = Some(offset + line.len());
-            }
-            offset += line.len();
-        }
-        Some(after_import.or(after_module).unwrap_or(0))
-    }
-
     /// When `module` is not imported in the current scope, adds help and a
     /// fix that inserts `import <module>;`.
     fn with_import_fix(&self, diag: Diagnostic, module: &str) -> Diagnostic {
@@ -2529,23 +2516,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A fix that inserts `import <module>;` after the file's last import
-    /// (or its `module` line). `None` when the source is not available.
+    /// A fix that inserts `import <module>;` into the current file. `None` when
+    /// the source is not available.
     fn import_fix(&self, module: &str) -> Option<SuggestedFix> {
-        let offset = self.import_insertion_offset()?;
-        let source = self.source.as_deref().unwrap_or("");
-        // A file that does not end in a newline needs one before the import.
-        let needs_newline = offset > 0 && !source[..offset].ends_with('\n');
-        Some(SuggestedFix {
-            message: format!("add `import {};`", module),
-            replacement: Some(format!(
-                "{}import {};\n",
-                if needs_newline { "\n" } else { "" },
-                module
-            )),
-            start: Some(offset),
-            end: Some(offset),
-        })
+        let source = self.source.as_deref()?;
+        Some(crate::import_fix::import_fix(source, module))
     }
 
     /// Adds the `import <module>;` fix to a diagnostic about a missing
@@ -3965,35 +3940,35 @@ impl<'a> Checker<'a> {
             .cloned()
             .collect::<Vec<_>>();
         if !undeclared.is_empty() {
-            let missing = undeclared;
-            let mut required_effects = declared_effects.clone();
-            required_effects.extend(body_ctx.effects_used.iter().cloned());
+            let missing = self.effect_names(&undeclared);
+            let required_effects = declared_effects.union(&body_ctx.effects_used);
+            let required_effects = self.effect_names(required_effects);
 
             let mut diagnostic = Diagnostic::error(
                 "E2001",
                 format!(
                     "function '{}' uses undeclared effects: {}",
                     func.name,
-                    missing.join(", ")
+                    missing.list_of_program()
                 ),
                 self.file,
                 func.span,
             )
             .with_help(format!(
-                "declare `effects {{ {} }}` on the function",
-                missing.join(", ")
+                "declare `effects {{ {} }}` on the function{}",
+                missing.list(),
+                missing.and_imports()
             ));
 
             if let Some(source) = self.source.as_deref() {
-                if let Some(fix) = self.effect_declaration_fix(
+                let fix = self.effect_declaration_fix(
                     &func.name,
                     source,
                     func.span,
                     func.body.span,
                     &required_effects,
-                ) {
-                    diagnostic = diagnostic.with_fix(fix);
-                }
+                );
+                diagnostic = with_clause_fix(diagnostic, fix, &required_effects, source);
             }
 
             self.diagnostics.push(diagnostic);
@@ -5220,6 +5195,8 @@ impl<'a> Checker<'a> {
                 if path.nodes.len() < 3 {
                     continue;
                 }
+                let missing = self.effect_names_of([&effect], function_key);
+                let required = self.effect_names_of(&closure, function_key);
                 let mut diagnostic = Diagnostic::error(
                     "E2005",
                     format!(
@@ -5232,20 +5209,21 @@ impl<'a> Checker<'a> {
                     path.span,
                 )
                 .with_help(format!(
-                    "declare `effects {{ {} }}` on '{}' or refactor the call chain",
-                    effect, function_name
+                    "declare `effects {{ {} }}` on '{}'{} or refactor the call chain",
+                    missing.list(),
+                    function_name,
+                    missing.and_imports()
                 ));
                 if let Some(span_info) = self.function_spans.get(function_key).cloned() {
                     if let Some(source) = self.cached_source(&span_info.file) {
-                        if let Some(fix) = self.effect_declaration_fix(
+                        let fix = self.effect_declaration_fix(
                             function_name,
                             &source,
                             span_info.function_span,
                             span_info.body_span,
-                            &closure,
-                        ) {
-                            diagnostic = diagnostic.with_fix(fix);
-                        }
+                            &required,
+                        );
+                        diagnostic = with_clause_fix(diagnostic, fix, &required, &source);
                     }
                 }
                 self.diagnostics.push(diagnostic);
@@ -5301,7 +5279,10 @@ impl<'a> Checker<'a> {
                 .cloned()
                 .collect::<Vec<_>>();
 
+            let all = declared_capabilities.union(&required_effects);
+            let all = self.effect_names_of(all, function_key);
             for capability in missing {
+                let names = self.effect_names_of([&capability], function_key);
                 let mut diagnostic = if let Some(path) =
                     self.find_effect_path(function_key, &capability)
                 {
@@ -5317,8 +5298,10 @@ impl<'a> Checker<'a> {
                         path.span,
                     )
                     .with_help(format!(
-                        "declare `capabilities {{ {} }}` on '{}' and thread authority through callers",
-                        capability, function_name
+                        "declare `capabilities {{ {} }}` on '{}'{} and thread authority through callers",
+                        names.list(),
+                        function_name,
+                        names.and_imports()
                     ))
                 } else {
                     let fallback = self.function_spans.get(function_key).cloned();
@@ -5338,22 +5321,23 @@ impl<'a> Checker<'a> {
                             .unwrap_or(crate::span::Span::new(0, 0)),
                     )
                     .with_help(format!(
-                        "declare `capabilities {{ {} }}` on '{}'",
-                        capability, function_name
+                        "declare `capabilities {{ {} }}` on '{}'{}",
+                        names.list(),
+                        function_name,
+                        names.and_imports()
                     ))
                 };
 
                 if let Some(span_info) = self.function_spans.get(function_key).cloned() {
                     if let Some(source) = self.cached_source(&span_info.file) {
-                        if let Some(fix) = self.capability_declaration_fix(
+                        let fix = self.capability_declaration_fix(
                             function_name,
                             &source,
                             span_info.function_span,
                             span_info.body_span,
-                            &required_effects,
-                        ) {
-                            diagnostic = diagnostic.with_fix(fix);
-                        }
+                            &all,
+                        );
+                        diagnostic = with_clause_fix(diagnostic, fix, &all, &source);
                     }
                 }
 
@@ -5458,9 +5442,9 @@ impl<'a> Checker<'a> {
         source: &str,
         function_span: crate::span::Span,
         body_span: crate::span::Span,
-        required_effects: &BTreeSet<String>,
+        required_effects: &EffectNames,
     ) -> Option<SuggestedFix> {
-        if required_effects.is_empty()
+        if required_effects.names.is_empty()
             || function_span.start > function_span.end
             || body_span.start < function_span.start
             || body_span.start > source.len()
@@ -5477,11 +5461,7 @@ impl<'a> Checker<'a> {
         }
 
         let signature = &source[function_span.start..body_span.start];
-        let effects = required_effects.iter().cloned().collect::<Vec<_>>();
-        if effects.is_empty() {
-            return None;
-        }
-        let effects_text = effects.join(", ");
+        let effects_text = required_effects.list();
 
         if let Some((clause_rel_start, clause_rel_end)) = Self::find_effect_clause(signature) {
             let start = function_span.start + clause_rel_start;
@@ -5535,9 +5515,9 @@ impl<'a> Checker<'a> {
         source: &str,
         function_span: crate::span::Span,
         body_span: crate::span::Span,
-        required_capabilities: &BTreeSet<String>,
+        capabilities: &EffectNames,
     ) -> Option<SuggestedFix> {
-        if required_capabilities.is_empty()
+        if capabilities.names.is_empty()
             || function_span.start > function_span.end
             || body_span.start < function_span.start
             || body_span.start > source.len()
@@ -5554,17 +5534,7 @@ impl<'a> Checker<'a> {
         }
 
         let signature = &source[function_span.start..body_span.start];
-        let mut capabilities = self
-            .functions
-            .get(function_name)
-            .map(|sig| sig.capabilities.clone())
-            .unwrap_or_default();
-        capabilities.extend(required_capabilities.iter().cloned());
-        let capabilities = capabilities.into_iter().collect::<Vec<_>>();
-        if capabilities.is_empty() {
-            return None;
-        }
-        let capabilities_text = capabilities.join(", ");
+        let capabilities_text = capabilities.list();
 
         if let Some((clause_rel_start, clause_rel_end)) = Self::find_capability_clause(signature) {
             let start = function_span.start + clause_rel_start;
@@ -9140,29 +9110,26 @@ impl<'a> Checker<'a> {
                         // In a total function E2012 reports `panic` and
                         // `diverge` callees instead.
                         let in_total = self.total_active();
-                        let missing = sig
-                            .effects
-                            .difference(allowed_effects)
-                            .filter(|effect| {
-                                !(in_total && crate::effects::is_control_effect(effect))
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>();
-                        if !missing.is_empty() {
+                        let missing = sig.effects.difference(allowed_effects).filter(|effect| {
+                            !(in_total && crate::effects::is_control_effect(effect))
+                        });
+                        let missing = self.effect_names(missing);
+                        if !missing.names.is_empty() {
                             self.diagnostics.push(
                                 Diagnostic::error(
                                     "E2001",
                                     format!(
                                         "calling '{}' requires undeclared effects: {}",
                                         rendered_path,
-                                        missing.join(", ")
+                                        missing.list_of_program()
                                     ),
                                     self.file,
                                     expr.span,
                                 )
                                 .with_help(format!(
-                                    "add `effects {{ {} }}` on the enclosing function",
-                                    missing.join(", ")
+                                    "add `effects {{ {} }}` on the enclosing function{}",
+                                    missing.list(),
+                                    missing.and_imports()
                                 )),
                             );
                         }
@@ -11907,25 +11874,23 @@ impl<'a> Checker<'a> {
                     ctx.effects_used.insert(effect.clone());
                 }
                 if !method_sig.effects.is_subset(allowed_effects) {
-                    let missing = method_sig
-                        .effects
-                        .difference(allowed_effects)
-                        .cloned()
-                        .collect::<Vec<_>>();
+                    let missing = method_sig.effects.difference(allowed_effects);
+                    let missing = self.effect_names(missing);
                     self.diagnostics.push(
                         Diagnostic::error(
                             "E2001",
                             format!(
                                 "calling '{}' requires undeclared effects: {}",
                                 rendered,
-                                missing.join(", ")
+                                missing.list_of_program()
                             ),
                             self.file,
                             call_expr.span,
                         )
                         .with_help(format!(
-                            "add `effects {{ {} }}` on the enclosing function",
-                            missing.join(", ")
+                            "add `effects {{ {} }}` on the enclosing function{}",
+                            missing.list(),
+                            missing.and_imports()
                         )),
                     );
                 }
@@ -12465,11 +12430,8 @@ impl<'a> Checker<'a> {
                 ctx.effects_used.insert(effect.clone());
             }
             if !method_sig.effects.is_subset(allowed_effects) {
-                let missing = method_sig
-                    .effects
-                    .difference(allowed_effects)
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let missing = method_sig.effects.difference(allowed_effects);
+                let missing = self.effect_names(missing);
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E2001",
@@ -12477,14 +12439,15 @@ impl<'a> Checker<'a> {
                             "calling 'dyn {}.{}' requires undeclared effects: {}",
                             resolved_trait_name,
                             method_name,
-                            missing.join(", ")
+                            missing.list_of_program()
                         ),
                         self.file,
                         call_expr.span,
                     )
                     .with_help(format!(
-                        "add `effects {{ {} }}` on the enclosing function",
-                        missing.join(", ")
+                        "add `effects {{ {} }}` on the enclosing function{}",
+                        missing.list(),
+                        missing.and_imports()
                     )),
                 );
             }
@@ -14718,6 +14681,7 @@ impl<'a> Checker<'a> {
             required.extend(used.iter().cloned());
         }
         required.insert("panic".to_string());
+        let required = self.effect_names_of(&required, key);
         let fix = self.effect_declaration_fix(
             name,
             &source,
@@ -19730,7 +19694,7 @@ fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, Total
         match item {
             ir::Item::Function(func) => add(func),
             ir::Item::Impl(impl_def) => impl_def.methods.iter().for_each(&mut add),
-            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
         }
     }
     facts
@@ -19749,7 +19713,7 @@ fn collect_function_names(program: &ir::Program) -> BTreeMap<ir::SymbolId, Strin
                     names.insert(method.symbol, method.name.clone());
                 }
             }
-            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => {}
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
         }
     }
     names

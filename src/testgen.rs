@@ -270,7 +270,10 @@ fn build_boundary_artifacts(
         collect_named_types(&param.ty, &mut type_names);
     }
     collect_named_types(&function.ret_type, &mut type_names);
-    let dependency_snippets = collect_dependency_snippets(type_index, &type_names);
+    let mut dependency_snippets = collect_dependency_snippets(type_index, &type_names);
+    dependency_snippets.extend(effect_declarations(&context.program, function));
+    let effects = render_effects_clause(&function.effects);
+    let capabilities = render_capabilities_clause(&function.capabilities);
 
     let mut tests = Vec::new();
     for case in &boundaries {
@@ -288,7 +291,7 @@ fn build_boundary_artifacts(
             .clone()
             .unwrap_or_else(|| "assert(true);".to_string());
         tests.push(format!(
-            "#[test]\nfn test_{}_boundary_accepts_{}() -> () {{\n    let out = {}({});\n    {}\n}}",
+            "#[test]\nfn test_{}_boundary_accepts_{}() -> (){effects}{capabilities} {{\n    let out = {}({});\n    {}\n}}",
             sanitize_identifier(&target.name),
             sanitize_identifier(&case.label),
             function.name,
@@ -301,7 +304,7 @@ fn build_boundary_artifacts(
         let negative_args =
             render_function_args(&function.params, type_index, &negative_overrides, seed)?;
         tests.push(format!(
-            "#[test]\n#[should_panic]\nfn test_{}_boundary_rejects_{}() -> () {{\n    let rejected = {}({});\n    rejected;\n}}",
+            "#[test]\n#[should_panic]\nfn test_{}_boundary_rejects_{}() -> (){effects}{capabilities} {{\n    let rejected = {}({});\n    rejected;\n}}",
             sanitize_identifier(&target.name),
             sanitize_identifier(&case.label),
             function.name,
@@ -583,7 +586,8 @@ fn build_effect_artifacts(
         collect_named_types(&param.ty, &mut type_names);
     }
     collect_named_types(&function.ret_type, &mut type_names);
-    let dependency_snippets = collect_dependency_snippets(type_index, &type_names);
+    let mut dependency_snippets = collect_dependency_snippets(type_index, &type_names);
+    dependency_snippets.extend(effect_declarations(&context.program, function));
 
     let mut declared_effects = function.effects.clone();
     let mut declared_capabilities = function.capabilities.clone();
@@ -676,6 +680,19 @@ fn build_effect_artifacts(
     });
 
     Ok(artifacts)
+}
+
+/// The declarations of the effects of `function` that its own module has. The
+/// generated module does not import that one.
+fn effect_declarations(program: &ast::Program, function: &ast::Function) -> Vec<String> {
+    let names = || function.effects.iter().chain(&function.capabilities);
+    let declarations = program.items.iter().filter_map(|item| match item {
+        ast::Item::Effect(def) if names().any(|name| *name == def.name) => {
+            Some(format!("effect {};", def.name))
+        }
+        _ => None,
+    });
+    declarations.collect()
 }
 
 fn parse_target_selector(tokens: &[String]) -> anyhow::Result<TargetSelector> {
@@ -1525,6 +1542,29 @@ mod tests {
         let attr = run_attribute_tests(project.path(), Some("test_"), 11).expect("run attrs");
         assert_eq!(attr.failed, 0, "attr cases: {:#?}", attr.cases);
         assert_eq!(attr.total, 6);
+    }
+
+    /// The tests of `half` need its effects, and `cache` has to be declared in
+    /// the generated modules too.
+    #[test]
+    fn testgen_output_for_a_function_with_effects_passes() {
+        let project = tempdir().expect("tempdir");
+        write_testgen_fixture(project.path());
+        std::fs::write(
+            project.path().join("src/cached.aic"),
+            "module demo.cached;\npub effect cache;\npub fn half(n: Int) -> Int effects { cache, fs } \
+             capabilities { cache, fs } requires n > 0 ensures result >= 0 { n / 2 }\n",
+        )
+        .expect("write source");
+        for strategy in [TestgenStrategy::Boundary, TestgenStrategy::EffectCoverage] {
+            let target = ["function".to_string(), "half".to_string()];
+            generate(project.path(), strategy, &target, 11, Some(project.path()))
+                .expect("generate");
+        }
+        let harness = run_harness(project.path(), HarnessMode::All).expect("run harness");
+        assert_eq!((harness.total, harness.failed), (2, 0), "{harness:#?}");
+        let attr = run_attribute_tests(project.path(), Some("test_"), 11).expect("run attrs");
+        assert_eq!((attr.total, attr.failed), (2, 0), "{:#?}", attr.cases);
     }
 
     #[test]

@@ -94,6 +94,7 @@ impl AliasScope {
                         .chain(names(&def.generics))
                         .collect::<BTreeSet<_>>(),
                 ),
+                ast::Item::Effect(_) => (None, BTreeSet::new()),
             };
             if let Some(name) = name {
                 declared_types.insert((module.clone(), name.clone()));

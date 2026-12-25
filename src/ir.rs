@@ -187,6 +187,7 @@ pub enum SymbolKind {
     Enum,
     Trait,
     Impl,
+    Effect,
     Variant,
     Field,
     Parameter,
@@ -224,6 +225,40 @@ pub enum Item {
     Enum(EnumDef),
     Trait(TraitDef),
     Impl(ImplDef),
+    Effect(EffectDef),
+}
+
+impl Item {
+    /// The function, or the methods of a trait or an `impl`.
+    pub fn functions(&self) -> &[Function] {
+        match self {
+            Item::Function(func) => std::slice::from_ref(func),
+            Item::Trait(def) => &def.methods,
+            Item::Impl(def) => &def.methods,
+            Item::Struct(_) | Item::Enum(_) | Item::Effect(_) => &[],
+        }
+    }
+
+    /// Like [`Item::functions`], to change them.
+    pub fn functions_mut(&mut self) -> &mut [Function] {
+        match self {
+            Item::Function(func) => std::slice::from_mut(func),
+            Item::Trait(def) => &mut def.methods,
+            Item::Impl(def) => &mut def.methods,
+            Item::Struct(_) | Item::Enum(_) | Item::Effect(_) => &mut [],
+        }
+    }
+}
+
+/// `effect db;`. In the IR of a loaded program, each effect has a name that no
+/// other one has. See `type_names`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectDef {
+    pub symbol: SymbolId,
+    pub name: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1053,7 +1088,7 @@ pub fn visit_exprs_mut(program: &mut Program, f: &mut dyn FnMut(&mut Expr)) {
                     walk_expr_mut(invariant, f);
                 }
             }
-            Item::Enum(_) => {}
+            Item::Enum(_) | Item::Effect(_) => {}
             Item::Trait(trait_def) => {
                 for method in &mut trait_def.methods {
                     function(method, f);
@@ -1076,7 +1111,7 @@ pub fn visit_blocks_mut(program: &mut Program, f: &mut dyn FnMut(&mut Block)) {
             Item::Function(func) => f(&mut func.body),
             Item::Impl(def) => def.methods.iter_mut().for_each(|func| f(&mut func.body)),
             Item::Trait(def) => def.methods.iter_mut().for_each(|func| f(&mut func.body)),
-            Item::Struct(_) | Item::Enum(_) => {}
+            Item::Struct(_) | Item::Enum(_) | Item::Effect(_) => {}
         }
     }
     visit_exprs_mut(program, &mut |expr| {

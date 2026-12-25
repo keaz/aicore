@@ -72,6 +72,7 @@ impl TemplateLowerer {
                     .collect();
                 ir::Item::Impl(lowered)
             }
+            ir::Item::Effect(def) => ir::Item::Effect(def.clone()),
         }
     }
 
@@ -454,7 +455,7 @@ fn max_node(program: &ir::Program) -> u32 {
                     }
                 }
             }
-            ir::Item::Enum(_) => {}
+            ir::Item::Enum(_) | ir::Item::Effect(_) => {}
             ir::Item::Trait(def) => {
                 for method in &def.methods {
                     max = max.max(max_node_block(&method.body));

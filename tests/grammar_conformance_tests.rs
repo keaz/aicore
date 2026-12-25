@@ -67,7 +67,7 @@ const VALUE_TOKENS: &[(&str, &str)] = &[
 /// - `as` starts a cast after an operand (`Parser::parse_cast`);
 /// - `Fn` before `(` starts a function type (`Parser::parse_type`);
 /// - `self` without `: Type` is a method receiver (`Parser::parse_params`).
-const CONTEXTUAL_KEYWORDS: &[&str] = &["total", "as", "Fn", "self"];
+const CONTEXTUAL_KEYWORDS: &[&str] = &["total", "as", "Fn", "self", "effect"];
 
 /// Number of generated programs that must parse.
 const GENERATED_PROGRAMS: usize = 2000;

@@ -199,16 +199,7 @@ fn push_violation(
 }
 
 fn collect_functions(items: &[Item]) -> Vec<&Function> {
-    let mut out = Vec::new();
-    for item in items {
-        match item {
-            Item::Function(function) => out.push(function),
-            Item::Trait(def) => out.extend(def.methods.iter()),
-            Item::Impl(def) => out.extend(def.methods.iter()),
-            Item::Struct(_) | Item::Enum(_) => {}
-        }
-    }
-    out
+    items.iter().flat_map(Item::functions).collect()
 }
 
 fn analyze_function(function: &Function, line_index: &LineIndex) -> FunctionMetrics {

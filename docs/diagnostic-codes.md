@@ -160,6 +160,7 @@ Recent core-language additions:
 - `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `aic test` does not know. `aic test` reports it as a failed case, because a test that never runs looks like a test that passes.
 - `E1377`: a struct literal without parentheses before a block, as in `for tag in User { tags: [1] }.tags { .. }`. The fix adds the parentheses.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
+- `E2021`-`E2024`: declarations of effects, `effect db;` (see [Effects](reference/effects.md#declared-effects)). `E2021`: a wrong form. `E2022`: the name of an effect of the language. `E2023`: a function that other modules can call has an effect that they cannot name. `E2024` (warning): no function has the effect.
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait. An `impl` reports it for the bound of a second or later type parameter of its trait.
 - `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1, or a trait names an unknown supertrait.
@@ -277,11 +278,11 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 |---|---|---|
 | `E2001` | Effectful call is used without required `effects { ... }` declaration. | Add the missing effects to the enclosing function signature. |
 | `E2002` | A contract (`requires`/`ensures`/invariant) calls something with effects, or changes a parameter, `self`, `result` or a field. Contracts must remain pure. | Remove side effects from contracts; read values, or lend them with `&`; move checks into executable code paths. |
-| `E2003` | Unknown effect name in a function signature. | Use only known effects: `io, fs, net, time, rand, env, proc, concurrency, panic, diverge`. |
+| `E2003` | Unknown effect name in a function signature. | Use an effect of the language (`io, fs, net, time, rand, env, proc, concurrency, panic, diverge`), or declare it: `effect db;`. |
 | `E2004` | Duplicate effect listed in one function signature. | Remove duplicates; keep one declaration per effect. |
 | `E2005` | Transitive effect required through call graph but not declared at caller boundary. | Declare the transitive effect at the root function or refactor call boundaries. |
 | `E2006` | Resource protocol violation: an operation on a handle binding after a terminal operation (such as close) on it. | Recreate resource before reuse or reorder close/use lifecycle. |
-| `E2007` | Unknown capability name in a function signature (`panic` and `diverge` are effects that need no capability). | Use only known capabilities: `io, fs, net, time, rand, env, proc, concurrency`. |
+| `E2007` | Unknown capability name in a function signature (`panic` and `diverge` are effects that need no capability). | Use a capability of the language (`io, fs, net, time, rand, env, proc, concurrency`) or a declared effect. |
 | `E2008` | Duplicate capability listed in one function signature. | Remove duplicates; keep one declaration per capability. |
 | `E2009` | Missing capability authority for declared or transitive effects. | Add `capabilities { ... }` to match required effect authority and thread capability boundaries across callers. |
 | `E2010` | An `extern` function declaration has no `effects { ... }` clause. Foreign code is opaque to effect analysis, so every extern states its effects and callers inherit them. | Add `effects { ... }` naming what the C function does (for example `effects { io }` for `puts`), or `effects { }` if it has no side effects. |
@@ -289,6 +290,10 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2013` | A `total` function calls something that is not `total` (a plain function, a closure, a trait method). | Mark the callee `total` if it always returns, or remove `total` from the caller. |
 | `E2014` | A `total` function may not terminate: `while`, `loop`, a `for` over an iterator, or recursion. | Use `for i in a..b`; recursion needs termination measures (VERIFY-T4), so remove `total` until then. |
 | `E2015` | An operation in a `total` function can panic: overflow, division by zero, indexing, a run-time contract check, `assert`. | Use `wrapping_*`/`checked_*`/`saturating_*`, `get`, or bound operands with `requires`. |
+| `E2021` | An `effect` declaration has a wrong form (a body, type parameters, other effects, a missing `;`). | Write `effect name;`, one line for each effect. |
+| `E2022` | A declared effect has the name of an effect of the language. | Choose another name. |
+| `E2023` | A function is more visible than one of its declared effects, so callers in other modules cannot declare that effect. | Give the declaration the modifier of the function (`pub effect db;`), as the fix does, or make the function private. `aic diag apply-fixes` leaves that choice to you. |
+| `E2024` | Warning (`--warn-unused`): no function has the declared effect. | Remove the declaration, or add the effect to the functions that it is about. |
 | `E5023` | Backstop: backend const evaluation failed after a clean check (the checker reports `E1316`, `E1317`, `E1288` or `E1287` first). | Report it as a compiler bug; the checker diagnostic names the fix. |
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |

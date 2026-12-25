@@ -281,11 +281,15 @@ pub fn synthesize_from_spec(
     validate_signature_types(&spec, &type_index)?;
     let body_expr = synthesize_body_expression(&spec, &type_index)?;
     let materialized_ensures = materialized_ensures(&spec);
-    let options = synthesize_fn_options(&spec, materialized_ensures.clone());
-    let function_content = format_artifact_source(
-        &scaffold::scaffold_function_with_body(&options, &body_expr).content,
-    )?;
-    let fixture = build_self_contained_fixture(&spec, &type_index, &function_content)?;
+    let function_of = |spec: &ParsedSpec| {
+        let options = synthesize_fn_options(spec, materialized_ensures.clone());
+        let function = scaffold::scaffold_function_with_body(&options, &body_expr);
+        format_artifact_source(&function.content)
+    };
+    let function_content = function_of(&spec)?;
+    let (own_spec, effects) = with_own_effects(&spec);
+    let own_function = function_of(&own_spec)?;
+    let fixture = build_self_contained_fixture(&own_spec, &type_index, &effects, &own_function)?;
 
     let base_name = sanitize_identifier(&spec.function.name);
     let mut notes = Vec::new();
@@ -1304,7 +1308,7 @@ impl TypeIndex {
                                 .collect(),
                         });
                 }
-                Item::Function(_) | Item::Trait(_) | Item::Impl(_) => {}
+                Item::Function(_) | Item::Trait(_) | Item::Impl(_) | Item::Effect(_) => {}
             }
         }
     }
@@ -1369,13 +1373,38 @@ fn synthesize_body_expression(spec: &ParsedSpec, type_index: &TypeIndex) -> anyh
     default_value_for_type(&spec.function.ret_type, type_index, &OverrideMap::new())
 }
 
+/// `spec` with the short names of its effects, and the names among them that the
+/// language does not have. The fixture imports no module, so it declares those.
+fn with_own_effects(spec: &ParsedSpec) -> (ParsedSpec, BTreeSet<String>) {
+    let mut spec = spec.clone();
+    let mut declared = BTreeSet::new();
+    let function = &mut spec.function;
+    for names in [&mut function.effects, &mut function.capabilities] {
+        let mut seen = BTreeSet::new();
+        for name in std::mem::take(names) {
+            let short = name.rsplit('.').next().unwrap_or(&name).to_string();
+            if !crate::effects::KNOWN_EFFECTS.contains(&short.as_str()) {
+                declared.insert(short.clone());
+            }
+            if seen.insert(short.clone()) {
+                names.push(short);
+            }
+        }
+    }
+    (spec, declared)
+}
+
 fn build_self_contained_fixture(
     spec: &ParsedSpec,
     type_index: &TypeIndex,
+    effects: &BTreeSet<String>,
     function_content: &str,
 ) -> anyhow::Result<(String, bool)> {
     let dependencies = collect_type_dependencies(&spec.function, type_index)?;
     let mut sections = Vec::new();
+    for effect in effects {
+        sections.push(format!("effect {effect};\n"));
+    }
     for dependency in dependencies {
         sections.push(render_dependency(&dependency, type_index)?);
         sections.push(String::new());
@@ -2442,6 +2471,10 @@ mod tests {
         for (effects, clause) in [
             ("io, panic", Some("capabilities { io }")),
             ("diverge, panic", None),
+            (
+                "app.store.db, io",
+                Some("capabilities { app.store.db, io }"),
+            ),
         ] {
             let project = tempdir().expect("tempdir");
             write_spec_project(

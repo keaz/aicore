@@ -154,7 +154,7 @@ pub fn declared_functions(
             ir::Item::Function(function) => (std::slice::from_ref(function), None),
             ir::Item::Impl(def) => (def.methods.as_slice(), None),
             ir::Item::Trait(def) => (def.methods.as_slice(), Some(&def.name)),
-            ir::Item::Struct(_) | ir::Item::Enum(_) => (&[][..], None),
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Effect(_) => (&[][..], None),
         };
         functions.iter().map(move |function| (owner, function))
     });
@@ -231,7 +231,9 @@ fn mark_functions(
         let functions = match item {
             ir::Item::Function(function) => std::slice::from_mut(function),
             ir::Item::Impl(def) => def.methods.as_mut_slice(),
-            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => continue,
+            ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {
+                continue
+            }
         };
         for function in functions {
             let Some(mark) = marks.get(&function.symbol) else {

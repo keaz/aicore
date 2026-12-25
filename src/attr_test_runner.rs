@@ -295,10 +295,12 @@ fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<St
         );
     }
 
+    let test = tests.functions().iter().find(|it| it.name == test_name);
+    let signature = test.map_or("", |it| it.signature.as_str());
     Ok(format!(
         "{}\nfn main() -> Int {} {{\n    {}();\n    0\n}}\n",
         tests.runnable(&["std.io"]),
-        every_effect_clause(),
+        every_effect_clause(signature),
         test_name
     ))
 }

@@ -63,6 +63,7 @@ pub enum Item {
     Enum(EnumDef),
     Trait(TraitDef),
     Impl(ImplDef),
+    Effect(EffectDef),
 }
 
 impl Item {
@@ -73,6 +74,7 @@ impl Item {
             Item::Enum(e) => &e.name,
             Item::Trait(t) => &t.name,
             Item::Impl(i) => &i.trait_name,
+            Item::Effect(e) => &e.name,
         }
     }
 
@@ -83,8 +85,29 @@ impl Item {
             Item::Enum(e) => e.span,
             Item::Trait(t) => t.span,
             Item::Impl(i) => i.span,
+            Item::Effect(e) => e.span,
         }
     }
+
+    /// The function, or the methods of a trait or an `impl`.
+    pub fn functions(&self) -> &[Function] {
+        match self {
+            Item::Function(func) => std::slice::from_ref(func),
+            Item::Trait(def) => &def.methods,
+            Item::Impl(def) => &def.methods,
+            Item::Struct(_) | Item::Enum(_) | Item::Effect(_) => &[],
+        }
+    }
+}
+
+/// `effect db;`: an effect of the program, besides the ones of the language.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectDef {
+    pub name: String,
+    #[serde(default)]
+    pub visibility: Visibility,
+    /// From `effect` to the `;`.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +148,7 @@ pub struct Function {
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeExpr,
+    /// The names as they are written: `db`, or a path such as `app.storage.db`.
     pub effects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,

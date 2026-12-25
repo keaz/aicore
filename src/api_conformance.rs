@@ -6,9 +6,6 @@ use serde::Serialize;
 
 use crate::ast::{self, TypeExpr};
 use crate::diagnostics::Diagnostic;
-use crate::effects::{
-    normalize_capability_declarations_with_context, normalize_effect_declarations_with_context,
-};
 use crate::ir;
 use crate::ir_builder;
 use crate::package_loader::{self, LoadOptions};
@@ -205,6 +202,7 @@ impl FastContext {
                 files: &load.module_files,
                 entry_file: &file_label,
             },
+            &package_loader::ON_DISK,
         );
         diagnostics.extend(separated.diagnostics);
         let mut item_modules = load.item_modules;
@@ -214,18 +212,7 @@ impl FastContext {
             &load.module_imports,
         );
         ir_builder::add_modules_of_default_functions(&program, &mut item_modules);
-        diagnostics.extend(normalize_effect_declarations_with_context(
-            &mut ir,
-            &file_label,
-            Some(&item_modules),
-            Some(&load.module_files),
-        ));
-        diagnostics.extend(normalize_capability_declarations_with_context(
-            &mut ir,
-            &file_label,
-            Some(&item_modules),
-            Some(&load.module_files),
-        ));
+        crate::effects::normalize(&mut ir);
         let (resolution, resolve_diags) = resolver::resolve_with_item_modules_imports_and_files(
             &ir,
             &file_label,
@@ -1045,6 +1032,7 @@ fn kind_priority(kind: SymbolKind) -> u8 {
         SymbolKind::Variant => 4,
         SymbolKind::Module => 5,
         SymbolKind::Impl => 6,
+        SymbolKind::Effect => 7,
     }
 }
 

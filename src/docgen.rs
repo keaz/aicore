@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::ast::BinOp;
 use crate::driver::FrontendOutput;
+use crate::effect_docs::declarations;
 use crate::ir;
 use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
@@ -78,6 +79,18 @@ struct DocItem {
     /// What a function does with each parameter that is not plain.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     parameters: Vec<ParameterMode>,
+    /// What the effects mean that the program declares.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    declared_effects: Vec<DocEffect>,
+}
+
+/// `effect db;` for a function, a trait or an `impl` that names the effect.
+#[derive(Debug, Clone, Serialize)]
+struct DocEffect {
+    name: String,
+    module: String,
+    summary: Option<String>,
+    link: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,15 +132,9 @@ pub fn generate_docs(
         {
             continue;
         }
-        let module = front
-            .item_modules
-            .get(idx)
-            .and_then(|value| value.clone())
-            .map(|parts| parts.join("."))
-            .or_else(|| front.ir.module.as_ref().map(|module| module.join(".")))
-            .unwrap_or_else(|| "<entry>".to_string());
+        let module = module_of_item(front, idx);
 
-        let doc_item = match item {
+        let mut doc_item = match item {
             ir::Item::Function(func) => {
                 let ret_type = type_map
                     .get(&func.ret_type)
@@ -176,6 +183,7 @@ pub fn generate_docs(
                     },
                     deprecated,
                     parameters: parameter_modes.remove(&func.symbol).unwrap_or_default(),
+                    declared_effects: Vec::new(),
                 }
             }
             ir::Item::Struct(strukt) => build_non_function_doc_item(
@@ -210,8 +218,20 @@ pub fn generate_docs(
                 render_impl_signature(impl_def, &type_map),
                 None,
             ),
+            ir::Item::Effect(effect) => build_non_function_doc_item(
+                &source_meta,
+                &module,
+                "effect",
+                &effect.name,
+                format!("effect {};", effect.name),
+                None,
+            ),
         };
 
+        doc_item.declared_effects = declarations(&front.ir, item.functions())
+            .into_iter()
+            .filter_map(|index| doc_effect(front, &source_meta, index, &module))
+            .collect();
         modules.entry(module).or_default().push(doc_item);
     }
 
@@ -247,6 +267,7 @@ pub fn generate_docs(
                 &mut item.ensures,
                 &mut item.invariant,
             ];
+            let texts = texts.chain(&mut item.effects);
             for text in texts.chain(optional.into_iter().flatten()) {
                 *text = shown_in(text, Some(&module.module)).into_owned();
             }
@@ -307,6 +328,34 @@ pub fn generate_docs(
     })
 }
 
+fn module_of_item(front: &FrontendOutput, index: usize) -> String {
+    let module = front.item_modules.get(index).and_then(Option::as_ref);
+    let module = module.or(front.ir.module.as_ref());
+    module.map_or_else(|| "<entry>".to_string(), |path| path.join("."))
+}
+
+/// The effect that the item `index` declares, for an item of the module
+/// `seen_from`.
+fn doc_effect(
+    front: &FrontendOutput,
+    source_meta: &BTreeMap<(String, String, String), SourceDocMeta>,
+    index: usize,
+    seen_from: &str,
+) -> Option<DocEffect> {
+    let ir::Item::Effect(def) = &front.ir.items[index] else {
+        return None;
+    };
+    let module = module_of_item(front, index);
+    let name = written(&def.name).into_owned();
+    let meta = source_meta.get(&(module.clone(), "effect".to_string(), name));
+    Some(DocEffect {
+        name: shown_in(&def.name, Some(seen_from)).into_owned(),
+        summary: meta.and_then(|meta| meta.summary.clone()),
+        link: format!("#{}", anchor_of("effect", &shown(&def.name))),
+        module,
+    })
+}
+
 fn render_markdown(index: &DocIndex) -> String {
     let mut out = String::new();
     out.push_str("# AIC API Documentation\n\n");
@@ -350,6 +399,13 @@ fn render_markdown(index: &DocIndex) -> String {
             }
             if !item.effects.is_empty() {
                 out.push_str(&format!("- Effects: `{}`\n", item.effects.join(", ")));
+            }
+            for effect in &item.declared_effects {
+                out.push_str(&format!("- Effect [{}]({})", effect.name, effect.link));
+                if let Some(summary) = &effect.summary {
+                    out.push_str(&format!(": {summary}"));
+                }
+                out.push('\n');
             }
             if let Some(requires) = &item.requires {
                 out.push_str(&format!("- Requires: `{}`\n", requires));
@@ -422,6 +478,7 @@ fn build_non_function_doc_item(
         },
         deprecated: None,
         parameters: Vec::new(),
+        declared_effects: Vec::new(),
     }
 }
 
@@ -465,6 +522,9 @@ fn collect_source_doc_meta(
                 }
                 crate::ast::Item::Impl(impl_def) => {
                     ("impl".to_string(), impl_def.trait_name, impl_def.span.start)
+                }
+                crate::ast::Item::Effect(effect) => {
+                    ("effect".to_string(), effect.name, effect.span.start)
                 }
             };
             let line = offset_to_line_number(&source, span_start);
@@ -573,6 +633,7 @@ fn is_declaration_line(line: &str) -> bool {
         || stripped.starts_with("module ")
         || stripped.starts_with("const ")
         || stripped.starts_with("type ")
+        || stripped.starts_with("effect ")
 }
 
 fn offset_to_line_number(source: &str, offset: usize) -> usize {
@@ -629,14 +690,14 @@ fn anchor_token(raw: &str) -> String {
 }
 
 fn item_anchor(item: &DocItem) -> String {
-    if item.kind == "struct" || item.kind == "enum" || item.kind == "trait" {
-        return format!("type-{}", anchor_token(&item.link_name));
+    anchor_of(&item.kind, &item.link_name)
+}
+
+fn anchor_of(kind: &str, name: &str) -> String {
+    if kind == "struct" || kind == "enum" || kind == "trait" {
+        return format!("type-{}", anchor_token(name));
     }
-    format!(
-        "item-{}-{}",
-        anchor_token(&item.kind),
-        anchor_token(&item.link_name)
-    )
+    format!("item-{}-{}", anchor_token(kind), anchor_token(name))
 }
 
 fn render_html(index: &DocIndex) -> String {
@@ -725,6 +786,15 @@ fn render_html(index: &DocIndex) -> String {
                 out.push_str(&format!(
                     "<p>Effects: <code>{}</code></p>",
                     escape_html(&item.effects.join(", "))
+                ));
+            }
+            for effect in &item.declared_effects {
+                let summary = effect.summary.iter().map(|text| format!(": {text}"));
+                out.push_str(&format!(
+                    "<p>Effect <a href=\"{}\">{}</a>{}</p>",
+                    escape_html_attr(&effect.link),
+                    escape_html(&effect.name),
+                    escape_html(&summary.collect::<String>())
                 ));
             }
             if let Some(requires) = &item.requires {

@@ -4,8 +4,10 @@ use serde::Serialize;
 
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::driver::FrontendOutput;
-use crate::effects::is_control_effect;
+use crate::effect_names::EffectIndex;
+use crate::effects::{is_control_effect, order};
 use crate::ir;
+use crate::typecheck::ROOT_MODULE;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SuggestEffectsResponse {
@@ -25,6 +27,9 @@ pub struct FunctionEffectSuggestion {
     pub missing_capabilities: Vec<String>,
     pub reason: BTreeMap<String, String>,
     pub capability_reason: BTreeMap<String, String>,
+    /// The modules that the names above need and the file does not import.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing_imports: Vec<String>,
 }
 
 pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
@@ -39,6 +44,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             .or_insert(module.clone());
     }
 
+    let effect_index = EffectIndex::new(&front.ir, &front.item_modules);
     let mut suggestions = Vec::new();
     for (function, module) in functions {
         let function_key = module_by_symbol
@@ -78,10 +84,16 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             continue;
         }
 
-        let current_effects = current.into_iter().collect::<Vec<_>>();
-        let required_effects = required.into_iter().collect::<Vec<_>>();
-        let current_capabilities = current_capabilities.into_iter().collect::<Vec<_>>();
-        let required_capabilities = required_capabilities.into_iter().collect::<Vec<_>>();
+        let own = module.as_deref().unwrap_or(ROOT_MODULE);
+        let imports = front.resolution.module_imports.get(own);
+        let all = (current.iter().chain(&required)).chain(&current_capabilities);
+        let names = effect_index.names_in(all, own, imports.unwrap_or(&front.resolution.imports));
+        let written = |effects: Vec<String>| -> Vec<String> {
+            let mut written: Vec<String> =
+                effects.iter().map(|it| names.written[it].clone()).collect();
+            written.sort_by(|a, b| order(a, b));
+            written
+        };
         let reasons_for_function = front
             .typecheck
             .function_effect_reasons
@@ -89,7 +101,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             .or_else(|| {
                 lookup_function_entry(&front.typecheck.function_effect_reasons, &function.name)
             });
-        let reason = required_effects
+        let reason = required
             .iter()
             .map(|effect| {
                 let chain = reasons_for_function
@@ -97,7 +109,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
                     .cloned()
                     .unwrap_or_else(|| vec![function.name.clone()]);
                 (
-                    effect.clone(),
+                    names.written[effect].clone(),
                     chain
                         .into_iter()
                         .map(|node| display_function_name(&node))
@@ -114,7 +126,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
                     .cloned()
                     .unwrap_or_else(|| vec![function.name.clone()]);
                 (
-                    capability.clone(),
+                    names.written[capability].clone(),
                     chain
                         .into_iter()
                         .map(|node| display_function_name(&node))
@@ -127,14 +139,15 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
         suggestions.push(FunctionEffectSuggestion {
             function: function.name.clone(),
             module,
-            current_effects,
-            required_effects,
-            missing_effects: missing,
-            current_capabilities,
-            required_capabilities,
-            missing_capabilities,
+            current_effects: written(Vec::from_iter(current)),
+            required_effects: written(Vec::from_iter(required)),
+            missing_effects: written(missing),
+            current_capabilities: written(Vec::from_iter(current_capabilities)),
+            required_capabilities: written(Vec::from_iter(required_capabilities)),
+            missing_capabilities: written(missing_capabilities),
             reason,
             capability_reason,
+            missing_imports: names.imports.into_iter().collect(),
         });
     }
 

@@ -20,7 +20,7 @@ pub(super) fn functions_without_effects(
     let functions = program.items.iter().flat_map(|item| match item {
         ir::Item::Function(func) => std::slice::from_ref(func),
         ir::Item::Impl(def) => &def.methods,
-        ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) => &[],
+        ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => &[],
     });
     functions
         .filter(|func| func.effects.is_empty() && func.capabilities.is_empty())

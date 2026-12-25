@@ -778,7 +778,8 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
         .collect::<Vec<_>>()
         .join(", ");
 
-    let every_effect = every_effect_clause();
+    let test = tests.functions().iter().find(|it| it.name == case.name);
+    let every_effect = every_effect_clause(test.map_or("", |it| it.signature.as_str()));
     Ok(format!(
         "{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int {every_effect} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int {every_effect} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int {every_effect} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
         runnable,

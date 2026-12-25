@@ -431,6 +431,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
                 ast::Item::Enum(enm) => ("enum", render_enum_signature(enm)),
                 ast::Item::Trait(trait_def) => ("trait", render_trait_signature(trait_def)),
                 ast::Item::Impl(impl_def) => ("impl", render_impl_signature(impl_def)),
+                ast::Item::Effect(effect) => ("effect", format!("{};", effect.name)),
             };
             let modes = symbols
                 .entry(StdApiSymbol::new(&module, kind, signature))

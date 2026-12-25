@@ -891,7 +891,7 @@ fn item_uses_compiler_iterator_helpers(item: &ast::Item) -> bool {
                 .map(expr_uses_compiler_iterator_helpers)
                 .unwrap_or(false)
         }
-        ast::Item::Enum(_) => false,
+        ast::Item::Enum(_) | ast::Item::Effect(_) => false,
     }
 }
 

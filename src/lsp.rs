@@ -1,3 +1,5 @@
+mod effects;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, BufWriter, Write};
@@ -700,6 +702,9 @@ impl LspServer {
         if first.kind == "function" && has_parameters {
             markdown.push_str(&parameter_modes_markdown(&path, first));
         }
+        if first.kind == "function" {
+            markdown.push_str(&effects::markdown(&path, first, &self.open_files()));
+        }
         if let Some(doc) = &first.doc_markdown {
             markdown.push_str("\n\n---\n\n");
             markdown.push_str(doc);
@@ -1246,33 +1251,18 @@ impl LspServer {
         let attribute_context = completion_attribute_context(message, &source);
         let import_context = completion_import_context(&source, &uri);
         let declarations = build_symbol_index(&path)?;
+        if let Some(known) = completion_offset(message, &source)
+            .and_then(|offset| effects::known_names_at(&source, offset))
+        {
+            let items = effects::completion_items(known, &declarations, &import_context);
+            return Ok(json!(items));
+        }
         let mut items = Vec::new();
         if let Some(context) = attribute_context {
             items.extend(attribute_completion_items(context));
         }
         for (name, decls) in declarations {
-            let first = &decls[0];
-            let detail = if let Some(summary) = &first.doc_summary {
-                format!("{} - {}", first.signature, summary)
-            } else {
-                first.signature.clone()
-            };
-            let mut item = json!({
-                "label": name,
-                "kind": completion_kind(&first.kind),
-                "detail": detail,
-                "sortText": format!("1-{}", first.name)
-            });
-            if let Some(doc) = &first.doc_markdown {
-                item["documentation"] = json!({
-                    "kind": "markdown",
-                    "value": doc
-                });
-            }
-            if let Some(edit) = completion_import_edit_for_decls(&decls, &import_context) {
-                item["additionalTextEdits"] = json!([edit]);
-            }
-            items.push(item);
+            items.push(completion_item(&name, &decls, &import_context));
         }
         for keyword in LSP_KEYWORDS {
             items.push(json!({
@@ -1617,6 +1607,25 @@ impl LspServer {
                         );
                     }
                 }
+                ast::Item::Effect(def) => {
+                    let name_from = def.span.start + "effect".len();
+                    push_offset_semantic_token(
+                        &mut tokens,
+                        &source,
+                        def.span.start,
+                        name_from,
+                        TOKEN_KEYWORD,
+                        0,
+                    );
+                    push_named_semantic_token(
+                        &mut tokens,
+                        &source,
+                        &def.name,
+                        Span::new(name_from, def.span.end),
+                        TOKEN_INTERFACE,
+                        MOD_DECLARATION | MOD_DEFINITION,
+                    );
+                }
             }
         }
 
@@ -1716,7 +1725,7 @@ fn collect_effectful_function_names(program: &ast::Program) -> Vec<String> {
                     }
                 }
             }
-            ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+            ast::Item::Struct(_) | ast::Item::Enum(_) | ast::Item::Effect(_) => {}
         }
     }
     names.sort();
@@ -2079,6 +2088,7 @@ fn collect_attribute_semantic_tokens(
                     collect_function_attribute_tokens(tokens, source, method);
                 }
             }
+            ast::Item::Effect(_) => {}
         }
     }
 }
@@ -2391,6 +2401,20 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
                         .push(method_decl);
                 }
             }
+            ast::Item::Effect(def) => {
+                let (doc_summary, doc_markdown) = symbol_docs_for_offset(source, def.span.start);
+                let decl = SymbolDecl {
+                    signature: format!("effect {};", def.name),
+                    name: def.name,
+                    kind: "effect".to_string(),
+                    doc_summary,
+                    doc_markdown,
+                    module: module_name.clone(),
+                    file: file.to_path_buf(),
+                    span: def.span,
+                };
+                map.entry(decl.name.clone()).or_default().push(decl);
+            }
         };
     }
 
@@ -2521,7 +2545,7 @@ fn build_call_hierarchy_context(entry_path: &Path) -> anyhow::Result<CallHierarc
                         );
                     }
                 }
-                ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+                ast::Item::Struct(_) | ast::Item::Enum(_) | ast::Item::Effect(_) => {}
             }
         }
     }
@@ -3020,6 +3044,7 @@ fn collect_ast_folding_ranges(program: &ast::Program, source: &str) -> Vec<Value
                     collect_block_folding_ranges(&method.body, source, &mut ranges);
                 }
             }
+            ast::Item::Effect(_) => {}
         }
     }
     ranges
@@ -3056,6 +3081,7 @@ fn collect_attribute_folding_ranges(program: &ast::Program, source: &str) -> Vec
                     collect_function_attribute_folding_ranges(method, source, &mut ranges);
                 }
             }
+            ast::Item::Effect(_) => {}
         }
     }
     ranges
@@ -3389,6 +3415,11 @@ fn selection_chain_for_offset(
                         &mut block_spans,
                         &mut expr_spans,
                     );
+                }
+            }
+            ast::Item::Effect(def) => {
+                if span_contains_offset(def.span, offset) {
+                    declaration_spans.push(def.span);
                 }
             }
         }
@@ -3928,6 +3959,21 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
                 });
                 pending_impls.push((impl_def.span.start, target_name, symbol));
             }
+            ast::Item::Effect(def) => {
+                let range = offset_range_to_lsp_range(source, def.span.start, def.span.end);
+                top_level.push((
+                    def.span.start,
+                    def.name.clone(),
+                    json!({
+                        "name": def.name,
+                        "detail": format!("effect {};", def.name),
+                        "kind": symbol_kind("effect"),
+                        "range": range.clone(),
+                        "selectionRange": range,
+                        "children": []
+                    }),
+                ));
+            }
         }
     }
 
@@ -3983,7 +4029,8 @@ fn collect_inlay_hints(
     let mut signature_lookup = BTreeMap::<String, String>::new();
     let declarations = build_symbol_index(path)?;
     for (name, decls) in declarations {
-        if let Some(first) = decls.first() {
+        // An effect can have the name of a function.
+        if let Some(first) = decls.iter().find(|decl| decl.kind != "effect") {
             signature_lookup.insert(name, first.signature.clone());
         }
     }
@@ -4031,7 +4078,7 @@ fn collect_inlay_hints(
                     );
                 }
             }
-            ast::Item::Struct(_) | ast::Item::Enum(_) => {}
+            ast::Item::Struct(_) | ast::Item::Enum(_) | ast::Item::Effect(_) => {}
         }
     }
 
@@ -4672,7 +4719,11 @@ fn render_type_expr(ty: &ast::TypeExpr) -> String {
     }
 }
 
-fn symbol_docs_for_offset(source: &str, decl_offset: usize) -> (Option<String>, Option<String>) {
+/// The first line and the whole text of the `///` comment above `decl_offset`.
+pub(crate) fn symbol_docs_for_offset(
+    source: &str,
+    decl_offset: usize,
+) -> (Option<String>, Option<String>) {
     let Some(lines) = extract_doc_comment_lines_above(source, decl_offset) else {
         return (None, None);
     };
@@ -4864,7 +4915,7 @@ fn symbol_kind(kind: &str) -> i32 {
         "enumVariant" => 22,
         "trait" => 11,
         "impl" => 5,
-        "constant" => 14,
+        "constant" | "effect" => 14,
         _ => 13,
     }
 }
@@ -4993,6 +5044,7 @@ fn completion_kind(kind: &str) -> i32 {
         "enumVariant" => 20,
         "trait" => 8,
         "impl" => 9,
+        "effect" => 21,
         _ => 1,
     }
 }
@@ -5001,11 +5053,40 @@ fn completion_attribute_context(
     message: &Value,
     source: &str,
 ) -> Option<AttributeCompletionContext> {
+    completion_attribute_context_at_offset(source, completion_offset(message, source)?)
+}
+
+/// Where the cursor of a completion request is in `source`.
+fn completion_offset(message: &Value, source: &str) -> Option<usize> {
     let position = message.get("params")?.get("position")?;
     let line = position.get("line")?.as_u64()? as usize;
     let character = position.get("character")?.as_u64()? as usize;
-    let offset = line_char_to_offset(source, line, character)?;
-    completion_attribute_context_at_offset(source, offset)
+    line_char_to_offset(source, line, character)
+}
+
+fn completion_item(name: &str, decls: &[SymbolDecl], imports: &CompletionImportContext) -> Value {
+    let first = &decls[0];
+    let detail = if let Some(summary) = &first.doc_summary {
+        format!("{} - {}", first.signature, summary)
+    } else {
+        first.signature.clone()
+    };
+    let mut item = json!({
+        "label": name,
+        "kind": completion_kind(&first.kind),
+        "detail": detail,
+        "sortText": format!("1-{}", first.name)
+    });
+    if let Some(doc) = &first.doc_markdown {
+        item["documentation"] = json!({
+            "kind": "markdown",
+            "value": doc
+        });
+    }
+    if let Some(edit) = completion_import_edit_for_decls(decls, imports) {
+        item["additionalTextEdits"] = json!([edit]);
+    }
+    item
 }
 
 fn completion_attribute_context_at_offset(
