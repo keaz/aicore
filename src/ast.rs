@@ -1117,6 +1117,10 @@ pub const RANGE_FULL_BUILTIN: &str = "$range_full";
 /// type's maximum.
 pub const FOR_RANGE_STEP_BUILTIN: &str = "$for_range_step";
 
+/// The callee that gives a function with a `decreases` clause the measure that its
+/// caller handed over, or -1. Only `contracts::measures` writes it, after the checks.
+pub const OUTER_MEASURE_BUILTIN: &str = "$outer_measure";
+
 /// Builtin callee of the discard in `for _ in items` over an iterator: the
 /// parser's desugaring binds each item to a hidden name and calls
 /// `$for_discard_item(item, iter)` before the body, with the iterator state

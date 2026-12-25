@@ -18,8 +18,10 @@ use crate::ast::{
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::{all_args, conjuncts};
 use crate::contracts::old::{old_value, old_values};
+use crate::contracts::rounds::Question;
 use crate::formatter::escape_aic_string_literal;
 use crate::ir;
+use crate::loop_clauses::{condition, is_measure, measure};
 use crate::ownership::base_of;
 use crate::span::Span;
 
@@ -168,6 +170,14 @@ pub(crate) struct Broken<'p> {
 }
 
 impl Broken<'_> {
+    /// Whether the clause is a measure, which is negative or not smaller.
+    pub(crate) fn is_measure(&self) -> bool {
+        match self.site {
+            Site::Clause(question) => !matches!(question, Question::Start(_) | Question::Again(_)),
+            _ => false,
+        }
+    }
+
     /// The value of a name or a field in the clause.
     pub(super) fn value_of(&self, place: &ir::Expr) -> Option<&Value> {
         match &place.kind {
@@ -220,7 +230,7 @@ pub(super) fn first_broken<'p>(
             return None;
         }
     }
-    match run.body(func) {
+    match run.body(func, None) {
         Err(Stop::Broken(broken)) if run.depth_of_broken == 0 => Some(broken),
         _ => None,
     }
@@ -317,7 +327,7 @@ pub(crate) fn observe_call<'p>(
         run.locals = names;
         run.type_args = type_args.clone();
         run.depth = 0;
-        match run.body(func) {
+        match run.body(func, None) {
             Ok(_) => End::Returned,
             Err(Stop::Panic) => End::Panicked,
             Err(Stop::Broken(broken)) => End::Broken(broken),
@@ -475,11 +485,23 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// Runs the body and the `ensures` clauses of `func`, with its arguments in
-    /// `locals`.
-    fn body(&mut self, func: &'p ir::Function) -> Result<Value, Stop<'p>> {
+    /// `locals`. Its measure must be smaller than that of the caller in `outer`, which
+    /// comes with the node of the call.
+    fn body(
+        &mut self,
+        func: &'p ir::Function,
+        outer: Option<(ir::NodeId, ExactInt)>,
+    ) -> Result<Value, Stop<'p>> {
         for old in func.ensures_clauses().into_iter().flat_map(old_values) {
             let value = self.value(old.value)?;
             self.locals.push((old.name.to_string(), value));
+        }
+        if let (Some((node, outer)), Some(own)) = (outer, measure(&func.body)) {
+            let value = self.measured(own.value)?;
+            if outer < ExactInt::from(0u128) || value >= outer {
+                let site = Site::Clause(Question::Call(node));
+                return Err(self.broken(own.value, site, self.depth - 1, None));
+            }
         }
         let names = self.locals.len();
         let (value, span) = match self.block(&func.body) {
@@ -650,7 +672,10 @@ impl<'p, 'c> Run<'p, 'c> {
                 expr,
                 ..
             } => {
-                let value = self.value(expr)?;
+                let value = match is_measure(name) {
+                    true => self.clause(expr)?,
+                    false => self.value(expr)?,
+                };
                 let ty = match ty {
                     Some(ty) => self.type_with_id(*ty),
                     None => self.program.type_of_binding(*symbol, &self.type_args),
@@ -1059,6 +1084,22 @@ impl<'p, 'c> Run<'p, 'c> {
         Ok(true)
     }
 
+    /// The value of a loop clause or a measure. The program works it out only when it is
+    /// not proved, so the run does not know whether a panic in it happens.
+    fn clause(&mut self, expr: &'p ir::Expr) -> Result<Value, Stop<'p>> {
+        self.value(expr).map_err(|stop| match stop {
+            Stop::Panic | Stop::Broken(_) => Stop::Unknown,
+            stop => stop,
+        })
+    }
+
+    fn measured(&mut self, expr: &'p ir::Expr) -> Result<ExactInt, Stop<'p>> {
+        match self.clause(expr)? {
+            Value::Int { value, .. } => Ok(value),
+            _ => Err(Stop::Unknown),
+        }
+    }
+
     fn repeat(
         &mut self,
         node: ir::NodeId,
@@ -1068,14 +1109,44 @@ impl<'p, 'c> Run<'p, 'c> {
     ) -> Result<Value, Stop<'p>> {
         let scope = self.locals.len();
         let is_here = |target: Option<&String>| target.is_none() || target == label;
+        let (invariants, cond) = cond.map_or((Vec::new(), None), |cond| {
+            let (invariants, cond) = condition(cond);
+            (invariants, Some(cond))
+        });
+        let measure = measure(body).map(|it| it.value);
+        let mut last = None;
         let mut passes = 0;
         let value = loop {
             // An empty loop has no other expression to count.
             self.step()?;
+            for invariant in &invariants {
+                let question = match passes {
+                    0 => Question::Start(invariant.node),
+                    _ => Question::Again(invariant.node),
+                };
+                if self.clause(invariant)? != Value::Bool(true) {
+                    let site = Site::Clause(question);
+                    return Err(self.broken(invariant, site, self.depth, None));
+                }
+            }
             if let Some(cond) = cond {
                 if !self.condition(cond)? {
                     break Value::Unit;
                 }
+            }
+            if let Some(measure) = measure {
+                let value = self.measured(measure)?;
+                let question = if value < ExactInt::from(0u128) {
+                    Some(Question::Bounded(measure.node))
+                } else {
+                    let is_smaller = last.is_none_or(|last| value < last);
+                    (!is_smaller).then_some(Question::Smaller(measure.node))
+                };
+                if let Some(question) = question {
+                    let site = Site::Clause(question);
+                    return Err(self.broken(measure, site, self.depth, None));
+                }
+                last = Some(value);
             }
             match self.block(body) {
                 Ok(_) => {}
@@ -1151,6 +1222,13 @@ impl<'p, 'c> Run<'p, 'c> {
         if self.depth == MAX_CALL_DEPTH {
             return Err(Stop::Unknown);
         }
+        let outer = match self.program.checks.open_call(expr.node) {
+            Some(own) => match self.local(own)? {
+                Value::Int { value, .. } => Some((expr.node, *value)),
+                _ => return Err(Stop::Unknown),
+            },
+            None => None,
+        };
         self.depth += 1;
         let (value, written) = self.with_names(entry, type_args, |run| {
             for clause in func.requires_clauses() {
@@ -1162,7 +1240,7 @@ impl<'p, 'c> Run<'p, 'c> {
             if is_trait_method {
                 return Err(Stop::Unknown);
             }
-            let value = run.body(func)?;
+            let value = run.body(func, outer)?;
             Ok((value, run.locals.swap_remove(0).1))
         })?;
         self.depth -= 1;

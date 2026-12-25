@@ -8,6 +8,7 @@ use super::walk::questions;
 use super::{Place, Site};
 use crate::ast::{BinOp, IntPatternValue as ExactInt};
 use crate::const_eval::IntKind;
+use crate::contracts::rounds::Question;
 use crate::diagnostics::Severity;
 use crate::driver::{run_frontend, FrontendOutput};
 use crate::ir;
@@ -234,6 +235,11 @@ fn run(source: &str, args: &[i128]) -> Option<String> {
         Site::Return => "ensures",
         Site::Write(_) => "write",
         Site::Node(_) => "node",
+        Site::Clause(Question::Start(_)) => "loop start",
+        Site::Clause(Question::Again(_)) => "loop again",
+        Site::Clause(Question::Bounded(_)) => "measure below 0",
+        Site::Clause(Question::Smaller(_)) => "measure not smaller",
+        Site::Clause(_) => "call",
     };
     let mut values = Vec::new();
     crate::contracts::calls::each_place(broken.clause, &mut |place| {
@@ -245,6 +251,31 @@ fn run(source: &str, args: &[i128]) -> Option<String> {
         }
     });
     Some(format!("{place}{}", values.concat()))
+}
+
+#[test]
+fn a_run_breaks_the_clauses_of_loops_and_measures() {
+    let step = "fn step(n: Int) -> Int { if n == 5 { n } else { n - 1 } }";
+    for (function, arg, expected) in [
+        ("fn f(n: Int) -> Int { let mut i = n; while i < 9 invariant i > 3 { i += 1; } i }", 3, Some("loop start i = 3")),
+        ("fn f(n: Int) -> Int { let mut i = n; while i < 9 invariant i > 3 { i += 1; } i }", 4, None),
+        // The loop looks at it after `continue`, and not after `break`.
+        ("fn f(n: Int) -> Int { let mut i = 0; while i < 9 invariant i != 4 { i += 1; if i == n { continue; }; if i == 4 { break; }; } i }", 4, Some("loop again i = 4")),
+        ("fn f(n: Int) -> Int { let mut i = 0; while i < 9 invariant i != 4 { i += 1; if i == n { continue; }; if i == 4 { break; }; } i }", 3, None),
+        ("fn f(n: Int) -> Int { let mut i = n; while i != 0 decreases i { i = step(i); } i }", 4, None),
+        ("fn f(n: Int) -> Int { let mut i = n; while i != 0 decreases i { i = step(i); } i }", -1, Some("measure below 0 i = -1")),
+        ("fn f(n: Int) -> Int { let mut i = n; while i != 0 decreases i { i = step(i); } i }", 7, Some("measure not smaller i = 5")),
+        ("fn f(n: Int) -> Int decreases n { if n == 0 { 0 } else { f(step(n)) } }", 4, None),
+        ("fn f(n: Int) -> Int decreases n { if n == 0 { 0 } else { f(step(n)) } }", 5, Some("call n = 5")),
+        // The call inside of the call breaks it, which is a finding about that one.
+        ("fn f(n: Int) -> Int decreases n { if n == 0 { 0 } else { f(step(n)) } }", 6, None),
+        ("fn f(n: Int) -> Int decreases n { if n == 0 { 0 } else { f(step(n)) } }", -1, Some("call n = -2")),
+        // Nobody knows whether the program works a clause out that panics.
+        ("fn f(n: Int) -> Int { let mut i = 0; while i < 9 invariant 9 / n > 0 || i >= 0 { i += 1; } i }", 0, None),
+    ] {
+        let source = format!("{step} {function}");
+        assert_eq!(run(&source, &[arg]).as_deref(), expected, "{function} {arg}");
+    }
 }
 
 #[test]

@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
+use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
 
@@ -590,7 +591,13 @@ fn render_expr(expr: &Expr) -> String {
             render_block(else_block)
         ),
         ExprKind::While { cond, body, .. } => {
-            format!("while {} {}", render_expr(cond), render_block(body))
+            let (invariants, cond) = written_condition(cond);
+            let clauses = loop_clauses::text(&invariants, written_measure(body), render_expr);
+            format!(
+                "while {}{clauses} {}",
+                render_expr(cond),
+                render_block(body)
+            )
         }
         ExprKind::Loop { body, .. } => format!("loop {}", render_block(body)),
         ExprKind::Break { expr, .. } => match expr {
@@ -695,7 +702,10 @@ fn push_escaped_template_segment(out: &mut String, text: &str) {
 }
 
 fn render_block(block: &ast::Block) -> String {
-    let mut parts = block.stmts.iter().map(render_stmt).collect::<Vec<_>>();
+    // The loop around the block has the measure.
+    let measure = usize::from(written_measure(block).is_some());
+    let stmts = block.stmts.iter().skip(measure);
+    let mut parts = stmts.map(render_stmt).collect::<Vec<_>>();
     if let Some(tail) = &block.tail {
         parts.push(render_expr(tail));
     }

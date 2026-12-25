@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::ast::decode_internal_const;
 use crate::const_eval::{literal_suffix_kind, ConstValue, IntKind};
 use crate::contracts::calls::functions;
+use crate::contracts::measures::Checks;
 use crate::core_traits::{built_in, CoreTrait};
 use crate::ir;
 use crate::ownership::{base_of, last_segment, type_args};
@@ -68,6 +69,8 @@ pub(crate) struct TypedProgram<'p> {
     constants: BTreeMap<&'p str, Constant<'p>>,
     /// The value of each path of a constant of a type (`Header::SIZE`).
     constant_values: &'p BTreeMap<ir::NodeId, ConstValue>,
+    /// Which loop clauses and measures stay checks at run time.
+    pub(super) checks: Checks,
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +156,7 @@ impl<'p> TypedProgram<'p> {
             program,
             constants: only_unique(constants),
             constant_values: &program.constant_values,
+            checks: Checks::of_program(program),
         }
     }
 

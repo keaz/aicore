@@ -295,6 +295,7 @@ fn run_frontend_passes(
                 core_impls: Default::default(),
                 trait_method_impls: Default::default(),
                 dyn_supertraits: Default::default(),
+                measured_calls: Default::default(),
                 projections: Default::default(),
                 trait_contracts: Default::default(),
                 inherited_contracts: Default::default(),
@@ -390,6 +391,7 @@ fn run_frontend_passes(
     );
     timings.typecheck_ms = elapsed_ms(typecheck_started);
     apply_typecheck_output(&mut ir, &typecheck);
+    contracts::operations::drop_proved(&ir, &typecheck.open_operations, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     diagnostics.extend(typecheck.diagnostics.iter().cloned());
     if !has_errors(&diagnostics) {
@@ -437,6 +439,12 @@ fn run_frontend_passes(
     ));
     if is_accepted {
         diagnostics.extend(contracts::check_calls(
+            &ir,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
+        diagnostics.extend(contracts::check_measures(
             &ir,
             &file,
             Some(&item_modules),

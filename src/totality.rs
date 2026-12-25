@@ -8,12 +8,13 @@
 //!   `for i in a..=b`. Its counter only grows toward a fixed end, so the loop
 //!   terminates when the body leaves the hidden counter alone.
 //! - [`recursive_edges`]: calls between `total` functions that close a cycle
-//!   in the call graph. Without a termination measure (`decreases`,
-//!   VERIFY-T4) a total function may not recurse.
+//!   in the call graph. Without a termination measure (`decreases`, see
+//!   `contracts::measures`) a total function may not recurse.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ast::{BinOp, UnaryOp};
+use crate::diagnostics::Diagnostic;
 use crate::ir;
 
 /// Name prefixes of the hidden bindings of a desugared range `for` loop
@@ -21,6 +22,39 @@ use crate::ir;
 pub(crate) const RANGE_CUR_PREFIX: &str = "aic_for_range_cur_";
 const RANGE_END_PREFIX: &str = "aic_for_range_end_";
 const RANGE_DONE_PREFIX: &str = "aic_for_range_done_";
+
+/// An operation on integers that can panic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Operation {
+    /// By the node of the expression.
+    Value(ir::NodeId),
+    /// `place op= value`, by the node of the value.
+    Change(ir::NodeId),
+}
+
+/// An operation in a total function that the ranges of its operands do not settle.
+/// `contracts::operations` looks at it again.
+#[derive(Debug, Clone)]
+pub struct OpenOperation {
+    pub function: ir::SymbolId,
+    pub operation: Operation,
+    /// The type of the operands and of the result.
+    pub kind: crate::const_eval::IntKind,
+    pub span: crate::span::Span,
+    /// The message of the error about it.
+    pub message: String,
+    /// Message and help when only the divisor is settled: `MIN / -1` stays.
+    pub with_divisor: Option<(String, String)>,
+}
+
+impl OpenOperation {
+    pub fn is_about(&self, diagnostic: &Diagnostic) -> bool {
+        let is_there = |span: &crate::diagnostics::DiagnosticSpan| {
+            (span.start, span.end) == (self.span.start, self.span.end)
+        };
+        diagnostic.message == self.message && diagnostic.spans.first().is_some_and(is_there)
+    }
+}
 
 /// Whether a loop with this body can never be left by `break`, `return` or
 /// `?`. Breaks that target a loop nested inside the body do not count;

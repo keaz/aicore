@@ -117,10 +117,12 @@ pub(crate) fn requires_for_ranges(
     let params: BTreeMap<_, _> = params.map(|(old, new)| (&old.name, &new.name)).collect();
     ir::visit_expr_mut(&mut requires, &mut |expr| {
         if let ir::ExprKind::Var(name) = &mut expr.kind {
-            // Another name is no parameter, also when the method has one like it.
-            *name = params
-                .get(name)
-                .map_or(String::new(), |new| new.to_string());
+            // Another name is a constant, also when the method has a parameter like it.
+            if let Some(new) = params.get(name) {
+                *name = new.to_string();
+            } else if method.params.iter().any(|param| param.name == *name) {
+                name.clear();
+            }
         }
     });
     Some(requires)

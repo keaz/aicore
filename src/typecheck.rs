@@ -17,6 +17,7 @@ use crate::parser::is_destructured_temporary;
 use crate::projection::{self, Projections};
 use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo};
 use crate::std_policy::find_deprecated_api;
+use crate::totality::{OpenOperation, Operation};
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
@@ -37,6 +38,7 @@ mod impl_checks;
 mod impl_match;
 mod impl_signatures;
 mod json_types;
+mod loop_clauses;
 mod map_elements;
 mod module_values;
 mod mutability;
@@ -157,6 +159,8 @@ pub struct TypecheckOutput {
     pub trait_method_impls: ir::TraitMethodImpls,
     /// See `ir::Program::dyn_supertraits`.
     pub dyn_supertraits: BTreeMap<String, Vec<ir::TraitRef>>,
+    /// The operations behind some of the `E2015` errors.
+    pub open_operations: Vec<OpenOperation>,
     /// See `ir::Program::projections`.
     pub projections: Projections,
     /// Inferred types of `_` holes in signatures and struct fields.
@@ -362,6 +366,11 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
     let mut output = check_with_context(program, resolution, file, None, None, &ON_DISK);
     let mut checked = program.clone();
     crate::driver::apply_typecheck_output(&mut checked, &output);
+    crate::contracts::operations::drop_proved(
+        &checked,
+        &output.open_operations,
+        &mut output.diagnostics,
+    );
     let found = crate::ownership::check(&mut checked, &output, file, None, None);
     output.diagnostics.extend(found);
     output
@@ -806,6 +815,8 @@ struct Checker<'a> {
     total: Option<TotalContext>,
     /// Calls between total functions, for the recursion check.
     total_call_edges: Vec<crate::totality::TotalCallEdge>,
+    /// See `TypecheckOutput::open_operations`.
+    open_operations: Vec<OpenOperation>,
 }
 
 /// What the checker knows about a function for `total` checks.
@@ -815,6 +826,8 @@ struct TotalFnFacts {
     /// Its `requires` stays a run-time check (see
     /// `contracts::requires_checked_at_runtime`).
     runtime_requires: bool,
+    /// It has a `decreases` clause, which `contracts::measures` looks at.
+    has_measure: bool,
 }
 
 /// State while the body of a `total fn` is checked (VERIFY-T2).
@@ -1605,6 +1618,7 @@ impl<'a> Checker<'a> {
             derives: Derives::of(program),
             total: None,
             total_call_edges: Vec::new(),
+            open_operations: Vec::new(),
         }
     }
 
@@ -2866,6 +2880,7 @@ impl<'a> Checker<'a> {
             core_impls,
             trait_method_impls,
             dyn_supertraits,
+            open_operations: self.open_operations,
             projections: self.projections,
             hole_types,
             variant_callees: self.variant_callees,
@@ -5953,6 +5968,12 @@ impl<'a> Checker<'a> {
                     span,
                     ..
                 } => {
+                    if index == 0 && crate::loop_clauses::measure(block).is_some() {
+                        self.check_measure(expr, &scope, allowed_effects);
+                        self.let_binding_types.insert(*symbol, "Int".to_string());
+                        scope.insert(name.clone(), "Int".to_string());
+                        continue;
+                    }
                     if let Some(ann) = ty {
                         let ann_ty = self
                             .types
@@ -9841,18 +9862,22 @@ impl<'a> Checker<'a> {
             }
             ir::ExprKind::While { cond, body, label } => {
                 if !contract_mode {
-                    self.report_total_nontermination(
-                        expr.span,
-                        "a `while` loop may run forever".to_string(),
-                        "use `for i in a..b` (or `a..=b`), whose end is fixed when the loop starts",
-                    );
+                    // `contracts::measures` looks at a measure.
+                    if crate::loop_clauses::measure(body).is_none() {
+                        self.report_total_nontermination(
+                            expr.span,
+                            "a `while` loop may run forever".to_string(),
+                            "add a number that gets smaller in each pass (`while i < n decreases n - i { .. }`), or use `for i in a..b`, whose end is fixed when the loop starts",
+                        );
+                    }
                     if matches!(cond.kind, ir::ExprKind::Bool(true))
                         && crate::totality::loop_never_exits(body)
                     {
                         self.note_diverging_loop("while true", expr.span, allowed_effects, ctx);
                     }
                 }
-                let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
+                let cond_ty =
+                    self.check_loop_condition(cond, locals, allowed_effects, ctx, contract_mode);
                 if self.normalize_type(&cond_ty) != "Bool" && !self.has_failed(&cond_ty) {
                     self.diagnostics.push(
                         Diagnostic::error(
@@ -18616,6 +18641,39 @@ impl Checker<'_> {
         );
     }
 
+    /// E2015 for an operation that `contracts::operations` looks at again.
+    fn report_total_operation(
+        &mut self,
+        (operation, kind): (Operation, crate::const_eval::IntKind),
+        span: crate::span::Span,
+        message: String,
+        help: &str,
+        with_divisor: Option<(String, String)>,
+    ) {
+        let before = self.diagnostics.len();
+        self.report_total_trap(span, message, help);
+        let Some(total) = self.total.as_ref() else {
+            return;
+        };
+        let (function, name) = (total.symbol, &total.name);
+        let with_divisor = with_divisor.map(|(message, help)| {
+            (
+                format!("total function '{name}' may panic: {message}"),
+                help,
+            )
+        });
+        let reported = self.diagnostics.get(before);
+        self.open_operations
+            .extend(reported.map(|diagnostic| OpenOperation {
+                function,
+                operation,
+                kind,
+                span,
+                message: diagnostic.message.clone(),
+                with_divisor,
+            }));
+    }
+
     /// E2014 when the code is in a total function.
     fn report_total_nontermination(
         &mut self,
@@ -18634,9 +18692,7 @@ impl Checker<'_> {
                 self.file,
                 span,
             )
-            .with_help(format!(
-                "{help}; recursion and other loops need a termination measure (`decreases`, VERIFY-T4, #490), so remove `total` until then"
-            )),
+            .with_help(format!("{help}; or remove `total`")),
         );
     }
 
@@ -18693,7 +18749,7 @@ impl Checker<'_> {
             None => self.report_total_nontermination(
                 span,
                 "a `loop` may run forever".to_string(),
-                "use `for i in a..b` (or `a..=b`), whose end is fixed when the loop starts",
+                "use `while cond decreases d { .. }` with a number `d` that gets smaller in each pass, or `for i in a..b`, whose end is fixed when the loop starts",
             ),
         }
     }
@@ -18954,11 +19010,20 @@ impl Checker<'_> {
                             )
                         });
                 if !proven {
-                    self.report_total_overflow(expr.span, op, "", &result_norm);
+                    self.report_total_overflow(
+                        (Operation::Value(expr.node), kind),
+                        expr.span,
+                        op,
+                        "",
+                        &result_norm,
+                    );
                 }
             }
             BinOp::Div | BinOp::Mod => {
-                self.check_total_division(expr.span, op, "", lhs, None, rhs, kind, locals)
+                let operation = Operation::Value(expr.node);
+                self.check_total_division(
+                    operation, expr.span, op, "", lhs, None, rhs, kind, locals,
+                )
             }
             _ => {}
         }
@@ -18966,6 +19031,7 @@ impl Checker<'_> {
 
     fn report_total_overflow(
         &mut self,
+        operation: (Operation, crate::const_eval::IntKind),
         span: crate::span::Span,
         op: BinOp,
         suffix: &str,
@@ -18976,7 +19042,8 @@ impl Checker<'_> {
             BinOp::Sub => "sub",
             _ => "mul",
         };
-        self.report_total_trap(
+        self.report_total_operation(
+            operation,
             span,
             format!(
                 "integer `{}{}` can overflow '{}'",
@@ -18987,6 +19054,7 @@ impl Checker<'_> {
             &format!(
                 "use `wrapping_{method}`, `checked_{method}` or `saturating_{method}`, or bound the operands with `requires` so the compiler proves the result fits"
             ),
+            None,
         );
     }
 
@@ -18995,6 +19063,7 @@ impl Checker<'_> {
     #[allow(clippy::too_many_arguments)]
     fn check_total_division(
         &mut self,
+        operation: Operation,
         span: crate::span::Span,
         op: BinOp,
         suffix: &str,
@@ -19010,13 +19079,19 @@ impl Checker<'_> {
         let fact = crate::codegen::divisor_facts::divisor_fact(rhs, &total.divisor_facts);
         let symbol = crate::const_eval::binary_op_symbol(op);
         let method = if op == BinOp::Div { "div" } else { "rem" };
+        let overflow = (
+            format!("integer `{symbol}{suffix}` overflows when the minimum value is divided by -1"),
+            format!("use `checked_{method}`, or require a positive divisor (`requires b > 0`)"),
+        );
         if !fact.excludes_zero() {
-            self.report_total_trap(
+            self.report_total_operation(
+                (operation, kind),
                 span,
                 format!("integer `{symbol}{suffix}` panics when the divisor is zero"),
                 &format!(
                     "use `checked_{method}`, or require a non-zero divisor (`requires b != 0`)"
                 ),
+                Some(overflow),
             );
             return;
         }
@@ -19032,15 +19107,8 @@ impl Checker<'_> {
                 },
             );
         if dividend_can_be_min {
-            self.report_total_trap(
-                span,
-                format!(
-                    "integer `{symbol}{suffix}` overflows when the minimum value is divided by -1"
-                ),
-                &format!(
-                    "use `checked_{method}`, or require a positive divisor (`requires b > 0`)"
-                ),
-            );
+            let (message, help) = overflow;
+            self.report_total_operation((operation, kind), span, message, &help, None);
         }
     }
 
@@ -19065,10 +19133,12 @@ impl Checker<'_> {
                 crate::codegen::overflow_facts::proves_negation(range, ty_range)
             });
         if !proven {
-            self.report_total_trap(
+            self.report_total_operation(
+                (Operation::Value(expr.node), kind),
                 expr.span,
                 format!("integer negation can overflow '{}' (negating its minimum value)", ty),
                 "use `wrapping_neg`, `checked_neg` or `saturating_neg`, or bound the operand with `requires`",
+                None,
             );
         }
     }
@@ -19131,14 +19201,23 @@ impl Checker<'_> {
             crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
         else {
             if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
-                self.report_total_overflow(span, op, "=", &target_norm);
+                self.report_total_overflow(
+                    (Operation::Change(value.node), kind),
+                    span,
+                    op,
+                    "=",
+                    &target_norm,
+                );
             } else if matches!(op, BinOp::Div | BinOp::Mod) {
                 let place = ir::Expr {
                     node: ir::NodeId(0),
                     kind: ir::ExprKind::Unit,
                     span,
                 };
-                self.check_total_division(span, op, "=", &place, None, value, kind, locals);
+                let operation = Operation::Change(value.node);
+                self.check_total_division(
+                    operation, span, op, "=", &place, None, value, kind, locals,
+                );
             }
             return;
         };
@@ -19163,7 +19242,13 @@ impl Checker<'_> {
                     rhs_range,
                     ty_range,
                 ) {
-                    self.report_total_overflow(span, op, "=", &target_norm);
+                    self.report_total_overflow(
+                        (Operation::Change(value.node), kind),
+                        span,
+                        op,
+                        "=",
+                        &target_norm,
+                    );
                 }
             }
             BinOp::Div | BinOp::Mod => {
@@ -19173,6 +19258,7 @@ impl Checker<'_> {
                     span,
                 };
                 self.check_total_division(
+                    Operation::Change(value.node),
                     span,
                     op,
                     "=",
@@ -19189,7 +19275,12 @@ impl Checker<'_> {
 
     /// E2014 for recursion between total functions.
     fn check_total_recursion(&mut self) {
-        let edges = std::mem::take(&mut self.total_call_edges);
+        let mut edges = std::mem::take(&mut self.total_call_edges);
+        let has_measure = |symbol: &ir::SymbolId| {
+            let facts = self.total_fns.get(symbol);
+            facts.is_some_and(|facts| facts.has_measure)
+        };
+        edges.retain(|edge| !has_measure(&edge.caller) || !has_measure(&edge.callee));
         let found = crate::totality::recursive_edges(&edges, &self.function_names_by_symbol);
         for call in found {
             let caller = call.cycle.first().cloned().unwrap_or_default();
@@ -19209,7 +19300,7 @@ impl Checker<'_> {
                     call.edge.span,
                 )
                 .with_help(
-                    "rewrite the recursion as a `for` loop over a range, or remove `total` until termination measures (`decreases`, VERIFY-T4, #490) exist",
+                    "add a number that gets smaller with each call to the head of each function in the cycle (`fn f(n: Int) -> Int decreases n { .. }`), rewrite the recursion as a `for` loop over a range, or remove `total`",
                 ),
             );
         }
@@ -19232,6 +19323,7 @@ fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, Total
                     checked,
                     &program.types,
                 ),
+                has_measure: crate::loop_clauses::measure(&func.body).is_some(),
             },
         );
     };
@@ -23253,10 +23345,13 @@ mod total_function_tests {
             "total fn f(x: Int) -> Int { let mut y = x; y += 1; y }",
             &["E2015"],
         );
-        // A mutable binding has its type's full range, so `y -= 1` is unproven
-        // even after a bounded initializer.
+        // The compiler knows the value of a mutable binding until a loop changes it.
         assert_codes(
             "total fn f(x: Int8) -> Int { let mut y = x as Int; y -= 1; y }",
+            &[],
+        );
+        assert_codes(
+            "total fn f(x: Int8) -> Int { let mut y = x as Int; for i in 0..9 { y -= i; }; y }",
             &["E2015"],
         );
         assert_codes(

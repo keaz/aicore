@@ -12,9 +12,13 @@ use crate::typecheck::TypecheckOutput;
 pub(crate) mod calls;
 mod inherit;
 mod intervals;
+mod linear;
+mod measures;
 mod names;
 mod of_trait;
 pub(crate) mod old;
+pub(crate) mod operations;
+mod rounds;
 pub(crate) mod solver;
 pub(crate) mod text;
 mod values;
@@ -27,6 +31,7 @@ use intervals::{
 };
 
 use of_trait::OfTrait;
+use rounds::Question;
 use solver::{Finding, Place, Verdict};
 
 const ROOT_MODULE: &str = "<root>";
@@ -122,6 +127,22 @@ pub fn verify_static_with_context(
     }
 
     diagnostics
+}
+
+/// Reports what is wrong with the `invariant` and `decreases` clauses of a program that
+/// the type checker accepted (`E4011` to `E4013`).
+pub fn check_measures(
+    program: &ir::Program,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    measures::verify(SourceFiles {
+        program,
+        file,
+        item_modules,
+        module_files,
+    })
 }
 
 /// Reports each call that always breaks a `requires` clause (`E4006`), in a program
@@ -265,7 +286,7 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
     match findings {
         Ok(findings) => {
             let open_requires = open_with("E4016");
-            for finding in &findings {
+            for finding in without_repeated(&findings) {
                 let is_result = matches!(finding.place, Place::Return);
                 let (code, diagnostic) = if is_weaker(finding.func) {
                     let diagnostic = weaker_diagnostic(finding, files);
@@ -342,11 +363,17 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
         }
     }
     let span = match finding.place {
-        Place::Return => finding.clause.span,
-        Place::Call { span, .. } | Place::Struct { span, .. } => span,
+        Place::Return | Place::Loop(_) => finding.clause.span,
+        Place::Call { span, .. } | Place::Struct { span, .. } | Place::Recursion { span, .. } => {
+            span
+        }
     };
     let stays = "the check at run time stays";
     match (&finding.verdict, finding.place) {
+        (_, Place::Loop(question)) => loop_diagnostic(finding, question, &text, file),
+        (_, Place::Recursion { callee, .. }) => {
+            recursion_diagnostic(finding, span, callee, &text, files)
+        }
         (Verdict::Proved, Place::Return) => discharge_note(
             file,
             span,
@@ -415,6 +442,122 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             with_place(error, clause_file, finding.clause.span, label)
         }
     }
+}
+
+/// The diagnostic about a clause of a loop.
+fn loop_diagnostic(finding: &Finding, question: Question, text: &str, file: &str) -> Diagnostic {
+    let name = &finding.func.name;
+    let span = finding.clause.span;
+    let is_invariant = matches!(question, Question::Start(_) | Question::Again(_));
+    let what = match is_invariant {
+        true => format!("loop invariant in '{name}'"),
+        false => format!("measure of a loop in '{name}'"),
+    };
+    // At the start of the loop there is nothing to say about the place.
+    let is_later = matches!(question, Question::Again(_) | Question::Smaller(_));
+    let when = if is_later { "after a pass, " } else { "" };
+    match &finding.verdict {
+        Verdict::Proved => {
+            let message = format!("{what} is proved by the solver; the check at run time stays");
+            discharge_note(file, span, message)
+        }
+        Verdict::Open(reason) => {
+            let message = format!("{what} kept as residual runtime obligation; {when}{reason}");
+            residual_note(file, span, message)
+        }
+        Verdict::Broken(example) => {
+            let values = example_text(example);
+            let (code, message, help) = match question {
+                Question::Start(_) | Question::Again(_) => (
+                    "E4012",
+                    format!("the loop has the invariant `{text}`, {values}"),
+                    "write a condition that is true each time before the loop looks at its own, \
+                     or exclude the arguments that lead here with a `requires` clause",
+                ),
+                Question::Bounded(_) => (
+                    "E4013",
+                    format!("the measure `{text}` must be 0 or more in each pass, {values}"),
+                    "take a number that is 0 or more while the condition of the loop is true, or \
+                     exclude the arguments that lead here with a `requires` clause",
+                ),
+                _ => (
+                    "E4013",
+                    format!("the measure `{text}` must get smaller in each pass, {values}"),
+                    "change a number of the measure in each pass, or take another measure",
+                ),
+            };
+            Diagnostic::error(code, message, file, span).with_help(help)
+        }
+    }
+}
+
+/// The diagnostic about the measure `text` of a call that leads back into its function.
+fn recursion_diagnostic(
+    finding: &Finding,
+    span: Span,
+    callee: &ir::Function,
+    text: &str,
+    files: SourceFiles,
+) -> Diagnostic {
+    let file = files.of_symbol(finding.func.symbol);
+    let (name, callee_name) = (&finding.func.name, &callee.name);
+    match &finding.verdict {
+        Verdict::Proved => {
+            let message = format!(
+                "the measure of this call of '{callee_name}' is always smaller than that of \
+                 '{name}'; the solver proved it, and the check at run time stays"
+            );
+            discharge_note(file, span, message)
+        }
+        Verdict::Open(reason) => {
+            let message = format!(
+                "smaller measure of this call in '{name}' kept as residual runtime obligation; \
+                 {reason}"
+            );
+            residual_note(file, span, message)
+        }
+        Verdict::Broken(example) => {
+            let values = example_text(example);
+            let message = format!(
+                "the measure `{text}` of '{callee_name}' must be smaller than that of '{name}', \
+                 and that must be 0 or more, {values}"
+            );
+            let help = "call it with arguments that make the measure smaller, and only where the \
+                        measure is 0 or more";
+            let error = Diagnostic::error("E4013", message, file, span).with_help(help);
+            let clause_file = files.of_symbol(callee.symbol);
+            with_place(
+                error,
+                clause_file,
+                finding.clause.span,
+                "the measure of the call",
+            )
+        }
+    }
+}
+
+/// Of the two answers about a clause of a loop, the one that says less good news. All
+/// other findings are about places of their own.
+fn without_repeated<'f, 'p>(findings: &'f [Finding<'p>]) -> impl Iterator<Item = &'f Finding<'p>> {
+    let rank = |finding: &Finding| match finding.verdict {
+        Verdict::Broken(_) => 0,
+        Verdict::Open(_) => 1,
+        Verdict::Proved => 2,
+    };
+    let is_same = |a: &Finding, b: &Finding| {
+        matches!((a.place, b.place), (Place::Loop(_), Place::Loop(_)))
+            && std::ptr::eq(a.clause, b.clause)
+    };
+    findings
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, finding)| {
+            let mut others = findings.iter().enumerate();
+            let is_repeated = others.any(|(other, it)| {
+                is_same(it, finding) && (rank(it), other) < (rank(finding), index)
+            });
+            (!is_repeated).then_some(finding)
+        })
 }
 
 /// "but `x` is `-4` here for `n = -1`".
@@ -676,6 +819,8 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     let mut lowered = program.clone();
     inherit::use_places_of_methods(&mut lowered);
     let mut alloc = IdAlloc::from_program(&lowered);
+    let checks = measures::Checks::of_program(program);
+    let int = measures::measure_type(&mut lowered, &mut alloc);
 
     let invariant_specs = collect_invariant_specs(&lowered);
     let helper_names = invariant_specs
@@ -698,6 +843,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     for item in &mut lowered.items {
         match item {
             ir::Item::Function(func) => {
+                checks.lower(func, int, &mut alloc);
                 lower_function_contracts(
                     func,
                     &lowered.types,
@@ -706,9 +852,11 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                     &mut lowered.ownership.moves,
                     &mut alloc,
                 );
+                checks.add_outer(func, int, &mut alloc);
             }
             ir::Item::Impl(impl_def) => {
                 for method in &mut impl_def.methods {
+                    checks.lower(method, int, &mut alloc);
                     lower_function_contracts(
                         method,
                         &lowered.types,
@@ -717,6 +865,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                         &mut lowered.ownership.moves,
                         &mut alloc,
                     );
+                    checks.add_outer(method, int, &mut alloc);
                 }
             }
             ir::Item::Struct(_) | ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => {}
@@ -728,6 +877,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     for helper in helper_functions {
         lowered.items.push(ir::Item::Function(helper));
     }
+    lowered.measured_calls = checks.into_calls();
     // The ownership analysis ran before this lowering.
     for node in alloc.moved_nodes {
         lowered.ownership.moves.insert(node, [Vec::new()].into());

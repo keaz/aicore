@@ -2,9 +2,123 @@
 
 use super::*;
 use crate::ast::OLD_VALUE_PREFIX;
+use crate::loop_clauses::{measure_name, DECREASES};
 use crate::quantifiers::{result_name, EXISTS, FORALL};
 
+/// The clauses between the head of a loop and its body.
+#[derive(Default)]
+pub(super) struct LoopClauses {
+    invariants: Vec<Expr>,
+    measure: Option<Expr>,
+}
+
+impl LoopClauses {
+    /// Puts the clauses where they run (see [`crate::loop_clauses`]).
+    pub(super) fn add_to(self, cond: Expr, body: Block, parser: &mut Parser<'_>) -> (Expr, Block) {
+        let body = parser.with_measure(self.measure, body);
+        if self.invariants.is_empty() {
+            return (cond, body);
+        }
+        let span = cond.span;
+        let stmts = self.invariants.into_iter().map(|expr| Stmt::Assert {
+            message: String::new(),
+            span: expr.span,
+            expr,
+        });
+        let block = Block {
+            stmts: stmts.collect(),
+            tail: Some(Box::new(cond)),
+            span,
+        };
+        let kind = ExprKind::Block { block };
+        (Expr { kind, span }, body)
+    }
+}
+
 impl Parser<'_> {
+    pub(super) fn at_decreases(&self) -> bool {
+        self.at_kind(|kind| matches!(kind, TokenKind::Ident(name) if name == DECREASES))
+    }
+
+    /// Parses `decreases d` into `measure`. There is at most one.
+    pub(super) fn parse_measure(&mut self, measure: &mut Option<Expr>) -> Option<()> {
+        let word = self.current_span();
+        self.bump(); // decreases
+        let value = self.parse_expr_before_block()?;
+        if measure.is_none() {
+            *measure = Some(value);
+            return Some(());
+        }
+        let span = Span::new(word.start, value.span.end);
+        let message = "there is more than one `decreases` clause";
+        let help = "write one number that gets smaller, such as `decreases n - i + m - j`";
+        self.report_clause(message.to_string(), help, span);
+        Some(())
+    }
+
+    /// The body of a loop or a function that works out `measure` at its start.
+    pub(super) fn with_measure(&mut self, measure: Option<Expr>, mut body: Block) -> Block {
+        if let Some(expr) = measure {
+            let stmt = Stmt::Let {
+                name: measure_name(self.next_for_id()),
+                mutable: false,
+                ty: Some(named_type("Int", expr.span)),
+                pattern: None,
+                span: expr.span,
+                expr,
+            };
+            body.stmts.insert(0, stmt);
+        }
+        body
+    }
+
+    /// Parses `invariant i` and `decreases d` before the body of a loop.
+    pub(super) fn parse_loop_clauses(&mut self) -> Option<LoopClauses> {
+        let mut clauses = LoopClauses::default();
+        loop {
+            if self.at_kind(|kind| matches!(kind, TokenKind::KwInvariant)) {
+                self.bump();
+                clauses.invariants.push(self.parse_expr_before_block()?);
+            } else if self.at_decreases() {
+                self.parse_measure(&mut clauses.measure)?;
+            } else {
+                return Some(clauses);
+            }
+        }
+    }
+
+    /// Reports clauses before the body of a loop that has none: `kind` is `for`, `loop`
+    /// or `while let`.
+    pub(super) fn refuse_loop_clauses(&mut self, kind: &str) -> Option<()> {
+        let start = self.current_span();
+        let clauses = self.parse_loop_clauses()?;
+        if clauses.invariants.is_empty() && clauses.measure.is_none() {
+            return Some(());
+        }
+        let message = format!("`{kind}` has no `invariant` and no `decreases` clause");
+        let help = match kind {
+            "for" => "a `for` loop over a range always ends; for the clauses, write a `while` loop",
+            _ => "write a `while` loop: `while cond invariant i decreases d { .. }`",
+        };
+        self.report_clause(message, help, start);
+        Some(())
+    }
+
+    /// Reports `decreases` in the head of a function that `reason` leaves without one.
+    pub(super) fn refuse_measure(&mut self, reason: &str, help: &str) -> Option<()> {
+        if self.at_decreases() {
+            let span = self.current_span();
+            self.report_clause(reason.to_string(), help, span);
+            self.parse_measure(&mut None)?;
+        }
+        Some(())
+    }
+
+    fn report_clause(&mut self, message: String, help: &str, span: Span) {
+        let diagnostic = Diagnostic::error("E4011", message, self.file, span);
+        self.diagnostics.push(diagnostic.with_help(help));
+    }
+
     /// The expression after `ensures`.
     pub(super) fn parse_ensures_clause(&mut self) -> Option<Expr> {
         self.in_ensures = true;

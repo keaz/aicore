@@ -10,6 +10,7 @@ use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
 use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
+use crate::loop_clauses::{self, condition, measure};
 use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
 use crate::quantifiers::quantifier;
@@ -1124,7 +1125,11 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
         ir::ExprKind::If { cond, .. } => {
             format!("if {} {{ ... }} else {{ ... }}", render_expr(cond))
         }
-        ir::ExprKind::While { cond, .. } => format!("while {} {{ ... }}", render_expr(cond)),
+        ir::ExprKind::While { cond, body, .. } => {
+            let (invariants, cond) = condition(cond);
+            let clauses = loop_clauses::text(&invariants, measure(body), render_expr);
+            format!("while {}{clauses} {{ ... }}", render_expr(cond))
+        }
         ir::ExprKind::Loop { .. } => "loop { ... }".to_string(),
         ir::ExprKind::Break { expr, .. } => {
             if let Some(expr) = expr {

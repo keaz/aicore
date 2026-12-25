@@ -95,6 +95,7 @@ impl<'a> Generator<'a> {
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),
             call_type_args: Vec::new(),
+            call_measures: Vec::new(),
             shared_fn_names: BTreeSet::new(),
             active_type_bindings: None,
             closure_counter: 0,
@@ -4343,7 +4344,10 @@ impl<'a> Generator<'a> {
         else {
             return false;
         };
-        self.try_emit_musttail_call(callee, args, *symbol, fctx)
+        self.enter_measured_call(expr);
+        let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.call_measures.pop();
+        is_emitted
     }
 
     pub(super) fn try_emit_musttail_tail_expr_return(
@@ -4364,7 +4368,10 @@ impl<'a> Generator<'a> {
         else {
             return false;
         };
-        self.try_emit_musttail_call(callee, args, *symbol, fctx)
+        self.enter_measured_call(expr);
+        let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.call_measures.pop();
+        is_emitted
     }
 
     pub(super) fn try_emit_musttail_call(
@@ -4485,6 +4492,7 @@ impl<'a> Generator<'a> {
         for value in &owned {
             self.note_disowned_value(value, fctx);
         }
+        self.hand_measure_over(Some(symbol), fctx);
         if callee_sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  musttail call void @{}({})",
@@ -4646,6 +4654,7 @@ impl<'a> Generator<'a> {
         if is_call {
             let type_args = self.type_args_of_call(expr.node);
             self.call_type_args.push(type_args);
+            self.enter_measured_call(expr);
         }
         let value = match refilled {
             Some(refilled) => self.gen_refilled(refilled, fctx),
@@ -4653,6 +4662,7 @@ impl<'a> Generator<'a> {
         };
         if is_call {
             self.call_type_args.pop();
+            self.call_measures.pop();
         }
         fctx.set_place(outer);
         fctx.tail_return_mode = is_tail;
@@ -6085,6 +6095,9 @@ impl<'a> Generator<'a> {
         if name == crate::ast::FOR_RANGE_STEP_BUILTIN {
             return self.gen_for_range_step_call(args, span, fctx);
         }
+        if name == crate::ast::OUTER_MEASURE_BUILTIN {
+            return self.gen_outer_measure_call(fctx);
+        }
         if name == crate::ast::FOR_DISCARD_ITEM_BUILTIN {
             return self.gen_for_discard_item_call(args, span, fctx);
         }
@@ -6291,6 +6304,7 @@ impl<'a> Generator<'a> {
             self.finish_borrows(&values, fctx);
 
             let llvm_name = mangle(&instance.mangled);
+            self.hand_measure_over(Some(symbol), fctx);
             if instance.ret == LType::Unit {
                 fctx.lines.push(format!(
                     "  call void @{}({})",
@@ -6393,6 +6407,7 @@ impl<'a> Generator<'a> {
             self.call_operands(operands, call_symbol, &modes, None, fctx)
         };
         self.finish_borrows(&values, fctx);
+        self.hand_measure_over(call_symbol, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",
@@ -7832,6 +7847,7 @@ impl<'a> Generator<'a> {
             self.finish_borrows(&values, fctx);
 
             let llvm_name = mangle(&instance.mangled);
+            self.hand_measure_over(Some(symbol), fctx);
             if instance.ret == LType::Unit {
                 fctx.lines.push(format!(
                     "  call void @{}({})",
@@ -7917,6 +7933,7 @@ impl<'a> Generator<'a> {
             self.finish_receiver(place, &taken, fctx);
         }
         self.finish_borrows(&values, fctx);
+        self.hand_measure_over(symbol, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",

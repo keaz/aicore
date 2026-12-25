@@ -308,8 +308,13 @@ fn way_text(
         }
         Some(Branch::Loop(expr)) => {
             let head = target.text(expr.span).split('{').next().unwrap_or_default();
+            // Without the clauses of the loop.
+            let words = head.split_whitespace().collect::<Vec<_>>();
+            let is_clause = |word: &&str| ["invariant", "decreases"].contains(word);
+            let clauses = words.iter().skip(2).position(is_clause);
+            let head = words[..clauses.map_or(words.len(), |at| at + 2)].join(" ");
             let passes = ["no full pass", "one full pass", "more than one full pass"][way];
-            format!("`{}` makes {passes}", short(head))
+            format!("`{}` makes {passes}", short(&head))
         }
         Some(Branch::Match(arms)) => format!("The arm `{}`", arm_text(target, &arms[way])),
         None => "Another way through the function".to_string(),
@@ -393,12 +398,18 @@ fn end_note(
     );
     let arguments = arguments(func, tried);
     match &tried.observed.end {
-        Some(End::Broken(broken)) => Some(format!(
-            "`{test}` fails now, because `{}` is wrong today: `{}` is false for {arguments}. \
-             Change the function and not the test",
-            func.name,
-            expr_text(target, search, broken.clause),
-        )),
+        Some(End::Broken(broken)) => {
+            let clause = expr_text(target, search, broken.clause);
+            let what = match broken.is_measure() {
+                true => format!("the measure `{clause}` is negative or not smaller"),
+                false => format!("`{clause}` is false"),
+            };
+            Some(format!(
+                "`{test}` fails now, because `{}` is wrong today: {what} for {arguments}. \
+                 Change the function and not the test",
+                func.name,
+            ))
+        }
         Some(End::Panicked) => Some(format!(
             "`{test}` expects a panic: `{}` accepts {arguments} and panics. When nobody should \
              call it so, exclude the arguments with a `requires` clause",

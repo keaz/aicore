@@ -19,8 +19,10 @@ use crate::ast::{
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
 use crate::contracts::old::{old_value, old_values};
+use crate::contracts::rounds::Question;
 use crate::contracts::text;
 use crate::ir;
+use crate::loop_clauses::{condition, measure};
 use crate::ownership::FOR_ITERATOR;
 use crate::quantifiers::{quantifier, Domain as Values, Quantifier};
 use crate::span::Span;
@@ -67,6 +69,8 @@ struct LoopExits<'p> {
     /// How many names the program can use around the loop.
     scope: usize,
     exits: Vec<Exit>,
+    /// The ways to the next round that a `continue` takes.
+    continues: Vec<Exit>,
 }
 
 /// A clause that the solver has to prove.
@@ -240,6 +244,19 @@ impl<'p> Walk<'p, '_> {
         let Some(place) = place else {
             return;
         };
+        self.ask(place, clause, before, after, value);
+    }
+
+    /// Asks the solver about `clause`, which has the value `value`. `before` leads to it,
+    /// and `after` is the path when it did not panic.
+    fn ask(
+        &mut self,
+        place: Place<'p>,
+        clause: &'p ir::Expr,
+        before: Term,
+        after: Term,
+        value: Term,
+    ) {
         let is_true = self.terms.and(after, value);
         let is_not_true = self.terms.not(is_true);
         let is_open = self.terms.and(before, is_not_true);
@@ -650,17 +667,19 @@ impl<'p> Walk<'p, '_> {
             ir::ExprKind::Break { expr, label } => {
                 let value = expr.as_ref().map_or(Value::Unit, |it| self.value(it));
                 let state = self.state.take();
-                let is_target =
-                    |frame: &&mut LoopExits| label.is_none() || frame.label == label.as_ref();
-                let frame = self.loops.iter_mut().rev().find(is_target);
-                if let (Some(frame), Some(mut state)) = (frame, state) {
+                if let (Some(frame), Some(mut state)) = (self.frame(label.as_ref()), state) {
                     state.locals.truncate(frame.scope);
                     frame.exits.push(Exit { state, value });
                 }
                 Value::Other
             }
-            ir::ExprKind::Continue { .. } => {
-                self.state = None;
+            ir::ExprKind::Continue { label } => {
+                let state = self.state.take();
+                if let (Some(frame), Some(mut state)) = (self.frame(label.as_ref()), state) {
+                    state.locals.truncate(frame.scope);
+                    let value = Value::Unit;
+                    frame.continues.push(Exit { state, value });
+                }
                 Value::Other
             }
             ir::ExprKind::Return { expr } => {
@@ -968,6 +987,93 @@ impl<'p> Walk<'p, '_> {
 
     /// Walks a loop. Its state stands for the start of any round: the names that
     /// the loop writes to can have each value then.
+    /// The loop that a `break` or a `continue` is about.
+    fn frame(&mut self, label: Option<&String>) -> Option<&mut LoopExits<'p>> {
+        let mut frames = self.loops.iter_mut().rev();
+        frames.find(|frame| label.is_none() || frame.label == label)
+    }
+
+    /// Asks about the invariants of a loop, and goes on where they are true.
+    fn invariants_of_loop(
+        &mut self,
+        invariants: &[&'p ir::Expr],
+        question: fn(ir::NodeId) -> Question,
+    ) {
+        for invariant in invariants {
+            let is_open = !self.is_inside_call && !self.program.checks.is_proved(invariant.node);
+            let place = is_open.then(|| Place::Loop(question(invariant.node)));
+            self.require(invariant, place);
+        }
+    }
+
+    /// Works a measure out and asks whether it is 0 or more, or smaller than `last`. It
+    /// has the value `None` when the program does not get past it.
+    fn measured(
+        &mut self,
+        measure: &'p ir::Expr,
+        place: Option<Place<'p>>,
+        last: Option<Term>,
+    ) -> Option<Term> {
+        let before = self.path()?;
+        let value = self.value(measure);
+        let after = self.path().unwrap_or(Term::Bool(false));
+        let term = match value {
+            Value::Int { term, .. } => Some(term),
+            _ => None,
+        };
+        let zero = Term::Int(ExactInt::from(0u128));
+        let is_right = match (term, last) {
+            (None, _) => Term::Bool(false),
+            (Some(term), None) => self.terms.compare(BinOp::Ge, term, zero),
+            (Some(term), Some(last)) => self.terms.compare(BinOp::Lt, term, last),
+        };
+        if let Some(place) = place {
+            self.ask(place, measure, before, after, is_right);
+        }
+        self.assume(is_right);
+        term
+    }
+
+    /// Asks whether the measure of the call `expr` is smaller than that of the function
+    /// around it.
+    fn measured_call(
+        &mut self,
+        expr: &ir::Expr,
+        callee: &'p ir::Function,
+        type_args: &TypeArgs,
+        entry: &[(String, Value)],
+    ) {
+        let Some(own) = self.program.checks.open_call(expr.node) else {
+            return;
+        };
+        let (Some(theirs), false) = (measure(&callee.body), self.is_inside_call) else {
+            return;
+        };
+        let place = Place::Recursion {
+            node: expr.node,
+            span: expr.span,
+            callee,
+        };
+        let own = self.local(own).map(|local| local.value.clone());
+        let (Some(before), Some(Value::Int { term: own, .. })) = (self.path(), own) else {
+            return;
+        };
+        // No measure is below a negative one here.
+        let zero = Term::Int(ExactInt::from(0u128));
+        let is_bounded = self.terms.compare(BinOp::Ge, own, zero);
+        self.with_names(entry.to_vec(), type_args.clone(), |walk| {
+            let value = walk.value(theirs.value);
+            let after = walk.path().unwrap_or(Term::Bool(false));
+            let is_smaller = match value {
+                Value::Int { term, .. } => walk.terms.compare(BinOp::Lt, term, own),
+                _ => Term::Bool(false),
+            };
+            let is_right = walk.terms.and(is_bounded, is_smaller);
+            walk.ask(place, theirs.value, before, after, is_right);
+            walk.assume(is_right);
+        });
+    }
+
     fn repeat(
         &mut self,
         expr: &'p ir::Expr,
@@ -982,6 +1088,11 @@ impl<'p> Walk<'p, '_> {
             Some((name, first))
         });
         let written = names_written(self.program, expr);
+        let (invariants, plain_cond) = cond.map_or((Vec::new(), None), |cond| {
+            let (invariants, cond) = condition(cond);
+            (invariants, Some(cond))
+        });
+        self.invariants_of_loop(&invariants, Question::Start);
         let Some(state) = &self.state else {
             return Value::Other;
         };
@@ -1009,6 +1120,7 @@ impl<'p> Walk<'p, '_> {
             label,
             scope: self.scope(),
             exits: Vec::new(),
+            continues: Vec::new(),
         });
         if let Some(cond) = cond {
             let cond = self.condition(cond);
@@ -1018,9 +1130,33 @@ impl<'p> Walk<'p, '_> {
                 frame.exits.extend(end.map(|state| Exit { state, value }));
             }
         }
+        let measure = measure(body).map(|it| it.value);
+        let place = |question: fn(ir::NodeId) -> Question| {
+            let is_open = |it: &&ir::Expr| !self.program.checks.is_proved(it.node);
+            let measure = measure.filter(is_open).filter(|_| !self.is_inside_call);
+            measure.map(|it| Place::Loop(question(it.node)))
+        };
+        let places = [place(Question::Bounded), place(Question::Smaller)];
+        let last = measure.and_then(|it| self.measured(it, places[0], None));
         self.block(body);
-        let exits = self.loops.pop().map_or(Vec::new(), |frame| frame.exits);
-        self.meet(exits)
+        let Some(frame) = self.loops.pop() else {
+            return Value::Other;
+        };
+        if !self.is_inside_call && (!invariants.is_empty() || measure.is_some()) {
+            // The start of the next round.
+            let end = self.state.take().map(|state| Exit {
+                state,
+                value: Value::Unit,
+            });
+            self.meet(end.into_iter().chain(frame.continues).collect());
+            self.invariants_of_loop(&invariants, Question::Again);
+            if let (Some(cond), Some(measure), Some(last)) = (plain_cond, measure, last) {
+                let cond = self.condition(cond);
+                self.assume(cond);
+                self.measured(measure, places[1], Some(last));
+            }
+        }
+        self.meet(frame.exits)
     }
 
     /// The value of a quantifier. Its formula has one for integers whose condition is
@@ -1206,6 +1342,7 @@ impl<'p> Walk<'p, '_> {
             callee: func,
         });
         self.run_contract(func, &type_args, &entry, None, place);
+        self.measured_call(expr, func, &type_args, &entry);
         let old = self.with_names(entry.clone(), type_args.clone(), |walk| {
             let clauses = func.ensures_clauses().into_iter();
             clauses.flat_map(|clause| walk.old_values(clause)).collect()

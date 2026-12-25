@@ -12,6 +12,7 @@ use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, Fron
 use crate::formatter::ContractPrinter;
 use crate::ir::{self, Block, Expr, ExprKind, Function, Item, Stmt};
 use crate::ir_builder;
+use crate::loop_clauses::condition;
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership::visit_expr;
 use crate::package_loader::Sources;
@@ -408,6 +409,7 @@ impl<'a> Analysis<'a, '_> {
                 self.condition(cond, 0.78, "conditional guard checks this condition")
             }
             ExprKind::While { cond, .. } => {
+                let (_, cond) = condition(cond);
                 self.condition(cond, 0.66, "loop guard checks this condition")
             }
             ExprKind::Match { arms, .. } => {

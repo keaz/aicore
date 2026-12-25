@@ -215,6 +215,8 @@ struct ContractClauses {
     ensures: Option<Expr>,
     requires_count: u32,
     ensures_count: u32,
+    /// The expression after `decreases`.
+    measure: Option<Expr>,
 }
 
 /// Adds one written contract clause to the clauses parsed before it:
@@ -1456,9 +1458,13 @@ impl<'a> Parser<'a> {
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
-        let contract = self.parse_contract_clauses()?;
+        let contract = self.parse_contract_clauses(is_async.then_some((
+            "an `async fn` has no `decreases` clause",
+            "put the recursion into a function without `async`",
+        )))?;
 
         let body = self.parse_block()?;
+        let body = self.with_measure(contract.measure, body);
         let span = Span::new(start, body.span.end);
         Some(Function {
             name,
@@ -1488,12 +1494,23 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// The `requires` and `ensures` clauses in a head. Repeated clauses are a
-    /// conjunction: each one is folded into a left-nested `&&` chain in source order, so
-    /// none is dropped (#504).
-    fn parse_contract_clauses(&mut self) -> Option<ContractClauses> {
+    /// The `requires`, `ensures` and `decreases` clauses in a head. Repeated clauses are
+    /// a conjunction: each one is folded into a left-nested `&&` chain in source order, so
+    /// none is dropped (#504). `no_measure` has the message and the help for a function
+    /// that cannot have a `decreases` clause.
+    fn parse_contract_clauses(
+        &mut self,
+        no_measure: Option<(&str, &str)>,
+    ) -> Option<ContractClauses> {
         let mut found = ContractClauses::default();
         loop {
+            if self.at_decreases() {
+                match no_measure {
+                    Some((reason, help)) => self.refuse_measure(reason, help)?,
+                    None => self.parse_measure(&mut found.measure)?,
+                }
+                continue;
+            }
             let is_requires = self.at_kind(|k| matches!(k, TokenKind::KwRequires));
             if !is_requires && !self.at_kind(|k| matches!(k, TokenKind::KwEnsures)) {
                 return Some(found);
@@ -1607,7 +1624,8 @@ impl<'a> Parser<'a> {
                     | TokenKind::KwRequires
                     | TokenKind::KwEnsures
             )
-        }) {
+        }) || self.at_decreases()
+        {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1066",
@@ -1696,11 +1714,13 @@ impl<'a> Parser<'a> {
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
-        if self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures)) {
+        if self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures))
+            || self.at_decreases()
+        {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1093",
-                    "intrinsic declarations cannot declare requires/ensures contracts",
+                    "intrinsic declarations cannot declare requires/ensures/decreases contracts",
                     self.file,
                     self.current_span(),
                 )
@@ -2949,7 +2969,10 @@ impl<'a> Parser<'a> {
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
-        let contract = self.parse_contract_clauses()?;
+        let contract = self.parse_contract_clauses(Some((
+            "a method of a trait has no `decreases` clause",
+            "write the clause at the methods of the `impl` blocks",
+        )))?;
         let is_default = self.at_kind(|k| matches!(k, TokenKind::LBrace));
         let body = if is_default {
             self.parse_block()?
@@ -5358,6 +5381,7 @@ impl<'a> Parser<'a> {
                 }),
             );
         }
+        self.refuse_loop_clauses("for")?;
         let body = self.parse_block()?;
         // `for i in a..b` and `for i in a..=b` count directly; other
         // iterables (including `Range` values) use the iterator protocol.
@@ -5442,8 +5466,10 @@ impl<'a> Parser<'a> {
             return self.parse_while_let_expr(start);
         }
         let cond = self.parse_expr_before_block()?;
+        let clauses = self.parse_loop_clauses()?;
         let body = self.parse_block()?;
         let end = body.span.end;
+        let (cond, body) = clauses.add_to(cond, body, self);
         Some(Expr {
             kind: ExprKind::While {
                 label: None,
@@ -5465,6 +5491,7 @@ impl<'a> Parser<'a> {
             "expected '=' after the pattern in `while let`",
         )?;
         let scrutinee = self.parse_expr_without_struct_literals()?;
+        self.refuse_loop_clauses("while let")?;
         let body = self.parse_block()?;
         let span = Span::new(start, body.span.end);
         let body_span = body.span;
@@ -5517,6 +5544,7 @@ impl<'a> Parser<'a> {
     fn parse_loop_expr(&mut self) -> Option<Expr> {
         let start = self.current_span().start;
         self.bump(); // loop
+        self.refuse_loop_clauses("loop")?;
         let body = self.parse_block()?;
         let end = body.span.end;
         Some(Expr {

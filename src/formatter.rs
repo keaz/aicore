@@ -21,6 +21,7 @@ use crate::fn_effects;
 use crate::ir;
 use crate::ir_builder;
 use crate::lexer::{self, Comment, Token, TokenKind};
+use crate::loop_clauses::{condition, measure, Measure, DECREASES};
 use crate::parser;
 use crate::quantifiers::{quantifier, Domain};
 use crate::span::Span;
@@ -1506,6 +1507,24 @@ impl<'a> Printer<'a> {
             self.out.push_str(" ensures ");
             self.head(ens, 0, 0);
         }
+        self.clauses(&[], measure(&f.body), 0);
+    }
+
+    /// The `invariant` and `decreases` clauses of a loop or a function.
+    fn clauses(
+        &mut self,
+        invariants: &[&ir::Expr],
+        measure: Option<Measure<'_, ir::Expr>>,
+        indent: usize,
+    ) {
+        let invariants = invariants.iter().map(|it| ("invariant", *it));
+        let measure = measure.map(|it| (DECREASES, it.value));
+        for (word, expr) in invariants.chain(measure) {
+            self.out.push(' ');
+            self.out.push_str(word);
+            self.out.push(' ');
+            self.head(expr, 0, indent);
+        }
     }
 
     fn method_name(method: &ir::Function) -> &str {
@@ -1824,7 +1843,8 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
         let inner = indent + 4;
         let mut prev = None;
-        let mut idx = 0;
+        // The head has the measure.
+        let mut idx = usize::from(measure(block).is_some());
         while idx < block.stmts.len() {
             if let ir::Stmt::Let { name, expr, .. } = &block.stmts[idx] {
                 if name.starts_with(crate::ir_builder::PLACE_INDEX_BINDING_PREFIX) {
@@ -2398,7 +2418,9 @@ impl<'a> Printer<'a> {
             ir::ExprKind::While { cond, body, label } => {
                 self.loop_label(label.as_deref());
                 self.out.push_str("while ");
+                let (invariants, cond) = condition(cond);
                 self.head(cond, 0, indent);
+                self.clauses(&invariants, measure(body), indent);
                 self.out.push(' ');
                 self.block(body, indent);
             }
@@ -2763,10 +2785,21 @@ fn signature_anchor(f: &ir::Function) -> usize {
     f.requires
         .iter()
         .chain(f.ensures.iter())
+        .chain(measure(&f.body).map(|it| it.value))
         .filter_map(first_nested_region)
         .chain(std::iter::once(f.body.span.start))
         .min()
         .unwrap_or(f.body.span.start)
+}
+
+/// The condition of a `while` loop and its clauses, in the order of the source.
+fn loop_head<'e>(
+    cond: &'e ir::Expr,
+    body: &'e ir::Block,
+) -> impl Iterator<Item = &'e ir::Expr> + 'e {
+    let (invariants, cond) = condition(cond);
+    let measure = measure(body).map(|it| it.value);
+    std::iter::once(cond).chain(invariants).chain(measure)
 }
 
 fn stmt_nested_regions(stmt: &ir::Stmt) -> Vec<(usize, usize)> {
@@ -2816,7 +2849,9 @@ fn nested_regions(expr: &ir::Expr, out: &mut Vec<(usize, usize)>) {
             }
         }
         ir::ExprKind::While { cond, body, .. } => {
-            nested_regions(cond, out);
+            for expr in loop_head(cond, body) {
+                nested_regions(expr, out);
+            }
             out.push(block_region(body));
         }
         ir::ExprKind::Loop { body, .. } | ir::ExprKind::Closure { body, .. } => {
@@ -2891,8 +2926,8 @@ fn first_nested_region(expr: &ir::Expr) -> Option<usize> {
             return Some(first_nested_region(cond).map_or(start, |region| region.min(start)));
         }
         ir::ExprKind::While { cond, body, .. } => {
-            let start = body.span.start;
-            return Some(first_nested_region(cond).map_or(start, |region| region.min(start)));
+            let regions = loop_head(cond, body).filter_map(first_nested_region);
+            return regions.chain([body.span.start]).min();
         }
         ir::ExprKind::Loop { body, .. } => return Some(body.span.start),
         ir::ExprKind::Closure { body, .. } => return Some(body.span.start),

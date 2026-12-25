@@ -49,6 +49,7 @@ mod generator_json_schema;
 mod generator_json_write;
 mod generator_map;
 mod generator_match;
+mod generator_measures;
 mod generator_memory;
 mod generator_net_tls_buffer;
 mod generator_panic;
@@ -4310,6 +4311,8 @@ struct Generator<'a> {
     /// For each call that is lowered now, the innermost last: the type
     /// arguments that the checker chose, with the types of the current instance.
     call_type_args: Vec<Option<ir::CallTypeArgs>>,
+    /// For the same calls: the measure that the call hands over.
+    call_measures: Vec<Option<generator_measures::HandedMeasure>>,
     /// Bare function names that more than one function declares (a user
     /// `first` next to std `first`).
     shared_fn_names: BTreeSet<String>,

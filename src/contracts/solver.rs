@@ -24,6 +24,7 @@ use self::z3::Solver;
 use super::intervals::{
     prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState, TypeNames,
 };
+use super::rounds::Question;
 use crate::ast::IntPatternValue as ExactInt;
 use crate::driver::COMPILER_THREAD_STACK_BYTES;
 use crate::ir;
@@ -65,6 +66,14 @@ pub(super) enum Place<'p> {
         is_write: bool,
         owner: &'p ir::StructDef,
     },
+    /// Where a loop looks at one of its clauses.
+    Loop(Question),
+    /// At a call of `callee`, whose measure must be smaller than that of the function.
+    Recursion {
+        node: ir::NodeId,
+        span: Span,
+        callee: &'p ir::Function,
+    },
 }
 
 /// What tells the places of a function apart.
@@ -73,6 +82,7 @@ pub(super) enum Site {
     Node(ir::NodeId),
     Write(ir::NodeId),
     Return,
+    Clause(Question),
 }
 
 impl Place<'_> {
@@ -82,6 +92,8 @@ impl Place<'_> {
             Place::Struct { node, is_write, .. } if is_write => Site::Write(node),
             Place::Struct { node, .. } => Site::Node(node),
             Place::Return => Site::Return,
+            Place::Loop(question) => Site::Clause(question),
+            Place::Recursion { node, .. } => Site::Clause(Question::Call(node)),
         }
     }
 }
@@ -242,7 +254,18 @@ impl<'p> Job<'p, '_> {
             Answer::Never => return Ok(Verdict::Proved),
             answer => answer == Answer::Unknown,
         };
-        let facts = [is_broken, self.is_known, self.invariants];
+        // In a loop, no value that it changes is known. A run still says whether these
+        // arguments lead to the pass that the solver means.
+        let is_in_loop = match self.obligation.place {
+            Place::Loop(question) => !matches!(question, Question::Start(_)),
+            _ => false,
+        };
+        let is_known = if is_in_loop {
+            Term::Bool(true)
+        } else {
+            self.is_known
+        };
+        let facts = [is_broken, is_known, self.invariants];
         let mut unconfirmed = None;
         if !facts.contains(&Term::Bool(false)) {
             for limit in LIMITS {

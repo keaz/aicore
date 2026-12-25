@@ -135,6 +135,11 @@ pub struct Program {
     /// checking; not part of the serialized IR.
     #[serde(skip)]
     pub projections: crate::projection::Projections,
+    /// The calls that hand the measure of their function to the function that they
+    /// call, by the node of the call, with the name of the measure. Filled when the
+    /// contracts become checks at run time; not part of the serialized IR.
+    #[serde(skip)]
+    pub measured_calls: BTreeMap<NodeId, String>,
     /// The function with the contract of each trait method that has one (see
     /// `ir_builder::default_methods`). Not part of the serialized IR.
     #[serde(skip)]
