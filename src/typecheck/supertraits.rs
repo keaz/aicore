@@ -22,6 +22,11 @@ impl TraitRef {
             args => format!("{}[{}]", self.name, args.join(", ")),
         }
     }
+
+    /// The path of its item `member` that says which type has the trait.
+    pub(super) fn form_of_member(&self, member: &str) -> String {
+        format!("{}::{member}::[{}]", self.name, self.args.join(", "))
+    }
 }
 
 impl TraitInfo {

@@ -75,7 +75,9 @@ pub struct FunctionInfo {
     pub param_types: Vec<ir::TypeId>,
     /// The first parameter is a `&mut self` receiver.
     pub mutable_receiver: bool,
-    /// A trait method with a default body.
+    /// An associated constant.
+    pub is_const: bool,
+    /// A trait method with a default body, or a constant of a trait with a value.
     pub has_default: bool,
     pub ret_type: ir::TypeId,
     pub effects: BTreeSet<String>,
@@ -173,6 +175,7 @@ fn function_info_for(f: &ir::Function) -> FunctionInfo {
         param_names: f.params.iter().map(|p| p.name.clone()).collect(),
         param_types: f.params.iter().map(|p| p.ty).collect(),
         mutable_receiver: f.params.first().is_some_and(|p| p.mutable_receiver),
+        is_const: f.is_const,
         has_default: f.default_method.is_of_trait(),
         ret_type: f.ret_type,
         effects: f.effects.iter().cloned().collect(),
@@ -249,14 +252,15 @@ fn register_function_item(
         return;
     }
 
+    let kind = if f.is_const { "const" } else { "fn" };
     if let Some(existing_kind) =
-        value_decl_kind_by_module_name.insert((module_name.to_string(), f.name.clone()), "fn")
+        value_decl_kind_by_module_name.insert((module_name.to_string(), f.name.clone()), kind)
     {
         diagnostics.push(
             Diagnostic::error(
                 "E1100",
                 format!(
-                    "duplicate symbol '{}', kinds '{}' and 'fn'",
+                    "duplicate symbol '{}', kinds '{}' and '{kind}'",
                     f.name, existing_kind
                 ),
                 file,
@@ -563,16 +567,24 @@ pub fn resolve_with_package_context(
                     let mut info = function_info_for(method);
                     info.visibility =
                         effective_visibility(&module_name, info.visibility, &method.name);
-                    if methods.insert(method_key.clone(), info).is_some() {
-                        diagnostics.push(
+                    if let Some(other) = methods.insert(method_key.clone(), info) {
+                        diagnostics.push(if method.is_const || other.is_const {
+                            Diagnostic::error(
+                                "E1345",
+                                format!("trait '{}' declares '{method_key}' twice", t.name),
+                                item_file,
+                                method.span,
+                            )
+                            .with_help("give each constant and method of a trait its own name")
+                        } else {
                             Diagnostic::error(
                                 "E1107",
                                 format!("duplicate trait method '{}.{}'", t.name, method_key),
                                 item_file,
                                 method.span,
                             )
-                            .with_help("keep exactly one signature per trait method name"),
-                        );
+                            .with_help("keep exactly one signature per trait method name")
+                        });
                     }
                 }
                 let trait_visibility = effective_visibility(&module_name, t.visibility, &t.name);
@@ -749,11 +761,20 @@ pub fn resolve_with_package_context(
                 let mut impl_methods = BTreeMap::new();
                 for method in &impl_def.methods {
                     let method_key = method_name_key(&method.name).to_string();
-                    if impl_methods
-                        .insert(method_key.clone(), method as &ir::Function)
-                        .is_some()
-                    {
-                        diagnostics.push(
+                    let other = impl_methods.insert(method_key.clone(), method as &ir::Function);
+                    if let Some(other) = other {
+                        diagnostics.push(if method.is_const || other.is_const {
+                            Diagnostic::error(
+                                "E1345",
+                                format!(
+                                    "the impl of '{}' has '{method_key}' twice",
+                                    impl_def.trait_name
+                                ),
+                                item_file,
+                                method.span,
+                            )
+                            .with_help("keep one of them")
+                        } else {
                             Diagnostic::error(
                                 "E1108",
                                 format!(
@@ -763,18 +784,37 @@ pub fn resolve_with_package_context(
                                 item_file,
                                 method.span,
                             )
-                            .with_help("keep one implementation per method in each trait impl"),
-                        );
+                            .with_help("keep one implementation per method in each trait impl")
+                        });
                     }
                 }
 
-                let mut missing = trait_info
+                let (missing_constants, missing): (Vec<_>, Vec<_>) = trait_info
                     .methods
                     .iter()
                     .filter(|(name, info)| !info.has_default && !impl_methods.contains_key(*name))
-                    .map(|(name, _)| name.clone())
-                    .collect::<Vec<_>>();
-                missing.sort();
+                    .partition(|(_, info)| info.is_const);
+                for (name, info) in missing_constants {
+                    let ty = type_repr_by_id.get(&info.ret_type);
+                    // `const ZERO: T;` in `trait Zero[T]` is `Int` for `impl Zero[Int]`.
+                    let param = trait_info.generics.iter().position(|it| Some(it) == ty);
+                    let arg = param.and_then(|index| impl_def.trait_args.get(index));
+                    let ty = arg.and_then(|arg| type_repr_by_id.get(arg)).or(ty);
+                    let ty = ty.map_or("Type", String::as_str);
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E1345",
+                            format!(
+                                "impl for trait '{}' is missing the constant '{name}'",
+                                impl_def.trait_name
+                            ),
+                            item_file,
+                            impl_def.span,
+                        )
+                        .with_help(format!("add `const {name}: {ty} = ..;` to the `impl`")),
+                    );
+                }
+                let missing: Vec<_> = missing.into_iter().map(|(name, _)| name.clone()).collect();
                 if !missing.is_empty() {
                     diagnostics.push(
                         Diagnostic::error(
@@ -795,7 +835,38 @@ pub fn resolve_with_package_context(
                     if method.default_method == ir::DefaultMethod::Inherited {
                         continue;
                     }
-                    if !trait_info.methods.contains_key(method_name) {
+                    let trait_name = &impl_def.trait_name;
+                    let declared = trait_info.methods.get(method_name);
+                    if let Some(declared) = declared {
+                        let kind = |is_const| if is_const { "constant" } else { "method" };
+                        if declared.is_const != method.is_const {
+                            let declared = kind(declared.is_const);
+                            diagnostics.push(
+                                Diagnostic::error(
+                                    "E1345",
+                                    format!(
+                                        "'{method_name}' is a {declared} in trait '{trait_name}', and a {} in the impl",
+                                        kind(method.is_const)
+                                    ),
+                                    item_file,
+                                    method.span,
+                                )
+                                .with_help(format!("write '{method_name}' as a {declared}")),
+                            );
+                        }
+                    } else if method.is_const {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E1345",
+                                format!(
+                                    "constant '{method_name}' is not declared by trait '{trait_name}'"
+                                ),
+                                item_file,
+                                method.span,
+                            )
+                            .with_help("remove this constant, add it to the trait, or move it to an `impl` without a trait"),
+                        );
+                    } else {
                         diagnostics.push(
                             Diagnostic::error(
                                 "E1109",

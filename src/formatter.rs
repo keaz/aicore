@@ -1320,11 +1320,7 @@ impl<'a> Printer<'a> {
         } else if decode_internal_type_alias(&f.name).is_some()
             || decode_internal_const(&f.name).is_some()
         {
-            f.body
-                .tail
-                .as_deref()
-                .and_then(first_nested_region)
-                .map_or(f.span.end, |region| region.min(f.span.end))
+            const_anchor(f)
         } else {
             signature_anchor(f)
         };
@@ -1341,17 +1337,7 @@ impl<'a> Printer<'a> {
             return;
         }
         if let Some(name) = decode_internal_const(&f.name) {
-            self.out.push_str("const ");
-            self.out.push_str(name);
-            self.out.push_str(": ");
-            self.out.push_str(&self.display_type(&f.ret_type));
-            self.out.push_str(" = ");
-            if let Some(expr) = &f.body.tail {
-                self.expr(expr, 0, 0);
-            } else {
-                self.out.push_str("()");
-            }
-            self.out.push(';');
+            self.constant(f, name, 0);
             self.trailing(f.span.end);
             self.out.push('\n');
             return;
@@ -1403,6 +1389,19 @@ impl<'a> Printer<'a> {
         self.block(&f.body, 0);
         self.trailing(f.body.span.end);
         self.out.push('\n');
+    }
+
+    /// `const name: Type = value;`. A trait can leave the value to each `impl`.
+    fn constant(&mut self, f: &ir::Function, name: &str, indent: usize) {
+        self.out.push_str("const ");
+        self.out.push_str(name);
+        self.out.push_str(": ");
+        self.out.push_str(&self.display_type(&f.ret_type));
+        if let Some(value) = &f.body.tail {
+            self.out.push_str(" = ");
+            self.expr(value, 0, indent);
+        }
+        self.out.push(';');
     }
 
     /// `[total ][async ][unsafe ]fn name[generics](params) -> ret` plus
@@ -1634,12 +1633,20 @@ impl<'a> Printer<'a> {
         for method in &t.methods {
             let has_body = method.default_method == ir::DefaultMethod::WithBody;
             let anchor = match has_body {
+                _ if method.is_const => const_anchor(method),
                 true => signature_anchor(method),
                 false => method.span.end,
             };
             self.attributes(&method.attrs, method.span.start, anchor, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
+            if method.is_const {
+                self.constant(method, Self::method_name(method), 4);
+                self.trailing(method.span.end);
+                self.out.push('\n');
+                prev = Some(method.span.end);
+                continue;
+            }
             self.signature(method, Self::method_name(method));
             if has_body {
                 self.out.push(' ');
@@ -1698,15 +1705,20 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
         let mut prev = None;
         for method in &i.methods {
-            self.attributes(
-                &method.attrs,
-                method.span.start,
-                signature_anchor(method),
-                4,
-                prev,
-            );
+            let anchor = match method.is_const {
+                true => const_anchor(method),
+                false => signature_anchor(method),
+            };
+            self.attributes(&method.attrs, method.span.start, anchor, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
+            if method.is_const {
+                self.constant(method, Self::method_name(method), 4);
+                self.trailing(method.span.end);
+                self.out.push('\n');
+                prev = Some(method.span.end);
+                continue;
+            }
             let own = ir::own_generics(&i.generics, method);
             self.signature_with(method, Self::method_name(method), own);
             self.out.push(' ');
@@ -2178,6 +2190,7 @@ impl<'a> Printer<'a> {
                 args,
                 arg_names,
                 type_args,
+                is_path,
                 ..
             } => {
                 self.expr(callee, POSTFIX_OPERAND_PREC, indent);
@@ -2189,6 +2202,9 @@ impl<'a> Printer<'a> {
                         .collect::<Vec<_>>();
                     self.out.push_str(&rendered.join(", "));
                     self.out.push(']');
+                }
+                if *is_path {
+                    return;
                 }
                 self.out.push('(');
                 for (idx, arg) in args.iter().enumerate() {
@@ -2622,6 +2638,13 @@ impl<'a> Printer<'a> {
 
 /// Where a function's signature ends: its body, or the first block nested
 /// in a contract. Comments before this point are printed above the header.
+/// Where the first block in the value of a constant starts, or the end of the item.
+fn const_anchor(f: &ir::Function) -> usize {
+    let value = f.body.tail.as_deref();
+    let region = value.and_then(first_nested_region);
+    region.map_or(f.span.end, |region| region.min(f.span.end))
+}
+
 fn signature_anchor(f: &ir::Function) -> usize {
     f.requires
         .iter()

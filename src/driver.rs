@@ -270,6 +270,7 @@ fn run_frontend_passes(
                 expr_type_hints: Default::default(),
                 call_type_args: Default::default(),
                 value_symbols: Default::default(),
+                constant_values: Default::default(),
                 ownership: Default::default(),
                 core_impls: Default::default(),
                 trait_method_impls: Default::default(),
@@ -511,6 +512,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.call_type_args = checked.call_type_args.clone();
     ir.core_impls = checked.core_impls.clone();
     ir.value_symbols = checked.value_symbols.clone();
+    ir.constant_values = checked.constant_values.clone();
     ir.trait_method_impls = checked.trait_method_impls.clone();
     ir.dyn_supertraits = checked.dyn_supertraits.clone();
     apply_call_arg_orders(ir, &checked.call_arg_orders);
@@ -1212,6 +1214,7 @@ fn apply_variant_callees(program: &mut ir::Program, callees: &BTreeMap<ir::NodeI
         match &mut expr.kind {
             ir::ExprKind::Var(_) => {
                 expr.kind = ir::ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(ir::Expr {
                         node: expr.node,
                         kind: ir::ExprKind::Var(callee_name),
@@ -1269,6 +1272,7 @@ fn apply_struct_variants(
             if let ir::ExprKind::StructInit { fields, .. } = &mut expr.kind {
                 let fields = std::mem::take(fields);
                 expr.kind = ir::ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(ir::Expr {
                         node: expr.node,
                         kind: ir::ExprKind::Var(init.callee.clone()),

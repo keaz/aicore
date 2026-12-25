@@ -15,7 +15,7 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E1292`, `E6007`.
+- Retired: `E1085`, `E1292`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
@@ -57,7 +57,7 @@ Recent core-language additions:
 - `E1062`: assignment statement not terminated by `;`. `E1060`/`E1061` are unreachable in the Rust parser, which only enters assignment parsing after seeing a place and an assignment operator (the self-host parser uses `E1060` for an invalid type-reference token).
 - `E1063-E1068`: `extern`/`unsafe` parsing and declaration form errors.
 - `E1084`: associated type (`type X;`) in a trait or impl block is not supported yet.
-- `E1085`: associated constant (`const X: T;`) in a trait or impl block is not supported yet.
+- `E1085` (retired): a trait or an `impl` declared a constant. Both can have [constants](reference/generics.md#associated-constants) now; see `E1345`-`E1348`.
 - `E1093`: invalid `intrinsic fn` declaration form (signature-only rules).
 - `E1094`: malformed source attribute delimiter or missing attribute name.
 - `E1095`: malformed source attribute argument list or argument value.
@@ -93,6 +93,10 @@ Recent core-language additions:
 - `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
 - `E1341`: the closure in a call of `panic.catch` assigns to, mutably borrows, or calls a `&mut self` method on a captured variable. It takes the place of `E1289` there, so a line never gets both.
 - `E1342`: the method `drop` of a trait `Drop` has a default body. `drop` ends a value of one type, so each `impl Drop[Type]` writes it. Other trait methods can have a [default body](reference/generics.md#default-method-bodies).
+- `E1345`: the constants of an `impl` and of its trait do not go together: one is missing, is not one of the trait, is a method on the other side, or is there twice. Methods have `E1107`-`E1109` for this.
+- `E1346`: `T::SIZE` or `T::zero()` for a type parameter without a bound that gives it the item. The help names the bound when one trait of the program has such an item.
+- `E1347`: a path that fits the [constants](reference/generics.md#associated-constants) of two traits, such as `T::SIZE` with `T: Packet + Frame`; the help has the full forms, `Packet::SIZE::[T]` or `Frame::SIZE::[T]`. Or the value of a constant that needs itself: the message has the way, such as `Header::A -> Header::B -> Header::A`. A cycle of module constants alone is `E1316`.
+- `E1348`: a constant of an `impl` with another type than the trait declares.
 - `E1349`: an `impl` of a trait for a type that does not implement a [supertrait](reference/generics.md#supertraits) of the trait. The error is at the `impl`, and the help names the `impl` that is missing. For a core trait, `Send` or `Sync` it says why the type does not have the trait.
 - `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
 - `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too. See [Overlaps](reference/generics.md#overlaps).
@@ -354,6 +358,10 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1342` | `drop` of a trait `Drop` has a default body. | End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
+| `E1345` | The constants of an `impl` and of its trait differ. | Add `const NAME: Type = value;` to the `impl`, or remove the one that the trait does not declare. |
+| `E1346` | `T::NAME` without a bound that has `NAME`. | Add the bound to the type parameter: `[T: Packet]`. |
+| `E1347` | `T::NAME` fits two traits, or a constant needs itself. | Name the trait: `Packet::SIZE::[T]`. For a constant that needs itself, give one of the constants on the way a value of its own. |
+| `E1348` | A constant has another type than its trait declares. | Write the type of the trait. |
 | `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
 | `E1351` | Two `impl` blocks fit one type. | Remove one, give one a bound that the type does not have, or put the special case into a struct of its own. |

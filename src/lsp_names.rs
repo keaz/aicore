@@ -1565,8 +1565,11 @@ impl<'a> Walk<'a> {
         match &expr.kind {
             Int(..) | Float(..) | Bool(_) | Char(_) | String(_) | Unit | Continue { .. } => {}
             Var(name) => {
+                // `Header::SIZE` is a call for the checker.
+                let constant = name.rsplit_once("::");
+                let constant = constant.and_then(|(_, member)| self.call_at(span, member));
                 if self.source.is_word(span.start) || name.contains("::") {
-                    self.value(name, span.start, span, None);
+                    self.value(name, span.start, span, constant);
                 }
             }
             TemplateLiteral { args, .. } => args.iter().for_each(|arg| self.expr(arg)),
@@ -1575,6 +1578,7 @@ impl<'a> Walk<'a> {
                 args,
                 arg_names,
                 type_args,
+                ..
             } => {
                 self.call(callee, arg_names, args, span);
                 type_args.iter().for_each(|arg| self.ty(arg));
@@ -2277,9 +2281,7 @@ impl Names {
             });
             if let Some((index, _)) = taken {
                 let file = program.files_of_items[index].display();
-                return Some(format!(
-                    "{file} declares a method `{new}` for the same type"
-                ));
+                return Some(format!("{file} declares `{new}` for the same type"));
             }
         }
         None
@@ -2783,6 +2785,71 @@ mod tests {
             let reason = project.refusal(file, mark, new);
             assert!(reason.contains("for the same type"), "{mark}: {reason}");
         }
+    }
+
+    #[test]
+    fn a_rename_covers_the_constants_of_types() {
+        let project = Project::new(&[
+            (
+                "src/shapes.aic",
+                "module shapes;\n\
+                 pub trait Packet[T] {\n\
+                 \x20   const SIZE: Int;\n\
+                 \x20   const LIMIT: Int = Self::SIZE * 8;\n\
+                 \x20   fn zero() -> T;\n\
+                 }\n\
+                 pub struct Header { pub n: Int }\n\
+                 impl Packet[Header] { const SIZE: Int = 12; fn zero() -> Header { Header { n: Self::SIZE } } }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import shapes;\n\
+                 struct Pair[T] { a: T }\n\
+                 impl[T: Packet] Packet[Pair[T]] { const SIZE: Int = T::SIZE * 2; fn zero() -> Pair[T] { Pair { a: T::zero() } } }\n\
+                 impl Pair[Int] { const DEEP: Int = 1; }\n\
+                 fn size[T: Packet](x: T) -> Int { T::SIZE + Packet::SIZE::[T] }\n\
+                 const ALL: Int = Header::SIZE + Pair::DEEP;\n\
+                 fn main() -> Int { size(Header { n: 1 }) + Header::LIMIT + shapes.Header::SIZE }\n",
+            ),
+        ]);
+        let expected = [
+            "main.aic: const ALL: Int = Header::WIDTH + Pair::DEEP;",
+            "main.aic: fn main() -> Int { size(Header { n: 1 }) + Header::LIMIT + shapes.Header::WIDTH }",
+            "main.aic: fn size[T: Packet](x: T) -> Int { T::WIDTH + Packet::WIDTH::[T] }",
+            "main.aic: impl[T: Packet] Packet[Pair[T]] { const WIDTH: Int = T::WIDTH * 2; fn zero() -> Pair[T] { Pair { a: T::zero() } } }",
+            "shapes.aic: const LIMIT: Int = Self::WIDTH * 8;",
+            "shapes.aic: const WIDTH: Int;",
+            "shapes.aic: impl Packet[Header] { const WIDTH: Int = 12; fn zero() -> Header { Header { n: Self::WIDTH } } }",
+        ];
+        for (file, mark) in [
+            ("src/shapes.aic", "const ^SIZE"),
+            ("src/main.aic", "{ T::^SIZE"),
+            ("src/main.aic", "Packet::^SIZE"),
+            ("src/main.aic", "= Header::^SIZE"),
+        ] {
+            let mut changed = project.changed_lines(file, mark, "WIDTH");
+            changed.sort();
+            assert_eq!(changed, expected, "{mark}");
+        }
+        assert_eq!(
+            project.changed_lines("src/main.aic", "Pair::^DEEP", "LOW"),
+            [
+                "main.aic: impl Pair[Int] { const LOW: Int = 1; }",
+                "main.aic: const ALL: Int = Header::SIZE + Pair::LOW;",
+            ]
+        );
+        assert_eq!(
+            project
+                .changed_lines("src/main.aic", "a: T::^zero", "empty")
+                .len(),
+            3
+        );
+        let reason = project.refusal("src/shapes.aic", "const ^LIMIT", "SIZE");
+        assert!(
+            reason.contains("declares `SIZE` for the same type"),
+            "{reason}"
+        );
     }
 
     #[test]

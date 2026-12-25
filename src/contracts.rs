@@ -759,6 +759,7 @@ fn build_invariant_helpers(
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_const: false,
             default_method: ir::DefaultMethod::None,
             generics: spec.generics.clone(),
             params,
@@ -894,6 +895,7 @@ fn rewrite_struct_inits_in_expr(
                 args.push(value.clone());
             }
             expr.kind = ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(ir::Expr {
                     node: ir::NodeId(alloc.next_node()),
                     kind: ir::ExprKind::Var(helper_name),
@@ -1428,7 +1430,9 @@ fn clone_expr(expr: &ir::Expr, alloc: &mut IdAlloc) -> ir::Expr {
             arg_names,
             symbol,
             type_args,
+            is_path,
         } => ir::ExprKind::Call {
+            is_path: *is_path,
             callee: Box::new(clone_expr(callee, alloc)),
             args: args.iter().map(|a| clone_expr(a, alloc)).collect(),
             arg_names: arg_names.clone(),
@@ -1663,7 +1667,9 @@ fn substitute_result_var(expr: &ir::Expr, result_name: &str, alloc: &mut IdAlloc
             arg_names,
             symbol,
             type_args,
+            is_path,
         } => ir::ExprKind::Call {
+            is_path: *is_path,
             callee: Box::new(substitute_result_var(callee, result_name, alloc)),
             args: args
                 .iter()

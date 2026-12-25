@@ -3310,7 +3310,13 @@ impl<'a> Generator<'a> {
         stack: &mut Vec<String>,
     ) -> Option<ConstValue> {
         let result = {
-            let mut lookup = |name: &str| {
+            let mut lookup = |expr: &ir::Expr| {
+                if let Some(value) = self.program.constant_values.get(&expr.node) {
+                    return const_eval::ConstLookup::Value(value.clone());
+                }
+                let ir::ExprKind::Var(name) = &expr.kind else {
+                    return const_eval::ConstLookup::Unknown;
+                };
                 if self.const_defs.contains_key(name) || self.const_values.contains_key(name) {
                     match self.evaluate_const_by_name(name, stack) {
                         Some(value) => const_eval::ConstLookup::Value(value),

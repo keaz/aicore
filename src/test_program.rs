@@ -162,6 +162,7 @@ pub fn declared_functions(
         .filter(|(owner, function)| {
             !function.is_extern
                 && !function.is_intrinsic
+                && !function.is_const
                 && decode_internal_type_alias(&function.name).is_none()
                 && decode_internal_const(&function.name).is_none()
                 && function.default_method != ir::DefaultMethod::Inherited
@@ -246,6 +247,7 @@ fn mark_functions(
                 span,
             };
             let call = ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(expr(ir::ExprKind::Var(CALL_MARK.to_string()))),
                 args: vec![expr(ir::ExprKind::Int(*mark as u128, None))],
                 arg_names: Vec::new(),
@@ -289,6 +291,7 @@ fn mark_declaration(program: &mut ir::Program) -> ir::Function {
         is_intrinsic: false,
         intrinsic_abi: None,
         is_total: false,
+        is_const: false,
         default_method: ir::DefaultMethod::None,
         generics: Vec::new(),
         params: vec![ir::Param {

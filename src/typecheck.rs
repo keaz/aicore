@@ -17,8 +17,10 @@ use crate::std_policy::find_deprecated_api;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
+mod associated;
 mod bound_calls;
 mod branch_types;
+mod constants;
 mod core_traits;
 mod early_exit;
 mod effect_names;
@@ -121,6 +123,8 @@ pub struct TypecheckOutput {
     pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// See `ir::Program::constant_values`.
+    pub constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
     /// See `ir::Program::value_symbols`.
     pub value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -562,6 +566,8 @@ struct FnSig {
     param_names: Vec<String>,
     /// The first parameter is a `&mut self` receiver.
     mutable_receiver: bool,
+    /// An associated constant.
+    is_const: bool,
     ret: String,
     effects: BTreeSet<String>,
     capabilities: BTreeSet<String>,
@@ -706,6 +712,8 @@ struct Checker<'a> {
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    constants: constants::Constants,
+    constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     /// The module in the path of each function that is used as a value.
     modules_of_values: BTreeMap<ir::NodeId, String>,
@@ -1257,6 +1265,7 @@ impl<'a> Checker<'a> {
                     params,
                     param_names: info.param_names.clone(),
                     mutable_receiver: info.mutable_receiver,
+                    is_const: info.is_const,
                     ret: types
                         .get(&info.ret_type)
                         .cloned()
@@ -1286,6 +1295,7 @@ impl<'a> Checker<'a> {
                     params,
                     param_names: info.param_names.clone(),
                     mutable_receiver: info.mutable_receiver,
+                    is_const: info.is_const,
                     ret: types
                         .get(&info.ret_type)
                         .cloned()
@@ -1320,6 +1330,7 @@ impl<'a> Checker<'a> {
                 params: vec!["Int".to_string()],
                 param_names: vec!["value".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: "()".to_string(),
                 effects: BTreeSet::from(["io".to_string()]),
                 capabilities: BTreeSet::from(["io".to_string()]),
@@ -1338,6 +1349,7 @@ impl<'a> Checker<'a> {
                 params: vec!["String".to_string()],
                 param_names: vec!["value".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: "()".to_string(),
                 effects: BTreeSet::from(["io".to_string()]),
                 capabilities: BTreeSet::from(["io".to_string()]),
@@ -1356,6 +1368,7 @@ impl<'a> Checker<'a> {
                 params: vec!["Float64".to_string()],
                 param_names: vec!["value".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: "()".to_string(),
                 effects: BTreeSet::from(["io".to_string()]),
                 capabilities: BTreeSet::from(["io".to_string()]),
@@ -1374,6 +1387,7 @@ impl<'a> Checker<'a> {
                 params: vec!["String".to_string()],
                 param_names: vec!["value".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: "Int".to_string(),
                 effects: BTreeSet::new(),
                 capabilities: BTreeSet::new(),
@@ -1392,6 +1406,7 @@ impl<'a> Checker<'a> {
                 params: vec!["String".to_string()],
                 param_names: vec!["message".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: "()".to_string(),
                 effects: BTreeSet::from(["panic".to_string()]),
                 capabilities: BTreeSet::new(),
@@ -1412,6 +1427,7 @@ impl<'a> Checker<'a> {
                 params: vec!["String".to_string()],
                 param_names: vec!["message".to_string()],
                 mutable_receiver: false,
+                is_const: false,
                 ret: NEVER_TYPE.to_string(),
                 effects: BTreeSet::from(["panic".to_string()]),
                 capabilities: BTreeSet::new(),
@@ -1529,6 +1545,8 @@ impl<'a> Checker<'a> {
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
+            constants: Default::default(),
+            constant_values: BTreeMap::new(),
             value_symbols: BTreeMap::new(),
             modules_of_values: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
@@ -2950,6 +2968,7 @@ impl<'a> Checker<'a> {
             let_types_from_later_use: self.let_types_from_later_use,
             call_arg_orders: self.call_arg_orders,
             call_symbols: self.call_symbols,
+            constant_values: self.constant_values,
             value_symbols: self.value_symbols,
             call_target_modules: self.call_target_modules,
             expr_type_hints: self.expr_type_hints,
@@ -3437,18 +3456,9 @@ impl<'a> Checker<'a> {
         let errors_before = self.error_count();
         self.validate_const_initializer(const_name, expr);
 
-        let mut locals = BTreeMap::new();
-        let mut ctx = ExprContext::default();
-        self.in_compile_time_expr = true;
-        let expr_ty = self.check_expr_with_expected(
-            expr,
-            &mut locals,
-            &BTreeSet::new(),
-            &mut ctx,
-            true,
-            Some(&declared_ty),
-        );
-        self.in_compile_time_expr = false;
+        let expr_ty = self.check_compile_time_expr(expr, &declared_ty);
+        let context = format!("const '{const_name}' initializer");
+        self.refuse_function_paths(&context, expr, errors_before);
         if !self.types_compatible(&declared_ty, &expr_ty) {
             self.diagnostics.push(
                 Diagnostic::error(
@@ -3495,6 +3505,7 @@ impl<'a> Checker<'a> {
     /// (`E1317`: division by zero, overflow of the declared integer type,
     /// out-of-range shifts).
     fn evaluate_compile_time_values(&mut self) {
+        self.evaluate_constants();
         let names = self
             .compile_time_evals
             .consts
@@ -3505,8 +3516,12 @@ impl<'a> Checker<'a> {
             self.evaluate_checked_const(&name, &mut Vec::new());
         }
         let defaults = std::mem::take(&mut self.compile_time_evals.field_defaults);
-        for pending in defaults {
-            self.evaluate_pending_compile_time_value(&pending, &mut Vec::new());
+        for pending in &defaults {
+            self.evaluate_pending_compile_time_value(pending, &mut Vec::new());
+        }
+        let consts = self.compile_time_evals.consts.values().cloned();
+        for pending in consts.collect::<Vec<_>>().iter().chain(&defaults) {
+            self.record_constants_of(pending);
         }
         self.activate_module_file(None);
     }
@@ -3561,20 +3576,10 @@ impl<'a> Checker<'a> {
         pending: &PendingCompileTimeValue,
         stack: &mut Vec<String>,
     ) -> Option<crate::const_eval::ConstValue> {
-        use crate::const_eval::{self, ConstLookup};
+        use crate::const_eval;
         let slot_kind = const_eval::NumKind::from_type_name(&self.normalize_type(&pending.slot_ty));
         let result = {
-            let mut lookup = |name: &str| {
-                if !self.compile_time_evals.consts.contains_key(name)
-                    && !self.compile_time_evals.blocked_consts.contains(name)
-                {
-                    return ConstLookup::Unknown;
-                }
-                match self.evaluate_checked_const(name, stack) {
-                    Some(value) => ConstLookup::Value(value),
-                    None => ConstLookup::Failed,
-                }
-            };
+            let mut lookup = |expr: &ir::Expr| self.look_up_constant(expr, &BTreeMap::new(), stack);
             const_eval::eval_expr(&pending.expr, slot_kind, &mut lookup)
         }
         .and_then(|value| match value {
@@ -3618,6 +3623,8 @@ impl<'a> Checker<'a> {
             | ir::ExprKind::Char(_)
             | ir::ExprKind::String(_)
             | ir::ExprKind::Unit => {}
+            // `refuse_function_paths` checks these when the path is resolved.
+            _ if associated::path_of_type(expr).is_some() => {}
             ir::ExprKind::Var(name) => {
                 if !self.const_types.contains_key(name) {
                     self.diagnostics.push(
@@ -3791,7 +3798,12 @@ impl<'a> Checker<'a> {
         self.current_function_ret_type = Some(ret_type.clone());
         if has_own_signature {
             self.check_written_type(&ret_type, func.span);
-            self.refuse_reference_result(&func.name, &ret_type, func.span);
+            if func.is_const {
+                let name = method_name_key(&func.name);
+                self.refuse_reference_constant(name, &ret_type, func.span);
+            } else {
+                self.refuse_reference_result(&func.name, &ret_type, func.span);
+            }
         }
 
         if func.is_extern {
@@ -3894,14 +3906,19 @@ impl<'a> Checker<'a> {
         if func.is_total {
             self.begin_total_function(func);
         }
-        let body_ty = self.check_block(
-            &func.body,
-            &mut locals,
-            &ret_type,
-            &declared_effects,
-            &mut body_ctx,
-            false,
-        );
+        let body_ty = if func.is_const {
+            self.check_constant_value(func, &ret_type);
+            ret_type.clone()
+        } else {
+            self.check_block(
+                &func.body,
+                &mut locals,
+                &ret_type,
+                &declared_effects,
+                &mut body_ctx,
+                false,
+            )
+        };
         self.total = previous_total;
         let match_arm_fixes =
             std::mem::replace(&mut self.pending_match_arm_fixes, previous_match_arm_fixes);
@@ -4229,6 +4246,11 @@ impl<'a> Checker<'a> {
         visibility: Visibility,
         span: crate::span::Span,
     ) -> Diagnostic {
+        let function = (module.to_string(), name.to_string());
+        let is_const = self
+            .module_functions
+            .get(&function)
+            .is_some_and(|it| it.is_const);
         let name = crate::type_names::written(name);
         if self.crate_item_outside_package(module, visibility) {
             return self.crate_boundary_diagnostic(
@@ -4244,9 +4266,11 @@ impl<'a> Checker<'a> {
             self.file,
             span,
         )
-        .with_help(format!(
-            "mark '{module}.{name}' as `pub fn` or call it within module '{module}'."
-        ))
+        .with_help(if is_const {
+            format!("mark '{module}.{name}' as `pub const` or use it within module '{module}'.")
+        } else {
+            format!("mark '{module}.{name}' as `pub fn` or call it within module '{module}'.")
+        })
     }
 
     /// E2102 for a struct field that is not accessible from the current
@@ -4964,6 +4988,7 @@ impl<'a> Checker<'a> {
         let callee = self.synthetic_expr(ir::ExprKind::Var(callee), value.span);
         let cast = self.synthetic_expr(
             ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(callee),
                 args: vec![operand],
                 arg_names: Vec::new(),
@@ -6070,18 +6095,8 @@ impl<'a> Checker<'a> {
                 let errors_before = self.error_count();
                 self.validate_compile_time_expr(&context, default_expr);
 
-                let mut locals = BTreeMap::new();
-                let mut ctx = ExprContext::default();
-                self.in_compile_time_expr = true;
-                let default_ty = self.check_expr_with_expected(
-                    default_expr,
-                    &mut locals,
-                    &BTreeSet::new(),
-                    &mut ctx,
-                    true,
-                    Some(&ty),
-                );
-                self.in_compile_time_expr = false;
+                let default_ty = self.check_compile_time_expr(default_expr, &ty);
+                self.refuse_function_paths(&context, default_expr, errors_before);
                 if contains_unresolved_type(&ty) {
                     self.observe_struct_field_hole(&strukt.name, &field.name, &default_ty);
                 }
@@ -7754,8 +7769,31 @@ impl<'a> Checker<'a> {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
+                if let Some(plain) = self.variant_of_type_path(name) {
+                    let (ty, plain) = plain;
+                    self.rename_path(expr.node, &plain, expr.span);
+                    return self.check_expr_with_expected(
+                        &ir::Expr {
+                            kind: ir::ExprKind::Var(plain),
+                            ..expr.clone()
+                        },
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_ty.or(Some(&ty)),
+                    );
+                }
+                let of_type = self.member_of_type(expr, expr.node, name, expr.span);
+                let Ok(of_type) = of_type.transpose() else {
+                    return "<?>".to_string();
+                };
+                let name = &associated::without_type_args(name);
                 // A method goes by its trait, as in a call.
-                let method = self.called_impl_method(expr.node, name, expr.span);
+                let method = match &of_type {
+                    Some(member) => Some(Ok(member.function.clone())),
+                    None => self.called_impl_method(expr.node, name, expr.span),
+                };
                 let Ok(method) = method.transpose() else {
                     return "<?>".to_string();
                 };
@@ -7780,15 +7818,28 @@ impl<'a> Checker<'a> {
                     return "<?>".to_string();
                 }
                 let value_module = value_candidates.into_iter().next();
-                let value_sig = value_module
-                    .as_ref()
-                    .and_then(|module| {
-                        self.module_functions
-                            .get(&(module.clone(), name.clone()))
-                            .cloned()
-                    })
-                    .or_else(|| self.functions.get(name).cloned());
+                let of_type = of_type.map(|member| member.sig);
+                let value_sig = of_type.or_else(|| {
+                    value_module
+                        .as_ref()
+                        .and_then(|module| {
+                            self.module_functions
+                                .get(&(module.clone(), name.clone()))
+                                .cloned()
+                        })
+                        .or_else(|| self.functions.get(name).cloned())
+                });
                 if let Some(sig) = value_sig {
+                    if sig.is_const {
+                        return self.check_constant_path(
+                            expr,
+                            locals,
+                            allowed_effects,
+                            ctx,
+                            contract_mode,
+                            expected_ty,
+                        );
+                    }
                     if let Some(module_name) = value_module.as_ref() {
                         if let Some(info) = self
                             .resolution
@@ -7890,6 +7941,7 @@ impl<'a> Checker<'a> {
                     let call = ir::Expr {
                         node: expr.node,
                         kind: ir::ExprKind::Call {
+                            is_path: false,
                             callee: Box::new(ir::Expr {
                                 node: expr.node,
                                 kind: ir::ExprKind::Var(callee.clone()),
@@ -8072,7 +8124,23 @@ impl<'a> Checker<'a> {
                     ));
                     return "<?>".to_string();
                 };
-                let qualified = call_path.len() > 1;
+                let mut qualified = call_path.len() > 1;
+                if let Some(path) = self.trait_item_of_module(&call_path) {
+                    self.rename_path(callee.node, &path, callee.span);
+                    name = path;
+                    qualified = false;
+                }
+                if let Some((ty, plain)) = self.variant_of_type_path(&name) {
+                    self.rename_path(callee.node, &plain, callee.span);
+                    return self.check_expr_with_expected(
+                        &associated::call_with_callee(expr, plain),
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                        expected_ty.or(Some(&ty)),
+                    );
+                }
                 if !qualified {
                     if let Some(builtin) = builtin_variant_constructor(&name) {
                         // `Option::Some(x)` is `Some(x)`.
@@ -8080,7 +8148,7 @@ impl<'a> Checker<'a> {
                         name = builtin.to_string();
                     }
                 }
-                let rendered_path = call_path.join(".");
+                let rendered_path = associated::without_type_args(&call_path.join("."));
 
                 if self.is_user_written_intrinsic_use(&name, callee.span) {
                     self.diagnostics.push(
@@ -8330,10 +8398,19 @@ impl<'a> Checker<'a> {
                 }
 
                 let mut resolved_module: Option<String> = None;
-                // The function of a method (`P::show(p)`, `p.show()`).
-                let method = match qualified {
+                let of_type = match qualified {
                     true => None,
-                    false => self.called_impl_method(expr.node, &name, callee.span),
+                    false => self.member_of_type(expr, callee.node, &name, callee.span),
+                };
+                let Ok(of_type) = of_type.transpose() else {
+                    return "<?>".to_string();
+                };
+                let name = associated::without_type_args(&name);
+                // The function of a method (`P::show(p)`, `p.show()`).
+                let method = match &of_type {
+                    _ if qualified => None,
+                    Some(member) => Some(Ok(member.function.clone())),
+                    None => self.called_impl_method(expr.node, &name, callee.span),
                 };
                 let Ok(method) = method.transpose() else {
                     return "<?>".to_string();
@@ -8577,7 +8654,9 @@ impl<'a> Checker<'a> {
                 }
 
                 let callee_module = method_module.or_else(|| resolved_module.clone());
-                let sig = if let Some(module_name) = callee_module.as_ref() {
+                let sig = if let Some(member) = &of_type {
+                    Some(member.sig.clone())
+                } else if let Some(module_name) = callee_module.as_ref() {
                     self.module_functions
                         .get(&(module_name.clone(), resolved_name.clone()))
                         .cloned()
@@ -8587,6 +8666,14 @@ impl<'a> Checker<'a> {
                 };
 
                 if let Some(mut sig) = sig {
+                    if self.refuse_form_of_path(expr, &sig, &rendered_path) {
+                        return "<?>".to_string();
+                    }
+                    let of_trait = of_type.as_ref().and_then(|it| it.of_trait.as_ref());
+                    if of_trait.is_some_and(|of| is_drop_of_trait(&of.name, &resolved_name)) {
+                        self.refuse_direct_drop(type_of_method(&rendered_path), true, expr.span);
+                        return "<?>".to_string();
+                    }
                     if let Some(module_name) = resolved_module.as_deref() {
                         if let Some(info) = self
                             .resolution
@@ -8790,8 +8877,10 @@ impl<'a> Checker<'a> {
                     // other arguments have fixed the bindings
                     // (`vec.push(vec.new_vec(), 5)`).
                     let generic_set = sig.generic_params.iter().cloned().collect::<BTreeSet<_>>();
-                    let mut generic_bindings =
-                        self.explicit_type_args(expr, &sig.generic_params, &rendered_path);
+                    let mut generic_bindings = match &of_type {
+                        Some(member) => self.type_args_of_member(expr, member, &rendered_path),
+                        None => self.explicit_type_args(expr, &sig.generic_params, &rendered_path),
+                    };
                     let is_list = self.list_calls.contains(&expr.node);
                     if let Some(expected) = expected_ty {
                         let from_result = self.bindings_from_result(&sig, expected, is_list);
@@ -9137,18 +9226,23 @@ impl<'a> Checker<'a> {
 
                     let callee_key =
                         self.resolved_function_key(&resolved_name, callee_module.as_deref());
-                    if contract_mode {
+                    if of_trait.is_some() {
+                        let name = resolved_name.clone();
+                        self.record_indirect_use(name, IndirectUseKind::TraitMethod);
+                    } else if contract_mode {
                         self.record_indirect_use(callee_key, IndirectUseKind::Implicit);
                     } else {
                         self.record_call_edge(&callee_key, expr.span);
                     }
 
-                    self.check_polymorphic_recursion(
-                        &resolved_name,
-                        callee_module.as_deref(),
-                        &generic_bindings,
-                        expr.span,
-                    );
+                    if of_trait.is_none() {
+                        self.check_polymorphic_recursion(
+                            &resolved_name,
+                            callee_module.as_deref(),
+                            &generic_bindings,
+                            expr.span,
+                        );
+                    }
                     let mut ret_ty =
                         substitute_type_vars(&sig.ret, &generic_bindings, &generic_set);
                     self.validate_collection_element_types(&ret_ty, expr.span);
@@ -9185,7 +9279,7 @@ impl<'a> Checker<'a> {
                             &sig.params,
                         );
                     }
-                    if !generic_bindings.is_empty() {
+                    if !generic_bindings.is_empty() && of_trait.is_none() {
                         let callee =
                             self.resolved_function_key(&resolved_name, callee_module.as_deref());
                         let bindings = generic_bindings
@@ -9334,7 +9428,11 @@ impl<'a> Checker<'a> {
                                     .unwrap_or_else(|| "<?>".to_string())
                             })
                             .collect::<Vec<_>>();
-                        if applied.iter().all(|arg| !contains_unresolved_type(arg)) {
+                        let is_known = applied.iter().all(|arg| !contains_unresolved_type(arg));
+                        if let (Some(of), Some(symbol), true) = (of_trait, sig.symbol, is_known) {
+                            let type_args = Self::trait_item_type_args(of, &sig, symbol, &applied);
+                            self.call_type_args.insert(expr.node, type_args);
+                        } else if is_known {
                             // The resolved callee's own symbol: a bare-name
                             // lookup would pick std `first[T]` over a user
                             // `first[T]` that shadows it.
@@ -9363,7 +9461,19 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
+                    let core = of_trait.and_then(|of| self.core_trait_of(&of.name));
+                    if let (Some(core), Some((base, others))) = (core, args.split_first()) {
+                        let ty = &of_trait.map_or("<?>", |of| &of.args[0]);
+                        self.call_symbols.remove(&expr.node);
+                        self.call_type_args.remove(&expr.node);
+                        let _ = self.use_core_trait(core, ty, contract_mode, expr.span);
+                        self.rewrite_core_call(core, base, others, expr);
+                    }
                     return ret_ty;
+                }
+                if matches!(expr.kind, ir::ExprKind::Call { is_path: true, .. }) {
+                    self.report_unknown_symbol(&rendered_path, callee.span, locals);
+                    return "<?>".to_string();
                 }
 
                 if !qualified {
@@ -10792,6 +10902,7 @@ impl<'a> Checker<'a> {
                         let call = ir::Expr {
                             node: expr.node,
                             kind: ir::ExprKind::Call {
+                                is_path: false,
                                 callee: Box::new(ir::Expr {
                                     node: expr.node,
                                     kind: ir::ExprKind::Var(callee.clone()),
@@ -11810,6 +11921,7 @@ impl<'a> Checker<'a> {
                 {
                     let type_args = ir::CallTypeArgs {
                         callee: method_sig.symbol,
+                        own: None,
                         types: others.to_vec(),
                         of_method,
                     };
@@ -12074,6 +12186,7 @@ impl<'a> Checker<'a> {
         let rewritten = ir::Expr {
             node: call_expr.node,
             kind: ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(callee),
                 args: args.to_vec(),
                 arg_names: Vec::new(),
@@ -12171,6 +12284,11 @@ impl<'a> Checker<'a> {
         }
 
         for (method_name, method_sig, names) in self.methods_of_dyn(&resolved_trait_name) {
+            if method_sig.is_const {
+                self.report_constant_in_dyn(&method_name, span);
+                ok = false;
+                continue;
+            }
             if !method_sig.generics.is_empty() {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -14038,7 +14156,7 @@ impl<'a> Checker<'a> {
                         if Self::unqualified_name(enum_name)
                             != Self::unqualified_name(scrutinee_enum)
                         {
-                            self.diagnostics.push(Diagnostic::error(
+                            let error = Diagnostic::error(
                                 "E1245",
                                 format!(
                                     "variant pattern '{}' not valid for type '{}'",
@@ -14046,7 +14164,15 @@ impl<'a> Checker<'a> {
                                 ),
                                 self.file,
                                 pattern.span,
-                            ));
+                            );
+                            let is_const = self.functions.get(name.as_str());
+                            let is_const = is_const.is_some_and(|it| it.is_const);
+                            self.diagnostics.push(match is_const {
+                                true => error.with_help(format!(
+                                    "a constant is no pattern; compare the value in a guard: `value if value == {name}`"
+                                )),
+                                false => error,
+                            });
                             for arg in args {
                                 self.check_pattern(arg, "<?>", locals, bound_names);
                             }
@@ -15098,6 +15224,7 @@ impl<'a> Checker<'a> {
         );
         self.synthetic_expr(
             ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(callee),
                 args,
                 arg_names: Vec::new(),
@@ -15287,6 +15414,7 @@ impl<'a> Checker<'a> {
         );
         let panic = self.synthetic_expr(
             ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(panic_callee),
                 args: Vec::new(),
                 arg_names: Vec::new(),
@@ -15409,6 +15537,7 @@ impl<'a> Checker<'a> {
                 let some = self.synthetic_expr(ir::ExprKind::Var("Some".to_string()), span);
                 self.synthetic_expr(
                     ir::ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(some),
                         args: vec![hi.clone()],
                         arg_names: Vec::new(),
@@ -15767,6 +15896,7 @@ impl<'a> Checker<'a> {
             ir::Expr {
                 node: call_expr.node,
                 kind: ir::ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(callee),
                     args: vec![base.clone()],
                     arg_names: Vec::new(),
@@ -15902,6 +16032,7 @@ impl<'a> Checker<'a> {
             ir::Expr {
                 node: call_expr.node,
                 kind: ir::ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(callee),
                     args: call_args,
                     arg_names: Vec::new(),
@@ -19190,6 +19321,10 @@ impl Checker<'_> {
         };
         let caller = total.name.clone();
         let caller_symbol = total.symbol;
+        if let (true, Some(symbol)) = (sig.is_const, sig.symbol) {
+            self.record_total_constant(&caller, symbol, rendered, span);
+            return;
+        }
         if let Some(effect) = sig
             .effects
             .iter()

@@ -41,9 +41,15 @@ impl Checker<'_> {
             let name = method_name_key(&method.name);
             let declared = (info.methods.get(name))
                 .filter(|_| method.default_method != ir::DefaultMethod::Inherited);
+            // One of the two as a constant and the other as a method is `E1345`.
+            let declared = declared.filter(|it| it.is_const == method.is_const);
             let Some(declared) = declared else {
                 continue;
             };
+            if method.is_const {
+                self.check_type_of_constant(&def.trait_name, declared, method, &of_trait);
+                continue;
+            }
             let Some(reason) = self.signature_difference(def, declared, method, &of_trait) else {
                 continue;
             };
@@ -54,6 +60,30 @@ impl Checker<'_> {
             let error = Diagnostic::error("E1108", message, self.file, method.span)
                 .with_help("match the trait method's parameters, return type, and modifiers");
             self.diagnostics.push(error);
+        }
+    }
+
+    /// Reports a constant of another type than the trait declares (`E1348`).
+    fn check_type_of_constant(
+        &mut self,
+        trait_name: &str,
+        declared: &FunctionInfo,
+        found: &ir::Function,
+        of_trait: &BTreeMap<String, String>,
+    ) {
+        let in_impl = InImpl {
+            names: of_trait.keys().cloned().collect(),
+            types: of_trait.clone(),
+        };
+        let different = self.different_types(declared.ret_type, found.ret_type, &in_impl);
+        if let Some((expected, ty)) = different {
+            let name = method_name_key(&found.name);
+            let message = format!(
+                "constant '{name}' has the type '{ty}', and trait '{trait_name}' declares '{expected}'"
+            );
+            let help = format!("write `const {name}: {expected} = ..;`");
+            self.diagnostics
+                .push(Diagnostic::error("E1348", message, self.file, found.span).with_help(help));
         }
     }
 

@@ -54,6 +54,9 @@ impl NodeId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallTypeArgs {
     pub callee: SymbolId,
+    /// The type that has the trait, when `callee` is an item of a trait and no
+    /// receiver says it: `T` in `T::zero()`.
+    pub own: Option<String>,
     /// One type for each type parameter of the callee, in its order. Inside of
     /// a generic function they can name the type parameters of that function.
     /// For a method that a trait bound names, these are the type arguments of the
@@ -68,6 +71,7 @@ impl CallTypeArgs {
     pub fn of(callee: SymbolId, types: Vec<String>) -> Self {
         Self {
             callee,
+            own: None,
             types,
             of_method: Vec::new(),
         }
@@ -103,6 +107,11 @@ pub struct Program {
     /// not part of the serialized IR.
     #[serde(skip)]
     pub value_symbols: BTreeMap<NodeId, SymbolId>,
+    /// The value of each path of an associated constant (`Header::SIZE`) in a module
+    /// constant or in the default value of a field. Filled by the driver after type
+    /// checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub constant_values: BTreeMap<NodeId, crate::const_eval::ConstValue>,
     /// What each function does with the resource handles it gets. Filled by
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]
@@ -325,6 +334,9 @@ pub struct Function {
     pub is_total: bool,
     #[serde(default, skip_serializing_if = "DefaultMethod::is_none")]
     pub default_method: DefaultMethod,
+    /// `const NAME: Type` in a trait or an `impl`. The body has its value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_const: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeId,
@@ -602,6 +614,7 @@ pub fn place_of_read(read: &Expr) -> Expr {
             field: field.clone(),
         },
         (_, Some((vec, index))) => ExprKind::Call {
+            is_path: false,
             callee: Box::new(Expr {
                 node: read.node,
                 kind: ExprKind::Var(crate::ast::INDEX_BUILTIN.to_string()),
@@ -854,6 +867,9 @@ pub enum ExprKind {
         /// Explicit generic arguments: `f::[Int](x)`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         type_args: Vec<TypeId>,
+        /// `Stack::SIZE::[Int]`: without parentheses, because it names a constant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_path: bool,
     },
     Closure {
         params: Vec<ClosureParam>,

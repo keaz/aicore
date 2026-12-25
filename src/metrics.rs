@@ -199,7 +199,8 @@ fn push_violation(
 }
 
 fn collect_functions(items: &[Item]) -> Vec<&Function> {
-    items.iter().flat_map(Item::functions).collect()
+    let functions = items.iter().flat_map(Item::functions);
+    functions.filter(|it| !it.is_const).collect()
 }
 
 fn analyze_function(function: &Function, line_index: &LineIndex) -> FunctionMetrics {

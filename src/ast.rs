@@ -145,6 +145,9 @@ pub struct Function {
     /// uses that body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_default: bool,
+    /// `const NAME: Type` in a trait or an `impl`. The body has its value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_const: bool,
     pub generics: Vec<GenericParam>,
     pub params: Vec<Param>,
     pub ret_type: TypeExpr,
@@ -1150,6 +1153,9 @@ pub enum ExprKind {
         /// Explicit generic arguments: `f::[Int](x)`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         type_args: Vec<TypeExpr>,
+        /// `Stack::SIZE::[Int]`: without parentheses, because it names a constant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_path: bool,
     },
     /// `|x: Int| -> Int { .. }`, `|x| { .. }` or `|x| x + 1`; without
     /// `-> T` the checker infers the return type from the body.

@@ -243,6 +243,7 @@ impl Builder {
         let values = params.iter().map(|it| ir::ExprKind::Var(it.name.clone()));
         let values = values.map(&mut value).collect();
         let mut call = value(ir::ExprKind::Call {
+            is_path: declared.is_const,
             callee: Box::new(callee),
             args: values,
             arg_names: Vec::new(),
@@ -304,6 +305,12 @@ impl Builder {
                     *ret_type = self.type_with_names(*ret_type, names);
                 }
                 ir::ExprKind::Var(name) => {
+                    // `Self::SIZE` and `Self::zero()`.
+                    if let Some((owner, member)) = name.split_once("::") {
+                        if let Some(owner) = names.get(owner) {
+                            *name = format!("{owner}::{member}");
+                        }
+                    }
                     for prefix in [ast::CAST_BUILTIN_PREFIX, ast::CONVERT_BUILTIN_PREFIX] {
                         if let Some(ty) = name.strip_prefix(prefix) {
                             *name = format!("{prefix}{}", with_names(ty, names));

@@ -1541,12 +1541,19 @@ impl LspServer {
                         if is_deprecated_symbol(&method.name) {
                             modifiers |= MOD_DEPRECATED;
                         }
+                        let token_type = match method.is_const {
+                            true => TOKEN_VARIABLE,
+                            false => TOKEN_FUNCTION,
+                        };
+                        if method.is_const {
+                            modifiers |= MOD_READONLY;
+                        }
                         push_named_semantic_token(
                             &mut tokens,
                             &source,
                             &method.name,
                             method.span,
-                            TOKEN_FUNCTION,
+                            token_type,
                             modifiers,
                         );
                         push_generic_param_tokens(&mut tokens, &source, &method.generics);
@@ -1580,12 +1587,19 @@ impl LspServer {
                         if is_deprecated_symbol(&method.name) {
                             modifiers |= MOD_DEPRECATED;
                         }
+                        let token_type = match method.is_const {
+                            true => TOKEN_VARIABLE,
+                            false => TOKEN_FUNCTION,
+                        };
+                        if method.is_const {
+                            modifiers |= MOD_READONLY;
+                        }
                         push_named_semantic_token(
                             &mut tokens,
                             &source,
                             &method.name,
                             method.span,
-                            TOKEN_FUNCTION,
+                            token_type,
                             modifiers,
                         );
                         push_generic_param_tokens(&mut tokens, &source, &method.generics);
@@ -2356,7 +2370,7 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
                         symbol_docs_for_offset(source, method.span.start);
                     let method_decl = SymbolDecl {
                         name: method.name.clone(),
-                        kind: "function".to_string(),
+                        kind: member_kind(method).to_string(),
                         signature: render_function_signature(method),
                         doc_summary,
                         doc_markdown,
@@ -2388,7 +2402,7 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
                         symbol_docs_for_offset(source, method.span.start);
                     let method_decl = SymbolDecl {
                         name: method.name.clone(),
-                        kind: "function".to_string(),
+                        kind: member_kind(method).to_string(),
                         signature: render_function_signature(method),
                         doc_summary,
                         doc_markdown,
@@ -2419,7 +2433,16 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
     }
 
     for decl in extract_text_symbol_decls(source, file, module_name.clone()) {
-        map.entry(decl.name.clone()).or_default().push(decl);
+        // The program above has the constants of traits and `impl` blocks.
+        let same_name = map.entry(decl.name.clone()).or_default();
+        let is_member = |it: &SymbolDecl| {
+            it.kind == decl.kind
+                && it.file == decl.file
+                && (it.span.start..it.span.end).contains(&decl.span.start)
+        };
+        if !same_name.iter().any(is_member) {
+            same_name.push(decl);
+        }
     }
 }
 
@@ -3886,7 +3909,7 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
                         json!({
                             "name": method.name,
                             "detail": render_function_signature(method),
-                            "kind": 6,
+                            "kind": if method.is_const { symbol_kind("constant") } else { 6 },
                             "range": method_range.clone(),
                             "selectionRange": method_range,
                             "children": []
@@ -3931,7 +3954,7 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
                         json!({
                             "name": method.name,
                             "detail": render_function_signature(method),
-                            "kind": 6,
+                            "kind": if method.is_const { symbol_kind("constant") } else { 6 },
                             "range": method_range.clone(),
                             "selectionRange": method_range,
                             "children": []
@@ -4419,7 +4442,19 @@ fn inlay_hint_in_range(hint: &Value, range: &Value) -> bool {
     ranges_intersect(range, &point)
 }
 
+/// The kind of a member of a trait or an `impl`.
+fn member_kind(member: &ast::Function) -> &'static str {
+    match member.is_const {
+        true => "constant",
+        false => "function",
+    }
+}
+
 fn render_function_signature(func: &ast::Function) -> String {
+    if func.is_const {
+        let ty = render_type_expr(&func.ret_type);
+        return format!("const {}: {ty}", func.name);
+    }
     let generics = render_generic_params(&func.generics, "<", ">");
 
     let params = func
@@ -5044,7 +5079,7 @@ fn completion_kind(kind: &str) -> i32 {
         "enumVariant" => 20,
         "trait" => 8,
         "impl" => 9,
-        "effect" => 21,
+        "constant" | "effect" => 21,
         _ => 1,
     }
 }

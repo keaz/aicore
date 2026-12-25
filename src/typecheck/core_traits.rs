@@ -441,6 +441,7 @@ impl Checker<'_> {
         ir::Expr {
             node,
             kind: ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(self.synthetic_expr(callee, span)),
                 args,
                 arg_names: Vec::new(),

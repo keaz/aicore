@@ -1,9 +1,7 @@
 module examples.core.trait_unsupported_members_invalid;
 
-// A trait block holds methods only. Each other member below is rejected with a
-// stable parser diagnostic and parsing continues with the next member:
-// - `type Output;`            -> E1084 (associated type)
-// - `const SIDES: Int;`       -> E1085 (associated constant)
+// A trait block holds methods and constants. The parser rejects `type Output;`
+// (an associated type) with E1084 and goes on with the next member.
 // See examples/core/trait_members_workaround.aic for the supported form.
 trait Shape[T] {
     type Output;
@@ -19,6 +17,8 @@ struct Square {
 }
 
 impl Shape[Square] {
+    const SIDES: Int = 4;
+
     fn area(self: Square) -> Int {
         self.side * self.side
     }

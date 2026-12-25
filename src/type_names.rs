@@ -883,14 +883,30 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// `path` with the name of the type in its first segment replaced:
-    /// `Enum::Variant` or `Type::method`.
+    /// `path` with the name of the type or the trait in its first segment replaced:
+    /// `Enum::Variant`, `Type::method` or `Trait::method`.
     fn path(&mut self, path: &mut String, span: Span) {
         let Some((owner, member)) = path.split_once("::") else {
             return;
         };
-        if let Some(new) = self.renamed(owner, Group::Types, span) {
+        if let Some(new) = self.renamed(owner, self.group_of_owner(owner), span) {
             *path = format!("{new}::{member}");
+        }
+    }
+
+    /// Whether `owner` in `owner::member` is a trait. A type goes first.
+    fn group_of_owner(&self, owner: &str) -> Group {
+        let is_declared = |group| match owner.rsplit_once('.') {
+            Some((path, name)) => {
+                let modules = self.modules_named(path);
+                let mut found = self.declarations.get(name).into_iter().flatten();
+                found.any(|it| it.group == group && modules.contains(&it.module))
+            }
+            None => !matches!(self.seen(owner, group, false), Seen::Nothing),
+        };
+        match !is_declared(Group::Types) && is_declared(Group::Traits) {
+            true => Group::Traits,
+            false => Group::Types,
         }
     }
 

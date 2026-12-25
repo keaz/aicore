@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
 use crate::ir;
-use crate::self_type::without_self;
+use crate::self_type::{with_self_paths, without_self};
 
 mod default_methods;
 mod method_names;
@@ -123,6 +123,7 @@ fn build_items(
         expr_type_hints: Default::default(),
         call_type_args: Default::default(),
         value_symbols: Default::default(),
+        constant_values: Default::default(),
         ownership: Default::default(),
         core_impls: Default::default(),
         trait_method_impls: Default::default(),
@@ -203,6 +204,7 @@ impl Builder {
             is_intrinsic: func.is_intrinsic,
             intrinsic_abi: func.intrinsic_abi.clone(),
             is_total: func.is_total,
+            is_const: func.is_const,
             default_method: ir::DefaultMethod::None,
             generics: lower_generics(&func.generics),
             params,
@@ -303,6 +305,7 @@ impl Builder {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: false,
+            is_const: false,
             default_method: ir::DefaultMethod::None,
             generics: lower_generics(&def.generics),
             params: Vec::new(),
@@ -491,6 +494,7 @@ impl Builder {
             is_intrinsic: false,
             intrinsic_abi: None,
             is_total: method.is_total,
+            is_const: method.is_const,
             default_method: match method.is_default {
                 true => ir::DefaultMethod::WithBody,
                 false => ir::DefaultMethod::None,
@@ -539,7 +543,7 @@ impl Builder {
                 }
             })
             .collect();
-        ir::Function {
+        let mut func = ir::Function {
             symbol,
             name: lowered_name,
             visibility: method.visibility,
@@ -551,6 +555,7 @@ impl Builder {
             is_intrinsic: method.is_intrinsic,
             intrinsic_abi: method.intrinsic_abi.clone(),
             is_total: method.is_total,
+            is_const: method.is_const,
             default_method: ir::DefaultMethod::None,
             generics: match self.keeps_self {
                 true => lower_generics(&method.generics),
@@ -569,7 +574,12 @@ impl Builder {
             ensures_clause_count: method.ensures_clause_count,
             body: self.lower_block(&method.body),
             span: method.span,
+        };
+        if !self.keeps_self {
+            let target = self.lower_type(target);
+            with_self_paths(&mut func, &self.type_text(target));
         }
+        func
     }
 
     fn lower_type(&mut self, ty: &ast::TypeExpr) -> ir::TypeId {
@@ -724,12 +734,14 @@ impl Builder {
                 args,
                 arg_names,
                 type_args,
+                is_path,
             } => ir::ExprKind::Call {
                 callee: Box::new(self.lower_expr(callee)),
                 args: args.iter().map(|a| self.lower_expr(a)).collect(),
                 arg_names: arg_names.clone(),
                 symbol: None,
                 type_args: type_args.iter().map(|ty| self.lower_type(ty)).collect(),
+                is_path: *is_path,
             },
             ast::ExprKind::Closure {
                 params,

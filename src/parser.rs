@@ -184,6 +184,7 @@ fn split_range_call(expr: Expr) -> Result<(Expr, Expr, bool), Expr> {
             args,
             arg_names,
             type_args,
+            is_path,
         } => match (range_kind(&callee), <[Expr; 2]>::try_from(args)) {
             (Some(inclusive), Ok([lo, hi])) => Ok((lo, hi, inclusive)),
             (_, Ok(args)) => Err(Expr {
@@ -192,6 +193,7 @@ fn split_range_call(expr: Expr) -> Result<(Expr, Expr, bool), Expr> {
                     args: args.into(),
                     arg_names,
                     type_args,
+                    is_path,
                 },
                 span,
             }),
@@ -201,6 +203,7 @@ fn split_range_call(expr: Expr) -> Result<(Expr, Expr, bool), Expr> {
                     args,
                     arg_names,
                     type_args,
+                    is_path,
                 },
                 span,
             }),
@@ -1320,6 +1323,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: None,
             is_total: false,
             is_default: false,
+            is_const: false,
             generics,
             params,
             ret_type,
@@ -1458,6 +1462,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: None,
             is_total: false,
             is_default: false,
+            is_const: false,
             generics,
             params,
             ret_type,
@@ -1561,6 +1566,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: Some("runtime".to_string()),
             is_total: false,
             is_default: false,
+            is_const: false,
             generics,
             params,
             ret_type,
@@ -1928,6 +1934,17 @@ impl<'a> Parser<'a> {
                 self.recover_member(member_index);
                 continue;
             }
+            if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
+                match self.parse_const(method_attrs, false) {
+                    Some(value) => methods.push(Function {
+                        visibility: method_visibility,
+                        is_default: value.body.tail.is_some(),
+                        ..value
+                    }),
+                    None => self.recover_member(member_index),
+                }
+                continue;
+            }
             if self.at_total_modifier() {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -2088,6 +2105,16 @@ impl<'a> Parser<'a> {
                     self.recover_member(member_index);
                     continue;
                 }
+                if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
+                    match self.parse_const(method_attrs, true) {
+                        Some(value) => methods.push(Function {
+                            visibility: method_visibility,
+                            ..value
+                        }),
+                        None => self.recover_member(member_index),
+                    }
+                    continue;
+                }
                 let total = self.parse_total_modifier("method");
                 let mut is_async = false;
                 let mut is_unsafe = false;
@@ -2245,6 +2272,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: None,
             is_total: false,
             is_default: false,
+            is_const: false,
             generics,
             params: Vec::new(),
             ret_type: target_ty,
@@ -2264,6 +2292,16 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_const_item(&mut self, attrs: Vec<Attribute>) -> Option<Function> {
+        let func = self.parse_const(attrs, true)?;
+        Some(Function {
+            name: encode_internal_const(&func.name),
+            is_const: false,
+            ..func
+        })
+    }
+
+    /// `const NAME: Type = value;`. In a trait the value can be missing.
+    fn parse_const(&mut self, attrs: Vec<Attribute>, needs_value: bool) -> Option<Function> {
         let start = self.current_span().start;
         self.bump(); // const
         let (const_name, _) = self.expect_ident("E1078", "expected constant name after `const`")?;
@@ -2273,21 +2311,24 @@ impl<'a> Parser<'a> {
             "expected ':' after const name",
         )?;
         let const_ty = self.parse_type()?;
-        self.expect(
-            |k| matches!(k, TokenKind::Eq),
-            "E1080",
-            "expected '=' in const declaration",
-        )?;
-        let expr = self.parse_expr()?;
+        let mut value = None;
+        if needs_value || !self.at_kind(|k| matches!(k, TokenKind::Semi)) {
+            self.expect(
+                |k| matches!(k, TokenKind::Eq),
+                "E1080",
+                "expected '=' in const declaration",
+            )?;
+            value = Some(self.parse_expr()?);
+        }
         let semi = self.expect(
             |k| matches!(k, TokenKind::Semi),
             "E1081",
             "expected ';' after const declaration",
         )?;
-        let expr_span = expr.span;
+        let value_span = value.as_ref().map_or(semi, |value| value.span);
 
         Some(Function {
-            name: encode_internal_const(&const_name),
+            name: const_name,
             visibility: Visibility::Private,
             attrs,
             is_async: false,
@@ -2298,6 +2339,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: None,
             is_total: false,
             is_default: false,
+            is_const: true,
             generics: Vec::new(),
             params: Vec::new(),
             ret_type: const_ty,
@@ -2309,8 +2351,8 @@ impl<'a> Parser<'a> {
             ensures_clause_count: 0,
             body: Block {
                 stmts: Vec::new(),
-                tail: Some(Box::new(expr)),
-                span: Span::new(expr_span.start, expr_span.end),
+                tail: value.map(Box::new),
+                span: value_span,
             },
             span: Span::new(start, semi.end),
         })
@@ -2499,6 +2541,7 @@ impl<'a> Parser<'a> {
             intrinsic_abi: None,
             is_total: false,
             is_default,
+            is_const: false,
             generics,
             params,
             ret_type,
@@ -3744,6 +3787,7 @@ impl<'a> Parser<'a> {
         let span = Span::new(start, end);
         Some(Expr {
             kind: ExprKind::Call {
+                is_path: false,
                 callee: Box::new(Expr::var(callee.to_string(), Span::new(start, op_end))),
                 args,
                 arg_names: Vec::new(),
@@ -4016,6 +4060,7 @@ impl<'a> Parser<'a> {
             let callee = format!("{}{}", CAST_BUILTIN_PREFIX, type_repr_text(&ty));
             expr = Expr {
                 kind: ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(Expr::var(callee, ty.span)),
                     args: vec![expr],
                     arg_names: Vec::new(),
@@ -4247,7 +4292,24 @@ impl<'a> Parser<'a> {
                     "E1312",
                     "expected ']' after explicit type arguments",
                 )?;
-                if types.is_empty() || !self.at_kind(|k| matches!(k, TokenKind::LParen)) {
+                let is_call = self.at_kind(|k| matches!(k, TokenKind::LParen));
+                // `Stack::SIZE::[Int]`
+                let names_member = matches!(&expr.kind, ExprKind::Var(name) if name.contains("::"));
+                if !types.is_empty() && !is_call && names_member {
+                    let span = Span::new(expr.span.start, close.end);
+                    expr = Expr {
+                        kind: ExprKind::Call {
+                            callee: Box::new(expr),
+                            args: Vec::new(),
+                            arg_names: Vec::new(),
+                            type_args: types,
+                            is_path: true,
+                        },
+                        span,
+                    };
+                    continue;
+                }
+                if types.is_empty() || !is_call {
                     self.diagnostics.push(Diagnostic::error(
                         "E1312",
                         if types.is_empty() {
@@ -4327,6 +4389,7 @@ impl<'a> Parser<'a> {
                 let span = Span::new(expr.span.start, close.end);
                 expr = Expr {
                     kind: ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(expr),
                         args,
                         arg_names,
@@ -4406,6 +4469,7 @@ impl<'a> Parser<'a> {
                 let span = Span::new(expr.span.start, close.end);
                 expr = Expr {
                     kind: ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(Expr::var(INDEX_BUILTIN.to_string(), span)),
                         args: vec![expr, index],
                         arg_names: Vec::new(),
@@ -4597,6 +4661,7 @@ impl<'a> Parser<'a> {
                 let span = Span::new(token.span.start, close.end);
                 Some(Expr {
                     kind: ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(Expr::var(VEC_LITERAL_BUILTIN.to_string(), span)),
                         args: items,
                         arg_names: Vec::new(),
@@ -5639,6 +5704,7 @@ impl<'a> Parser<'a> {
             some_body_stmts.push(Stmt::Expr {
                 expr: Expr {
                     kind: ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(self.make_var_expr(FOR_DISCARD_ITEM_BUILTIN, span)),
                         args: vec![
                             self.make_var_expr(item_name.clone(), span),
@@ -5707,6 +5773,7 @@ impl<'a> Parser<'a> {
                     pattern: None,
                     expr: Expr {
                         kind: ExprKind::Call {
+                            is_path: false,
                             callee: Box::new(self.make_var_expr("aic_for_next_iter", span)),
                             args: vec![self.make_var_expr(iter_name.clone(), span)],
                             arg_names: Vec::new(),
@@ -5739,6 +5806,7 @@ impl<'a> Parser<'a> {
                 pattern: None,
                 expr: Expr {
                     kind: ExprKind::Call {
+                        is_path: false,
                         callee: Box::new(self.make_var_expr("aic_for_into_iter", span)),
                         args: vec![iterable],
                         arg_names: Vec::new(),
@@ -5790,6 +5858,7 @@ impl<'a> Parser<'a> {
             op: None,
             expr: Expr {
                 kind: ExprKind::Call {
+                    is_path: false,
                     callee: Box::new(self.make_var_expr(FOR_RANGE_STEP_BUILTIN, bounds_span)),
                     args: vec![self.make_var_expr(cur_name.clone(), bounds_span)],
                     arg_names: Vec::new(),
@@ -6458,21 +6527,9 @@ impl<'a> Parser<'a> {
     /// Reports `type`/`const` members of a trait or impl block, which are not
     /// supported yet. Returns true when such a member starts at the current token.
     fn report_unsupported_associated_item(&mut self, container: &str) -> bool {
-        let (code, kind, help) = if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
-            (
-                "E1084",
-                "associated types",
-                "add a generic parameter to the trait instead, for example `trait Shape[T, Output]`",
-            )
-        } else if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
-            (
-                "E1085",
-                "associated constants",
-                "declare a method that returns the value, for example `fn max_size(self: T) -> Int;`, or use a module-level `const`",
-            )
-        } else {
+        if !self.at_kind(|k| matches!(k, TokenKind::KwType)) {
             return false;
-        };
+        }
         let span = match self.peek(1) {
             Some(token) if matches!(token.kind, TokenKind::Ident(_)) => {
                 Span::new(self.current_span().start, token.span.end)
@@ -6481,12 +6538,12 @@ impl<'a> Parser<'a> {
         };
         self.diagnostics.push(
             Diagnostic::error(
-                code,
-                format!("{kind} are not supported in {container} blocks yet"),
+                "E1084",
+                format!("associated types are not supported in {container} blocks yet"),
                 self.file,
                 span,
             )
-            .with_help(help),
+            .with_help("add a generic parameter to the trait instead, for example `trait Shape[T, Output]`"),
         );
         true
     }
@@ -9702,16 +9759,75 @@ fn main() -> Int { 0 }
     }
 
     #[test]
-    fn trait_associated_const_reports_e1085() {
-        for member in ["const MAX: Int;", "const MAX: Int = 3;"] {
-            let src = format!(
-                "trait Limits[T] {{\n    {member}\n    fn max(self: T) -> Int;\n}}\n\nfn main() -> Int {{ 0 }}\n"
-            );
+    fn a_trait_and_an_impl_can_have_constants() {
+        let src = r#"
+trait Limits[T] {
+    const MAX: Int;
+    /// The smallest one.
+    const MIN: Int = 3;
+    fn max(self: T) -> Int;
+}
+struct Sq { s: Int }
+impl Limits[Sq] { const MAX: Int = 9; fn max(self: Sq) -> Int { 1 } }
+impl Sq { pub const SIDES: Int = 4; }
+"#;
+        let (program, codes) = parse_terminating(src);
+        assert!(codes.is_empty(), "codes={codes:?}");
+        let program = program.expect("program");
+        let members = |item: &Item| -> Vec<_> {
+            let methods = match item {
+                Item::Trait(def) => &def.methods,
+                Item::Impl(def) => &def.methods,
+                _ => panic!("expected a trait or an impl"),
+            };
+            let methods = methods.iter();
+            methods
+                .map(|it| (it.name.clone(), it.is_const, it.is_default))
+                .collect()
+        };
+        let member = |name: &str, is_const, is_default| (name.to_string(), is_const, is_default);
+        assert_eq!(
+            members(&program.items[0]),
+            [
+                member("MAX", true, false),
+                member("MIN", true, true),
+                member("max", false, false)
+            ]
+        );
+        let of_impl = [member("MAX", true, false), member("max", false, false)];
+        assert_eq!(members(&program.items[2]), of_impl);
+        assert_eq!(members(&program.items[3]), [member("SIDES", true, false)]);
+    }
+
+    #[test]
+    fn a_constant_of_an_impl_has_a_value() {
+        for member in ["const MAX: Int;", "const MAX = 3;", "const: Int = 3;"] {
+            let src =
+                format!("struct Sq {{ s: Int }}\nimpl Sq {{ {member} fn one() -> Int {{ 1 }} }}\n");
             let (program, codes) = parse_terminating(&src);
-            assert_eq!(codes, vec!["E1085"], "member={member}");
+            assert!(!codes.is_empty(), "member={member}");
             let program = program.expect("program");
-            assert_eq!(item_names(&program), vec!["trait Limits", "fn main"]);
+            assert_eq!(item_names(&program), vec!["struct Sq", "impl Sq"]);
         }
+    }
+
+    #[test]
+    fn a_path_with_type_arguments_names_a_constant_without_parentheses() {
+        let (program, codes) = parse_terminating("fn f() -> Int { Stack::SIZE::[Int] + 1 }\n");
+        assert!(codes.is_empty(), "codes={codes:?}");
+        let program = program.expect("program");
+        let Item::Function(func) = &program.items[0] else {
+            panic!("expected a function");
+        };
+        let Some(ExprKind::Binary { lhs, .. }) = func.body.tail.as_ref().map(|it| &it.kind) else {
+            panic!("expected a sum");
+        };
+        assert!(matches!(
+            &lhs.kind,
+            ExprKind::Call { is_path: true, args, type_args, .. } if args.is_empty() && type_args.len() == 1
+        ));
+        let (_, codes) = parse_terminating("fn f() -> Int { size::[Int] }\n");
+        assert_eq!(codes, vec!["E1312"]);
     }
 
     #[test]
@@ -9785,7 +9901,7 @@ impl Sq {
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1084", "E1085"]);
+        assert_eq!(codes, vec!["E1084"]);
         let program = program.expect("program");
         assert_eq!(
             item_names(&program),
@@ -9794,7 +9910,7 @@ fn main() -> Int { 0 }
         let Item::Impl(imp) = &program.items[1] else {
             panic!("expected impl");
         };
-        assert_eq!(imp.methods.len(), 1);
+        assert_eq!(imp.methods.len(), 2);
     }
 
     #[test]

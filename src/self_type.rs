@@ -4,13 +4,16 @@
 //! pass knows it. In a trait, `Self` is a type parameter and stays.
 
 use crate::ast;
+use crate::ir;
 use crate::parser::STRUCT_LET_TMP_PREFIX;
 
 const SELF_TYPE: &str = "Self";
+const SELF_PATH: &str = "Self::";
 
 /// `method` of an `impl` for `target`, with the type in place of `Self`.
 /// `target_name` is the name of the type without type arguments, for
-/// `Self::make(1)` and `Self { n: 1 }`.
+/// `Self::make(1)` and `Self { n: 1 }`. A path keeps `Self` when the type has type
+/// arguments; see [`with_self_paths`].
 pub fn without_self(
     method: &ast::Function,
     target: &ast::TypeExpr,
@@ -32,12 +35,33 @@ pub fn without_self(
     method
 }
 
+/// Writes `Stack[T]::make` for each `Self::make` in `func`, a method of an `impl` for
+/// `target`. A path of the program cannot have the type arguments, so the checker knows
+/// that this one means the function for `Stack[T]` and no other.
+pub fn with_self_paths(func: &mut ir::Function, target: &str) {
+    let mut rename = |expr: &mut ir::Expr| {
+        if let ir::ExprKind::Var(name) = &mut expr.kind {
+            if let Some(member) = name.strip_prefix(SELF_PATH) {
+                *name = format!("{target}::{member}");
+            }
+        }
+    };
+    ir::visit_block_mut(&mut func.body, &mut rename);
+    for clause in func.requires.iter_mut().chain(&mut func.ensures) {
+        ir::visit_expr_mut(clause, &mut rename);
+    }
+}
+
 struct SelfType<'a> {
     target: &'a ast::TypeExpr,
     target_name: &'a str,
 }
 
 impl SelfType<'_> {
+    fn has_type_args(&self) -> bool {
+        matches!(&self.target.kind, ast::TypeKind::Named { args, .. } if !args.is_empty())
+    }
+
     fn ty(&self, ty: &mut ast::TypeExpr) {
         if let ast::TypeKind::Named { name, args } = &mut ty.kind {
             if name == SELF_TYPE && args.is_empty() {
@@ -103,6 +127,7 @@ impl SelfType<'_> {
                 Some(SELF_TYPE) => {
                     *name = format!("{}{}", ast::CAST_BUILTIN_PREFIX, self.target_name)
                 }
+                _ if name.starts_with(SELF_PATH) && self.has_type_args() => {}
                 _ => self.name(name),
             },
             TemplateLiteral { args, .. } => args.iter_mut().for_each(|arg| self.expr(arg)),

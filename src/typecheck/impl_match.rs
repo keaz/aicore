@@ -241,6 +241,16 @@ impl ImplTable {
     }
 }
 
+/// An `impl` block as the one for a type.
+pub(super) struct ImplFor {
+    /// What its type parameters are.
+    pub(super) params: BTreeMap<String, String>,
+    /// The type arguments of its trait, or the type of an inherent `impl`.
+    pub(super) types: Vec<String>,
+    /// Whether its bounds hold.
+    pub(super) holds: bool,
+}
+
 /// The answer to a question about a type that can have open parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Holds {
@@ -432,6 +442,26 @@ impl Checker<'_> {
             .of_trait(name)
             .find(holds)
             .map(|head| head.item)
+    }
+
+    /// The `impl` with the index `item` as the one for the type `ty`. `None` when its
+    /// head is for other types.
+    pub(super) fn impl_for_type(&self, item: usize, ty: &str) -> Option<ImplFor> {
+        let head = self.impl_table.head(item)?;
+        let mut args = vec![self.read_type(ty)];
+        args.resize(head.types.len().max(1), Type::Unknown);
+        let (types, holds) = self.head_holds(head, &args, &Vars::default())?;
+        let unknown = |_| UNKNOWN.to_string();
+        let types: Vec<_> = types.iter().map(|ty| ty.text(&unknown)).collect();
+        let text_of = |ty: &Type| ty.text(&|var| types[var].clone());
+        Some(ImplFor {
+            types: head.types.iter().map(text_of).collect(),
+            params: (head.params.iter())
+                .map(|(name, _)| name.clone())
+                .zip(types.iter().cloned())
+                .collect(),
+            holds: holds != Holds::No,
+        })
     }
 
     /// The bounds of the `impl` with the index `item` for a value of the type `ty`:

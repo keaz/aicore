@@ -61,6 +61,9 @@ fn code_names(func: &ir::Function, param: &str, types: &Types) -> bool {
     let mut found = block_has_name(&func.body);
     let mut visit = |expr: &ir::Expr| {
         found |= match &expr.kind {
+            // `Self::size()` in an `impl` for `Stack[T]` says `Stack[T]::size` in any
+            // case. The function that it runs has a place for `T` of its own.
+            ir::ExprKind::Var(name) if name.contains("]::") => false,
             ir::ExprKind::Var(name) | ir::ExprKind::StructInit { name, .. } => names(name, param),
             ir::ExprKind::Call { type_args, .. } => type_args.iter().any(has_name),
             ir::ExprKind::Closure {

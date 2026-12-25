@@ -163,9 +163,11 @@ impl TemplateLowerer {
                 arg_names,
                 symbol,
                 type_args,
+                is_path,
             } => ir::Expr {
                 node: expr.node,
                 kind: ir::ExprKind::Call {
+                    is_path: *is_path,
                     callee: Box::new(self.lower_expr(callee)),
                     args: args.iter().map(|arg| self.lower_expr(arg)).collect(),
                     arg_names: arg_names.clone(),
@@ -413,6 +415,7 @@ impl TemplateLowerer {
         ir::Expr {
             node,
             kind: ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(self.make_var(callee_name, span)),
                 args,
                 arg_names: Vec::new(),

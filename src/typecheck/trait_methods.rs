@@ -9,6 +9,7 @@
 //! A method that an `impl` inherits from the default body in the trait is a method
 //! like the others here (`ir_builder::default_methods`).
 
+use super::associated::ImplItem;
 use super::impl_match::ImplHead;
 use super::supertraits::TraitRef;
 use super::*;
@@ -201,6 +202,31 @@ impl Checker<'_> {
             }
         }
         methods
+    }
+
+    /// The functions and constants `member` of the `impl` blocks whose heads are for
+    /// the type `ty`.
+    pub(super) fn impl_items_for(&self, ty: &str, member: &str) -> Vec<ImplItem> {
+        let own = format!("{}::{member}", Self::unqualified_name(base_type_name(ty)));
+        let names = [own, name_of_blanket_method(member)];
+        let methods = names.iter().filter_map(|name| self.impl_methods.get(name));
+        let fits = methods.flatten().filter_map(|method| {
+            let head = self.impl_for_type(method.item, ty)?;
+            let function = (method.module.clone(), method.function.clone());
+            let name = method.trait_name.as_ref();
+            Some(ImplItem {
+                is_const: self.module_functions.get(&function)?.is_const,
+                function,
+                of_trait: name.map(|name| TraitRef {
+                    name: Self::unqualified_name(name).to_string(),
+                    args: head.types,
+                }),
+                params: head.params,
+                holds: head.holds,
+                is_seen: self.sees_method(method),
+            })
+        });
+        fits.collect()
     }
 
     /// See `ir::Program::trait_method_impls`.
@@ -467,6 +493,32 @@ impl Checker<'_> {
         trait_info.is_some_and(|(_, info)| info.module == ITERATOR_MODULE)
     }
 
+    /// The paths that name one of the functions `name` (`Type::member`), and whether
+    /// they are constants. `None` when a value can say which one it is, as the receiver
+    /// of a method.
+    fn forms_without_receiver(&self, name: &str) -> Option<(Vec<String>, bool)> {
+        let member = method_name_key(name);
+        let mut forms = Vec::new();
+        let mut is_const = false;
+        for method in self.impl_methods.get(name)? {
+            let function = (method.module.clone(), method.function.clone());
+            let sig = self.module_functions.get(&function)?;
+            if sig.param_names.first().is_some_and(|it| it == "self") {
+                return None;
+            }
+            is_const |= sig.is_const;
+            if let ir::Item::Impl(def) = &self.program.items[method.item] {
+                let args = def.trait_args.iter().filter_map(|ty| self.types.get(ty));
+                let of = TraitRef {
+                    name: def.trait_name.clone(),
+                    args: args.cloned().collect(),
+                };
+                forms.extend((!def.is_inherent).then(|| of.form_of_member(member)));
+            }
+        }
+        Some((forms, is_const))
+    }
+
     /// `E2104` for a method that several `impl` blocks have.
     pub(super) fn report_ambiguous_method(
         &mut self,
@@ -475,6 +527,18 @@ impl Checker<'_> {
         span: crate::span::Span,
     ) {
         let (ty, method) = name.rsplit_once("::").unwrap_or(("", name));
+        if let Some((forms, is_const)) = self.forms_without_receiver(name) {
+            let traits: BTreeSet<_> = offers
+                .iter()
+                .filter_map(|offer| match offer {
+                    Offer::Trait { name, .. } => Some(name.clone()),
+                    Offer::Inherent(_) => None,
+                })
+                .collect();
+            let traits: Vec<_> = traits.into_iter().collect();
+            self.report_two_traits(name, &traits, &forms, is_const, span);
+            return;
+        }
         let mut shown: Vec<_> = offers
             .iter()
             .map(|offer| match offer {
@@ -616,6 +680,7 @@ impl Checker<'_> {
         let synthetic = ir::Expr {
             node: call_expr.node,
             kind: ir::ExprKind::Call {
+                is_path: false,
                 callee: Box::new(ir::Expr {
                     node: call_expr.node,
                     kind: ir::ExprKind::Var(name),

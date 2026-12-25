@@ -851,6 +851,11 @@ fn render_signature(
     generics: &[ir::GenericParam],
     types: &BTreeMap<ir::TypeId, String>,
 ) -> String {
+    if func.is_const {
+        let name = func.name.rsplit("::").next().unwrap_or(&func.name);
+        let ty = types.get(&func.ret_type).map_or("<?>", String::as_str);
+        return format!("const {name}: {ty}");
+    }
     let generics = render_generic_params(generics);
 
     let params = func
@@ -950,6 +955,7 @@ fn render_trait_signature(
         .iter()
         .map(|method| {
             let end = match method.default_method.is_of_trait() {
+                true if method.is_const => " = ..;",
                 true => " { .. }",
                 false => ";",
             };

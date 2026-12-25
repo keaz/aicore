@@ -969,6 +969,10 @@ fn render_function_signature(
     requires: Option<&str>,
     ensures: Option<&str>,
 ) -> String {
+    if function.is_const {
+        let ty = render_type_expr(&function.ret_type);
+        return format!("const {}: {ty}", function.name);
+    }
     let params = function
         .params
         .iter()

@@ -285,18 +285,20 @@ impl ConstEvalError {
 /// Result of looking up a referenced constant.
 pub enum ConstLookup {
     Value(ConstValue),
-    /// The constant failed to evaluate and that failure was already reported.
+    /// The constant failed to evaluate, which is reported already, or its value
+    /// depends on a type parameter.
     Failed,
     Unknown,
 }
 
 /// Evaluates `expr`. `expected` is the number kind of the slot the value is
-/// stored into; unsuffixed literals take it. `lookup` resolves references to
-/// other constants. `Ok(None)` means a referenced constant already failed.
+/// stored into; unsuffixed literals take it. `lookup` resolves the names and paths
+/// of other constants. `Ok(None)` means that a referenced constant already failed, or
+/// that its value depends on a type parameter.
 pub fn eval_expr(
     expr: &ir::Expr,
     expected: Option<NumKind>,
-    lookup: &mut dyn FnMut(&str) -> ConstLookup,
+    lookup: &mut dyn FnMut(&ir::Expr) -> ConstLookup,
 ) -> Result<Option<ConstValue>, ConstEvalError> {
     let value = match &expr.kind {
         ir::ExprKind::Int(value, meta) => {
@@ -315,14 +317,24 @@ pub fn eval_expr(
         ir::ExprKind::Char(value) => ConstValue::Char(*value),
         ir::ExprKind::String(value) => ConstValue::String(value.clone()),
         ir::ExprKind::Unit => ConstValue::Unit,
-        ir::ExprKind::Var(name) => match lookup(name) {
+        ir::ExprKind::Var(_) | ir::ExprKind::Call { is_path: true, .. } => match lookup(expr) {
             ConstLookup::Value(value) => value,
             ConstLookup::Failed => return Ok(None),
             ConstLookup::Unknown => {
+                let name = match &expr.kind {
+                    ir::ExprKind::Call { callee, .. } => &callee.kind,
+                    name => name,
+                };
+                let ir::ExprKind::Var(name) = name else {
+                    return Err(ConstEvalError {
+                        kind: ConstEvalErrorKind::UnsupportedExpr(expr_form_name(name)),
+                        span: expr.span,
+                    });
+                };
                 return Err(ConstEvalError {
                     kind: ConstEvalErrorKind::UnknownConst(name.clone()),
                     span: expr.span,
-                })
+                });
             }
         },
         ir::ExprKind::Unary {
@@ -831,7 +843,7 @@ mod tests {
     }
 
     fn eval(e: &Expr, slot: Option<IntKind>) -> Result<ConstValue, ConstEvalErrorKind> {
-        let mut lookup = |_: &str| ConstLookup::Unknown;
+        let mut lookup = |_: &ir::Expr| ConstLookup::Unknown;
         let slot = slot.map(NumKind::Int);
         eval_expr(e, slot, &mut lookup)
             .and_then(|value| fit_to_slot(value.expect("value"), slot, e.span))
@@ -1071,8 +1083,8 @@ mod tests {
     #[test]
     fn float32_is_rounded_after_each_operation() {
         let float = |value| expr(ExprKind::Float(value, None));
-        let mut lookup = |name: &str| match name {
-            "P" => ConstLookup::Value(ConstValue::Float {
+        let mut lookup = |e: &ir::Expr| match &e.kind {
+            ExprKind::Var(name) if name == "P" => ConstLookup::Value(ConstValue::Float {
                 value: 16777216.0,
                 width: Some(FloatLiteralWidth::W32),
             }),
@@ -1121,8 +1133,8 @@ mod tests {
     #[test]
     fn references_use_the_lookup() {
         let var = expr(ExprKind::Var("K".to_string()));
-        let mut lookup = |name: &str| match name {
-            "K" => ConstLookup::Value(ConstValue::Int {
+        let mut lookup = |e: &ir::Expr| match &e.kind {
+            ExprKind::Var(name) if name == "K" => ConstLookup::Value(ConstValue::Int {
                 value: ExactInt::from(5_u128),
                 kind: Some(I8),
             }),
@@ -1133,9 +1145,9 @@ mod tests {
             eval_expr(&sum, None, &mut lookup).map_err(|e| e.kind),
             Err(ConstEvalErrorKind::Overflow { kind: I8 })
         );
-        let mut failed = |_: &str| ConstLookup::Failed;
+        let mut failed = |_: &ir::Expr| ConstLookup::Failed;
         assert_eq!(eval_expr(&var, None, &mut failed), Ok(None));
-        let mut unknown = |_: &str| ConstLookup::Unknown;
+        let mut unknown = |_: &ir::Expr| ConstLookup::Unknown;
         assert_eq!(
             eval_expr(&var, None, &mut unknown).map_err(|e| e.kind),
             Err(ConstEvalErrorKind::UnknownConst("K".to_string()))
