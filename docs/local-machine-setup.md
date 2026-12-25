@@ -10,6 +10,23 @@ Install these tools first:
 - `clang` available in `PATH`
 - `make`
 - `python3`
+- OpenSSL 3 or 4 with its headers, and `pkg-config`, for programs that use `std.tls`
+
+Install Rust with [rustup](https://rustup.rs). The commands for the other tools depend on the system.
+
+macOS, with [Homebrew](https://brew.sh) for OpenSSL:
+
+```bash
+xcode-select --install
+brew install pkgconf openssl
+```
+
+Debian or Ubuntu:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential clang python3 pkg-config libssl-dev
+```
 
 Quick checks:
 
@@ -19,7 +36,20 @@ cargo --version
 clang --version
 make --version
 python3 --version
+pkg-config --modversion openssl
 ```
+
+Without the last one, `aic` still builds and runs programs, but the functions of `std.tls` return `TlsError::ProtocolError`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
+
+### Optional: `z3`
+
+Only `aic check --solver` needs the program `z3`, in `PATH` and in version 5.5.0. Other versions give the error `E4009`. Download it from the [z3 5.5.0 release](https://github.com/Z3Prover/z3/releases/tag/z3-5.5.0), then check it:
+
+```bash
+z3 --version
+```
+
+[Contracts](reference/contracts.md) explains what the option does.
 
 ## 2. Build the CLI
 
@@ -117,6 +147,14 @@ When the message says that the folder has other files, choose a folder for `std`
 export AIC_HOME="$HOME/.aic"
 # or
 export AIC_STD_ROOT="$HOME/.aic/toolchains/manual/std"
+```
+
+### `std.tls` functions return `TlsError::ProtocolError`
+
+`aic` found no OpenSSL when it compiled the program. If `pkg-config --modversion openssl` prints no version, install the packages from section 1. If OpenSSL is installed with Homebrew and `pkg-config` still does not find it, name its folder, and compile the program again:
+
+```bash
+export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 ```
 
 ### `std.*` imports fail
