@@ -559,6 +559,7 @@ static int aic_rt_handle_is_current(int64_t handle, uint32_t use) {
  */
 #define AIC_RT_EXIT_STACK_OVERFLOW 70
 #define AIC_RT_EXIT_OUT_OF_MEMORY 71
+#define AIC_RT_EXIT_CAPTURE_LIMIT 72
 
 /* Ends the process with a message. It needs no memory, and a signal handler can
  * call it. */
@@ -3087,6 +3088,31 @@ static int aic_rt_mock_no_real_io(void) {
     return aic_rt_mock_truthy("AIC_TEST_NO_REAL_IO");
 }
 
+/* The most bytes that a program may have in one captured output. A loop that prints
+ * would fill the memory. `src/test_program/run.rs` has the same limit for the real
+ * outputs, and knows the exit code and the message. */
+#define AIC_RT_CAPTURE_LIMIT ((size_t)64 * 1024 * 1024)
+/* How much of each captured output the program shows then. */
+#define AIC_RT_CAPTURE_SHOWN ((size_t)8 * 1024 + 1)
+
+static void aic_rt_mock_show_start(const AicRtMockBuffer* buf, FILE* out) {
+    size_t len = buf->len < AIC_RT_CAPTURE_SHOWN ? buf->len : AIC_RT_CAPTURE_SHOWN;
+    if (len > 0 && aic_rt_mock_no_real_io()) {
+        (void)fwrite(buf->data, 1, len, out);
+        (void)fflush(out);
+    }
+}
+
+/* This is not a panic, like the end of the memory. */
+static _Noreturn AIC_RT_COLD void aic_rt_mock_stop_over_limit(void) {
+    aic_rt_mock_show_start(&aic_rt_mock_stdout, stdout);
+    aic_rt_mock_show_start(&aic_rt_mock_stderr, stderr);
+    aic_rt_stop(
+        "\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\n",
+        AIC_RT_EXIT_CAPTURE_LIMIT
+    );
+}
+
 static int aic_rt_mock_buffer_reserve(AicRtMockBuffer* buf, size_t needed) {
     if (buf == NULL) {
         return 0;
@@ -3124,10 +3150,10 @@ static int aic_rt_mock_buffer_append(AicRtMockBuffer* buf, const char* ptr, size
         return 0;
     }
 
-    size_t needed = buf->len + len;
-    if (needed < buf->len) {
-        return 0;
+    if (len > AIC_RT_CAPTURE_LIMIT - buf->len) {
+        aic_rt_mock_stop_over_limit();
     }
+    size_t needed = buf->len + len;
     if (!aic_rt_mock_buffer_reserve(buf, needed)) {
         return 0;
     }

@@ -53,7 +53,8 @@ Anywhere else these attributes, like an unknown one (`#[tset]`), are `E1376`:
 
 A test may run for 60 seconds. Then `aic test` stops it, and it fails with
 `the test did not end within 60s and was stopped`. `--timeout <SECONDS>` sets
-another limit, and `--timeout 0` none. `examples/test/endless_loop.aic` shows it:
+another limit, and `--timeout 0` none. A test that writes more than 64 MiB is
+stopped too. `examples/test/endless_loop.aic` shows the first case:
 
 ```bash
 ! cargo run --quiet --bin aic -- test examples/test/endless_loop.aic --timeout 2

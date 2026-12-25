@@ -11,6 +11,13 @@ use std::time::{Duration, Instant};
 /// The most bytes that a program may write to one of its two outputs. A loop that
 /// prints would fill the memory long before its time is over.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+/// How a program ends whose captured output (`AIC_TEST_IO_CAPTURE`) is longer than
+/// [`MAX_OUTPUT`]: the exit code, and the end of its standard error. The text of a
+/// panic can be the same, but not with this code. Both are from
+/// `src/codegen/runtime/part01.c`.
+const CAPTURE_LIMIT_EXIT: i32 = 72;
+const CAPTURE_LIMIT_MESSAGE: &str =
+    "\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\n";
 /// How much of the output an error shows.
 const SHOWN_CHARS: usize = 2_000;
 
@@ -23,7 +30,8 @@ pub(crate) enum RunError {
         limit: Duration,
         output: String,
     },
-    /// The program wrote more than [`MAX_OUTPUT`].
+    /// The program wrote more than [`MAX_OUTPUT`], to an output or to its own copy
+    /// of one.
     TooMuch {
         output: String,
     },
@@ -85,8 +93,10 @@ pub(super) fn run(command: &mut Command, limit: Option<Duration>) -> Result<Outp
         let outputs = outputs.map(|(name, text)| format!("\n{name}:\n{text}"));
         outputs.collect::<String>()
     };
+    let has_stopped_itself = status.code() == Some(CAPTURE_LIMIT_EXIT)
+        && stderr.remove_end(CAPTURE_LIMIT_MESSAGE.as_bytes());
     match limit {
-        _ if stdout.is_too_long() || stderr.is_too_long() => {
+        _ if has_stopped_itself || stdout.is_too_long() || stderr.is_too_long() => {
             Err(RunError::TooMuch { output: output() })
         }
         Some(limit) if !is_in_time => Err(RunError::TooLong {
@@ -161,6 +171,17 @@ impl Stream {
 
     fn is_too_long(&self) -> bool {
         self.bytes.lock().expect("output of a test").len() > MAX_OUTPUT
+    }
+
+    /// Removes `end` when the output has it.
+    fn remove_end(&self, end: &[u8]) -> bool {
+        let mut bytes = self.bytes.lock().expect("output of a test");
+        let has_end = bytes.ends_with(end);
+        if has_end {
+            let len = bytes.len() - end.len();
+            bytes.truncate(len);
+        }
+        has_end
     }
 
     /// The first characters, for an error.

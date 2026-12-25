@@ -289,9 +289,14 @@ Time limit:
 - `--timeout` is the most time for one run of a test program. The time of the compiler does not count.
   A property test runs its program once for each set of values, and each run has the limit.
 - A test that takes longer is stopped and fails, also one with `#[should_panic]`. `details` says
-  `the test did not end within 60s and was stopped` and shows the start of what the program wrote.
-  For a property test it has the values too; the runner does not look for smaller ones.
-- A test that writes more than 64 MiB to one of its outputs is stopped and fails too.
+  `the test did not end within 60s and was stopped`. For a property test it has the values too; the
+  runner does not look for smaller ones. For a fixture it shows the start of the standard error, and
+  of the standard output as far as the program has sent it. The text of attribute and property tests
+  stays inside of the program (`AIC_TEST_IO_CAPTURE`), so it is lost.
+- A test that writes more than 64 MiB to one of its outputs is stopped and fails too, also one with
+  `#[should_panic]`. `details` says `the test wrote more than 64 MiB and was stopped` and shows the
+  start of the text for all kinds of tests. Text that a test takes out with `mock_writer_take` does
+  not count any more.
 - A process that the test started and did not wait for goes on. When it keeps the output of the test open,
   the runner waits for it until the limit; the result is the one of the test.
 

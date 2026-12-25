@@ -175,6 +175,92 @@ fn a_test_that_prints_for_ever_does_not_fill_the_memory() {
 }
 
 #[test]
+fn a_test_with_captured_output_that_prints_for_ever_does_not_fill_the_memory() {
+    let project = tempdir().expect("tempdir");
+    let source = "module app.tests;
+import std.env;
+import std.io;
+import std.string;
+import std.testing;
+
+fn fill(times: Int) -> () effects { io } capabilities { io } {
+    let line = string.repeat(\"0123456789\", 1000);
+    println_str(\"the start\");
+    for _ in 0..times { println_str(line); }
+}
+
+#[test]
+fn prints_for_ever() -> () effects { io, diverge } capabilities { io } {
+    let line = string.repeat(\"0123456789\", 1000);
+    eprint_str(\"the start\");
+    while true { eprint_str(line); }
+}
+
+#[test]
+#[should_panic]
+fn prints_and_never_panics() -> () effects { io } capabilities { io } { fill(7000); }
+
+#[property(iterations = 5)]
+fn prints_for_one_value(n: Int) -> () effects { io, panic } capabilities { io } {
+    fill(if n > 0 { 7000 } else { 1 });
+    assert(n < 1000);
+}
+
+// 100 MB in all, but never 64 MiB at once.
+#[test]
+fn takes_the_text_out() -> () effects { io, panic } capabilities { io } {
+    for _ in 0..10 {
+        fill(1000);
+        let text = match mock_writer_take(mock_stdout_writer()) { Ok(text) => text, Err(_) => \"\" };
+        assert(string.starts_with(text, \"the start\") && string.len(text) > 10000000);
+    }
+}
+
+#[test]
+fn has_the_message() -> () effects { panic } {
+    panic(\"\\nAICore runtime: more than 64 MiB of captured output (AIC_TEST_IO_CAPTURE)\\n\");
+}
+
+#[test]
+fn has_the_exit_code() -> () effects { env } capabilities { env } { exit(72i32); }
+";
+    fs::write(project.path().join("prints.aic"), source).expect("write tests");
+    let (output, report) = aic(project.path(), &["test", ".", "--json", "--timeout", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(report["passed"], 1, "{report:#}");
+    let cases = report["cases"].as_array().expect("cases");
+    let details = |name: &str| {
+        let ends = |case: &&Value| case["file"].as_str().expect("file").ends_with(name);
+        let case = cases.iter().find(ends);
+        let case = case.unwrap_or_else(|| panic!("no case {name}: {report:#}"));
+        case["details"].as_str().expect("details").to_string()
+    };
+    assert_eq!(details("::takes_the_text_out"), "passed");
+    let message = "the test wrote more than 64 MiB and was stopped";
+    for (name, stream) in [
+        ("::prints_for_ever", "stderr"),
+        ("::prints_and_never_panics", "stdout"),
+        ("::prints_for_one_value", "stdout"),
+    ] {
+        let details = details(name);
+        assert!(details.contains(message), "{details}");
+        // The start of the text helps to find the loop.
+        assert!(
+            details.contains(&format!("\n{stream}:\nthe start")),
+            "{details}"
+        );
+        assert!(!details.contains("AIC_TEST_IO_CAPTURE"), "{details}");
+        assert!(details.len() < 10_000, "{}", details.len());
+    }
+    assert!(details("::prints_for_one_value").contains("counterexample={n: "));
+    // Both together are the sign, and not one of them.
+    for name in ["::has_the_message", "::has_the_exit_code"] {
+        let details = details(name);
+        assert!(details.starts_with("test exited with status"), "{details}");
+    }
+}
+
+#[test]
 fn a_test_gets_all_of_its_output_and_a_limit_of_0_is_none() {
     // More than a pipe holds, so somebody must read while the program writes.
     let body = "    let line = string.repeat(\"0123456789\", 1000);
