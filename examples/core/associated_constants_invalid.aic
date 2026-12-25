@@ -1,0 +1,48 @@
+module examples.core.associated_constants_invalid;
+
+trait Packet[T] {
+    const SIZE: Int;
+}
+
+trait Frame[T] {
+    const SIZE: Int;
+}
+
+struct Header {
+    id: Int,
+}
+
+struct Body {
+    id: Int,
+}
+
+// The constant `SIZE` has no value (E1345).
+impl Packet[Header];
+
+// The trait declares an `Int` (E1348).
+impl Frame[Header] {
+    const SIZE: String = "12";
+}
+
+impl Packet[Body] {
+    const SIZE: Int = Body::HALF * 2;
+}
+
+// Each of the two values needs the other one (E1347).
+impl Body {
+    const HALF: Int = Body::SIZE / 2;
+}
+
+// No bound of `T` has a constant `LENGTH` (E1346).
+fn length[T: Packet](x: T) -> Int {
+    T::LENGTH
+}
+
+// Both bounds have a constant `SIZE` (E1347). `Packet::SIZE::[T]` names one.
+fn size[T: Packet + Frame](x: T) -> Int {
+    T::SIZE
+}
+
+fn main() -> Int {
+    0
+}

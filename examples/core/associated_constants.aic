@@ -1,0 +1,91 @@
+module examples.core.associated_constants;
+
+import std.io;
+import std.vec;
+
+// A trait can declare constants. Each `impl` gives them a value, unless the trait
+// has a default value.
+trait Packet[T] {
+    /// The size in bytes.
+    const SIZE: Int;
+    const NAME: String = "packet";
+    const BITS: Int = Self::SIZE * 8;
+
+    /// A function without `self` belongs to the type too.
+    fn empty() -> T;
+}
+
+struct Header {
+    id: Int,
+}
+
+struct Body {
+    text: String,
+}
+
+impl Packet[Header] {
+    const SIZE: Int = 12;
+    const NAME: String = "header";
+
+    fn empty() -> Header {
+        Header {id: 0}
+    }
+}
+
+impl Packet[Body] {
+    const SIZE: Int = 20;
+
+    fn empty() -> Body {
+        Body {text: ""}
+    }
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+// The value can use the constants of the type parameters.
+impl[A: Packet, B: Packet] Packet[Pair[A, B]] {
+    const SIZE: Int = A::SIZE + B::SIZE;
+
+    fn empty() -> Pair[A, B] {
+        Pair {first: A::empty(), second: B::empty()}
+    }
+}
+
+// An `impl` without a trait can have constants too.
+impl Header {
+    pub const FIRST_ID: Int = 100;
+
+    fn next(self: Header) -> Header {
+        Header {id: self.id + Header::FIRST_ID}
+    }
+}
+
+// A generic function uses what the bound promises.
+fn describe[T: Packet]() -> String {
+    f"{T::NAME}: {T::SIZE} bytes, {T::BITS} bits"
+}
+
+fn buffer_size[T: Packet](count: Int) -> Int {
+    count * T::SIZE
+}
+
+// A constant of the module can use them.
+const FRAME: Int = Header::SIZE + Body::SIZE;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(describe::[Header]());
+    println_str(describe::[Pair[Header, Body]]());
+
+    let pair: Pair[Header, Body] = Packet::empty::[Pair[Header, Body]]();
+    println_int(pair.first.next().id);
+
+    // `Packet::SIZE::[..]` names the trait and the type.
+    println_int(Packet::SIZE::[Pair[Body, Body]]);
+    println_int(FRAME);
+
+    println_int(buffer_size::[Header](3) + 6);
+    0
+}
