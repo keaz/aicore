@@ -71,4 +71,68 @@ impl Checker<'_> {
         let info = self.resolution.traits.get(&method.of.name);
         info.is_some_and(|info| info.module == ITERATOR_MODULE)
     }
+
+    /// Whether the binding `pending` with the open type `ty` belongs to a loop: it is a
+    /// hidden one, or a loop over it told already that the type is not known. Reports
+    /// the loop once, with the words of the program. After an earlier error the type can
+    /// be open because of it, so there is no second error.
+    pub(super) fn is_of_open_loop(
+        &mut self,
+        pending: &PendingLet<'_>,
+        ty: &str,
+        scope: &BTreeMap<String, String>,
+    ) -> bool {
+        if self.open_loop_values.remove(&pending.name) {
+            return true;
+        }
+        let is_open = |name: &String| {
+            scope
+                .get(name)
+                .is_some_and(|ty| contains_unresolved_type(ty))
+        };
+        let is_iter = pending.name.starts_with(FOR_ITER_BINDING_PREFIX);
+        if let Some(id) = pending.name.strip_prefix(FOR_STEP_BINDING_PREFIX) {
+            if is_open(&format!("{FOR_ITER_BINDING_PREFIX}{id}")) {
+                return true;
+            }
+        } else if !is_iter {
+            return false;
+        }
+        if self.error_count() > 0 {
+            return true;
+        }
+        // `LazyIter[T, Vec[T]]` steps through a `Vec[T]`, and so does its `IterStep`.
+        let is_of_std = matches!(base_type_name(ty), "LazyIter" | "IterStep");
+        let args = extract_generic_args(ty).filter(|_| is_of_std);
+        let collection = args.and_then(|args| args.into_iter().nth(1));
+        let example = collection.as_deref().unwrap_or(ty).replace("<?>", "Int");
+        let value = match &pending.expr.kind {
+            ir::ExprKind::Call { args, .. } if is_iter => args.first(),
+            _ => None,
+        };
+        let name = value.and_then(|value| match &value.kind {
+            ir::ExprKind::Var(name) => Some(name).filter(|name| is_open(name)),
+            _ => None,
+        });
+        let (items, help) = match name {
+            Some(name) => {
+                self.open_loop_values.insert(name.clone());
+                (
+                    format!("of '{name}'"),
+                    format!("write the type at the binding: `let {name}: {example} = ..;`"),
+                )
+            }
+            None => (
+                "of this `for` loop".to_string(),
+                format!(
+                    "bind the value with its type before the loop: `let items: {example} = ..;`"
+                ),
+            ),
+        };
+        let message = format!("cannot infer the type of the items {items}");
+        let span = value.map_or(pending.span, |value| value.span);
+        self.diagnostics
+            .push(Diagnostic::error("E1204", message, self.file, span).with_help(help));
+        true
+    }
 }

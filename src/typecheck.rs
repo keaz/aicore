@@ -496,6 +496,7 @@ impl MutableReceiverCall {
 /// Name prefix of the hidden iterator binding of `for x in items` (see
 /// `Parser::desugar_for_iter`).
 const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
+const FOR_STEP_BINDING_PREFIX: &str = "aic_for_step_";
 
 /// How `for x in r` steps through a `Range` value `r`.
 enum RangeIteration {
@@ -764,6 +765,8 @@ struct Checker<'a> {
     /// nothing new. Compare the counts before and after the check of a part
     /// to know whether the part has such a value.
     failed_values: usize,
+    /// Bindings without a known type that a `for` loop reported already.
+    open_loop_values: BTreeSet<String>,
     /// The generic calls without a complete type, by node.
     open_calls: BTreeMap<ir::NodeId, OpenCall>,
     /// Totality facts of every function and method, by symbol.
@@ -1603,6 +1606,7 @@ impl<'a> Checker<'a> {
             expr_type_hints: BTreeMap::new(),
             call_type_args: BTreeMap::new(),
             failed_values: 0,
+            open_loop_values: BTreeSet::new(),
             open_calls: BTreeMap::new(),
             total_fns: collect_total_fn_facts(program),
             functions_without_effects: unused_results::functions_without_effects(program),
@@ -6584,6 +6588,10 @@ impl<'a> Checker<'a> {
         };
         if contains_unresolved_type(&final_ty) {
             if pending.has_failed_value || pending.is_part_of_open_value(scope) {
+                return;
+            }
+            if self.is_of_open_loop(&pending, &final_ty, scope) {
+                self.close_open_calls(pending.expr);
                 return;
             }
             let (binding, help) = if is_destructured_temporary(&pending.name) {

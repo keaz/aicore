@@ -499,6 +499,45 @@ fn main() -> Int effects { io } capabilities { io } {
 "#;
 
 #[test]
+fn a_loop_over_items_of_an_unknown_type_is_one_error() {
+    assert_errors(
+        "import std.vec;\nfn main() -> Int { for x in [] { let y = 1; }; 0 }\n",
+        &[(
+            "E1204",
+            "[] {",
+            "the items of this `for` loop | bind the value with its type before the loop: `let items: Vec[Int] = ..;`",
+        )],
+    );
+    // The loop is the only error, also when a later use says what the type is.
+    for rest in ["", "v = vec.push(v, 1);"] {
+        assert_errors(
+            &format!("import std.vec;\nfn main() -> Int {{ let mut v = vec.new_vec(); for x in v {{ let y = 1; }}; {rest} 0 }}\n"),
+            &[(
+                "E1204",
+                "v {",
+                "the items of 'v' | write the type at the binding: `let v: Vec[Int] = ..;`",
+            )],
+        );
+    }
+    // An earlier error is the reason.
+    assert_errors(
+        r#"import std.iterator;
+struct Bag[T] { items: Vec[T] }
+impl[T] Iterable[Bag[T], T, Vec[T]] { fn iter[A, B, C](self: Bag[T]) -> LazyIter[T, Vec[T]] { self.items.iter() } }
+fn main() -> Int { let b = Bag { items: [1, 2] }; for x in b { let y = x; }; 0 }
+"#,
+        &[
+            (
+                "E1345",
+                "Iterable[Bag[T]",
+                "write `impl[T] Iterable[Bag[T]] {",
+            ),
+            ("E1304", "[1, 2]", "add `import std.vec;`"),
+        ],
+    );
+}
+
+#[test]
 fn apply_fixes_gives_a_former_impl_the_new_form() {
     let source = format!("{IMPORTS}{FORMER_PROGRAM}");
     // One error for each block, and no other one, because the bodies are right.
