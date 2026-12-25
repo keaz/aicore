@@ -634,7 +634,9 @@ Synthesis behavior:
 - writes a `capabilities` clause only when the spec has one
 - emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
 - reports non-lowerable clauses in `notes[]` instead of forcing them into runnable artifacts
-- refuses a function type, a `dyn` type and a type hole in the signature, because the fixture needs a value of each type
+- gives each parameter in the tests its type (`let x: UInt8 = 0;`) and a value that fits: a primitive type, a tuple, `Option`, `Result`, a struct, enum, newtype, refinement type or type alias of the project, or one of `Bytes`, `ByteBuffer`, `Vec`, `Map`, `Set`, `Deque`, `Box`, `JsonValue`, `BigInt` and `Decimal` of `std`. For a type of `std` both artifacts start with its `import`
+- writes no failing test for a bound that every value of the type keeps, such as `x >= 0` for a `UInt8`
+- refuses a function type, a `dyn` type, a type hole and a type of `std` without a simple value (`FileHandle`) in the signature, because the fixture needs a value of each type
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
 - ignores previously materialized `generated.testgen.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs
 

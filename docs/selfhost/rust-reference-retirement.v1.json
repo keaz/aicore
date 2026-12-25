@@ -128,6 +128,7 @@
         "src/contracts/text.rs",
         "src/contracts/values.rs",
         "src/core_traits.rs",
+        "src/default_values.rs",
         "src/derive.rs",
         "src/diagnostic_codes.rs",
         "src/diagnostic_reasoning.rs",

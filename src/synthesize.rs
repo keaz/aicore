@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context};
 use serde::Serialize;
 
-use crate::ast::{self, BinOp, Expr, ExprKind, Item, TypeExpr, TypeKind, UnaryOp};
+use crate::ast::{
+    self, BinOp, Expr, ExprKind, IntPatternValue as ExactInt, Item, TypeExpr, TypeKind, UnaryOp,
+};
+use crate::const_eval::IntKind;
+use crate::default_values::{self, default_value};
 use crate::diagnostics::Diagnostic;
 use crate::formatter::format_program;
 use crate::ir_builder;
@@ -14,6 +18,8 @@ use crate::machine_paths::normalize_separators_path;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
 use crate::span::Span;
+use crate::type_names;
+use crate::typecheck::foreign_primitive_type_name;
 
 const SYNTHESIZE_PROTOCOL_VERSION: &str = "1.0";
 const SYNTHESIZE_PHASE: &str = "synthesize";
@@ -63,11 +69,14 @@ struct SpecClauses {
 struct TypeIndex {
     structs: BTreeMap<String, Vec<StructShape>>,
     enums: BTreeMap<String, Vec<EnumShape>>,
+    /// `type UserId = Int;`: the types that such a name stands for.
+    aliases: BTreeMap<String, Vec<TypeExpr>>,
 }
 
 #[derive(Debug, Clone)]
 struct StructShape {
     name: String,
+    form: ast::StructShape,
     fields: Vec<FieldShape>,
     invariant: Option<Expr>,
     invariant_text: Option<String>,
@@ -101,7 +110,7 @@ struct BoundaryCase {
 
 #[derive(Debug, Clone)]
 enum LiteralValue {
-    Int(i64),
+    Int(i128),
     Float(f64),
     Bool(bool),
     Char(char),
@@ -279,10 +288,18 @@ pub fn synthesize_from_spec(
         let function = scaffold::scaffold_function_with_body(&options, &body_expr);
         format_artifact_source(&function.content)
     };
-    let function_content = function_of(&spec)?;
+    let dependencies = collect_type_dependencies(&spec.function, &type_index)?;
+    let signature = std_modules_of_signature(&spec.function, &type_index);
+    let function_content = import_lines(&signature) + &function_of(&spec)?;
     let (own_spec, effects) = with_own_effects(&spec);
     let own_function = function_of(&own_spec)?;
-    let fixture = build_self_contained_fixture(&own_spec, &type_index, &effects, &own_function)?;
+    let fixture = build_self_contained_fixture(
+        &own_spec,
+        &type_index,
+        &dependencies,
+        &effects,
+        &own_function,
+    )?;
 
     let base_name = sanitize_identifier(&spec.function.name);
     let mut notes = Vec::new();
@@ -1119,7 +1136,7 @@ fn validate_signature_type(
             for arg in args {
                 validate_signature_type(spec, type_index, arg, context)?;
             }
-            if is_builtin_type(name) {
+            if type_names::is_language_type(name) || type_index.alias(name)?.is_some() {
                 return Ok(());
             }
 
@@ -1127,6 +1144,26 @@ fn validate_signature_type(
             let enum_lookup = type_index.enum_shape(name);
             match (struct_lookup, enum_lookup) {
                 (Ok(Some(_)), Ok(None)) | (Ok(None), Ok(Some(_))) => Ok(()),
+                (Ok(None), Ok(None)) if has_value_without_declaration(name) => Ok(()),
+                (Ok(None), Ok(None)) if default_values::is_known_type(name) => {
+                    Err(single_synthesize_error(
+                        "invalid spec type",
+                        render_manual_synthesize_diagnostic(
+                            None,
+                            "error",
+                            format!("type `{name}` is not supported in the {context} for `aic synthesize`"),
+                            &spec.file,
+                            &spec.source,
+                            spec.source_map.resolve_span(ty.span).span,
+                            None,
+                            vec![format!(
+                                "The generated tests need a value of each type. There is one for {}.",
+                                default_values::TYPES_WITH_VALUE
+                            )],
+                            vec!["Write this function and its tests without a spec.".to_string()],
+                        ),
+                    ))
+                }
                 (Ok(None), Ok(None)) => Err(single_synthesize_error(
                     "invalid spec type",
                     render_manual_synthesize_diagnostic(
@@ -1138,9 +1175,10 @@ fn validate_signature_type(
                         spec.source_map.resolve_span(ty.span).span,
                         None,
                         Vec::new(),
-                        vec![
-                            "Declare the type in project sources outside `specs/`, or correct the referenced type name.".to_string(),
-                        ],
+                        vec![match foreign_primitive_type_name(name) {
+                            Some(own) => format!("Write `{own}`."),
+                            None => "Declare the type in project sources outside `specs/`, or correct the referenced type name.".to_string(),
+                        }],
                     ),
                 )),
                 (Err(err), _) | (_, Err(err)) => Err(single_synthesize_error(
@@ -1280,6 +1318,7 @@ impl TypeIndex {
                         .or_default()
                         .push(StructShape {
                             name: strukt.name.clone(),
+                            form: strukt.shape,
                             fields: strukt
                                 .fields
                                 .iter()
@@ -1312,9 +1351,65 @@ impl TypeIndex {
                                 .collect(),
                         });
                 }
+                Item::Function(function) if function.generics.is_empty() => {
+                    if let Some(name) = ast::decode_internal_type_alias(&function.name) {
+                        let targets = self.aliases.entry(name.to_string()).or_default();
+                        targets.push(function.ret_type.clone());
+                    }
+                }
                 Item::Function(_) | Item::Trait(_) | Item::Impl(_) | Item::Effect(_) => {}
             }
         }
+    }
+
+    /// Whether the project declares the type `name` itself.
+    fn declares(&self, name: &str) -> bool {
+        self.structs.contains_key(name)
+            || self.enums.contains_key(name)
+            || self.aliases.contains_key(name)
+    }
+
+    fn alias(&self, name: &str) -> anyhow::Result<Option<&TypeExpr>> {
+        match self.aliases.get(name).map(Vec::as_slice) {
+            None => Ok(None),
+            Some([target]) => Ok(Some(target)),
+            Some(_) => bail!("type `{name}` is ambiguous across multiple project files"),
+        }
+    }
+
+    /// The kind of the integer that `path` names, for example `user.age`.
+    fn integer_at(&self, function: &ast::Function, path: &[String]) -> Option<IntKind> {
+        let (root, mut fields) = path.split_first()?;
+        let mut ty = &function.params.iter().find(|it| &it.name == root)?.ty;
+        // Each step takes a field or an alias; a circle of aliases has no end.
+        for _ in 0..64 {
+            let TypeKind::Named { name, args } = &ty.kind else {
+                return None;
+            };
+            if let Some(kind) = IntKind::from_type_name(name) {
+                return fields.is_empty().then_some(kind);
+            }
+            if let Some(target) = self.alias(name).ok()? {
+                ty = target;
+                continue;
+            }
+            let shape = self.struct_shape(name).ok()?;
+            ty = match (fields.split_first(), shape) {
+                (Some((field, rest)), shape) => {
+                    fields = rest;
+                    match shape {
+                        Some(shape) => &shape.fields.iter().find(|it| &it.name == field)?.ty,
+                        None if name == "Tuple" => args.get(field.parse::<usize>().ok()?)?,
+                        None => return None,
+                    }
+                }
+                (None, Some(shape)) if shape.form == ast::StructShape::Refined => {
+                    &shape.fields.first()?.ty
+                }
+                (None, _) => return None,
+            };
+        }
+        None
     }
 
     fn struct_shape(&self, name: &str) -> anyhow::Result<Option<&StructShape>> {
@@ -1401,16 +1496,20 @@ fn with_own_effects(spec: &ParsedSpec) -> (ParsedSpec, BTreeSet<String>) {
 fn build_self_contained_fixture(
     spec: &ParsedSpec,
     type_index: &TypeIndex,
+    dependencies: &Dependencies,
     effects: &BTreeSet<String>,
     function_content: &str,
 ) -> anyhow::Result<(String, bool)> {
-    let dependencies = collect_type_dependencies(&spec.function, type_index)?;
     let mut sections = Vec::new();
+    if !dependencies.modules.is_empty() {
+        sections.push(import_lines(&dependencies.modules).trim_end().to_string());
+        sections.push(String::new());
+    }
     for effect in effects {
         sections.push(format!("effect {effect};\n"));
     }
-    for dependency in dependencies {
-        sections.push(render_dependency(&dependency, type_index)?);
+    for dependency in &dependencies.types {
+        sections.push(render_dependency(dependency, type_index)?);
         sections.push(String::new());
     }
     sections.push(function_content.to_string());
@@ -1429,11 +1528,57 @@ fn build_self_contained_fixture(
     Ok((sections.join("\n"), used_ensures_fallback))
 }
 
+/// What a file needs to name the types of a signature.
+#[derive(Default)]
+struct Dependencies {
+    /// The types of the project, each one after the types in it.
+    types: Vec<String>,
+    /// The modules of `std` to import.
+    modules: BTreeSet<&'static str>,
+}
+
+fn import_lines(modules: &BTreeSet<&'static str>) -> String {
+    let lines = modules.iter().map(|module| format!("import {module};\n"));
+    match modules.is_empty() {
+        true => String::new(),
+        false => lines.collect::<String>() + "\n",
+    }
+}
+
+/// The modules of `std` for the types that the signature itself names.
+fn std_modules_of_signature(
+    function: &ast::Function,
+    type_index: &TypeIndex,
+) -> BTreeSet<&'static str> {
+    fn visit(ty: &TypeExpr, type_index: &TypeIndex, modules: &mut BTreeSet<&'static str>) {
+        if let TypeKind::Named { name, args } = &ty.kind {
+            if !type_index.declares(name) {
+                modules.extend(default_values::std_module(name));
+            }
+            for arg in args {
+                visit(arg, type_index, modules);
+            }
+        }
+    }
+    let mut modules = BTreeSet::new();
+    let params = function.params.iter().map(|param| &param.ty);
+    for ty in params.chain([&function.ret_type]) {
+        visit(ty, type_index, &mut modules);
+    }
+    modules
+}
+
+/// Whether the tests can have a value of the type `name` although the project does
+/// not declare it.
+fn has_value_without_declaration(name: &str) -> bool {
+    matches!(name, "String" | "Option" | "Result") || default_values::std_module(name).is_some()
+}
+
 fn collect_type_dependencies(
     function: &ast::Function,
     type_index: &TypeIndex,
-) -> anyhow::Result<Vec<String>> {
-    let mut ordered = Vec::new();
+) -> anyhow::Result<Dependencies> {
+    let mut ordered = Dependencies::default();
     let mut visited = BTreeSet::new();
     let mut stack = BTreeSet::new();
 
@@ -1462,7 +1607,7 @@ fn visit_type_dependencies(
     type_index: &TypeIndex,
     visited: &mut BTreeSet<String>,
     stack: &mut BTreeSet<String>,
-    ordered: &mut Vec<String>,
+    ordered: &mut Dependencies,
 ) -> anyhow::Result<()> {
     if let TypeKind::WithEffects { result, .. } = &ty.kind {
         return visit_type_dependencies(result, type_index, visited, stack, ordered);
@@ -1471,7 +1616,10 @@ fn visit_type_dependencies(
         return Ok(());
     };
 
-    if is_builtin_type(name) {
+    if type_names::is_language_type(name)
+        || !type_index.declares(name) && has_value_without_declaration(name)
+    {
+        ordered.modules.extend(default_values::std_module(name));
         for arg in args {
             visit_type_dependencies(arg, type_index, visited, stack, ordered)?;
         }
@@ -1485,11 +1633,19 @@ fn visit_type_dependencies(
         return Ok(());
     }
 
+    if let Some(target) = type_index.alias(name)? {
+        visit_type_dependencies(target, type_index, visited, stack, ordered)?;
+        ordered.types.push(name.clone());
+        visited.insert(name.clone());
+        stack.remove(name);
+        return Ok(());
+    }
+
     if let Some(strukt) = type_index.struct_shape(name)? {
         for field in &strukt.fields {
             visit_type_dependencies(&field.ty, type_index, visited, stack, ordered)?;
         }
-        ordered.push(name.clone());
+        ordered.types.push(name.clone());
         visited.insert(name.clone());
         stack.remove(name);
         return Ok(());
@@ -1501,7 +1657,7 @@ fn visit_type_dependencies(
                 visit_type_dependencies(payload, type_index, visited, stack, ordered)?;
             }
         }
-        ordered.push(name.clone());
+        ordered.types.push(name.clone());
         visited.insert(name.clone());
         stack.remove(name);
         return Ok(());
@@ -1511,6 +1667,9 @@ fn visit_type_dependencies(
 }
 
 fn render_dependency(name: &str, type_index: &TypeIndex) -> anyhow::Result<String> {
+    if let Some(target) = type_index.alias(name)? {
+        return Ok(format!("type {name} = {};", render_type_expr(target)));
+    }
     if let Some(strukt) = type_index.struct_shape(name)? {
         return Ok(render_struct_definition(strukt));
     }
@@ -1521,6 +1680,26 @@ fn render_dependency(name: &str, type_index: &TypeIndex) -> anyhow::Result<Strin
 }
 
 fn render_struct_definition(strukt: &StructShape) -> String {
+    let name = &strukt.name;
+    let types = strukt.fields.iter().map(|it| render_type_expr(&it.ty));
+    let types = types.collect::<Vec<_>>().join(", ");
+    let condition = |keyword: &str| match &strukt.invariant_text {
+        Some(text) => format!(" {keyword} {}", text.trim()),
+        None => String::new(),
+    };
+    match strukt.form {
+        ast::StructShape::Named => {}
+        ast::StructShape::Tuple => {
+            return format!("struct {name}({types}){};", condition("invariant"))
+        }
+        ast::StructShape::Unit => return format!("struct {name};"),
+        ast::StructShape::Newtype => {
+            return format!("newtype {name} = {types}{};", condition("where"))
+        }
+        ast::StructShape::Refined => {
+            return format!("type {name} = {types}{};", condition("where"))
+        }
+    }
     let mut lines = Vec::new();
     lines.push(format!("struct {} {{", strukt.name));
     for field in &strukt.fields {
@@ -1566,6 +1745,22 @@ fn build_generated_tests(
         .as_ref()
         .map(derive_boundary_cases)
         .unwrap_or_default();
+    // `x >= 0` holds for each `UInt8`, so no value of the type breaks it.
+    let boundaries = boundaries
+        .into_iter()
+        .filter(
+            |case| match type_index.integer_at(&spec.function, &case.path) {
+                Some(kind) => [&case.positive_value, &case.negative_value]
+                    .iter()
+                    .all(|value| {
+                        value
+                            .parse::<i128>()
+                            .is_ok_and(|it| kind.contains(ExactInt::from(it)))
+                    }),
+                None => true,
+            },
+        )
+        .collect::<Vec<_>>();
     let positive_overrides = positive_overrides(&boundaries);
     let positive_bindings = build_param_bindings(&spec.function, type_index, &positive_overrides)?;
     let can_assert = spec
@@ -1632,11 +1827,18 @@ fn negative_overrides(boundaries: &[BoundaryCase], failing: &BoundaryCase) -> Ov
     overrides
 }
 
+/// `let name: ty = value;` in a test.
+struct Binding {
+    name: String,
+    ty: String,
+    value: String,
+}
+
 fn build_param_bindings(
     function: &ast::Function,
     type_index: &TypeIndex,
     overrides: &OverrideMap,
-) -> anyhow::Result<Vec<(String, String)>> {
+) -> anyhow::Result<Vec<Binding>> {
     function
         .params
         .iter()
@@ -1646,7 +1848,11 @@ fn build_param_bindings(
                 type_index,
                 &overrides_for_root(overrides, &param.name),
             )?;
-            Ok((param.name.clone(), value))
+            Ok(Binding {
+                name: param.name.clone(),
+                ty: render_type_expr(&param.ty),
+                value,
+            })
         })
         .collect()
 }
@@ -1661,11 +1867,7 @@ fn overrides_for_root(overrides: &OverrideMap, root: &str) -> OverrideMap {
     relative
 }
 
-fn render_positive_test(
-    spec: &ParsedSpec,
-    bindings: &[(String, String)],
-    assert_ensures: bool,
-) -> String {
+fn render_positive_test(spec: &ParsedSpec, bindings: &[Binding], assert_ensures: bool) -> String {
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push(format!(
@@ -1688,11 +1890,7 @@ fn render_positive_test(
     lines.join("\n")
 }
 
-fn render_negative_boundary_test(
-    spec: &ParsedSpec,
-    bindings: &[(String, String)],
-    label: &str,
-) -> String {
+fn render_negative_boundary_test(spec: &ParsedSpec, bindings: &[Binding], label: &str) -> String {
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push("#[should_panic]".to_string());
@@ -1709,11 +1907,7 @@ fn render_negative_boundary_test(
     lines.join("\n")
 }
 
-fn render_negative_ensures_test(
-    spec: &ParsedSpec,
-    bindings: &[(String, String)],
-    ensures: &str,
-) -> String {
+fn render_negative_ensures_test(spec: &ParsedSpec, bindings: &[Binding], ensures: &str) -> String {
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push("#[should_panic]".to_string());
@@ -1739,16 +1933,16 @@ fn effect_clauses(function: &ast::Function) -> String {
     clause("effects", &function.effects) + &clause("capabilities", &function.capabilities)
 }
 
-fn append_bindings(lines: &mut Vec<String>, bindings: &[(String, String)]) {
-    for (name, value) in bindings {
-        lines.push(format!("    let {name} = {value};"));
+fn append_bindings(lines: &mut Vec<String>, bindings: &[Binding]) {
+    for Binding { name, ty, value } in bindings {
+        lines.push(format!("    let {name}: {ty} = {value};"));
     }
 }
 
-fn call_expression(function: &ast::Function, bindings: &[(String, String)]) -> String {
+fn call_expression(function: &ast::Function, bindings: &[Binding]) -> String {
     let args = bindings
         .iter()
-        .map(|(name, _)| name.clone())
+        .map(|binding| binding.name.clone())
         .collect::<Vec<_>>()
         .join(", ");
     format!("{}({args})", function.name)
@@ -1907,42 +2101,74 @@ fn default_value_for_type(
     type_index: &TypeIndex,
     overrides: &OverrideMap,
 ) -> anyhow::Result<String> {
-    if let Some(value) = overrides.get(&Vec::new()) {
+    value_inside(ty, type_index, overrides, &mut Vec::new())
+}
+
+/// A value of `ty` with the `overrides` in it. `open` has the types of the project
+/// that the value is a part of.
+fn value_inside(
+    ty: &TypeExpr,
+    type_index: &TypeIndex,
+    overrides: &OverrideMap,
+    open: &mut Vec<String>,
+) -> anyhow::Result<String> {
+    let outer = match &ty.kind {
+        TypeKind::Named { name, .. } => Some(name.as_str()),
+        _ => None,
+    };
+    if let (Some("Tuple"), TypeKind::Named { args, .. }) = (outer, &ty.kind) {
+        let parts = args.iter().enumerate().map(|(index, arg)| {
+            let overrides = child_overrides(overrides, &index.to_string());
+            value_inside(arg, type_index, &overrides, open)
+        });
+        let parts = parts.collect::<anyhow::Result<Vec<_>>>()?;
+        let comma = if parts.len() == 1 { "," } else { "" };
+        return Ok(format!("({}{comma})", parts.join(", ")));
+    }
+    let is_of_project = outer.is_some_and(|name| type_index.declares(name));
+    if let (Some(value), false) = (overrides.get(&Vec::new()), is_of_project) {
         return Ok(value.clone());
     }
-
-    match &ty.kind {
-        TypeKind::Unit => Ok("()".to_string()),
-        TypeKind::Hole => bail!("cannot synthesize value for type hole"),
-        TypeKind::WithEffects { .. } => bail!("cannot synthesize a function value"),
-        TypeKind::DynTrait { trait_name } => {
-            bail!("cannot synthesize value for dynamic trait type `{trait_name}`")
+    let value = default_value(ty, &mut |name| {
+        if !type_index.declares(name) {
+            return Ok(None);
         }
-        TypeKind::Named { name, args } => match name.as_str() {
-            "Bool" => Ok("false".to_string()),
-            "String" => Ok("\"\"".to_string()),
-            "Int" | "UInt" | "USize" | "I8" | "I16" | "I32" | "I64" | "I128" | "U8" | "U16"
-            | "U32" | "U64" | "U128" | "Float32" | "Float64" => Ok("0".to_string()),
-            "Option" => Ok("None".to_string()),
-            "Result" => {
-                let ok_ty = args
-                    .first()
-                    .ok_or_else(|| anyhow!("missing `Result` ok type"))?;
-                Ok(format!(
-                    "Ok({})",
-                    default_value_for_type(ok_ty, type_index, &OverrideMap::new())?
-                ))
-            }
-            other => {
-                if let Some(strukt) = type_index.struct_shape(other)? {
-                    return render_struct_literal(strukt, type_index, overrides);
-                }
-                if let Some(enm) = type_index.enum_shape(other)? {
-                    return render_enum_literal(enm, type_index);
-                }
-                bail!("cannot synthesize value for unknown type `{other}`")
-            }
-        },
+        // The overrides are for the outer type, not for the `User` in `Option[User]`.
+        let none = OverrideMap::new();
+        let overrides = if outer == Some(name) {
+            overrides
+        } else {
+            &none
+        };
+        if open.iter().any(|it| it == name) {
+            bail!("cannot synthesize a value of `{name}`, because it contains itself");
+        }
+        open.push(name.to_string());
+        let value = value_of_project_type(name, type_index, overrides, open);
+        open.pop();
+        value.map(Some)
+    })?;
+    value.ok_or_else(|| {
+        let ty = render_type_expr(ty);
+        anyhow!("cannot synthesize a value of the type `{ty}`")
+    })
+}
+
+fn value_of_project_type(
+    name: &str,
+    type_index: &TypeIndex,
+    overrides: &OverrideMap,
+    open: &mut Vec<String>,
+) -> anyhow::Result<String> {
+    if let Some(target) = type_index.alias(name)? {
+        return value_inside(target, type_index, overrides, open);
+    }
+    if let Some(strukt) = type_index.struct_shape(name)? {
+        return render_struct_literal(strukt, type_index, overrides, open);
+    }
+    match type_index.enum_shape(name)? {
+        Some(shape) => render_enum_literal(shape, type_index, open),
+        None => bail!("cannot synthesize value for unknown type `{name}`"),
     }
 }
 
@@ -1950,47 +2176,67 @@ fn render_struct_literal(
     strukt: &StructShape,
     type_index: &TypeIndex,
     overrides: &OverrideMap,
+    open: &mut Vec<String>,
 ) -> anyhow::Result<String> {
     let mut merged = invariant_positive_overrides(strukt);
     for (path, value) in overrides {
-        merged.insert(path.clone(), value.clone());
-    }
-
-    let mut fields = Vec::new();
-    for field in &strukt.fields {
-        let field_key = vec![field.name.clone()];
-        let value = if let Some(value) = merged.get(&field_key) {
-            value.clone()
+        // `port > 1024` compares the one value of a refinement type.
+        let path = if path.is_empty() {
+            &["0".to_string()][..]
         } else {
-            let nested = child_overrides(&merged, &field.name);
-            default_value_for_type(&field.ty, type_index, &nested)?
+            path
         };
-        fields.push(format!("{}: {}", field.name, value));
+        merged.insert(path.to_vec(), value.clone());
     }
 
-    Ok(format!("{} {{ {} }}", strukt.name, fields.join(", ")))
+    let mut values = Vec::new();
+    for field in &strukt.fields {
+        let nested = child_overrides(&merged, &field.name);
+        values.push(value_inside(&field.ty, type_index, &nested, open)?);
+    }
+    let name = &strukt.name;
+    Ok(match strukt.form {
+        ast::StructShape::Unit => name.clone(),
+        ast::StructShape::Named => {
+            let fields = strukt.fields.iter().zip(values);
+            let fields = fields.map(|(field, value)| format!("{}: {value}", field.name));
+            format!("{name} {{ {} }}", fields.collect::<Vec<_>>().join(", "))
+        }
+        _ => format!("{name}({})", values.join(", ")),
+    })
 }
 
-fn render_enum_literal(enm: &EnumShape, type_index: &TypeIndex) -> anyhow::Result<String> {
-    let variant = enm
-        .variants
-        .first()
-        .ok_or_else(|| anyhow!("enum `{}` has no variants", enm.name))?;
-    match &variant.payload {
-        Some(payload) => Ok(format!(
-            "{}({})",
-            variant.name,
-            default_value_for_type(payload, type_index, &OverrideMap::new())?
-        )),
-        None => Ok(format!("{}()", variant.name)),
+/// The first variant that has a value. `Node(Box[Tree])` of a `Tree` has none.
+fn render_enum_literal(
+    enm: &EnumShape,
+    type_index: &TypeIndex,
+    open: &mut Vec<String>,
+) -> anyhow::Result<String> {
+    let mut failure = anyhow!("enum `{}` has no variants", enm.name);
+    for variant in &enm.variants {
+        let Some(payload) = &variant.payload else {
+            return Ok(format!("{}()", variant.name));
+        };
+        match value_inside(payload, type_index, &OverrideMap::new(), open) {
+            Ok(value) => return Ok(format!("{}({value})", variant.name)),
+            Err(error) => failure = error,
+        }
     }
+    Err(failure)
 }
 
 fn invariant_positive_overrides(strukt: &StructShape) -> OverrideMap {
     let mut overrides = OverrideMap::new();
     if let Some(expr) = &strukt.invariant {
         for boundary in derive_boundary_cases(expr) {
-            overrides.insert(boundary.path, boundary.positive_value);
+            // `self.age` and `age` name the same field, and `self` alone is the one
+            // value of a newtype or of a refinement type.
+            let path = match boundary.path.split_first() {
+                Some((first, [])) if first == "self" => vec!["0".to_string()],
+                Some((first, rest)) if first == "self" => rest.to_vec(),
+                _ => boundary.path,
+            };
+            overrides.insert(path, boundary.positive_value);
         }
     }
     overrides
@@ -2020,9 +2266,7 @@ fn access_path(expr: &Expr) -> Option<Vec<String>> {
 
 fn literal_value(expr: &Expr) -> Option<LiteralValue> {
     match &expr.kind {
-        // Synthesized values are `Int`s; a literal outside `Int`'s range
-        // gives no value to derive one from.
-        ExprKind::Int(value, ..) => i64::try_from(*value).ok().map(LiteralValue::Int),
+        ExprKind::Int(value, ..) => i128::try_from(*value).ok().map(LiteralValue::Int),
         ExprKind::Float(value, ..) => Some(LiteralValue::Float(*value)),
         ExprKind::Bool(value) => Some(LiteralValue::Bool(*value)),
         ExprKind::Char(value) => Some(LiteralValue::Char(*value)),
@@ -2261,6 +2505,11 @@ fn render_type_expr(ty: &TypeExpr) -> String {
         TypeKind::Named { name, args } if name == "Fn" => {
             crate::ast::function_type_text(args, render_type_expr)
         }
+        TypeKind::Named { name, args } if name == "Tuple" => {
+            let comma = if args.len() == 1 { "," } else { "" };
+            let parts = args.iter().map(render_type_expr).collect::<Vec<_>>();
+            format!("({}{comma})", parts.join(", "))
+        }
         TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -2307,32 +2556,6 @@ fn render_unary_op(op: UnaryOp) -> &'static str {
         UnaryOp::Not => "!",
         UnaryOp::BitNot => "~",
     }
-}
-
-fn is_builtin_type(name: &str) -> bool {
-    matches!(
-        name,
-        "Bool"
-            | "String"
-            | "Int"
-            | "UInt"
-            | "USize"
-            | "I8"
-            | "I16"
-            | "I32"
-            | "I64"
-            | "I128"
-            | "U8"
-            | "U16"
-            | "U32"
-            | "U64"
-            | "U128"
-            | "Float32"
-            | "Float64"
-            | "Option"
-            | "Result"
-            | "Unit"
-    )
 }
 
 fn render_string_literal(value: &str) -> String {

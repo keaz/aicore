@@ -18067,7 +18067,7 @@ const BUILTIN_TYPE_NAMES: &[&str] = &[
 ];
 
 /// Maps primitive type spellings from other languages to AICore names.
-fn foreign_primitive_type_name(name: &str) -> Option<&'static str> {
+pub(crate) fn foreign_primitive_type_name(name: &str) -> Option<&'static str> {
     Some(match name {
         "i8" => "Int8",
         "i16" => "Int16",

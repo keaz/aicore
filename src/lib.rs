@@ -14,6 +14,7 @@ pub mod context_query;
 pub mod contracts;
 pub mod core_traits;
 pub mod daemon;
+mod default_values;
 pub mod derive;
 pub mod diag_fixes;
 pub mod diagnostic_catalog;

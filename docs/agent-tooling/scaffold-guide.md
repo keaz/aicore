@@ -52,6 +52,8 @@ fn process_user(u: User) -> Result[Int, AppError] effects { io } capabilities { 
 }
 ```
 
+The body is the first value of the return type: `0`, `0.0`, `false`, `' '`, `""`, `()`, `None`, `Ok(..)`, a tuple of such values, or an empty `Bytes`, `ByteBuffer`, `Vec`, `Map`, `Set` or `Deque`, a `Box`, a JSON `null`, or a `BigInt` or `Decimal` with the value 0. A type of `std` needs its `import` in the file, and the body calls the module by its whole path (`std.vec.new_vec()`), because a parameter can have the name of the module. The command has no value for a struct or enum of the program, a function type or a handle such as `FileHandle`, and reports `unsupported return type`.
+
 JSON mode:
 
 ```bash

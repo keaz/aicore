@@ -117,7 +117,8 @@ examples/test/mock_isolation_violation.aic E1218 # `aic test` mock isolation fai
 examples/test/replay_failure.aic E1218 # `aic test` replay failure demonstration
 
 # Tool inputs that are not programs.
-examples/e7/spec_first/specs/validate_user.aic E1003,E1041 # `spec fn` file for `aic spec`
+examples/e7/spec_first/specs/price_after.aic E1003,E1041 # `spec fn` file for `aic synthesize`
+examples/e7/spec_first/specs/validate_user.aic E1003,E1041 # `spec fn` file for `aic synthesize`
 examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003,E1041 # `spec fn` file for `aic spec`
 examples/ops/migration_v1_to_v2/src/main.aic E1051 # pre-migration source for `aic migrate` (uses null)
 examples/verify/intrinsics/invalid_bindings.aic E1228,E1315 # `aic verify-intrinsics` negative fixture

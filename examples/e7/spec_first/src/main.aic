@@ -10,6 +10,8 @@ enum ValidationError {
     EmptyName,
 }
 
+type Percent = Int where 0 <= self && self <= 100;
+
 fn main() -> Int {
     0
 }

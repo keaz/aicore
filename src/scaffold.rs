@@ -1,6 +1,11 @@
 use anyhow::{anyhow, bail};
 use serde::Serialize;
 
+use crate::ast::Item;
+use crate::default_values::{default_value, TYPES_WITH_VALUE};
+use crate::parser;
+use crate::typecheck::foreign_primitive_type_name;
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FieldSpec {
     pub name: String,
@@ -343,29 +348,25 @@ fn parse_variant_spec(spec: &str) -> anyhow::Result<VariantSpec> {
 }
 
 fn default_expression_for_return_type(return_type: &str) -> anyhow::Result<String> {
-    let compact = return_type.split_whitespace().collect::<String>();
-    let expr = match compact.as_str() {
-        "Unit" | "()" => "()".to_string(),
-        "Bool" => "false".to_string(),
-        "String" => "\"\"".to_string(),
-        "Int" | "UInt" | "USize" | "I8" | "I16" | "I32" | "I64" | "I128" | "U8" | "U16" | "U32"
-        | "U64" | "U128" | "Float32" | "Float64" => "0".to_string(),
-        other if other.starts_with("Option[") => "None".to_string(),
-        other if other.starts_with("Result[") => {
-            if let Some(ok_ty) = top_level_generic_arguments(other).first() {
-                format!("Ok({})", default_expression_for_return_type(ok_ty)?)
-            } else {
-                "Ok(())".to_string()
-            }
-        }
-        _ => {
-            bail!(
-                "unsupported return type `{}` for compile-clean fn scaffold; supported defaults cover Unit, Bool, String, numeric primitives, Option[T], and Result[T, E]",
-                return_type.trim()
-            )
-        }
+    let return_type = return_type.trim();
+    let (program, diagnostics) = parser::parse(
+        &format!("fn value() -> {return_type} {{ }}"),
+        "<return type>",
+    );
+    let function = program.filter(|_| !diagnostics.iter().any(|it| it.is_error()));
+    let function = function.and_then(|program| program.items.into_iter().next());
+    let Some(Item::Function(function)) = function else {
+        bail!("unsupported return type `{return_type}`: it is not a type");
     };
-    Ok(expr)
+    match default_value(&function.ret_type, &mut |_| Ok(None))? {
+        Some(value) => Ok(value),
+        None => match foreign_primitive_type_name(return_type) {
+            Some(own) => bail!("unsupported return type `{return_type}`; write `{own}`"),
+            None => bail!(
+                "unsupported return type `{return_type}` for compile-clean fn scaffold; there are default values for {TYPES_WITH_VALUE}"
+            ),
+        },
+    }
 }
 
 fn indent_block(body: &str) -> String {
@@ -379,50 +380,6 @@ fn indent_block(body: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn top_level_generic_arguments(compact: &str) -> Vec<String> {
-    let Some(open) = compact.find('[') else {
-        return Vec::new();
-    };
-    let Some(close) = compact.rfind(']') else {
-        return Vec::new();
-    };
-    if close <= open + 1 {
-        return Vec::new();
-    }
-
-    let mut parts = Vec::new();
-    let mut depth = 0usize;
-    let mut start = open + 1;
-    let chars = compact.char_indices().collect::<Vec<_>>();
-    for (idx, ch) in chars {
-        if idx <= open {
-            continue;
-        }
-        if idx >= close {
-            break;
-        }
-        match ch {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                let value = compact[start..idx].trim();
-                if !value.is_empty() {
-                    parts.push(value.to_string());
-                }
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-
-    let tail = compact[start..close].trim();
-    if !tail.is_empty() {
-        parts.push(tail.to_string());
-    }
-
-    parts
 }
 
 fn sanitize_identifier(raw: &str) -> String {
