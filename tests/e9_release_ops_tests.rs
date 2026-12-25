@@ -811,6 +811,37 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
     );
 }
 
+/// A checkpoint is the way back from a migration, so the migration must not change it.
+#[test]
+fn migrate_changes_no_file_that_aic_wrote() {
+    let dir = tempdir().expect("tempdir");
+    let project = dir.path().join("app");
+    fs::create_dir_all(project.join("src")).expect("mkdir src");
+    fs::write(project.join("aic.toml"), "[package]\nname = \"app\"\n").expect("write manifest");
+    let old = "module app.main;\nfn maybe() -> Option[Int] {\n    null\n}\nfn main() -> Int {\n    0\n}\n";
+    let new = old.replace("null", "None");
+    let source = project.join("src/main.aic");
+    fs::write(&source, &new).expect("write source");
+    let run = |args: &[&str]| {
+        let output = run_aic_in_dir(&project, args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        output.stdout
+    };
+    run(&["build", "src/main.aic", "-o", "tool.aic"]);
+    fs::write(&source, old).expect("write source");
+    run(&["checkpoint", "create"]);
+
+    let report = run(&["migrate", ".", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&report).expect("report json");
+    let files = report["files"].as_array().expect("files");
+    let paths: Vec<_> = files.iter().map(|file| file["path"].clone()).collect();
+    assert_eq!(paths, ["src/main.aic"]);
+    assert_eq!(fs::read_to_string(&source).expect("read source"), new);
+
+    run(&["checkpoint", "restore", "ckpt-0001"]);
+    assert_eq!(fs::read_to_string(&source).expect("read source"), old);
+}
+
 #[test]
 fn migrate_direct_ir_file_rejects_unsupported_schema_version() {
     let dir = tempdir().expect("tempdir");

@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ir::{migrate_json_to_current, CURRENT_IR_SCHEMA_VERSION};
 use crate::lexer::{self, TokenKind};
 use crate::machine_paths;
+use crate::package_workflow::is_part_of_package;
 
 mod hidden_changes;
 
@@ -227,14 +229,14 @@ fn collect_candidates_recursive(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::
     for entry in entries {
         let path = entry.path();
         if path.is_dir() {
-            if should_skip_dir(&path) {
+            if path.file_name() == Some(OsStr::new("node_modules")) || !is_part_of_package(&path) {
                 continue;
             }
             collect_candidates_recursive(&path, out)?;
             continue;
         }
 
-        if is_supported_file(&path) {
+        if is_supported_file(&path) && is_part_of_package(&path) {
             if path.extension().and_then(|ext| ext.to_str()) == Some("json")
                 && !is_ir_candidate_json(&path)
             {
@@ -244,13 +246,6 @@ fn collect_candidates_recursive(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::
         }
     }
     Ok(())
-}
-
-fn should_skip_dir(path: &Path) -> bool {
-    matches!(
-        path.file_name().and_then(|name| name.to_str()),
-        Some(".git" | "target" | "node_modules")
-    )
 }
 
 fn is_supported_file(path: &Path) -> bool {

@@ -2,12 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::{error::Error, fmt};
 
-use anyhow::Context;
 use serde::Serialize;
 
 use crate::ast;
 use crate::machine_paths;
 use crate::ownership::ParameterMode;
+use crate::package_workflow::collect_project_sources;
 use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::project_root::find_project_root;
@@ -281,7 +281,7 @@ pub(crate) fn list_symbols_and_skipped(
 fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
     let root = symbol_index_root(entry_path);
     let mut files = Vec::new();
-    collect_aic_files(&root, &mut files)?;
+    collect_project_sources(&root, &mut files)?;
     files.sort();
 
     let mut symbols = Vec::new();
@@ -1262,49 +1262,6 @@ fn symbol_index_root(entry_path: &Path) -> PathBuf {
 
 fn is_generated_testgen_module(module: Option<&str>) -> bool {
     module.is_some_and(|name| name == "generated.testgen" || name.starts_with("generated.testgen."))
-}
-
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-
-    let mut entries = fs::read_dir(root)
-        .with_context(|| format!("failed to read {}", root.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .with_context(|| format!("failed to list {}", root.display()))?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-
-        if path.is_dir() {
-            if matches!(
-                name,
-                ".git"
-                    | "target"
-                    | ".aic"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|value| value.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

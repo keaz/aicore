@@ -8571,12 +8571,18 @@ fn a_build_does_not_change_the_published_package() {
     assert_eq!(notes.get("main.o"), Some(&b"notes".to_vec()));
 }
 
-/// The copy of a program in `.aic/` can have the name of a source file.
+/// A program and its copy in `.aic/` can have the name of a source file.
 #[test]
-fn coverage_and_checkpoints_leave_out_what_a_build_wrote() {
+fn commands_leave_out_what_a_build_wrote() {
     let dir = tempdir().expect("tempdir");
     let app = dir.path().join("app");
-    write_pkg_project(&app, "app", "1.0.0", "app", "fn main() -> Int { 0 }");
+    copy_dir_recursive(&repo_root().join("examples/e7/spec_first"), &app);
+    // `aic coverage` cannot read the files with specs.
+    let specs = dir.path().join("specs");
+    fs::rename(app.join("specs"), &specs).expect("move the specs");
+    let test = "#[test]\nfn a_test() -> () {\n    assert(true);\n}\n";
+    fs::create_dir_all(app.join("tests")).expect("mkdir");
+    fs::write(app.join("tests/one.aic"), test).expect("write a test");
     let run = |args: &[&str]| {
         let output = run_aic_in_dir(&app, args);
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
@@ -8588,13 +8594,23 @@ fn coverage_and_checkpoints_leave_out_what_a_build_wrote() {
         let entry = &created["checkpoint"];
         (entry["file_count"].clone(), entry["digest"].clone())
     };
-    let before = (run(&["coverage", "."]), checkpoint());
-    assert_eq!(before.1 .0, json!(2));
+    let reports = || {
+        [
+            run(&["test", "."]),
+            run(&["coverage", "."]),
+            run(&["symbols", "--project", ".", "--json"]),
+            run(&["context", "--for", "function", "main", "--project", "."]),
+        ]
+    };
+    let before = (reports(), checkpoint());
 
     run(&["build", "src/main.aic", "-o", "tool.aic"]);
-    assert_eq!(checkpoint(), before.1);
+    assert_eq!((reports(), checkpoint()), before);
     fs::remove_file(app.join("tool.aic")).expect("remove a program");
-    assert_eq!((run(&["coverage", "."]), checkpoint()), before);
+    assert_eq!((reports(), checkpoint()), before);
+
+    fs::rename(&specs, app.join("specs")).expect("move the specs");
+    run(&["synthesize", "--from", "spec", "validate_user"]);
 }
 
 #[test]

@@ -10,6 +10,7 @@ use crate::codegen::{ArtifactKind, OptimizationLevel};
 use crate::driver::{has_errors, run_frontend, run_frontend_without_tests};
 use crate::formatter::format_program;
 use crate::ir_builder;
+use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::test_jobs::run_all;
 use crate::test_program::{RunSettings, TestProgram};
@@ -415,39 +416,7 @@ pub(crate) fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::
         out.push(root.to_path_buf());
         return Ok(());
     }
-    let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|e| e.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_string();
-
-        if path.is_dir() {
-            if matches!(
-                name.as_str(),
-                ".git"
-                    | "target"
-                    | ".aic"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|e| e.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-    Ok(())
+    collect_project_sources(root, out)
 }
 
 #[cfg(test)]

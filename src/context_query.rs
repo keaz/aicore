@@ -15,6 +15,7 @@ use crate::lsp_names::{files_of_items, item_with_code_of, written_functions};
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::{self, ParameterMode};
 use crate::package_loader::{resolve_entry_path, ON_DISK};
+use crate::package_workflow::collect_project_sources;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_manifest_root, find_project_root, project_dir};
@@ -692,7 +693,7 @@ impl CallGraph {
     /// trait. The modules that a file imports say what a name can mean.
     fn add_files(&mut self, root: &Path, symbols: &[SymbolRecord]) -> anyhow::Result<()> {
         let mut files = Vec::new();
-        collect_context_aic_files(root, &mut files)?;
+        collect_project_sources(root, &mut files)?;
         files.sort();
         let mut functions: BTreeMap<&str, Vec<&SymbolRecord>> = BTreeMap::new();
         for symbol in symbols {
@@ -832,41 +833,6 @@ fn distances(
     }
     seen.remove(target);
     seen
-}
-
-fn collect_context_aic_files(root: &Path, out: &mut Vec<std::path::PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-
-    let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        if path.is_dir() {
-            if matches!(
-                path.file_name().and_then(|value| value.to_str()),
-                Some(
-                    ".git"
-                        | "target"
-                        | ".aic"
-                        | ".aic-cache"
-                        | ".aic-checkpoints"
-                        | ".aic-replay"
-                        | ".aic-sessions"
-                )
-            ) {
-                continue;
-            }
-            collect_context_aic_files(&path, out)?;
-            continue;
-        }
-        if path.extension().and_then(|value| value.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 /// Gives `visit` the callee and the place of each call of a function.

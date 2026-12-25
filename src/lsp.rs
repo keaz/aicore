@@ -15,6 +15,7 @@ use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
 use crate::machine_paths;
 use crate::package_loader::Sources;
+use crate::package_workflow::collect_project_sources;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
@@ -1343,7 +1344,7 @@ impl LspServer {
         };
         let root = symbol_index_root(&entry_path);
         let mut files = Vec::new();
-        collect_aic_files(&root, &mut files)?;
+        collect_project_sources(&root, &mut files)?;
         files.sort();
 
         let open = self.open_files();
@@ -2370,7 +2371,7 @@ fn lsp_diagnostic_for_file(
 fn build_symbol_index(entry_path: &Path) -> anyhow::Result<BTreeMap<String, Vec<SymbolDecl>>> {
     let root = symbol_index_root(entry_path);
     let mut files = Vec::new();
-    collect_aic_files(&root, &mut files)?;
+    collect_project_sources(&root, &mut files)?;
     files.sort();
 
     let mut map: BTreeMap<String, Vec<SymbolDecl>> = BTreeMap::new();
@@ -2593,7 +2594,7 @@ fn as_written(root: &Path, file: &Path) -> PathBuf {
 fn build_call_hierarchy_context(entry_path: &Path) -> anyhow::Result<CallHierarchyContext> {
     let root = symbol_index_root(entry_path);
     let mut files = Vec::new();
-    collect_aic_files(&root, &mut files)?;
+    collect_project_sources(&root, &mut files)?;
     files.sort();
 
     let mut call_graph = BTreeMap::<String, Vec<String>>::new();
@@ -5564,44 +5565,6 @@ fn range_tuple(range: &Value) -> Option<(u64, u64, u64, u64)> {
         range.get("end")?.get("line")?.as_u64()?,
         range.get("end")?.get("character")?.as_u64()?,
     ))
-}
-
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-    let mut entries = fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|e| e.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_string();
-
-        if path.is_dir() {
-            if matches!(
-                name.as_str(),
-                ".git"
-                    | "target"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|e| e.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 fn word_at_position(source: &str, line: usize, character: usize) -> Option<String> {

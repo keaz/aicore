@@ -139,6 +139,8 @@ Apply known migrations and persist a report:
 aic migrate examples/ops/migration_v1_to_v2 --report target/ops/migration-report.json
 ```
 
+`aic migrate` changes only files of the project. The folders that `aic` writes, such as `.aic-checkpoints/` and `.aic-cache/`, and the programs that `aic build` wrote stay as they are. So `aic checkpoint create` before a migration gives you a way back.
+
 ## Sandbox Profiles
 
 `aic run` supports sandbox profiles:

@@ -16,6 +16,7 @@ use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::lexer::{self, TokenKind};
 use crate::machine_paths::normalize_separators_path;
+use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
 use crate::span::Span;
@@ -480,7 +481,7 @@ pub fn format_text(response: &SynthesizeResponse) -> String {
 
 fn load_spec(project_root: &Path, target: &str) -> anyhow::Result<ParsedSpec> {
     let mut files = Vec::new();
-    collect_aic_files(project_root, &mut files)?;
+    collect_project_sources(project_root, &mut files)?;
     files.sort();
 
     let mut matches = Vec::new();
@@ -1294,7 +1295,7 @@ fn validate_signature_type(
 
 fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
     let mut files = Vec::new();
-    collect_aic_files(project_root, &mut files)?;
+    collect_project_sources(project_root, &mut files)?;
     files.sort();
 
     let mut index = TypeIndex::default();
@@ -1342,48 +1343,6 @@ fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
     }
 
     Ok(index)
-}
-
-fn collect_aic_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-
-    let mut entries = fs::read_dir(root)
-        .with_context(|| format!("failed to read {}", root.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .with_context(|| format!("failed to list {}", root.display()))?;
-    entries.sort_by_key(|entry| entry.path());
-
-    for entry in entries {
-        let path = entry.path();
-        let name = path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or_default();
-
-        if path.is_dir() {
-            if matches!(
-                name,
-                ".git"
-                    | "target"
-                    | ".aic-cache"
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
-                continue;
-            }
-            collect_aic_files(&path, out)?;
-            continue;
-        }
-
-        if path.extension().and_then(|value| value.to_str()) == Some("aic") {
-            out.push(path);
-        }
-    }
-
-    Ok(())
 }
 
 fn path_has_component(path: &Path, needle: &str) -> bool {

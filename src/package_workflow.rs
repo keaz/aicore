@@ -1421,6 +1421,33 @@ pub fn is_part_of_package(path: &Path) -> bool {
     !is_other && !is_build_output(path)
 }
 
+/// Adds the `.aic` files of the project in the folder `root`, without those that do not belong
+/// to the package. A folder that does not exist has no files.
+pub fn collect_project_sources(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let read = |error: std::io::Error| {
+        anyhow::Error::new(error).context(format!("failed to read {}", root.display()))
+    };
+    let entries = fs::read_dir(root).map_err(read)?;
+    let mut entries = entries.collect::<Result<Vec<_>, _>>().map_err(read)?;
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        let is_dir = path.is_dir();
+        if !is_dir && path.extension() != Some(OsStr::new("aic")) || !is_part_of_package(&path) {
+            continue;
+        }
+        if is_dir {
+            collect_project_sources(&path, out)?;
+        } else {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 /// Whether `aic build` wrote the file: it keeps a copy in the folder `.aic` next to it.
 fn is_build_output(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {

@@ -564,7 +564,7 @@ Validation hooks:
 - Computes deterministic package checksum from `aic.toml` + `.aic` files.
 - Verifies dependency checksums before compilation.
 - Maintains `.aic-cache/` copies for offline builds.
-- `is_part_of_package` says which entries of a package folder count. The checksum, `aic pkg publish`, `aic pkg install` and the cache all ask it, because the checksum of a copy has to be the checksum of the source. `aic coverage` and `aic checkpoint` ask it too. Add a new folder of `aic` there. A file that `aic build` wrote does not count either: `is_build_output` finds its copy in `.aic/artifacts/` by the hash of the content.
+- `is_part_of_package` says which entries of a package folder count. The checksum, `aic pkg publish`, `aic pkg install` and the cache all ask it, because the checksum of a copy has to be the checksum of the source. `aic coverage`, `aic checkpoint` and `aic migrate` ask it too. A command that reads all sources of a project calls `collect_project_sources`, which asks it for each entry: `aic test`, `aic symbols`, `aic context`, `aic synthesize` and the language server do. Add a new folder of `aic` there, and do not write a second list. A file that `aic build` wrote does not count either: `is_build_output` finds its copy in `.aic/artifacts/` by the hash of the content.
 - Supports offline mode via CLI flag `--offline` on check/build/run/ir/diag.
 
 Diagnostics:
