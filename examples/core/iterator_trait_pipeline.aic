@@ -9,8 +9,10 @@ struct Counter {
     limit: Int,
 }
 
-impl Iterator[Counter, Int] {
-    fn next[T, U](self: Counter) -> IterStep[Int, Counter] {
+impl Iterator[Counter] {
+    type Item = Int;
+
+    fn next(self: Counter) -> IterStep[Int, Counter] {
         if self.current < self.limit {
             IterStep {
                 item: Some(self.current),

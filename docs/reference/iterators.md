@@ -16,11 +16,11 @@ A non-`std.*` module that contains a `for` loop over a collection or an iterator
 
 - `IterStep[T, S] { item: Option[T], iter: S }`: one step of an iterator, the next item (`None` at the end) and the state that continues the iteration
 - `LazyIter[T, S] { state: S, next_fn: Fn(S) -> IterStep[T, S] }`: the iterator that `iter()` returns and that the adapters build
-- `Iterator[State, Item]` with `next[A, B](self: State) -> IterStep[Item, State]`
-- `Iterable[Collection, Item, State]` with `iter[A, B](self: Collection) -> LazyIter[Item, State]`
+- `Iterator[State]`: a type that steps through items. It says with `type Item` what the items are, and has `fn next(self: State) -> IterStep[Self::Item, State]`
+- `Iterable[Collection]`: a type that makes an iterator over its items. It has `type Item`, `type State` for the state of the iterator, and `fn iter(self: Collection) -> LazyIter[Self::Item, Self::State]`
 - `LazyIterOps[IterType, Item, State]` for the adapter methods
 
-The trait methods `next` and `iter` declare two type parameters (`[A, B]`) that their signatures do not use. An impl of the trait must declare two as well, or the impl does not match the trait (`E1108`). They are no type parameters of the `impl`: an iterator for a generic type has both, `impl[T] Iterator[Stack[T], T] { fn next[A, B](self: Stack[T]) -> IterStep[T, Stack[T]] { .. } }`.
+Both traits have one type parameter and [associated types](./generics.md#associated-types), so they can be [bounds](#iterators-in-generic-functions). [Before](#from-the-former-traits), the types stood in the head of the `impl`.
 
 Built-in implementations:
 
@@ -47,7 +47,7 @@ fn letters() -> Int {
 
 Every other `for value in source { ... }` lowers to a compiler-generated loop:
 
-1. `let mut iter = aic_for_into_iter(source);`: when the source's type has a method `iter`, this calls `source.iter()`; otherwise, when the type has a method `next`, the source itself is the iterator state. An inherent method and the methods of `Iterable` and `Iterator` go before a method with the same name of another trait. A type with neither is not iterable (`E1228`).
+1. `let mut iter = aic_for_into_iter(source);`: when the source's type has a method `iter`, this calls `source.iter()`; otherwise, when the type has a method `next`, the source itself is the iterator state. An inherent method and the methods of `Iterable` and `Iterator` go before a method with the same name of another trait. An `impl` for all types with a bound (`impl[T: Steps] Iterator[T]`) counts too. A type with neither is not iterable (`E1228`). For a type parameter its bounds decide: `Iterable` or `Iterator`.
 2. Each pass calls `let step = aic_for_next_iter(iter);`, which is `iter.next()`.
 3. `step.item` is matched: on `None` the loop ends; on `Some(value)` the loop stores `step.iter` back into `iter` and runs the body with `value` bound.
 
@@ -124,6 +124,67 @@ fn main() -> Int {
 
 Here `out` is `[4, 6]` and `main` returns `10`.
 
+## Iterators in Generic Functions
+
+`I: Iterator` and `C: Iterable` are bounds as any other one. `I::Item` is the type of the items, `where I::Item: Display` asks for a trait of them, and `I: Iterator[Item = Int]` accepts only iterators over `Int`:
+
+```aic
+import std.io;
+import std.iterator;
+import std.option;
+import std.range;
+import std.traits;
+import std.vec;
+
+fn sum[I: Iterator[Item = Int]](numbers: I) -> Int {
+    let mut total = 0;
+    for number in numbers {
+        total += number;
+    }
+    total
+}
+
+fn largest[I: Iterator](items: I) -> Option[I::Item] where I::Item: Ord {
+    let mut best: Option[I::Item] = None;
+    for item in items {
+        best = match best {
+            Some(other) if item < other => Some(other),
+            _ => Some(item),
+        };
+    }
+    best
+}
+
+fn find[I: Iterator](items: I, fits: Fn(I::Item) -> Bool) -> Option[I::Item] {
+    for item in items {
+        if fits(item) { return Some(item); }
+    }
+    None
+}
+
+fn tripled[C: Iterable[Item = Int]](numbers: C) -> Vec[Int] {
+    numbers.iter().map(|n: Int| -> Int { n * 3 }).collect()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let numbers = [4, 9, 2];
+    println_int(sum(numbers)); // 15
+    println_int(sum(numbers.iter().filter(|n| n > 3))); // 13
+    println_int(sum(1..4)); // 6
+    println_str(largest(["pear", "plum", "fig"]).unwrap_or("nothing")); // plum
+    println_int(find(numbers, |n| n % 2 == 1).unwrap_or(0)); // 9
+    println_int(sum(tripled(numbers))); // 45
+    0
+}
+```
+
+- `Vec`, `Set`, `Deque` and `Map` have both traits. `LazyIter`, the result of an adapter, has only `Iterator`, and so has `Range[Int]`. A function with `I: Iterator` therefore takes the most kinds of values. Ask for `C: Iterable` when the function uses the adapters.
+- With both bounds, `for` starts with `iter`, as for a type that has both. When another bound has a method `next` or `iter` too, the loop takes the one of `std.iterator`.
+- A loop over a type parameter without one of the bounds is `E1228`, and the help says which bound to add.
+- `let step = items.next();` steps by hand: `step.item` is the item and `step.iter` the iterator for the rest.
+- An iterator can hold another one: `struct Peeked[I: Iterator] { rest: I, next: Option[I::Item] }`. `examples/core/generic_iterators.aic` has a complete one.
+- `Range[Int]` is the only range with `Iterator`. A loop can step other ranges, such as `0u8..=255u8`, but a generic function cannot take them.
+
 ## Custom Iterator Example
 
 A custom type takes part in `for-in` when it implements `Iterator` (a `next` method) or `Iterable` (an `iter` method):
@@ -136,8 +197,10 @@ struct Counter {
     limit: Int,
 }
 
-impl Iterator[Counter, Int] {
-    fn next[A, B](self: Counter) -> IterStep[Int, Counter] {
+impl Iterator[Counter] {
+    type Item = Int;
+
+    fn next(self: Counter) -> IterStep[Int, Counter] {
         if self.current < self.limit {
             IterStep {
                 item: Some(self.current),
@@ -168,7 +231,47 @@ fn main() -> Int {
 }
 ```
 
-`main` returns `13` (`0 + 1 + 2 + 3 + 4` and `0 + 1 + 2`). An inherent method works the same way: `impl Counter { fn next(self) -> IterStep[Int, Counter] { .. } }` needs no type parameters.
+`main` returns `13` (`0 + 1 + 2 + 3 + 4` and `0 + 1 + 2`). An inherent method works in a loop too, `impl Counter { fn next(self) -> IterStep[Int, Counter] { .. } }`, but a function with `I: Iterator` takes only types with the `impl` of the trait.
+
+The adapters start with `iter`, so an own iterator has them when it implements `Iterable` too:
+
+```aic
+import std.io;
+import std.iterator;
+
+struct Countdown {
+    from: Int,
+}
+
+impl Iterator[Countdown] {
+    type Item = Int;
+
+    fn next(self: Countdown) -> IterStep[Int, Countdown] {
+        if self.from <= 0 {
+            IterStep { item: None, iter: self }
+        } else {
+            IterStep { item: Some(self.from), iter: Countdown { from: self.from - 1 } }
+        }
+    }
+}
+
+impl Iterable[Countdown] {
+    type Item = Int;
+    type State = Countdown;
+
+    fn iter(self: Countdown) -> LazyIter[Int, Countdown] {
+        LazyIter { state: self, next_fn: |rest: Countdown| -> IterStep[Int, Countdown] { rest.next() } }
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let start = Countdown { from: 4 };
+    for n in start.iter().map(|n: Int| -> Int { n * 10 }).skip(2) {
+        println_int(n); // 20, 10
+    };
+    0
+}
+```
 
 A struct literal in the `for` head must be in parentheses, as in every [head](./syntax.md#expressions). The `{` after a name starts the loop body there. `aic diag apply-fixes` adds the parentheses:
 
@@ -186,3 +289,31 @@ fn main() -> Int {
     total
 }
 ```
+
+## From the Former Traits
+
+Until the traits had associated types, the type of the items was a type argument, and the methods had two type parameters without a use:
+
+```aic error=E1345
+import std.iterator;
+
+struct Counter {
+    current: Int,
+}
+
+impl Iterator[Counter, Int] {
+    fn next[A, B](self: Counter) -> IterStep[Int, Counter] {
+        IterStep { item: Some(self.current), iter: Counter { current: self.current + 1 } }
+    }
+}
+```
+
+This form is `E1345`. `aic diag apply-fixes <file>` rewrites each such `impl` of `Iterator` and `Iterable`: the types go from the head into the block, and the type parameters of the method go away. The method itself does not change. By hand:
+
+| Before | Now |
+|---|---|
+| `impl Iterator[Counter, Int] {` | `impl Iterator[Counter] {` and `type Item = Int;` |
+| `impl[T] Iterable[Bag[T], T, Vec[T]] {` | `impl[T] Iterable[Bag[T]] {` and `type Item = T; type State = Vec[T];` |
+| `fn next[A, B](self: Counter)` | `fn next(self: Counter)` |
+| `fn iter[A, B](self: Bag[T])` | `fn iter(self: Bag[T])` |
+| `trait Numbers[S]: Iterator[S, Int]` | `trait Numbers[S: Iterator[Item = Int]]` |

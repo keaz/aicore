@@ -353,7 +353,12 @@ impl Checker<'_> {
         if self.report_crate_hidden_trait(name, span) {
             return None;
         }
-        let Some(params) = (self.resolution.traits.get(name)).map(|it| it.generics.clone()) else {
+        let Some((params, types)) = (self.resolution.traits.get(name)).map(|it| {
+            (
+                it.generics.clone(),
+                it.types.keys().cloned().collect::<Vec<_>>(),
+            )
+        }) else {
             let message = format!("unknown supertrait '{name}' of trait '{}'", def.name);
             let traits: Vec<_> = self
                 .resolution
@@ -400,6 +405,14 @@ impl Checker<'_> {
                 args.len()
             );
             let help = match expected {
+                1 if !types.is_empty() && args.len() > 1 => {
+                    let types: Vec<_> = types.iter().map(|it| format!("{it} = ..")).collect();
+                    let types = types.join(", ");
+                    format!(
+                        "write a bound that says what its types are: `trait {}[{own}: {name}[{types}]]`",
+                        def.name
+                    )
+                }
                 1 => format!("write `{name}`: '{own}' is its type argument"),
                 _ => format!(
                     "write all type arguments, `{}`, with '{own}' first and a type for each other one",

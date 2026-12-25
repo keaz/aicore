@@ -1,0 +1,103 @@
+module examples.core.generic_iterators;
+
+import std.io;
+import std.iterator;
+import std.option;
+import std.range;
+import std.traits;
+import std.vec;
+
+// Counts down to 1.
+struct Countdown {
+    from: Int,
+}
+
+impl Iterator[Countdown] {
+    type Item = Int;
+
+    fn next(self: Countdown) -> IterStep[Int, Countdown] {
+        if self.from <= 0 {
+            IterStep {item: None, iter: self}
+        } else {
+            IterStep {item: Some(self.from), iter: Countdown {from: self.from - 1}}
+        }
+    }
+}
+
+// Knows the next item before a loop takes it. It works for every iterator.
+struct Peeked[I: Iterator] {
+    held: Option[I::Item],
+    rest: I,
+}
+
+impl[I: Iterator] Iterator[Peeked[I]] {
+    type Item = I::Item;
+
+    fn next(self: Peeked[I]) -> IterStep[I::Item, Peeked[I]] {
+        IterStep {item: self.held, iter: peeked(self.rest)}
+    }
+}
+
+fn peeked[I: Iterator](items: I) -> Peeked[I] {
+    let step = items.next();
+    Peeked {held: step.item, rest: step.iter}
+}
+
+// A collection says what its items are and which iterator it makes.
+struct Team {
+    names: Vec[String],
+}
+
+impl Iterable[Team] {
+    type Item = String;
+    type State = Vec[String];
+
+    fn iter(self: Team) -> LazyIter[String, Vec[String]] {
+        self.names.iter()
+    }
+}
+
+// Takes each iterator over `Int`, and nothing else.
+fn sum[I: Iterator[Item = Int]](numbers: I) -> Int {
+    let mut total = 0;
+    for number in numbers {
+        total = total + number;
+    };
+    total
+}
+
+// A bound of the item says what the function can do with it.
+fn line[C: Iterable](items: C) -> String where C::Item: Display {
+    let mut text = "";
+    for item in items {
+        text = f"{text}[{item}]";
+    };
+    text
+}
+
+fn largest[I: Iterator](items: I) -> Option[I::Item] where I::Item: Ord {
+    let mut best: Option[I::Item] = None;
+    for item in items {
+        best = match best {
+            Some(other) if item < other => Some(other),
+            _ => Some(item),
+        };
+    };
+    best
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let team = Team {names: ["Lin", "Ada"]};
+    println_str(line(team));
+    println_str(line([1, 2]));
+    println_str(largest(team.names).unwrap_or("nobody"));
+
+    let ahead = peeked(Countdown {from: 4});
+    println_int(ahead.held.unwrap_or(0));
+    println_int(sum(ahead));
+
+    let numbers = [3, 5, 8];
+    let big = sum(numbers.iter().filter(|n| n > 4));
+    println_int(sum(numbers) + sum(1..4) + big + sum(Countdown {from: 3}) + 1);
+    0
+}

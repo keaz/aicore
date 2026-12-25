@@ -16,7 +16,7 @@ use super::*;
 use crate::type_names::{without_generated, written};
 
 /// The module of the traits that a `for` loop uses.
-const ITERATOR_MODULE: &str = "std.iterator";
+pub(super) const ITERATOR_MODULE: &str = "std.iterator";
 
 /// A method of an `impl` block.
 #[derive(Debug)]

@@ -157,7 +157,9 @@ fn range_next(r: Range[Int]) -> IterStep[Int, Range[Int]] {
     }
 }
 
-impl Iterator[Range[Int], Int] {
+impl Iterator[Range[Int]] {
+    type Item = Int;
+
     /// `next` in `std.range`: `for i in r` iterates an integer range.
     ///
     /// ## Example
@@ -170,7 +172,7 @@ impl Iterator[Range[Int], Int] {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn next[A, B](self: Range[Int]) -> IterStep[Int, Range[Int]] {
+    fn next(self: Range[Int]) -> IterStep[Int, Range[Int]] {
         range_next(self)
     }
 }

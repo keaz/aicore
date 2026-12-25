@@ -96,6 +96,7 @@
       "patterns": [
         "src/alias_scope.rs",
         "src/associated_types.rs",
+        "src/associated_types/former_iterators.rs",
         "src/ast.rs",
         "src/ast_types.rs",
         "src/const_eval.rs",
@@ -163,6 +164,7 @@
         "src/typecheck/derives.rs",
         "src/typecheck/early_exit.rs",
         "src/typecheck/effect_names.rs",
+        "src/typecheck/for_loops.rs",
         "src/typecheck/generic_parts.rs",
         "src/typecheck/hidden_items.rs",
         "src/typecheck/impl_checks.rs",

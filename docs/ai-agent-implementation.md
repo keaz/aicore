@@ -2120,7 +2120,7 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - `types_of_impl` says what the type parameters of a block are for a type. Code generation uses it for `dyn` tables, for `drop` (`DropMethods`, `src/codegen/mod.rs`) and for the core traits (`CoreImpls::find`). The `drop` method of a generic block is an instance for each type that has values.
 - `has_core_trait` (`src/codegen/generator_traits.rs`) is the only place where code generation compares bounds. It decides whether a `Map` keeps its keys in order. `Send` and `Sync` count as true there.
 - A written `Send` or `Sync` bound needs the bound at a type parameter: `fn a[U](x: U) { need(x) }` for `fn need[T: Send](x: T)` is `E1258`.
-- An `impl` of a trait whose method has spare type parameters (`Iterator::next[A, B]`) writes them at the method, and those of the block at the block.
+- An `impl` of a trait whose method has type parameters writes them at the method, and those of the block at the block.
 - Tools: `src/lsp_names.rs` has the type parameters of a block for hover and rename, and refuses a new name that a method of a block for all types has. The outline, `aic doc`, `aic symbols` and `aic context` show them. `aic std-compat` shows them only when one has a bound, because the baseline has the blocks of `std` without them.
 - Tests: `tests/generic_impl_tests.rs` (methods, bounds, objects, supertraits, core traits, maps, `drop`, overlaps, headers, modules, endless types, tools) and `lsp_knows_the_type_parameters_of_an_impl` (`tests/lsp_smoke_tests.rs`). Examples: `examples/core/generic_impls.aic` and `examples/core/generic_impls_invalid.aic`.
 
@@ -2156,6 +2156,15 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - `Projections::find` picks the `impl` by its header, as `impl_match` does. When code generation gives a function its types, `Projections::known` replaces the names, so no name of an associated type reaches the LLVM code. The ownership pass handles an open associated type as a type parameter.
 - Tools: an associated type has the kind "associated type" in the language server, and hover, definition and rename follow `T::Item` to the trait. `aic fmt`, `aic doc`, `aic symbols`, `aic context` and the signatures of `aic std-compat` show it, with the `where` clauses.
 - Tests: `tests/associated_types_tests.rs` and `a_rename_covers_associated_types` (`src/lsp_names.rs`). Examples: `examples/core/associated_types.aic`, `examples/core/associated_type_owners.aic` and `examples/core/associated_types_invalid.aic`.
+
+### The Iterator Protocol (TRAIT-T2, #478, part 3)
+
+- `Iterator[State]` and `Iterable[Collection]` (`std/iterator.aic`) have the types `Item` and `State`. Their methods have no type parameters. An iterator with type `I` can be used in a function with `I: Iterator`; the compiler has no rule of its own for that beyond the loops.
+- `src/typecheck/for_loops.rs` decides what a loop calls first: `iter`, or nothing when the value is the iterator. For a type parameter or an associated type the bounds decide. When several bounds have the method, `choose_iteration` records the one of `std.iterator` in `chosen_bounds`. `loop_start` also finds an `impl` for all types with a bound. Code generation trusts the answer: `gen_iterator_of` calls the method whose symbol the checker recorded, and otherwise takes the value itself.
+- A loop in a generic function calls `next` in each pass, also for a `Vec`. The loop in place of `src/ownership/data.rs` is for a source that is a `Vec` in the source text.
+- `src/associated_types/former_iterators.rs` knows the traits as they were before, `impl Iterator[Counter, Int] { fn next[A, B](..) }`. It runs first in `associated_types::resolve`, reports one `E1345` for each such block with one edit, and changes the block in the tree to the new form. So the later passes check its body and say nothing about its old parts. The driver puts the written block back for the tools. The help of `E1350` has the new form for a supertrait `Iterator[S, Int]`.
+- The adapters of `LazyIterOps` keep a closure in a `LazyIter`. Its type is `Fn(S) -> IterStep[T, S]`, so an adapter hides the type of the closure that it gets. And the `next` of an `impl` cannot have more effects than the one of the trait, which has none. So with effects in `Fn` types (#492), an adapter for closures with effects would need effect variables on types and on the trait. A function that runs the closure at once needs them only on itself.
+- Tests: `tests/iterator_protocol_tests.rs`. Examples: `examples/core/generic_iterators.aic` and `examples/core/generic_iterators_invalid.aic`.
 
 ### `let` Typed by a Later Use (PARITY-T12, #513)
 

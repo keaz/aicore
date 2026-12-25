@@ -30,10 +30,13 @@ use crate::ast::{self, associated_type, decode_internal_type_alias, TypeExpr, Ty
 use crate::ast_types::ChangeTypes;
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::ir_builder::type_repr;
+use crate::package_loader::Sources;
 use crate::projection::{self, MAX_STEPS};
 use crate::span::Span;
 use crate::suggest;
 use crate::type_names::{generated_name, Modules};
+
+mod former_iterators;
 
 const SELF_TYPE: &str = "Self";
 
@@ -59,7 +62,12 @@ impl Originals {
 }
 
 /// Writes for each path to an associated type what it stands for.
-pub fn resolve(program: &mut ast::Program, modules: &Modules) -> (Originals, Vec<Diagnostic>) {
+pub fn resolve(
+    program: &mut ast::Program,
+    modules: &Modules,
+    sources: &Sources,
+) -> (Originals, Vec<Diagnostic>) {
+    let (former, mut diagnostics) = former_iterators::update(program, modules, sources);
     let with_types = program.items.iter().filter_map(|item| match item {
         ast::Item::Trait(def) if !def.types.is_empty() => Some(def.name.clone()),
         _ => None,
@@ -72,10 +80,9 @@ pub fn resolve(program: &mut ast::Program, modules: &Modules) -> (Originals, Vec
         })
         .collect();
     if open.is_empty() {
-        return (Originals::default(), Vec::new());
+        return (Originals::default(), diagnostics);
     }
     let declared = Declared::collect(program, modules, aliases);
-    let mut diagnostics = Vec::new();
     let mut changed = Vec::new();
     let mut paths = BTreeMap::new();
     for index in open {
@@ -96,6 +103,12 @@ pub fn resolve(program: &mut ast::Program, modules: &Modules) -> (Originals, Vec
     }
     for (index, item) in &mut changed {
         std::mem::swap(&mut program.items[*index], item);
+    }
+    for (index, item) in former {
+        // The `impl` of a trait with types is in the list.
+        if let Some((_, changed)) = changed.iter_mut().find(|(at, _)| *at == index) {
+            *changed = item;
+        }
     }
     let originals = Originals {
         items: changed,

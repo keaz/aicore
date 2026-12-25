@@ -1563,8 +1563,10 @@ struct Counter {
     limit: Int,
 }
 
-impl Iterator[Counter, Int] {
-    fn next[T, U](self: Counter) -> IterStep[Int, Counter] {
+impl Iterator[Counter] {
+    type Item = Int;
+
+    fn next(self: Counter) -> IterStep[Int, Counter] {
         if self.current < self.limit {
             IterStep {
                 item: Some(self.current),
@@ -24815,8 +24817,10 @@ fn exec_for_underscore_discards_each_item_before_the_body() {
         r#"
 struct Source { next_id: Int, end: Int }
 
-impl Iterator[Source, Noisy] {
-    fn next[A, B](self: Source) -> IterStep[Noisy, Source] {
+impl Iterator[Source] {
+    type Item = Noisy;
+
+    fn next(self: Source) -> IterStep[Noisy, Source] {
         if self.next_id < self.end {
             IterStep {
                 item: Some(make(f"item{self.next_id}")),

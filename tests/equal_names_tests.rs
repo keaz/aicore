@@ -432,8 +432,9 @@ impl Bin[File] {
 import m.kinds;
 import std.io;
 import std.iterator;
-impl Iterator[Tick, Int] {
-    fn next[A, B](self: Tick) -> IterStep[Int, Tick] {
+impl Iterator[Tick] {
+    type Item = Int;
+    fn next(self: Tick) -> IterStep[Int, Tick] {
         let item = if self.n < 2 { Some(self.n) } else { None() };
         IterStep { item: item, iter: Tick { n: self.n + 1 } }
     }

@@ -204,7 +204,8 @@ impl FastContext {
         let separated = type_names::separate(&program, &modules, &package_loader::ON_DISK);
         diagnostics.extend(separated.diagnostics);
         let mut program = separated.program.unwrap_or(program);
-        let (_, found) = associated_types::resolve(&mut program, &modules);
+        let (_, found) =
+            associated_types::resolve(&mut program, &modules, &package_loader::ON_DISK);
         diagnostics.extend(found);
         let mut item_modules = load.item_modules;
         let mut ir = ir_builder::build_loaded(&program, &item_modules, &load.module_imports);

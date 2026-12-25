@@ -28,6 +28,7 @@ mod core_traits;
 mod derives;
 mod early_exit;
 mod effect_names;
+mod for_loops;
 mod generic_parts;
 mod hidden_items;
 mod impl_checks;
@@ -47,6 +48,7 @@ mod unused_results;
 use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
 use effect_names::with_clause_fix;
+use for_loops::LoopStart;
 use generic_parts::GenericPart;
 pub use trait_methods::MethodImpls;
 pub(crate) use trait_methods::{matches_type, types_of_impl};
@@ -12561,13 +12563,9 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        let iter_assoc = format!("{receiver_name}::iter");
-        let next_assoc = format!("{receiver_name}::next");
-        // A method `iter` of another trait does not count when the type has the
-        // `next` of an iterator.
-        if self.functions.contains_key(&iter_assoc)
-            && (self.has_loop_method(&iter_assoc) || !self.has_loop_method(&next_assoc))
-        {
+        let start = self.loop_start(&receiver_ty, &receiver_name);
+        if start == Some(LoopStart::Iter) {
+            self.choose_iteration(&receiver_ty, "iter", call_expr.node);
             return self.check_method_call(
                 source,
                 "iter",
@@ -12582,10 +12580,22 @@ impl<'a> Checker<'a> {
             );
         }
 
-        if self.functions.contains_key(&next_assoc) {
+        if start == Some(LoopStart::Value) {
             return source_ty;
         }
 
+        let (receiver_name, help) = match self.is_type_param(&receiver_ty) {
+            true => (
+                receiver_ty.clone(),
+                self.bound_to_add(&receiver_ty, "Iterator"),
+            ),
+            false => (
+                receiver_name,
+                format!(
+                    "add `impl Iterator[{receiver_ty}] {{ .. }}` or `impl Iterable[{receiver_ty}] {{ .. }}`, or loop over a value that has one of them"
+                ),
+            ),
+        };
         self.diagnostics.push(
             Diagnostic::error(
                 "E1228",
@@ -12596,7 +12606,7 @@ impl<'a> Checker<'a> {
                 self.file,
                 call_expr.span,
             )
-            .with_help("implement `iter` or `next` for this type"),
+            .with_help(help),
         );
         "<?>".to_string()
     }
@@ -12647,6 +12657,12 @@ impl<'a> Checker<'a> {
                     self.record_instantiation_from_applied_type(&step_ty, call_expr.span);
                     return step_ty;
                 }
+            }
+        }
+        if let ir::ExprKind::Var(name) = &args[0].kind {
+            let state_ty = locals.get(name).map(|ty| self.normalize_type(ty));
+            if let Some(state_ty) = state_ty.filter(|ty| self.is_type_param(ty)) {
+                self.choose_iteration(&state_ty, "next", call_expr.node);
             }
         }
         self.check_method_call(

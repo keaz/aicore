@@ -162,6 +162,7 @@ STD_AND_CLI_TESTS := \
 	user_effects_tests \
 	associated_items_tests \
 	associated_types_tests \
+	iterator_protocol_tests \
 	trait_method_tests \
 	work_dir_tests
 

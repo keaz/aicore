@@ -38,8 +38,10 @@ struct Counter {
     end: Int,
 }
 
-impl Iterator[Counter, Ticket] {
-    fn next[A, B](self: Counter) -> IterStep[Ticket, Counter] {
+impl Iterator[Counter] {
+    type Item = Ticket;
+
+    fn next(self: Counter) -> IterStep[Ticket, Counter] {
         if self.current < self.end {
             IterStep {item: Some(open(self.current)), iter: Counter {current: self.current + 1, end: self.end}}
         } else {

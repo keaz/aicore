@@ -337,7 +337,7 @@ fn run_frontend_passes(
     let mut separated = type_names::separate(&ast, &modules, sources);
     diagnostics.extend(separated.diagnostics);
     let program = separated.program.as_mut().unwrap_or(&mut ast);
-    let (originals, type_errors) = associated_types::resolve(program, &modules);
+    let (originals, type_errors) = associated_types::resolve(program, &modules, sources);
     diagnostics.extend(type_errors.iter().cloned());
     let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
     let traits_of_paths = originals.restore(program);

@@ -5070,7 +5070,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Deque[T], T, Deque[T]];",
+      "signature": "Iterable[Deque[T]] { type Item = T; type State = Deque[T]; };",
       "modes": {
         "iter.self": "takes_if_result_kept"
       }
@@ -5078,7 +5078,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Map[K, V], MapEntry[K, V], Map[K, V]];",
+      "signature": "Iterable[Map[K, V]] { type Item = MapEntry[K, V]; type State = Map[K, V]; };",
       "modes": {
         "iter.self": "takes_if_result_kept"
       }
@@ -5086,7 +5086,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Set[T], T, Set[T]];",
+      "signature": "Iterable[Set[T]] { type Item = T; type State = Set[T]; };",
       "modes": {
         "iter.self": "takes_if_result_kept"
       }
@@ -5094,7 +5094,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Vec[T], T, Vec[T]];",
+      "signature": "Iterable[Vec[T]] { type Item = T; type State = Vec[T]; };",
       "modes": {
         "iter.self": "takes_if_result_kept"
       }
@@ -5102,7 +5102,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Deque[T], T];",
+      "signature": "Iterator[Deque[T]] { type Item = T; };",
       "modes": {
         "next.self": "takes"
       }
@@ -5110,7 +5110,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[LazyIter[T, S], T];",
+      "signature": "Iterator[LazyIter[T, S]] { type Item = T; };",
       "modes": {
         "next.self": "takes"
       }
@@ -5118,7 +5118,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Map[K, V], MapEntry[K, V]];",
+      "signature": "Iterator[Map[K, V]] { type Item = MapEntry[K, V]; };",
       "modes": {
         "next.self": "takes_if_result_kept"
       }
@@ -5126,7 +5126,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Set[T], T];",
+      "signature": "Iterator[Set[T]] { type Item = T; };",
       "modes": {
         "next.self": "takes_if_result_kept"
       }
@@ -5134,7 +5134,7 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterator[Vec[T], T];",
+      "signature": "Iterator[Vec[T]] { type Item = T; };",
       "modes": {
         "next.self": "takes"
       }
@@ -5214,12 +5214,12 @@
     {
       "module": "std.iterator",
       "kind": "trait",
-      "signature": "Iterable[Collection, Item, State];"
+      "signature": "Iterable[Collection] { type Item; type State; };"
     },
     {
       "module": "std.iterator",
       "kind": "trait",
-      "signature": "Iterator[State, Item];"
+      "signature": "Iterator[State] { type Item; };"
     },
     {
       "module": "std.iterator",
@@ -8138,7 +8138,7 @@
     {
       "module": "std.range",
       "kind": "impl",
-      "signature": "Iterator[Range[Int], Int];"
+      "signature": "Iterator[Range[Int]] { type Item = Int; };"
     },
     {
       "module": "std.range",

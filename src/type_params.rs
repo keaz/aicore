@@ -6,7 +6,7 @@
 //! A parameter that nothing in the function names is a placeholder: every type
 //! gives the same code, so a call does not have to choose. An `impl` of a trait
 //! needs them, because its methods have as many type parameters as the ones of
-//! the trait (`fn iter[T, U](self: Vec[T])`).
+//! the trait, also when it has no use for one.
 
 use crate::ir;
 use crate::ownership::{visit_block, visit_expr};

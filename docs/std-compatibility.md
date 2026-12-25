@@ -44,3 +44,9 @@ To intentionally break compatibility, update:
 - `docs/std-api-baseline.json`
 
 and document rationale in the related issue/PR.
+
+### Migration notes
+
+| Change | What to do |
+|---|---|
+| `Iterator[State, Item]` and `Iterable[Collection, Item, State]` have only their first type parameter, and the types `Item` and `State` in the block. `next` and `iter` have no type parameters (#478). A program that writes an own `impl` of one of them gets `E1345`. Calls, loops and adapters do not change. | Run `aic diag apply-fixes` on the file. [Iterators](reference/iterators.md#from-the-former-traits) shows both forms. |

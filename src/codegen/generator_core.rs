@@ -7493,24 +7493,7 @@ impl<'a> Generator<'a> {
                 fctx,
             );
         }
-        let receiver_name = self.method_receiver_type_name(&receiver, span)?;
-        let next_assoc = format!("{receiver_name}::next");
-        if self.has_callable_name(&next_assoc) {
-            return Some(self.share_value(receiver, fctx));
-        }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E5012",
-                format!(
-                    "for-in source type '{}' is not iterable (missing '{}.iter' or '{}.next')",
-                    receiver_name, receiver_name, receiver_name
-                ),
-                self.file,
-                span,
-            )
-            .with_help("implement iterator methods for this type"),
-        );
-        None
+        Some(self.share_value(receiver, fctx))
     }
 
     pub(super) fn gen_for_next_iter_call(

@@ -1,0 +1,48 @@
+module examples.core.generic_iterators_invalid;
+
+import std.io;
+import std.iterator;
+import std.vec;
+
+struct Countdown {
+    from: Int,
+}
+
+struct Stack[T] {
+    items: Vec[T],
+}
+
+// E1345: the traits had the type of the items in the head before they had associated
+// types. `aic diag apply-fixes` writes the form of today.
+impl[T] Iterator[Stack[T], T] {
+    fn next[A, B](self: Stack[T]) -> IterStep[T, Stack[T]] {
+        let step = self.items.next();
+        IterStep {item: step.item, iter: Stack {items: step.iter}}
+    }
+}
+
+// E1228: nothing says that a `T` has items.
+fn count[T](items: T) -> Int {
+    let mut found = 0;
+    for _ in items {
+        found = found + 1;
+    };
+    found
+}
+
+fn sum[I: Iterator[Item = Int]](numbers: I) -> Int {
+    let mut total = 0;
+    for number in numbers {
+        total = total + number;
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // E1258: `Countdown` has no `impl Iterator`.
+    println_int(sum(Countdown {from: 3}));
+    // E1348: the items are texts.
+    println_int(sum(["a", "b"]));
+    println_int(count(["a", "b"]));
+    0
+}
