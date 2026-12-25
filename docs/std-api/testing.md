@@ -214,6 +214,8 @@ The code has this fault for real callers too. When they never use such numbers, 
 
 A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic check` reports a parameter without `Arbitrary` as `E1258`, also a parameter whose type is a type parameter of the property.
 
+`aic testgen --strategy property --for function <name>` writes a property that calls a function with the arguments that its `requires` clause accepts, and checks its `ensures` clauses. See [the rules](../cli-contract.md#aic-testgen-output-modes).
+
 ### Own generators
 
 Write an `impl` when a type allows only some values, or when a test needs other ones. A `Gen` makes the choices:

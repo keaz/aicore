@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Context};
 use serde::Serialize;
 
-use self::render::Home;
+use self::property::property_suite;
+use self::render::{Arguments, Home};
 use self::strategies::{accepted_call, enum_suite, function_suite, struct_suite, Suite};
 use self::target::{Item, Target};
 use crate::diagnostics::Diagnostic;
@@ -23,6 +24,7 @@ use crate::ir;
 use crate::machine_paths::normalize_separators_path;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 
+mod property;
 mod render;
 mod search;
 mod strategies;
@@ -34,6 +36,8 @@ pub(crate) use self::target::error_text;
 const TESTGEN_PROTOCOL_VERSION: &str = "1.0";
 const TESTGEN_PHASE: &str = "testgen";
 const EFFECT_DIAGNOSTIC_CODE: &str = "E2001";
+/// A property has a parameter without `Arbitrary`.
+const NO_ARBITRARY_CODE: &str = "E1258";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestgenStrategy {
@@ -41,6 +45,7 @@ pub enum TestgenStrategy {
     InvariantViolation,
     ExhaustiveMatch,
     EffectCoverage,
+    Property,
 }
 
 impl TestgenStrategy {
@@ -51,6 +56,7 @@ impl TestgenStrategy {
             Self::InvariantViolation => "invariant",
             Self::ExhaustiveMatch => "match",
             Self::EffectCoverage => "effect",
+            Self::Property => "property",
         }
     }
 
@@ -69,7 +75,7 @@ impl TestgenStrategy {
 
     fn check_kind(self, target: &SymbolRecord) -> anyhow::Result<()> {
         let (is_right, wanted) = match self {
-            Self::Boundary | Self::EffectCoverage => {
+            Self::Boundary | Self::EffectCoverage | Self::Property => {
                 (target.kind == SymbolKind::Function, "a function target")
             }
             Self::InvariantViolation => (
@@ -98,6 +104,7 @@ impl TestgenStrategy {
             Self::InvariantViolation => "invariant-violation",
             Self::ExhaustiveMatch => "exhaustive-match",
             Self::EffectCoverage => "effect-coverage",
+            Self::Property => "property",
         }
     }
 }
@@ -181,6 +188,9 @@ pub fn generate(
     };
     let (mut artifacts, notes) = match (&target.item, strategy) {
         (Item::Function(func), TestgenStrategy::EffectCoverage) => generator.effects(func)?,
+        (Item::Function(func), TestgenStrategy::Property) => {
+            generator.tests(property_suite(&target, func)?)?
+        }
         (Item::Function(func), _) => {
             generator.tests(function_suite(&target, func, strategy, use_solver)?)?
         }
@@ -228,7 +238,7 @@ impl Generator<'_> {
         let target = self.target;
         let word = self.strategy.test_word();
         let label = &target.label;
-        let mut notes = suite.notes;
+        let mut notes = suite.notes.clone();
         let path = format!("tests/generated/{}_{label}.aic", self.strategy.file_word());
         let error = match &target.module {
             None => format!("{} has no `module` line", target.file.display()),
@@ -236,12 +246,19 @@ impl Generator<'_> {
                 let tests = (suite.tests)(Home::OwnModule);
                 let lines = tests.iter().map(|test| test.lines.as_slice());
                 let lines = lines.collect::<Vec<_>>();
-                let functions = target.functions(word, &tests);
+                let functions = suite.declared() + &target.functions(word, &tests);
                 let module = format!("{}.{label}_tests", self.strategy.module_word());
                 let (content, errors) = self.file(&path, |has_file_imports| {
-                    let header = target.header(&module, &lines, &suite.values, has_file_imports);
+                    let header = target.header(
+                        &module,
+                        &lines,
+                        &suite.values,
+                        &suite.type_names,
+                        has_file_imports,
+                    );
                     format!("{header}\n{functions}")
                 })?;
+                self.check_arbitrary(&errors)?;
                 if errors.is_empty() {
                     let reason = "tests that call the target from a module of their own";
                     let artifact =
@@ -261,11 +278,15 @@ impl Generator<'_> {
             );
         }
         let functions = target.functions(word, &(suite.tests)(Home::TargetModule));
-        let content = formatted(&functions, &path)?;
+        let content = formatted(&(suite.declared() + &functions), &path)?;
         // The file can have the tests of an earlier run.
-        let checked = content.replace("\nfn test_", "\nfn check_of_test_");
+        let mut checked = content.replace("\nfn test_", "\nfn check_of_test_");
+        for (name, _) in &suite.declarations {
+            checked = checked.replace(name, &format!("CheckOf{name}"));
+        }
         let checked = format!("{}\n{checked}", target.source);
         let errors = self.errors(&self.project_root.join(&target.file), &checked)?;
+        self.check_arbitrary(&errors)?;
         if !errors.is_empty() {
             bail!(
                 "`aic testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
@@ -285,6 +306,20 @@ impl Generator<'_> {
         Ok((vec![artifact], notes))
     }
 
+    /// An error when `aic test` cannot make a parameter of the property.
+    fn check_arbitrary(&self, errors: &[Diagnostic]) -> anyhow::Result<()> {
+        let Some(error) = errors.iter().find(|it| it.code == NO_ARBITRARY_CODE) else {
+            return Ok(());
+        };
+        let help = error.help.iter().map(|help| format!(". {help}"));
+        bail!(
+            "`aic testgen` writes no property for `{}`: {}{}",
+            self.name,
+            error.message,
+            help.collect::<String>()
+        );
+    }
+
     /// A program that calls the function with its effects, and one without them.
     fn effects(&self, func: &ir::Function) -> anyhow::Result<Generated> {
         let target = self.target;
@@ -299,12 +334,13 @@ impl Generator<'_> {
         }
         let (args, mut notes) = accepted_call(target, func)?;
 
-        let lines = target.call(func, &args, Home::OwnModule, true);
+        let values = Arguments::Values(&args);
+        let lines = target.call(func, &values, Home::OwnModule, true);
         let effects = target.effect_clauses(&lines, &["io"]);
         let path = format!("tests/generated/run-pass/effect_{label}_declared.aic");
         let module = format!("{word}.{label}_declared");
         let (content, errors) = self.file(&path, |has_file_imports| {
-            let header = target.header(&module, &[&lines], &args, has_file_imports);
+            let header = target.header(&module, &[&lines], &args, &[], has_file_imports);
             let header = match header.contains("import std.io;") {
                 true => header,
                 false => format!("{header}import std.io;\n"),
@@ -330,11 +366,11 @@ impl Generator<'_> {
             return Ok((artifacts, notes));
         }
 
-        let lines = target.call(func, &args, Home::OwnModule, false);
+        let lines = target.call(func, &values, Home::OwnModule, false);
         let path = format!("tests/generated/compile-fail/effect_{label}_missing_effect.aic");
         let module = format!("{word}.{label}_missing_effect");
         let (content, errors) = self.file(&path, |_| {
-            let header = target.header(&module, &[&lines], &args, false);
+            let header = target.header(&module, &[&lines], &args, &[], false);
             let body = lines.join("\n    ");
             format!(
                 "// expect-error: {EFFECT_DIAGNOSTIC_CODE}\n{header}\nfn main() -> Int {{\n    \
@@ -512,6 +548,22 @@ fn select_target_symbol<'a>(
         })
         .collect::<Vec<_>>();
 
+    // A trait only declares its methods. The tests are for one of its impls.
+    let is_declared = |symbol: &&SymbolRecord| {
+        symbol.kind == SymbolKind::Function
+            && symbol.owner.is_some()
+            && symbol.owner == symbol.container
+    };
+    let declared = candidates.iter().find(|it| is_declared(it)).copied();
+    candidates.retain(|symbol| !is_declared(symbol));
+    if let Some(declared) = declared.filter(|_| candidates.is_empty()) {
+        bail!(
+            "`{}` is a method of a trait; name the type of an `impl`, such as `Type::{}`",
+            declared.full_name(),
+            declared.name
+        );
+    }
+
     candidates.sort_by(|lhs, rhs| {
         lhs.kind
             .as_str()
@@ -548,22 +600,6 @@ fn materialize_artifacts(
     artifacts: &mut [TestgenArtifact],
     project_root: &Path,
     emit_dir: &Path,
-    // A trait only declares its methods. The tests are for one of its impls.
-    let is_declared = |symbol: &&SymbolRecord| {
-        symbol.kind == SymbolKind::Function
-            && symbol.owner.is_some()
-            && symbol.owner == symbol.container
-    };
-    let declared = candidates.iter().find(|it| is_declared(it)).copied();
-    candidates.retain(|symbol| !is_declared(symbol));
-    if let Some(declared) = declared.filter(|_| candidates.is_empty()) {
-        bail!(
-            "`{}` is a method of a trait; name the type of an `impl`, such as `Type::{}`",
-            declared.full_name(),
-            declared.name
-        );
-    }
-
 ) -> anyhow::Result<()> {
     for artifact in artifacts {
         let (path, content) = (&artifact.path_hint, &artifact.content);

@@ -1,0 +1,14 @@
+module generated.testgen.property.free_percent_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+type TestedFreePercentSold = Float64 where self >= 0.0 && self <= 1.0;
+
+// Random arguments that `requires` accepts.
+#[property]
+fn test_free_percent_property_accepted(sold: TestedFreePercentSold) -> () effects { panic } {
+    let sold: Float64 = sold;
+    let result = booking.free_percent(sold);
+    assert(result >= 0.0 && result <= 100.0);
+}

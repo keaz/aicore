@@ -205,6 +205,8 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
 - A `Goal` is what a test can show: an edge of a comparison, a way through an `if`, a loop or a `match`, a variant of an argument, a condition that is false. Only comparisons and ways in the body of the target itself count, and the ones of helper functions only in its conditions.
 - The run of the compiler decides what a test expects. When it cannot run the target (I/O, `extern`), a note says that nobody tried the test. When the target breaks its own `ensures` clause, the test stays right and fails, and a note says so.
 - `Generator::file` checks each file with the front end, first without the imports of the target's file. A private target does not work from another module, so its tests are functions for its own file (`module-tests`).
+- `src/testgen/property.rs` has the strategy `property`. A property cannot refuse a value, so each part of `requires` that limits one parameter becomes the condition of a refinement type (`Condition::of` says whether such a type has ranges). Do not add a check in the body of the property for other clauses: the test could then pass without one call.
+- The clauses that a method has from its trait can stand in another file, with other names for the parameters. `Target::has_text` tells whether the file of the target has the text of an expression; without it, `contracts::text` writes the clause.
 - `tests/testgen_tests.rs` breaks each target of a table in several ways and expects a failing test for each. Add a target with mutants there when a strategy learns something new. The project `examples/verify/generated_tests` has the files that the command writes; a test compares them.
 
 ## E5 Summary (LLVM Backend + Runtime ABI)

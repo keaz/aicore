@@ -8,6 +8,7 @@ use std::process::Command;
 use aicore::attr_test_runner::run_attribute_tests;
 use aicore::driver::{build, has_errors, run_frontend};
 use aicore::formatter::format_source;
+use aicore::property_test_runner::run_property_tests;
 use aicore::test_harness::{run_harness, HarnessMode};
 use aicore::testgen::{generate, TestgenArtifact, TestgenResponse, TestgenStrategy};
 use tempfile::{tempdir, TempDir};
@@ -600,8 +601,10 @@ pub(crate) fn wait(light: Light) -> Int ensures result >= 0 {
 fn failing_files(project: &Path) -> Vec<String> {
     let fixtures = run_harness(project, HarnessMode::All).expect("run the fixtures");
     let tests = run_attribute_tests(project, None, 0).expect("run the tests");
-    assert_ne!(tests.total, 0);
+    let properties = run_property_tests(project, None, 0).expect("run the properties");
+    assert_ne!(tests.total + properties.total, 0);
     let cases = fixtures.cases.iter().chain(&tests.cases);
+    let cases = cases.chain(&properties.cases);
     let files = cases.filter(|case| !case.passed).map(|case| {
         let file = Path::new(&case.file).file_stem().expect("a file name");
         // The case of an attribute test has the name of the function too.
@@ -674,6 +677,208 @@ fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
         failing_files(project.path()),
         ["effect_emit_missing_effect", "exhaustive_light"]
     );
+}
+
+/// A clause that a method has from its trait: the text is not in the file of the method. And
+/// two types can have a method with one name.
+#[test]
+fn a_method_can_have_its_contract_from_a_trait_in_another_file() {
+    let main = "import std.testing;
+import shop.names;
+struct Till { sum: Int } invariant sum >= 0
+struct Bag { size: Int } invariant size >= 0
+impl Take[Till] { fn take(self: Till, by: Int) -> Int { self.sum + by } }
+impl Take[Bag] { fn take(self: Bag, by: Int) -> Int { self.size + by + 1 } }
+fn main() -> Int { 0 }
+";
+    let names = "module shop.names;
+const A_CONSTANT_THAT_MAKES_THE_PLACES_IN_THE_TWO_FILES_DIFFERENT: Int = 1;
+pub trait Take[T] {
+    fn take(self: T, amount: Int) -> Int requires amount > 2 && amount < 9
+        ensures result >= amount && old(amount) == amount;
+}
+";
+    let shop = project(main);
+    write(shop.path(), "src/names.aic", names);
+    let wrong = error(
+        shop.path(),
+        TestgenStrategy::Boundary,
+        "function take",
+        None,
+    );
+    assert!(wrong.contains("function Till::take"), "{wrong}");
+    assert!(wrong.contains("function Bag::take"), "{wrong}");
+    let declared = error(
+        shop.path(),
+        TestgenStrategy::Boundary,
+        "function Take::take",
+        None,
+    );
+    assert!(declared.contains("a method of a trait"), "{declared}");
+
+    let mut content = String::new();
+    for name in ["function Till::take", "function Bag::take"] {
+        let response = generated(shop.path(), TestgenStrategy::Boundary, name);
+        content += &only_artifact(&response).content;
+        content += "\n";
+    }
+    for text in [
+        "// The edge of `by < 9`: 8 and 9.",
+        "let this: Bag = ",
+        "assert(result >= by && old_1 == by);",
+    ] {
+        assert!(content.contains(text), "{text}: {content}");
+    }
+    write(shop.path(), "src/main.aic", &format!("{main}\n{content}"));
+    assert_eq!(failing_files(shop.path()), Vec::<String>::new());
+    let changed = main.replace("self.sum + by", "self.sum - by");
+    write(
+        shop.path(),
+        "src/main.aic",
+        &format!("{changed}\n{content}"),
+    );
+    assert_eq!(failing_files(shop.path()), ["main"]);
+}
+
+const PRICES: &str = "module shop.prices;
+
+import std.vec;
+
+const LIMIT: Int = 1000;
+
+#[derive(Debug, Arbitrary)]
+pub(crate) struct Order { pub(crate) count: UInt8, is_open: Bool }
+
+impl Order {
+    pub(crate) fn add(&mut self, count: UInt8) -> Int requires count == 1u8 || count == 5u8
+        ensures self.count >= count && result <= 255 {
+        self.count = if self.count > 200u8 { count } else { self.count + count };
+        self.count as Int
+    }
+}
+
+pub(crate) fn half(n: Int) -> Int requires n >= -20 && n <= LIMIT requires n != 7
+    ensures n < 0 || result * 2 <= n && result * 2 + 1 >= n { n / 2 }
+
+pub(crate) fn letter(kind: Char, part: Float, is_on: Bool, orders: Ref[Vec[Order]]) -> Int
+    requires kind >= 'a' && kind <= 'z' && !is_on && 0.5 < part ensures result > 0 && !is_on {
+    if kind < 'a' || kind > 'z' || part <= 0.5 { 0 } else { orders.len() + 1 }
+}
+
+fn hidden(n: Int) -> Int requires n > 100000 ensures result == n - 1 { n - 1 }
+";
+
+/// Each value of a property is one that `requires` accepts, and all of them reach the call.
+#[test]
+fn a_property_calls_the_function_with_random_accepted_arguments() {
+    use TestgenStrategy::Property;
+    let shop = project("import std.vec;\nfn main() -> Int { 0 }\n");
+    write(shop.path(), "src/prices.aic", PRICES);
+    let here = Some(Path::new("."));
+    for (name, types) in [
+        (
+            "function half",
+            "type TestedHalfN = Int where self >= -20 && self <= LIMIT && self != 7;\n",
+        ),
+        (
+            "function add",
+            "type TestedOrderAddCount = UInt8 where self == 1 || self == 5;\n",
+        ),
+        (
+            "function letter",
+            "type TestedLetterKind = Char where self >= 'a' && self <= 'z';\n
+type TestedLetterPart = Float64 where 0.5 < self;\n
+type TestedLetterIsOn = Bool where !self;\n",
+        ),
+    ] {
+        let response = generate(shop.path(), Property, &words(name), 7, here, false);
+        let response = response.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let content = &only_artifact(&response).content;
+        assert!(content.contains(types), "{types}: {content}");
+        assert!(content.contains("#[property]\nfn test_"), "{content}");
+        assert_eq!(response.notes, Vec::<String>::new());
+        let formatted = format_source(content, "test.aic").expect("format");
+        assert_eq!(&formatted, content);
+    }
+    let response = generated(shop.path(), Property, "function hidden");
+    let artifact = only_artifact(&response);
+    assert_eq!(artifact.kind, "module-tests");
+    assert_eq!(artifact.path_hint, "src/prices.aic");
+    let with_tests = |source: &str| {
+        let source = source.replacen('\n', "\nimport std.testing;\n", 1);
+        write(
+            shop.path(),
+            "src/prices.aic",
+            &format!("{source}\n{}", artifact.content),
+        );
+    };
+    with_tests(PRICES);
+    assert_eq!(failing_files(shop.path()), Vec::<String>::new());
+    // The tests are in the file now, and the result is the same.
+    let again = generated(shop.path(), Property, "function hidden");
+    assert_eq!(only_artifact(&again).content, artifact.content);
+
+    let changed = [
+        ("{ n / 2 }", "{ if n * n > 90000 { 0 } else { n / 2 } }"),
+        ("{ count } else", "{ 0u8 } else"),
+        ("part <= 0.5 {", "part <= 0.5 || orders.len() > 6 {"),
+        ("{ n - 1 }", "{ if n % 2 == 0 { n } else { n - 1 } }"),
+    ];
+    let mut source = PRICES.to_string();
+    for (old, new) in changed {
+        assert_eq!(source.matches(old).count(), 1, "{old}");
+        source = source.replace(old, new);
+    }
+    with_tests(&source);
+    assert_eq!(
+        failing_files(shop.path()),
+        [
+            "prices",
+            "property_half",
+            "property_letter",
+            "property_order_add"
+        ]
+    );
+    let response = generated(shop.path(), Property, "function half");
+    let notes = response.notes.join("\n");
+    assert!(notes.contains("can fail now, because `half`"), "{notes}");
+}
+
+#[test]
+fn there_is_no_property_when_it_would_have_to_refuse_values() {
+    use TestgenStrategy::Property;
+    let project = project(
+        "import std.string;
+struct Plain { n: Int }
+type Port = Int where 1 <= self && self <= 65535;
+fn both(a: Int, b: Int) -> Int requires a >= 0 && a <= b { b - a }
+fn even(n: Int) -> Int requires n > 0 && n % 2 == 0 { n }
+fn named(name: String) -> Int requires string.len(name) > 0 { 1 }
+fn plain(plain: Plain) -> Int { plain.n }
+fn high(port: Port) -> Int requires port > 1024 { 1 }
+fn nothing() -> Int { 1 }
+fn call(work: Fn(Int) -> Int) -> Int { work(1) }
+async fn later(n: Int) -> Int requires n > 0 { n }
+fn main() -> Int { 0 }
+",
+    );
+    for (target, expected) in [
+        ("function both", "`a <= b` limits `a` and `b` together"),
+        (
+            "function even",
+            "`n % 2 == 0` does more than compare `n` with constants",
+        ),
+        ("function named", "limits `name` of the type `String`"),
+        ("function plain", "write `#[derive(Arbitrary)]`"),
+        ("function high", "limits `port` of the type `Port`"),
+        ("function nothing", "has no parameters"),
+        ("function call", "does not implement 'Arbitrary'"),
+        ("function later", "`async`"),
+        ("struct Plain", "requires a function target"),
+    ] {
+        let error = error(project.path(), Property, target, None);
+        assert!(error.contains(expected), "{target}: {error}");
+    }
 }
 
 /// The first and the last value of a condition are arguments of a function, and values for
@@ -1131,6 +1336,7 @@ fn the_example_has_the_files_that_the_command_writes() {
         (TestgenStrategy::ExhaustiveMatch, "enum Guest"),
         (TestgenStrategy::InvariantViolation, "struct Hall"),
         (TestgenStrategy::EffectCoverage, "function print_free"),
+        (TestgenStrategy::Property, "function free_percent"),
     ] {
         let response = generate(&project, strategy, &words(target), 0, None, false);
         for artifact in response.expect("tests").artifacts {
@@ -1140,5 +1346,5 @@ fn the_example_has_the_files_that_the_command_writes() {
             files += 1;
         }
     }
-    assert_eq!(files, 7);
+    assert_eq!(files, 8);
 }

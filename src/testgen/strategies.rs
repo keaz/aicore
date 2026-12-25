@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};
 
-use super::render::{short, value_text, Home, Test, RECEIVER};
+use super::render::{short, value_text, Arguments, Home, Test, RECEIVER};
 use super::search::{edge, variant_of, Goal, Search, Subject, Tried, MAX_STEPS};
 use super::target::Target;
 use super::TestgenStrategy;
@@ -19,6 +19,9 @@ use crate::ir;
 use crate::totality::{for_each_child, Child};
 use crate::type_names::written;
 
+/// The word for the only property of a target.
+pub(super) const PROPERTY_NAME: &str = "accepted";
+
 /// The most tests for a target.
 const MAX_TESTS: usize = 32;
 
@@ -27,7 +30,20 @@ pub(super) struct Suite<'t> {
     pub(super) tests: Box<dyn Fn(Home) -> Vec<Test> + 't>,
     /// All arguments in the tests.
     pub(super) values: Vec<Value>,
+    /// The names and the declarations of types for the tests.
+    pub(super) declarations: Vec<(String, String)>,
+    /// The structs and enums that the tests name, besides those of the values.
+    pub(super) type_names: Vec<String>,
     pub(super) notes: Vec<String>,
+}
+
+impl Suite<'_> {
+    /// The text of the declarations.
+    pub(super) fn declared(&self) -> String {
+        let declarations = self.declarations.iter();
+        let declarations = declarations.map(|(_, text)| format!("{text}\n\n"));
+        declarations.collect()
+    }
 }
 
 /// An `if`, a loop, a comparison or a `match` in the body of the target.
@@ -116,15 +132,20 @@ pub(super) fn function_suite<'t>(
             func.name
         ));
     }
-    if func.ensures.is_none() {
-        notes.push(format!(
-            "`{}` has no `ensures` clause, so the tests with accepted arguments fail only when \
-             it panics",
-            func.name
-        ));
-    }
+    notes.extend(no_ensures_note(func));
     for case in &cases {
-        notes.extend(end_note(target, func, &search, strategy, case));
+        let word = strategy.test_word();
+        let test = format!("test_{}_{word}_{}", target.label, case.name);
+        let tried = &search.tried[case.index];
+        notes.extend(match &tried.observed.end {
+            Some(End::Panicked) => Some(format!(
+                "`{test}` expects a panic: `{}` accepts {} and panics. When nobody should \
+                 call it so, exclude the arguments with a `requires` clause",
+                func.name,
+                arguments(func, tried),
+            )),
+            _ => end_note(target, func, &search, tried, &format!("`{test}` fails now")),
+        });
     }
     let values = cases.iter().flat_map(|case| &search.tried[case.index].args);
     let values = values.cloned().collect();
@@ -137,7 +158,8 @@ pub(super) fn function_suite<'t>(
                 comment: case.comment.clone(),
                 name: case.name.clone(),
                 expects_panic,
-                lines: target.call(func, &tried.args, home, !expects_panic),
+                lines: target.call(func, &Arguments::Values(&tried.args), home, !expects_panic),
+                ..Test::default()
             }
         });
         tests.collect()
@@ -145,6 +167,8 @@ pub(super) fn function_suite<'t>(
     Ok(Suite {
         tests: Box::new(tests),
         values,
+        declarations: Vec::new(),
+        type_names: Vec::new(),
         notes,
     })
 }
@@ -174,7 +198,19 @@ pub(super) fn accepted_call<'t>(
     Ok((tried.args.clone(), notes))
 }
 
-fn search<'t>(target: &'t Target<'t>, func: &'t ir::Function) -> anyhow::Result<Search<'t, 't>> {
+/// What a reader should know about the tests of `func` when it promises nothing.
+pub(super) fn no_ensures_note(func: &ir::Function) -> Option<String> {
+    let name = &func.name;
+    func.ensures.is_none().then(|| {
+        format!(
+            "`{name}` has no `ensures` clause, so the tests with accepted arguments fail only \
+             when it panics"
+        )
+    })
+}
+
+/// An error when no test function can call `func`.
+pub(super) fn check_can_be_called(func: &ir::Function) -> anyhow::Result<()> {
     let name = &func.name;
     if func.is_extern || func.is_intrinsic {
         bail!("`{name}` has no body in this program");
@@ -182,6 +218,15 @@ fn search<'t>(target: &'t Target<'t>, func: &'t ir::Function) -> anyhow::Result<
     if func.is_async || func.is_unsafe {
         bail!("`{name}` is `async` or `unsafe`, and a test function cannot call it");
     }
+    Ok(())
+}
+
+pub(super) fn search<'t>(
+    target: &'t Target<'t>,
+    func: &'t ir::Function,
+) -> anyhow::Result<Search<'t, 't>> {
+    check_can_be_called(func)?;
+    let name = &func.name;
     let params = func.params.iter();
     if params
         .clone()
@@ -428,21 +473,15 @@ fn condition_notes(target: &Target, search: &Search) -> Vec<String> {
     notes
 }
 
-/// What a reader should know about a test that fails now, or that expects a panic.
-fn end_note(
+/// What a reader should know about a test that calls `func` with the arguments of `tried`
+/// and fails for them. `fails` is "`test_name` fails now".
+pub(super) fn end_note(
     target: &Target,
     func: &ir::Function,
     search: &Search,
-    strategy: TestgenStrategy,
-    case: &Case,
+    tried: &Tried,
+    fails: &str,
 ) -> Option<String> {
-    let tried = &search.tried[case.index];
-    let test = format!(
-        "test_{}_{}_{}",
-        target.label,
-        strategy.test_word(),
-        case.name
-    );
     let arguments = arguments(func, tried);
     match &tried.observed.end {
         Some(End::Broken(broken)) => {
@@ -452,17 +491,20 @@ fn end_note(
                 false => format!("`{clause}` is false"),
             };
             Some(format!(
-                "`{test}` fails now, because `{}` is wrong today: {what} for {arguments}. \
+                "{fails}, because `{}` is wrong today: {what} for {arguments}. \
                  Change the function and not the test",
                 func.name,
             ))
         }
         Some(End::Panicked) => Some(format!(
-            "`{test}` expects a panic: `{}` accepts {arguments} and panics. When nobody should \
-             call it so, exclude the arguments with a `requires` clause",
+            "{fails}: `{}` accepts {arguments} and panics. When nobody should call it so, \
+             exclude the arguments with a `requires` clause",
             func.name,
         )),
-        Some(End::TooLong) => Some(long_note(&format!("`{test}`"), func, tried)),
+        Some(End::TooLong) => {
+            let test = fails.rsplit_once('`').map_or(fails, |(test, _)| test);
+            Some(long_note(&format!("{test}`"), func, tried))
+        }
         _ => None,
     }
 }
@@ -511,7 +553,7 @@ fn unreached_arms(
 /// `expr` as the program writes it. The file of the target has only the text of the
 /// target itself.
 fn expr_text(target: &Target, search: &Search, expr: &ir::Expr) -> String {
-    match search.is_in_target(expr) {
+    match search.is_in_target(expr) && target.has_text(expr) {
         true => short(target.text(expr.span)),
         false => {
             let text = text::expr(expr);
@@ -622,6 +664,7 @@ pub(super) fn struct_suite<'t>(
             name: format!("{kind}_{count}"),
             expects_panic,
             lines,
+            ..Test::default()
         });
     };
     for (index, goal) in chosen {
@@ -647,7 +690,7 @@ pub(super) fn struct_suite<'t>(
                 _ => " = value.0".to_string(),
             };
             lines.push(format!("let {RECEIVER}{inside};"));
-            lines.push(format!("assert({});", target.clause(invariant.span, &[])));
+            lines.push(format!("assert({});", target.clause(invariant, &[])));
             add("accepts", comment, false, lines);
             continue;
         }
@@ -680,6 +723,8 @@ pub(super) fn struct_suite<'t>(
     Ok(Suite {
         tests: Box::new(move |_| tests.clone()),
         values,
+        declarations: Vec::new(),
+        type_names: Vec::new(),
         notes,
     })
 }
@@ -747,12 +792,15 @@ pub(super) fn enum_suite<'t>(
                 format!("let is_known = match value {{ {arms} }};"),
                 "assert(is_known);".to_string(),
             ],
+            ..Test::default()
         });
         values.push(value);
     }
     Ok(Suite {
         tests: Box::new(move |_| tests.clone()),
         values,
+        declarations: Vec::new(),
+        type_names: Vec::new(),
         notes: Vec::new(),
     })
 }

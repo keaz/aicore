@@ -370,6 +370,7 @@
         "src/test_suite.rs",
         "src/test_program/run.rs",
         "src/testgen.rs",
+        "src/testgen/property.rs",
         "src/testgen/render.rs",
         "src/testgen/search.rs",
         "src/testgen/strategies.rs",

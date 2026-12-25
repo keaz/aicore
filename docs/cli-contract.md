@@ -707,7 +707,7 @@ JSON payload:
 
 - `protocol_version`
 - `phase` (`testgen`)
-- `strategy` (`boundary|invariant-violation|exhaustive-match|effect-coverage`)
+- `strategy` (`boundary|invariant-violation|exhaustive-match|effect-coverage|property`)
 - `seed`
 - `target` (`name`, `kind`, optional `module`)
 - `artifacts[]`
@@ -731,6 +731,10 @@ Generation behavior:
 - `exhaustive-match` emits for a function one test for each arm of each `match` and for each variant of an enum parameter, and for an enum one test per variant with a `match` that names all variants
 - `invariant-violation` (struct) emits values that the invariant accepts and rejects, and a write to one field that breaks it, in one file
 - `effect-coverage` (function) emits a `run-pass` fixture that calls the function with its effects and, for a target with effects, a `compile-fail` fixture without them
+- `property` (function) emits one [property](std-api/testing.md#property-tests), which calls the function with random arguments and asserts each `ensures` clause:
+  - A clause of `requires` that compares one parameter with constants becomes the condition of a type for this parameter: `requires n >= 1000` gives `type TestedPriceN = Int where self >= 1000;`. So `aic test` makes only accepted arguments, the first and the last one among them, and no run is without a call
+  - There is no property when a clause limits two parameters together (`a <= b`), a `String` or a part of a struct, or does more than compare (`n % 2 == 0`). The command fails and names the clause. `boundary` finds arguments for such a function
+  - Each type of a parameter needs [`Arbitrary`](std-api/testing.md#own-generators)
 - tests of a private target cannot be in a module of their own. Without `--emit-dir` the artifact has the kind `module-tests`: test functions to add to the file in `path_hint`. With `--emit-dir` the command fails and names `pub(crate)`
 - when a test fails now, because the function breaks its own `ensures` clause, a note names the test, the clause and the arguments: change the function and not the test
 - when a target does not end after 20,000 steps of the compiler for the arguments of a test, a note names the test and the arguments: the test may run for ever, and `aic test` stops it after its `--timeout`

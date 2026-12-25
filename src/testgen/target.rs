@@ -1,10 +1,12 @@
 //! The function, struct or enum that the tests are for.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail};
 
 use crate::ast;
+use crate::contracts::old::visit;
 use crate::contracts::solver::program::{Type, TypeArgs, TypedProgram};
 use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend, FrontendOutput};
@@ -34,6 +36,10 @@ pub(super) struct Target<'p> {
     /// The type parameters. Each one is `Int`.
     pub(super) type_args: TypeArgs,
     pub(super) seed: u64,
+    /// The parts of the clauses that a method has from its trait. The text of the file at
+    /// their places is another one: the trait can be in another file, or have other names
+    /// for the parameters.
+    inherited: BTreeSet<ir::NodeId>,
 }
 
 /// Checks the file of the target `symbol`.
@@ -71,6 +77,17 @@ impl<'p> Target<'p> {
             Item::Function(func) => written(&func.name).replace("::", "_"),
             Item::Struct(_) | Item::Enum(_) => symbol.name.clone(),
         };
+        let mut inherited = BTreeSet::new();
+        if let Item::Function(func) = item {
+            let own = front.ir.own_clauses(func).map(|clause| clause.node);
+            let own = own.collect::<BTreeSet<_>>();
+            let clauses = func.requires.iter().chain(func.ensures_clauses());
+            for clause in clauses.filter(|clause| !own.contains(&clause.node)) {
+                visit(clause, &mut |part| {
+                    inherited.insert(part.node);
+                });
+            }
+        }
         let file = Path::new(&symbol.location.file);
         let project = project.canonicalize().unwrap_or_else(|_| project.into());
         let (parsed, _) = parser::parse(source, &symbol.location.file);
@@ -88,6 +105,7 @@ impl<'p> Target<'p> {
             label: super::sanitize_identifier(&label),
             type_args: generics.iter().map(int).collect(),
             seed,
+            inherited,
         })
     }
 
@@ -99,6 +117,11 @@ impl<'p> Target<'p> {
         };
         let ty = self.program.type_named(&name, &TypeArgs::new());
         (written(&name).into_owned(), ty)
+    }
+
+    /// Whether the file has the text of `expr`, a part of the target.
+    pub(super) fn has_text(&self, expr: &ir::Expr) -> bool {
+        !self.inherited.contains(&expr.node)
     }
 
     /// The text of a part of the file.

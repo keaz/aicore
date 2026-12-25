@@ -49,7 +49,7 @@ pub(super) fn name_result(clause: &mut ir::Expr, name: &str) {
 /// Gives the parameters that `clause` names the names of another function: `params` has
 /// the old and the new name of each. A name that the clause binds itself changes when it
 /// is one of the new names. Returns the other names that the clause uses.
-pub(super) fn rename_params(
+pub(crate) fn rename_params(
     clause: &mut ir::Expr,
     params: &[(String, String)],
 ) -> BTreeSet<String> {

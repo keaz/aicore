@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use super::target::{Item, Target};
 use crate::contracts::old::old_values;
 use crate::contracts::solver::evaluate::Value;
+use crate::contracts::text;
 use crate::ir;
 use crate::lexer;
 use crate::ownership::base_of;
@@ -15,14 +16,23 @@ use crate::type_names::written;
 pub(super) const RECEIVER: &str = "this";
 
 /// A test function without the name of its target.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Test {
     /// Why the test is there.
     pub(super) comment: String,
     /// `accepts_1`.
     pub(super) name: String,
     pub(super) expects_panic: bool,
+    /// The parameters of a property: `n: Int, on: Bool`. Another test has none.
+    pub(super) params: String,
     pub(super) lines: Vec<String>,
+}
+
+/// Where a test has the arguments of its call from.
+pub(super) enum Arguments<'a> {
+    Values(&'a [Value]),
+    /// From its parameters. Those with these names have a type of their own.
+    Parameters(BTreeSet<&'a str>),
 }
 
 /// Where the tests stand.
@@ -41,32 +51,49 @@ impl Target<'_> {
         format!("let {mutable}{name}: {ty} = {};", value_text(value))
     }
 
+    /// The name in a test for the value of `param`.
+    pub(super) fn owner_name(&self, param: &ir::Param) -> String {
+        match param.name.as_str() {
+            "self" => RECEIVER.to_string(),
+            name if self.is_reference(param.ty) => format!("{name}_value"),
+            name => name.to_string(),
+        }
+    }
+
     /// The call of `func` with `args`, and the assertions of its `ensures` clauses.
     pub(super) fn call(
         &self,
         func: &ir::Function,
-        args: &[Value],
+        args: &Arguments,
         home: Home,
         has_assertions: bool,
     ) -> Vec<String> {
         let mut lines = Vec::new();
         let mut names = Vec::new();
         let mut has_receiver = false;
-        for (param, value) in func.params.iter().zip(args) {
+        for (index, param) in func.params.iter().enumerate() {
             let ty = self.program.name_with_id(param.ty, &self.type_args);
             let ty = written(&ty);
+            let owner = self.owner_name(param);
             let is_mutable = param.mutable_receiver;
+            match args {
+                Arguments::Values(values) => {
+                    lines.push(self.binding(&owner, &ty, &values[index], is_mutable));
+                }
+                Arguments::Parameters(own) if own.contains(owner.as_str()) => {
+                    lines.push(format!("let {owner}: {ty} = {owner};"));
+                }
+                Arguments::Parameters(_) if is_mutable => {
+                    lines.push(format!("let mut {owner} = {owner};"));
+                }
+                Arguments::Parameters(_) => {}
+            }
             if param.name == "self" {
                 has_receiver = true;
-                lines.push(self.binding(RECEIVER, &ty, value, is_mutable));
                 continue;
             }
-            if self.is_reference(param.ty) {
-                let owner = format!("{}_value", param.name);
-                lines.push(self.binding(&owner, &ty, value, false));
+            if owner != param.name {
                 lines.push(format!("let {} = &{owner};", param.name));
-            } else {
-                lines.push(self.binding(&param.name, &ty, value, false));
             }
             names.push(param.name.as_str());
         }
@@ -88,11 +115,11 @@ impl Target<'_> {
         let old = old.zip(free_names).collect::<Vec<_>>();
         if has_assertions {
             lines.extend(old.iter().map(|(old, name)| {
-                let value = self.clause(old.value.span, &[]);
+                let value = self.clause(old.value, &[]);
                 format!("let {name} = {value};")
             }));
         }
-        let names_of_old = old.into_iter().map(|(old, name)| (old.expr.span, name));
+        let names_of_old = old.into_iter().map(|(old, name)| (old.expr, name));
         let names_of_old = names_of_old.collect::<Vec<_>>();
         let returns_unit = self.program.name_with_id(func.ret_type, &self.type_args) == "()";
         lines.push(match clauses.is_empty() || !has_assertions {
@@ -102,7 +129,7 @@ impl Target<'_> {
         });
         if has_assertions {
             let clauses = clauses.iter();
-            let clauses = clauses.map(|clause| self.clause(clause.span, &names_of_old));
+            let clauses = clauses.map(|clause| self.clause(clause, &names_of_old));
             lines.extend(clauses.map(|clause| format!("assert({clause});")));
         }
         lines
@@ -110,7 +137,20 @@ impl Target<'_> {
 
     /// A clause of the target with the name of the receiver in the test. `names` are the
     /// names of parts of the clause.
-    pub(super) fn clause(&self, span: Span, names: &[(Span, String)]) -> String {
+    pub(super) fn clause(&self, clause: &ir::Expr, names: &[(&ir::Expr, String)]) -> String {
+        if !self.has_text(clause) {
+            let mut clause = clause.clone();
+            ir::visit_expr_mut(&mut clause, &mut |part| {
+                let name = names.iter().find(|(it, _)| it.node == part.node);
+                if let Some((_, name)) = name {
+                    part.kind = ir::ExprKind::Var(name.clone());
+                } else if matches!(&part.kind, ir::ExprKind::Var(name) if name == "self") {
+                    part.kind = ir::ExprKind::Var(RECEIVER.to_string());
+                }
+            });
+            return text::expr(&clause);
+        }
+        let span = clause.span;
         let text = self.text(span);
         let (tokens, _) = lexer::lex(text, "");
         let mut clause = String::new();
@@ -118,9 +158,9 @@ impl Target<'_> {
         for token in tokens {
             let Span { start, end } = token.span;
             let mut parts = names.iter();
-            let part = parts.find(|(part, _)| part.start == span.start + start);
+            let part = parts.find(|(part, _)| part.span.start == span.start + start);
             let (name, end) = match part {
-                Some((part, name)) => (name.as_str(), part.end - span.start),
+                Some((part, name)) => (name.as_str(), part.span.end - span.start),
                 None if text.get(start..end) == Some("self") => (RECEIVER, end),
                 None => continue,
             };
@@ -176,15 +216,16 @@ impl Target<'_> {
                 comment,
                 name,
                 expects_panic,
+                params,
                 lines,
             } = test;
-            let attribute = if *expects_panic {
-                "#[should_panic]\n"
-            } else {
-                ""
+            let attribute = match (params.is_empty(), expects_panic) {
+                (false, _) => "#[property]",
+                (true, false) => "#[test]",
+                (true, true) => "#[test]\n#[should_panic]",
             };
             format!(
-                "// {comment}\n#[test]\n{attribute}fn test_{}_{strategy}_{name}() -> (){} {{\n    {}\n}}\n",
+                "// {comment}\n{attribute}\nfn test_{}_{strategy}_{name}({params}) -> (){} {{\n    {}\n}}\n",
                 self.label,
                 self.effect_clauses(lines, &[]),
                 lines.join("\n    ")
@@ -194,16 +235,20 @@ impl Target<'_> {
     }
 
     /// The `module` line and the imports of a file for the target. `lines` are those
-    /// of its functions, and `values` those that they have. A clause can need what
+    /// of its functions, `values` those that they have, and `type_names` more structs and
+    /// enums in them. A clause can need what
     /// the file of the target imports, when it calls a function (`has_file_imports`).
     pub(super) fn header(
         &self,
         name: &str,
         lines: &[&[String]],
         values: &[Value],
+        type_names: &[String],
         has_file_imports: bool,
     ) -> String {
         let mut imports = BTreeSet::new();
+        let modules = type_names.iter().flat_map(|name| self.other_module(name));
+        imports.extend(modules.map(|module| format!("import {module};")));
         imports.extend(self.module.iter().map(|module| format!("import {module};")));
         let mut types = BTreeSet::new();
         for value in values {

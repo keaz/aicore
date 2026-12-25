@@ -10,7 +10,7 @@
     "phase": { "const": "testgen" },
     "strategy": {
       "type": "string",
-      "enum": ["boundary", "invariant-violation", "exhaustive-match", "effect-coverage"]
+      "enum": ["boundary", "invariant-violation", "exhaustive-match", "effect-coverage", "property"]
     },
     "seed": { "type": "integer", "minimum": 0 },
     "target": { "$ref": "#/$defs/target" },

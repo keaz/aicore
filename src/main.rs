@@ -667,6 +667,7 @@ enum TestgenStrategyArg {
     InvariantViolation,
     ExhaustiveMatch,
     EffectCoverage,
+    Property,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -1023,6 +1024,7 @@ impl TestgenStrategyArg {
             Self::InvariantViolation => testgen::TestStrategy::InvariantViolation,
             Self::ExhaustiveMatch => testgen::TestStrategy::ExhaustiveMatch,
             Self::EffectCoverage => testgen::TestStrategy::EffectCoverage,
+            Self::Property => testgen::TestStrategy::Property,
         }
     }
 }
@@ -1673,11 +1675,11 @@ fn run_cli() -> anyhow::Result<i32> {
         }
         Command::SuggestEffects { input, offline } => {
             let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
-            let has_any_errors = has_errors(&front.diagnostics);
-            let report = aicore::suggest_effects::analyze(&front);
             if let Some(error) = front.package_error() {
                 return Err(error.into());
             }
+            let has_any_errors = has_errors(&front.diagnostics);
+            let report = aicore::suggest_effects::analyze(&front);
             println!("{}", serde_json::to_string_pretty(&report)?);
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR
@@ -1692,11 +1694,11 @@ fn run_cli() -> anyhow::Result<i32> {
         } => {
             let options = FrontendOptions { offline };
             let front = run_frontend_with_options(&input, options)?;
-            let has_any_errors = has_errors(&front.diagnostics);
-            let report = match has_any_errors {
             if let Some(error) = front.package_error() {
                 return Err(error.into());
             }
+            let has_any_errors = has_errors(&front.diagnostics);
+            let report = match has_any_errors {
                 true => SuggestContractsResponse::default(),
                 false => suggest_contracts::analyze(&front, options)?,
             };

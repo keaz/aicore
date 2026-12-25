@@ -35,7 +35,7 @@ use intervals::{
     ProofState,
 };
 
-pub(crate) use names::{free_paths, rename_in_block};
+pub(crate) use names::{free_paths, rename_in_block, rename_params};
 use of_trait::OfTrait;
 use rounds::Question;
 use solver::{Finding, Place, Verdict};
