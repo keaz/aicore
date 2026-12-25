@@ -3884,7 +3884,8 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
-/// The functions of `std.math` over the C library give what Rust gives, bit by bit.
+/// The functions of `std.math` over the C library give what Rust gives, bit by bit. Rust has
+/// its own `cbrt`, so the last digit of that one can differ by one step.
 #[test]
 fn exec_math_float_functions_equal_the_ones_of_the_system() {
     type Unary = (&'static str, fn(f64) -> f64);
@@ -3942,15 +3943,22 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
             }
         }
     }
-    let checks = calls
-        .iter()
-        .map(|(call, result)| format!("    check({call:?}, math.{call}, {result});\n"));
+    let checks = calls.iter().map(|(call, result)| {
+        let steps = if call.starts_with("cbrt") {
+            "1.0"
+        } else {
+            "0.0"
+        };
+        format!("    check({call:?}, math.{call}, {result}, {steps});\n")
+    });
     let source = format!(
         r#"import std.io;
 import std.math;
-fn check(call: String, found: Float, expected: Float) -> () effects {{ io }} capabilities {{ io }} {{
+fn check(call: String, found: Float, expected: Float, steps: Float) -> () effects {{ io }} capabilities {{ io }} {{
     let is_same = found == expected && 1.0 / found == 1.0 / expected;
-    if !is_same && !(math.is_nan(found) && math.is_nan(expected)) {{
+    let step = math.abs_float(expected) * 2.220446049250313e-16;
+    let is_near = expected != 0.0 && math.abs_float(found - expected) <= step * steps;
+    if !is_same && !is_near && !(math.is_nan(found) && math.is_nan(expected)) {{
         println_str(f"{{call}}: {{found}}, not {{expected}}");
     }};
 }}
