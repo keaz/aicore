@@ -1011,6 +1011,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// What the attributes before a member of a trait or an `impl` block belong to: a
+    /// constant, a type, or a `method`.
+    fn member_target(&self, method: AttributeTarget) -> AttributeTarget {
+        if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
+            AttributeTarget::Const
+        } else if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
+            AttributeTarget::TypeAlias
+        } else {
+            method
+        }
+    }
+
     fn validate_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         // `parse_trait` checks this when it knows whether the method has a body.
         if target != AttributeTarget::TraitMethod {
@@ -2075,9 +2087,10 @@ impl<'a> Parser<'a> {
             let member_index = self.index;
             let method_start = self.current_span().start;
             let method_attrs = self.parse_attributes();
-            self.validate_attributes(&method_attrs, AttributeTarget::TraitMethod);
             let visibility_span = self.current_span();
             let method_visibility = self.parse_visibility_modifier();
+            let target = self.member_target(AttributeTarget::TraitMethod);
+            self.validate_attributes(&method_attrs, target);
             if self.at_container_terminator() {
                 break;
             }
@@ -2253,9 +2266,10 @@ impl<'a> Parser<'a> {
                 let member_index = self.index;
                 let method_start = self.current_span().start;
                 let method_attrs = self.parse_attributes();
-                self.validate_attributes(&method_attrs, AttributeTarget::Method);
                 let visibility_span = self.current_span();
                 let method_visibility = self.parse_visibility_modifier();
+                let target = self.member_target(AttributeTarget::Method);
+                self.validate_attributes(&method_attrs, target);
                 if self.at_container_terminator() {
                     break;
                 }
@@ -9144,6 +9158,21 @@ fn create_user(
             (
                 "struct A { #[derive(Eq)] n: Int }",
                 "on a struct field",
+                place,
+            ),
+            (
+                "trait A[T] { #[derive(Eq)] const N: Int; }",
+                "on a const item",
+                place,
+            ),
+            (
+                "trait A[T] { #[derive(Eq)] type N; }",
+                "on a type alias",
+                place,
+            ),
+            (
+                "impl A[Int] { #[derive(Eq)] type N = Int; }",
+                "on a type alias",
                 place,
             ),
         ];

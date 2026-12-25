@@ -1525,6 +1525,11 @@ fn no_share_refuses_every_second_owner() {
             "#[no_share]\nstruct Other { n: Int }\nfn main() -> Int { 0 }",
             &[&["E1373"]],
         ),
+        (
+            "constants of a trait and of its implementation",
+            "trait Packet[T] { #[no_share] const SIZE: Int; }\nimpl Packet[User] { #[no_share] const SIZE: Int = 1; }\nfn main() -> Int { 0 }",
+            &[&["E1373"], &["E1373"]],
+        ),
     ];
     for (name, body, expected) in cases {
         let main = format!("import std.string;\n{USER}{body}\n");
