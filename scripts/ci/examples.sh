@@ -349,6 +349,8 @@ check_pass=(
   "examples/verify/trait_contracts.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/loops_and_recursion.aic"
+  "examples/verify/old_and_quantifiers.aic"
   "examples/verify/generated_tests"
 )
 # Files that must already be in `aic fmt` canonical form.
@@ -367,6 +369,10 @@ fmt_check_pass=(
   "examples/verify/checked_calls_invalid.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/loops_and_recursion.aic"
+  "examples/verify/loops_and_recursion_invalid.aic"
+  "examples/verify/old_and_quantifiers.aic"
+  "examples/verify/old_and_quantifiers_invalid.aic"
   "examples/core/unit_values.aic"
   "examples/core/try_error_types.aic"
   "examples/core/try_error_type_widening_invalid.aic"
@@ -495,6 +501,8 @@ check_fail=(
   "examples/verify/qv_contract_proof_fail.aic"
   "examples/verify/checked_calls_invalid.aic"
   "examples/verify/trait_contracts_invalid.aic"
+  "examples/verify/loops_and_recursion_invalid.aic"
+  "examples/verify/old_and_quantifiers_invalid.aic"
   "examples/core/intrinsic_declaration_invalid_body.aic"
   "examples/core/extern_effects_pure_caller_invalid.aic"
   "examples/core/trait_unsupported_members_invalid.aic"
@@ -811,6 +819,8 @@ run_pass=(
   "examples/verify/contract_exits.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/loops_and_recursion.aic"
+  "examples/verify/old_and_quantifiers.aic"
 )
 run_fail=(
   "examples/contracts_abs_fail.aic:ensures failed"

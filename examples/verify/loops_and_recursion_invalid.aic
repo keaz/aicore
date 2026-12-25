@@ -1,0 +1,32 @@
+module examples.verify.loops_and_recursion_invalid;
+
+// E4013: `n - i` stays the same in each pass, so the loop would never end.
+fn forgotten_step(n: Int) -> Int {
+    let mut i = 0;
+    while i < n decreases n - i {
+        n;
+    };
+    i
+}
+
+// E4012: `i` is 0 when the loop starts.
+fn wrong_start(n: Int) -> Int {
+    let mut i = 0;
+    while i < n invariant i > 0 {
+        i += 1;
+    };
+    i
+}
+
+// E4013: `n` gets larger.
+fn wrong_way(n: Int) -> Int decreases n {
+    if n > 100 {
+        n
+    } else {
+        wrong_way(n + 1)
+    }
+}
+
+fn main() -> Int {
+    forgotten_step(0) + wrong_start(0) + wrong_way(100)
+}

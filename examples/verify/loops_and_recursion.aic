@@ -1,0 +1,77 @@
+module examples.verify.loops_and_recursion;
+
+import std.io;
+import std.vec;
+
+// A `while` loop can say what is true each time before its condition
+// (`invariant`), and which number gets smaller in each pass (`decreases`). A
+// recursive function names its number in the head. `aic check` proves what it can;
+// the rest is checked when the program runs. See `loops_and_recursion_invalid.aic`
+// for clauses that are always wrong.
+fn position(sorted: Vec[Int], wanted: Int) -> Int {
+    let mut low = 0;
+    let mut high = sorted.len();
+    while low < high invariant 0 <= low && high <= sorted.len() decreases high - low {
+        let middle = low + (high - low) / 2;
+        if sorted[middle] < wanted {
+            low = middle + 1;
+        } else {
+            high = middle;
+        };
+    };
+    low
+}
+
+// The compiler proves that this ends, so the function can be `total`.
+total fn gcd(a: Int, b: Int) -> Int decreases b {
+    if b <= 0 {
+        a
+    } else {
+        gcd(b, if a < 0 {
+            0
+        } else {
+            a % b
+        })
+    }
+}
+
+// Two functions that call each other both need a measure.
+fn is_even(n: Int) -> Bool requires n >= 0 decreases n {
+    if n == 0 {
+        true
+    } else {
+        is_odd(n - 1)
+    }
+}
+
+fn is_odd(n: Int) -> Bool requires n >= 0 decreases n {
+    if n == 0 {
+        false
+    } else {
+        is_even(n - 1)
+    }
+}
+
+// Nobody knows whether this always ends. The program stops with a message when it
+// needs more than 200 steps.
+fn collatz_steps(start: Int) -> Int requires start > 0 {
+    let mut n = start;
+    let mut steps = 0;
+    while n != 1 decreases 200 - steps {
+        n = if n % 2 == 0 {
+            n / 2
+        } else {
+            3 * n + 1
+        };
+        steps += 1;
+    };
+    steps
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(position([2, 3, 5, 7, 11], 7));
+    println_int(gcd(48, 18));
+    println_bool(is_even(10));
+    println_int(collatz_steps(27));
+    0
+}

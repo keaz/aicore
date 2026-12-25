@@ -1,0 +1,28 @@
+module examples.verify.old_and_quantifiers_invalid;
+
+import std.map;
+import std.vec;
+
+// E4010: a function has no result when it starts.
+fn next(n: Int) -> Int ensures result > old(result) {
+    n + 1
+}
+
+// E4010: a map has one owner, so there is no copy from before the call. Keep a part
+// of it: `old(m.size())`.
+fn fill(m: Map[Int, Int]) -> Int ensures old(m).size() == 0 {
+    1
+}
+
+// E4014: the condition of a quantifier is a `Bool`.
+fn all(items: Vec[Int]) -> Bool {
+    forall x in items { x }
+}
+
+fn main() -> Int {
+    if all([1]) {
+        next(1)
+    } else {
+        0
+    }
+}

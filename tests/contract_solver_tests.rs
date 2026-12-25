@@ -343,6 +343,44 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
 
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
+fn clauses_of_loops_and_measures_are_proved() {
+    let small = "requires n >= 0 && n < 1000";
+    let square = "while i < n invariant i >= 0 && i <= n && sum == i * i decreases n - i { sum += 2 * i + 1; i += 1; }";
+    assert_proved(&[
+        &format!("fn f(n: Int) -> Int {small} ensures result == n * n {{ let mut i = 0; let mut sum = 0; {square} sum }}"),
+        // The invariant holds after a `continue` too, and a `break` leaves without it.
+        &format!("fn f(n: Int) -> Int {small} {{ let mut i = 0; while i < n invariant i * i <= n * n {{ i += 1; if i % 3 == 0 {{ continue; }}; if i == 50 {{ i = n + 9; break; }}; }} i }}"),
+        &format!("fn f(n: Int) -> Int {small} {{ let mut i = n; while i > 0 invariant i >= 0 && i <= n decreases i * i {{ i -= 1; }} i }}"),
+        "fn f(n: Int, k: Int) -> Int requires n > 0 && n < 100 && k > 0 && k < 100 decreases n * k { if n == 1 { k } else { f(n - 1, k) } }",
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn a_wrong_clause_of_a_loop_has_an_example() {
+    assert_findings(&[
+        (
+            "fn f(n: Int) -> Int { let mut i = n; while i < 10 invariant i > 3 { i += 1; } i }",
+            "E4012 the loop has the invariant `i > 3`, but `i` is `-1` here for `n = -1`",
+        ),
+        (
+            "fn f(n: Int) -> Int requires n < 100 { let mut i = 0; while i < n invariant i < 7 { i += 1; } i }",
+            "E4012 the loop has the invariant `i < 7`, but `i` is `7` here for `n = 7`",
+        ),
+        (
+            "fn f(n: Int) -> Int decreases n { if n == 0 { 0 } else { f(n - 1) } }",
+            "E4013 the measure `n` of 'f' must be smaller than that of 'f', and that must be 0 or more, but `n` is `-2` here for `n = -1`",
+        ),
+        // The solver does not know which values of `i` a run has.
+        (
+            "fn f(n: Int) -> Int { let mut i = n; while i != 10 decreases 10 - i { i += 1; } i }",
+            "E4003 measure of a loop in 'f' kept as residual runtime obligation; the solver does not know the value of `i`",
+        ),
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
 fn a_constant_of_a_type_has_its_value() {
     let table = "trait Table[Self] { const TOP: Int; fn id(self) -> Int; }
 struct Row { n: Int }
