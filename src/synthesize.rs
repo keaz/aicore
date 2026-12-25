@@ -537,15 +537,12 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
 
     let body = &source[body_start + 1..body_end];
     let mut clauses = parse_spec_body(body, file, source, body_start + 1)?;
-    let auto_capabilities = clauses.capabilities.is_none() && clauses.effects.is_some();
-    if auto_capabilities {
-        if let Some(effects) = &clauses.effects {
-            clauses.capabilities = Some(ListFragment {
-                values: effects.values.clone(),
-                inner: effects.inner.clone(),
-            });
-        }
-    }
+    let mirrored = match &clauses.capabilities {
+        None => clauses.effects.as_ref().and_then(mirrored_capabilities),
+        Some(_) => None,
+    };
+    let auto_capabilities = mirrored.is_some();
+    clauses.capabilities = clauses.capabilities.or(mirrored);
     let synthetic = build_synthetic_function_source(file, source, &header, &clauses);
     let function = parse_synthetic_function(&synthetic)?;
 
@@ -836,6 +833,18 @@ fn parse_braced_clause(
             span: Span::new(trimmed_start + open_rel + 1, trimmed_start + close_rel),
         },
     })
+}
+
+/// The capabilities for the effects of a spec without a `capabilities` clause.
+/// `panic` and `diverge` need none, and an empty list is no clause.
+fn mirrored_capabilities(effects: &ListFragment) -> Option<ListFragment> {
+    let is_control = |effect: &String| crate::effects::is_control_effect(effect);
+    let mut capabilities = effects.clone();
+    if effects.values.iter().any(is_control) {
+        capabilities.values.retain(|effect| !is_control(effect));
+        capabilities.inner.text = capabilities.values.join(", ");
+    }
+    (!capabilities.values.is_empty()).then_some(capabilities)
 }
 
 fn build_synthetic_function_source(
@@ -1624,8 +1633,9 @@ fn render_positive_test(
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push(format!(
-        "fn test_{}_happy_path() -> () {{",
-        sanitize_identifier(&spec.function.name)
+        "fn test_{}_happy_path() -> (){} {{",
+        sanitize_identifier(&spec.function.name),
+        effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(&spec.function, bindings);
@@ -1651,9 +1661,10 @@ fn render_negative_boundary_test(
     lines.push("#[test]".to_string());
     lines.push("#[should_panic]".to_string());
     lines.push(format!(
-        "fn test_{}_requires_{}() -> () {{",
+        "fn test_{}_requires_{}() -> (){} {{",
         sanitize_identifier(&spec.function.name),
-        sanitize_identifier(label)
+        sanitize_identifier(label),
+        effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(&spec.function, bindings);
@@ -1671,8 +1682,9 @@ fn render_negative_ensures_test(
     lines.push("#[test]".to_string());
     lines.push("#[should_panic]".to_string());
     lines.push(format!(
-        "fn test_{}_ensures_guard() -> () {{",
-        sanitize_identifier(&spec.function.name)
+        "fn test_{}_ensures_guard() -> (){} {{",
+        sanitize_identifier(&spec.function.name),
+        effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(&spec.function, bindings);
@@ -1680,6 +1692,15 @@ fn render_negative_ensures_test(
     lines.push(format!("    assert(!({ensures}));"));
     lines.push("}".to_string());
     lines.join("\n")
+}
+
+/// The effects and capabilities of the function, for a test that calls it.
+fn effect_clauses(function: &ast::Function) -> String {
+    let clause = |keyword: &str, names: &[String]| match names {
+        [] => String::new(),
+        names => format!(" {keyword} {{ {} }}", names.join(", ")),
+    };
+    clause("effects", &function.effects) + &clause("capabilities", &function.capabilities)
 }
 
 fn append_bindings(lines: &mut Vec<String>, bindings: &[(String, String)]) {
@@ -2414,6 +2435,44 @@ mod tests {
             run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
         assert_eq!(report.total, 2);
         assert_eq!(report.failed, 0, "{report:#?}");
+    }
+
+    #[test]
+    fn synthesize_mirrors_no_control_effect_into_capabilities() {
+        for (effects, clause) in [
+            ("io, panic", Some("capabilities { io }")),
+            ("diverge, panic", None),
+        ] {
+            let project = tempdir().expect("tempdir");
+            write_spec_project(
+                project.path(),
+                &format!(
+                    "spec fn validate_user(user: User) -> Bool {{\n    ensures result == true\n    effects {{ {effects} }}\n}}\n"
+                ),
+            );
+            let response =
+                synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+            let function = (response.artifacts.iter())
+                .find(|artifact| artifact.kind == "function")
+                .expect("function artifact");
+            assert!(function
+                .content
+                .contains(&format!("effects {{ {effects} }}")));
+            assert_eq!(function.content.contains("capabilities"), clause.is_some());
+            assert!(function.content.contains(clause.unwrap_or_default()));
+            let has_note = response.notes.iter().any(|it| it.contains("capability"));
+            assert_eq!(has_note, clause.is_some(), "{:?}", response.notes);
+
+            let fixture = (response.artifacts.iter())
+                .find(|artifact| artifact.kind == "attribute-test-fixture")
+                .expect("fixture artifact");
+            fs::write(project.path().join("generated_tests.aic"), &fixture.content)
+                .expect("write generated fixture");
+            let report =
+                run_attribute_tests(project.path(), Some("validate_user"), 0).expect("run tests");
+            assert!(report.total > 0);
+            assert_eq!(report.failed, 0, "{report:#?}");
+        }
     }
 
     #[test]

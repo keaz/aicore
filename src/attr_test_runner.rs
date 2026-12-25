@@ -8,6 +8,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{
     diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput,
 };
+use crate::effects::every_effect_clause;
 use crate::project_root::find_manifest_root;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
@@ -295,8 +296,9 @@ fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<St
     }
 
     Ok(format!(
-        "{}\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}();\n    0\n}}\n",
+        "{}\nfn main() -> Int {} {{\n    {}();\n    0\n}}\n",
         tests.runnable(&["std.io"]),
+        every_effect_clause(),
         test_name
     ))
 }
@@ -371,7 +373,7 @@ fn test_addition() -> () {
         assert!(transformed.contains("test_assert_ne_internal("));
         assert!(transformed.contains("test_assert_internal(true)"));
         assert!(transformed.contains(
-            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic }"
+            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic, diverge }"
         ));
         // Assertions panic, so the test function gets the `panic` effect.
         assert!(transformed.contains("fn test_addition() -> () effects { io, panic }"));

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Number, Value};
 
 use crate::driver::{has_errors, run_frontend_with_options};
+use crate::effects::every_effect_clause;
 use crate::project_root::find_manifest_root;
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
@@ -777,8 +778,9 @@ fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyh
         .collect::<Vec<_>>()
         .join(", ");
 
+    let every_effect = every_effect_clause();
     Ok(format!(
-        "{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int effects {{ io, fs, net, time, rand, env, proc, concurrency, panic }} capabilities {{ io, fs, net, time, rand, env, proc, concurrency }} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
+        "{}\nstruct {} {{\n{}\n}}\n\nfn {}(decoded: {}) -> Int {every_effect} {{\n    {}({});\n    0\n}}\n\nfn {}(raw: String) -> Int {every_effect} {{\n    let parsed = match parse(raw) {{\n        Ok(value) => value,\n        Err(_) => encode_null(),\n    }};\n\n    let marker: Option[{}] = None();\n    match decode_with(parsed, marker) {{\n        Ok(value) => {}(value),\n        Err(_) => 3,\n    }}\n}}\n\nfn main() -> Int {every_effect} {{\n    let raw = match env.get(\"AIC_PROP_ARGS_JSON\") {{\n        Ok(value) => value,\n        Err(_) => \"\",\n    }};\n    {}(raw)\n}}\n",
         runnable,
         struct_name,
         struct_fields,

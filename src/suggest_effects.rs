@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::driver::FrontendOutput;
+use crate::effects::is_control_effect;
 use crate::ir;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -64,7 +65,11 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             .iter()
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
-        let required_capabilities = required.clone();
+        // `panic` and `diverge` grant no authority: `capabilities { panic }` is `E2007`.
+        let required_capabilities = (required.iter())
+            .filter(|effect| !is_control_effect(effect))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
         let missing_capabilities = required_capabilities
             .difference(&current_capabilities)
             .cloned()
@@ -263,5 +268,40 @@ mod tests {
             top.capability_reason.get("io").map(String::as_str),
             Some("top -> middle -> leaf")
         );
+    }
+
+    #[test]
+    fn control_effects_are_never_suggested_as_capabilities() {
+        let project = tempdir().expect("temp project");
+        let source_path = project.path().join("main.aic");
+        fs::write(
+            &source_path,
+            concat!(
+                "module suggest.control_effects;\n",
+                "import std.io;\n",
+                "fn declared() -> Int effects { panic } { panic(\"no\") }\n",
+                "fn fails() -> Int { print_int(1); panic(\"no\") }\n",
+                "fn forever() -> () { loop { () } }\n",
+            ),
+        )
+        .expect("write source");
+
+        let front = run_frontend_with_options(&source_path, FrontendOptions { offline: false })
+            .expect("frontend");
+        let response = analyze(&front);
+        let functions: Vec<_> = response.suggestions.iter().map(|it| &it.function).collect();
+        assert_eq!(functions, ["fails", "forever"], "`declared` is complete");
+
+        let fails = &response.suggestions[0];
+        assert_eq!(fails.missing_effects, ["io", "panic"]);
+        assert_eq!(fails.required_capabilities, ["io"]);
+        assert_eq!(fails.missing_capabilities, ["io"]);
+        assert_eq!(fails.capability_reason.keys().collect::<Vec<_>>(), ["io"]);
+
+        let forever = &response.suggestions[1];
+        assert_eq!(forever.missing_effects, ["diverge"]);
+        assert!(forever.required_capabilities.is_empty());
+        assert!(forever.missing_capabilities.is_empty());
+        assert!(forever.capability_reason.is_empty());
     }
 }

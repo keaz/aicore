@@ -37,6 +37,16 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
     "concurrency",
 ];
 
+/// `effects { .. } capabilities { .. }` with every name of the language, for the
+/// functions that a test runner writes around a test.
+pub fn every_effect_clause() -> String {
+    format!(
+        "effects {{ {} }} capabilities {{ {} }}",
+        KNOWN_EFFECTS.join(", "),
+        KNOWN_CAPABILITIES.join(", ")
+    )
+}
+
 /// Adds `effect` to the `effects { ... }` clause of a function signature
 /// written as source text, unless the clause already lists it. Test harnesses
 /// use it to give test functions the `panic` effect their assertions need.

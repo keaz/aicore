@@ -5175,7 +5175,11 @@ impl<'a> Checker<'a> {
         let mut memo = BTreeMap::new();
         for (_, function_key) in &user_functions {
             let mut visiting = BTreeSet::new();
-            let closure = self.compute_effect_closure(function_key, &mut visiting, &mut memo);
+            let mut closure = self.compute_effect_closure(function_key, &mut visiting, &mut memo);
+            // The `diverge` of a loop in the body comes from no call.
+            let in_body = self.effect_usage.remove(function_key).unwrap_or_default();
+            let control = (in_body.into_iter()).filter(|it| crate::effects::is_control_effect(it));
+            closure.extend(control);
             self.effect_usage.insert(function_key.clone(), closure);
         }
 

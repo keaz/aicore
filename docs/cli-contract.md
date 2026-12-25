@@ -366,6 +366,8 @@ of `std` or a dependency):
 - `reason` (effect-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 - `capability_reason` (capability-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 
+`panic` and `diverge` need no capability, so only the effect fields name them.
+
 Exit behavior:
 
 - returns `0` when no diagnostics errors exist for the input
@@ -592,7 +594,7 @@ Synthesis behavior:
 
 - emits an executable function skeleton carrying the declared signature/contracts/effects
 - formats the synthesized function artifact into the compiler's canonical source shape before returning it
-- mirrors `effects` into `capabilities` when capabilities are omitted in the spec
+- mirrors `effects` into `capabilities` when capabilities are omitted in the spec, without `panic` and `diverge`
 - emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
 - reports non-lowerable clauses in `notes[]` instead of forcing them into runnable artifacts
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
