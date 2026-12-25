@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
 use crate::driver::{sort_diagnostics, FrontendOutput};
 use crate::ir;
+use crate::ownership::MovedParts;
 use crate::span::Span;
 
 mod calls;
 mod intervals;
+mod names;
 mod solver;
 mod text;
 mod values;
@@ -503,6 +505,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                     &lowered.types,
                     &helper_names,
                     &field_orders,
+                    &mut lowered.ownership.moves,
                     &mut alloc,
                 );
             }
@@ -513,6 +516,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                         &lowered.types,
                         &helper_names,
                         &field_orders,
+                        &mut lowered.ownership.moves,
                         &mut alloc,
                     );
                 }
@@ -553,6 +557,7 @@ fn lower_function_contracts(
     types: &dyn TypeNames,
     helper_names: &BTreeMap<String, String>,
     field_orders: &BTreeMap<String, Vec<String>>,
+    moves: &mut BTreeMap<ir::NodeId, MovedParts>,
     alloc: &mut IdAlloc,
 ) {
     if func.is_extern || func.is_intrinsic {
@@ -590,6 +595,7 @@ fn lower_function_contracts(
     }
 
     if !residual_ensures.is_empty() {
+        names::free_names_of_clauses(&mut func.body, &residual_ensures, moves);
         lower_ensures_in_block(
             &mut func.body,
             &residual_ensures,
@@ -1131,7 +1137,9 @@ fn lower_ensures_in_expr(
         ir::ExprKind::Match { expr, arms } => {
             lower_ensures_in_expr(expr, ensures, ret_type, function_name, alloc);
             for arm in arms {
-                lower_ensures_in_expr(&mut arm.body, ensures, ret_type, function_name, alloc);
+                for expr in arm.guard.iter_mut().chain([&mut arm.body]) {
+                    lower_ensures_in_expr(expr, ensures, ret_type, function_name, alloc);
+                }
             }
         }
         ir::ExprKind::Binary { lhs, rhs, .. } => {
@@ -1201,10 +1209,14 @@ fn lower_exit_with_ensures(
     // clause panics, at its own location.
     let assert_stmts = ensures
         .iter()
-        .map(|clause| ir::Stmt::Assert {
-            expr: substitute_result_var(clause, &result_name, alloc),
-            message: contract_message("ensures", function_name),
-            span,
+        .map(|clause| {
+            let mut expr = clone_expr(clause, alloc);
+            names::name_result(&mut expr, &result_name);
+            ir::Stmt::Assert {
+                expr,
+                message: contract_message("ensures", function_name),
+                span,
+            }
         })
         .collect::<Vec<_>>();
     let return_stmt = ir::Stmt::Return {
@@ -1689,148 +1701,6 @@ fn clone_pattern(pattern: &ir::Pattern, alloc: &mut IdAlloc) -> ir::Pattern {
         node: ir::NodeId(alloc.next_node()),
         kind,
         span: pattern.span,
-    }
-}
-
-fn substitute_result_var(expr: &ir::Expr, result_name: &str, alloc: &mut IdAlloc) -> ir::Expr {
-    let kind = match &expr.kind {
-        ir::ExprKind::Var(name) if name == "result" => ir::ExprKind::Var(result_name.to_string()),
-        ir::ExprKind::Int(v, meta) => ir::ExprKind::Int(*v, meta.clone()),
-        ir::ExprKind::Float(v, meta) => ir::ExprKind::Float(*v, meta.clone()),
-        ir::ExprKind::Bool(v) => ir::ExprKind::Bool(*v),
-        ir::ExprKind::Char(v) => ir::ExprKind::Char(*v),
-        ir::ExprKind::String(v) => ir::ExprKind::String(v.clone()),
-        ir::ExprKind::Unit => ir::ExprKind::Unit,
-        ir::ExprKind::Var(v) => ir::ExprKind::Var(v.clone()),
-        ir::ExprKind::Call {
-            callee,
-            args,
-            arg_names,
-            symbol,
-            type_args,
-            is_path,
-        } => ir::ExprKind::Call {
-            is_path: *is_path,
-            callee: Box::new(substitute_result_var(callee, result_name, alloc)),
-            args: args
-                .iter()
-                .map(|a| substitute_result_var(a, result_name, alloc))
-                .collect(),
-            arg_names: arg_names.clone(),
-            symbol: *symbol,
-            type_args: type_args.clone(),
-        },
-        ir::ExprKind::TemplateLiteral { template, args } => ir::ExprKind::TemplateLiteral {
-            template: template.clone(),
-            args: args
-                .iter()
-                .map(|arg| substitute_result_var(arg, result_name, alloc))
-                .collect(),
-        },
-        ir::ExprKind::Closure {
-            params,
-            ret_type,
-            body,
-        } => ir::ExprKind::Closure {
-            params: params.clone(),
-            ret_type: *ret_type,
-            body: clone_block(body, alloc),
-        },
-        ir::ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => ir::ExprKind::If {
-            cond: Box::new(substitute_result_var(cond, result_name, alloc)),
-            then_block: clone_block(then_block, alloc),
-            else_block: clone_block(else_block, alloc),
-        },
-        ir::ExprKind::While { cond, body, label } => ir::ExprKind::While {
-            label: label.clone(),
-            cond: Box::new(substitute_result_var(cond, result_name, alloc)),
-            body: clone_block(body, alloc),
-        },
-        ir::ExprKind::Loop { body, label } => ir::ExprKind::Loop {
-            label: label.clone(),
-            body: clone_block(body, alloc),
-        },
-        ir::ExprKind::Break { expr, label } => ir::ExprKind::Break {
-            label: label.clone(),
-            expr: expr
-                .as_ref()
-                .map(|expr| Box::new(substitute_result_var(expr, result_name, alloc))),
-        },
-        ir::ExprKind::Return { expr } => ir::ExprKind::Return {
-            expr: expr
-                .as_ref()
-                .map(|expr| Box::new(substitute_result_var(expr, result_name, alloc))),
-        },
-        ir::ExprKind::Continue { label } => ir::ExprKind::Continue {
-            label: label.clone(),
-        },
-        ir::ExprKind::Match { expr, arms } => ir::ExprKind::Match {
-            expr: Box::new(substitute_result_var(expr, result_name, alloc)),
-            arms: arms
-                .iter()
-                .map(|arm| ir::MatchArm {
-                    pattern: clone_pattern(&arm.pattern, alloc),
-                    guard: arm
-                        .guard
-                        .as_ref()
-                        .map(|g| substitute_result_var(g, result_name, alloc)),
-                    body: substitute_result_var(&arm.body, result_name, alloc),
-                    span: arm.span,
-                })
-                .collect(),
-        },
-        ir::ExprKind::Binary { op, lhs, rhs } => ir::ExprKind::Binary {
-            op: *op,
-            lhs: Box::new(substitute_result_var(lhs, result_name, alloc)),
-            rhs: Box::new(substitute_result_var(rhs, result_name, alloc)),
-        },
-        ir::ExprKind::Unary { op, expr } => ir::ExprKind::Unary {
-            op: *op,
-            expr: Box::new(substitute_result_var(expr, result_name, alloc)),
-        },
-        ir::ExprKind::Borrow { mutable, expr } => ir::ExprKind::Borrow {
-            mutable: *mutable,
-            expr: Box::new(substitute_result_var(expr, result_name, alloc)),
-        },
-        ir::ExprKind::Await { expr } => ir::ExprKind::Await {
-            expr: Box::new(substitute_result_var(expr, result_name, alloc)),
-        },
-        ir::ExprKind::Try { expr } => ir::ExprKind::Try {
-            expr: Box::new(substitute_result_var(expr, result_name, alloc)),
-        },
-        ir::ExprKind::UnsafeBlock { block } => ir::ExprKind::UnsafeBlock {
-            block: clone_block(block, alloc),
-        },
-        ir::ExprKind::Block { block } => ir::ExprKind::Block {
-            block: clone_block(block, alloc),
-        },
-        ir::ExprKind::StructInit { name, fields } => ir::ExprKind::StructInit {
-            name: name.clone(),
-            fields: fields
-                .iter()
-                .map(|(name, expr, span)| {
-                    (
-                        name.clone(),
-                        substitute_result_var(expr, result_name, alloc),
-                        *span,
-                    )
-                })
-                .collect(),
-        },
-        ir::ExprKind::FieldAccess { base, field } => ir::ExprKind::FieldAccess {
-            base: Box::new(substitute_result_var(base, result_name, alloc)),
-            field: field.clone(),
-        },
-    };
-
-    ir::Expr {
-        node: alloc.next_copy_node(expr.node),
-        kind,
-        span: expr.span,
     }
 }
 

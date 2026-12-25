@@ -120,8 +120,9 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - Runtime lowering: `lower_runtime_asserts(program)`
 - Guarantees:
   - `requires` checks at function entry
-  - `ensures` checks on every explicit return and implicit tail return
+  - `ensures` checks at each exit: at the end of the body, at each `return` and at each `?` that returns
   - struct invariants via synthesized helper constructors (`__aic_invariant_ctor_*`)
+- Exits: `lower_ensures_in_expr` writes the checks of `ensures` before each `return` and at the end. In a function with `ensures`, the type checker has already written each `?` as a `match` with a `return` (`src/typecheck/early_exit.rs`). `contracts/names.rs` first gives each local that hides a name of a clause a new name.
 
 ### Interval Verifier (VERIFY-T3, #489)
 

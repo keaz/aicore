@@ -338,6 +338,7 @@ check_pass=(
   "examples/verify/method_contracts.aic"
   "examples/verify/method_contract_violation.aic"
   "examples/verify/contract_not_a_number.aic"
+  "examples/verify/contract_exits.aic"
   "examples/verify/checked_calls.aic"
 )
 # Files that must already be in `aic fmt` canonical form.
@@ -771,6 +772,7 @@ run_pass=(
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/checked_calls.aic"
+  "examples/verify/contract_exits.aic"
 )
 run_fail=(
   "examples/contracts_abs_fail.aic:ensures failed"

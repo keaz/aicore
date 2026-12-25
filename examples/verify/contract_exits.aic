@@ -1,0 +1,77 @@
+module examples.verify.contract_exits;
+
+import std.io;
+import std.option;
+import std.panic;
+import std.result;
+import std.string;
+import std.vec;
+
+// An `ensures` clause is checked at each exit of a function: at its end, at each
+// `return` and at each `?` that returns.
+fn parse_digit(text: String) -> Result[Int, String] {
+    if text == "7" {
+        Ok(7)
+    } else {
+        Err("")
+    }
+}
+
+fn has_reason(result: Result[Int, String]) -> Bool {
+    match result {
+        Ok(_) => true,
+        Err(reason) => len(reason) > 0,
+    }
+}
+
+fn read_digit(text: String) -> Result[Int, String] ensures has_reason(result) {
+    if text == "" {
+        return Err("no text");
+    };
+    let digit = parse_digit(text)?;
+    Ok(digit + 1)
+}
+
+fn is_above(result: Option[Int], limit: Int) -> Bool {
+    match result {
+        Some(item) => item > limit,
+        None => true,
+    }
+}
+
+// The clause is about the parameter `limit`, whatever a local with this name is.
+fn first_above(limit: Int, items: Vec[Int]) -> Option[Int] ensures is_above(result, limit) {
+    let limit = limit - 5;
+    for item in items {
+        if item > limit {
+            return Some(item);
+        };
+    };
+    None
+}
+
+fn outcome[T](body: Fn() -> T) -> () effects { io, panic } capabilities { io } {
+    match panic.catch(body) {
+        Ok(_) => println_str("returned"),
+        Err(info) => println_str(info.message),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    outcome(|| -> Result[Int, String] {
+        read_digit("7")
+    });
+    outcome(|| -> Result[Int, String] {
+        read_digit("")
+    });
+    outcome(|| -> Result[Int, String] {
+        read_digit("x")
+    });
+    outcome(|| -> Option[Int] {
+        first_above(3, [9, 2])
+    });
+    outcome(|| -> Option[Int] {
+        first_above(8, [4, 9])
+    });
+    0
+}

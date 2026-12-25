@@ -103,6 +103,7 @@
         "src/contracts.rs",
         "src/contracts/calls.rs",
         "src/contracts/intervals.rs",
+        "src/contracts/names.rs",
         "src/contracts/solver.rs",
         "src/contracts/solver/evaluate.rs",
         "src/contracts/solver/program.rs",

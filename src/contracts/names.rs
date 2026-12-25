@@ -1,0 +1,224 @@
+//! Names in contract clauses. A clause names parameters, constants and functions
+//! as the head of its function sees them. A check of an `ensures` clause runs
+//! where the function returns, and there a local can hide such a name.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ir;
+use crate::ownership::MovedParts;
+
+/// Where an expression names a value that a call returns.
+const RESULT: &str = "result";
+
+/// Gives the locals of `body` that have a name of a clause another name.
+/// `moves` has the names of the locals that move into each closure.
+pub(super) fn free_names_of_clauses(
+    body: &mut ir::Block,
+    clauses: &[ir::Expr],
+    moves: &mut BTreeMap<ir::NodeId, MovedParts>,
+) {
+    let mut names = BTreeSet::new();
+    for clause in clauses {
+        ir::visit_expr_mut(&mut clause.clone(), &mut |expr| {
+            if let ir::ExprKind::Var(name) = &expr.kind {
+                names.insert(name.clone());
+            }
+        });
+    }
+    let mut renaming = Renaming {
+        locals: &names,
+        scope: Vec::new(),
+        moves: Some(moves),
+    };
+    renaming.block(body);
+}
+
+/// Calls the result of the function `name` in a clause.
+pub(super) fn name_result(clause: &mut ir::Expr, name: &str) {
+    let mut renaming = Renaming {
+        locals: &BTreeSet::new(),
+        scope: vec![(RESULT.to_string(), Some(name.to_string()))],
+        moves: None,
+    };
+    renaming.expr(clause);
+}
+
+struct Renaming<'n> {
+    /// The locals that get a new name.
+    locals: &'n BTreeSet<String>,
+    /// The names in scope, the innermost last, each with its new name.
+    scope: Vec<(String, Option<String>)>,
+    moves: Option<&'n mut BTreeMap<ir::NodeId, MovedParts>>,
+}
+
+impl Renaming<'_> {
+    fn new_name(&self, name: &str) -> Option<&String> {
+        let found = self.scope.iter().rev().find(|(old, _)| old == name)?;
+        found.1.as_ref()
+    }
+
+    fn used(&self, name: &mut String) {
+        if let Some(new) = self.new_name(name) {
+            *name = new.clone();
+        }
+    }
+
+    fn bound(&mut self, name: &mut String) {
+        let new = self
+            .locals
+            .contains(name)
+            .then(|| format!("__aic_local_{name}"));
+        let old = match &new {
+            Some(new) => std::mem::replace(name, new.clone()),
+            None => name.clone(),
+        };
+        self.scope.push((old, new));
+    }
+
+    fn scoped(&mut self, visit: impl FnOnce(&mut Self)) {
+        let outside = self.scope.len();
+        visit(self);
+        self.scope.truncate(outside);
+    }
+
+    fn block(&mut self, block: &mut ir::Block) {
+        self.scoped(|names| {
+            for stmt in &mut block.stmts {
+                match stmt {
+                    ir::Stmt::Let { name, expr, .. } => {
+                        names.expr(expr);
+                        names.bound(name);
+                    }
+                    ir::Stmt::Assign { target, expr, .. } => {
+                        names.used(target);
+                        names.expr(expr);
+                    }
+                    ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => names.expr(expr),
+                    ir::Stmt::Return { expr, .. } => {
+                        expr.iter_mut().for_each(|expr| names.expr(expr));
+                    }
+                }
+            }
+            if let Some(tail) = &mut block.tail {
+                names.expr(tail);
+            }
+        });
+    }
+
+    fn pattern(&mut self, pattern: &mut ir::Pattern) {
+        match &mut pattern.kind {
+            ir::PatternKind::Var(name) => self.bound(name),
+            ir::PatternKind::Binding { name, pattern } => {
+                self.bound(name);
+                self.pattern(pattern);
+            }
+            ir::PatternKind::Or { patterns } | ir::PatternKind::Variant { args: patterns, .. } => {
+                patterns.iter_mut().for_each(|part| self.pattern(part));
+            }
+            ir::PatternKind::Struct { fields, .. } => {
+                let fields = fields.iter_mut();
+                fields.for_each(|field| self.pattern(&mut field.pattern));
+            }
+            ir::PatternKind::Wildcard
+            | ir::PatternKind::Int(..)
+            | ir::PatternKind::Bool(_)
+            | ir::PatternKind::Char(_)
+            | ir::PatternKind::String(_)
+            | ir::PatternKind::Unit
+            | ir::PatternKind::Float(_)
+            | ir::PatternKind::Range { .. } => {}
+        }
+    }
+
+    fn expr(&mut self, expr: &mut ir::Expr) {
+        match &mut expr.kind {
+            ir::ExprKind::Var(name) => self.used(name),
+            ir::ExprKind::Closure { params, body, .. } => {
+                self.captures(expr.node);
+                self.scoped(|names| {
+                    let params = params.iter_mut();
+                    params.for_each(|param| names.bound(&mut param.name));
+                    names.block(body);
+                });
+            }
+            ir::ExprKind::Match { expr, arms } => {
+                self.expr(expr);
+                for arm in arms {
+                    self.scoped(|names| {
+                        names.pattern(&mut arm.pattern);
+                        arm.guard.iter_mut().for_each(|guard| names.expr(guard));
+                        names.expr(&mut arm.body);
+                    });
+                }
+            }
+            ir::ExprKind::Call {
+                callee,
+                args,
+                symbol,
+                ..
+            } => {
+                if !ir::names_function(callee, *symbol) {
+                    self.expr(callee);
+                }
+                args.iter_mut().for_each(|arg| self.expr(arg));
+            }
+            ir::ExprKind::TemplateLiteral { args, .. } => {
+                args.iter_mut().for_each(|arg| self.expr(arg));
+            }
+            ir::ExprKind::Loop { body, .. }
+            | ir::ExprKind::UnsafeBlock { block: body }
+            | ir::ExprKind::Block { block: body } => self.block(body),
+            ir::ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                self.block(else_block);
+            }
+            ir::ExprKind::While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            ir::ExprKind::Break { expr: value, .. } | ir::ExprKind::Return { expr: value } => {
+                value.iter_mut().for_each(|value| self.expr(value));
+            }
+            ir::ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ir::ExprKind::Unary { expr, .. }
+            | ir::ExprKind::Borrow { expr, .. }
+            | ir::ExprKind::Await { expr }
+            | ir::ExprKind::Try { expr }
+            | ir::ExprKind::FieldAccess { base: expr, .. } => self.expr(expr),
+            ir::ExprKind::StructInit { fields, .. } => {
+                let fields = fields.iter_mut();
+                fields.for_each(|(_, value, _)| self.expr(value));
+            }
+            ir::ExprKind::Int(..)
+            | ir::ExprKind::Float(..)
+            | ir::ExprKind::Bool(_)
+            | ir::ExprKind::Char(_)
+            | ir::ExprKind::String(_)
+            | ir::ExprKind::Unit
+            | ir::ExprKind::Continue { .. } => {}
+        }
+    }
+
+    /// The names that move into the closure `node`.
+    fn captures(&mut self, node: ir::NodeId) {
+        let Some(moves) = self.moves.take() else {
+            return;
+        };
+        if let Some(moved) = moves.get_mut(&node) {
+            let paths = std::mem::take(moved).into_iter().map(|mut path| {
+                path.iter_mut().take(1).for_each(|name| self.used(name));
+                path
+            });
+            *moved = paths.collect();
+        }
+        self.moves = Some(moves);
+    }
+}

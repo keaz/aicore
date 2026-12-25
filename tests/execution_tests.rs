@@ -17806,6 +17806,124 @@ fn main() -> Int {
 }
 
 #[test]
+fn exec_ensures_is_checked_when_a_question_mark_returns() {
+    let src = r#"
+import std.io;
+import std.option;
+import std.panic;
+import std.result;
+import std.string;
+import std.vec;
+struct Bag { items: Vec[String] }
+impl Bag {
+    fn nth(&mut self, n: Int) -> Option[String] ensures self.items.len() > 1 {
+        let item = self.items.get(n)?;
+        self.items = [];
+        Some(item)
+    }
+}
+fn long(result: Result[Int, String]) -> Bool {
+    match result { Ok(_) => true, Err(e) => len(e) > 2 }
+}
+fn part(o: Option[Int]) -> Option[Int] ensures result != None { Some(o? + 1) }
+fn size(r: Result[String, String]) -> Result[Int, String] ensures long(result) {
+    let text = r?;
+    Ok(len(text))
+}
+fn sum(items: Vec[Option[Int]]) -> Option[Int] ensures items.len() < 3 {
+    let mut sum = 0;
+    for item in items { sum += item?; }
+    Some(sum)
+}
+fn guard(o: Option[Int], k: Int) -> Option[Int] ensures k > 0 {
+    match k { n if o? > n => Some(n), _ => Some(0) }
+}
+fn first[T](items: Vec[T]) -> Option[T] ensures (if result == None { items.len() > 0 } else { true }) {
+    let own = |o: Option[T]| -> Option[T] { Some(o?) };
+    Some(own(items.get(0))?)
+}
+async fn later(o: Option[Int], k: Int) -> Option[Int] ensures k > 0 { Some(o? + 1) }
+fn show[T](body: Fn() -> T) -> () effects { io, panic } capabilities { io } {
+    println_str(match panic.catch(body) { Ok(_) => "returns", Err(_) => "panics" })
+}
+async fn main() -> Int effects { io, panic } capabilities { io } {
+    let bag = Bag { items: ["a", string.repeat("b", 3)] };
+    show(|| -> Option[String] { let mut own = bag; own.nth(5) });
+    show(|| -> Option[String] { let mut own = bag; own.nth(1) });
+    show(|| -> Option[Int] { part(Some(1)) });
+    show(|| -> Option[Int] { part(None) });
+    show(|| -> Result[Int, String] { size(Err(string.repeat("e", 3))) });
+    show(|| -> Result[Int, String] { size(Err("e")) });
+    show(|| -> Option[Int] { sum([Some(1), None]) });
+    show(|| -> Option[Int] { sum([Some(1), None, Some(2)]) });
+    show(|| -> Option[Int] { guard(None, 1) });
+    show(|| -> Option[Int] { guard(None, 0) });
+    show(|| -> Option[String] { first(["x"]) });
+    show(|| -> Option[String] { first([]) });
+    println_str(if await later(None, 1) == None { "returns" } else { "wrong" });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "returns\npanics\n".repeat(6) + "returns\n");
+}
+
+#[test]
+fn exec_ensures_keeps_its_names_when_a_local_hides_them() {
+    let src = r#"
+import std.io;
+import std.panic;
+import std.vec;
+const top: Int = 4;
+fn small(x: Int) -> Bool { x < 4 }
+fn parameter(x: Int) -> Int ensures result < x { let x = 100; 5 + x - 100 }
+fn constant(x: Int) -> Int ensures result < top { let top = 100; x + top - 100 }
+fn function(x: Int) -> Int ensures small(result) {
+    let small = |y: Int| -> Bool { y > 0 };
+    if small(1) { x } else { 0 }
+}
+fn of_data(v: Vec[Int]) -> Int ensures result < v.len() {
+    let mut v = v;
+    v = v.push(2).push(3);
+    v.len() - 1
+}
+fn pattern(x: Int) -> Int ensures result < x {
+    match Some(100) { Some(x) => { return 5 + x - 100; }, None => 0 }
+}
+fn captured(x: Int) -> Int ensures result < x {
+    let x = [x, 9];
+    let last = |i: Int| -> Int { match x.get(i) { Some(x) => x, None => 0 } };
+    last(1)
+}
+fn show(body: Fn() -> Int) -> () effects { io, panic } capabilities { io } {
+    println_str(match panic.catch(body) { Ok(n) => f"{n}", Err(_) => "panics" })
+}
+fn main() -> Int effects { io, panic } capabilities { io } {
+    show(|| -> Int { parameter(6) });
+    show(|| -> Int { parameter(5) });
+    show(|| -> Int { constant(3) });
+    show(|| -> Int { constant(5) });
+    show(|| -> Int { function(3) });
+    show(|| -> Int { function(5) });
+    show(|| -> Int { of_data([]) });
+    show(|| -> Int { of_data([1]) });
+    show(|| -> Int { pattern(6) });
+    show(|| -> Int { pattern(5) });
+    show(|| -> Int { captured(10) });
+    show(|| -> Int { captured(9) });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "5\npanics\n3\npanics\n3\npanics\npanics\npanics\n5\npanics\n9\npanics\n"
+    );
+}
+
+#[test]
 fn exec_inherent_method_requires_violation_panics_with_method_owner() {
     let src = r#"
 import std.io;

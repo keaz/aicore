@@ -72,7 +72,8 @@ fn main() -> Int {
 - A call that always breaks a `requires` clause is an error (`E4006`), in each `aic check` and `aic build`. See [Calls](#calls).
 - Runtime lowering (`lower_runtime_asserts`) performs:
   - `requires`: inserted as entry assertions, one per clause that is not discharged
-  - `ensures`: inserted at each way out with a result, one per clause that is not discharged: explicit returns, the early exit of `?`, and the end of the body
+  - `ensures`: inserted at each exit, one per clause that is not discharged: at the end of the body, at each `return`, and at each `?` that returns `None` or an error. A `return` or `?` in a closure leaves the closure, so the clauses of the function do not apply there.
+  - A clause names the parameters, constants and functions that the head of the function sees. A local with the same name in the body does not change the clause.
   - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
 - Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
