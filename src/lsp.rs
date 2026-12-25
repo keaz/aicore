@@ -10,12 +10,14 @@ use serde_json::{json, Value};
 use crate::ast;
 use crate::driver::run_frontend;
 use crate::formatter::format_source;
+use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
 use crate::machine_paths;
 use crate::package_loader::Sources;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
+use crate::quantifiers::{EXISTS, FORALL};
 use crate::span::Span;
 use crate::std_policy;
 
@@ -122,6 +124,9 @@ const LSP_KEYWORDS: &[&str] = &[
     "null",
     "await",
 ];
+
+/// The words that are ordinary names outside of a contract.
+const CONTRACT_WORDS: &[&str] = &["old", FORALL, EXISTS, DECREASES];
 
 const SEMANTIC_TOKEN_TYPES: &[&str] = &[
     "namespace",
@@ -1286,7 +1291,7 @@ impl LspServer {
         for (name, decls) in declarations {
             items.push(completion_item(&name, &decls, &import_context));
         }
-        for keyword in LSP_KEYWORDS {
+        for keyword in LSP_KEYWORDS.iter().chain(CONTRACT_WORDS) {
             items.push(json!({
                 "label": keyword,
                 "kind": 14,
@@ -1482,12 +1487,7 @@ impl LspServer {
                             MOD_DECLARATION | MOD_DEFINITION,
                         );
                     }
-                    collect_block_semantic_tokens(
-                        &mut tokens,
-                        &source,
-                        &func.body,
-                        &effectful_functions,
-                    );
+                    collect_function_code_tokens(&mut tokens, &source, func, &effectful_functions);
                 }
                 ast::Item::Struct(strukt) => {
                     push_named_semantic_token(
@@ -1507,6 +1507,14 @@ impl LspServer {
                             field.span,
                             TOKEN_PROPERTY,
                             MOD_DECLARATION | MOD_DEFINITION,
+                        );
+                    }
+                    if let Some(invariant) = &strukt.invariant {
+                        collect_expr_semantic_tokens(
+                            &mut tokens,
+                            &source,
+                            invariant,
+                            &effectful_functions,
                         );
                     }
                 }
@@ -1599,10 +1607,10 @@ impl LspServer {
                                 MOD_DECLARATION | MOD_DEFINITION,
                             );
                         }
-                        collect_block_semantic_tokens(
+                        collect_function_code_tokens(
                             &mut tokens,
                             &source,
-                            &method.body,
+                            method,
                             &effectful_functions,
                         );
                     }
@@ -1655,10 +1663,10 @@ impl LspServer {
                                 MOD_DECLARATION | MOD_DEFINITION,
                             );
                         }
-                        collect_block_semantic_tokens(
+                        collect_function_code_tokens(
                             &mut tokens,
                             &source,
-                            &method.body,
+                            method,
                             &effectful_functions,
                         );
                     }
@@ -1855,6 +1863,34 @@ fn push_generic_param_tokens(
     }
 }
 
+/// The tokens in the clauses and in the body of `func`.
+fn collect_function_code_tokens(
+    tokens: &mut Vec<SemanticToken>,
+    source: &str,
+    func: &ast::Function,
+    effectful_functions: &[String],
+) {
+    for clause in func.requires.iter().chain(&func.ensures) {
+        collect_expr_semantic_tokens(tokens, source, clause, effectful_functions);
+    }
+    collect_block_semantic_tokens(tokens, source, &func.body, effectful_functions);
+}
+
+/// The place of the word that the parser wrote the local `name` for, such as `forall`.
+fn contract_word(source: &str, name: &str, span: Span) -> Option<Span> {
+    if is_measure(name) {
+        // The span starts after the word.
+        let end = source.get(..span.start)?.rfind(DECREASES)? + DECREASES.len();
+        return Some(Span::new(end - DECREASES.len(), end));
+    }
+    let hidden = name.strip_prefix("_$")?;
+    let word = CONTRACT_WORDS.iter().find(|word| {
+        let number = hidden.strip_prefix(**word);
+        number.is_some_and(|number| number.starts_with('_'))
+    })?;
+    Some(Span::new(span.start, span.start + word.len()))
+}
+
 fn collect_block_semantic_tokens(
     tokens: &mut Vec<SemanticToken>,
     source: &str,
@@ -1875,6 +1911,9 @@ fn collect_block_semantic_tokens(
                     modifiers |= MOD_MUTABLE;
                 } else {
                     modifiers |= MOD_READONLY;
+                }
+                if let Some(Span { start, end }) = contract_word(source, name, *span) {
+                    push_offset_semantic_token(tokens, source, start, end, TOKEN_KEYWORD, 0);
                 }
                 push_named_semantic_token(tokens, source, name, *span, TOKEN_VARIABLE, modifiers);
                 collect_expr_semantic_tokens(tokens, source, expr, effectful_functions);
@@ -5714,13 +5753,13 @@ fn write_message(writer: &mut dyn Write, message: &Value) -> anyhow::Result<()> 
 
 #[cfg(test)]
 mod tests {
+    use super::{find_word_occurrences, BTreeSet, ATTRIBUTE_COMPLETIONS, TOKEN_KEYWORD};
     use super::{
         full_document_range, line_char_to_offset, offset_to_line_char, path_to_uri,
         push_offset_semantic_token, uri_to_path, word_at_position, LspServer, MOD_DECLARATION,
         MOD_DEPRECATED, MOD_EFFECTFUL, MOD_MUTABLE, MOD_READONLY, TOKEN_COMMENT, TOKEN_DECORATOR,
         TOKEN_ENUM_MEMBER, TOKEN_FUNCTION, TOKEN_PROPERTY, TOKEN_TYPE_PARAMETER, TOKEN_VARIABLE,
     };
-    use super::{BTreeSet, ATTRIBUTE_COMPLETIONS};
     use serde_json::{json, Value};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -7013,6 +7052,61 @@ fn main() -> Int effects { io } {
         );
 
         let _ = fs::remove_dir_all(workspace);
+    }
+
+    /// The answer of a server that has only the file `source` open.
+    fn answer(source: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
+        let uri = "file:///one_file.aic".to_string();
+        let mut server = LspServer::default();
+        server.documents.insert(uri.clone(), source.to_string());
+        let mut params = params;
+        params["textDocument"] = json!({ "uri": uri });
+        let request = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+        let responses = server.handle_message(&request).expect("answer");
+        responses[0]["result"].clone()
+    }
+
+    #[test]
+    fn the_words_of_contracts_are_keywords_only_in_a_contract() {
+        let source = r#"struct Row { cells: Vec[Int] } invariant forall c in cells { c > 0 }
+
+fn count(n: Int, xs: Vec[Int]) -> Int
+    requires n >= 0 && exists x in xs { x > n }
+    ensures old(n) == result
+    decreases n
+{
+    let mut k = n;
+    while k > 0
+        invariant k <= n
+        decreases k
+    {
+        k -= 1;
+    };
+    if n == 0 { 0 } else { 1 + count(n - 1, xs) }
+}
+
+fn names(old: Int, forall: Int) -> Int {
+    let exists = old;
+    let decreases = forall;
+    exists + decreases
+}
+"#;
+        let data = answer(source, "textDocument/semanticTokens/full", json!({}));
+        let tokens = decode_semantic_tokens(&data["data"]);
+        let end_of_contracts = source.find("fn names").expect("names");
+        for (word, count) in [("forall", 1), ("exists", 1), ("old", 1), ("decreases", 2)] {
+            let found = find_word_occurrences(source, word).into_iter();
+            let marked = found.filter(|(start, _)| {
+                let (line, character) = offset_to_line_char(source, *start);
+                let token = find_decoded_token(&tokens, line, character, TOKEN_KEYWORD);
+                assert!(
+                    token.is_none() || *start < end_of_contracts,
+                    "{word} at {start}"
+                );
+                token.is_some()
+            });
+            assert_eq!(marked.count(), count, "{word}");
+        }
     }
 
     #[test]

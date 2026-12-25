@@ -224,6 +224,10 @@
           "match": "\\b(async|await|break|capabilities|const|continue|crate|effects|else|ensures|extern|for|if|impl|in|invariant|let|loop|match|module|mut|priv|pub|requires|return|unsafe|where|while)\\b"
         },
         {
+          "name": "keyword.control.aic",
+          "match": "\\b(forall|exists)\\b(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s+in\\b)|\\bdecreases\\b(?=\\s+[A-Za-z0-9_(-])"
+        },
+        {
           "name": "storage.type.aic",
           "match": "\\b(dyn|enum|fn|intrinsic|struct|trait|type)\\b"
         }
