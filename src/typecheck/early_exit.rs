@@ -231,6 +231,7 @@ impl Checker<'_> {
             arg_names: Vec::new(),
             type_args: Vec::new(),
             symbol: None,
+            is_path: false,
         };
         self.synthetic_expr(call, span)
     }

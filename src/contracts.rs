@@ -120,7 +120,7 @@ pub fn check_calls(
                     .collect()
             }
             ir::Item::Struct(strukt) => callees.broken_in_struct(strukt),
-            ir::Item::Enum(_) | ir::Item::Trait(_) => Vec::new(),
+            ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => Vec::new(),
         };
         for call in broken {
             let callee_file = files.of_function(call.callee.symbol);
