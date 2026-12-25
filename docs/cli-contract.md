@@ -384,7 +384,11 @@ of `std` or a dependency):
 - `reason` (effect-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 - `capability_reason` (capability-to-call-chain mapping, for example `"io": "top -> middle -> leaf"`)
 
-`panic` and `diverge` need no capability, so only the effect fields name them. A
+A call chain ends with the place that has the effect. That can be a function value (`"E": "apply -> f"`)
+or a `drop` method that runs at the end of a value (`"io": "quiet -> Lease::drop"`).
+
+`panic` and `diverge` need no capability, so only the effect fields name them. The same holds for an
+[effect variable](reference/effects.md#effects-in-function-types) such as `E`. A
 [declared effect](reference/effects.md#declared-effects) has the name that is right in the file of the
 function: `db`, or `storage.db` when the file sees two effects `db`.
 
@@ -619,6 +623,7 @@ Synthesis behavior:
 - mirrors `effects` into `capabilities` when capabilities are omitted in the spec, without `panic` and `diverge`
 - emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
 - reports non-lowerable clauses in `notes[]` instead of forcing them into runnable artifacts
+- refuses a function type, a `dyn` type and a type hole in the signature, because the fixture needs a value of each type
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
 - ignores previously materialized `generated.testgen.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs
 

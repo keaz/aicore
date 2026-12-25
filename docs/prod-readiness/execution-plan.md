@@ -634,7 +634,7 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
-Done, the issue is still open: 5.3.
+Done, the issue is still open: 5.3 and 5.6.
 
 Notes:
 
@@ -675,8 +675,11 @@ Notes:
 - **5.6** The type of a function value has its effects: `Fn(Int) -> Int effects { io }`. [Effects](../reference/effects.md#effects-in-function-types) has the rules.
   - *Decisions:* a `Fn` type without a clause is pure. An effect counts where a value is called. A value with fewer effects fits where more are allowed, and inside of a type the effects are equal. A function has the effects of its arguments through a variable, `[T, effect E]`, that a call never writes. Types have no effect variables.
   - *Library:* every function of `std` that calls its argument has such a variable. `panic.catch`, tasks and `serve_requests` take `panic` away.
-  - *Limit:* `iter.map` and `iter.filter` take pure functions only, because the iterator has no place for the effects.
-  - `E1283` is retired. Codes `E2016`, `E2017`, `E2019`, `E2020`. Examples `examples/core/effect_polymorphism.aic` (prints 42 last) and `effect_polymorphism_invalid.aic`.
+  - *`drop` methods:* a function needs the effects of each written `drop` that runs in it without a panic; before, nothing said that such a function prints. The rule covers early exits, parts of a value and generic functions. A closure or a function value shows the effects in its type (`E2016`), and a `dyn` value needs a trait method with them (`E2018`). [Effects](../reference/effects.md#effects-of-drop-methods) has the places. 7 of 509 example files needed a new clause, and `std` none.
+  - *Tools:* hover, completion and rename know effect variables; `aic doc` shows the effects in function types; `aic suggest-effects` names the function value or the `drop` method; `aic validate-call` reports `E2016`.
+  - *Limits:* `iter.map` and `iter.filter` take pure functions only, because the iterator has no place for the effects. A function that lets a closure or a `dyn` value go without a call to it needs no effect. `aic testgen` and `aic synthesize` cannot make a value for a parameter with a function type.
+  - *Time of `aic check`:* 2 to 4 % less than before the rule about `drop` for the example programs and the self-host compiler, 1.5 % more for a small program that needs the rule, and 14.5 % more for a generated one with 3,000 functions that let values go in a loop.
+  - `E1283` is retired. Codes `E2016` to `E2020`. Examples `examples/core/effect_polymorphism.aic` and `drop_effects.aic` (both print 42 last), `effect_polymorphism_invalid.aic` and `drop_effects_invalid.aic`.
 - **5.7** A program declares effects of its own: `pub effect db;`. [Effects](../reference/effects.md#declared-effects) has the rules.
   - *Decisions:* an effect belongs to its module, so equal names in two modules are two effects, and a caller imports the module of the effect. It needs the capability with its name. It does not include other effects, and the names of the language are taken (`E2022`). A function cannot be more visible than its effects (`E2023`).
   - *Checks:* the names in the clauses of methods and of trait methods are now checked too (`E2003`, `E2004`, `E2007`, `E2008`); before, a misspelt effect there passed `aic check`.
