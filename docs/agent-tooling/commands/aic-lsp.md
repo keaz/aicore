@@ -99,6 +99,7 @@ Supports configuration updates via `workspace/didChangeConfiguration`:
 
 - No diagnostics:
   - Ensure client sends `textDocument/didOpen` and `textDocument/didChange` with full text updates.
+  - Look at the diagnostics of `aic.toml`: with an error there (`E2128`, `E2130`) the files of the program are not checked.
 - Wrong module resolution:
   - Ensure `rootUri` points at workspace root containing `aic.toml` and imports.
 - Non-deterministic local editor state:

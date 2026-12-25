@@ -662,6 +662,124 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     assert!(status.success(), "status={status:?}");
 }
 
+/// The diagnostics and the quick fixes are for the text in the editor, and an error of
+/// `aic.toml` has a notification of its own until it is corrected.
+#[test]
+fn lsp_checks_the_text_of_the_editor_and_the_manifest() {
+    let folder = tempdir().expect("tempdir");
+    let project = folder.path().canonicalize().expect("path").join("app");
+    let main = project.join("src/main.aic");
+    let manifest = project.join("aic.toml");
+    fs::create_dir_all(project.join("src")).expect("folder");
+    let good_manifest = "[package]\nname = \"app\"\n";
+    fs::write(&manifest, good_manifest).expect("manifest");
+    let saved = "fn main() -> Int {\n    0\n}\n";
+    fs::write(&main, saved).expect("main");
+
+    let mut child = Command::new(support::aic())
+        .arg("lsp")
+        .current_dir(&project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut send = |id: Option<i32>, method: &str, params: Value| {
+        let mut message = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        if let Some(id) = id {
+            message["id"] = json!(id);
+        }
+        send_message(&mut stdin, &message);
+    };
+    let mut answers = |count: usize| -> Vec<Value> {
+        let answers = (0..count).map(|_| read_message(&mut stdout));
+        answers.collect()
+    };
+    // The file and `code line:character` of each diagnostic.
+    let shown = |answer: &Value| -> (String, Vec<String>) {
+        let params = &answer["params"];
+        let uri = params["uri"].as_str().expect("uri");
+        let file = uri.rsplit('/').next().expect("file").to_string();
+        let diagnostics = params["diagnostics"].as_array().expect("diagnostics");
+        let diagnostics = diagnostics.iter().map(|it| {
+            let start = &it["range"]["start"];
+            format!("{} {}:{}", it["code"], start["line"], start["character"]).replace('"', "")
+        });
+        (file, diagnostics.collect())
+    };
+    let is = |file: &str, all: &[&str]| {
+        let all = all.iter().map(|it| it.to_string());
+        (file.to_string(), all.collect::<Vec<_>>())
+    };
+    let root = json!({"rootUri": file_uri(&project), "capabilities": {}});
+    send(Some(1), "initialize", root);
+    answers(1);
+    let uri = file_uri(&main);
+    let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": saved});
+    send(
+        None,
+        "textDocument/didOpen",
+        json!({"textDocument": document}),
+    );
+    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+
+    // The text is not saved, and the `;` is missing in it.
+    let text = "// A comment.\nfn main() -> Int {\n    let x = 1\n    x\n}\n";
+    let document = json!({"uri": uri, "version": 2});
+    let changes = json!([{"text": text}]);
+    let change = json!({"textDocument": document, "contentChanges": changes});
+    send(None, "textDocument/didChange", change);
+    let (file, found) = shown(&answers(1)[0]);
+    assert_eq!((file.as_str(), found.len()), ("main.aic", 1), "{found:?}");
+    let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}});
+    let context = json!({"diagnostics": []});
+    let request = json!({"textDocument": {"uri": uri}, "range": range, "context": context});
+    send(Some(2), "textDocument/codeAction", request);
+    let action = answers(1).remove(0);
+    let edit = &action["result"][0]["edit"]["changes"][&uri][0];
+    assert_eq!(edit["newText"], ";", "{action:#}");
+    let at = edit["range"]["start"]["character"].as_u64().expect("place") as usize;
+    let line = edit["range"]["start"]["line"].as_u64().expect("line");
+    assert_eq!((line, at), (2, "    let x = 1".len()), "{action:#}");
+
+    // An error of the manifest, and its end.
+    let changes = json!([{"text": saved}]);
+    let change = json!({"textDocument": {"uri": uri, "version": 3}, "contentChanges": changes});
+    send(None, "textDocument/didChange", change);
+    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+    fs::write(&manifest, "[package]\nname = app\n").expect("manifest");
+    let save = json!({"textDocument": {"uri": uri}});
+    send(None, "textDocument/didSave", save.clone());
+    let found: Vec<_> = answers(2).iter().map(shown).collect();
+    assert_eq!(found, [is("main.aic", &[]), is("aic.toml", &["E2128 1:7"])]);
+    fs::write(&manifest, good_manifest).expect("manifest");
+    send(None, "textDocument/didSave", save.clone());
+    let found: Vec<_> = answers(2).iter().map(shown).collect();
+    assert_eq!(found, [is("main.aic", &[]), is("aic.toml", &[])]);
+    send(None, "textDocument/didSave", save);
+    assert_eq!(shown(&answers(1)[0]), is("main.aic", &[]));
+
+    // A new file that nobody saved yet.
+    let uri = file_uri(&project.join("src/new.aic"));
+    let text = "fn half(n: Int) -> Int { m / 2 }\n";
+    let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": text});
+    send(
+        None,
+        "textDocument/didOpen",
+        json!({"textDocument": document}),
+    );
+    assert_eq!(shown(&answers(1)[0]), is("new.aic", &["E1208 0:25"]));
+
+    send(Some(3), "shutdown", Value::Null);
+    answers(1);
+    drop(send);
+    drop(stdin);
+    let status = child.wait().expect("wait lsp");
+    assert!(status.success(), "status={status:?}");
+}
+
 /// Each part of a module path leads to the file of the module: of the project, of a
 /// package and of the `std` that an installed compiler uses.
 #[test]

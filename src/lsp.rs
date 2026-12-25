@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::ast;
-use crate::driver::{run_frontend, FrontendOutput};
+use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::formatter::format_source;
 use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
@@ -31,6 +31,8 @@ struct LspServer {
     root_uri: Option<String>,
     shutdown_requested: bool,
     documents: BTreeMap<String, String>,
+    /// The manifests and lockfiles with diagnostics in the editor, for each project.
+    manifests: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     inlay_type_hints: bool,
     inlay_effect_hints: bool,
     inlay_contract_hints: bool,
@@ -42,6 +44,7 @@ impl Default for LspServer {
             root_uri: None,
             shutdown_requested: false,
             documents: BTreeMap::new(),
+            manifests: BTreeMap::new(),
             inlay_type_hints: true,
             inlay_effect_hints: true,
             inlay_contract_hints: false,
@@ -347,9 +350,7 @@ impl LspServer {
                         text_doc.get("text").and_then(Value::as_str),
                     ) {
                         self.documents.insert(uri.to_string(), text.to_string());
-                        if let Some(diag_notification) = self.publish_diagnostics(uri)? {
-                            outbound.push(diag_notification);
-                        }
+                        outbound.extend(self.publish_diagnostics(uri)?);
                     }
                 }
             }
@@ -376,9 +377,7 @@ impl LspServer {
                                 .insert(uri.to_string(), last_text.to_string());
                         }
                     }
-                    if let Some(diag_notification) = self.publish_diagnostics(uri)? {
-                        outbound.push(diag_notification);
-                    }
+                    outbound.extend(self.publish_diagnostics(uri)?);
                 }
             }
             "textDocument/didSave" => {
@@ -388,9 +387,7 @@ impl LspServer {
                     .and_then(|td| td.get("uri"))
                     .and_then(Value::as_str)
                 {
-                    if let Some(diag_notification) = self.publish_diagnostics(uri)? {
-                        outbound.push(diag_notification);
-                    }
+                    outbound.extend(self.publish_diagnostics(uri)?);
                 }
             }
             "workspace/didChangeConfiguration" => {
@@ -1029,12 +1026,16 @@ impl LspServer {
             .cloned()
             .unwrap_or_else(|| full_document_range(&source));
 
+        let contracts = match self.inlay_contract_hints {
+            true => self.program_of(&path).ok(),
+            false => None,
+        };
         let mut hints = collect_inlay_hints(
             &path,
             &source,
             self.inlay_type_hints,
             self.inlay_effect_hints,
-            self.inlay_contract_hints,
+            contracts.as_ref(),
         )?;
         hints.retain(|hint| inlay_hint_in_range(hint, &requested_range));
         hints.sort_by(|a, b| {
@@ -1278,7 +1279,7 @@ impl LspServer {
         let Some(path) = uri_to_path(&uri) else {
             return Ok(json!([]));
         };
-        let front = checked_program(&path)?;
+        let front = self.checked_program(&path)?;
         let canonical_target = fs::canonicalize(&path).unwrap_or(path.clone());
         let source = self.document_text(&uri)?;
 
@@ -1298,7 +1299,7 @@ impl LspServer {
             if canonical_span != canonical_target {
                 continue;
             }
-            let Some(lsp_diag) = lsp_diagnostic_for_file(diag, &canonical_target) else {
+            let Some(lsp_diag) = lsp_diagnostic_for_file(diag, &canonical_target, &source) else {
                 continue;
             };
             // The edits of one repair have the same message.
@@ -1656,27 +1657,61 @@ impl LspServer {
         Ok(json!({ "data": data }))
     }
 
-    fn publish_diagnostics(&self, uri: &str) -> anyhow::Result<Option<Value>> {
+    /// The program of `path`, with the text that the editor has for its open files.
+    fn program_of(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
+        let path = machine_paths::canonical_machine_path_buf(path);
+        run_frontend_with_sources(&path, FrontendOptions::default(), &self.open_files())
+    }
+
+    /// [`Self::program_of`] with the diagnostics that `aic check` shows for it.
+    fn checked_program(&self, path: &Path) -> anyhow::Result<FrontendOutput> {
+        let mut front = self.program_of(path)?;
+        let warnings = unused_variables(&front);
+        front.diagnostics.extend(warnings);
+        Ok(front)
+    }
+
+    /// The notifications with the diagnostics of the file `uri`, and of the manifests and
+    /// lockfiles of its program. The editor shows these in the list of all problems, also
+    /// when their files are not open.
+    fn publish_diagnostics(&mut self, uri: &str) -> anyhow::Result<Vec<Value>> {
         let Some(path) = uri_to_path(uri) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
+        let front = self.checked_program(&path)?;
+        let target = fs::canonicalize(&path).unwrap_or(path);
 
-        let front = checked_program(&path)?;
-        let canonical_target = fs::canonicalize(&path).unwrap_or(path.clone());
-        let diagnostics = front
-            .diagnostics
-            .iter()
-            .filter_map(|d| lsp_diagnostic_for_file(d, &canonical_target))
-            .collect::<Vec<_>>();
+        let files = front.diagnostics.iter().filter_map(|it| it.spans.first());
+        let mut manifests: BTreeSet<PathBuf> = files
+            .map(|span| PathBuf::from(&span.file))
+            .filter(|file| matches!(file.extension(), Some(it) if it == "toml" || it == "lock"))
+            .map(|file| fs::canonicalize(&file).unwrap_or(file))
+            .collect();
+        let project = find_project_root(&target);
+        let earlier = self.manifests.insert(project, manifests.clone());
+        // Without a notification, a corrected file would keep its errors.
+        manifests.extend(earlier.unwrap_or_default());
 
-        Ok(Some(json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/publishDiagnostics",
-            "params": {
-                "uri": uri,
-                "diagnostics": diagnostics
-            }
-        })))
+        let notification = |uri: &str, file: &Path| {
+            let source = self.text_of(file);
+            let diagnostics = front.diagnostics.iter();
+            let diagnostics: Vec<_> = diagnostics
+                .filter_map(|it| lsp_diagnostic_for_file(it, file, &source))
+                .collect();
+            json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": {
+                    "uri": uri,
+                    "diagnostics": diagnostics
+                }
+            })
+        };
+        let mut notifications = vec![notification(uri, &target)];
+        for file in &manifests {
+            notifications.push(notification(&path_to_uri(file), file));
+        }
+        Ok(notifications)
     }
 
     fn document_text(&self, uri: &str) -> anyhow::Result<String> {
@@ -1686,14 +1721,6 @@ impl LspServer {
         let path = uri_to_path(uri).ok_or_else(|| anyhow::anyhow!("unsupported URI: {uri}"))?;
         Ok(fs::read_to_string(path)?)
     }
-}
-
-/// The program of `path` with the diagnostics that `aic check` shows for it.
-fn checked_program(path: &Path) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend(path)?;
-    let warnings = unused_variables(&front);
-    front.diagnostics.extend(warnings);
-    Ok(front)
 }
 
 fn collect_effectful_function_names(program: &ast::Program) -> Vec<String> {
@@ -2235,6 +2262,7 @@ fn request_position(message: &Value) -> anyhow::Result<(String, usize, usize)> {
 fn lsp_diagnostic_for_file(
     diag: &crate::diagnostics::Diagnostic,
     target_file: &Path,
+    source: &str,
 ) -> Option<Value> {
     let span = diag.spans.first()?;
     let span_path = PathBuf::from(&span.file);
@@ -2243,7 +2271,7 @@ fn lsp_diagnostic_for_file(
         return None;
     }
 
-    let range = span_to_lsp_range(target_file, Span::new(span.start, span.end));
+    let range = offset_range_to_lsp_range(source, span.start, span.end.max(span.start + 1));
     let severity = match diag.severity {
         crate::diagnostics::Severity::Error => 1,
         crate::diagnostics::Severity::Warning => 2,
@@ -4090,7 +4118,7 @@ fn collect_inlay_hints(
     source: &str,
     show_type_hints: bool,
     show_effect_hints: bool,
-    show_contract_hints: bool,
+    contracts: Option<&FrontendOutput>,
 ) -> anyhow::Result<Vec<Value>> {
     let mut signature_lookup = BTreeMap::<String, String>::new();
     let declarations = build_symbol_index(path)?;
@@ -4148,32 +4176,30 @@ fn collect_inlay_hints(
         }
     }
 
-    if show_contract_hints {
+    if let Some(front) = contracts {
         let canonical_target = fs::canonicalize(path).unwrap_or(path.to_path_buf());
-        if let Ok(front) = run_frontend(path) {
-            for diag in &front.diagnostics {
-                let is_contract = diag.message.to_lowercase().contains("contract")
-                    || diag.code.to_uppercase().contains("CONTRACT");
-                if !is_contract {
-                    continue;
-                }
-                let Some(span) = diag.spans.first() else {
-                    continue;
-                };
-                let span_path = PathBuf::from(&span.file);
-                let canonical_span = fs::canonicalize(&span_path).unwrap_or(span_path);
-                if canonical_span != canonical_target {
-                    continue;
-                }
-                let (line, character) = offset_to_line_char(source, span.start);
-                hints.push(inlay_hint(
-                    line,
-                    character,
-                    format!("contract: {}", diag.message),
-                    2,
-                    false,
-                ));
+        for diag in &front.diagnostics {
+            let is_contract = diag.message.to_lowercase().contains("contract")
+                || diag.code.to_uppercase().contains("CONTRACT");
+            if !is_contract {
+                continue;
             }
+            let Some(span) = diag.spans.first() else {
+                continue;
+            };
+            let span_path = PathBuf::from(&span.file);
+            let canonical_span = fs::canonicalize(&span_path).unwrap_or(span_path);
+            if canonical_span != canonical_target {
+                continue;
+            }
+            let (line, character) = offset_to_line_char(source, span.start);
+            hints.push(inlay_hint(
+                line,
+                character,
+                format!("contract: {}", diag.message),
+                2,
+                false,
+            ));
         }
     }
 

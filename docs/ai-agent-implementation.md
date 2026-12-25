@@ -769,6 +769,7 @@ Diagnostics:
   - A name without a clear meaning is `Meaning::Unclear`. A rename has edits only when no such name can stand for the renamed declaration. Keep it like that when you add syntax: visit the new names in `Walk`, or they stop every rename that they could belong to.
   - A project has programs for several entry files (tests, examples). `rename` compiles as many of them as it needs to cover the files that contain the word.
   - The text of open files comes from the editor (`run_frontend_with_sources`).
+- Diagnostics (`publish_diagnostics`): one notification for the file, and one for each manifest or lockfile with diagnostics. `LspServer::manifests` remembers these files, so that a corrected one gets an empty list. Quick fixes and contract hints use the same program (`program_of`).
 - Doc comment pipeline (`[DOC-T2]`):
   - symbol indexing extracts contiguous `///` blocks above declarations
   - hover renders fenced `aic` signatures and markdown docs
