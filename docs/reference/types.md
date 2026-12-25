@@ -90,7 +90,7 @@ fn main() -> Int {
 ```
 
 - `UserId(4)` makes a value, `id.0` reads the value in it, and `UserId(n)` is the pattern, also in `let UserId(n) = id;`.
-- Between the names of a module nothing is hidden. **For other modules the value is private**: with `pub newtype UserId = Int;` they can pass a `UserId` on, but `UserId(4)` and `id.0` are `E2102`, and the pattern is `E1245`. The module gives them the functions that they need. `pub newtype Meters = pub Int;` opens the value to all, and `pub(crate) Int` to the package.
+- Between the names of a module nothing is hidden. **For other modules the value is private**: with `pub newtype UserId = Int;` they can pass a `UserId` on, but `UserId(4)`, `id.0` and the pattern `UserId(n)` are `E2102`. The module gives them the functions that they need. `pub newtype Meters = pub Int;` opens the value to all, and `pub(crate) Int` to the package.
 - The type can be any type, and the newtype can have type parameters: `newtype Id[T] = Int;` makes `Id[User]` and `Id[Order]` two types.
 - A newtype has no operators, methods or traits of the type in it. `a + b` is `E1230`; write `a.0 + b.0`. `impl UserId { .. }` adds methods, and `#[derive(Ord, Hash)]` [core traits](./core-traits.md#derive). It has `Eq` when its value has it, as every struct.
 - It costs nothing: a `UserId` has the layout of an `Int`.

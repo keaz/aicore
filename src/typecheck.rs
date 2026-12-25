@@ -13916,17 +13916,13 @@ impl<'a> Checker<'a> {
                         .unwrap_or(Visibility::Public);
                     if !self.field_is_accessible_from_current(&struct_info.module, field_visibility)
                     {
-                        let span = field.pattern.span;
-                        let hidden = if is_std_module_name(&struct_info.module) {
-                            self.std_field_diagnostic(name, &field.name, span)
-                        } else {
-                            let message = format!(
-                                "field '{}.{}' is not visible in this module",
-                                name, field.name
-                            );
-                            Diagnostic::error("E1245", message, self.file, span)
-                                .with_help("destructure only fields visible from this module")
-                        };
+                        let hidden = self.inaccessible_field_diagnostic(
+                            &struct_info.module,
+                            name,
+                            &field.name,
+                            field_visibility,
+                            field.pattern.span,
+                        );
                         self.diagnostics.push(hidden);
                         self.check_pattern(&field.pattern, "<?>", locals, bound_names);
                         continue;

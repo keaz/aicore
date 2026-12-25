@@ -518,11 +518,7 @@ fn main() -> Int {
             ("E2102", "5);", private),
             ("E2102", "KEY.0;", private),
             ("E1317", "Port(101)", "it breaks the invariant of 'Port'"),
-            (
-                "E1245",
-                "n) = KEY",
-                "field 'Secret.0' is not visible in this module",
-            ),
+            ("E2102", "n) = KEY", private),
             ("E1204", "let id", "expected type 'Secret', found 'Int'"),
             ("E2102", "KEY.0\n", private),
         ],
