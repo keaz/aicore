@@ -290,12 +290,11 @@ fn a_plain_assertion_is_one_too() {
     let source = "fn twice(n: Int) -> Int { n * 2 }
 #[test] fn is_constant() { assert(true); }
 #[test] fn is_right() { assert_eq(twice(1), 2); }
-#[test] fn is_empty() { twice(1); }
+#[test] fn is_empty() { let _ = twice(1); }
 #[test] fn uses_its_own() { let assert = |n: Int| -> Int { n }; let _ = assert(1); }";
     let expected = [
         "E4020 assert(true)",
         "E4019 fn is_empty() ",
-        "E6008 twice(1)",
         "E4019 fn uses_its_own() ",
     ];
     assert_eq!(warnings(source), expected);
@@ -368,7 +367,7 @@ fn aic_test_reports_the_warnings_with_the_places_in_the_file() {
 fn aic_test_reports_a_warning_once() {
     let source = "fn half(n: Int) -> Int ensures true { n / 2 }
 #[test] fn test_half() -> () { assert_eq(half(4), 2); }
-#[test] fn test_nothing() -> () { half(4); }
+#[test] fn test_nothing() -> () { let _ = half(4); }
 #[property(iterations = 2)] fn prop_half(n: Int) -> () { assert(half(n) == n / 2); }
 #[property(iterations = 2)] fn prop_nothing(n: Int) -> () { assert(true); }
 ";
