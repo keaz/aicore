@@ -7,11 +7,13 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::{
-    build_function_semantic, render_expr, render_generic_param, render_type, Declarations,
-    FunctionKey, SemanticChange,
+    build_function_semantic, render_expr, render_generic_param, render_type,
+    types::{reach, visibility_name},
+    Declarations, FunctionKey, SemanticChange,
 };
-use crate::ast::{self, TypeExpr, TypeKind};
+use crate::ast::{self, TypeExpr, TypeKind, Visibility};
 use crate::derive;
+use crate::resolver::effective_visibility;
 use crate::self_type::{self_in_type, without_self};
 
 /// Where a function, a constant or a type is declared.
@@ -60,6 +62,7 @@ pub(super) enum Item {
         generics: Option<Vec<String>>,
     },
     Trait {
+        visibility: Visibility,
         generics: Vec<String>,
         supertraits: Vec<String>,
     },
@@ -76,9 +79,14 @@ impl Item {
             Self::Constant { ty, value, .. } => json!({ "type": ty, "value": value }),
             Self::Impl { generics } => json!({ "generics": generics }),
             Self::Trait {
+                visibility,
                 generics,
                 supertraits,
-            } => json!({ "generics": generics, "supertraits": supertraits }),
+            } => json!({
+                "visibility": visibility_name(*visibility),
+                "generics": generics,
+                "supertraits": supertraits,
+            }),
             Self::Type {
                 text,
                 place: Place::Trait(..),
@@ -130,6 +138,7 @@ impl Declarations {
             }
         });
         let item = Item::Trait {
+            visibility: effective_visibility(module, def.visibility, &def.name),
             generics: def.generics.iter().map(render_generic_param).collect(),
             supertraits: supertraits.collect(),
         };
@@ -220,7 +229,7 @@ impl Declarations {
             self.add_constant(module, name, member, place);
             return;
         }
-        let mut semantic = build_function_semantic(member);
+        let mut semantic = build_function_semantic(module, member);
         semantic.place = place;
         let of_block = generics.iter().map(render_generic_param);
         semantic.signature.generics = of_block.chain(semantic.signature.generics).collect();
@@ -372,14 +381,22 @@ fn compare_item(
         }
         (
             Item::Trait {
+                visibility,
                 generics,
                 supertraits,
             },
             Item::Trait {
+                visibility: new_visibility,
                 generics: new_generics,
                 supertraits: new_supertraits,
             },
         ) => {
+            compare(
+                "visibility_changed",
+                &json!(visibility_name(*visibility)),
+                &json!(visibility_name(*new_visibility)),
+                reach(*new_visibility) < reach(*visibility),
+            );
             compare(
                 "generics_changed",
                 &json!(generics),

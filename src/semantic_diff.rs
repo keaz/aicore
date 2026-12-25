@@ -10,6 +10,7 @@ use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeEx
 use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
+use crate::resolver::effective_visibility;
 
 mod conditions;
 mod members;
@@ -67,6 +68,7 @@ struct FunctionSignature {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionSemantic {
+    visibility: ast::Visibility,
     signature: FunctionSignature,
     effects: Vec<String>,
     capabilities: Vec<String>,
@@ -158,7 +160,7 @@ fn collect_declarations_recursive(
                     module: module.clone(),
                     function: function.name.clone(),
                 };
-                let semantic = build_function_semantic(&function);
+                let semantic = build_function_semantic(&module, &function);
                 declarations.functions.insert(key, semantic);
             }
             ast::Item::Effect(effect) => {
@@ -219,13 +221,14 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
     None
 }
 
-fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
+fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSemantic {
     let sorted = |names: &[String]| {
         let names: BTreeSet<_> = names.iter().cloned().collect();
         Vec::from_iter(names)
     };
 
     FunctionSemantic {
+        visibility: effective_visibility(module, function.visibility, &function.name),
         signature: FunctionSignature {
             generics: (function.generics.iter().map(render_generic_param))
                 .chain((function.effect_variables.iter()).map(|it| format!("effect {}", it.name)))
@@ -335,6 +338,19 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                             None,
                         );
                     }
+                }
+                // The methods of a trait and of its `impl` blocks have no modifier.
+                let (before, after) = (old_function.visibility, new_function.visibility);
+                if before != after {
+                    push_change(
+                        &mut changes,
+                        "visibility_changed",
+                        &key,
+                        types::reach(after) < types::reach(before),
+                        Some(json!(types::visibility_name(before))),
+                        Some(json!(types::visibility_name(after))),
+                        None,
+                    );
                 }
                 if old_function.signature.generics != new_function.signature.generics {
                     push_change(
@@ -464,8 +480,12 @@ fn function_payload(function: &FunctionSemantic) -> Value {
         "requires": &function.requires,
         "ensures": &function.ensures
     });
-    if let Place::Trait(_, has_body) = function.place {
-        payload["default"] = json!(has_body);
+    match function.place {
+        Place::Own => {
+            payload["visibility"] = json!(types::visibility_name(function.visibility));
+        }
+        Place::Trait(_, has_body) => payload["default"] = json!(has_body),
+        Place::Impl(_) => {}
     }
     payload
 }

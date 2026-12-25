@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "symbols": [
     {
       "module": "std.args",
@@ -1102,7 +1102,10 @@
     {
       "module": "std.buffer",
       "kind": "struct",
-      "signature": "ByteBuffer { handle: Int }"
+      "signature": "ByteBuffer { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.buffer",
@@ -1985,37 +1988,44 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_mutex_locked_payload[T](m: Mutex[T], payload_id: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }"
+      "signature": "decode_mutex_locked_payload[T](m: Mutex[T], payload_id: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_payload_for_mutex[T](payload_id: Int, hint: Mutex[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "decode_payload_for_mutex[T](payload_id: Int, hint: Mutex[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }"
+      "signature": "decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_payload_for_rwlock[T](payload_id: Int, hint: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "decode_payload_for_rwlock[T](payload_id: Int, hint: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_rwlock_read_payload[T](rw: RwLock[T], payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "decode_rwlock_read_payload[T](rw: RwLock[T], payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_rwlock_write_payload[T](rw: RwLock[T], payload_id: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }"
+      "signature": "decode_rwlock_write_payload[T](rw: RwLock[T], payload_id: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2098,7 +2108,8 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "mutex_decode_error[T](handle: Int, payload_id: Int, err: ConcurrencyError) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }"
+      "signature": "mutex_decode_error[T](handle: Int, payload_id: Int, err: ConcurrencyError) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2147,12 +2158,14 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "own_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }"
+      "signature": "own_buffered_channel[T](capacity: Int) -> Result[Tuple[Sender[T], Receiver[T]], ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "own_delay(delay_ms: Int) -> () effects { concurrency }"
+      "signature": "own_delay(delay_ms: Int) -> () effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2200,7 +2213,8 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "rwlock_decode_error[T](handle: Int, payload_id: Int, err: ConcurrencyError) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }"
+      "signature": "rwlock_decode_error[T](handle: Int, payload_id: Int, err: ConcurrencyError) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2301,7 +2315,8 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency }"
+      "signature": "send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2342,7 +2357,8 @@
       "signature": "store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
       "modes": {
         "value": "takes"
-      }
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2350,7 +2366,8 @@
       "signature": "store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency }",
       "modes": {
         "value": "takes"
-      }
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2358,47 +2375,56 @@
       "signature": "store_payload_for_channel_u32[T](value: T) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }",
       "modes": {
         "value": "takes"
-      }
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency }"
+      "signature": "take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_bytes_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[Bytes, ChannelError] effects { concurrency }"
+      "signature": "take_payload_bytes_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[Bytes, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_for_channel[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }"
+      "signature": "take_payload_for_channel[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_for_channel_int[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }"
+      "signature": "take_payload_for_channel_int[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_for_channel_u32[T](payload_id: ConcurrencyPayloadIdU32, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }"
+      "signature": "take_payload_for_channel_u32[T](payload_id: ConcurrencyPayloadIdU32, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }"
+      "signature": "take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }"
+      "signature": "take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "take_payload_string_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[String, ChannelError] effects { concurrency }"
+      "signature": "take_payload_string_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[String, ChannelError] effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2534,7 +2560,8 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency }"
+      "signature": "try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.concurrent",
@@ -2583,22 +2610,34 @@
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Arc[T] { handle: Int }"
+      "signature": "Arc[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "AtomicBool { handle: Int }"
+      "signature": "AtomicBool { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "AtomicInt { handle: Int }"
+      "signature": "AtomicInt { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "IntChannel { handle: Int }"
+      "signature": "IntChannel { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
@@ -2613,12 +2652,18 @@
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "IntMutex { handle: Int }"
+      "signature": "IntMutex { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "IntRwLock { handle: Int }"
+      "signature": "IntRwLock { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
@@ -2633,42 +2678,67 @@
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "MutexGuard[T] { handle: Int, guard_kind: GuardKind, value: T }"
+      "signature": "MutexGuard[T] { handle: Int, guard_kind: GuardKind, value: T }",
+      "crate_fields": [
+        "guard_kind",
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Mutex[T] { handle: Int }"
+      "signature": "Mutex[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Receiver[T] { handle: Int }"
+      "signature": "Receiver[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "RwLock[T] { handle: Int }"
+      "signature": "RwLock[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Scope { handle: Int }"
+      "signature": "Scope { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Sender[T] { handle: Int }"
+      "signature": "Sender[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "Task[T] { handle: Int }"
+      "signature": "Task[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "ThreadLocal[T] { handle: Int }"
+      "signature": "ThreadLocal[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.concurrent",
@@ -3166,7 +3236,11 @@
     {
       "module": "std.env",
       "kind": "struct",
-      "signature": "Vec[T] { ptr: Int, len: Int, cap: Int }"
+      "signature": "Vec[T] { ptr: Int, len: Int, cap: Int }",
+      "crate_fields": [
+        "cap",
+        "ptr"
+      ]
     },
     {
       "module": "std.error_context",
@@ -3233,6 +3307,86 @@
       "module": "std.fs",
       "kind": "enum",
       "signature": "FsError { NotFound, PermissionDenied, AlreadyExists, InvalidInput, Timeout, Cancelled, Io }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::append_text(self: Self, name: String, content: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::create_dir(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::delete(self: Self, name: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::exists(self: Self, name: String) -> Bool effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::list(self: Self, name: String) -> Result[Vec[String], FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::open_read(self: Self, name: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::open_write(self: Self, name: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::read_only(self: Self) -> Result[ReadDir, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::read_text(self: Self, name: String) -> Result[String, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::subdir(self: Self, name: String) -> Result[Dir, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "Dir::write_text(self: Self, name: String, content: String) -> Result[Bool, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "ReadDir::exists(self: Self, name: String) -> Bool effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "ReadDir::list(self: Self, name: String) -> Result[Vec[String], FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "ReadDir::open_read(self: Self, name: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "ReadDir::read_text(self: Self, name: String) -> Result[String, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "ReadDir::subdir(self: Self, name: String) -> Result[ReadDir, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -3913,27 +4067,42 @@
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "AsyncFsBoolOp { handle: Int }"
+      "signature": "AsyncFsBoolOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "AsyncFsBytesOp { handle: Int }"
+      "signature": "AsyncFsBytesOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "AsyncFsTextOp { handle: Int }"
+      "signature": "AsyncFsTextOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "Dir { handle: FileHandle }"
+      "signature": "Dir { handle: FileHandle }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "FileHandle { handle: Int }"
+      "signature": "FileHandle { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.fs",
@@ -3963,7 +4132,10 @@
     {
       "module": "std.fs",
       "kind": "struct",
-      "signature": "ReadDir { handle: FileHandle }"
+      "signature": "ReadDir { handle: FileHandle }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.http",
@@ -4491,7 +4663,13 @@
     {
       "module": "std.http_server",
       "kind": "struct",
-      "signature": "ResponseBodyWriter { conn: Int, timeout_ms: Int, expected_bytes: Int, sent_bytes: Int }"
+      "signature": "ResponseBodyWriter { conn: Int, timeout_ms: Int, expected_bytes: Int, sent_bytes: Int }",
+      "crate_fields": [
+        "conn",
+        "expected_bytes",
+        "sent_bytes",
+        "timeout_ms"
+      ]
     },
     {
       "module": "std.http_server",
@@ -5144,6 +5322,56 @@
     {
       "module": "std.iterator",
       "kind": "fn",
+      "signature": "Iterable::iter(self: Collection) -> LazyIter[Self::Item, Self::State]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "Iterator::next(self: State) -> IterStep[Self::Item, State]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::chain[RS](self: IterType, other: LazyIter[Item, RS]) -> LazyIter[Item, ChainState[Item, State, RS]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::collect(self: IterType) -> Vec[Item]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::enumerate(self: IterType) -> LazyIter[EnumeratedValue[Item], EnumerateState[Item, State]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::filter(self: IterType, predicate: Fn(Item) -> Bool) -> LazyIter[Item, FilterState[Item, State]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::map[U](self: IterType, mapper: Fn(Item) -> U) -> LazyIter[U, MapState[Item, U, State]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::skip(self: IterType, count: Int) -> LazyIter[Item, SkipState[Item, State]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::take(self: IterType, count: Int) -> LazyIter[Item, TakeState[Item, State]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
+      "signature": "LazyIterOps::zip[U, RS](self: IterType, other: LazyIter[U, RS]) -> LazyIter[ZipPair[Item, U], ZipState[Item, U, State, RS]]"
+    },
+    {
+      "module": "std.iterator",
+      "kind": "fn",
       "signature": "chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, ChainState[T, LS, RS]]",
       "modes": {
         "state": "takes"
@@ -5413,6 +5641,16 @@
       "module": "std.json",
       "kind": "enum",
       "signature": "JsonKind { NullValue, BoolValue, NumberValue, StringValue, ArrayValue, ObjectValue }"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "Deserialize::from_json(value: JsonValue) -> Result[T, JsonError]"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "Serialize::to_json(self: T) -> Result[JsonValue, JsonError]"
     },
     {
       "module": "std.json",
@@ -5915,7 +6153,10 @@
     {
       "module": "std.map",
       "kind": "struct",
-      "signature": "Map[K, V] { handle: Int }"
+      "signature": "Map[K, V] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.math",
@@ -6261,6 +6502,16 @@
       "module": "std.net",
       "kind": "enum",
       "signature": "NetError { NotFound, PermissionDenied, Refused, Timeout, AddressInUse, InvalidInput, Io, ConnectionClosed, Cancelled }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "TcpSocket::close_socket(self: T) -> Result[Bool, NetError] effects { net }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "TcpSocket::socket_addr(self: T) -> Result[String, NetError] effects { net }"
     },
     {
       "module": "std.net",
@@ -7517,7 +7768,10 @@
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "AsyncAcceptOp { handle: Int }"
+      "signature": "AsyncAcceptOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -7527,7 +7781,10 @@
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "AsyncIntOp { handle: Int }"
+      "signature": "AsyncIntOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -7552,7 +7809,10 @@
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "AsyncStringOp { handle: Int }"
+      "signature": "AsyncStringOp { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -7567,12 +7827,18 @@
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "TcpListener { handle: Int }"
+      "signature": "TcpListener { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "TcpStream { handle: Int }"
+      "signature": "TcpStream { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -7582,7 +7848,10 @@
     {
       "module": "std.net",
       "kind": "struct",
-      "signature": "UdpSocket { handle: Int }"
+      "signature": "UdpSocket { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.net",
@@ -7826,6 +8095,71 @@
     },
     {
       "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::and_then[T, U, effect E](self: Option[T], mapper: Fn(T) -> Option[U] effects { E }) -> Option[U] effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::filter[T, effect E](self: Option[T], predicate: Fn(T) -> Bool effects { E }) -> Option[T] effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::is_none[T](self: Option[T]) -> Bool"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::is_some[T](self: Option[T]) -> Bool"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::map[T, U, effect E](self: Option[T], mapper: Fn(T) -> U effects { E }) -> Option[U] effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::map_or[T, U, effect E](self: Option[T], fallback: U, mapper: Fn(T) -> U effects { E }) -> U effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::ok_or[T, E](self: Option[T], err: E) -> Result[T, E]"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::ok_or_else[T, E, effect X](self: Option[T], make_err: Fn() -> E effects { X }) -> Result[T, E] effects { X }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::or[T](self: Option[T], other: Option[T]) -> Option[T]"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::or_else[T, effect E](self: Option[T], fallback: Fn() -> Option[T] effects { E }) -> Option[T] effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::unwrap_or[T](self: Option[T], fallback: T) -> T"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::unwrap_or_else[T, effect E](self: Option[T], fallback: Fn() -> T effects { E }) -> T effects { E }"
+    },
+    {
+      "module": "std.option",
+      "kind": "fn",
+      "signature": "Option::zip[T, U](self: Option[T], other: Option[U]) -> Option[Tuple[T, U]]"
+    },
+    {
+      "module": "std.option",
       "kind": "impl",
       "signature": "Option[];",
       "modes": {
@@ -8033,7 +8367,8 @@
       "modes": {
         "req": "takes",
         "state": "takes"
-      }
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.pool",
@@ -8043,7 +8378,8 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_manager_loop[T, effect E](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Int effects { concurrency, E } capabilities { concurrency }"
+      "signature": "pool_manager_loop[T, effect E](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Int effects { concurrency, E } capabilities { concurrency }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.pool",
@@ -8051,7 +8387,8 @@
       "signature": "pool_state_acquire[T, effect E](request_handle: Int, state: PoolState[T], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }) -> Tuple[PoolState[T], Result[PooledConn[T], PoolError]] effects { E }",
       "modes": {
         "state": "takes"
-      }
+      },
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.pool",
@@ -8219,12 +8556,18 @@
     {
       "module": "std.pool",
       "kind": "struct",
-      "signature": "Pool[T] { handle: Int }"
+      "signature": "Pool[T] { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.pool",
       "kind": "struct",
-      "signature": "PooledConn[T] { handle: Int, value: T }"
+      "signature": "PooledConn[T] { handle: Int, value: T }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.pool",
@@ -8396,7 +8739,10 @@
     {
       "module": "std.proc",
       "kind": "struct",
-      "signature": "ProcHandle { handle: Int }"
+      "signature": "ProcHandle { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.proc",
@@ -8680,6 +9026,61 @@
     },
     {
       "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::and_then[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> Result[U, E] effects { X }) -> Result[U, E] effects { X }"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::err[T, E](self: Result[T, E]) -> Option[E]"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::is_err[T, E](self: Result[T, E]) -> Bool"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::is_ok[T, E](self: Result[T, E]) -> Bool"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::map[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> U effects { X }) -> Result[U, E] effects { X }"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::map_err[T, E, F, effect X](self: Result[T, E], mapper: Fn(E) -> F effects { X }) -> Result[T, F] effects { X }"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::map_or[T, E, U, effect X](self: Result[T, E], fallback: U, mapper: Fn(T) -> U effects { X }) -> U effects { X }"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::ok[T, E](self: Result[T, E]) -> Option[T]"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::or_else[T, E, F, effect X](self: Result[T, E], fallback: Fn(E) -> Result[T, F] effects { X }) -> Result[T, F] effects { X }"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::unwrap_or[T, E](self: Result[T, E], fallback: T) -> T"
+    },
+    {
+      "module": "std.result",
+      "kind": "fn",
+      "signature": "Result::unwrap_or_else[T, E, effect X](self: Result[T, E], fallback: Fn(E) -> T effects { X }) -> T effects { X }"
+    },
+    {
+      "module": "std.result",
       "kind": "impl",
       "signature": "Result[];",
       "modes": {
@@ -8821,7 +9222,10 @@
     {
       "module": "std.router",
       "kind": "struct",
-      "signature": "Router { handle: Int }"
+      "signature": "Router { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.secure_errors",
@@ -8936,7 +9340,10 @@
     {
       "module": "std.set",
       "kind": "struct",
-      "signature": "Set[T] { items: Map[T, Int] }"
+      "signature": "Set[T] { items: Map[T, Int] }",
+      "crate_fields": [
+        "items"
+      ]
     },
     {
       "module": "std.signal",
@@ -9297,6 +9704,31 @@
       "module": "std.string",
       "kind": "struct",
       "signature": "Bytes { data: String }"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "Arbitrary::arbitrary(gen: RefMut[Gen]) -> T"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "AssertValue::assert_text(self: T) -> String"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "Gen::bool(self: Self) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "Gen::int_in(self: Self, low: Int, high: Int) -> Int"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "Gen::pick(self: Self, count: Int) -> Int"
     },
     {
       "module": "std.testing",
@@ -9781,17 +10213,20 @@
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "own_deadline(timeout_ms: Int) -> Int effects { time }"
+      "signature": "own_deadline(timeout_ms: Int) -> Int effects { time }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "own_pause() -> () effects { time }"
+      "signature": "own_pause() -> () effects { time }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.time",
       "kind": "fn",
-      "signature": "own_time_left(deadline_ms: Int) -> Int effects { time }"
+      "signature": "own_time_left(deadline_ms: Int) -> Int effects { time }",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.time",
@@ -10674,7 +11109,10 @@
     {
       "module": "std.tls",
       "kind": "struct",
-      "signature": "TlsStream { handle: Int }"
+      "signature": "TlsStream { handle: Int }",
+      "crate_fields": [
+        "handle"
+      ]
     },
     {
       "module": "std.tls",
@@ -10695,6 +11133,41 @@
       "module": "std.traits",
       "kind": "enum",
       "signature": "Ordering { Less, Equal, Greater }"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Clone::clone(self: T) -> T"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Debug::debug(self: T) -> String"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Display::display(self: T) -> String"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Eq::eq(self: T, other: T) -> Bool"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Hash::hash(self: T) -> UInt64"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "IntoError::into_error(self: E) -> Target"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "Ord::cmp(self: T, other: T) -> Ordering"
     },
     {
       "module": "std.traits",
@@ -11325,7 +11798,11 @@
     {
       "module": "std.vec",
       "kind": "struct",
-      "signature": "Vec[T] { ptr: Int, len: Int, cap: Int }"
+      "signature": "Vec[T] { ptr: Int, len: Int, cap: Int }",
+      "crate_fields": [
+        "cap",
+        "ptr"
+      ]
     },
     {
       "module": "std.vec",

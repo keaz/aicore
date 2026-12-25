@@ -57,7 +57,7 @@ Common `changes[].kind` values:
 - `field_added`, `field_removed`, `field_type_changed`, `field_default_changed`
 - `enum_added`, `enum_removed`, `variant_added`, `variant_removed`, `variant_changed`
 - `alias_added`, `alias_removed`, `alias_type_changed`
-- `visibility_changed`: of a struct, enum, type alias or field
+- `visibility_changed`: of a function, method, struct, enum, trait or field
 - `effect_added`, `effect_removed`, `effect_visibility_changed`
 
 A change of a function or a method has its name in `changes[].function`, one of an effect in `effect`, and one of a constant, type, field, variant, trait or `impl` in `item`:
@@ -115,7 +115,7 @@ Contract-classification detail values:
 - `field_added`: breaking, because a pattern such as `Point { x, y }` needs the new field, and a literal too when it has no default value. Non-breaking when the old struct has a private field, because then no other module writes such a pattern or a literal
 - `field_default_changed`: breaking when the default value is gone and other modules can write a literal
 - `variant_added`, `variant_removed`, `variant_changed`: breaking, because a `match` names each variant
-- `visibility_changed`: breaking when fewer modules can use the name
+- `visibility_changed`: breaking when fewer modules can use the name. An item of `std` without a modifier counts as `pub`, as in the rest of the language
 
 ## Practical gate pattern
 

@@ -28,7 +28,7 @@ Top-level shape:
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "symbols": [
     {
       "module": "std.fs",
@@ -40,6 +40,12 @@ Top-level shape:
       "kind": "fn",
       "signature": "close_map[K, V](m: Map[K, V]) -> ()",
       "modes": { "m": "takes" }
+    },
+    {
+      "module": "std.fs",
+      "kind": "struct",
+      "signature": "FileHandle { handle: Int }",
+      "crate_fields": ["handle"]
     }
   ]
 }
@@ -47,7 +53,7 @@ Top-level shape:
 
 Field contract:
 
-- `schema_version` (`u32`): currently `3`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown. Versions `1` and `2` have constants and type aliases as functions with internal names (`__aic_const__E`); `--check` compares them under their own names.
+- `schema_version` (`u32`): currently `4`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown. Versions `1` and `2` have constants and type aliases as functions with internal names (`__aic_const__E`); `--check` compares them under their own names. Versions before `4` have no methods, no `visibility` and no `crate_fields`; with such a baseline the methods are additions, and the visibilities are not compared.
 - `symbols` (`array`): sorted and deduplicated list of exported std API symbols.
 - `symbols[].module` (`string`): declared module path (for example `std.fs`).
 - `symbols[].kind` (`string`): one of `fn`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `effect`. The signature of a constant is `E: Float`, and the one of a type alias `BufferCountU32 = UInt32`.
@@ -56,6 +62,10 @@ Field contract:
   - `borrows`: the caller keeps the value.
   - `takes_if_result_kept`: the result contains the value, so the caller loses it when it keeps the result.
   - `takes`: the caller loses the value.
+- `symbols[].visibility` (`string`, optional): `pub(crate)` when only `std` itself can use the symbol. Absent for a public symbol; an item of `std` without a modifier is public.
+- `symbols[].crate_fields` (`array`, optional): the fields of a struct that are `pub(crate)`.
+
+A method of a trait, or of an `impl` without a trait, is a symbol of the kind `fn` with a name such as `Dir::read_text`.
 
 ## Determinism guarantees
 
@@ -74,10 +84,11 @@ This enables stable CI comparisons and reproducible baseline updates.
 - `baseline.symbols - current.symbols` => breaking changes
 - `current.symbols - baseline.symbols` => additive changes
 - the modes of symbols that are in both => breaking when a caller can lose a value that it kept before (`borrows` < `takes_if_result_kept` < `takes`), compatible in the other direction; not compared when one of the two has schema version `1`
+- the visibility of symbols and fields that are in both => breaking when one becomes `pub(crate)`, compatible when it becomes public; not compared when one of the two is older than schema version `4`
 
 Behavior:
 
-- if breaking set is non-empty or a mode change is breaking, command exits with diagnostic error and reports `E6002`.
+- if breaking set is non-empty, or a change of a mode or a visibility is breaking, command exits with diagnostic error and reports `E6002`.
 - otherwise, check passes and reports additive count.
 
 ## Consumer contract for automation
@@ -85,7 +96,7 @@ Behavior:
 Recommended CI assertions:
 
 1. baseline JSON parses into `StdApiSnapshot` shape.
-2. `schema_version == 3`.
+2. `schema_version == 4`.
 3. symbol tuples `(module, kind, signature)` are unique.
 4. compatibility check reports no breaking symbols.
 

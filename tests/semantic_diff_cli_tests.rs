@@ -185,3 +185,42 @@ fn semantic_diff_cli_reports_cross_module_changes() {
             && change["kind"] == "effects_changed"
     }));
 }
+
+#[test]
+fn a_function_method_or_trait_that_fewer_modules_can_use_is_breaking() {
+    let dir = tempdir().expect("tempdir");
+    let file = |name: &str, module: &str, modifier: &str| {
+        let path = dir.path().join(name);
+        let text = format!(
+            "module {module};\n{modifier}fn area() -> Int {{ 1 }}\nstruct Circle {{ r: Int }}\nimpl Circle {{ {modifier}fn size(self) -> Int {{ self.r }} }}\n{modifier}trait Shape[T] {{ fn sides(self: T) -> Int; }}\n"
+        );
+        fs::write(&path, text).expect("write file");
+        path.to_string_lossy().to_string()
+    };
+    let changes = |module: &str, old: &str, new: &str| -> Vec<(String, String, bool)> {
+        let (old, new) = (file("old.aic", module, old), file("new.aic", module, new));
+        let output = run_aic(&["diff", "--semantic", &old, &new]);
+        let payload: Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
+        let changes = payload["changes"].as_array().expect("changes").iter();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+        let changes = changes.map(|change| {
+            assert_eq!(change["kind"], "visibility_changed", "{change:#}");
+            let name = text(&change["function"]) + &text(&change["item"]);
+            let step = format!("{} to {}", text(&change["old"]), text(&change["new"]));
+            (name, step, change["breaking"] == true)
+        });
+        changes.collect()
+    };
+    let of_each = |step: &str, breaking: bool| {
+        ["Shape", "Circle::size", "area"].map(|name| (name.to_string(), step.to_string(), breaking))
+    };
+
+    let found = changes("demo.main", "pub ", "pub(crate) ");
+    assert_eq!(found, of_each("pub to pub(crate)", true));
+    let found = changes("demo.main", "pub(crate) ", "");
+    assert_eq!(found, of_each("pub(crate) to private", true));
+    let found = changes("demo.main", "", "pub ");
+    assert_eq!(found, of_each("private to pub", false));
+    // The items of `std` without a modifier are public.
+    assert_eq!(changes("std.main", "", "pub "), []);
+}

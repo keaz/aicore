@@ -10,6 +10,7 @@ use crate::machine_paths;
 use crate::ownership::{Mode, ParameterMode};
 use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
+use crate::resolver::effective_visibility;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeprecatedApi {
@@ -290,8 +291,12 @@ pub fn find_deprecated_api(module: &str, symbol: &str) -> Option<&'static Deprec
 
 /// The first version of the snapshot that has the parameter modes.
 pub const MODES_SCHEMA_VERSION: u32 = 2;
-/// The first version that has constants and type aliases under their own names.
-pub const NAMES_SCHEMA_VERSION: u32 = 3;
+/// The first version that has the items and fields that only `std` itself can use, and the
+/// methods.
+pub const VISIBILITY_SCHEMA_VERSION: u32 = 4;
+
+/// How `std` declares what no other package can use.
+const CRATE_ONLY: &str = "pub(crate)";
 
 /// What a function does with a parameter that can hold a unique value, from
 /// the caller's view: each mode allows less than the one before.
@@ -327,6 +332,7 @@ impl ApiMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StdApiSnapshot {
     /// 1: without `modes`. 2: with them. 3: with the kinds `const` and `type`.
+    /// 4: with `visibility`, `crate_fields` and the methods.
     pub schema_version: u32,
     pub symbols: Vec<StdApiSymbol>,
 }
@@ -340,6 +346,12 @@ pub struct StdApiSymbol {
     /// the names are `method.parameter`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modes: BTreeMap<String, ApiMode>,
+    /// `pub(crate)` when no program can use the symbol. Absent for a public one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
+    /// The fields of a struct that no program can use.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub crate_fields: BTreeSet<String>,
 }
 
 impl StdApiSymbol {
@@ -349,10 +361,12 @@ impl StdApiSymbol {
             kind: kind.to_string(),
             signature,
             modes: BTreeMap::new(),
+            visibility: None,
+            crate_fields: BTreeSet::new(),
         }
     }
 
-    /// The symbol without its modes, which are compared on their own. Before version 3, a
+    /// The symbol without its modes and visibilities, which are compared on their own. Before version 3, a
     /// constant and a type alias were functions with internal names.
     fn declaration(&self) -> Self {
         let written = || {
@@ -397,6 +411,35 @@ impl fmt::Display for ModeChange {
     }
 }
 
+/// A symbol or a field that is public in only one of the snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibilityChange {
+    pub module: String,
+    pub signature: String,
+    /// `None` for the symbol itself.
+    pub field: Option<String>,
+    /// Whether a program can use it now.
+    pub is_public: bool,
+}
+
+impl fmt::Display for VisibilityChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let of = match &self.field {
+            Some(field) => format!("visibility of '{field}'"),
+            None => "visibility".to_string(),
+        };
+        let (before, after) = match self.is_public {
+            true => (CRATE_ONLY, "pub"),
+            false => ("pub", CRATE_ONLY),
+        };
+        let (module, signature) = (&self.module, &self.signature);
+        write!(
+            f,
+            "{of} changed from `{before}` to `{after}`: {module} {signature}"
+        )
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompatReport {
     pub breaking: Vec<StdApiSymbol>,
@@ -404,11 +447,16 @@ pub struct CompatReport {
     /// Parameters that take more than before: callers can stop compiling.
     pub breaking_modes: Vec<ModeChange>,
     pub compatible_modes: Vec<ModeChange>,
+    /// Symbols and fields that a program can no longer use.
+    pub breaking_visibilities: Vec<VisibilityChange>,
+    pub compatible_visibilities: Vec<VisibilityChange>,
 }
 
 impl CompatReport {
     pub fn is_compatible(&self) -> bool {
-        self.breaking.is_empty() && self.breaking_modes.is_empty()
+        self.breaking.is_empty()
+            && self.breaking_modes.is_empty()
+            && self.breaking_visibilities.is_empty()
     }
 }
 
@@ -418,6 +466,9 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     files.sort();
 
     let mut symbols: BTreeMap<StdApiSymbol, BTreeMap<String, ApiMode>> = BTreeMap::new();
+    let crate_only = |module: &str, declared, name: &str| {
+        effective_visibility(module, declared, name) == ast::Visibility::Crate
+    };
     let mut index = ModeIndex::default();
     for file in files {
         let source = fs::read_to_string(&file)?;
@@ -448,9 +499,33 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
                 ast::Item::Impl(impl_def) => ("impl", render_impl_signature(impl_def)),
                 ast::Item::Effect(effect) => ("effect", format!("{};", effect.name)),
             };
-            let modes = symbols
-                .entry(StdApiSymbol::new(&module, kind, signature))
-                .or_default();
+            let mut symbol = StdApiSymbol::new(&module, kind, signature);
+            let (declared, name) = match item {
+                ast::Item::Function(it) => (it.visibility, it.name.as_str()),
+                ast::Item::Struct(it) => (it.visibility, it.name.as_str()),
+                ast::Item::Enum(it) => (it.visibility, it.name.as_str()),
+                ast::Item::Trait(it) => (it.visibility, it.name.as_str()),
+                ast::Item::Effect(it) => (it.visibility, it.name.as_str()),
+                // It has no modifier: it is visible where its trait and type are.
+                ast::Item::Impl(_) => (ast::Visibility::Public, ""),
+            };
+            if crate_only(&module, declared, name) {
+                symbol.visibility = Some(CRATE_ONLY.to_string());
+            }
+            if let ast::Item::Struct(it) = item {
+                let hidden = (it.fields.iter())
+                    .filter(|field| crate_only(&module, field.visibility, &field.name));
+                symbol.crate_fields = hidden.map(|field| field.name.clone()).collect();
+            }
+            for (of, method) in methods_of(item) {
+                let signature = format!("{of}::{}", render_function_signature(method));
+                let mut symbol = StdApiSymbol::new(&module, "fn", signature);
+                if crate_only(&module, method.visibility, &method.name) {
+                    symbol.visibility = Some(CRATE_ONLY.to_string());
+                }
+                symbols.entry(symbol).or_default();
+            }
+            let modes = symbols.entry(symbol).or_default();
             match item {
                 ast::Item::Function(func) => {
                     for (param, mode) in api_modes(&mut index, &file, func)? {
@@ -471,12 +546,24 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     }
 
     Ok(StdApiSnapshot {
-        schema_version: NAMES_SCHEMA_VERSION,
+        schema_version: VISIBILITY_SCHEMA_VERSION,
         symbols: symbols
             .into_iter()
             .map(|(symbol, modes)| StdApiSymbol { modes, ..symbol })
             .collect(),
     })
+}
+
+/// The methods of a trait and of an `impl` without a trait, with the name of the block. The
+/// signature of the block does not show them. The `impl` of a trait has the methods of the
+/// trait.
+fn methods_of(item: &ast::Item) -> Vec<(&str, &ast::Function)> {
+    let (of, methods) = match item {
+        ast::Item::Trait(it) => (&it.name, &it.methods),
+        ast::Item::Impl(it) if it.is_inherent => (&it.trait_name, &it.methods),
+        _ => return Vec::new(),
+    };
+    methods.iter().map(|it| (of.as_str(), it)).collect()
 }
 
 /// The modes of the parameters that can hold a unique value.
@@ -531,12 +618,56 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
                     > change.baseline.unwrap_or(ApiMode::Borrows)
             });
 
+    let (compatible_visibilities, breaking_visibilities) = visibility_changes(current, baseline)
+        .into_iter()
+        .partition(|change| change.is_public);
+
     CompatReport {
         breaking,
         additions,
         breaking_modes,
         compatible_modes,
+        breaking_visibilities,
+        compatible_visibilities,
     }
+}
+
+/// The symbols of both snapshots, and their fields, that are public in only one of them. A
+/// snapshot before version 4 does not know it.
+fn visibility_changes(
+    current: &StdApiSnapshot,
+    baseline: &StdApiSnapshot,
+) -> Vec<VisibilityChange> {
+    if current.schema_version.min(baseline.schema_version) < VISIBILITY_SCHEMA_VERSION {
+        return Vec::new();
+    }
+    let now: BTreeMap<_, _> = (current.symbols.iter())
+        .map(|symbol| (symbol.declaration(), symbol))
+        .collect();
+    let mut changes = Vec::new();
+    for before in &baseline.symbols {
+        let Some(after) = now.get(&before.declaration()) else {
+            continue;
+        };
+        let mut push = |field: Option<&String>, is_public| {
+            changes.push(VisibilityChange {
+                module: before.module.clone(),
+                signature: before.signature.clone(),
+                field: field.cloned(),
+                is_public,
+            });
+        };
+        if before.visibility != after.visibility {
+            push(None, after.visibility.is_none());
+        }
+        for field in before
+            .crate_fields
+            .symmetric_difference(&after.crate_fields)
+        {
+            push(Some(field), before.crate_fields.contains(field));
+        }
+    }
+    changes
 }
 
 /// The changed modes of the symbols that both snapshots have. A snapshot of
@@ -761,7 +892,7 @@ mod tests {
 
     use super::{
         collect_std_api_snapshot, compare_snapshots, find_deprecated_api, StdApiSnapshot,
-        StdApiSymbol, NAMES_SCHEMA_VERSION,
+        StdApiSymbol, VISIBILITY_SCHEMA_VERSION,
     };
 
     #[test]
@@ -856,7 +987,7 @@ type Pairs[T] = Vec[T];
         .expect("write std file");
 
         let snapshot = collect_std_api_snapshot(dir.path()).expect("snapshot");
-        assert_eq!(snapshot.schema_version, NAMES_SCHEMA_VERSION);
+        assert_eq!(snapshot.schema_version, VISIBILITY_SCHEMA_VERSION);
         let found: Vec<_> = (snapshot.symbols.iter())
             .map(|it| (it.kind.as_str(), it.signature.as_str()))
             .collect();

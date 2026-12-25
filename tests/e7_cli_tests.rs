@@ -10748,6 +10748,62 @@ fn a_lost_value_names_the_file_of_the_called_function_in_text_and_json() {
 }
 
 #[test]
+fn std_compat_reports_what_programs_can_no_longer_use() {
+    let dir = tempdir().expect("tempdir");
+    let std_root = dir.path().join("std");
+    fs::create_dir_all(&std_root).expect("mkdir std");
+    let root = std_root.to_string_lossy().to_string();
+    let run = |args: &[&str]| run_aic_with_env(args, &[("AIC_STD_ROOT", &root)]);
+    let module = |modifier: &str| {
+        let text = format!(
+            "module std.lease;\n{modifier}struct Lease {{ {modifier}id: Int }}\nimpl Lease {{ {modifier}fn number(self) -> Int {{ self.id }} }}\n{modifier}fn lease() -> Lease {{ Lease {{ id: 1 }} }}\n"
+        );
+        fs::write(std_root.join("lease.aic"), text).expect("write std module");
+    };
+    let baseline = |name: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, run(&["std-compat"]).stdout).expect("write baseline");
+        path.to_string_lossy().to_string()
+    };
+    let check = |baseline: &str| {
+        let output = run(&["std-compat", "--check", "--baseline", baseline]);
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text += &String::from_utf8_lossy(&output.stderr);
+        (output.status.code(), text)
+    };
+
+    module("");
+    let open = baseline("open.json");
+    module("pub ");
+    assert_eq!(
+        check(&open),
+        (
+            Some(0),
+            "std compatibility check: ok (0 additions)\n".to_string()
+        ),
+        "an item of std without a modifier is public"
+    );
+
+    module("pub(crate) ");
+    let closed = baseline("closed.json");
+    let (code, text) = check(&open);
+    assert_eq!(code, Some(1), "{text}");
+    for of in [
+        "visibility changed from `pub` to `pub(crate)`: std.lease lease() -> Lease",
+        "visibility changed from `pub` to `pub(crate)`: std.lease Lease::number(self: ",
+        "visibility changed from `pub` to `pub(crate)`: std.lease Lease { id: Int }",
+        "visibility of 'id' changed from `pub` to `pub(crate)`: std.lease Lease { id: Int }",
+    ] {
+        assert!(text.contains(of), "{of}\n{text}");
+    }
+
+    module("");
+    let (code, text) = check(&closed);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text.matches("compatible: visibility").count(), 4, "{text}");
+}
+
+#[test]
 fn std_compat_reports_a_parameter_that_is_taken_now() {
     let dir = tempdir().expect("tempdir");
     let std_root = dir.path().join("std");
@@ -10802,7 +10858,7 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
     // A baseline of the first schema version has no modes.
     let mut old: Value =
         serde_json::from_str(&fs::read_to_string(&reads).expect("read baseline")).expect("json");
-    assert_eq!(old["schema_version"], 3);
+    assert_eq!(old["schema_version"], 4);
     old["schema_version"] = 1.into();
     for symbol in old["symbols"].as_array_mut().expect("symbols") {
         symbol.as_object_mut().expect("symbol").remove("modes");

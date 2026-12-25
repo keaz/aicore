@@ -69,7 +69,7 @@ use aicore::semantic_diff;
 use aicore::session;
 use aicore::std_policy::{
     collect_std_api_snapshot, compare_snapshots, default_std_root, StdApiSnapshot,
-    MODES_SCHEMA_VERSION,
+    MODES_SCHEMA_VERSION, VISIBILITY_SCHEMA_VERSION,
 };
 use aicore::suggest_contracts::{self, SuggestContractsResponse};
 use aicore::symbol_query;
@@ -2771,6 +2771,9 @@ fn run_cli() -> anyhow::Result<i32> {
                             "  help: a caller loses a unique value that the function takes; only read the parameter, or add a new function"
                         );
                     }
+                    for change in &report.breaking_visibilities {
+                        eprintln!("  {change}");
+                    }
                     eprintln!("  help: keep APIs compatible or deprecate first before removal");
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
@@ -2781,7 +2784,13 @@ fn run_cli() -> anyhow::Result<i32> {
                     if baseline_snapshot.schema_version < MODES_SCHEMA_VERSION {
                         println!("  the baseline has no parameter modes, so they are not compared");
                     }
+                    if baseline_snapshot.schema_version < VISIBILITY_SCHEMA_VERSION {
+                        println!("  the baseline has no visibilities, so they are not compared");
+                    }
                     for change in &report.compatible_modes {
+                        println!("  compatible: {change}");
+                    }
+                    for change in &report.compatible_visibilities {
                         println!("  compatible: {change}");
                     }
                     EXIT_OK

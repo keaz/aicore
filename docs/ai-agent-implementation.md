@@ -591,6 +591,7 @@ Diagnostics:
 - Policy lint command:
   - `aic std-compat --check --baseline docs/std-api-baseline.json`
 - Constants and type aliases have the kinds `const` and `type` since schema version 3. `StdApiSymbol::declaration` reads the internal names of older baselines.
+- `visibility`, `crate_fields` and the methods are in the baseline since schema version 4. `resolver::effective_visibility` decides for `std`, where no modifier means public; `aic diff --semantic` uses it too. `visibility_changes` compares two snapshots, and `CompatReport` has breaking and compatible ones.
 - `tests/internal_names_tests.rs` runs the tools on a project that imports all of `std` and looks for internal names in their output.
 
 Diagnostics:

@@ -11,6 +11,7 @@ use super::conditions::Invariant;
 use super::{render_expr, render_generic_param, render_type, Declarations, SemanticChange};
 use crate::ast::{self, StructShape, Visibility};
 use crate::condition_ranges::Range;
+use crate::resolver::effective_visibility;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TypeItem {
@@ -122,7 +123,7 @@ impl Declarations {
     ) {
         let fields = def.fields.iter().map(|field| {
             let field_of = Field {
-                visibility: field.visibility,
+                visibility: effective_visibility(module, field.visibility, &field.name),
                 ty: render_type(&field.ty),
                 default: field.default_value.as_ref().map(render_expr),
             };
@@ -203,7 +204,7 @@ impl Declarations {
         body: Body,
     ) {
         let item = TypeItem {
-            visibility,
+            visibility: effective_visibility(module, visibility, name),
             generics: generics.iter().map(render_generic_param).collect(),
             body,
         };
@@ -241,7 +242,7 @@ fn as_struct(body: &Body, other: &Body) -> Option<Body> {
     })
 }
 
-fn visibility_name(visibility: Visibility) -> &'static str {
+pub(super) fn visibility_name(visibility: Visibility) -> &'static str {
     match visibility {
         Visibility::Private => "private",
         Visibility::Crate => "pub(crate)",
@@ -250,7 +251,7 @@ fn visibility_name(visibility: Visibility) -> &'static str {
 }
 
 /// How far the name reaches: the module, the package, or everywhere.
-fn reach(visibility: Visibility) -> u8 {
+pub(super) fn reach(visibility: Visibility) -> u8 {
     match visibility {
         Visibility::Private => 0,
         Visibility::Crate => 1,

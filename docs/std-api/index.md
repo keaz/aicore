@@ -71,7 +71,7 @@ api.json
 
 ## Module coverage
 
-Current baseline snapshot (`schema_version: 3`) covers these modules:
+Current baseline snapshot (`schema_version: 4`) covers these modules:
 
 | Module |
 |---|
