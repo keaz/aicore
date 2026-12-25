@@ -119,6 +119,27 @@ fn clauses_that_need_more_than_intervals_are_proved() {
     ]);
 }
 
+/// Each clause is false for some float, because of NaN or because a sum is rounded.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn no_clause_with_floats_is_proved() {
+    for function in [
+        "fn f(x: Float) -> Float ensures result == result { x }",
+        "fn f(x: Float) -> Int ensures result > 0 { if x >= 0.0 || x < 0.0 { 1 } else { 0 } }",
+        "fn f(x: Float) -> Int requires !(x < 0.0) ensures result > 0 { if x >= 0.0 { 1 } else { 0 } }",
+        "fn f(x: Float) -> Float ensures result > x { x + 1.0 }",
+        "fn f(x: Float, y: Float) -> Float ensures result == x { x + y - y }",
+        "fn f(x: Float32) -> Float32 requires x > 0.0 ensures result > 0.0 { x * x }",
+        "fn f(n: Int) -> Int requires n > 0 ensures 1e16 + n.to_f64() > 1e16 { n }",
+        "fn f(n: Int) -> Int ensures result > 0 { if 0.1 + 0.2 == 0.3 { 1 } else { 0 } }",
+    ] {
+        let findings = findings(function);
+        assert!(!findings.is_empty(), "{function}");
+        let is_open = |it: &String| it.starts_with("E4003 ");
+        assert!(findings.iter().all(is_open), "{function}: {findings:#?}");
+    }
+}
+
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
 fn contracts_of_trait_methods_are_known() {

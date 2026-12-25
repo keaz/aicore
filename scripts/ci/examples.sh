@@ -1817,7 +1817,7 @@ PY
     "${AIC[@]}" test "examples/verify/generated_tests" --json >"$ARTIFACT_DIR/generated_tests_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/generated_tests_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/generated_tests_report.json"
-    grep -q '"total": 20' "$ARTIFACT_DIR/generated_tests_report.json"
+    grep -q '"total": 24' "$ARTIFACT_DIR/generated_tests_report.json"
     "${AIC[@]}" test "examples/e7/scaffold_examples" --json >"$ARTIFACT_DIR/scaffold_examples_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/scaffold_examples_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/scaffold_examples_report.json"

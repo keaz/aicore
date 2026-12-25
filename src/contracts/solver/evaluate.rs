@@ -6,14 +6,16 @@
 //! function with these arguments gets to the clause and the clause is false there.
 //! The run stops at everything that it does not know.
 
+use std::fmt;
 use std::ops::Range;
 
+use super::floats::Float;
 use super::program::{Data, DataName, Type, TypeArgs, TypedProgram};
 use super::walk::{is_written_by, path_of, root_name, written_receiver};
 use super::Site;
 use crate::ast::{
     BinOp, IntPatternValue as ExactInt, RangeBound, UnaryOp, CAST_BUILTIN_PREFIX,
-    FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
+    CONVERT_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
 };
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::{all_args, conjuncts};
@@ -39,6 +41,7 @@ pub(crate) enum Value {
         value: ExactInt,
         kind: IntKind,
     },
+    Float(Float),
     Bool(bool),
     Text(String),
     Unit,
@@ -66,6 +69,7 @@ impl Value {
     pub(crate) fn text(&self) -> Option<String> {
         match self {
             Value::Int { value, .. } => Some(value.to_string()),
+            Value::Float(value) => Some(value.to_string()),
             Value::Bool(value) => Some(value.to_string()),
             Value::Text(text) => Some(format!("\"{}\"", escape_aic_string_literal(text))),
             Value::Unit => Some("()".to_string()),
@@ -236,6 +240,42 @@ pub(super) fn first_broken<'p>(
     }
 }
 
+/// One side of a comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Number {
+    Int(ExactInt),
+    Float(Float),
+}
+
+impl Number {
+    fn of(value: &Value) -> Option<Self> {
+        match value {
+            Value::Int { value, .. } => Some(Number::Int(*value)),
+            Value::Float(value) => Some(Number::Float(*value)),
+            _ => None,
+        }
+    }
+
+    /// How much more this number is than `other`. Between two floats it counts the
+    /// floats, so the difference to the next one is 1.
+    pub(crate) fn difference(self, other: Self) -> Option<ExactInt> {
+        match (self, other) {
+            (Number::Int(a), Number::Int(b)) => a.checked_op(BinOp::Sub, b),
+            (Number::Float(a), Number::Float(b)) => a.difference(b),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Number::Int(value) => value.fmt(f),
+            Number::Float(value) => value.fmt(f),
+        }
+    }
+}
+
 /// What a run came by.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Event<'p> {
@@ -245,8 +285,8 @@ pub(crate) enum Event<'p> {
         /// `None` for a pattern.
         comparison: Option<&'p ir::Expr>,
         op: BinOp,
-        left: ExactInt,
-        right: ExactInt,
+        left: Number,
+        right: Number,
     },
     /// The run took this way: the number of an arm of a `match`, 0 for the first block
     /// of an `if` and 1 for the second, 0 when a comparison of texts is true and 1 when
@@ -428,7 +468,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// Two numbers meet at the pattern `node`.
-    fn meets_pattern(&mut self, node: ir::NodeId, left: ExactInt, op: BinOp, right: ExactInt) {
+    fn meets_pattern(&mut self, node: ir::NodeId, left: Number, op: BinOp, right: Number) {
         self.happens(|| Event::Compared {
             node,
             comparison: None,
@@ -783,6 +823,10 @@ impl<'p, 'c> Run<'p, 'c> {
                     kind: *kind,
                 });
             }
+            Some(ConstValue::Float {
+                value,
+                width: Some(width),
+            }) => return Ok(Value::Float(Float::new(*value, *width))),
             Some(ConstValue::Bool(value)) => return Ok(Value::Bool(*value)),
             _ => {}
         }
@@ -797,11 +841,16 @@ impl<'p, 'c> Run<'p, 'c> {
             ir::ExprKind::Bool(value) => Ok(Value::Bool(*value)),
             ir::ExprKind::Unit => Ok(Value::Unit),
             ir::ExprKind::String(text) => Ok(Value::Text(text.clone())),
-            ir::ExprKind::Float(..) | ir::ExprKind::Char(_) => Ok(Value::Any),
+            ir::ExprKind::Float(value, _) => Ok(match self.program.float_width(expr) {
+                Some(width) => Value::Float(Float::new(*value, width)),
+                None => Value::Any,
+            }),
+            ir::ExprKind::Char(_) => Ok(Value::Any),
             ir::ExprKind::Var(name) => self.name(name),
             ir::ExprKind::Unary { op, expr } => match (op, self.value(expr)?) {
                 (UnaryOp::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
                 (UnaryOp::Neg, Value::Int { value, kind }) => fitting(Some(-value), kind),
+                (UnaryOp::Neg, Value::Float(value)) => Ok(Value::Float(value.negated())),
                 _ => Err(Stop::Unknown),
             },
             ir::ExprKind::Binary { op, lhs, rhs } => match op {
@@ -810,18 +859,15 @@ impl<'p, 'c> Run<'p, 'c> {
                 _ => {
                     let left = self.value(lhs)?;
                     let right = self.value(rhs)?;
-                    if let (Value::Int { value: left, .. }, Value::Int { value: right, .. }) =
-                        (&left, &right)
-                    {
-                        if op.is_comparison() {
-                            self.happens(|| Event::Compared {
-                                node: expr.node,
-                                comparison: Some(expr),
-                                op: *op,
-                                left: *left,
-                                right: *right,
-                            });
-                        }
+                    let sides = (Number::of(&left), Number::of(&right));
+                    if let (true, (Some(left), Some(right))) = (op.is_comparison(), sides) {
+                        self.happens(|| Event::Compared {
+                            node: expr.node,
+                            comparison: Some(expr),
+                            op: *op,
+                            left,
+                            right,
+                        });
                     }
                     let is_text = matches!(left, Value::Text(_));
                     let value = self.operation(*op, left, right)?;
@@ -994,8 +1040,15 @@ impl<'p, 'c> Run<'p, 'c> {
             (ir::PatternKind::Bool(expected), Value::Bool(value)) => Ok(expected == value),
             (ir::PatternKind::String(expected), Value::Text(text)) => Ok(expected == text),
             (ir::PatternKind::Int(expected, _), Value::Int { value, .. }) => {
-                self.meets_pattern(pattern.node, *value, BinOp::Eq, *expected);
+                let sides = (Number::Int(*value), Number::Int(*expected));
+                self.meets_pattern(pattern.node, sides.0, BinOp::Eq, sides.1);
                 Ok(expected == value)
+            }
+            (ir::PatternKind::Float(expected), Value::Float(value)) => {
+                let expected = value.with_value(*expected);
+                let sides = (Number::Float(*value), Number::Float(expected));
+                self.meets_pattern(pattern.node, sides.0, BinOp::Eq, sides.1);
+                value.compare(BinOp::Eq, expected).ok_or(Stop::Unknown)
             }
             (
                 ir::PatternKind::Range {
@@ -1005,12 +1058,13 @@ impl<'p, 'c> Run<'p, 'c> {
                 },
                 Value::Int { value, .. },
             ) => {
+                let number = Number::Int(*value);
                 if let Some(RangeBound::Int(start)) = start {
-                    self.meets_pattern(pattern.node, *value, BinOp::Ge, *start);
+                    self.meets_pattern(pattern.node, number, BinOp::Ge, Number::Int(*start));
                 }
                 if let Some(RangeBound::Int(end)) = end {
                     let op = if *inclusive { BinOp::Le } else { BinOp::Lt };
-                    self.meets_pattern(pattern.node, *value, op, *end);
+                    self.meets_pattern(pattern.node, number, op, Number::Int(*end));
                 }
                 let is_after = match start {
                     None => true,
@@ -1313,6 +1367,13 @@ impl<'p, 'c> Run<'p, 'c> {
                 }
                 _ => Err(Stop::Unknown),
             },
+            (Value::Float(a), Value::Float(b)) => {
+                let value = match op.is_comparison() {
+                    true => a.compare(op, b).map(Value::Bool),
+                    false => a.arithmetic(op, b).map(Value::Float),
+                };
+                value.ok_or(Stop::Unknown)
+            }
             _ => Err(Stop::Unknown),
         }
     }
@@ -1326,6 +1387,7 @@ impl<'p, 'c> Run<'p, 'c> {
         };
         match (a, b) {
             (Value::Int { value: a, .. }, Value::Int { value: b, .. }) => Some(a == b),
+            (Value::Float(a), Value::Float(b)) => a.compare(BinOp::Eq, *b),
             (Value::Bool(a), Value::Bool(b)) => Some(a == b),
             (Value::Text(a), Value::Text(b)) => Some(a == b),
             (Value::Unit, Value::Unit) => Some(true),
@@ -1371,7 +1433,7 @@ fn type_of(value: &Value) -> Type {
         Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
         Value::Bool(_) => Type::Bool,
         Value::Unit => Type::Unit,
-        Value::Text(_) | Value::Written(_) | Value::Any => Type::unknown(),
+        Value::Float(_) | Value::Text(_) | Value::Written(_) | Value::Any => Type::unknown(),
     }
 }
 
@@ -1384,6 +1446,17 @@ fn fitting<'p>(value: Option<ExactInt>, kind: IntKind) -> Result<Value, Stop<'p>
 }
 
 fn builtin<'p>(name: &str, value: &Value) -> Result<Value, Stop<'p>> {
+    // `x as Float64` and `x.to_f64()`
+    let round = name.strip_prefix(CONVERT_BUILTIN_PREFIX);
+    let round = round.and_then(|name| name.strip_prefix("round:"));
+    let target = round.or(name.strip_prefix(CAST_BUILTIN_PREFIX));
+    if let Some(width) = target.and_then(Float::width_of) {
+        return match value {
+            Value::Int { value, .. } => Ok(Value::Float(Float::of_int(*value, width))),
+            Value::Float(value) => Ok(Value::Float(value.converted(width))),
+            _ => Err(Stop::Unknown),
+        };
+    }
     let Value::Int { value, kind } = *value else {
         return Err(Stop::Unknown);
     };

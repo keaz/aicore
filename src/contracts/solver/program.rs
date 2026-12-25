@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::ast::decode_internal_const;
+use super::floats::Float;
+use crate::ast::{decode_internal_const, FloatLiteralWidth};
 use crate::condition_ranges::{Allowed, Range};
 use crate::const_eval::{literal_suffix_kind, ConstValue, IntKind};
 use crate::contracts::calls::functions;
@@ -246,6 +247,17 @@ impl<'p> TypedProgram<'p> {
         let plain = || self.plain_types.get(&expr.node).copied();
         let name = known.map(String::as_str).or_else(plain);
         name.map_or(Type::unknown(), |name| self.type_named(name, args))
+    }
+
+    /// The width of the float `literal`.
+    pub(super) fn float_width(&self, literal: &ir::Expr) -> Option<FloatLiteralWidth> {
+        if let Some(suffix) = literal.float_literal_metadata() {
+            return Some(suffix.kind.width);
+        }
+        match self.checked.expr_type_hints.get(&literal.node) {
+            Some(hint) => Float::width_of(&self.full_name(hint, &TypeArgs::new())),
+            None => Some(FloatLiteralWidth::W64),
+        }
     }
 
     pub(crate) fn type_with_id(&self, id: ir::TypeId, args: &TypeArgs) -> Type {

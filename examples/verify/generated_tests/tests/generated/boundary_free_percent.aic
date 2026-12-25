@@ -1,0 +1,36 @@
+module generated.testgen.boundary.free_percent_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+// The edge of `sold >= 0.0`: -5e-324 and 0.0.
+#[test]
+#[should_panic]
+fn test_free_percent_boundary_rejects_1() -> () {
+    let sold: Float64 = -5e-324;
+    let _ = booking.free_percent(sold);
+}
+
+// The edge of `sold >= 0.0`: 0.0 and 0.0.
+#[test]
+fn test_free_percent_boundary_accepts_1() -> () effects { panic } {
+    let sold: Float64 = 0.0;
+    let result = booking.free_percent(sold);
+    assert(result >= 0.0 && result <= 100.0);
+}
+
+// The edge of `sold <= 1.0`: 1.0 and 1.0.
+#[test]
+fn test_free_percent_boundary_accepts_2() -> () effects { panic } {
+    let sold: Float64 = 1.0;
+    let result = booking.free_percent(sold);
+    assert(result >= 0.0 && result <= 100.0);
+}
+
+// The edge of `sold <= 1.0`: 1.0000000000000002 and 1.0.
+#[test]
+#[should_panic]
+fn test_free_percent_boundary_rejects_2() -> () {
+    let sold: Float64 = 1.0000000000000002;
+    let _ = booking.free_percent(sold);
+}

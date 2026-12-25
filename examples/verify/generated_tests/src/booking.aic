@@ -34,6 +34,11 @@ pub fn price(guest: Guest) -> Int ensures match guest {
     }
 }
 
+/// The percentage of free seats. `sold` is the part of the seats that is sold.
+pub fn free_percent(sold: Float64) -> Float64 requires sold >= 0.0 && sold <= 1.0 ensures result >= 0.0 && result <= 100.0 {
+    (1.0 - sold) * 100.0
+}
+
 pub fn print_free(free: Int) -> Int effects { io } capabilities { io } requires free >= 0 ensures result == free {
     println_int(free);
     free

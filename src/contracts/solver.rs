@@ -32,6 +32,7 @@ use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod evaluate;
+pub(crate) mod floats;
 pub(crate) mod program;
 mod search;
 mod terms;

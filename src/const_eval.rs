@@ -135,14 +135,14 @@ impl NumKind {
     }
 }
 
-fn round_float(value: f64, width: FloatLiteralWidth) -> f64 {
+pub(crate) fn round_float(value: f64, width: FloatLiteralWidth) -> f64 {
     match width {
         FloatLiteralWidth::W32 => f64::from(value as f32),
         FloatLiteralWidth::W64 => value,
     }
 }
 
-fn float_op<T>(op: BinOp, lhs: T, rhs: T) -> T
+pub(crate) fn float_op<T>(op: BinOp, lhs: T, rhs: T) -> T
 where
     T: Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
 {

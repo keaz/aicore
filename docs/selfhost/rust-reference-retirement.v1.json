@@ -117,6 +117,7 @@
         "src/contracts/rounds/conditions.rs",
         "src/contracts/solver.rs",
         "src/contracts/solver/evaluate.rs",
+        "src/contracts/solver/floats.rs",
         "src/contracts/solver/program.rs",
         "src/contracts/solver/search.rs",
         "src/contracts/solver/terms.rs",

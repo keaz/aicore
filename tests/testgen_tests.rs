@@ -341,6 +341,44 @@ fn price(ticket: Ticket) -> Int
             (" invariant low >= 0 && low <= high", ""),
         ],
     },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function angle",
+        code: "fn angle(x: Float) -> Float requires x >= -1.0 && x <= 1.0
+    ensures result == x || result == 0.5 { if x == 0.25 { 0.5 } else { x } }",
+        mutants: &[
+            ("x <= 1.0", "x < 1.0"),
+            ("x >= -1.0", "x > -1.0"),
+            ("x <= 1.0", "x <= 1.0000000000000002"),
+            ("else { x }", "else { x * 1.0000000000000002 }"),
+            ("{ 0.5 }", "{ 0.75 }"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function rest",
+        code: "const FULL: Float32 = 0.3;
+struct Tank { level: Float32 } invariant level >= 0.0
+impl Tank {
+    fn rest(self, more: Float32) -> Float32 requires more > 0.0 && self.level + more <= FULL
+        ensures result >= 0.0 { FULL - (self.level + more) }
+}",
+        mutants: &[
+            ("self.level + more <= FULL", "self.level + more < FULL"),
+            ("more > 0.0", "more >= 0.0"),
+            ("(self.level + more) }", "(self.level + more * 1.01) }"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::InvariantViolation,
+        name: "struct Share",
+        code: "struct Share { part: Float, count: Int } invariant part * 3.0 <= 1.0 && count >= 0",
+        mutants: &[
+            ("part * 3.0 <= 1.0", "part * 3.0 < 1.0"),
+            ("part * 3.0 <= 1.0", "part * 3.0 <= 1.0000000000000002"),
+            ("part * 3.0 <= 1.0 && ", ""),
+        ],
+    },
 ];
 
 const IMPORTS: &str =
@@ -428,7 +466,9 @@ fn hidden(content: &str) -> String {
             let is_in_name =
                 text.ends_with(|last: char| last.is_alphanumeric() || last == '_' || last == '.');
             is_in_text ^= next == '"' && !text.ends_with('\\');
-            if is_value && !is_in_text && !is_in_name && (next.is_ascii_digit() || next == '-') {
+            let is_of_float = !number.is_empty() && matches!(next, '.' | 'e');
+            let is_of_number = next.is_ascii_digit() || next == '-' || is_of_float;
+            if is_value && !is_in_text && !is_in_name && is_of_number {
                 number.push(next);
                 continue;
             }
@@ -712,6 +752,149 @@ fn divide(a: Int, b: Int) -> Int { a / b }
 }
 
 #[test]
+fn the_tests_for_a_range_of_floats_are_at_its_ends() {
+    for (ty, below, above) in [
+        ("Float", "-1.0000000000000002", "1.0000000000000002"),
+        ("Float32", "-1.0000001", "1.0000001"),
+    ] {
+        let code = format!(
+            "fn asin(x: {ty}) -> {ty} requires x >= -1.0 && x <= 1.0 ensures result == x {{ x }}\n"
+        );
+        let project = project(&format!("import std.testing;\n{code}"));
+        let response = generated(project.path(), TestgenStrategy::Boundary, "function asin");
+        assert_eq!(response.notes, Vec::<String>::new());
+        let content = &only_artifact(&response).content;
+        let values = content.lines().filter_map(|line| line.split("= ").nth(1));
+        let values = values.filter_map(|value| value.strip_suffix(';'));
+        let values = values.filter(|value| value.ends_with(|last: char| last.is_ascii_digit()));
+        let panics = tests_in(content).into_iter().map(|(_, panics)| panics);
+        let tests = values.zip(panics).collect::<Vec<_>>();
+        assert_eq!(
+            tests,
+            [
+                (below, true),
+                ("-1.0", false),
+                ("1.0", false),
+                (above, true)
+            ],
+            "{content}"
+        );
+        assert_eq!(failing(&code, content), Vec::<String>::new(), "{content}");
+    }
+}
+
+#[test]
+fn a_test_shows_that_a_sum_of_floats_is_rounded() {
+    let code = "fn more(x: Float) -> Float requires x > 0.0 ensures result > x { x + 1.0 }";
+    let project = project(&format!("import std.testing;\n{code}\n"));
+    let response = generated(project.path(), TestgenStrategy::Boundary, "function more");
+    let notes = response.notes.join("\n");
+    assert!(notes.contains("`result > x` is false for `x = "), "{notes}");
+    let failing = failing(code, &only_artifact(&response).content);
+    assert!(!failing.is_empty());
+    assert!(failing.iter().all(|name| notes.contains(name)), "{notes}");
+}
+
+/// The run of the compiler and the program must agree about each float.
+#[test]
+fn the_tests_for_random_functions_with_floats_pass() {
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = |count: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 33) as usize % count
+    };
+    let mut functions = Vec::new();
+    for number in 0..40 {
+        let ty = ["Float", "Float32"][next(2)];
+        let conversion = ["to_f64", "to_f32"][usize::from(ty == "Float32")];
+        let mut value = |depth: usize| {
+            let mut text = String::new();
+            for _ in 0..depth {
+                let part = match next(9) {
+                    0 | 1 => "x".to_string(),
+                    2 | 3 => "y".to_string(),
+                    4 => format!("n.{conversion}()"),
+                    5 => "-x".to_string(),
+                    _ => ["0.1", "3.0", "1e10", "0.0", "7.25", "2.5e-3"][next(6)].to_string(),
+                };
+                text = match text.is_empty() {
+                    true => part,
+                    false => format!("({text} {} {part})", ["+", "-", "*", "/"][next(4)]),
+                };
+            }
+            text
+        };
+        let sides = [(); 6].map(|()| value(2));
+        let result = value(3);
+        let [a, b, c, d, e, f] = sides;
+        let mut op = || ["<", "<=", ">", ">=", "==", "!="][next(6)];
+        functions.push(format!(
+            "fn f{number}(x: {ty}, y: {ty}, n: Int) -> Int requires {a} {} {b} || n == 3
+    ensures result > 0 || {result} {} y {{ if {c} {} {d} {{ 1 }} else if {e} {} {f} {{ 0 }} else {{ 2 }} }}",
+            op(),
+            op(),
+            op(),
+            op(),
+        ));
+    }
+    let code = functions.join("\n");
+    let project = project(&format!("import std.testing;\n{code}\n"));
+    let mut contents = Vec::new();
+    let mut wrong = Vec::new();
+    for number in 0..functions.len() {
+        let target = format!("function f{number}");
+        let response = generated(project.path(), TestgenStrategy::Boundary, &target);
+        contents.push(only_artifact(&response).content.clone());
+        // The function breaks its `ensures` clause, and the note names the test.
+        let notes = response.notes.iter();
+        let notes = notes.filter(|note| note.contains("fails now"));
+        wrong.extend(notes.map(|note| note.split('`').nth(1).expect("a name").to_string()));
+    }
+    let content = contents.join("\n");
+    assert!(tests_in(&content).len() > 200, "{content}");
+    let mut failing = failing(&code, &content);
+    failing.sort();
+    wrong.sort();
+    assert!(!wrong.is_empty());
+    assert_eq!(failing, wrong, "{content}");
+}
+
+/// A proof that treats floats as exact numbers would leave out these checks.
+#[test]
+fn a_contract_with_floats_stays_a_check_at_run_time() {
+    let code = "const BIG: Float = 1e16;
+struct Level { at: Float } invariant at >= 0.0 || at < 0.0
+fn same_again(x: Float) -> Float ensures result == result { x }
+fn ordered(x: Float) -> Int requires x >= 0.0 || x < 0.0 { 1 }
+fn not_less(x: Float) -> Int requires x >= 0.0 ensures !(x < 0.0) && result > 0 { 1 }
+fn grows(x: Float) -> Float ensures result > x { x + 1.0 }
+fn back(x: Float, y: Float) -> Float ensures result == x { x + y - y }
+fn tenths(x: Float) -> Bool requires x == 0.1 ensures result { x + 0.2 == 0.3 }
+fn narrow(x: Float32) -> Float32 requires x > 0.0 ensures result > 0.0 { x * x }
+fn constant(n: Int) -> Int ensures BIG + n.to_f64() > BIG { n }";
+    let calls = [
+        "same_again(0.0 / zero)",
+        "ordered(0.0 / zero)",
+        "not_less(0.0 / zero)",
+        "Level { at: 0.0 / zero }.at",
+        "grows(1e300 + zero)",
+        "back(1.0 + zero, 1e300)",
+        "tenths(0.1 + zero)",
+        "narrow(same(1e-30f32))",
+        "constant(same(1))",
+    ];
+    let tests = calls.iter().enumerate().map(|(number, call)| {
+        let lines = format!("    let zero = same(0.0);\n    {call};");
+        format!("#[test]\n#[should_panic]\nfn test_{number}() -> () {{\n{lines}\n}}\n")
+    });
+    let tests = tests.collect::<String>();
+    assert_eq!(tests_in(&tests).len(), calls.len());
+    assert_eq!(failing(code, &tests), Vec::<String>::new());
+}
+
+#[test]
 fn a_note_names_a_test_that_may_run_for_ever() {
     let project = project(
         "module app.main;
@@ -943,6 +1126,7 @@ fn the_example_has_the_files_that_the_command_writes() {
     let mut files = 0;
     for (strategy, target) in [
         (TestgenStrategy::Boundary, "function sell"),
+        (TestgenStrategy::Boundary, "function free_percent"),
         (TestgenStrategy::ExhaustiveMatch, "function price"),
         (TestgenStrategy::ExhaustiveMatch, "enum Guest"),
         (TestgenStrategy::InvariantViolation, "struct Hall"),
@@ -956,5 +1140,5 @@ fn the_example_has_the_files_that_the_command_writes() {
             files += 1;
         }
     }
-    assert_eq!(files, 6);
+    assert_eq!(files, 7);
 }

@@ -6,6 +6,7 @@ import generated_tests.booking;
 // `booking.aic` and fail when somebody breaks a contract there:
 //
 //   aic testgen --strategy boundary --for function sell --project . --emit-dir .
+//   aic testgen --strategy boundary --for function free_percent --project . --emit-dir .
 //   aic testgen --strategy exhaustive-match --for function price --project . --emit-dir .
 //   aic testgen --strategy exhaustive-match --for enum Guest --project . --emit-dir .
 //   aic testgen --strategy invariant-violation --for struct Hall --project . --emit-dir .

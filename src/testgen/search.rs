@@ -14,6 +14,7 @@ use crate::const_eval::binary_op_symbol;
 use crate::contracts::solver::evaluate::{
     observe_call, observe_struct, Answer, Answered, Event, Observed, Value,
 };
+use crate::contracts::solver::floats::Float;
 use crate::contracts::solver::program::{Data, Type, TypeArgs, TypedProgram};
 use crate::ir;
 use crate::totality::{for_each_child, Child};
@@ -26,6 +27,13 @@ const MAX_STEPS_IN_ALL: u64 = 20_000_000;
 const MAX_TEXT: usize = 300;
 /// From here on, a value that holds others of its own type ends.
 const MAX_DEPTH: usize = 4;
+
+/// Where the search looks for another answer of a comparison with a float.
+const FAR_FLOATS: [f64; 7] = [0.0, 1.0, -1.0, 1e6, -1e6, 1e18, -1e18];
+/// How often it does that for one comparison and one part of the arguments.
+const MAX_FAR_LOOKS: usize = 3;
+/// The runs on the way to an edge show little, so the search changes them last.
+const CHANGES_ON_THE_WAY: usize = 10;
 
 /// What the arguments are for.
 pub(super) enum Subject<'p> {
@@ -118,6 +126,8 @@ pub(super) struct Search<'p, 'c> {
     /// those that showed something new, then those with few changes.
     open: BTreeSet<(usize, bool, usize, usize)>,
     steps: u64,
+    /// How often [`Self::close_in`] looked at a comparison.
+    far_looks: BTreeMap<(ir::NodeId, Vec<usize>), usize>,
 }
 
 impl<'p, 'c> Search<'p, 'c> {
@@ -160,6 +170,7 @@ impl<'p, 'c> Search<'p, 'c> {
             known: BTreeMap::new(),
             open: BTreeSet::new(),
             steps: 0,
+            far_looks: BTreeMap::new(),
         }
     }
 
@@ -311,7 +322,7 @@ impl<'p, 'c> Search<'p, 'c> {
             args
         };
         match part(&args, path) {
-            value @ (Value::Int { .. } | Value::Text(_)) => {
+            value @ (Value::Int { .. } | Value::Float(_) | Value::Text(_)) => {
                 let mut next = None;
                 for step in [1i128, -1].map(ExactInt::from) {
                     if let Some(new) = moved(value, step) {
@@ -340,6 +351,9 @@ impl<'p, 'c> Search<'p, 'c> {
                         }
                     }
                 }
+                if let Value::Float(value) = value {
+                    self.close_in(*value, index, path, changes);
+                }
                 if let Value::Text(_) = value {
                     let texts = self.body.texts.union(&self.contract.texts);
                     for text in texts.cloned().collect::<Vec<_>>() {
@@ -367,6 +381,50 @@ impl<'p, 'c> Search<'p, 'c> {
     }
 }
 
+impl Search<'_, '_> {
+    /// Looks for the edges of the comparisons that no run is at. A sum that is rounded
+    /// does not follow its parts step by step, so two runs do not tell where an edge is.
+    /// This halves the way between two floats that give a comparison different answers.
+    fn close_in(&mut self, start: Float, index: usize, path: &[usize], changes: usize) {
+        let args = self.tried[index].args.clone();
+        for place in differences(&self.tried[index].observed).into_keys() {
+            let is_edge = |goal: &Goal| matches!(goal, Goal::Edge { node, .. } if *node == place.0);
+            let looks = self.far_looks.entry((place.0, path.to_vec())).or_insert(0);
+            if *looks == MAX_FAR_LOOKS || self.found.keys().any(is_edge) {
+                continue;
+            }
+            *looks += 1;
+            let is_more = |search: &mut Self, value: Float| {
+                let mut args = args.clone();
+                *part_mut(&mut args, path) = Value::Float(value);
+                let index = search.attempt(args, changes + CHANGES_ON_THE_WAY);
+                let (op, difference) = *differences(&search.tried[index].observed).get(&place)?;
+                Some(match op {
+                    BinOp::Ge | BinOp::Lt => !difference.is_negative(),
+                    _ => !difference.is_negative() && difference.magnitude() != 0,
+                })
+            };
+            let Some(first) = is_more(self, start) else {
+                continue;
+            };
+            for far in FAR_FLOATS.map(|far| start.with_value(far)) {
+                if is_more(self, far) != Some(!first) {
+                    continue;
+                }
+                let (mut near, mut far) = (start, far);
+                while let Some(middle) = near.between(far).filter(|it| *it != near) {
+                    match is_more(self, middle) {
+                        Some(answer) if answer == first => near = middle,
+                        Some(_) => far = middle,
+                        None => break,
+                    }
+                }
+                break;
+            }
+        }
+    }
+}
+
 /// A number that is `by` more than `value`, or a text that is `by` bytes longer.
 fn moved(value: &Value, by: ExactInt) -> Option<Value> {
     match value {
@@ -375,6 +433,7 @@ fn moved(value: &Value, by: ExactInt) -> Option<Value> {
             let value = new.filter(|new| kind.contains(*new))?;
             Some(Value::Int { value, kind: *kind })
         }
+        Value::Float(value) => value.moved(by).map(Value::Float),
         Value::Text(text) => {
             let length = i128::try_from(text.len())
                 .ok()?
@@ -426,7 +485,7 @@ pub(super) fn edge(event: &Event, is_accepted: bool) -> Option<Goal> {
     else {
         return None;
     };
-    let difference = difference(*left, *right)?.to_i128()?;
+    let difference = left.difference(*right)?.to_i128()?;
     edges(*op).contains(&difference).then_some(Goal::Edge {
         node: *node,
         op: binary_op_symbol(*op),
@@ -447,7 +506,7 @@ fn differences(observed: &Observed) -> BTreeMap<(ir::NodeId, &'static str), (Bin
             ..
         } = event
         {
-            if let Some(difference) = difference(*left, *right) {
+            if let Some(difference) = left.difference(*right) {
                 let place = (*node, binary_op_symbol(*op));
                 differences.entry(place).or_insert((*op, difference));
             }
@@ -526,22 +585,24 @@ fn parts_of_pattern(pattern: &ir::Pattern, parts: &mut Parts) {
 fn are_different(args: &[Value]) -> bool {
     let places = places(args);
     let numbers = places.iter().filter_map(|path| match part(args, path) {
-        Value::Int { value, .. } => Some(*value),
+        Value::Int { value, .. } => Some((value.magnitude() == 0, value.to_string())),
+        // The text of -0.0 differs from that of 0.0.
+        Value::Float(value) => Some((value.is_zero(), value.to_string())),
         _ => None,
     });
     let numbers = numbers.collect::<Vec<_>>();
-    let different = numbers
-        .iter()
-        .filter(|it| it.magnitude() != 0)
-        .collect::<BTreeSet<_>>();
-    !numbers.is_empty() && different.len() == numbers.len()
+    let has_zero = numbers.iter().any(|(is_zero, _)| *is_zero);
+    let different = numbers.iter().collect::<BTreeSet<_>>();
+    !numbers.is_empty() && !has_zero && different.len() == numbers.len()
 }
 
 /// The paths of the numbers, `Bool`s, texts and enums in `args`.
 fn places(args: &[Value]) -> Vec<Vec<usize>> {
     fn add(value: &Value, path: &mut Vec<usize>, places: &mut Vec<Vec<usize>>) {
         match value {
-            Value::Int { .. } | Value::Bool(_) | Value::Text(_) => places.push(path.clone()),
+            Value::Int { .. } | Value::Float(_) | Value::Bool(_) | Value::Text(_) => {
+                places.push(path.clone())
+            }
             Value::Struct { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
                     path.push(index);
@@ -667,7 +728,13 @@ pub(super) fn start(
             let name = super::sanitize_identifier(name);
             Ok(Value::Text(format!("{name}-{number}")))
         }
-        Type::Other(name) => written(name, seed, label).ok_or_else(|| name.to_string()),
+        Type::Other(name) => match Float::width_of(name) {
+            Some(width) => {
+                let value = super::seeded_small_int(seed, label) as f64;
+                Ok(Value::Float(Float::new(value, width)))
+            }
+            None => written(name).ok_or_else(|| name.to_string()),
+        },
         Type::Data(name) if depth > 4 * MAX_DEPTH => Err(name.to_string()),
         Type::Data(name) => match program.data(name) {
             Data::Struct { fields, .. } => {
@@ -717,9 +784,8 @@ pub(super) fn variant_of(
 }
 
 /// A value of a type that the run does not know.
-fn written(ty: &str, seed: u64, label: &str) -> Option<Value> {
+fn written(ty: &str) -> Option<Value> {
     let text = match ty {
-        "Float" | "Float32" | "Float64" => format!("{}.0", super::seeded_small_int(seed, label)),
         "Char" => "'a'".to_string(),
         ty if ty.starts_with("Vec[") => "[]".to_string(),
         _ => return None,
