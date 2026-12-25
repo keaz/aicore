@@ -840,6 +840,47 @@ fn the_help_for_a_moved_value_names_the_called_function_only_when_it_can_change(
     }
 }
 
+/// The help of `E1277` for a connection names the recipe for several users, also when the
+/// connection is in a value of the program.
+#[test]
+fn the_help_for_a_moved_connection_names_the_recipe() {
+    let recipe = "docs/agent-recipes/memory-ownership.md#share-one-connection";
+    let cases = [
+        (
+            "s: TcpStream",
+            "let a = s; let b = s;",
+            Some("Mutex[TcpStream]"),
+        ),
+        (
+            "c: Client",
+            "let a = c; let b = c;",
+            Some("Mutex[TcpStream]"),
+        ),
+        (
+            "s: UdpSocket",
+            "let a = keep(s); let b = keep(s);",
+            Some("Mutex[UdpSocket]"),
+        ),
+        ("p: ProcHandle", "let a = p; let b = p;", None),
+    ];
+    for (param, body, lock) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        let source = format!(
+            "import std.net;\nimport std.proc;\nstruct Client {{ conn: TcpStream }}\nfn keep(s: UdpSocket) -> Option[UdpSocket] {{ Some(s) }}\nfn f({param}) -> Int {{ {body} 0 }}\nfn main() -> Int {{ 0 }}"
+        );
+        fs::write(&path, source).expect("write source");
+        let front = run_on_compiler_stack("ownership", || run_frontend(&path))
+            .expect("compiler thread")
+            .expect("frontend");
+        let found = front.diagnostics.iter().find(|found| found.code == "E1277");
+        let help = &found.unwrap_or_else(|| panic!("no E1277 for {body}")).help;
+        let names = |text: &str| help.iter().any(|help| help.contains(text));
+        assert_eq!(names(recipe), lock.is_some(), "{help:?} for {param}");
+        assert!(lock.is_none_or(names), "{help:?} for {param}");
+    }
+}
+
 #[test]
 fn drop_is_only_for_types_that_run_it() {
     // `drop` never ran for the first group. For the second it would change a

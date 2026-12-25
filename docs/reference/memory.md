@@ -92,6 +92,8 @@ let task = try_spawn(|| -> Int { serve(mine) })?;
 
 **One connection in several values.** Keep it in a `Mutex[TcpStream]`. Copies of a struct with such a field share the lock, `lock` gives `guard.value` to the functions of `std.net`, and the last copy closes the connection. The recipe [Share One Connection](../agent-recipes/memory-ownership.md#share-one-connection) shows a client with an early close and one without a connection.
 
+There is no such type without a lock for the values of one thread, on purpose. `lock` is the only place where a program can see that another copy closed the connection, and a type without it needs its own check at each use. A second type also makes each library choose, and a client with the wrong one could not go to another task. The price of the lock is small next to a network call, and `effects { concurrency }` tells the caller that the value is shared.
+
 **When the owner goes away while an operation still waits,** for example a receive that `async_tcp_recv_submit` started, the resource closes at once, and no operation waits for ever:
 
 | Operation that waits | It returns |

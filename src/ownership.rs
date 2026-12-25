@@ -1486,7 +1486,7 @@ impl<'a> Analysis<'a> {
     fn drop_reason(&self, ty: &str, generics: &BTreeSet<String>) -> Option<String> {
         let mut path = Vec::new();
         let (part_ty, which) = match self.unique_part(ty, generics, &mut path)? {
-            UniquePart::Handle => return None,
+            UniquePart::Handle(_) => return None,
             UniquePart::Drop(part_ty) => (part_ty, "has a `drop` method"),
             UniquePart::MustEnd(part_ty) => (part_ty, "must be ended"),
         };
@@ -1550,7 +1550,7 @@ impl<'a> Analysis<'a> {
         }
         let short = short_name(&ty);
         if self.category_of_name(short) == Some(ValueCategory::Unique) {
-            return Some(UniquePart::Handle);
+            return Some(UniquePart::Handle(short.to_string()));
         }
         let args = type_args(&ty);
         let mut parts = Vec::new();
@@ -1742,10 +1742,24 @@ impl<'a> Analysis<'a> {
     }
 }
 
+/// The help for a program that needs a second name for a file or a connection, because
+/// several values use it.
+pub(crate) fn how_to_share(name: &str) -> Option<String> {
+    let what = match name {
+        "FileHandle" => "a file",
+        "TcpStream" | "TlsStream" => "a connection",
+        "UdpSocket" => "a socket",
+        _ => return None,
+    };
+    Some(format!(
+        "to share {what} between several values, keep it in a `Mutex[{name}]`: see docs/agent-recipes/memory-ownership.md#share-one-connection"
+    ))
+}
+
 /// What makes a type unique.
 enum UniquePart {
-    /// A resource handle or a future.
-    Handle,
+    /// A resource handle or a future of this type.
+    Handle(String),
     /// A value of this type, which has a `drop` method.
     Drop(String),
     /// A value of this type, which has `#[must_end(..)]`.
@@ -1756,7 +1770,7 @@ impl UniquePart {
     /// What has one owner, in a sentence about any value of the kind.
     fn describe(&self) -> &'static str {
         match self {
-            UniquePart::Handle => "a value with a resource handle",
+            UniquePart::Handle(_) => "a value with a resource handle",
             UniquePart::Drop(_) => "a value with a `drop` method",
             UniquePart::MustEnd(_) => "a value that must be ended",
         }
@@ -2324,7 +2338,15 @@ impl<'w, 'a> Walker<'w, 'a> {
         };
         let ty = self.place_type(moved).unwrap_or_default();
         let part = (self.analysis).unique_part(&ty, &self.generics, &mut Vec::new());
-        let unique = part.as_ref().unwrap_or(&UniquePart::Handle).describe();
+        let unique = (part.as_ref()).map_or("a value with a resource handle", UniquePart::describe);
+        let sharing = match &part {
+            Some(UniquePart::Handle(name)) => how_to_share(name),
+            _ => None,
+        };
+        let or_share = |help: String| match &sharing {
+            Some(sharing) => format!("{help}. Or, {sharing}"),
+            None => help,
+        };
         let help = match &why.how {
             MovedHow::Call(Taker { name, .. })
                 if self.analysis.can_be_used_up(&ty) && self.holds(&ty) == Holds::No =>
@@ -2347,7 +2369,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     };
                     format!("{help}. When '{name}' only has to read the value, remove what keeps it there: {owner}")
                 } else {
-                    help
+                    or_share(help)
                 }
             }
             MovedHow::Closure => {
@@ -2374,9 +2396,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             MovedHow::OwnerGone(owner, _) => {
                 format!("finish using '{name}' before '{owner}' is moved, assigned or goes out of scope")
             }
-            MovedHow::Value => format!(
+            MovedHow::Value => or_share(format!(
                 "{unique} has one owner: use the new owner, or assign a new value to '{moved_name}' before using it again"
-            ),
+            )),
         };
         let mut label = match &why.how {
             MovedHow::Call(Taker { name, .. }) => format!("value moved here, into '{name}'"),
@@ -4359,7 +4381,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     let what = match part {
                         Some(UniquePart::Drop(_)) => "value with the `drop` method",
                         Some(UniquePart::MustEnd(_)) => "value that must be ended",
-                        Some(UniquePart::Handle) | None => "handle",
+                        Some(UniquePart::Handle(_)) | None => "handle",
                     };
                     let help = format!("call a function that moves the value, or keep the {what} outside and pass a value that can be shared");
                     let diagnostic = self.unique_error("E1328", message, expr.span, help, bound);

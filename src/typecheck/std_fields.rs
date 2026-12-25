@@ -3,27 +3,13 @@
 //! program that could set them would use, or close, what belongs to somebody else.
 
 use super::*;
-use crate::ownership::{names_with, visit_block};
+use crate::ownership::{how_to_share, names_with, visit_block};
 
 /// The most functions that a help text lists.
 const MAX_MAKERS: usize = 3;
 
 /// What changes the length of a `Vec`, for the help texts.
 const CHANGE_LENGTH: &str = "`vec.push`, `vec.pop` and `vec.clear` change the length of a `Vec`";
-
-/// The help for a program that made a second name for a file or a connection, because
-/// several values use it.
-fn how_to_share(name: &str) -> Option<String> {
-    let what = match name {
-        "FileHandle" => "a file",
-        "TcpStream" | "TlsStream" => "a connection",
-        "UdpSocket" => "a socket",
-        _ => return None,
-    };
-    Some(format!(
-        "to share {what} between several values, keep it in a `Mutex[{name}]`: see docs/agent-recipes/memory-ownership.md#share-one-connection"
-    ))
-}
 
 /// Whether a value of the type `base` can be in a value of type `ty` that a function
 /// returns.
