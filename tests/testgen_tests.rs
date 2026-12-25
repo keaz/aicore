@@ -299,7 +299,7 @@ const IMPORTS: &str =
     "import std.concurrent;\nimport std.io;\nimport std.string;\nimport std.testing;\n";
 
 const ATTEMPT: &str = "fn same[T](value: T) -> T { value }
-fn attempt(name: String, work: Fn() -> Int) -> () \
+fn attempt(name: String, work: Fn() -> Int effects { panic }) -> () \
 effects { io, concurrency } capabilities { io, concurrency } {
     match join_value(spawn(work)) {
         Ok(_) => println_str(f\"{name} ends\"),
