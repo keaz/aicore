@@ -187,38 +187,56 @@ fn map_json_error(err: JsonError) -> ConfigError {
     }
 }
 
-/// `decode_json_map` in `std.config`.
+/// `decode_json_map` in `std.config`: the entries of a JSON object whose values are all strings.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.config` and call `decode_json_map` with module-specific arguments.
+/// // `load_json` calls `decode_json_map` with the parsed text of the file.
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidValue` if `parsed` is no object or a value is no string, and `InvalidInput` if a key is
+/// in the object twice.
 fn decode_json_map(parsed: JsonValue) -> Result[Map[String, String], ConfigError] {
-    let marker: Option[Map[String, String]] = None();
-    match decode_with(parsed, marker) {
-        Ok(config) => Ok(config),
-        Err(err) => Err(map_json_error(err)),
-    }
+    let keys = object_keys(parsed).map_err(map_json_error)?;
+    let mut config: Map[String, String] = map.new_map();
+    let mut index = 0;
+    while index < vec.vec_len(keys) {
+        match vec.get(keys, index) {
+            Some(key) => match object_get(parsed, key).map_err(map_json_error)? {
+                Some(value) => {
+                    let text = decode_string(value).map_err(map_json_error)?;
+                    config = map.insert(config, key, text);
+                },
+                None => (),
+            },
+            None => (),
+        };
+        index = index + 1;
+    };
+    Ok(config)
 }
 
-/// `load_json` in `std.config`.
+/// `load_json` in `std.config`: reads a file with one JSON object whose values are all strings.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.config` and call `load_json` with module-specific arguments.
+/// import std.config;
+/// import std.io;
+///
+/// fn main() -> Int effects { io, fs } capabilities { io, fs } {
+///     match config.load_json("settings.json") {
+///         Ok(settings) => println_str(config.get_or_default(settings, "host", "localhost")),
+///         Err(_) => println_str("no settings"),
+///     };
+///     0
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `FileNotFound`, `PermissionDenied` or `Io` if the file cannot be read, `InvalidJson` if its text
+/// is not JSON, `InvalidValue` if it is no object or a value is no string, and `InvalidInput` if a
+/// key is in the object twice.
 fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } {
     match read_text(path) {
         Ok(text) => match parse(text) {

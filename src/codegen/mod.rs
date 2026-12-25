@@ -40,6 +40,7 @@ mod generator_dyn;
 mod generator_fs_env;
 mod generator_io;
 mod generator_json_box;
+mod generator_json_objects;
 mod generator_json_regex;
 mod generator_map;
 mod generator_match;
@@ -1902,6 +1903,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_json_kind_intrinsic",
     "aic_json_object_empty_intrinsic",
     "aic_json_object_get_intrinsic",
+    "aic_json_object_keys_intrinsic",
     "aic_json_object_set_intrinsic",
     "aic_json_parse_intrinsic",
     "aic_json_serde_decode_intrinsic",
@@ -5155,6 +5157,7 @@ fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
         ("json", "object_empty") => Some("aic_json_object_empty_intrinsic"),
         ("json", "object_set") => Some("aic_json_object_set_intrinsic"),
         ("json", "object_get") => Some("aic_json_object_get_intrinsic"),
+        ("json", "object_keys") => Some("aic_json_object_keys_intrinsic"),
         ("json", "kind") => Some("aic_json_kind_intrinsic"),
         ("regex", "compile_with_flags") => Some("aic_regex_compile_intrinsic"),
         ("regex", "is_match") => Some("aic_regex_is_match_intrinsic"),

@@ -7502,6 +7502,13 @@ fn unit_std_json_public_apis_delegate_to_runtime_intrinsics() {
     assert_delegate_call(
         &json_source,
         "std/json.aic",
+        "object_keys",
+        "aic_json_object_keys_intrinsic",
+        1,
+    );
+    assert_delegate_call(
+        &json_source,
+        "std/json.aic",
         "kind",
         "aic_json_kind_intrinsic",
         1,
@@ -7580,8 +7587,9 @@ fn unit_std_config_load_json_has_success_and_error_paths() {
     ));
     assert!(source.contains("match read_text(path)"));
     assert!(source.contains("match parse(text)"));
-    assert!(source.contains("match decode_with(parsed, marker)"));
-    assert!(source.contains("Ok(config) => Ok(config)"));
+    assert!(source.contains("object_keys(parsed).map_err(map_json_error)?"));
+    assert!(source.contains("object_get(parsed, key).map_err(map_json_error)?"));
+    assert!(source.contains("decode_string(value).map_err(map_json_error)?"));
     assert!(source.contains("Err(err) => Err(map_fs_error(err))"));
     assert!(source.contains("Err(err) => Err(map_json_error(err))"));
 }

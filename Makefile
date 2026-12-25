@@ -154,6 +154,7 @@ STD_AND_CLI_TESTS := \
 	suggest_contracts_cli_tests \
 	supertrait_tests \
 	error_conversion_tests \
+	json_types_tests \
 	generic_impl_tests \
 	user_effects_tests \
 	associated_items_tests \

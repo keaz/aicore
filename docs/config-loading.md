@@ -42,7 +42,7 @@ fn require(config: Map[String, String], key: String) -> Result[String, ConfigErr
 - `load_json`:
   - reads the file via `std.fs.read_text`
   - parses JSON via `std.json.parse`
-  - decodes as `Map[String, String]` via `std.json.decode_with`
+  - reads each entry of the object via `std.json.object_keys` and `std.json.object_get`; each value must be a string
   - maps filesystem/JSON failures into `ConfigError`
 - `load_env_prefix`:
   - iterates `std.env.all_vars()`
@@ -75,9 +75,11 @@ The example demonstrates:
 
 For `load_env_prefix` composition patterns, see the `std.config` API notes above and the config-loading pattern in `docs/io-cookbook.md`.
 
+`load_json` returned an error for each ordinary file before #482: it decoded the file as the handle of a `Map`.
+
 ## Current limitations
 
-- `load_json` currently expects a JSON object whose values decode to `String`.
+- `load_json` expects a JSON object whose values are all strings. Another value or another kind of document is `Err(InvalidValue)`, and a key that is there twice is `Err(InvalidInput)`.
 - Nested JSON objects/arrays are not flattened automatically.
 - No built-in precedence policy beyond what callers implement (example uses file then env merge).
 

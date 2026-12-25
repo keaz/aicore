@@ -156,6 +156,7 @@ const BORROWING: &[&str] = &[
     "aic_json_encode_string_intrinsic",
     "aic_json_kind_intrinsic",
     "aic_json_object_get_intrinsic",
+    "aic_json_object_keys_intrinsic",
     "aic_json_object_set_intrinsic",
     "aic_json_parse_intrinsic",
     "aic_json_serde_decode_intrinsic",

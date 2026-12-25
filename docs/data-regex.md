@@ -123,6 +123,7 @@ Notes:
 
 - `MissingField` when required struct fields or enum keys are absent.
 - `InvalidType` for unknown enum tags or incompatible payload kinds.
+- `InvalidInput` for a key that is in an object twice and for a value that is nested too deep.
 
 ### Example
 

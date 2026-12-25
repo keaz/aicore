@@ -7,6 +7,7 @@
 module std.json;
 
 import std.result;
+import std.vec;
 
 /// `JsonError` is a `enum` in `std.json`.
 ///
@@ -259,6 +260,17 @@ intrinsic fn aic_json_object_set_intrinsic(object: JsonValue, key: String, value
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_json_object_get_intrinsic(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError];
 
+/// `aic_json_object_keys_intrinsic` in `std.json`: the runtime part of `object_keys`.
+///
+/// ## Example
+/// ```aic
+/// // Call `object_keys` instead.
+/// ```
+///
+/// ## Errors
+/// See `object_keys`.
+intrinsic fn aic_json_object_keys_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
+
 /// `aic_json_kind_intrinsic` in `std.json`.
 ///
 /// ## Example
@@ -507,36 +519,72 @@ fn object_empty() -> JsonValue {
     aic_json_object_empty_intrinsic()
 }
 
-/// `object_set` in `std.json`.
+/// `object_set` in `std.json`: the object with `key` set to `value`. The keys of the result are sorted.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `object_set` with module-specific arguments.
+/// import std.json;
+///
+/// fn main() -> Int {
+///     match object_set(object_empty(), "port", encode_int(80)) {
+///         Ok(object) => 0,
+///         Err(_) => 1,
+///     }
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 fn object_set(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError] {
     aic_json_object_set_intrinsic(object, key, value)
 }
 
-/// `object_get` in `std.json`.
+/// `object_get` in `std.json`: the value of `key`, or `None` if the object does not have the key.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `object_get` with module-specific arguments.
+/// import std.json;
+///
+/// fn main() -> Int {
+///     match object_get(object_empty(), "port") {
+///         Ok(Some(port)) => 1,
+///         Ok(None) => 0,
+///         Err(_) => 2,
+///     }
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidType` if `object` is no object, and `InvalidInput` if a key is in it twice.
 fn object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError] {
     aic_json_object_get_intrinsic(object, key)
+}
+
+/// `object_keys` in `std.json`: the keys of an object, in the order of its text.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+/// import std.vec;
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     let count = match parse("{\"host\": \"localhost\", \"port\": 80}") {
+///         Ok(object) => match object_keys(object) {
+///             Ok(keys) => vec.vec_len(keys),
+///             Err(_) => -1,
+///         },
+///         Err(_) => -1,
+///     };
+///     println_int(count);
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in the object twice.
+fn object_keys(object: JsonValue) -> Result[Vec[String], JsonError] {
+    aic_json_object_keys_intrinsic(object)
 }
 
 /// `kind` in `std.json`.

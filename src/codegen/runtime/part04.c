@@ -6294,6 +6294,7 @@ int64_t aic_rt_async_poll_string(int64_t op_handle, char** out_ptr, int64_t* out
 
 typedef struct {
     char* key;
+    size_t key_len;
     const char* value_ptr;
     size_t value_len;
     int64_t value_kind;

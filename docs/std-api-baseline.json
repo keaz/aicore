@@ -5299,6 +5299,11 @@
     {
       "module": "std.json",
       "kind": "fn",
+      "signature": "aic_json_object_keys_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError]"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
       "signature": "aic_json_object_set_intrinsic(object: JsonValue, key: String, value: JsonValue) -> Result[JsonValue, JsonError]"
     },
     {
@@ -5415,6 +5420,11 @@
       "module": "std.json",
       "kind": "fn",
       "signature": "object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonError]"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "object_keys(object: JsonValue) -> Result[Vec[String], JsonError]"
     },
     {
       "module": "std.json",
