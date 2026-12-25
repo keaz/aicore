@@ -1582,19 +1582,21 @@ static int aic_rt_path_is_abs_cstr(const char* path) {
 #endif
 }
 
-static void aic_rt_write_string_out(char** out_ptr, int64_t* out_len, char* owned) {
-    int64_t len = 0;
-    if (owned != NULL) {
-        len = (int64_t)strlen(owned);
-    }
+/* Hands over a text of `len` bytes, which can have a NUL byte in it. */
+static void aic_rt_write_text_out(char** out_ptr, int64_t* out_len, char* owned, size_t len) {
     if (out_len != NULL) {
-        *out_len = len;
+        *out_len = (int64_t)len;
     }
     if (out_ptr != NULL) {
         *out_ptr = owned;
     } else {
         free(owned);
     }
+}
+
+/* The same for a C string. */
+static void aic_rt_write_string_out(char** out_ptr, int64_t* out_len, char* owned) {
+    aic_rt_write_text_out(out_ptr, out_len, owned, owned == NULL ? 0 : strlen(owned));
 }
 
 static void aic_rt_write_empty_string_out(char** out_ptr, int64_t* out_len) {
@@ -3971,7 +3973,7 @@ void aic_rt_string_bytes_to_string_lossy(
         return;
     }
     if (aic_rt_string_utf8_is_valid(data_ptr, n)) {
-        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(data_ptr, n));
+        aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(data_ptr, n), n);
         return;
     }
     if (n > (SIZE_MAX - 1) / 3) {
@@ -3999,7 +4001,7 @@ void aic_rt_string_bytes_to_string_lossy(
         in_pos += 1;
     }
     out[out_pos] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
 }
 
 int64_t aic_rt_string_contains(

@@ -225,6 +225,7 @@ Notes:
 - `std.time.now` is compatibility API and intentionally deprecated in policy metadata.
 - `std.fs` public APIs delegate to runtime intrinsic wrappers (`aic_fs_*_intrinsic`) and should not be replaced with constant placeholders.
 - `std.config` composes file + JSON + env capabilities for app config loading (`load_json`, `load_env_prefix`, `get_or_default`, `require`).
+- The runtime functions for strings hand over a text with its length (`aic_rt_write_text_out`). `aic_rt_write_string_out` measures a C string, which ends at the first NUL byte, so it is only for texts that cannot have one.
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
 - `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
 - `std.crypto` provides runtime-backed primitives for MD5/SHA-256/HMAC/PBKDF2 plus hex/base64 encoding, secure random bytes, and constant-time byte comparison.

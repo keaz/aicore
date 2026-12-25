@@ -120,7 +120,7 @@ void aic_rt_string_substring(
 
     size_t part_len = end_byte - start_byte;
     char* out = aic_rt_copy_bytes(s_ptr + start_byte, part_len);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, part_len);
 }
 
 void aic_rt_string_byte_substring(
@@ -156,7 +156,7 @@ void aic_rt_string_byte_substring(
     }
     size_t part_len = (size_t)(clamped_end - clamped_start);
     char* out = aic_rt_copy_bytes(s_ptr + clamped_start, part_len);
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, part_len);
 }
 
 int64_t aic_rt_string_char_at(
@@ -190,7 +190,7 @@ int64_t aic_rt_string_char_at(
         }
         if (scalar_index == index) {
             char* out = aic_rt_copy_bytes(s_ptr + cursor, width);
-            aic_rt_write_string_out(out_ptr, out_len, out);
+            aic_rt_write_text_out(out_ptr, out_len, out, width);
             return 1;
         }
         cursor += width;
@@ -291,7 +291,7 @@ void aic_rt_string_from_char(int32_t code, char** out_ptr, int64_t* out_len) {
         buffer[n++] = (char)(0x80 | ((c >> 6) & 0x3F));
         buffer[n++] = (char)(0x80 | (c & 0x3F));
     }
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, n));
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, n), n);
 }
 
 int64_t aic_rt_bytes_byte_at(const char* data_ptr, int64_t data_len, int64_t data_cap, int64_t index) {
@@ -538,7 +538,8 @@ void aic_rt_string_trim(
     size_t start = 0;
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &end);
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, end - start));
+    size_t kept = end - start;
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
 }
 
 void aic_rt_string_trim_start(
@@ -562,7 +563,8 @@ void aic_rt_string_trim_start(
     size_t start = 0;
     size_t ignored_end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &ignored_end);
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, (size_t)s_len - start));
+    size_t kept = (size_t)s_len - start;
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr + start, kept), kept);
 }
 
 void aic_rt_string_trim_end(
@@ -586,7 +588,7 @@ void aic_rt_string_trim_end(
     size_t ignored_start = 0;
     size_t end = 0;
     aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &ignored_start, &end);
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, end));
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, end), end);
 }
 
 void aic_rt_string_to_upper(
@@ -619,7 +621,7 @@ void aic_rt_string_to_upper(
             }
         }
         out[n] = '\0';
-        aic_rt_write_string_out(out_ptr, out_len, out);
+        aic_rt_write_text_out(out_ptr, out_len, out, n);
         return;
     }
     if (n > (SIZE_MAX - 1) / 4) {
@@ -651,7 +653,7 @@ void aic_rt_string_to_upper(
         cursor += width;
     }
     out[out_cursor] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_cursor);
 }
 
 void aic_rt_string_to_lower(
@@ -684,7 +686,7 @@ void aic_rt_string_to_lower(
             }
         }
         out[n] = '\0';
-        aic_rt_write_string_out(out_ptr, out_len, out);
+        aic_rt_write_text_out(out_ptr, out_len, out, n);
         return;
     }
     if (n > (SIZE_MAX - 1) / 4) {
@@ -716,7 +718,7 @@ void aic_rt_string_to_lower(
         cursor += width;
     }
     out[out_cursor] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_cursor);
 }
 
 void aic_rt_string_replace(
@@ -748,7 +750,8 @@ void aic_rt_string_replace(
         return;
     }
     if (from_len == 0) {
-        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, (size_t)s_len));
+        size_t kept = (size_t)s_len;
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, kept), kept);
         return;
     }
 
@@ -766,7 +769,7 @@ void aic_rt_string_replace(
         cursor = (size_t)pos + from_n;
     }
     if (matches == 0) {
-        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, text_len));
+        aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, text_len), text_len);
         return;
     }
 
@@ -815,7 +818,7 @@ void aic_rt_string_replace(
         in_pos = match_start + from_n;
     }
     out[out_pos] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
 }
 
 void aic_rt_string_repeat(
@@ -863,7 +866,7 @@ void aic_rt_string_repeat(
         pos += n;
     }
     out[out_bytes] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_bytes);
 }
 
 static int64_t aic_rt_string_parse_int_error(const char* message, char** out_err_ptr, int64_t* out_err_len) {
@@ -1480,7 +1483,7 @@ void aic_rt_string_join(
         }
     }
     out[total] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, total);
 }
 
 void aic_rt_string_format(
@@ -1616,7 +1619,7 @@ void aic_rt_string_format(
         in_pos += 1;
     }
     out[out_pos] = '\0';
-    aic_rt_write_string_out(out_ptr, out_len, out);
+    aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
 }
 
 void aic_rt_path_join(

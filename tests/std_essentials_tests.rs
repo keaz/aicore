@@ -619,3 +619,60 @@ fn panics_inside_std_have_no_entry_file_location() {
         "{in_entry}"
     );
 }
+
+/// A `String` can have a NUL character, and a text does not end there.
+#[test]
+fn string_functions_keep_the_text_after_a_nul_character() {
+    let source = r#"
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+fn show(label: String, text: String) -> () effects { io } capabilities { io } {
+    let visible = replace(text, "\0", "0");
+    let length = byte_length(text);
+    println_str(f"{label} {length} {visible}");
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = " a\0b ";
+    show("format", f"<{text}>");
+    show("trim", trim(text));
+    show("start", trim_start(text));
+    show("end", trim_end(text));
+    show("upper", to_upper(text));
+    show("lower", to_lower(text));
+    show("replace", replace(text, "b", "c\0"));
+    show("same", replace(text, "x", "y"));
+    show("empty", replace(text, "", "y"));
+    show("repeat", repeat(text, 2));
+    show("substring", substring(text, 1, 4));
+    show("bytes", bytes.byte_substring(text, 1, 4));
+    show("join", join([text, "c"], "\0"));
+    match char_at(text, 2) { Some(one) => show("char_at", one), None => () };
+    match char_at(text, 3) { Some(one) => show("char_at", one), None => () };
+    0
+}
+"#;
+    assert_eq!(
+        run_ok(source, &[]).lines().collect::<Vec<_>>(),
+        [
+            "format 7 < a0b >",
+            "trim 3 a0b",
+            "start 4 a0b ",
+            "end 4  a0b",
+            "upper 5  A0B ",
+            "lower 5  a0b ",
+            "replace 6  a0c0 ",
+            "same 5  a0b ",
+            "empty 5  a0b ",
+            "repeat 10  a0b  a0b ",
+            "substring 3 a0b",
+            "bytes 3 a0b",
+            "join 7  a0b 0c",
+            "char_at 1 0",
+            "char_at 1 b",
+        ]
+    );
+}
