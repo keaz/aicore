@@ -95,7 +95,8 @@
             "message",
             "replacement",
             "start",
-            "end"
+            "end",
+            "confidence"
           ],
           "properties": {
             "message": {
@@ -120,6 +121,14 @@
                 "null"
               ],
               "minimum": 0
+            },
+            "confidence": {
+              "type": "string",
+              "enum": [
+                "certain",
+                "guess"
+              ],
+              "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
             }
           },
           "additionalProperties": false

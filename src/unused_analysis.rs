@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
-use crate::diagnostics::{attach_line_columns_with_source, Diagnostic, SuggestedFix};
+use crate::diagnostics::{attach_line_columns_with_source, Confidence, Diagnostic, SuggestedFix};
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
@@ -147,6 +147,7 @@ fn unused_imports(
             replacement: Some(String::new()),
             start: Some(place.start),
             end: Some(place.end),
+            confidence: Confidence::Certain,
         })
     });
     warnings.collect()
@@ -290,6 +291,7 @@ fn clause_without(source: &str, func: &ir::Function, unused: &[&String]) -> Opti
         replacement: Some(replacement),
         start: Some(start + from),
         end: Some(start + to),
+        confidence: Confidence::Certain,
     })
 }
 
@@ -885,6 +887,7 @@ impl<'a> VariableAnalyzer<'a> {
                     replacement: Some(text.clone()),
                     start: Some(span.start),
                     end: Some(span.end),
+                    confidence: Confidence::Certain,
                 });
             }
             self.diagnostics.push(diagnostic);

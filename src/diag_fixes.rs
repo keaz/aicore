@@ -3,14 +3,14 @@ use std::fs;
 
 use serde::{Deserialize, Serialize};
 
-use crate::diagnostics::{Diagnostic, Severity, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, Severity, SuggestedFix};
 
 const SAFE_FIX_CODES: &[&str] = &[
-    "E1006", "E1024", "E1033", "E1034", "E1041", "E1044", "E1062", "E1108", "E1208", "E1214",
-    "E1218", "E1228", "E1230", "E1231", "E1232", "E1246", "E1247", "E1248", "E1249", "E1290",
-    "E1300", "E1301", "E1304", "E1313", "E1322", "E1323", "E1324", "E1325", "E1326", "E1345",
-    "E1377", "E2001", "E2005", "E2009", "E2016", "E2021", "E2030", "E2102", "E6004", "E6006",
-    "E6008",
+    "E0001", "E0008", "E1006", "E1024", "E1033", "E1034", "E1041", "E1044", "E1062", "E1108",
+    "E1208", "E1213", "E1214", "E1218", "E1228", "E1229", "E1230", "E1231", "E1232", "E1246",
+    "E1247", "E1248", "E1249", "E1290", "E1300", "E1301", "E1304", "E1313", "E1322", "E1323",
+    "E1324", "E1325", "E1326", "E1345", "E1377", "E2001", "E2005", "E2009", "E2016", "E2021",
+    "E2030", "E2102", "E6004", "E6006", "E6008",
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 
@@ -31,6 +31,7 @@ pub struct FixEdit {
 /// Why `apply-fixes` left a diagnostic unfixed.
 pub const SKIP_NO_FIX: &str = "no-fix";
 pub const SKIP_UNSAFE_FIX: &str = "unsafe-fix";
+pub const SKIP_GUESS: &str = "guess";
 pub const SKIP_CONFLICT: &str = "conflict";
 
 /// An error or warning that a fix run does not fix.
@@ -43,8 +44,9 @@ pub struct SkippedFix {
     pub end: Option<usize>,
     /// `no-fix`: the diagnostic has no machine-applicable fix (none, or one
     /// without a source range). `unsafe-fix`: its code is not on the list
-    /// of fixes that `apply-fixes` applies. `conflict`: its edits overlap
-    /// another fix, so the run wrote nothing.
+    /// of fixes that `apply-fixes` applies. `guess`: each of its fixes is only one of
+    /// several answers. `conflict`: its edits overlap another fix, so the run wrote
+    /// nothing.
     pub reason: String,
 }
 
@@ -99,8 +101,9 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
             if !SAFE_FIX_CODES.contains(&diag.code.as_str()) {
                 return Vec::new();
             }
-            diag.suggested_fixes
-                .iter()
+            let fixes = diag.suggested_fixes.iter();
+            fixes
+                .filter(|fix| fix.confidence == Confidence::Certain)
                 .filter_map(|fix| {
                     candidate_fix_from_diagnostic(primary_span.file.as_str(), index, diag, fix)
                 })
@@ -185,18 +188,21 @@ pub fn collect_safe_fix_plan(diagnostics: &[Diagnostic]) -> FixPlan {
         .enumerate()
         .filter(|(_, diag)| !matches!(diag.severity, Severity::Note))
         .filter_map(|(index, diag)| {
-            let reason =
-                if conflicted.contains(&index) {
-                    SKIP_CONFLICT
-                } else if !diag.suggested_fixes.iter().any(|fix| {
-                    fix.start.is_some() && fix.end.is_some() && fix.replacement.is_some()
-                }) {
-                    SKIP_NO_FIX
-                } else if !SAFE_FIX_CODES.contains(&diag.code.as_str()) {
-                    SKIP_UNSAFE_FIX
-                } else {
-                    return None;
-                };
+            let has_place = |fix: &&SuggestedFix| {
+                fix.start.is_some() && fix.end.is_some() && fix.replacement.is_some()
+            };
+            let mut fixes = diag.suggested_fixes.iter().filter(has_place).peekable();
+            let reason = if conflicted.contains(&index) {
+                SKIP_CONFLICT
+            } else if fixes.peek().is_none() {
+                SKIP_NO_FIX
+            } else if !SAFE_FIX_CODES.contains(&diag.code.as_str()) {
+                SKIP_UNSAFE_FIX
+            } else if fixes.all(|fix| fix.confidence == Confidence::Guess) {
+                SKIP_GUESS
+            } else {
+                return None;
+            };
             Some(skipped_fix(diag, reason))
         })
         .collect();
@@ -510,7 +516,10 @@ fn extract_named_clause(text: &str, keyword: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{diagnostics::SuggestedFix, span::Span};
+    use crate::{
+        diagnostics::{Confidence, SuggestedFix},
+        span::Span,
+    };
 
     use super::{
         apply_safe_fixes, apply_text_edits, collect_safe_fix_plan, FixEdit, SKIP_CONFLICT,
@@ -530,6 +539,7 @@ mod tests {
                 replacement: replacement.map(str::to_string),
                 start: Some(start),
                 end: Some(end),
+                confidence: Confidence::Certain,
             },
         )
     }
@@ -677,6 +687,7 @@ mod tests {
             replacement: Some(";".to_string()),
             start: Some(insert_at),
             end: Some(insert_at),
+            confidence: Confidence::Certain,
         })];
 
         let response = apply_safe_fixes(&diagnostics, false).expect("apply fixes");
@@ -753,6 +764,7 @@ mod tests {
             replacement: Some("None => 0,".to_string()),
             start: None,
             end: None,
+            confidence: Confidence::Certain,
         })];
         let response = apply_safe_fixes(&rangeless, true).expect("dry run");
         assert!(!response.ok);

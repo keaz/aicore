@@ -151,9 +151,10 @@
           "enum": [
             "no-fix",
             "unsafe-fix",
+            "guess",
             "conflict"
           ],
-          "description": "`no-fix`: the diagnostic has no machine-applicable fix. `unsafe-fix`: its code is not on the list of fixes that apply-fixes applies. `conflict`: its edits overlap another fix, so the run wrote nothing."
+          "description": "`no-fix`: the diagnostic has no machine-applicable fix. `unsafe-fix`: its code is not on the list of fixes that apply-fixes applies. `guess`: each fix of the diagnostic has the confidence `guess`. `conflict`: its edits overlap another fix, so the run wrote nothing."
         }
       }
     },
@@ -250,7 +251,8 @@
               "message",
               "replacement",
               "start",
-              "end"
+              "end",
+              "confidence"
             ],
             "properties": {
               "message": {
@@ -275,6 +277,14 @@
                   "null"
                 ],
                 "minimum": 0
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "certain",
+                  "guess"
+                ],
+                "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
               }
             }
           }

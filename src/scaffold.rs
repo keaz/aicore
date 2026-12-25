@@ -5,7 +5,7 @@ use crate::ast::Item;
 use crate::default_values::{default_value, TYPES_WITH_VALUE};
 use crate::formatter::format_source;
 use crate::parser;
-use crate::typecheck::foreign_primitive_type_name;
+use crate::std_names::type_named;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FieldSpec {
@@ -366,7 +366,7 @@ fn default_expression_for_return_type(return_type: &str) -> anyhow::Result<Strin
     };
     match default_value(&function.ret_type, &mut |_| Ok(None))? {
         Some(value) => Ok(value),
-        None => match foreign_primitive_type_name(return_type) {
+        None => match type_named(return_type) {
             Some(own) => bail!("unsupported return type `{return_type}`; write `{own}`"),
             None => bail!(
                 "unsupported return type `{return_type}` for compile-clean fn scaffold; there are default values for {TYPES_WITH_VALUE}"

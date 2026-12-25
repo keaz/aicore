@@ -431,6 +431,7 @@ impl Checker<'_> {
             replacement: Some(value.to_string()),
             start: Some(span.start + start),
             end: Some(span.start + end + 1),
+            confidence: Confidence::Certain,
         })
     }
 
@@ -448,6 +449,7 @@ impl Checker<'_> {
             replacement: Some(self.span_text(value)?.to_string()),
             start: Some(whole.start),
             end: Some(whole.end),
+            confidence: Confidence::Certain,
         })
     }
 

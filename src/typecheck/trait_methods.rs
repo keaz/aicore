@@ -782,8 +782,7 @@ impl Checker<'_> {
                 message: "end the method with `;`".to_string(),
                 replacement: Some(";".to_string()),
                 start: Some(method.body.span.start),
-                end: Some(method.body.span.end),
-            }),
+                end: Some(method.body.span.end), confidence: Confidence::Certain, }),
         );
     }
 

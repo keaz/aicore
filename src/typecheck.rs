@@ -9,7 +9,7 @@ use crate::ast::{
 use crate::const_eval::IntKind;
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::derive::Derives;
-use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::effect_names::{EffectIndex, EffectNames};
 use crate::ir;
 use crate::lexer::{self, TokenKind};
@@ -38,6 +38,7 @@ mod effect_mismatch;
 mod effect_names;
 mod fn_effects;
 mod for_loops;
+mod foreign_operators;
 mod generic_parts;
 mod hidden_items;
 mod impl_checks;
@@ -724,6 +725,8 @@ struct Checker<'a> {
     /// The effects that the fixes of `E2016` write into a type, by its file and place.
     effects_of_fixes: BTreeMap<(String, usize), Effects>,
     wrong_arguments: Vec<number_types::WrongArgument>,
+    /// The results of the check that runs are not kept (`errors_of`).
+    is_trial: bool,
     drops: drop_effects::DropsInCheck,
     changes: change_effect::ChangesInCheck,
     capability_uses: BTreeMap<ir::SymbolId, Vec<capabilities::Use>>,
@@ -1617,6 +1620,7 @@ impl<'a> Checker<'a> {
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
             wrong_arguments: Vec::new(),
+            is_trial: false,
             drops: drop_effects::DropsInCheck::default(),
             changes: change_effect::ChangesInCheck::default(),
             capability_uses: BTreeMap::new(),
@@ -2372,12 +2376,12 @@ impl<'a> Checker<'a> {
                 }
             }
             Some(suggested) => {
-                diag = diag.with_help(format!("did you mean '{}'?", suggested));
+                diag = self.with_other_type(diag, written, &suggested, span);
             }
             None => {
-                diag = diag.with_help(
+                diag = diag.with_help(crate::std_names::help_for_type(written).unwrap_or(
                     "use a builtin type, a generic parameter, or an imported struct, enum, trait, or type alias",
-                );
+                ));
             }
         }
         self.diagnostics.push(diag);
@@ -2501,35 +2505,20 @@ impl<'a> Checker<'a> {
         self.source.as_deref()?.get(span.start..span.end)
     }
 
-    /// Adds "did you mean" help to `diag` and, when `range` locates the
-    /// misspelled text in the current file, a fix that replaces it.
-    fn with_did_you_mean(
-        diag: Diagnostic,
-        wrong: &str,
-        suggested: &str,
-        range: Option<(usize, usize)>,
-    ) -> Diagnostic {
-        let mut diag = diag.with_help(format!("did you mean '{}'?", suggested));
-        if let Some((start, end)) = range {
-            diag = diag.with_fix(SuggestedFix {
-                message: format!("replace '{}' with '{}'", wrong, suggested),
-                replacement: Some(suggested.to_string()),
-                start: Some(start),
-                end: Some(end),
-            });
-        }
-        diag
-    }
-
     /// When `module` is not imported in the current scope, adds help and a
     /// fix that inserts `import <module>;`.
-    fn with_import_fix(&self, diag: Diagnostic, module: &str) -> Diagnostic {
+    fn with_import_fix(
+        &self,
+        diag: Diagnostic,
+        module: &str,
+        confidence: Confidence,
+    ) -> Diagnostic {
         if self.module_is_imported_in_current_scope(module) {
             return diag;
         }
         let diag = diag.with_help(format!("add `import {};`", module));
         match self.import_fix(module) {
-            Some(fix) => diag.with_fix(fix),
+            Some(fix) => diag.with_fix(SuggestedFix { confidence, ..fix }),
             None => diag,
         }
     }
@@ -2566,258 +2555,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Reports E1218 for an unknown call target, with a std alias
-    /// (`println` -> `println_str`) or the closest visible function name.
-    fn report_unknown_callable(
-        &mut self,
-        rendered_path: &str,
-        callee: &ir::Expr,
-        args: &[ir::Expr],
-        locals: &BTreeMap<String, String>,
-    ) {
-        if let Some(local_ty) = locals.get(rendered_path) {
-            // `x(2)` where `x` is a local that is not a function value.
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1218",
-                    format!(
-                        "cannot call '{}': it is a local binding of type '{}', not a function",
-                        rendered_path, local_ty
-                    ),
-                    self.file,
-                    callee.span,
-                )
-                .with_help("only functions and values of type `Fn(..) -> ..` can be called"),
-            );
-            self.explain_reference(&[local_ty]);
-            return;
-        }
-        if self.report_crate_hidden_variant(rendered_path, true, callee.span)
-            || self.is_misplaced_old(rendered_path, callee.span)
-        {
-            return;
-        }
-        let mut diag = Diagnostic::error(
-            "E1218",
-            format!("unknown callable '{}'", rendered_path),
-            self.file,
-            callee.span,
-        );
-        if let Some(diag) = self.with_testing_import(diag.clone(), rendered_path) {
-            self.diagnostics.push(diag);
-            return;
-        }
-        let written = self
-            .span_text(callee.span)
-            .map(|text| text.to_string())
-            .filter(|text| text.replace("::", ".") == rendered_path.replace("::", "."));
-        let callee_range = written
-            .as_ref()
-            .map(|_| (callee.span.start, callee.span.end));
-        let arg_type = args
-            .first()
-            .and_then(|arg| Self::shallow_expr_type(arg, locals));
-        let alias = written
-            .as_deref()
-            .and_then(|text| crate::suggest::std_callable_alias(text, arg_type.as_deref()))
-            .or_else(|| crate::suggest::std_callable_alias(rendered_path, arg_type.as_deref()));
-        if let Some(alias) = alias {
-            diag = Self::with_did_you_mean(
-                diag,
-                written.as_deref().unwrap_or(rendered_path),
-                alias.replacement,
-                callee_range,
-            );
-            if let Some(module) = alias.module {
-                diag = self.with_import_fix(diag, module);
-            }
-            self.diagnostics.push(diag);
-            return;
-        }
-        if let Some(reason) = self.missing_core_member(rendered_path) {
-            diag = diag.with_help(reason);
-        } else if !rendered_path.contains('.') {
-            let mut candidates = self
-                .resolution
-                .visible_functions
-                .iter()
-                .map(String::as_str)
-                .filter(|name| !name.starts_with("aic_") && !name.contains("::"))
-                .collect::<BTreeSet<_>>();
-            for (name, ty) in locals {
-                if parse_fn_type(ty).is_some() {
-                    candidates.insert(name.as_str());
-                }
-            }
-            if let Some(suggested) = crate::suggest::closest_name(rendered_path, candidates) {
-                diag = Self::with_did_you_mean(diag, rendered_path, &suggested, callee_range);
-            }
-        }
-        self.diagnostics.push(diag);
-    }
-
-    /// Reports E1208 for an unknown variable, suggesting the closest local,
-    /// constant or visible function.
-    fn report_unknown_symbol(
-        &mut self,
-        name: &str,
-        span: crate::span::Span,
-        locals: &BTreeMap<String, String>,
-    ) {
-        if self.report_crate_hidden_variant(name, true, span) {
-            return;
-        }
-        let diag = Diagnostic::error(
-            "E1208",
-            format!("unknown symbol '{}'", name),
-            self.file,
-            span,
-        );
-        let candidates = locals
-            .keys()
-            .map(String::as_str)
-            .chain(self.const_types.keys().map(String::as_str))
-            .chain(
-                self.resolution
-                    .visible_functions
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|candidate| {
-                        !candidate.starts_with("aic_") && !candidate.contains("::")
-                    }),
-            )
-            .collect::<BTreeSet<_>>();
-        let diag = match crate::suggest::closest_name(name, candidates) {
-            Some(suggested) => {
-                let range = self.identifier_range_in(span, name, false);
-                Self::with_did_you_mean(diag, name, &suggested, range)
-            }
-            None => diag,
-        };
-        self.diagnostics.push(diag);
-    }
-
-    /// Reports E1228 for an unknown method, with a std alias
-    /// (`to_uppercase` -> `to_upper`, `n.to_string()` ->
-    /// `int_to_string(n)`) or the closest method of the receiver type.
-    fn report_unknown_method(
-        &mut self,
-        base: &ir::Expr,
-        field: &str,
-        args: &[ir::Expr],
-        receiver_ty: &str,
-        call_expr: &ir::Expr,
-    ) {
-        // The receiver's own error was already reported.
-        if receiver_ty == "<?>" && self.error_count() > 0 {
-            return;
-        }
-        let receiver_base = match projection::is_projection(receiver_ty) {
-            true => receiver_ty.to_string(),
-            false => base_type_name(receiver_ty).to_string(),
-        };
-        let mut diag = Diagnostic::error(
-            "E1228",
-            format!(
-                "unknown method '{}.{}' for receiver type '{}'",
-                receiver_base, field, receiver_ty
-            ),
-            self.file,
-            call_expr.span,
-        );
-        let method_region = crate::span::Span::new(base.span.end, call_expr.span.end);
-        let method_range = self.identifier_range_in(method_region, field, false);
-        let std_module = match receiver_base.as_str() {
-            "Vec" => Some("std.vec"),
-            "Map" => Some("std.map"),
-            "Set" => Some("std.set"),
-            "String" => Some("std.string"),
-            "Bytes" => Some("std.bytes"),
-            "Deque" => Some("std.deque"),
-            _ => None,
-        };
-        match crate::suggest::std_method_alias(&receiver_base, field) {
-            Some(crate::suggest::StdMethodAlias::Method(replacement, module)) => {
-                diag = Self::with_did_you_mean(diag, field, replacement, method_range);
-                if let Some(module) = module.or(std_module) {
-                    diag = self.with_import_fix(diag, module);
-                }
-                self.diagnostics.push(diag);
-                return;
-            }
-            Some(crate::suggest::StdMethodAlias::Function(function, module)) => {
-                diag = diag.with_help(format!(
-                    "'{}' has no method '{}'; call `{}(..)` instead",
-                    receiver_base, field, function
-                ));
-                if let (true, Some(receiver_text)) = (args.is_empty(), self.span_text(base.span)) {
-                    let replacement = format!("{}({})", function, receiver_text);
-                    diag = diag.with_fix(SuggestedFix {
-                        message: format!("replace the method call with `{}`", replacement),
-                        replacement: Some(replacement),
-                        start: Some(call_expr.span.start),
-                        end: Some(call_expr.span.end),
-                    });
-                }
-                if let Some(module) = module {
-                    diag = self.with_import_fix(diag, module);
-                }
-                self.diagnostics.push(diag);
-                return;
-            }
-            Some(crate::suggest::StdMethodAlias::Help(help)) => {
-                self.diagnostics.push(diag.with_help(help));
-                return;
-            }
-            None => {}
-        }
-        if let Some(core) = CoreTrait::from_method(field) {
-            if let Some(diag) = self.core_method_help(core, receiver_ty, &diag) {
-                self.diagnostics.push(diag);
-                return;
-            }
-        }
-        let prefix = format!("{}::", receiver_base);
-        let mut candidates = self
-            .functions
-            .keys()
-            .filter_map(|key| key.strip_prefix(prefix.as_str()))
-            .map(str::to_string)
-            .collect::<BTreeSet<_>>();
-        if let Some(module) = std_module {
-            if self.module_is_imported_in_current_scope(module) {
-                let alias = module.rsplit('.').next().unwrap_or(module);
-                let module_prefix = format!("{alias}_");
-                for ((fn_module, name), sig) in &self.module_functions {
-                    if fn_module != module || name.starts_with("aic_") {
-                        continue;
-                    }
-                    let takes_receiver = sig.params.first().is_some_and(|param| {
-                        base_type_name(&self.normalize_type(param)) == receiver_base
-                    });
-                    if takes_receiver {
-                        let method = name.strip_prefix(&module_prefix).unwrap_or(name);
-                        candidates.insert(method.to_string());
-                    }
-                }
-            }
-        }
-        match crate::suggest::closest_name(field, candidates.iter().map(String::as_str)) {
-            Some(suggested) => {
-                diag = Self::with_did_you_mean(diag, field, &suggested, method_range);
-            }
-            None => {
-                let help =
-                    "define an inherent method or add a trait bound that declares this method";
-                let bound = self.bound_with_member(receiver_ty, field);
-                diag = diag.with_help(bound.unwrap_or_else(|| help.to_string()));
-            }
-        }
-        self.diagnostics.push(diag);
-    }
-
     fn closest_type_name(&self, name: &str) -> Option<String> {
-        if let Some(mapped) = foreign_primitive_type_name(name) {
+        if let Some(mapped) = crate::std_names::type_named(name) {
             return Some(mapped.to_string());
         }
         let mut candidates: BTreeSet<String> = BUILTIN_TYPE_NAMES
@@ -5445,6 +5184,7 @@ impl<'a> Checker<'a> {
                 replacement: Some(format!("effects {{ {} }}", effects_text)),
                 start: Some(start),
                 end: Some(end),
+                confidence: Confidence::Certain,
             });
         }
 
@@ -5477,6 +5217,7 @@ impl<'a> Checker<'a> {
             replacement: Some(replacement),
             start: Some(insert),
             end: Some(insert),
+            confidence: Confidence::Certain,
         })
     }
 
@@ -5519,6 +5260,7 @@ impl<'a> Checker<'a> {
                 replacement: Some(format!("capabilities {{ {} }}", capabilities_text)),
                 start: Some(start),
                 end: Some(end),
+                confidence: Confidence::Certain,
             });
         }
 
@@ -5532,6 +5274,7 @@ impl<'a> Checker<'a> {
                 replacement: Some(format!(" capabilities {{ {} }}", capabilities_text)),
                 start: Some(insert),
                 end: Some(insert),
+                confidence: Confidence::Certain,
             });
         }
 
@@ -5559,6 +5302,7 @@ impl<'a> Checker<'a> {
             replacement: Some(replacement),
             start: Some(insert),
             end: Some(insert),
+            confidence: Confidence::Certain,
         })
     }
 
@@ -6172,6 +5916,7 @@ impl<'a> Checker<'a> {
                             rhs: expr,
                             rhs_ty: &expr_ty,
                             expected: Some(&target_ty),
+                            locals: None,
                         };
                         self.help_with_operands(known, &operands);
                         expr_ty = result;
@@ -7292,6 +7037,7 @@ impl<'a> Checker<'a> {
                 total.closure_depth -= 1;
             }
         }
+        self.help_with_foreign_operator(expr, diagnostics_start);
         if matches!(
             expr.kind,
             ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
@@ -7768,6 +7514,23 @@ impl<'a> Checker<'a> {
                 }
                 if let ir::ExprKind::FieldAccess { base, field } = &callee.kind {
                     if !is_dereference(field) && !self.is_module_qualified_callee(callee, locals) {
+                        let call = unknown_names::UnknownCall {
+                            args,
+                            arg_names,
+                            locals,
+                            allowed_effects,
+                            contract_mode,
+                            span: expr.span,
+                        };
+                        if self.report_name_before_dot(base, field, locals, Some(&call)) {
+                            return self.check_args_of_unknown(
+                                args,
+                                locals,
+                                allowed_effects,
+                                ctx,
+                                contract_mode,
+                            );
+                        }
                         return self.check_method_call(
                             base,
                             field,
@@ -8172,29 +7935,21 @@ impl<'a> Checker<'a> {
                         .map(|s| s.contains(&name))
                         .unwrap_or(false);
                     if !has_symbol {
-                        let mut diag = Diagnostic::error(
-                            "E1218",
-                            format!("unknown callable '{}'", rendered_path),
-                            self.file,
-                            callee.span,
+                        let call = unknown_names::UnknownCall {
+                            args,
+                            arg_names,
+                            locals,
+                            allowed_effects,
+                            contract_mode,
+                            span: expr.span,
+                        };
+                        self.report_unknown_function_of(
+                            &module,
+                            &name,
+                            callee,
+                            &rendered_path,
+                            &call,
                         );
-                        let exported = self
-                            .resolution
-                            .module_functions
-                            .get(&module)
-                            .map(|names| {
-                                names
-                                    .iter()
-                                    .map(String::as_str)
-                                    .filter(|candidate| !candidate.starts_with("aic_"))
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        if let Some(suggested) = crate::suggest::closest_name(&name, exported) {
-                            let range = self.identifier_range_in(callee.span, &name, true);
-                            diag = Self::with_did_you_mean(diag, &name, &suggested, range);
-                        }
-                        self.diagnostics.push(diag);
                         return self.check_args_of_unknown(
                             args,
                             locals,
@@ -8271,7 +8026,7 @@ impl<'a> Checker<'a> {
                                 .first()
                                 .cloned()
                                 .unwrap_or_else(|| "module.path".to_string());
-                            let mut diagnostic = Diagnostic::error(
+                            let diagnostic = Diagnostic::error(
                                 "E2102",
                                 format!(
                                     "symbol '{}' is not available without an explicit import",
@@ -8279,14 +8034,23 @@ impl<'a> Checker<'a> {
                                 ),
                                 self.file,
                                 callee.span,
-                            )
-                            .with_help(format!("add `import {};`", import_hint));
-                            // Only one module defines it: importing that
-                            // module is the fix. With several, the choice
-                            // is the author's.
-                            if let [module] = modules.as_slice() {
-                                diagnostic = self.with_missing_import_fix(diagnostic, module);
-                            }
+                            );
+                            // The import makes `range(0, n)` right, and no other call.
+                            let answer = match args.len() {
+                                2 => Err(diagnostic),
+                                _ => self.with_loop_range(diagnostic, &name, args, expr.span),
+                            };
+                            let diagnostic = answer.unwrap_or_else(|error| {
+                                let error =
+                                    error.with_help(format!("add `import {};`", import_hint));
+                                // Only one module defines it: importing that
+                                // module is the fix. With several, the choice
+                                // is the author's.
+                                match modules.as_slice() {
+                                    [module] => self.with_missing_import_fix(error, module),
+                                    _ => error,
+                                }
+                            });
                             self.diagnostics.push(diagnostic);
                             return self.check_args_of_unknown(
                                 args,
@@ -8818,7 +8582,7 @@ impl<'a> Checker<'a> {
                         .collect::<Vec<_>>();
 
                     if args.len() != sig.params.len() {
-                        self.diagnostics.push(Diagnostic::error(
+                        let error = Diagnostic::error(
                             "E1213",
                             format!(
                                 "function '{}' expects {} args, got {}",
@@ -8828,7 +8592,12 @@ impl<'a> Checker<'a> {
                             ),
                             self.file,
                             expr.span,
-                        ));
+                        );
+                        let error =
+                            match self.with_loop_range(error, &rendered_path, args, expr.span) {
+                                Ok(error) | Err(error) => error,
+                            };
+                        self.diagnostics.push(error);
                     }
 
                     if !sig.generic_params.is_empty() {
@@ -8992,6 +8761,22 @@ impl<'a> Checker<'a> {
                                 (param_idx, &args[*arg_idx]),
                                 expected,
                                 &observed_ty,
+                            );
+                            let call = unknown_names::UnknownCall {
+                                args,
+                                arg_names,
+                                locals,
+                                allowed_effects,
+                                contract_mode,
+                                span: expr.span,
+                            };
+                            let types = (expected.as_str(), observed_ty.as_str());
+                            let error = self.with_other_function(
+                                error,
+                                &rendered_path,
+                                *arg_idx,
+                                types,
+                                &call,
                             );
                             self.push_type_mismatch_at(
                                 expected,
@@ -9665,7 +9450,15 @@ impl<'a> Checker<'a> {
                     }
                 }
 
-                self.report_unknown_callable(&rendered_path, callee, args, locals);
+                let call = unknown_names::UnknownCall {
+                    args,
+                    arg_names,
+                    locals,
+                    allowed_effects,
+                    contract_mode,
+                    span: expr.span,
+                };
+                self.report_unknown_callable(&rendered_path, callee, &call);
                 self.check_args_of_unknown(args, locals, allowed_effects, ctx, contract_mode)
             }
             ir::ExprKind::Closure {
@@ -10485,6 +10278,7 @@ impl<'a> Checker<'a> {
                     rhs,
                     rhs_ty: &right_ty,
                     expected: expected_ty,
+                    locals: Some(&*locals),
                 };
                 self.help_with_operands(known, &operands);
                 self.check_constant_arithmetic_overflow(expr, *op, lhs, rhs, &ty);
@@ -11104,6 +10898,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                if field != DEREF_FIELD && self.report_name_before_dot(base, field, locals, None) {
+                    return "<?>".to_string();
+                }
                 if field == DEREF_FIELD {
                     let base_ty =
                         self.check_expr(base, locals, allowed_effects, ctx, contract_mode);
@@ -11372,7 +11169,9 @@ impl<'a> Checker<'a> {
                 self.diagnostics.push(diag);
                 return "<?>".to_string();
             }
-            if let Some(suggested) =
+            if unknown_names::std_module_of_methods(base_type_name(&base_ty_norm)).is_some() {
+                diag = self.with_method_for_field(diag, &base_ty_norm, field, span);
+            } else if let Some(suggested) =
                 crate::suggest::closest_name(field, info.fields.keys().map(String::as_str))
             {
                 let range = self.identifier_range_in(span, field, true);
@@ -11388,12 +11187,14 @@ impl<'a> Checker<'a> {
         if self.report_hidden_type_of_value(base_ty, span) {
             return "<?>".to_string();
         }
-        self.diagnostics.push(Diagnostic::error(
+        let error = Diagnostic::error(
             "E1229",
             format!("field access requires struct type, found '{}'", base_ty),
             self.file,
             span,
-        ));
+        );
+        let error = self.with_method_for_field(error, &base_ty_norm, field, span);
+        self.diagnostics.push(error);
         "<?>".to_string()
     }
 
@@ -11611,6 +11412,7 @@ impl<'a> Checker<'a> {
                         replacement: Some((*module).clone()),
                         start: Some(start),
                         end: Some(end),
+                        confidence: Confidence::Certain,
                     }),
                     None => diag,
                 }
@@ -12065,7 +11867,16 @@ impl<'a> Checker<'a> {
                 expected_ty,
             );
         }
-        self.report_unknown_method(base, field, args, &receiver_ty, call_expr);
+        let with_receiver: Vec<ir::Expr> = std::iter::once(base).chain(args).cloned().collect();
+        let call = unknown_names::UnknownCall {
+            args: &with_receiver,
+            arg_names,
+            locals,
+            allowed_effects,
+            contract_mode,
+            span: call_expr.span,
+        };
+        self.report_unknown_method(base, field, &receiver_ty, &call);
         self.check_args_of_unknown(args, locals, allowed_effects, ctx, contract_mode)
     }
 
@@ -14717,6 +14528,7 @@ impl<'a> Checker<'a> {
             replacement: Some(replacement),
             start: Some(after_arms),
             end: Some(end),
+            confidence: Confidence::Certain,
         })
     }
 
@@ -18176,36 +17988,6 @@ const BUILTIN_TYPE_NAMES: &[&str] = &[
     "USize",
     "UInt",
 ];
-
-/// Maps primitive type spellings from other languages to AICore names.
-pub(crate) fn foreign_primitive_type_name(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "i8" => "Int8",
-        "i16" => "Int16",
-        "i32" | "I32" => "Int32",
-        "i64" | "I64" => "Int64",
-        "i128" | "I128" => "Int128",
-        "u8" | "U8" => "UInt8",
-        "u16" | "U16" => "UInt16",
-        "u32" | "U32" => "UInt32",
-        "u64" | "U64" => "UInt64",
-        "u128" | "U128" => "UInt128",
-        "isize" => "ISize",
-        "usize" => "USize",
-        "f32" | "F32" => "Float32",
-        "f64" | "F64" | "double" => "Float64",
-        "int" | "integer" | "Integer" => "Int",
-        "float" => "Float",
-        "bool" | "boolean" | "Boolean" => "Bool",
-        "str" | "string" | "Str" => "String",
-        "char" => "Char",
-        "Unit" | "unit" | "void" | "Void" => "()",
-        "List" | "Array" => "Vec",
-        "HashMap" | "Dict" | "Dictionary" => "Map",
-        "HashSet" => "Set",
-        _ => return None,
-    })
-}
 
 /// Whether an argument has a local whose type a later use can still fix.
 fn names_open_local(args: &[ir::Expr], locals: &BTreeMap<String, String>) -> bool {

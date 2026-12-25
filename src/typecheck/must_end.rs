@@ -185,6 +185,7 @@ impl Checker<'_> {
                             replacement: Some(near),
                             start: Some(span.start),
                             end: Some(span.end),
+                            confidence: Confidence::Guess,
                         });
                     }
                 }

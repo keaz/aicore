@@ -137,12 +137,35 @@ fn fill_span_position(span: &mut DiagnosticSpan, lines: &Lines) {
     span.end_column = Some(end_column);
 }
 
+/// How sure the compiler is that a fix is what the author means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confidence {
+    /// The program means the same with the fix. `aic diag apply-fixes` applies it.
+    #[default]
+    Certain,
+    /// One of several answers, such as a name that is only spelled alike. The reader
+    /// decides.
+    Guess,
+}
+
+impl Confidence {
+    pub fn certain_if(is_certain: bool) -> Self {
+        match is_certain {
+            true => Self::Certain,
+            false => Self::Guess,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuggestedFix {
     pub message: String,
     pub replacement: Option<String>,
     pub start: Option<usize>,
     pub end: Option<usize>,
+    #[serde(default)]
+    pub confidence: Confidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

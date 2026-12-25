@@ -9954,18 +9954,25 @@ fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
     // first round of fixes, not as a cascade of the field error.
     assert!(!diagnostics.iter().any(|diag| diag["code"] == "E1204"));
 
-    for _ in 0..3 {
-        let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
-        let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
-        assert!(
-            json["conflicts"].as_array().expect("conflicts").is_empty(),
-            "{json:#}"
-        );
-        if run_aic(&["check", &path]).status.success() {
-            break;
+    let apply_fixes = || {
+        for _ in 0..3 {
+            let apply = run_aic(&["diag", "apply-fixes", &path, "--json"]);
+            let json: Value = serde_json::from_slice(&apply.stdout).expect("apply-fixes json");
+            assert!(
+                json["conflicts"].as_array().expect("conflicts").is_empty(),
+                "{json:#}"
+            );
         }
-    }
-    let rewritten = fs::read_to_string(&source_path).expect("read rewritten");
+        fs::read_to_string(&source_path).expect("read rewritten")
+    };
+    // A name with a similar spelling is a guess, which the author has to accept (#552).
+    let rewritten = apply_fixes();
+    assert!(rewritten.contains("let x = p.agee;"), "{rewritten}");
+    assert!(rewritten.contains("let y = count;"), "{rewritten}");
+    let accepted = rewritten.replace("p.agee", "p.age");
+    let accepted = accepted.replace("= count;", "= countr;");
+    fs::write(&source_path, accepted).expect("accept the guesses");
+    let rewritten = apply_fixes();
     let check = run_aic(&["check", &path]);
     assert!(
         check.status.success(),
@@ -9973,7 +9980,8 @@ fn did_you_mean_fixes_repair_misspelled_and_guessed_names() {
         String::from_utf8_lossy(&check.stdout)
     );
     for expected in [
-        "import std.io;\nimport std.string;\n",
+        "import std.io;\n",
+        "import std.string;\n",
         "let x = p.age;",
         "let y = countr;",
         "\"abc\".to_upper()",

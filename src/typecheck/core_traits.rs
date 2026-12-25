@@ -672,7 +672,7 @@ impl Checker<'_> {
                     core.method(),
                     core.name()
                 ));
-                Some(self.with_import_fix(error, core.module()))
+                Some(self.with_import_fix(error, core.module(), Confidence::Certain))
             }
             _ => None,
         }

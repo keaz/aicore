@@ -20,9 +20,9 @@ use crate::package_workflow::collect_project_sources;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
 use crate::span::Span;
+use crate::std_names::type_named;
 use crate::testgen::{emit, emitted_path};
 use crate::type_names;
-use crate::typecheck::foreign_primitive_type_name;
 
 mod clauses;
 mod project;
@@ -1246,7 +1246,7 @@ fn validate_signature_type(
                         spec.source_map.resolve_span(ty.span).span,
                         None,
                         Vec::new(),
-                        vec![match foreign_primitive_type_name(name) {
+                        vec![match type_named(name) {
                             Some(own) => format!("Write `{own}`."),
                             None => "Declare the type in project sources outside `specs/`, or correct the referenced type name.".to_string(),
                         }],

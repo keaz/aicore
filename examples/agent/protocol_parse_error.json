@@ -23,7 +23,8 @@
           "message": "insert ';' after let binding",
           "replacement": ";",
           "start": 38,
-          "end": 38
+          "end": 38,
+          "confidence": "certain"
         }
       ],
       "reasoning": {

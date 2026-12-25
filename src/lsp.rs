@@ -1302,7 +1302,8 @@ impl LspServer {
                 continue;
             };
             // The edits of one repair have the same message.
-            let mut repairs: Vec<(&str, Vec<Value>, bool)> = Vec::new();
+            let mut repairs: Vec<(&crate::diagnostics::SuggestedFix, Vec<Value>, bool)> =
+                Vec::new();
             for fix in &diag.suggested_fixes {
                 let (Some(start), Some(end), Some(replacement)) =
                     (fix.start, fix.end, fix.replacement.clone())
@@ -1314,22 +1315,23 @@ impl LspServer {
                 let edit = json!({ "range": range, "newText": replacement });
                 match repairs
                     .iter_mut()
-                    .find(|(message, ..)| *message == fix.message)
+                    .find(|(first, ..)| first.message == fix.message)
                 {
                     Some((_, edits, requested)) => {
                         edits.push(edit);
                         *requested |= is_requested;
                     }
-                    None => repairs.push((&fix.message, vec![edit], is_requested)),
+                    None => repairs.push((fix, vec![edit], is_requested)),
                 }
             }
-            for (message, edits, is_requested) in repairs {
+            for (fix, edits, is_requested) in repairs {
                 if !is_requested {
                     continue;
                 }
                 actions.push(json!({
-                    "title": format!("aic: {message}"),
+                    "title": format!("aic: {}", fix.message),
                     "kind": "quickfix",
+                    "isPreferred": fix.confidence == crate::diagnostics::Confidence::Certain,
                     "diagnostics": [lsp_diag.clone()],
                     "edit": { "changes": { uri.clone(): edits } }
                 }));

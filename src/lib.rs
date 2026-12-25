@@ -72,6 +72,7 @@ pub mod self_type;
 pub mod semantic_diff;
 pub mod session;
 pub mod span;
+mod std_names;
 pub mod std_policy;
 pub mod suggest;
 pub mod suggest_contracts;

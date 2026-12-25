@@ -365,6 +365,7 @@ impl<'a> Checker<'a> {
                 replacement: Some(replacement),
                 start: Some(start),
                 end: Some(end),
+                confidence: Confidence::Certain,
             })
         });
         if let Some(fix) = &fix {

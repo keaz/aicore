@@ -68,8 +68,7 @@ impl Parser<'_> {
                         message: "add `;`".to_string(),
                         replacement: Some(";".to_string()),
                         start: Some(after_name),
-                        end: Some(after_name),
-                    }),
+                        end: Some(after_name), confidence: Confidence::Certain, }),
                 );
                 return Some(EffectDef {
                     name,
@@ -205,6 +204,7 @@ impl Parser<'_> {
                 replacement: Some(String::new()),
                 start: Some(from),
                 end: Some(clause.end),
+                confidence: Confidence::Certain,
             }));
     }
 

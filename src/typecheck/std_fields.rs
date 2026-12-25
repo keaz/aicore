@@ -142,6 +142,7 @@ impl Checker<'_> {
                 replacement: Some("return 1".to_string()),
                 start: Some(literal.span.start),
                 end: Some(literal.span.end),
+                confidence: Confidence::Certain,
             })
     }
 

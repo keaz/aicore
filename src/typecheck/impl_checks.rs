@@ -101,6 +101,7 @@ impl Checker<'_> {
                 replacement: Some(format!("[{}]", missing.join(", "))),
                 start: Some(end),
                 end: Some(end),
+                confidence: Confidence::Certain,
             });
         }
         self.diagnostics.push(error);

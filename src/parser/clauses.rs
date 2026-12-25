@@ -36,6 +36,83 @@ impl LoopClauses {
 }
 
 impl Parser<'_> {
+    /// `fn f(a, b) -> Int`: only the author knows the types. The parser is after the name.
+    pub(super) fn parameter_without_type(&mut self, name: &str) -> Option<TypeExpr> {
+        if !self.at_kind(|k| matches!(k, TokenKind::Comma | TokenKind::RParen)) {
+            return None;
+        }
+        let message = "expected ':' after parameter name";
+        let end = self.previous_span().end;
+        self.diagnostics.push(
+            Diagnostic::error("E1023", message, self.file, self.current_span())
+                .with_help(format!("each parameter has a type: `{name}: Int`")),
+        );
+        Some(TypeExpr {
+            kind: TypeKind::Hole,
+            span: Span::new(end, end),
+        })
+    }
+
+    /// `fn f() { }` of Rust, with no type for "no result". The parser is after the `)`.
+    pub(super) fn report_function_without_result(&mut self) -> TypeExpr {
+        let end = self.previous_span().end;
+        let place = Span::new(end, end);
+        let message = "expected '->' with function return type";
+        self.diagnostics.push(
+            Diagnostic::error("E1006", message, self.file, self.current_span())
+                .with_help(
+                    "write the return type after '->': `fn name(..) -> Int`, or `-> ()` for none",
+                )
+                .with_fix(SuggestedFix {
+                    message: "write `-> ()`".to_string(),
+                    replacement: Some(" -> ()".to_string()),
+                    start: Some(end),
+                    end: Some(end),
+                    confidence: Confidence::certain_if(self.body_gives_nothing()),
+                }),
+        );
+        TypeExpr {
+            kind: TypeKind::Unit,
+            span: place,
+        }
+    }
+
+    /// Whether the body after the clauses at the parser has no value at its end, and no
+    /// `return` with one.
+    fn body_gives_nothing(&self) -> bool {
+        let kind = |at: usize| self.tokens.get(at).map_or(&TokenKind::Eof, |it| &it.kind);
+        let mut open = self.index;
+        // `effects { io } capabilities { io }`
+        while matches!(kind(open), TokenKind::KwEffects | TokenKind::KwCapabilities) {
+            while !matches!(kind(open), TokenKind::RBrace | TokenKind::Eof) {
+                open += 1;
+            }
+            open += 1;
+        }
+        if *kind(open) != TokenKind::LBrace {
+            return false;
+        }
+        let mut depth = 0usize;
+        for at in open.. {
+            match kind(at) {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace if depth == 1 => {
+                    // `{ if a { 1 } else { 2 } }`: the last inner block decides.
+                    let mut last = at - 1;
+                    while *kind(last) == TokenKind::RBrace {
+                        last -= 1;
+                    }
+                    return matches!(kind(last), TokenKind::Semi | TokenKind::LBrace);
+                }
+                TokenKind::RBrace => depth -= 1,
+                TokenKind::KwReturn if *kind(at + 1) != TokenKind::Semi => return false,
+                TokenKind::Eof => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     pub(super) fn at_decreases(&self) -> bool {
         self.at_kind(|kind| matches!(kind, TokenKind::Ident(name) if name == DECREASES))
     }
@@ -281,5 +358,45 @@ impl Parser<'_> {
             },
             span,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostics::Confidence;
+    use crate::parser::parse;
+
+    #[test]
+    fn a_function_without_a_result_type_gets_one_that_fits_its_body() {
+        use Confidence::{Certain, Guess};
+        for (body, confidence) in [
+            ("{ }", Certain),
+            ("{ g(); }", Certain),
+            ("{ for i in 0..3 { g(); } }", Certain),
+            ("{ if a { return; } }", Certain),
+            ("effects { io } capabilities { io } { g(); }", Certain),
+            ("{ a + b }", Guess),
+            ("{ if a { 1 } else { 2 } }", Guess),
+            ("{ return 1; }", Guess),
+        ] {
+            let source = format!("fn f(a: Int, b: Int) {body}\n");
+            let (_, errors) = parse(&source, "test.aic");
+            assert_eq!(errors.len(), 1, "{source}: {errors:#?}");
+            assert_eq!(errors[0].code, "E1006", "{source}");
+            let fix = &errors[0].suggested_fixes[0];
+            assert_eq!(fix.confidence, confidence, "{source}");
+            let mut fixed = source.clone();
+            let place = fix.start.expect("start")..fix.end.expect("end");
+            fixed.replace_range(place, fix.replacement.as_deref().expect("text"));
+            assert_eq!(fixed, format!("fn f(a: Int, b: Int) -> () {body}\n"));
+        }
+    }
+
+    #[test]
+    fn each_parameter_without_a_type_is_reported() {
+        let (_, errors) = parse("fn f(a, b) { a + b }", "test.aic");
+        let codes: Vec<&str> = errors.iter().map(|it| it.code.as_str()).collect();
+        assert_eq!(codes, ["E1023", "E1023", "E1006"], "{errors:#?}");
+        assert_eq!(errors[1].help, ["each parameter has a type: `b: Int`"]);
     }
 }

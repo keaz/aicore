@@ -270,7 +270,7 @@ return_type        = paren_type | "_" | dyn_type | module_path type_args? associ
 (* `a.util.Id` is the `Id` of the module `a.util`. `type_path` is the name of a struct,
    or of an enum with one of its variants. *)
 type_path          = module_path ( "::" ident )* ;
-type_args          = "[" type_list? "]" ;
+type_args          = "[" type_list "]" ;
 type_list          = type ( "," type )* ","? ;
 
 

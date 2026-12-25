@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use crate::ast::*;
 use crate::derive::{self, DERIVE};
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::lexer::{
     end_of_expression, lex, lex_template_expression, template_text_start, FloatLiteralSuffixToken,
     IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
@@ -15,6 +15,8 @@ use crate::suggest;
 
 mod clauses;
 mod effects;
+mod foreign_forms;
+mod macros;
 mod newtypes;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
@@ -447,12 +449,8 @@ fn parse_with_step_budget(
     step_budget: Option<usize>,
 ) -> (Option<Program>, Vec<Diagnostic>, ParseStats) {
     let (tokens, mut diagnostics) = lex(source, file);
-    let mut parser = Parser::new(file, tokens);
-    parser.source = source;
-    if let Some(step_budget) = step_budget {
-        parser.step_budget = step_budget;
-    }
-    let program = parser.parse_program();
+    let (mut parser, program) =
+        foreign_forms::parse(source, file, tokens, step_budget, &mut diagnostics);
     let stats = parser.stats();
     if stats.budget_exhausted {
         parser.diagnostics.push(
@@ -958,6 +956,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(format!("#[{near}]")),
                 start: Some(attr.span.start),
                 end: Some(attr.span.end),
+                confidence: Confidence::Guess,
             });
         }
     }
@@ -1173,11 +1172,13 @@ impl<'a> Parser<'a> {
         };
         self.report_derive(span, format!("cannot derive `{name}`"), help);
         if let (Some(near), Some(diagnostic)) = (near, self.diagnostics.last_mut()) {
+            let is_same = matches!(name, "PartialEq" | "PartialOrd");
             diagnostic.suggested_fixes.push(SuggestedFix {
                 message: format!("replace '{name}' with `{near}`"),
                 replacement: Some(near),
                 start: Some(span.start),
                 end: Some(span.end),
+                confidence: Confidence::certain_if(is_same),
             });
         }
     }
@@ -1478,12 +1479,13 @@ impl<'a> Parser<'a> {
         if !allow_self_receiver && !is_async {
             self.validate_test_parameters(&attrs, &params, &generics);
         }
-        let ret_type = match is_test(&attrs) && self.at_end_of_signature() {
-            true => TypeExpr {
+        let ret_type = match (self.at_end_of_signature(), is_test(&attrs)) {
+            (true, true) => TypeExpr {
                 kind: TypeKind::Unit,
                 span: self.previous_span(),
             },
-            false => {
+            (true, false) => self.report_function_without_result(),
+            (false, _) => {
                 self.expect_return_arrow("expected '->' with function return type")?;
                 self.parse_return_type()?
             }
@@ -2224,8 +2226,7 @@ impl<'a> Parser<'a> {
                         message: "remove `total`".to_string(),
                         replacement: Some(String::new()),
                         start: Some(self.current_span().start),
-                        end: self.peek(1).map(|next| next.span.start),
-                    }),
+                        end: self.peek(1).map(|next| next.span.start), confidence: Confidence::Certain, }),
                 );
                 self.bump();
             }
@@ -2602,6 +2603,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(String::new()),
                 start: Some(span.start),
                 end: Some(end),
+                confidence: Confidence::Certain,
             });
         self.diagnostics.push(error);
     }
@@ -3138,12 +3140,17 @@ impl<'a> Parser<'a> {
             let (name, name_span) = self.expect_ident("E1022", "expected parameter name")?;
             let is_repeated = params.iter().any(|p: &Param| p.name == name);
             self.refuse_repeated_name(is_repeated, "parameter", &name, name_span);
-            self.expect(
-                |k| matches!(k, TokenKind::Colon),
-                "E1023",
-                "expected ':' after parameter name",
-            )?;
-            let ty = self.parse_type()?;
+            let ty = match self.parameter_without_type(&name) {
+                Some(ty) => ty,
+                None => {
+                    self.expect(
+                        |k| matches!(k, TokenKind::Colon),
+                        "E1023",
+                        "expected ':' after parameter name",
+                    )?;
+                    self.parse_type()?
+                }
+            };
             params.push(Param {
                 name,
                 attrs,
@@ -3214,6 +3221,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(",".to_string()),
                 start: Some(param_end),
                 end: Some(param_end),
+                confidence: Confidence::Certain,
             }),
         );
         true
@@ -3463,17 +3471,20 @@ impl<'a> Parser<'a> {
                     message: "replace '<' with '['".to_string(),
                     replacement: Some("[".to_string()),
                     start: Some(open.start),
-                    end: Some(open.end),
-                })
+                    end: Some(open.end), confidence: Confidence::Certain, })
                 .with_fix(SuggestedFix {
                     message: "replace '>' with ']'".to_string(),
                     replacement: Some("]".to_string()),
                     start: Some(close),
-                    end: Some(close + 1),
-                }),
+                    end: Some(close + 1), confidence: Confidence::Certain, }),
             );
         } else if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
             self.bump();
+            if self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
+                let message = "expected a type between '[' and ']'";
+                let error = Diagnostic::error("E1026", message, self.file, self.current_span());
+                self.diagnostics.push(error);
+            }
             while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
                 let arg = self.parse_type()?;
                 args.push(arg);
@@ -3653,12 +3664,7 @@ impl<'a> Parser<'a> {
             let span = Span::new(expr.span.end, expr.span.end);
             self.diagnostics.push(
                 Diagnostic::error("E1033", "expected ';' after let binding", self.file, span)
-                    .with_fix(crate::diagnostics::SuggestedFix {
-                        message: "insert ';' after let binding".to_string(),
-                        replacement: Some(";".to_string()),
-                        start: Some(expr.span.end),
-                        end: Some(expr.span.end),
-                    }),
+                    .with_fix(self.semicolon_fix("insert ';' after let binding", expr.span.end)),
             );
             expr.span.end
         };
@@ -3691,6 +3697,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(String::new()),
                 start: Some(mut_span.start),
                 end: Some(underscore.start),
+                confidence: Confidence::Certain,
             }),
         );
     }
@@ -3729,12 +3736,7 @@ impl<'a> Parser<'a> {
             let span = Span::new(at, at);
             self.diagnostics.push(
                 Diagnostic::error("E1033", "expected ';' after let binding", self.file, span)
-                    .with_fix(crate::diagnostics::SuggestedFix {
-                        message: "insert ';' after let binding".to_string(),
-                        replacement: Some(";".to_string()),
-                        start: Some(at),
-                        end: Some(at),
-                    }),
+                    .with_fix(self.semicolon_fix("insert ';' after let binding", at)),
             );
             at
         };
@@ -4144,12 +4146,7 @@ impl<'a> Parser<'a> {
             let span = Span::new(expr.span.end, expr.span.end);
             self.diagnostics.push(
                 Diagnostic::error("E1062", "expected ';' after assignment", self.file, span)
-                    .with_fix(crate::diagnostics::SuggestedFix {
-                        message: "insert ';' after assignment".to_string(),
-                        replacement: Some(";".to_string()),
-                        start: Some(expr.span.end),
-                        end: Some(expr.span.end),
-                    }),
+                    .with_fix(self.semicolon_fix("insert ';' after assignment", expr.span.end)),
             );
             expr.span.end
         };
@@ -4267,6 +4264,27 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The fix for a missing `;` at `at`. It is certain when the statement is the last
+    /// text of its line. What follows on the line can be a part of the statement.
+    fn semicolon_fix(&self, message: &str, at: usize) -> SuggestedFix {
+        let rest = self.source.get(at..).unwrap_or_default();
+        let line = rest.lines().next().unwrap_or_default().trim_start();
+        let is_end = line.is_empty() || line.starts_with(['}', '/']);
+        let is_statement = |kind: &TokenKind| {
+            matches!(
+                kind,
+                TokenKind::KwLet | TokenKind::KwReturn | TokenKind::KwWhile | TokenKind::KwFor
+            )
+        };
+        SuggestedFix {
+            message: message.to_string(),
+            replacement: Some(";".to_string()),
+            start: Some(at),
+            end: Some(at),
+            confidence: Confidence::certain_if(is_end || self.at_kind(is_statement)),
+        }
+    }
+
     /// Parses `return [expr]` at statement position. With a trailing `;` it
     /// is a return statement. Directly before the block's closing `}` it is the
     /// block's tail expression (`if x > 0 { x } else { return 0 }`).
@@ -4293,14 +4311,8 @@ impl<'a> Parser<'a> {
         let span = self.current_span();
         let insert_at = expr.as_ref().map(|e| e.span.end).unwrap_or(ret.span.end);
         self.diagnostics.push(
-            Diagnostic::error("E1034", "expected ';' after return", self.file, span).with_fix(
-                crate::diagnostics::SuggestedFix {
-                    message: "insert ';' after return".to_string(),
-                    replacement: Some(";".to_string()),
-                    start: Some(insert_at),
-                    end: Some(insert_at),
-                },
-            ),
+            Diagnostic::error("E1034", "expected ';' after return", self.file, span)
+                .with_fix(self.semicolon_fix("insert ';' after return", insert_at)),
         );
         Some(ReturnInBlock::Stmt(Stmt::Return {
             expr: expr.map(|expr| *expr),
@@ -5138,7 +5150,15 @@ impl<'a> Parser<'a> {
                         self.file,
                         token.span,
                     )
-                    .with_help("replace `null` with `None` or a concrete `Some(...)` value"),
+                    .with_help("replace `null` with `None` or a concrete `Some(...)` value")
+                    // The type at this place is not known here.
+                    .with_fix(SuggestedFix {
+                        message: "write `None`".to_string(),
+                        replacement: Some("None".to_string()),
+                        start: Some(token.span.start),
+                        end: Some(token.span.end),
+                        confidence: Confidence::Guess,
+                    }),
                 );
                 Some(Expr {
                     kind: ExprKind::Unit,
@@ -5277,7 +5297,9 @@ impl<'a> Parser<'a> {
                     )
                     && self.current_span().start == end
                 {
-                    self.report_macro_call(&full_name)?;
+                    if let Some(list) = self.parse_macro_call(&full_name, token.span.start)? {
+                        return Some(list);
+                    }
                 }
                 let without_parentheses = self.at_struct_literal_without_parentheses(&full_name, 0);
                 if without_parentheses || self.at_struct_literal_body(&full_name, 0) {
@@ -5329,6 +5351,7 @@ impl<'a> Parser<'a> {
                             replacement: Some("0".to_string()),
                             start: Some(token.span.start),
                             end: Some(token.span.start),
+                            confidence: Confidence::Guess,
                         }),
                 );
                 None
@@ -5452,12 +5475,14 @@ impl<'a> Parser<'a> {
                     replacement: Some(String::new()),
                     start: Some(open.start),
                     end: Some(open.end),
+                    confidence: Confidence::Certain,
                 })
                 .with_fix(SuggestedFix {
                     message: "remove ')'".to_string(),
                     replacement: Some(String::new()),
                     start: Some(close.start),
                     end: Some(close.end),
+                    confidence: Confidence::Certain,
                 }),
             );
         }
@@ -6614,6 +6639,7 @@ impl<'a> Parser<'a> {
                             replacement: Some("=>".to_string()),
                             start: Some(span.start),
                             end: Some(span.end),
+                            confidence: Confidence::Certain,
                         }),
                 );
                 self.bump();
@@ -7269,6 +7295,7 @@ impl<'a> Parser<'a> {
             replacement: Some(text.to_string()),
             start: Some(at),
             end: Some(at),
+            confidence: Confidence::Certain,
         };
         self.diagnostics.push(
             Diagnostic::error(
@@ -7316,6 +7343,7 @@ impl<'a> Parser<'a> {
                     replacement: Some("->".to_string()),
                     start: Some(span.start),
                     end: Some(span.end),
+                    confidence: Confidence::Certain,
                 },
                 true,
             ),
@@ -7325,6 +7353,7 @@ impl<'a> Parser<'a> {
                     replacement: Some("-> ".to_string()),
                     start: Some(span.start),
                     end: Some(span.start),
+                    confidence: Confidence::Certain,
                 },
                 false,
             ),
@@ -7384,6 +7413,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(replacement.to_string()),
                 start: Some(op_span.start),
                 end: Some(op_span.end),
+                confidence: Confidence::Certain,
             }),
         );
         self.bump(); // name
@@ -7432,6 +7462,7 @@ impl<'a> Parser<'a> {
                 replacement: Some("let mut".to_string()),
                 start: Some(span.start),
                 end: Some(span.end),
+                confidence: Confidence::Certain,
             }),
         );
         self.tokens[self.index].kind = TokenKind::KwLet;
@@ -7473,6 +7504,7 @@ impl<'a> Parser<'a> {
                 replacement: Some("else if".to_string()),
                 start: Some(span.start),
                 end: Some(span.end),
+                confidence: Confidence::Certain,
             }),
         );
         self.tokens[self.index].kind = TokenKind::KwIf;
@@ -7512,6 +7544,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(format!("[{target_text}]")),
                 start: Some(trait_ty.span.end),
                 end: Some(target.span.end),
+                confidence: Confidence::Certain,
             });
         }
         corrected_args.insert(0, target.clone());
@@ -7523,47 +7556,6 @@ impl<'a> Parser<'a> {
             },
             span: Span::new(trait_ty.span.start, target.span.end),
         })
-    }
-
-    /// A Rust-style macro call `name!(..)` after the path `name`. AICore has
-    /// no macros: reports E1322 with a fix that drops the `!` and parses the
-    /// rest as an ordinary call. `name![..]` and `name!{..}` are reported
-    /// without a fix.
-    fn report_macro_call(&mut self, name: &str) -> Option<()> {
-        let bang = self.current_span();
-        let next = self.peek(1).map(|token| token.kind.clone());
-        let mut diag = Diagnostic::error(
-            "E1322",
-            format!("`{name}!` is a macro call, and AICore has no macros"),
-            self.file,
-            bang,
-        );
-        diag = match name {
-            "println" | "print" | "eprintln" | "eprint" => diag.with_help(format!(
-                "call a function instead: `{name}_str(s)` or `{name}_int(n)` from std.io; build text with string interpolation f\"x = {{x}}\"",
-            ).replace("eprintln_", "eprint_")),
-            "format" => diag.with_help(
-                "build text with string interpolation: f\"x = {x}\", or `string.format(template, args)` from std.string",
-            ),
-            "vec" => diag.with_help("build a vector with `vec.vec_of(x)` and `vec.push(..)` from std.vec"),
-            "assert" | "assert_eq" | "assert_ne" | "panic" => diag.with_help(format!(
-                "call the function `{name}(..)` without `!`"
-            )),
-            _ => diag.with_help(format!("call the function `{name}(..)` without `!`")),
-        };
-        if matches!(next, Some(TokenKind::LParen)) {
-            diag = diag.with_fix(SuggestedFix {
-                message: "remove the '!'".to_string(),
-                replacement: Some(String::new()),
-                start: Some(bang.start),
-                end: Some(bang.end),
-            });
-            self.diagnostics.push(diag);
-            self.bump(); // !
-            return Some(());
-        }
-        self.diagnostics.push(diag);
-        None
     }
 
     /// Closes `<..>` type arguments: `>` closes one level; `>>` and `>>>`
@@ -7670,6 +7662,7 @@ impl<'a> Parser<'a> {
                 replacement: Some(String::new()),
                 start: Some(span.start),
                 end: Some(next_span.start),
+                confidence: Confidence::Certain,
             }),
         );
         None

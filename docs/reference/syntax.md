@@ -160,7 +160,7 @@ highest
 - An associated type is `type Item;` or `type Item: Display + Eq;` in a trait, and `type Item = Int;` in an `impl` of the trait. `T::Item` names it, and `T: Source[Item = Int]` is a bound that says what it is. A default type (`type Item = Int;` in a trait), type parameters (`type Item[U];`), `pub`, bounds in an `impl` and a type in an `impl` without a trait are `E1084`. The parser skips such a member and keeps parsing the file.
 - The names in one parameter list or one list of generic parameters are different: `fn f(a: Int, a: Int)`, `fn f[T, T](..)` and `|a, a| ..` are `E1111`.
 - Generic parameters and arguments use square brackets: `fn pick[T: Ord](a: T) -> T`, `Vec[Int]`. Angle brackets (`Vec<Int>`) are an error with a fix (`E1323`). A predicate in a `where` clause is for a generic parameter of the same declaration (`E1259`), `T: Ord`, or for an associated type of one, `T::Item: Ord`. The clause can stand at functions, methods, `impl` blocks, structs, enums and traits.
-- AICore has no macros. `name!(..)` is an error (`E1322`); the fix removes the `!`.
+- AICore has no macros. `name!(..)` is an error (`E1322`); the fix writes the function call or the f-string that does the same.
 
 ### Statements and blocks
 
@@ -204,15 +204,57 @@ highest
 
 ### Syntax from other languages
 
-The parser recognizes common syntax from Rust, C, Python and similar languages and reports a targeted error with a machine-applicable fix (`aic diag apply-fixes`):
+The compiler knows common forms of Rust, C, Go, Python, TypeScript and similar languages. The error names the form of AICore. Where one text fits all programs, `aic diag apply-fixes` writes it:
 
 | You write | Code | Write instead |
 |---|---|---|
-| `println!("x")`, `format!(..)`, `vec![..]` | `E1322` | the std function without `!` (`println_str("x")`, `f"..{x}.."`) |
+| `println!("x = {}", x)`, `format!(..)`, `vec![1, 2]` | `E1322` | `println_str(f"x = {x}")`, `f"..{x}.."`, `[1, 2]` |
+| `fn f() { .. }` | `E1006` | `fn f() -> () { .. }`; a body with a value needs its type |
 | `Option<Int>`, `Map<String, Vec<Int>>` | `E1323` | `Option[Int]`, `Map[String, Vec[Int]]` |
 | `impl Show for Point { .. }` | `E1324` | `impl Show[Point] { .. }` |
-| `var x = 1;`, `elif`, `x++;` | `E1325` | `let mut x = 1;`, `else if`, `x += 1;` |
+| `var x = 1;`, `elif`, `x++;`, and the forms of the next table | `E1325` | `let mut x = 1;`, `else if`, `x += 1;` |
 | `for (x in items) { .. }` | `E1326` | `for x in items { .. }` |
+
+The other forms are `E1325` too. After the first error the parser goes on as if the form of AICore were there, so one run shows the other errors of the file too.
+
+| You write | Write instead |
+|---|---|
+| `x := 1;`, `const x = 1;` in a function, `int x = 1;` | `let x = 1;`, `let x: Int = 1;`, with `mut` when the variable changes |
+| `let a, b = pair;` | `let (a, b) = pair;` |
+| `for (let i = 0; i < n; i++) { .. }` | `for i in 0..n { .. }` |
+| `for (const x of items)`, `foreach x in items` | `for x in items { .. }` |
+| `for i in range(n)` | `for i in 0..n` |
+| `for (i, x) in items` | `for item in items.enumerate()`, with `item.index` and `item.value` |
+| `do { .. } while (a);` | `loop { ..; if !a { break; } }` |
+| `if (a) f();`, `if a:` | `if a { f(); }` |
+| `if a = 1 { .. }` | `if a == 1 { .. }` |
+| `a === b`, `a !== b`, `a <> b` | `a == b`, `a != b` |
+| `a and b`, `a or b`, `not a` | `a && b`, `a \|\| b`, `!a` |
+| `0 < a < 3` | `0 < a && a < 3` |
+| `a ? b : c`, `b if a else c` | `if a { b } else { c }` |
+| `a ?? b` | `a.unwrap_or(b)` |
+| `a?.b` | `a.map(\|it: T\| it.b)`; `a?` returns from the function |
+| `x is None`, `x in items` | `x.is_none()`, `items.contains(x)` |
+| `7 // 2`, `2 ** 3` | `7 / 2`; `math.pow(a, b)` for two `Float` values |
+| `(x) => y`, `lambda x: y`, `move \|x\| y` | `\|x\| y` |
+| `null`, `nil`, `True` | `None`, `true` |
+| `'text'`, `` `a ${b}` `` | `"text"`, `f"a {b}"` |
+| `switch x { case 1: .. }`, `case 1 =>`, `1 ->`, `else =>` | `match x { 1 => .., _ => .. }` |
+| `1 => x = 2` in a `match` | `1 => { x = 2; }` |
+| `P { a }`, `P { a = 1 }`, `new P(..)` | `P { a: a }`, `P { a: 1 }` |
+| `try { .. } catch e { .. }`, `throw e;` | a `Result` with `?` or `match`; `panic("..")` for an error of the program |
+| `go f();`, `defer f();` | `concurrent.try_spawn`; a type with a `drop` method |
+| `# text` | `// text` |
+| `def f()`, `func f()`, `function f()`, `export fn f()` | `fn f()`, `pub fn f()` |
+| `class C`, `type C struct`, `interface I` | `struct C`, `trait I[T]` |
+| `static X: Int = 1;` | `const X: Int = 1;` |
+| `use std::io;`, `from std import io;`, `import std.io.{f};` | `import std.io;` |
+| an `import` after the first item | the same line before the first item |
+| `x: &T`, `x: &'a T`, `x: &mut T` | `x: Ref[T]`, `x: Ref[T]`, `x: RefMut[T]` |
+| `fn f<'a, T>(..)` | `fn f[T](..)`; there are no lifetimes |
+| `x: [T]`, `x: T[]`, `x: T?`, `x: (A) => B` | `x: Vec[T]`, `x: Option[T]`, `x: Fn(A) -> B` |
+| `x: A \| B` | an `enum` with a variant for each type |
+| `i32`, `str`, `HashMap[K, V]` | `Int32`, `String`, `Map[K, V]` |
 
 ```aic error=E1325
 fn count() -> Int {

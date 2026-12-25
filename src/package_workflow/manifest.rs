@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::{Manifest, ManifestDependency, NativeLinkConfig, WorkspaceManifest};
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::metrics::MetricsThresholds;
 use crate::package_registry::{SemVer, VersionReq};
 use crate::span::Span;
@@ -450,6 +450,7 @@ impl Reader<'_> {
                     replacement: Some(near),
                     start: Some(at.start),
                     end: Some(at.end()),
+                    confidence: Confidence::Guess,
                 }),
             None => warning.with_help(help),
         });

@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use crate::ast::{self, TypeExpr};
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::ir_builder::type_repr;
 use crate::lexer::{lex, Token, TokenKind};
 use crate::package_loader::{source_text, Sources};
@@ -163,6 +163,7 @@ impl<'a> Block<'a> {
             replacement: Some(replacement),
             start: Some(start),
             end: Some(end),
+            confidence: Confidence::Certain,
         })
     }
 

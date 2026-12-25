@@ -1,6 +1,7 @@
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
+mod foreign_text;
 mod templates;
 
 pub(crate) use templates::{end_of_expression, template_text_start, tokens_in_template};
@@ -525,6 +526,7 @@ impl<'a> Lexer<'a> {
                         self.push(TokenKind::Slash, Span::new(start, self.offset));
                     }
                 }
+                '`' if self.report_backtick_text() => {}
                 _ => {
                     let start = self.offset;
                     self.bump();
@@ -1008,6 +1010,7 @@ impl<'a> Lexer<'a> {
         if label_len > 0
             && self.peek().is_some_and(Self::is_ident_start)
             && !self.source[self.offset + label_len..].starts_with('\'')
+            && !self.is_quoted_text(label_len)
         {
             let name = self.source[self.offset..self.offset + label_len].to_string();
             self.offset += label_len;
@@ -1016,12 +1019,7 @@ impl<'a> Lexer<'a> {
         }
 
         if self.peek() == Some('\'') {
-            self.bump();
-            self.error(
-                "E0008",
-                "char literal must contain exactly one Unicode codepoint",
-                Span::new(start, self.offset),
-            );
+            self.report_quoted_text(start);
             return;
         }
 
@@ -1047,21 +1045,7 @@ impl<'a> Lexer<'a> {
         if self.peek() == Some('\'') {
             self.bump();
         } else {
-            while let Some(ch) = self.peek() {
-                if ch == '\'' {
-                    self.bump();
-                    break;
-                }
-                if ch == '\n' {
-                    break;
-                }
-                self.bump();
-            }
-            self.error(
-                "E0008",
-                "char literal must contain exactly one Unicode codepoint",
-                Span::new(start, self.offset),
-            );
+            self.report_quoted_text(start);
             return;
         }
 

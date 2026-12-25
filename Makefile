@@ -202,6 +202,7 @@ STD_AND_CLI_TESTS := \
 	check_and_test_agree_tests \
 	run_options_tests \
 	weak_tests_tests \
+	other_languages_tests \
 	work_dir_tests
 
 test-std-and-cli:

@@ -12,7 +12,7 @@
 //! pattern. The function then stays as it is, with an [`Obstacle`].
 
 use super::*;
-use crate::diagnostics::SuggestedFix;
+use crate::diagnostics::{Confidence, SuggestedFix};
 
 /// The replacement of a part of a file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -163,6 +163,7 @@ pub(super) fn with_fix(
         replacement: Some(edit.replacement),
         start: Some(edit.start),
         end: Some(edit.end),
+        confidence: Confidence::Certain,
     });
     error.suggested_fixes.extend(fixes);
     error

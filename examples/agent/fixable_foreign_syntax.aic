@@ -1,0 +1,41 @@
+module agent.fixable_foreign_syntax;
+
+// Input for `aic diag apply-fixes`: a program with the syntax and the names of Rust,
+// Python and TypeScript. The first run changes the syntax, and the second one changes the
+// names and adds the imports. The result passes `aic check` and prints `plus 21` and `42`.
+
+const LIMIT: i64 = 50;
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+export function total(points: Vec<Point>): int {
+    let mut sum = 0;
+    for (let i = 0; i < points.length; i++) {
+        sum += points[i].x + points[i].y;
+    }
+    sum
+}
+
+fn sign(n: Int) -> string {
+    if n < 0 {
+        'minus'
+    } elif n == 0 {
+        'zero'
+    } else {
+        'plus'
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let points = vec![Point { x: 1, y: 1 }, Point { x: 10, y: 9 }];
+    # The sum, but at most 50.
+    let part = min(total(points), 50);
+    println!("{} {}", sign(part), part);
+    if (LIMIT > 0) and not (part > 50) {
+        println(part * 2);
+    }
+    0
+}

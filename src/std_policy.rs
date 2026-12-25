@@ -822,7 +822,7 @@ fn render_function_item(func: &ast::Function) -> (&'static str, String) {
     }
 }
 
-fn render_function_signature(func: &ast::Function) -> String {
+pub(crate) fn render_function_signature(func: &ast::Function) -> String {
     let generics =
         ast::function_generics_text(&func.generics, &func.effect_variables, &render_type);
     let params = func
@@ -941,7 +941,7 @@ fn render_generics(generics: &[ast::GenericParam]) -> String {
     }
 }
 
-fn render_type(ty: &ast::TypeExpr) -> String {
+pub(crate) fn render_type(ty: &ast::TypeExpr) -> String {
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
         return format!("{}::{name}", render_type(owner));
     }

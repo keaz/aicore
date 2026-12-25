@@ -11,7 +11,7 @@
 //! stands for nothing is reported and left out.
 
 use super::*;
-use crate::diagnostics::SuggestedFix;
+use crate::diagnostics::{Confidence, SuggestedFix};
 use crate::effects::{is_control_effect, CHANGE, KNOWN_CAPABILITIES, KNOWN_EFFECTS};
 
 /// The two clauses that name effects.
@@ -511,6 +511,7 @@ impl Names<'_> {
                 replacement: Some(format!("{prefix} ")),
                 start: Some(start),
                 end: Some(start),
+                confidence: Confidence::Certain,
             });
         }
         self.report_once(diagnostic);

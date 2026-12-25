@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ast::{self, associated_type, decode_internal_type_alias, TypeExpr, TypeKind};
 use crate::ast_types::ChangeTypes;
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
 use crate::ir_builder::type_repr;
 use crate::package_loader::Sources;
 use crate::projection::{self, MAX_STEPS};
@@ -1172,6 +1172,7 @@ impl Resolver<'_> {
                 replacement: Some(format!("{SELF_TYPE}::")),
                 start: Some(span.start),
                 end: Some(span.start),
+                confidence: Confidence::Certain,
             });
         self.diagnostics.push(error);
     }

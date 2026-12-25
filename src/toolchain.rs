@@ -20,7 +20,7 @@ pub const ENV_AIC_HOME: &str = "AIC_HOME";
 pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
 
 /// The files of the std that this compiler was built with (`src/build.rs`).
-const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
+pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
 /// The places that can have a `std`, besides the ones of a project.
 #[derive(Debug, Clone, Default)]

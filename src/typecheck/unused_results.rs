@@ -434,6 +434,7 @@ impl Checker<'_> {
             replacement: Some(replacement),
             start: Some(span.start),
             end: Some(end),
+            confidence: Confidence::Certain,
         })
     }
 

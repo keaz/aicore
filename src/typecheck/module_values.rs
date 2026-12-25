@@ -88,14 +88,9 @@ impl Checker<'_> {
         expr: &ir::Expr,
     ) {
         let message = format!("unknown symbol '{written}'");
-        let mut diagnostic = Diagnostic::error("E1208", message, self.file, expr.span);
-        let names = self.resolution.module_functions.get(module);
-        let names = names.into_iter().flatten().map(String::as_str);
-        let names = names.filter(|name| !name.starts_with("aic_") && !name.contains("::"));
-        if let Some(suggested) = crate::suggest::closest_name(field, names.collect::<Vec<_>>()) {
-            let range = self.identifier_range_in(expr.span, field, true);
-            diagnostic = Self::with_did_you_mean(diagnostic, field, &suggested, range);
-        }
+        let diagnostic = Diagnostic::error("E1208", message, self.file, expr.span);
+        let place = self.identifier_range_in(expr.span, field, true);
+        let diagnostic = self.with_function_of(diagnostic, module, field, place, None);
         self.diagnostics.push(diagnostic);
     }
 }

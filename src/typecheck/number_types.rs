@@ -20,6 +20,8 @@ pub(super) struct Operands<'e> {
     pub(super) rhs_ty: &'e str,
     /// The type of the place for the result.
     pub(super) expected: Option<&'e str>,
+    /// For the check of another way to write the operation.
+    pub(super) locals: Option<&'e BTreeMap<String, String>>,
 }
 
 /// An argument with the wrong integer type, or with one in it: `Vec[Int]`.
@@ -42,7 +44,11 @@ impl Checker<'_> {
         self.diagnostics.push(error);
     }
 
-    fn with_operand_help(&self, error: Diagnostic, operands: &Operands<'_>) -> Diagnostic {
+    fn with_operand_help(&mut self, error: Diagnostic, operands: &Operands<'_>) -> Diagnostic {
+        let error = match self.with_chained_comparison(error, operands) {
+            Ok(error) => return error,
+            Err(error) => error,
+        };
         let lhs_ty = self.normalize_type(operands.lhs_ty);
         let rhs_ty = self.normalize_type(operands.rhs_ty);
         let (Some(lhs), Some(rhs)) = (numeric_kind(&lhs_ty), numeric_kind(&rhs_ty)) else {
@@ -140,6 +146,7 @@ impl Checker<'_> {
             }),
             start: Some(span.start),
             end: Some(span.end),
+            confidence: Confidence::Certain,
         })
     }
 
@@ -245,30 +252,29 @@ impl Checker<'_> {
             }),
             start: Some(before_value.start + place.start),
             end: Some(before_value.start + place.end),
+            confidence: Confidence::Certain,
         })
     }
 
     /// Whether the literal `value` can have the type `ty`.
     fn literal_has_type(&mut self, value: &ir::Expr, ty: &str) -> bool {
-        let known = std::mem::take(&mut self.diagnostics);
-        let holes = self.typed_holes.len();
-        self.check_written_type(ty, value.span);
-        let found = self.check_expr_with_expected(
-            value,
-            &mut BTreeMap::new(),
-            &BTreeSet::new(),
-            &mut ExprContext::default(),
-            false,
-            Some(ty),
-        );
-        self.typed_holes.truncate(holes);
-        let errors = std::mem::replace(&mut self.diagnostics, known);
+        let (found, errors) = self.errors_of(|checker| {
+            checker.check_written_type(ty, value.span);
+            checker.check_expr_with_expected(
+                value,
+                &mut BTreeMap::new(),
+                &BTreeSet::new(),
+                &mut ExprContext::default(),
+                false,
+                Some(ty),
+            )
+        });
         errors.is_empty() && types_match_exactly(ty, &self.normalize_type(&found))
     }
 }
 
 /// Whether `text` is one expression with parentheses around it.
-fn is_in_parentheses(text: &str) -> bool {
+pub(super) fn is_in_parentheses(text: &str) -> bool {
     let (tokens, _) = lex(text, "");
     let mut depth = 0;
     let closes = tokens.iter().position(|token| {

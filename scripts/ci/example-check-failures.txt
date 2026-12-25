@@ -9,6 +9,7 @@
 # Format: <path> <code>[,<code>...] # <why the file fails>
 
 # Diagnostic demonstrations: each file shows one error.
+examples/agent/fixable_foreign_syntax.aic E0008,E1006,E1322,E1323,E1325 # input for two `apply-fixes` runs that change the syntax and the names of other languages
 examples/agent/fixable_imports.aic E1033 # input for the agent fix protocol (missing ';')
 examples/agent/fixable_test_helper.aic E1218,E4003 # input for one `apply-fixes` run that adds `import std.testing;` for a helper of a test
 examples/agent/fixable_match_and_imports.aic E1247,E1300,E1313 # input for one `apply-fixes` run that adds imports and match arms

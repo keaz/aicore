@@ -171,7 +171,7 @@ fn put_all(shelf: RefMut[Shelf], books: Vec[String]) -> Int {
 }
 ```
 
-```aic E1026
+```aic E1325
 import std.io;
 import std.vec;
 

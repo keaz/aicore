@@ -590,10 +590,10 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
 
 | Rust | AICore |
 |---|---|
-| `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1026`), and `&user` for a `User` parameter is `E1214`. |
+| `fn show(user: &User)`, `show(&user)` | `fn show(user: User)`, `show(user)`. A function that only reads the parameter borrows it, without a count or a copy. `&User` is not a type (`E1325`), and `&user` for a `User` parameter is `E1214`. |
 | `user.clone()`, `clone(user)` | Use `user` again; a copy shares the storage. `clone` is only a method of the trait `Clone` of `std.traits`, for generic code. Without it `user.clone()` is `E1228`, and `clone(user)` is `E1218`. |
-| Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1005`. |
-| `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1041`. A closure shares the data it captures and takes over unique values. |
+| Lifetimes, `fn pick<'a>(..)` | Nothing to write; `<'a>` is `E1325`, with a fix that removes it. |
+| `move \|\| ..` | `\|\| -> Int { .. }`; `move` is `E1325`, with a fix that removes it. A closure shares the data it captures and takes over unique values. |
 | `drop(value)` | A block around the value; the function `drop` does not exist (`E1218`), and `value.drop()` is `E1374`. |
 | `fn push(list: &mut Vec<Int>, ..)`, `push(&mut list, ..)` | `fn push(list: RefMut[Vec[Int]], ..)`, `push(&mut list, ..)`, or return the new value: `list = push(list, 1)`. See [Changing a Value of the Caller](#changing-a-value-of-the-caller). |
 | `Rc<T>` for a value with several users | Use the value several times; data is counted already. |
