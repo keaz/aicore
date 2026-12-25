@@ -102,10 +102,28 @@ pub struct SymbolRecord {
     pub invariant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
+    /// The type of a method or a variant, or the trait of a method: `Acc` for `Acc::near`.
+    #[serde(skip)]
+    pub owner: Option<String>,
     /// For a function: what it does with each parameter that is not plain.
     /// `None` when that is not known, see [`fill_parameter_modes`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<ParameterMode>>,
+}
+
+impl SymbolRecord {
+    /// The name as a program writes it: `near`, or `Acc::near`.
+    pub(crate) fn full_name(&self) -> String {
+        match &self.owner {
+            Some(owner) => format!("{owner}::{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Whether somebody who writes `name` can mean the symbol. The type can be left out.
+    pub(crate) fn has_name(&self, name: &str) -> bool {
+        self.name == name || self.full_name() == name
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
@@ -339,6 +357,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                 ensures: None,
                 invariant: None,
                 container: None,
+                owner: None,
                 parameters: None,
             });
         }
@@ -377,13 +396,17 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         &trait_def,
                     ));
                     for method in &trait_def.methods {
-                        symbols.push(function_symbol_record(
-                            &file,
-                            &source,
-                            &module_name,
-                            method,
-                            Some(trait_def.name.clone()),
-                        ));
+                        let container = Some(trait_def.name.clone());
+                        symbols.push(SymbolRecord {
+                            owner: container.clone(),
+                            ..function_symbol_record(
+                                &file,
+                                &source,
+                                &module_name,
+                                method,
+                                container,
+                            )
+                        });
                     }
                 }
                 ast::Item::Impl(impl_def) => {
@@ -406,16 +429,24 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         ensures: None,
                         invariant: None,
                         container: None,
+                        owner: None,
                         parameters: None,
                     });
+                    let owner = impl_def.target.as_ref().or(impl_def.trait_args.first());
+                    let owner = owner.map(render_type_expr);
+                    // Without the type arguments, as in a call.
+                    let owner = owner.map(|ty| ty.split('[').next().unwrap_or(&ty).to_string());
                     for method in &impl_def.methods {
-                        symbols.push(function_symbol_record(
-                            &file,
-                            &source,
-                            &module_name,
-                            method,
-                            Some(impl_signature.clone()),
-                        ));
+                        symbols.push(SymbolRecord {
+                            owner: owner.clone(),
+                            ..function_symbol_record(
+                                &file,
+                                &source,
+                                &module_name,
+                                method,
+                                Some(impl_signature.clone()),
+                            )
+                        });
                     }
                 }
                 ast::Item::Effect(effect) => symbols.push(SymbolRecord {
@@ -432,6 +463,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                     ensures: None,
                     invariant: None,
                     container: None,
+                    owner: None,
                     parameters: None,
                 }),
             }
@@ -685,6 +717,7 @@ fn function_symbol_record(
         ensures,
         invariant: None,
         container,
+        owner: None,
         parameters: has_only_plain_parameters(function).then(Vec::new),
     }
 }
@@ -722,6 +755,7 @@ fn struct_symbol_record(
         ensures: None,
         invariant,
         container: None,
+        owner: None,
         parameters: None,
     }
 }
@@ -750,6 +784,7 @@ fn enum_symbol_record(
         ensures: None,
         invariant: None,
         container: None,
+        owner: None,
         parameters: None,
     }
 }
@@ -775,6 +810,7 @@ fn enum_variant_symbol_record(
         ensures: None,
         invariant: None,
         container: Some(enm.name.clone()),
+        owner: Some(enm.name.clone()),
         parameters: None,
     }
 }
@@ -803,6 +839,7 @@ fn trait_symbol_record(
         ensures: None,
         invariant: None,
         container: None,
+        owner: None,
         parameters: None,
     }
 }

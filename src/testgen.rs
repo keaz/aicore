@@ -502,7 +502,7 @@ fn select_target_symbol<'a>(
 ) -> anyhow::Result<&'a SymbolRecord> {
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| symbol.name == selector.name)
+        .filter(|symbol| symbol.has_name(&selector.name))
         .filter(|symbol| selector.kinds.is_empty() || selector.kinds.contains(&symbol.kind))
         .filter(|symbol| {
             selector
@@ -532,7 +532,7 @@ fn select_target_symbol<'a>(
                         .module
                         .clone()
                         .unwrap_or_else(|| "<root>".to_string());
-                    format!("{} {} ({module})", symbol.kind.as_str(), symbol.name)
+                    format!("{} {} ({module})", symbol.kind.as_str(), symbol.full_name())
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -548,6 +548,22 @@ fn materialize_artifacts(
     artifacts: &mut [TestgenArtifact],
     project_root: &Path,
     emit_dir: &Path,
+    // A trait only declares its methods. The tests are for one of its impls.
+    let is_declared = |symbol: &&SymbolRecord| {
+        symbol.kind == SymbolKind::Function
+            && symbol.owner.is_some()
+            && symbol.owner == symbol.container
+    };
+    let declared = candidates.iter().find(|it| is_declared(it)).copied();
+    candidates.retain(|symbol| !is_declared(symbol));
+    if let Some(declared) = declared.filter(|_| candidates.is_empty()) {
+        bail!(
+            "`{}` is a method of a trait; name the type of an `impl`, such as `Type::{}`",
+            declared.full_name(),
+            declared.name
+        );
+    }
+
 ) -> anyhow::Result<()> {
     for artifact in artifacts {
         let (path, content) = (&artifact.path_hint, &artifact.content);

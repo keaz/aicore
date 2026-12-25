@@ -584,7 +584,7 @@ fn select_target_symbol(
                 format!(
                     "{} {}",
                     symbol.kind.as_str(),
-                    qualified_name(&symbol.module, &symbol.name)
+                    qualified_name(&symbol.module, &symbol.full_name())
                 )
             })
             .collect::<Vec<_>>()
@@ -600,6 +600,15 @@ fn select_target_symbol(
 }
 
 fn symbol_matches_selector(symbol: &SymbolRecord, selector: &TargetSelector) -> bool {
+    // `Acc::near` has the type where another name has its module.
+    let is_owner = |place: &str| {
+        let owner = symbol.owner.as_deref();
+        let Some(module) = owner.and_then(|owner| place.strip_suffix(owner)) else {
+            return false;
+        };
+        let has_module = |name: &str| symbol.module.as_deref() == Some(name);
+        module.is_empty() || module.strip_suffix('.').is_some_and(has_module)
+    };
     if symbol.name != selector.name {
         return false;
     }
@@ -609,7 +618,7 @@ fn symbol_matches_selector(symbol: &SymbolRecord, selector: &TargetSelector) -> 
         }
     }
     match &selector.module {
-        Some(module) => symbol.module.as_deref() == Some(module.as_str()),
+        Some(module) => symbol.module.as_deref() == Some(module.as_str()) || is_owner(module),
         None => true,
     }
 }
@@ -1560,6 +1569,28 @@ mod tests {
             err.to_string().contains("ambiguous"),
             "unexpected error: {err:#}"
         );
+    }
+
+    #[test]
+    fn the_type_of_a_method_chooses_one_of_two_with_a_name() {
+        let project = tempdir().expect("tempdir");
+        let source = "module demo.main;\nstruct A { n: Int }\nstruct AA { n: Int }\n\
+                      impl A { fn show(self) -> Int { 1 } }\n\
+                      trait Show[T] { fn show(self: T) -> Int; }\n\
+                      impl Show[AA] { fn show(self: AA) -> Int { 2 } }\n\
+                      fn main() -> Int { 0 }\n";
+        write_files(project.path(), &[("src/main.aic", source)]);
+        let report = |name: &str| {
+            let report = build_context_report(project.path(), &[name.to_string()], 1, None);
+            report.map(|it| it.target.signature)
+        };
+        let error = report("show").expect_err("three methods").to_string();
+        assert!(error.contains("function demo.main.AA::show"), "{error}");
+        for (name, of) in [("A::show", "Self"), ("demo.main.AA::show", "AA")] {
+            let signature = report(name).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(signature, format!("fn show(self: {of}) -> Int"), "{name}");
+        }
+        assert!(report("other.A::show").is_err());
     }
 
     #[test]

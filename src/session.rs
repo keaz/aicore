@@ -1057,7 +1057,7 @@ fn select_cli_target(
 ) -> anyhow::Result<SessionSymbol> {
     let mut candidates = symbols
         .iter()
-        .filter(|symbol| symbol.name == selector.name)
+        .filter(|symbol| symbol.has_name(&selector.name))
         .filter(|symbol| selector.kind.is_none_or(|kind| symbol.kind == kind))
         .filter(|symbol| {
             selector
@@ -1086,7 +1086,7 @@ fn select_cli_target(
                         .module
                         .clone()
                         .unwrap_or_else(|| "<root>".to_string());
-                    format!("{} {} ({module})", symbol.kind.as_str(), symbol.name)
+                    format!("{} {} ({module})", symbol.kind.as_str(), symbol.full_name())
                 })
                 .collect::<Vec<_>>()
                 .join(", ");

@@ -123,7 +123,7 @@ Stable `patch` flags include:
 
 Stable `context` flags include:
 
-- `--for <target...>` (target selector; supports `function <name>` or `<module>.<name>`)
+- `--for <target...>` (target selector; supports `function <name>` or `<module>.<name>`; `<Type>::<name>` chooses one of several methods with a name)
 - `--depth <N>` (transitive dependency/caller traversal depth)
 - `--limit <N>` (truncate ranked `dependencies[]`, `callers[]`, and `related_tests[]` after deterministic ordering)
 - `--project <path>` (project root used for symbol index + call graph extraction)
@@ -173,8 +173,8 @@ Stable `synthesize` flags include:
 
 Stable `testgen` flags include:
 
-- `--strategy <kind>` (`boundary|invariant-violation|exhaustive-match|effect-coverage`)
-- `--for <target...>` (target selector; supports `function <name>`, `struct <name>`, `enum <name>`)
+- `--strategy <kind>` (`boundary|invariant-violation|exhaustive-match|effect-coverage|property`)
+- `--for <target...>` (target selector; supports `function <name>`, `struct <name>`, `enum <name>`; `<Type>::<name>` chooses one of several methods with a name)
 - `--project <path>` (project root used for symbol discovery and source loading)
 - `--emit-dir <path>` (materialize generated fixtures under the provided root using each artifact `path_hint`)
 - `--seed <N>` (deterministic value-synthesis seed)
