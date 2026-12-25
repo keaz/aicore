@@ -55,6 +55,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 | struct | object with all fields, sorted by name |
 | tuple, tuple struct | object with the names `"0"`, `"1"`, .. |
 | [newtype](./types.md#newtypes) | the value in it: `4` for `UserId(4)` |
+| [refinement type](./types.md#refinement-types) | the value: `80` for `Port(80)` |
 | enum, also `Option` and `Result` | `{"tag":"Name","value":..}`, with `null` for a variant without a payload |
 | `Vec[T]` | array |
 | `Map[String, V]` | object in the order of the keys |
@@ -66,7 +67,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 - **Other keys than `String`, `Set` and `Deque` have no form** (`E1319`, `E1359`). Use a `Vec`, for example `Vec[(Int, String)]` for a map with numbers as keys.
 - **Nor do values that stand for something of the running program** (`E1319`, `E1359`): a function, a `dyn` value, an `Async` value, and the types of `std` with a handle, such as `FileHandle`, `TcpStream`, `Task` and `Mutex`. A number from a text would be a second owner of the handle. A field with the name `handle` in a struct of the program is an ordinary field.
 - **Private stays private.** `encode` reads each field and `decode_with` makes a value, as code with field names does. So another module needs `Serialize` and `Deserialize` for a type that is private or has a private field (`E1319`). The module of the type allows it with `#[derive(Serialize, Deserialize)]` or an `impl`. Inside of its own module the type needs neither.
-- **`schema`** returns a JSON text that describes the form. A newtype has the form of its value. A type that contains itself is a `ref` to its name, and a newtype that does has the kind `newtype`, a `JsonValue` has the kind `any`, and a type with an `impl` the kind `custom`.
+- **`schema`** returns a JSON text that describes the form. A newtype has the form of its value, and a refinement type that of its base: the schema does not show the condition. A type that contains itself is a `ref` to its name, and a newtype that does has the kind `newtype`, a `JsonValue` has the kind `any`, and a type with an `impl` the kind `custom`.
 
 ## Reading
 
@@ -76,7 +77,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 | `InvalidType` | The JSON has another kind, or the number does not fit into the type. |
 | `InvalidNumber` | An integer has a fraction or is too large for 64 bits (128 for `Int128` and `UInt128`), or a float is out of range. |
 | `UnknownVariant(text)` | No variant has the name. The text names it and the variants: `unknown variant 'Cirle', expected 'Circle' or 'Square'`. |
-| `InvalidInput` | The `invariant` of a struct is false, a key is in an object twice, or the value is nested deeper than 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`). |
+| `InvalidInput` | The `invariant` of a struct or the condition of a type is false, a key is in an object twice, or the value is nested deeper than 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`). |
 
 - **Other fields are no error.** So a program can read what a newer one wrote with more fields. A field that is new in the program is `MissingField` in an older text.
 - **A variant can also be a number**, its place in the declaration. Older versions of `std.json` wrote numbers. **They cannot read the names** that this version writes: update the programs that read first. The [migration guide](../json-migration.md) has the other changes.

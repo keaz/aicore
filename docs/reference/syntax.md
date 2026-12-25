@@ -86,7 +86,7 @@ intrinsic_decl = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" re
                  effects_clause? capabilities_clause? ";" ;
 
 struct_decl    = "struct" ident generics? struct_body ;
-newtype_decl   = "newtype" ident generics? "=" visibility? type ";" ;
+newtype_decl   = "newtype" ident generics? "=" visibility? type type_condition? ";" ;
 enum_decl      = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
 trait_decl     = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
 supertraits    = ":" supertrait ( "+" supertrait )* ;
@@ -95,7 +95,8 @@ impl_decl      = "impl" impl_head ( ";" | "{" impl_member* "}" ) ;
 impl_head      = generics? type_path type_args?
                | "[" generic_list "]" type_path type_args? where_clause ;
 effect_decl    = "effect" ident ";" ;
-type_alias     = "type" ident generics? "=" type ";" ;
+type_alias     = "type" ident generics? "=" type type_condition? ";" ;
+type_condition = "where" expr ;
 const_decl     = "const" ident ":" type "=" expr ";" ;
 ```
 
@@ -136,9 +137,10 @@ highest
 - `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
 - A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). Types, traits and constants can have the same path in front (`a.util.Id`, `util.Id::new(1)`, `util.LIMIT`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
 - An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
-- `pub`, `pub(crate)` and `priv` may come before functions, structs, newtypes, enums, traits, impls and effects. `pub` on a `type` alias or a `const` is an error (`E1091`).
+- `pub`, `pub(crate)` and `priv` may come before functions, structs, newtypes, enums, traits, impls and effects. `pub` on a `type` declaration or a `const` is an error (`E1091`): other modules of the program see both without it.
 - Struct fields take the same modifiers. In a tuple struct, `pub (` can also start a public field with a tuple type: `struct Span(pub (Int, Int), pub(crate) Int);`. A word other than `crate` before a type, as in `pub(crat) Int`, is a misspelt `pub(crate)` (`E1090`).
 - `newtype UserId = Int;` declares a [type of its own](./types.md#newtypes) around a value of another type. `newtype Meters = pub Int;` makes the value visible to other modules. A missing `=` is `E1076` and a missing `;` is `E1077`. `newtype` is a keyword only before a name where an item starts.
+- `type Port = Int where 1 <= self && self <= 65535;` declares a [refinement type](./types.md#refinement-types). `self` in the condition is the value. A `newtype` can have a condition too. Without `where`, a `type` declaration is another name for a type.
 - `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
 - `#[no_share]` before a function or method with a body makes a second owner of a value in it an error (`E1372`, see [Memory](./memory.md#no_share)). On anything else it is `E1373`.
 - `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value of it. A program that loses such a value is an error (`E2025`, see [Values that must be ended](./memory.md#values-that-must-be-ended)). A wrong list or place is `E2027`.

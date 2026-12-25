@@ -1,0 +1,32 @@
+// What `aic check` finds when a value always breaks the condition of its type.
+module examples.verify.refinement_values_invalid;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+newtype Percent = Int where 0 <= self && self <= 100;
+
+fn listen(port: Port) -> Int {
+    port
+}
+
+fn above(number: Int) -> Int {
+    if number > 65535 {
+        // E4006: each number that comes here is too big.
+        listen(Port(number))
+    } else {
+        0
+    }
+}
+
+fn loss(points: Int) -> Percent requires points < 0 {
+    // E4006: the clause says that `points` is below 0.
+    Percent(points)
+}
+
+fn main() -> Int {
+    // E4006: `0` is no port.
+    let a = listen(Port(0));
+    // `try_new` asks the condition, so this is no error: `none` is `None`.
+    let none = Port::try_new(0);
+    a + above(80)
+}

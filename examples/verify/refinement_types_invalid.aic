@@ -1,0 +1,35 @@
+// What `aic check` finds when a value gets no check of the condition of its type.
+module examples.verify.refinement_types_invalid;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+newtype Percent = Int where 0 <= self && self <= 100;
+
+// E4004: no number fulfills the condition.
+type Never = Int where self > 5 && self < 3;
+
+// E1317: the check computes each constant.
+const NO_PORT: Port = Port(0);
+
+fn listen(port: Port) -> Int {
+    port
+}
+
+// E1369: `Port` has a function with this name.
+impl Port {
+    fn try_new(number: Int) -> Int {
+        number
+    }
+}
+
+fn main() -> Int {
+    // E1214: an `Int` is no `Port`, even when its value is right.
+    let a = listen(80);
+    let mut port = Port(80);
+    // E1269: `port + 1` is an `Int`.
+    port += 1;
+    let mut percent = Percent(99);
+    // E1368: nothing would check the condition.
+    percent.0 = 101;
+    a + percent.0
+}

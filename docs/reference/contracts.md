@@ -53,6 +53,7 @@ fn main() -> Int {
 - Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
   - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput)` and no panic.
   - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
+- The condition of a [refinement type](./types.md#refinement-types) (`type Port = Int where 1 <= self;`) is an invariant too: it is checked when `Port(n)` makes a value, and nothing changes the value later. A violation has the kind `invariant`, too.
 - Type rules:
   - `requires` must have type `Bool` (`E1200`)
   - `ensures` must have type `Bool` (`E1201`)
@@ -281,6 +282,7 @@ error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for ex
 - The compiler sees the clauses of functions, methods and `&self`/`&mut self` methods that the call names. When only a trait is known, as for a bound or a `dyn` value, the clauses of the trait method count. It does not see clauses through a function value.
 - An `async fn` runs only when something waits for it, so its call counts with `await`.
 - A test with `#[should_panic]` can break a clause on purpose.
+- `Port(n)` of a [refinement type](./types.md#refinement-types) counts as a call of a function with the clause `requires <condition>`: `'Port' requires `1 <= self`, but `self` is `0` here`. `Port::try_new(n)` has no clause.
 
 Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`.
 
@@ -430,6 +432,8 @@ Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counte
 | `requires` of an `impl` against its trait | broken by values that the trait allows: `E4015`; proved: nothing; else `E4016` | the same for the clauses with `E4016` | no check of its own: the method checks its clauses |
 | `ensures` | proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
 | `invariant` of a struct | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause |
+| the condition of a type | true for each value: `E4005`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
+| the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above |
 | `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `aic build` proved the clause |
 | `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `aic build` proved it |
 
@@ -447,7 +451,7 @@ So a clause of a `total` function needs a proof without the solver: a check that
 - `E4001`: statically false `requires`, or several `requires` clauses that are never true together
 - `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual runtime obligation (note)
-- `E4004`: statically false struct invariant
+- `E4004`: statically false struct invariant, or condition of a refinement type
 - `E4005`: statically discharged obligation (note)
 - `E4006`: a call that always breaks a `requires` clause
 - `E4007`: a call that can break a `requires` clause, with an example (`--solver`)

@@ -200,7 +200,7 @@ tuple_field        = attribute* visibility? type ;
 
 (* A struct with one field that has no name. The visibility is the one of the field.
    `newtype` is a name except before another name at the start of an item. *)
-newtype_decl       = "newtype" ident generics? "=" visibility? type ";" ;
+newtype_decl       = "newtype" ident generics? "=" visibility? type type_condition? ";" ;
 
 enum_decl          = "enum" ident generics? enum_body
                    | "enum" ident "[" generic_list "]" where_clause enum_body ;
@@ -242,7 +242,10 @@ impl_method        = "total"? "unsafe"? method_decl
    type parameters of a function. *)
 effect_decl        = "effect" ident ";" ;
 
-type_alias         = "type" ident generics? "=" type ";" ;
+(* With a condition it is a type of its own: `type Port = Int where 1 <= self;`. In the
+   condition, `self` is the value. *)
+type_alias         = "type" ident generics? "=" type type_condition? ";" ;
+type_condition     = "where" expr ;
 const_decl         = "const" ident ":" type "=" expr ";" ;
 
 

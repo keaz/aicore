@@ -29,10 +29,11 @@ A program can declare a trait with the name of a core trait, such as its own `Eq
 | `Option`, `Result`, tuples, `Vec`, `Deque`, `Box` | parts | parts | parts | no | parts | parts |
 | `Map`, `Set` | parts | no | no | no | parts | no |
 | a struct or enum | parts, or `impl` | derive or `impl` | derive or `impl` | derive or `impl` | derive or `impl` | derive or `impl` |
+| a [refinement type](types.md#refinement-types) | base | base | base | base | base | base |
 | other handles, function values, `dyn Trait`, `Ref`, `RefMut`, `Async` | no | no | no | no | no | no |
 | `JsonValue`, `BigInt`, `BigUInt`, `Decimal` | no | no | no | no | no | no |
 
-"parts" means: the type has the trait when every type argument, field or payload has it.
+"parts" means: the type has the trait when every type argument, field or payload has it. "base" means: `type Port = Int where ..;` has each trait that `Int` has, without a derive or an `impl` (`E1356`, `E1358`).
 
 - **A struct or enum has `Eq` by itself.** Two values are equal when all fields are equal, or when they have the same variant and equal payloads. An `impl Eq` replaces this rule, also where the value is inside another one. The reason: this comparison is the only one that needs no decision, and without it each program would write it by hand. The other traits need a [`#[derive(..)]`](#derive) or an `impl`, because the order of the fields or the text of a value is a decision of the author, and because a program should not depend on them by accident.
 - **Box.** Two boxes are compared by their contents, not by their address. The hash and the `debug()` text of a box are those of its contents.
@@ -94,7 +95,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it or make a new value.
 - **`Clone`, `Deserialize` and `Arbitrary` for a type with `#[must_end(..)]`** are `E1360`: they would make a value that nobody ends (see [Values that must be ended](memory.md#values-that-must-be-ended)).
 - **`Serialize` next to an `impl Deserialize`**, or the other way round, is `E1360`: one reads what the other writes. Write both.
-- **`Arbitrary` for a struct with an `invariant`** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
+- **`Arbitrary` for a struct with an `invariant` or a newtype with a condition** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
 - **Total functions.** A derived trait is total when the methods of its parts are.
 - **Keys from outside.** A derived `Hash` is protected in a map, and an `impl Hash` is not (see [Maps and Sets](maps-and-sets.md#keys-from-outside)).
 

@@ -25,7 +25,9 @@ struct_decl    = "struct" ident generics? ( "{" fields "}" ("invariant" expr)?
                                           | "(" tuple_fields ")" ("invariant" expr)? ";"
                                           | ";" ) ;           (* a unit struct has no invariant *)
 tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int, Int)` is a public tuple field *)
-newtype_decl   = "newtype" ident generics? "=" visibility? type ";" ;   (* see Newtypes *)
+newtype_decl   = "newtype" ident generics? "=" visibility? type type_condition? ";" ;   (* see Newtypes *)
+type_alias     = "type" ident generics? "=" type type_condition? ";" ;   (* with a condition: see Refinement types *)
+type_condition = "where" expr ;
 ```
 
 ## Semantics and Rules
@@ -63,7 +65,7 @@ newtype_decl   = "newtype" ident generics? "=" visibility? type ";" ;   (* see N
 - Type aliases may not expand to themselves, directly or through other aliases or type arguments (`type A = B; type B = A;`, `type A = Option[A];`): `E1318`.
 - A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. A `Float32` constant is rounded after each operation, as at run time. Constants that depend on each other in a cycle fail with `E1316`, or with `E1347` when one of them belongs to a trait or a type. `String` constants support `==`, `!=`, ordering and `+`.
-- A constant or a field default can be a tuple struct or a [newtype](#newtypes): `const HTTP: Port = Port(80);`, also with constants, operators and other tuple structs in it, `const SPAN: Range = Range(1, HTTP.0 + 9);`. `HTTP.0` is a constant value too. `aic check` computes the invariant of the struct, and a false one is `E1317` (`const ZERO: Port = Port(0);`: `it breaks the invariant of 'Port'`). So is an invariant that the check cannot compute, for example one that calls a function. A struct with named fields is no constant value (`E1287`). Each use of the constant is a new value.
+- A constant or a field default can be a tuple struct, a [newtype](#newtypes) or a [refinement type](#refinement-types): `const HTTP: Port = Port(80);`, also with constants, operators and other tuple structs in it, `const SPAN: Range = Range(1, HTTP.0 + 9);`. `HTTP.0` is a constant value too. `aic check` computes the invariant of the struct, and a false one is `E1317` (`const ZERO: Port = Port(0);`: `it breaks the invariant of 'Port'`). So is an invariant that the check cannot compute, for example one that calls a function. A struct with named fields is no constant value (`E1287`). Each use of the constant is a new value.
 - `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form (`E1319`). Plain types have one by their parts. A function value, a `dyn` value, an `Async` value, a type of `std` that stands for a resource, a `Set`, a `Deque` and a `Map` with other keys than `String` have none. See [JSON Forms of Types](./json.md).
 - `decode_with` makes no struct that the program could not build: when all fields of a struct are there and its `invariant` is false, the result is `Err(InvalidInput)`, at each level of the value. It is no panic, because the text comes from outside. (An `invariant` that panics itself, such as `10 / n > 1` for `n == 0`, panics here too.) `drop` does not run for a value that the program did not receive.
 - An object with a key that is there twice is `Err(InvalidInput)` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`. JSON does not say which of the values counts, and other programs take the first or the last one.
@@ -96,9 +98,61 @@ fn main() -> Int {
 - A constant can be a newtype: `const ROOT: UserId = UserId(0);`.
 - `newtype` is a word of the language only before a name where a declaration starts, so it stays usable as a name.
 
-A newtype is a struct with one field without a name. Everything that this reference says about `struct UserId(Int);` holds for it, except the JSON form. `type UserId = Int;` is no new type but another name for `Int`.
+A newtype is a struct with one field without a name. Everything that this reference says about `struct UserId(Int);` holds for it, except the JSON form. `type UserId = Int;` is no new type but another name for `Int`. `newtype Percent = Int where ..;` adds a condition, see [Refinement types](#refinement-types).
 
 [`newtypes.aic`](../../examples/verify/newtypes.aic) is a complete program, and [`newtypes_invalid.aic`](../../examples/verify/newtypes_invalid.aic) shows what the check finds.
+
+## Refinement types
+
+`type Port = Int where 1 <= self && self <= 65535;` declares a type for the integers that fulfill the condition. `self` in the condition is the value. Each `Port` is also an `Int`, but an `Int` becomes a `Port` only through a check:
+
+```aic
+import std.io;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+fn listen(port: Port) -> Int { port }
+
+fn main() -> Int effects { io } capabilities { io } {
+    match Port::try_new(8080) {
+        Some(port) => println_int(listen(port)),
+        None => println_str("no port"),
+    };
+    0
+}
+```
+
+**Making a value.** There are two ways, and no other:
+
+- `Port(n)` is for numbers that the program knows to be right. `Port(0)` is an error of the check, and so is each call whose argument can only be wrong there (`E4006`, see [Calls](./contracts.md#calls)). `aic check --solver` finds more of them (`E4007`). In all other cases the program checks the condition, and a false one panics: `contract_violation{kind:invariant,owner:Port}`.
+- `Port::try_new(n)` is for numbers from outside. It returns an `Option[Port]`, with `None` when the condition is false. The compiler makes this function, so an `impl` cannot have one with this name (`E1369`).
+
+```aic error=E4006
+type Port = Int where 1 <= self && self <= 65535;
+
+fn main() -> Int { Port(0) }
+```
+
+- A constant can have such a type: `const HTTP: Port = Port(80);`. `aic check` computes the condition, and a false one is `E1317`.
+- [JSON](./json.md) has the bare value, `80`. Reading a value that breaks the condition gives `Err(InvalidInput)`.
+- Nothing changes the number inside of a `Port`. `port.0 = 0`, `&mut port.0` and a `&mut self` method of `Int` are `E1368`. Give the variable a new value: `port = Port(port + 1);`.
+
+**Reading a value.** A `Port` stands wherever an `Int` can stand, and it becomes one there:
+
+- `let n: Int = port;`, an argument, a field, a returned value and a `match` with numbers take a `Port`.
+- Operators work on the `Int`, so `port + 1` is an `Int` and `port += 1` is `E1269`. Two values of one refinement type compare with `==` and `<`, and so do a `Port` and an `Int`.
+- Type arguments stay as they are. A `Vec[Port]` is no `Vec[Int]`, and a `RefMut[Port]` no `RefMut[Int]`, because someone could put `0` into it.
+- `Port(n)` is also a pattern, and `port.0` the `Int`.
+
+**The condition** has the type `Bool` (`E1203`) and no effects (`E2002`). It can call functions and use constants. When no value fulfills it, it is `E4004`. The base is a number, `Bool`, `Char` or `String` (`E1367`). For a value with parts, take a struct with an `invariant`. The whole condition stands in one place: a refinement type cannot be the base of another one.
+
+**Traits.** A refinement type has the [core traits](./core-traits.md) of its base without a derive: `Port` can be the key of a map. An `impl` of one of them is `E1356`, and `#[derive(..)]` is `E1358`. `debug()` shows the type, `Port(80)`, and `display()` and `f"{port}"` only the number. The hash of a `Port` is not the one of its number. An `impl Port { .. }` and the traits of the program are allowed.
+
+**A newtype with a condition** has both: `newtype Percent = Int where 0 <= self && self <= 100;` is no `Int`, and never above 100. It has `Percent(n)`, `Percent::try_new(n)` and the same checks. Its value is private to the module like the one of each newtype, and then `try_new` is private too. `= pub Int where ..` opens both.
+
+`type Count = Int;` without a condition is no new type but another name for `Int`.
+
+[`refinement_types.aic`](../../examples/verify/refinement_types.aic) is a complete program. [`refinement_types_invalid.aic`](../../examples/verify/refinement_types_invalid.aic) and [`refinement_values_invalid.aic`](../../examples/verify/refinement_values_invalid.aic) show what the check finds.
 
 ## Number literals
 

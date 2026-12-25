@@ -1,0 +1,93 @@
+// Refinement types: numbers and texts that fulfill a condition.
+module examples.verify.refinement_types;
+
+import std.io;
+import std.json;
+import std.map;
+import std.option;
+import std.result;
+import std.string;
+import std.traits;
+import std.vec;
+
+/// A port of TCP. Each `Port` is also an `Int`.
+type Port = Int where 1 <= self && self <= 65535;
+
+type HostName = String where is_host_name(self);
+
+/// A newtype with a condition: no `Int`, and never above 100.
+#[derive(Eq, Debug, Serialize, Deserialize)]
+newtype Percent = Int where 0 <= self && self <= 100;
+
+const HTTP: Port = Port(80);
+
+const HTTPS: Port = Port(HTTP + 363);
+
+fn is_host_name(text: String) -> Bool {
+    len(text) > 0 && !text.contains(" ")
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Server {
+    host: HostName,
+    load: Percent = Percent(0),
+    port: Port = HTTP,
+}
+
+impl Port {
+    fn is_system(self) -> Bool {
+        self < 1024
+    }
+}
+
+// `port + 1` is an `Int`. `try_new` asks the condition and gives no panic.
+fn next_port(port: Port) -> Option[Port] {
+    Port::try_new(port + 1)
+}
+
+// The caller proves the condition, so `Port(number)` cannot fail here.
+fn user_port(number: Int) -> Port requires number >= 1024 && number <= 65535 {
+    Port(number)
+}
+
+fn service(port: Port) -> String {
+    match port {
+        80 | 8080 => "http",
+        443 => "https",
+        _ => "unknown",
+    }
+}
+
+// The JSON of a server has bare values. A value that breaks its condition is
+// `InvalidInput`.
+fn read_server(text: String) -> String {
+    match parse(text).and_then(|json: JsonValue| -> Result[Server, JsonError] {
+        Server::from_json(json)
+    }) {
+        Ok(server) => server.debug(),
+        Err(InvalidInput) => "a value breaks its condition",
+        Err(_) => "no server",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let port = user_port(8080);
+    println_str(f"{port}: {service(port)}, system {port.is_system()}");
+    println_str(f"{HTTPS}: {service(HTTPS)}, system {HTTPS.is_system()}");
+    let sum: Int = port + HTTP;
+    println_int(sum);
+    println_str(next_port(Port(65535)).map(|it: Port| -> String {
+        service(it)
+    }).unwrap_or("no port"));
+
+    let mut names: Map[Port, String] = map.new_map();
+    for each in [HTTP, HTTPS, port] {
+        names = names.insert(each, service(each));
+    };
+    println_str(names.get(Port(443)).unwrap_or("none"));
+
+    println_str(read_server("{\"host\":\"example.org\",\"load\":7,\"port\":8080}"));
+    println_str(read_server("{\"host\":\"example.org\",\"load\":7,\"port\":0}"));
+    println_str(read_server("{\"host\":\"no host\",\"load\":7,\"port\":80}"));
+    0
+}

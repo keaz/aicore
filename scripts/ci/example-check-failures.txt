@@ -95,6 +95,8 @@ examples/verify/conn_protocol_invalid.aic E1277,E2025 # shows a connection that 
 examples/verify/qv_contract_proof_fail.aic E4002 # shows a contract the verifier disproves
 examples/verify/generated_tests/tests/generated/compile-fail/effect_print_free_missing_effect.aic E2001,E2009,E4003 # generated `compile-fail` case of `aic testgen` (a call without its effect)
 examples/verify/newtypes_invalid.aic E1204,E1214,E1230,E1231,E1317,E4003 # shows values of newtypes that are mixed up, and a constant with a false invariant
+examples/verify/refinement_types_invalid.aic E1214,E1269,E1317,E1368,E1369,E4003,E4004 # shows values that no check of the condition of their type covers
+examples/verify/refinement_values_invalid.aic E4003,E4006 # shows values that always break the condition of their type
 examples/verify/trait_contracts_invalid.aic E4002,E4003,E4005,E4006,E4015 # shows an `impl` that breaks the contract of its trait
 examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 
