@@ -1658,8 +1658,12 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
 
 /// Build a deterministic mocked stdin reader from lines consumed by `read_line` in tests.
 fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
-    MockReader {
-        lines: aic_string_join_intrinsic(lines, "\n"),
+    if lines.len == 0 {
+        MockReader { lines: "" }
+    } else {
+        // Each line has its line end, else a last empty line would be no line.
+        let text = aic_string_join_intrinsic(lines, "\n");
+        MockReader { lines: f"{text}\n" }
     }
 }
 

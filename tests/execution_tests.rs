@@ -4193,6 +4193,35 @@ fn main() -> Int effects { io } capabilities { io  } {
 }
 
 #[test]
+fn exec_mock_reader_gives_each_line_also_an_empty_last_one() {
+    let src = r#"
+import std.io;
+import std.vec;
+
+fn show(lines: Vec[String]) -> () effects { io } capabilities { io } {
+    let _ = io.install_mock_reader(io.mock_reader_from_lines(lines));
+    let mut count = 0;
+    while count < 3 {
+        print_str(match io.read_line() { Ok(line) => f"<{line}>", Err(_) => "end " });
+        count += 1;
+    }
+    println_str("");
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show(["tea", ""]);
+    show([""]);
+    show([]);
+    show(["a", "", "b"]);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "<tea><>end \n<>end end \nend end end \n<a><><b>\n");
+}
+
+#[test]
 fn exec_stream_copy_copies_until_the_end_of_the_input() {
     let dir = tempdir().expect("tempdir");
     let source = dir.path().join("main.aic");
@@ -4269,7 +4298,7 @@ fn main() -> Int effects { concurrency, env, fs, io, net } capabilities { concur
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "a\r\n\n\0b6\n0\none\n\ntwo8\n300000\n0\nio.Io\n13\n\
+        "a\r\n\n\0b6\n0\none\n\ntwo\n9\n300000\n0\nio.Io\n13\n\
          first\nsecond\n13\n\
          call the server -> net.Timeout -> io.EndOfInput -> load the page\nio.EndOfInput\n"
     );
