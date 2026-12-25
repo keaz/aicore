@@ -382,6 +382,7 @@ fn demo() -> Int {
 - Generates deterministic `aic.lock` via `aic lock`.
 - Lockfile entries include dependency name, resolved path, checksum, resolved version (when available), and source provenance (when available).
 - Build/check/run consume lockfile through package loader when present.
+- `aic pkg install` changes the manifest with `with_dependencies` in `src/package_registry.rs`: only the values of the installed packages, at their positions. Do not write a path of this computer into `aic.toml` or `aic.lock`; `source_provenance` has the name of the registry (`ResolvedRegistry::portable_name`).
 
 Diagnostics:
 

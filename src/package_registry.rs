@@ -11,7 +11,7 @@ use crate::diagnostics::Diagnostic;
 use crate::machine_paths;
 use crate::package_workflow::{
     compute_package_checksum_for_path, diagnostic_of, generate_and_write_lockfile,
-    is_part_of_package, manifest, read_manifest,
+    is_part_of_package, manifest, manifest::Line, read_manifest,
 };
 use crate::span::Span;
 
@@ -144,6 +144,9 @@ struct ResolvedRegistry {
     token_env: Option<String>,
     token_file: Option<PathBuf>,
     display_name: String,
+    /// The name that a manifest gives the registry. It is the same on each computer:
+    /// the alias, `default`, or the name of the folder without its place.
+    portable_name: String,
     trust_policy: RegistryTrustPolicy,
 }
 
@@ -568,7 +571,8 @@ fn resolve_registry(
                 private: entry.private,
                 token_env: entry.token_env.clone(),
                 token_file,
-                display_name: alias,
+                display_name: alias.clone(),
+                portable_name: alias,
                 trust_policy: entry.trust.clone(),
             });
         }
@@ -576,7 +580,12 @@ fn resolve_registry(
 
     if let Some(selected) = options.registry.as_deref() {
         let root = canonical_or_self(PathBuf::from(selected));
+        let portable_name = root.file_name().map_or_else(
+            || "folder".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
         return Ok(ResolvedRegistry {
+            portable_name,
             roots: vec![root],
             private: false,
             token_env: None,
@@ -593,6 +602,7 @@ fn resolve_registry(
         token_env: None,
         token_file: None,
         display_name: "default".to_string(),
+        portable_name: "default".to_string(),
         trust_policy: RegistryTrustPolicy::default(),
     })
 }
@@ -1151,112 +1161,79 @@ struct DependencyUpdate {
     source_provenance: Option<String>,
 }
 
-fn parse_quoted_string(value: &str) -> Option<String> {
-    let raw = value.trim();
-    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
-        Some(raw[1..raw.len() - 1].to_string())
+impl fmt::Display for DependencyUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{{ path = \"{}\"", self.path)?;
+        if let Some(version) = &self.resolved_version {
+            write!(f, ", resolved_version = \"{version}\"")?;
+        }
+        if let Some(provenance) = &self.source_provenance {
+            write!(f, ", source_provenance = \"{provenance}\"")?;
+        }
+        write!(f, " }}")
+    }
+}
+
+/// The name of a package as a key of TOML: in quotes, unless it has only letters,
+/// digits, `_` and `-`.
+fn manifest_key(name: &str) -> String {
+    let is_bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if name.chars().all(is_bare) {
+        name.to_string()
     } else {
-        None
+        format!("\"{name}\"")
     }
 }
 
-fn parse_inline_dependency(value: &str) -> Option<DependencyUpdate> {
-    let text = value.trim();
-    if !text.starts_with('{') || !text.ends_with('}') {
-        return None;
-    }
-
-    let mut path = None;
-    let mut resolved_version = None;
-    let mut source_provenance = None;
-
-    let inner = text[1..text.len() - 1].trim();
-    for part in inner.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        let Some((key, value)) = part.split_once('=') else {
-            continue;
+/// The manifest `text` with `updates` in `[dependencies]`. A package that is there gets
+/// another value; the others come after the last line of the section. Everything else
+/// stays as the user wrote it, with the comments.
+fn with_dependencies(text: &str, updates: &BTreeMap<String, DependencyUpdate>) -> String {
+    let mut edits = Vec::new();
+    let mut added = updates.clone();
+    let mut section_end = None;
+    let mut is_in_section = false;
+    for line in manifest::lines(text) {
+        let end = match line {
+            Line::Section(name) => {
+                is_in_section = name.text == "dependencies";
+                name.end()
+            }
+            Line::Value(key, value) => {
+                if let Some(update) = updates.get(key.key()).filter(|_| is_in_section) {
+                    added.remove(key.key());
+                    edits.push((value.start..value.end(), update.to_string()));
+                }
+                value.end()
+            }
+            Line::Other(line) => line.end(),
         };
-        let Some(parsed) = parse_quoted_string(value) else {
-            continue;
-        };
-        match key.trim() {
-            "path" => path = Some(parsed),
-            "resolved_version" => resolved_version = Some(parsed),
-            "source_provenance" => source_provenance = Some(parsed),
-            _ => {}
-        }
-    }
-    path.map(|path| DependencyUpdate {
-        path,
-        resolved_version,
-        source_provenance,
-    })
-}
-
-fn parse_existing_dependencies(text: &str) -> BTreeMap<String, DependencyUpdate> {
-    let mut section = String::new();
-    let mut dependencies = BTreeMap::new();
-
-    for raw_line in text.lines() {
-        let line = raw_line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-
-        if section != "dependencies" {
-            continue;
-        }
-
-        let Some((raw_key, raw_value)) = line.split_once('=') else {
-            continue;
-        };
-
-        let key = raw_key.trim();
-        let value = raw_value.trim();
-
-        if let Some(dep) = parse_inline_dependency(value) {
-            dependencies.insert(key.to_string(), dep);
-            continue;
-        }
-
-        if let Some(path) = parse_quoted_string(value) {
-            dependencies.insert(
-                key.to_string(),
-                DependencyUpdate {
-                    path,
-                    resolved_version: None,
-                    source_provenance: None,
-                },
-            );
+        if is_in_section {
+            section_end = Some(end);
         }
     }
 
-    dependencies
-}
-
-fn format_dependency_update(name: &str, dep: &DependencyUpdate) -> String {
-    let mut fields = vec![format!("path = \"{}\"", dep.path.replace('\\', "/"))];
-    if let Some(version) = &dep.resolved_version {
-        fields.push(format!(
-            "resolved_version = \"{}\"",
-            version.replace('\\', "/")
-        ));
+    let lines = added
+        .iter()
+        .map(|(name, update)| format!("\n{} = {update}", manifest_key(name)))
+        .collect::<String>();
+    let mut output = text.to_string();
+    match section_end {
+        Some(end) => {
+            let line = text[end..].lines().next().unwrap_or_default();
+            let end = end + line.len();
+            edits.push((end..end, lines));
+        }
+        None => {
+            let end = text.trim_end().len();
+            let space = if end == 0 { "" } else { "\n\n" };
+            edits.push((end..text.len(), format!("{space}[dependencies]{lines}\n")));
+        }
     }
-    if let Some(provenance) = &dep.source_provenance {
-        fields.push(format!(
-            "source_provenance = \"{}\"",
-            provenance.replace('\\', "/")
-        ));
+    for (range, new) in edits.into_iter().rev() {
+        output.replace_range(range, &new);
     }
-    format!("{name} = {{ {} }}", fields.join(", "))
+    output
 }
 
 fn rewrite_dependencies_section(
@@ -1275,60 +1252,7 @@ fn rewrite_dependencies_section(
         )
     })?;
 
-    let mut merged = parse_existing_dependencies(&text);
-    merged.extend(updates.clone());
-
-    let mut lines = text
-        .lines()
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>();
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-
-    let mut dep_start = None;
-    let mut dep_end = lines.len();
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.split('#').next().unwrap_or_default().trim();
-        if !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
-            continue;
-        }
-
-        let section = trimmed[1..trimmed.len() - 1].trim();
-        if dep_start.is_none() && section == "dependencies" {
-            dep_start = Some(index);
-            continue;
-        }
-
-        if dep_start.is_some() {
-            dep_end = index;
-            break;
-        }
-    }
-
-    let dep_lines = merged
-        .iter()
-        .map(|(name, dep)| format_dependency_update(name, dep))
-        .collect::<Vec<_>>();
-
-    let output = if let Some(start) = dep_start {
-        let mut rebuilt = Vec::new();
-        rebuilt.extend(lines[..=start].iter().cloned());
-        rebuilt.extend(dep_lines);
-        rebuilt.extend(lines[dep_end..].iter().cloned());
-        format!("{}\n", rebuilt.join("\n").trim_end())
-    } else {
-        let mut rebuilt = text.trim_end().to_string();
-        if !rebuilt.is_empty() {
-            rebuilt.push_str("\n\n");
-        }
-        rebuilt.push_str("[dependencies]\n");
-        rebuilt.push_str(&dep_lines.join("\n"));
-        rebuilt.push('\n');
-        rebuilt
-    };
-
-    fs::write(manifest_path, output).map_err(|err| {
+    fs::write(manifest_path, with_dependencies(&text, updates)).map_err(|err| {
         diag_with_help(
             "E2111",
             format!(
@@ -1820,16 +1744,15 @@ pub fn install_with_options(
                 })?;
 
             if source_checksum == source.release.checksum {
-                let provenance = format!(
-                    "registry_root={};index={}",
-                    normalize_path(&source.root),
-                    normalize_path(&source.index_path)
-                );
                 chosen = Some((
                     source_path,
                     source.release.checksum.clone(),
                     source.release.clone(),
-                    provenance,
+                    // A string of a manifest cannot have these signs.
+                    format!(
+                        "registry={}",
+                        registry.portable_name.replace(['"', '\n', '\r'], "_")
+                    ),
                 ));
                 break;
             }
@@ -2017,9 +1940,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        install, install_with_options, package_index_path, parse_existing_dependencies, parse_spec,
-        publish, rewrite_dependencies_section, search, DependencyUpdate, RegistryClientOptions,
-        SemVer, VersionReq,
+        install, install_with_options, package_index_path, parse_spec, publish, search,
+        with_dependencies, DependencyUpdate, RegistryClientOptions, SemVer, VersionReq,
     };
 
     /// Escapes a path for embedding inside a JSON string literal (Windows paths contain `\`).
@@ -2118,7 +2040,7 @@ mod tests {
             "manifest={manifest}"
         );
         assert!(
-            manifest.contains("source_provenance = \"registry_root="),
+            manifest.contains("source_provenance = \"registry="),
             "manifest={manifest}"
         );
 
@@ -2136,58 +2058,73 @@ mod tests {
             .source_provenance
             .as_deref()
             .unwrap_or_default()
-            .contains("registry_root="));
+            .contains("registry="));
     }
 
     #[test]
-    fn rewrite_dependencies_section_preserves_traceability_metadata() {
-        let project = tempdir().expect("project");
-        let manifest_path = project.path().join("aic.toml");
-        fs::write(
-            &manifest_path,
-            concat!(
-                "[package]\n",
-                "name = \"app\"\n",
-                "version = \"0.1.0\"\n",
-                "main = \"src/main.aic\"\n\n",
-                "[dependencies]\n",
-                "alpha = { path = \"deps/alpha\", resolved_version = \"1.0.0\", source_provenance = \"registry_root=/tmp/r1;index=/tmp/r1/index/alpha.json\" }\n",
-                "beta = { path = \"deps/beta\" }\n",
+    fn an_install_changes_only_the_lines_of_its_packages() {
+        let update = |name: &str, version: &str| {
+            let update = DependencyUpdate {
+                path: format!("deps/{name}"),
+                resolved_version: Some(version.to_string()),
+                source_provenance: Some("registry=main".to_string()),
+            };
+            (name.to_string(), update)
+        };
+        let updates = BTreeMap::from([update("beta", "2.1.0"), update("corp/x", "1.0.0")]);
+        let text = concat!(
+            "[package]\n",
+            "name = \"app\" # the name\n\n",
+            "[dependencies] # all of them\n",
+            "# The first one.\n",
+            "beta = { path = \"old\", other = 1 } # b\n",
+            "alpha = \"deps/alpha#1\"\n\n",
+            "[native]\n",
+            "beta = 1\n",
+        );
+        let expected = concat!(
+            "[package]\n",
+            "name = \"app\" # the name\n\n",
+            "[dependencies] # all of them\n",
+            "# The first one.\n",
+            "beta = { path = \"deps/beta\", resolved_version = \"2.1.0\", source_provenance = \"registry=main\" } # b\n",
+            "alpha = \"deps/alpha#1\"\n",
+            "\"corp/x\" = { path = \"deps/corp/x\", resolved_version = \"1.0.0\", source_provenance = \"registry=main\" }\n\n",
+            "[native]\n",
+            "beta = 1\n",
+        );
+        assert_eq!(with_dependencies(text, &updates), expected);
+        // A second install finds both.
+        assert_eq!(with_dependencies(expected, &updates), expected);
+    }
+
+    #[test]
+    fn an_install_adds_the_section_that_is_missing() {
+        let update = DependencyUpdate {
+            path: "deps/util".to_string(),
+            resolved_version: None,
+            source_provenance: None,
+        };
+        let updates = BTreeMap::from([("util".to_string(), update)]);
+        let section = "[dependencies]\nutil = { path = \"deps/util\" }\n";
+        for (text, before) in [
+            ("", ""),
+            ("[package]\nname = \"a\"", "[package]\nname = \"a\"\n\n"),
+            ("[package]\n# end\n\n\n", "[package]\n# end\n\n"),
+        ] {
+            let expected = format!("{before}{section}");
+            assert_eq!(with_dependencies(text, &updates), expected, "{text:?}");
+        }
+        // Without a line end, or with the ones of Windows.
+        for (text, expected) in [
+            ("[dependencies]", section.trim_end().to_string()),
+            (
+                "[dependencies]\r\n",
+                section.trim_end().to_string() + "\r\n",
             ),
-        )
-        .expect("write manifest");
-
-        let mut updates = BTreeMap::new();
-        updates.insert(
-            "beta".to_string(),
-            DependencyUpdate {
-                path: "deps/beta".to_string(),
-                resolved_version: Some("2.1.0".to_string()),
-                source_provenance: Some(
-                    "registry_root=/tmp/r2;index=/tmp/r2/index/beta.json".to_string(),
-                ),
-            },
-        );
-        rewrite_dependencies_section(&manifest_path, &updates).expect("rewrite dependencies");
-
-        let parsed = parse_existing_dependencies(
-            &fs::read_to_string(&manifest_path).expect("read rewritten manifest"),
-        );
-        let alpha = parsed.get("alpha").expect("alpha dependency");
-        assert_eq!(alpha.path, "deps/alpha");
-        assert_eq!(alpha.resolved_version.as_deref(), Some("1.0.0"));
-        assert_eq!(
-            alpha.source_provenance.as_deref(),
-            Some("registry_root=/tmp/r1;index=/tmp/r1/index/alpha.json")
-        );
-
-        let beta = parsed.get("beta").expect("beta dependency");
-        assert_eq!(beta.path, "deps/beta");
-        assert_eq!(beta.resolved_version.as_deref(), Some("2.1.0"));
-        assert_eq!(
-            beta.source_provenance.as_deref(),
-            Some("registry_root=/tmp/r2;index=/tmp/r2/index/beta.json")
-        );
+        ] {
+            assert_eq!(with_dependencies(text, &updates), expected, "{text:?}");
+        }
     }
 
     #[test]

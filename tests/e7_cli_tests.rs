@@ -7741,10 +7741,16 @@ fn pkg_install_lockfile_is_deterministic() {
         first_manifest.contains("resolved_version = \"1.1.0\""),
         "manifest missing resolved_version metadata: {first_manifest}"
     );
+    // Both files go into the repository of the project, so the place of the registry on
+    // this computer is in neither of them (defect 115).
+    let place = registry.path().to_str().expect("registry");
+    let name = registry.path().file_name().expect("name").to_string_lossy();
     assert!(
-        first_manifest.contains("source_provenance = \"registry_root="),
-        "manifest missing source_provenance metadata: {first_manifest}"
+        first_manifest.contains(&format!("source_provenance = \"registry={name}\"")),
+        "{first_manifest}"
     );
+    assert!(!first_manifest.contains(place), "{first_manifest}");
+    assert!(!first_lock.contains(place), "{first_lock}");
     let first_lock_json: serde_json::Value =
         serde_json::from_str(&first_lock).expect("parse lock 1 json");
     assert_eq!(first_lock_json["schema_version"], 2);
@@ -7755,13 +7761,7 @@ fn pkg_install_lockfile_is_deterministic() {
         .find(|dep| dep["name"] == "utilpkg")
         .expect("utilpkg lock dependency");
     assert_eq!(first_dep["resolved_version"], "1.1.0");
-    assert!(
-        first_dep["source_provenance"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("registry_root="),
-        "lock missing source_provenance metadata: {first_dep:#?}"
-    );
+    assert_eq!(first_dep["source_provenance"], format!("registry={name}"));
 
     let install_2 = run_aic(&[
         "pkg",
@@ -7920,6 +7920,16 @@ fn pkg_private_registry_auth_and_scope_workflow() {
         .path()
         .join("deps/corp/http_client/aic.toml")
         .exists());
+    // The aliases of the configuration name the registries.
+    let manifest = fs::read_to_string(consumer.path().join("aic.toml")).expect("manifest");
+    for line in [
+        r#""corp/http_client" = { path = "deps/corp/http_client", resolved_version = "1.2.0", source_provenance = "registry=private" }"#,
+        r#"utilpkg = { path = "deps/utilpkg", resolved_version = "1.0.0", source_provenance = "registry=public" }"#,
+    ] {
+        assert!(manifest.lines().any(|found| found == line), "{manifest}");
+    }
+    let check = run_aic(&["check", consumer.path().to_str().expect("consumer")]);
+    assert_eq!(check.status.code(), Some(0), "{check:?}");
 }
 
 #[test]

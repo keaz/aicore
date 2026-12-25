@@ -58,7 +58,7 @@ aic lock <project-dir>
 - resolved path
 - package checksum (`sha256:...`)
 - resolved version (when available from install resolution metadata)
-- source provenance (when available; for example registry root/index origin)
+- source provenance (when available: the name of the registry)
 
 ## Registry CLI (PKG-T1)
 
@@ -80,7 +80,15 @@ Version requirement forms:
 
 Install writes dependencies to `aic.toml` (`[dependencies]`) and regenerates `aic.lock`.
 Resolver behavior is deterministic: matching versions are sorted by semantic version and the highest compatible version is selected.
-Install now persists `resolved_version` and `source_provenance` in dependency tables so lock generation can preserve traceability metadata for audits and rollback.
+Install writes `resolved_version` and `source_provenance` into the line of each package, and `aic lock` copies them into `aic.lock`:
+
+```toml
+util = { path = "deps/util", resolved_version = "1.2.0", source_provenance = "registry=default" }
+```
+
+`source_provenance` has the name of the registry: its alias in `aic.registry.json`, `default` for the registry without a name, or the name of the folder that `--registry` gives. It does not say where the folder is, because `aic.toml` and `aic.lock` belong to the project and the place is another one on each computer. Earlier versions wrote the full path of the folder (`registry_root=/...`). Install the package again to replace it.
+
+Install changes only the lines of the packages that it installs. The other lines of `aic.toml` and the comments stay as they are.
 
 Lockfile migration behavior:
 

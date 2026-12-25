@@ -60,7 +60,7 @@ impl<'a> Text<'a> {
         }
     }
 
-    fn end(self) -> usize {
+    pub fn end(self) -> usize {
         self.start + self.text.len()
     }
 
@@ -105,7 +105,7 @@ impl<'a> Text<'a> {
     }
 
     /// The name of a key, which can be in quotes.
-    fn key(self) -> &'a str {
+    pub fn key(self) -> &'a str {
         self.between('"', '"').map_or(self.text, |name| name.text)
     }
 }
