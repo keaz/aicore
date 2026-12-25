@@ -18,6 +18,12 @@ fn adds_cents() -> () {
     ()
 }
 
+// A library cannot define an attribute. Give the function to the library in a call.
+#[get("/account")]
+fn show_account() -> String {
+    "42"
+}
+
 fn main() -> Int {
     let account = Account { cents: 42 };
     account.cents

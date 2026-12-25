@@ -20,7 +20,7 @@ Some parts are older than the rule. These issues remove them:
 
 | Part | Issue |
 |---|---|
-| The annotations of a web framework in the compiler, `aic web-gen` | [#553](https://github.com/keaz/aicore/issues/553) |
+| The annotations of a web framework in the compiler, `aic web-gen` (removed) | [#553](https://github.com/keaz/aicore/issues/553) |
 | `std.router`, `std.http_server`, `std.http` and their C code | [#554](https://github.com/keaz/aicore/issues/554) |
 | `std.pool`, `std.retry`, `std.secure_errors` | [#555](https://github.com/keaz/aicore/issues/555) |
 | `std.config`, `std.log` | [#556](https://github.com/keaz/aicore/issues/556) |

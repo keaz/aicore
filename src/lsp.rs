@@ -193,72 +193,6 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Gives a struct or enum the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone`, the JSON traits `Serialize` or `Deserialize`, or `Arbitrary` for property tests, by its fields or payloads. Use `#[derive(Ord, Debug)]`.",
     },
     AttributeCompletion {
-        name: "get",
-        snippet: "get(\"${1:/path}\")]",
-        detail: "route attribute on a handler function",
-        documentation: "Marks a handler function as a GET route. Use `#[get(\"/path\")]`.",
-    },
-    AttributeCompletion {
-        name: "post",
-        snippet: "post(\"${1:/path}\")]",
-        detail: "route attribute on a handler function",
-        documentation: "Marks a handler function as a POST route. Use `#[post(\"/path\")]`.",
-    },
-    AttributeCompletion {
-        name: "put",
-        snippet: "put(\"${1:/path}\")]",
-        detail: "route attribute on a handler function",
-        documentation: "Marks a handler function as a PUT route. Use `#[put(\"/path\")]`.",
-    },
-    AttributeCompletion {
-        name: "patch",
-        snippet: "patch(\"${1:/path}\")]",
-        detail: "route attribute on a handler function",
-        documentation: "Marks a handler function as a PATCH route. Use `#[patch(\"/path\")]`.",
-    },
-    AttributeCompletion {
-        name: "delete",
-        snippet: "delete(\"${1:/path}\")]",
-        detail: "route attribute on a handler function",
-        documentation: "Marks a handler function as a DELETE route. Use `#[delete(\"/path\")]`.",
-    },
-    AttributeCompletion {
-        name: "filter",
-        snippet: "filter(order = ${1:10})]",
-        detail: "web filter attribute on a struct",
-        documentation: "Marks a struct as a request filter. Use `#[filter(order = 10)]`.",
-    },
-    AttributeCompletion {
-        name: "body",
-        snippet: "body]",
-        detail: "request body extractor attribute on a handler parameter",
-        documentation: "Marks a handler parameter as the request body. Use `#[body]`.",
-    },
-    AttributeCompletion {
-        name: "header",
-        snippet: "header(\"${1:x-request-id}\")]",
-        detail: "header extractor attribute on a handler parameter",
-        documentation: "Binds a handler parameter to an HTTP header. Use `#[header(\"x-request-id\")]`.",
-    },
-    AttributeCompletion {
-        name: "path",
-        snippet: "path(\"${1:id}\")]",
-        detail: "path extractor attribute on a handler parameter",
-        documentation: "Binds a handler parameter to a route path parameter. Use `#[path(\"id\")]`.",
-    },
-    AttributeCompletion {
-        name: "query",
-        snippet: "query(\"${1:page}\")]",
-        detail: "query extractor attribute on a handler parameter",
-        documentation: "Binds a handler parameter to a query parameter. Use `#[query(\"page\")]`.",
-    },
-    AttributeCompletion {
-        name: "validate",
-        snippet: "validate(${1:required})]",
-        detail: "validation attribute on a DTO field or handler parameter",
-        documentation: "Adds validation rules to a field or parameter. Use rules such as `required`, `min_length`, `max_length`, `min`, `max`, `one_of`, or `custom`.",
-    },
-    AttributeCompletion {
         name: "test",
         snippet: "test]",
         detail: "attribute test marker on a function",
@@ -282,62 +216,19 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         detail: "attribute that forbids second owners in a function",
         documentation: "Reports `E1372` for each value in the body that gets a second owner. Calls are not followed. Use `#[no_share]` before a function or method with a body.",
     },
-];
-
-const VALIDATE_RULE_COMPLETIONS: &[AttributeCompletion] = &[
     AttributeCompletion {
-        name: "required",
-        snippet: "required",
-        detail: "validation rule",
-        documentation: "Requires a value to be present.",
-    },
-    AttributeCompletion {
-        name: "min_length",
-        snippet: "min_length = ${1:1}",
-        detail: "validation rule",
-        documentation: "Requires a string value to have at least the provided length.",
-    },
-    AttributeCompletion {
-        name: "max_length",
-        snippet: "max_length = ${1:255}",
-        detail: "validation rule",
-        documentation: "Requires a string value to have at most the provided length.",
-    },
-    AttributeCompletion {
-        name: "min",
-        snippet: "min = ${1:0}",
-        detail: "validation rule",
-        documentation: "Requires a numeric value to be at least the provided bound.",
-    },
-    AttributeCompletion {
-        name: "max",
-        snippet: "max = ${1:100}",
-        detail: "validation rule",
-        documentation: "Requires a numeric value to be at most the provided bound.",
-    },
-    AttributeCompletion {
-        name: "one_of",
-        snippet: "one_of = \"${1:a,b}\"",
-        detail: "validation rule",
-        documentation: "Requires a value to match one of a comma-separated list of allowed values.",
-    },
-    AttributeCompletion {
-        name: "custom",
-        snippet: "custom = \"${1:validator_name}\"",
-        detail: "validation rule",
-        documentation: "Delegates validation to a named custom validator.",
+        name: "must_end",
+        snippet: "must_end(${1:close})]",
+        detail: "attribute that names the methods that end a value of a struct or enum",
+        documentation: "Reports `E2025` when a program loses a value of the type without a call of one of these methods. Use `#[must_end(commit, rollback)]` before a struct or enum.",
     },
 ];
 
+/// Where the name of an attribute goes: after `#[`, or after `#` with the `[`.
 #[derive(Debug, Clone)]
-enum AttributeCompletionContext {
-    Name {
-        range: Value,
-        insert_prefix: &'static str,
-    },
-    ValidateRule {
-        range: Value,
-    },
+struct AttributeCompletionContext {
+    range: Value,
+    insert_prefix: &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -5329,7 +5220,7 @@ fn completion_attribute_context_at_offset(
     let trimmed_prefix = prefix.trim_end();
 
     if trimmed_prefix.ends_with('#') && !trimmed_prefix.ends_with("#[") {
-        return Some(AttributeCompletionContext::Name {
+        return Some(AttributeCompletionContext {
             range: offset_range_to_lsp_range(source, offset, offset),
             insert_prefix: "[",
         });
@@ -5342,78 +5233,41 @@ fn completion_attribute_context_at_offset(
         return None;
     }
 
-    let open_paren = after_open.rfind('(');
-    let close_paren = after_open.rfind(')');
-    if let Some(open_paren) = open_paren {
-        if close_paren.map(|idx| idx < open_paren).unwrap_or(true) {
-            let attr_name = after_open[..open_paren].trim();
-            if attr_name == "validate" {
-                let start = identifier_start_before(source, offset);
-                return Some(AttributeCompletionContext::ValidateRule {
-                    range: offset_range_to_lsp_range(source, start, offset),
-                });
-            }
-            return None;
-        }
+    if after_open.contains('(') {
+        return None;
     }
 
     let leading_ws = after_open
         .len()
         .saturating_sub(after_open.trim_start().len());
     let replacement_start = attr_start + 2 + leading_ws;
-    Some(AttributeCompletionContext::Name {
+    Some(AttributeCompletionContext {
         range: offset_range_to_lsp_range(source, replacement_start, offset),
         insert_prefix: "",
     })
 }
 
 fn attribute_completion_items(context: AttributeCompletionContext) -> Vec<Value> {
-    match context {
-        AttributeCompletionContext::Name {
-            range,
-            insert_prefix,
-        } => ATTRIBUTE_COMPLETIONS
-            .iter()
-            .map(|completion| {
-                let new_text = format!("{insert_prefix}{}", completion.snippet);
-                json!({
-                    "label": completion.name,
-                    "kind": 15,
-                    "detail": completion.detail,
-                    "documentation": {
-                        "kind": "markdown",
-                        "value": completion.documentation
-                    },
-                    "insertTextFormat": 2,
-                    "textEdit": {
-                        "range": range.clone(),
-                        "newText": new_text
-                    },
-                    "sortText": format!("0-attribute-{}", completion.name)
-                })
+    ATTRIBUTE_COMPLETIONS
+        .iter()
+        .map(|completion| {
+            json!({
+                "label": completion.name,
+                "kind": 15,
+                "detail": completion.detail,
+                "documentation": {
+                    "kind": "markdown",
+                    "value": completion.documentation
+                },
+                "insertTextFormat": 2,
+                "textEdit": {
+                    "range": context.range.clone(),
+                    "newText": format!("{}{}", context.insert_prefix, completion.snippet)
+                },
+                "sortText": format!("0-attribute-{}", completion.name)
             })
-            .collect(),
-        AttributeCompletionContext::ValidateRule { range } => VALIDATE_RULE_COMPLETIONS
-            .iter()
-            .map(|completion| {
-                json!({
-                    "label": completion.name,
-                    "kind": 15,
-                    "detail": completion.detail,
-                    "documentation": {
-                        "kind": "markdown",
-                        "value": completion.documentation
-                    },
-                    "insertTextFormat": 2,
-                    "textEdit": {
-                        "range": range.clone(),
-                        "newText": completion.snippet
-                    },
-                    "sortText": format!("0-validate-rule-{}", completion.name)
-                })
-            })
-            .collect(),
-    }
+        })
+        .collect()
 }
 
 fn attribute_name_at_position(source: &str, line: usize, character: usize) -> Option<String> {
@@ -5459,29 +5313,10 @@ fn attribute_hover_markdown(name: &str) -> String {
         );
     }
 
-    if VALIDATE_RULE_COMPLETIONS
-        .iter()
-        .any(|completion| completion.name == name)
-    {
-        return format!(
-            "```aic\n{}\n```\n\nValidation rule used inside `#[validate(...)]`.",
-            name
-        );
-    }
-
     format!(
         "```aic\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
         name
     )
-}
-
-fn identifier_start_before(source: &str, offset: usize) -> usize {
-    let bytes = source.as_bytes();
-    let mut start = offset.min(bytes.len());
-    while start > 0 && is_word_byte(bytes[start - 1]) {
-        start -= 1;
-    }
-    start
 }
 
 fn find_word_occurrences(source: &str, needle: &str) -> Vec<(usize, usize)> {
@@ -6702,9 +6537,7 @@ fn compute(x: Int) -> Int {
     #[test]
     fn completion_offers_every_attribute_that_the_parser_knows() {
         let offered = ATTRIBUTE_COMPLETIONS.iter().map(|item| item.name);
-        let known = crate::parser::TEST_ATTRIBUTES.iter();
-        let known = known.chain([&crate::ownership::NO_SHARE, &crate::derive::DERIVE]);
-        let known = known.chain(crate::parser::WEB_ATTRIBUTES).copied();
+        let known = crate::parser::known_attributes();
         assert_eq!(
             offered.collect::<BTreeSet<_>>(),
             known.collect::<BTreeSet<_>>()
@@ -6720,22 +6553,16 @@ fn compute(x: Int) -> Int {
         let main_path = src_dir.join("main.aic");
         let source = r#"module sample.attrs;
 
-struct Payload {
-    #[validate(required)]
-    name: String,
-}
-
-#[get(
-    "/users/:id"
+#[derive(
+    Eq, Debug
 )]
-async fn show_user(#[path("id")] id: String) -> Int effects { io } {
-    id;
-    0
+struct Payload {
+    name: String,
 }
 
 #[test]
 #[should_panic]
-fn test_show_user_panics() -> () {
+fn test_payload_panics() -> () {
     assert(false);
 }
 "#;
@@ -6755,8 +6582,8 @@ fn test_show_user_panics() -> () {
             }))
             .expect("initialize response");
 
-        let get_offset = source.find("#[get").expect("get attribute") + "#[".len();
-        let (get_line, get_char) = offset_to_line_char(source, get_offset);
+        let name_offset = source.find("#[derive").expect("derive attribute") + "#[".len();
+        let (name_line, name_char) = offset_to_line_char(source, name_offset);
         let completion_response = server
             .handle_message(&json!({
                 "jsonrpc": "2.0",
@@ -6764,47 +6591,28 @@ fn test_show_user_panics() -> () {
                 "method": "textDocument/completion",
                 "params": {
                     "textDocument": { "uri": main_uri },
-                    "position": { "line": get_line, "character": get_char }
+                    "position": { "line": name_line, "character": name_char }
                 }
             }))
             .expect("attribute completion response");
         let completions = completion_response[0]["result"]
             .as_array()
             .expect("completion item array");
-        let get_completion = completions
+        let must_end = completions
             .iter()
-            .find(|item| item["label"].as_str() == Some("get"))
-            .expect("get attribute completion");
-        assert_eq!(get_completion["insertTextFormat"], json!(2));
+            .find(|item| item["label"].as_str() == Some("must_end"))
+            .expect("completion of an attribute");
+        assert_eq!(must_end["insertTextFormat"], json!(2));
         assert_eq!(
-            get_completion["textEdit"]["newText"],
-            json!("get(\"${1:/path}\")]")
+            must_end["textEdit"]["newText"],
+            json!("must_end(${1:close})]")
         );
 
-        let validate_rule_offset =
-            source.find("#[validate(").expect("validate attribute") + "#[validate(".len();
-        let (validate_rule_line, validate_rule_char) =
-            offset_to_line_char(source, validate_rule_offset);
-        let rule_completion_response = server
-            .handle_message(&json!({
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "textDocument/completion",
-                "params": {
-                    "textDocument": { "uri": main_uri },
-                    "position": { "line": validate_rule_line, "character": validate_rule_char }
-                }
-            }))
-            .expect("validation rule completion response");
-        let rule_completions = rule_completion_response[0]["result"]
-            .as_array()
-            .expect("rule completion item array");
-        assert!(
-            rule_completions
-                .iter()
-                .any(|item| item["label"].as_str() == Some("min_length")),
-            "validate(...) should complete validation rules"
-        );
+        // The arguments of an attribute are not names of attributes.
+        for (text, is_name) in [("#[der", true), ("#[derive(Eq", false)] {
+            let context = super::completion_attribute_context_at_offset(text, text.len());
+            assert_eq!(context.is_some(), is_name, "{text}");
+        }
 
         let hover_response = server
             .handle_message(&json!({
@@ -6813,7 +6621,7 @@ fn test_show_user_panics() -> () {
                 "method": "textDocument/hover",
                 "params": {
                     "textDocument": { "uri": main_uri },
-                    "position": { "line": get_line, "character": get_char }
+                    "position": { "line": name_line, "character": name_char }
                 }
             }))
             .expect("attribute hover response");
@@ -6821,7 +6629,7 @@ fn test_show_user_panics() -> () {
             .as_str()
             .expect("attribute hover markdown");
         assert!(
-            hover_markdown.contains("GET route"),
+            hover_markdown.contains("`Eq`, `Ord`"),
             "hover should explain known attributes"
         );
 
@@ -6838,15 +6646,15 @@ fn test_show_user_panics() -> () {
         let doc_symbols = doc_symbols_response[0]["result"]
             .as_array()
             .expect("document symbols array");
-        let show_symbol = doc_symbols
+        let payload_symbol = doc_symbols
             .iter()
-            .find(|symbol| symbol["name"].as_str() == Some("show_user"))
-            .expect("show_user document symbol");
+            .find(|symbol| symbol["name"].as_str() == Some("Payload"))
+            .expect("Payload document symbol");
         assert!(
-            show_symbol["detail"]
+            payload_symbol["detail"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("#[get"),
+                .contains("#[derive"),
             "document symbol detail should include attributes"
         );
 
@@ -6861,7 +6669,7 @@ fn test_show_user_panics() -> () {
             }))
             .expect("semantic token response");
         let tokens = decode_semantic_tokens(&semantic_response[0]["result"]["data"]);
-        let attr_start = source.find("#[get").expect("attribute start");
+        let attr_start = source.find("#[derive").expect("attribute start");
         let (attr_line, attr_char) = offset_to_line_char(source, attr_start);
         find_decoded_token(&tokens, attr_line, attr_char, TOKEN_DECORATOR)
             .expect("decorator semantic token for source attribute");
@@ -6897,7 +6705,7 @@ fn test_show_user_panics() -> () {
                 "params": {
                     "textDocument": { "uri": main_uri },
                     "positions": [
-                        { "line": get_line, "character": get_char }
+                        { "line": name_line, "character": name_char }
                     ]
                 }
             }))

@@ -1537,14 +1537,14 @@ mod tests {
 
     #[test]
     fn lexes_attribute_tokens() {
-        let src = r#"#[get("/health")] fn main() -> Int { 0 }"#;
+        let src = r#"#[note("text")] fn main() -> Int { 0 }"#;
         let (tokens, diags) = lex(src, "test.aic");
         assert!(diags.is_empty(), "diags={diags:#?}");
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::Hash)));
         assert!(tokens.iter().any(|t| matches!(t.kind, TokenKind::LBracket)));
         assert!(tokens
             .iter()
-            .any(|t| matches!(&t.kind, TokenKind::Ident(name) if name == "get")));
+            .any(|t| matches!(&t.kind, TokenKind::Ident(name) if name == "note")));
     }
 
     #[test]

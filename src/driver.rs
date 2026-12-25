@@ -30,7 +30,6 @@ use crate::resolver::{self, Resolution};
 use crate::telemetry;
 use crate::type_names;
 use crate::typecheck::{self, TypecheckOutput};
-use crate::web_annotations;
 use crate::work_dir::WorkDir;
 
 pub struct FrontendOutput {
@@ -374,13 +373,6 @@ fn run_frontend_passes(
     let mut item_modules = load.item_modules.clone();
     let had_tests = tests == Tests::LeftOut
         && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports);
-    let annotation_file = web_annotations::entry_module_file(&ast, &load.module_files)
-        .unwrap_or_else(|| file.clone());
-    diagnostics.extend(web_annotations::augment_program(
-        &mut ast,
-        &mut item_modules,
-        &annotation_file,
-    ));
 
     let ir_build_started = Instant::now();
     let modules = type_names::Modules {

@@ -18,7 +18,7 @@ Codes that are registered but not reported by the Rust compiler:
 - Retired: `E1085`, `E1283`, `E1292`, `E1336`, `E2006`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
-- Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
+- Self-host only: `E1042`, `E1060`, `E1071`, `E1096` and `E1097` are emitted only by the self-host parser (with self-host
   meanings), and `E5101`-`E5105`, `E5200`-`E5205` only by the self-host backend and driver.
 - Shared with another meaning: the self-host IR library reuses `E5001`-`E5004` and `E5010`-`E5013`.
   The self-host compiler is frozen, so the codes are not renumbered; the catalog's "Self-host
@@ -61,8 +61,8 @@ Recent core-language additions:
 - `E1093`: invalid `intrinsic fn` declaration form (signature-only rules).
 - `E1094`: malformed source attribute delimiter or missing attribute name.
 - `E1095`: malformed source attribute argument list or argument value.
-- `E1096`: framework source attribute target, duplicate, or route/filter/validation shape error.
-- `E1097`: framework source attribute argument or generated validation rule error.
+- `E1096` (self-host only): an attribute of a web framework, such as `#[get("/path")]`, at a wrong place. The Rust compiler does not know these attributes now, see `E1376`.
+- `E1097` (self-host only): an attribute of a web framework with wrong arguments. See `E1376`.
 - `E1099`: parser stopped making progress and hit its token-proportional step budget. This is a compiler bug; parsing ends with this diagnostic instead of hanging.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1071` is unreachable in the Rust parser; the self-host parser uses it for a missing `:` after a parameter name).
 - `E1075`-`E1077`: type alias missing its name, `=`, or `;`; `E1076` and `E1077` also a `newtype` without `=` or `;`. `E1078`-`E1081`: const missing its name, `:` type, `=`, or `;`.

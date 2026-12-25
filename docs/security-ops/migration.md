@@ -42,6 +42,40 @@ Read the edits before you commit them. A change that nobody meant is then in the
 
 Closures that change what they captured are not a part of this rule. `E2016` names the parameter that has to allow the effect `change`.
 
+## Attributes of a web framework
+
+The compiler knew the attributes `get`, `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`, `path`, `query` and `validate` of a web framework, and wrote a function `build_annotated_app` from them. It does not know them now: each is `E1376`, an unknown attribute, and the command `aic web-gen`, which showed that function, is gone. No rule of `aic migrate` changes such a program, because the calls depend on the framework.
+
+Write what the function did, in the program:
+
+- register each route with a call. `aic web-gen` of an older compiler printed these calls; copy them from there.
+- read the body, a header, or a part of the path or the query at the start of the handler
+- check the fields of a value in a function that returns a `Result`
+
+A route is then a value that holds the function:
+
+```aic
+import std.vec;
+
+struct Route {
+    path: String,
+    handle: Fn(String) -> Result[String, String],
+}
+
+// Before: #[get("/users")]
+fn show_user(name: String) -> Result[String, String] {
+    // Before: #[validate(required)]
+    if name == "" {
+        return Err("the name is empty");
+    }
+    Ok(f"user {name}")
+}
+
+fn routes() -> Vec[Route] {
+    [Route { path: "/users", handle: show_user }]
+}
+```
+
 ## Concurrency Migration (AGX3)
 
 For legacy `std.concurrent` int-only APIs (`channel_int`, `send_int`, `recv_int`, etc.)

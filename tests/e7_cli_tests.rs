@@ -10628,7 +10628,6 @@ fn commands_with_an_entry_path_find_the_project_root_from_any_directory() {
         ok(&["suggest-effects", path]);
         ok(&["suggest-contracts", "--json", path]);
         ok(&["impact", "main", path]);
-        ok(&["web-gen", path]);
         ok(&["metrics", path]);
         ok(&["fmt", "--check", path]);
         ok(&["doc", path, "-o", &out_arg("docs")]);
@@ -11228,4 +11227,38 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
     let (code, text) = check(&reads);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("no parameter modes"), "{text}");
+}
+
+/// The compiler knew the attributes of a web framework before #553.
+#[test]
+fn the_compiler_has_no_web_framework() {
+    let help = run_aic(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("web-gen"));
+    let command = run_aic(&["web-gen", "src/main.aic"]);
+    assert_eq!(command.status.code(), Some(2), "{command:?}");
+    let error = String::from_utf8_lossy(&command.stderr);
+    assert!(
+        error.contains("unrecognized subcommand 'web-gen'"),
+        "{error}"
+    );
+
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("plain.aic");
+    let source = "module demo.plain;\n\nimport std.io;\n\n#[get(\"/hello\")]\nfn hello() -> Int { 1 }\n\nfn main() -> Int effects { io } capabilities { io } {\n    println_int(hello());\n    0\n}\n";
+    fs::write(&path, source).expect("write source");
+    for command in ["check", "build"] {
+        let out = run_aic(&[command, &path.to_string_lossy()]);
+        assert_eq!(out.status.code(), Some(1), "{command}: {out:?}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            text.contains("error[E1376]: unknown attribute `#[get]`"),
+            "{text}"
+        );
+        assert_eq!(text.matches("error[").count(), 1, "{command}: {text}");
+    }
 }

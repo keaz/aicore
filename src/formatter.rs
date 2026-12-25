@@ -4050,41 +4050,35 @@ fn main() -> Float {
     #[test]
     fn formats_attributes_stably() {
         let src = r#"
-#[filter(order = 1)]
-struct UsersFilter {
-    #[validate(required)]
+#[ derive( Eq,Debug ) ]
+#[must_end(rename)]
+struct User {
+    #[note(short)]
     name: String,
 }
 
-#[get("/:id")]
-async fn show_user(#[path("id")] id: String) -> Int {
+#[property(iterations=8)]
+fn show_user(#[from("id")] id: String) -> Int {
     id;
     0
 }
 "#;
-        let (program, diagnostics) = parse(src, "test.aic");
-        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
-        let formatted_once = format_program(&build(&program.expect("program")));
-        assert!(
-            formatted_once.contains("#[filter(order = 1)]"),
-            "formatted={formatted_once}"
-        );
-        assert!(
-            formatted_once.contains("#[validate(required)]"),
-            "formatted={formatted_once}"
-        );
-        assert!(
-            formatted_once.contains("show_user(#[path(\"id\")] id: String)"),
-            "formatted={formatted_once}"
-        );
-
-        let (reparsed, reparsed_diags) = parse(&formatted_once, "formatted.aic");
-        assert!(
-            reparsed_diags.is_empty(),
-            "reparse diagnostics={reparsed_diags:#?}\nformatted={formatted_once}"
-        );
-        let reformatted = format_program(&build(&reparsed.expect("program")));
-        assert_eq!(formatted_once, reformatted);
+        // Nothing reads `note` and `from`, but the formatter keeps them.
+        let parsed = |source: &str| {
+            let (program, diagnostics) = parse(source, "test.aic");
+            let codes = diagnostics.iter().map(|diag| diag.code.as_str());
+            assert_eq!(codes.collect::<Vec<_>>(), ["E1376"; 2], "{diagnostics:#?}");
+            format_program(&build(&program.expect("program")))
+        };
+        let formatted = parsed(src);
+        for attribute in [
+            "#[derive(Eq, Debug)]\n#[must_end(rename)]\nstruct User",
+            "    #[note(short)]\n    name: String",
+            "#[property(iterations = 8)]\nfn show_user(#[from(\"id\")] id: String)",
+        ] {
+            assert!(formatted.contains(attribute), "{attribute}: {formatted}");
+        }
+        assert_eq!(parsed(&formatted), formatted);
     }
 
     #[test]
@@ -4257,7 +4251,7 @@ fn main(name: String) -> String {
 module demo.comments; // module note
 
 /// Doc comment.
-#[filter(order = 1)]
+#[derive(Eq)]
 // between attribute and item
 pub struct Point { // open brace note
     // leading x
@@ -4577,8 +4571,7 @@ impl Config {
 
     #[test]
     fn attribute_literals_keep_source_spelling() {
-        let src =
-            "struct Limit {\n    #[validate(max = 0xFF, name = \"\\u{301}\")]\n    n: Int,\n}\n";
+        let src = "#[property(iterations = 0x2_0)]\nfn holds(n: Int) -> () {\n    ()\n}\n";
         assert_eq!(fmt(src), src);
     }
 

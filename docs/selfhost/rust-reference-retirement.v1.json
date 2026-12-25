@@ -358,8 +358,7 @@
         "src/testgen/render.rs",
         "src/testgen/search.rs",
         "src/testgen/strategies.rs",
-        "src/testgen/target.rs",
-        "src/web_annotations.rs"
+        "src/testgen/target.rs"
       ],
       "removal_allowed": false,
       "replacement_owner": "separate developer-tooling issues or documented retained Rust tooling",

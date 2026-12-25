@@ -564,14 +564,6 @@ impl AttributeTarget {
     fn has_body(self) -> bool {
         matches!(self, Self::Function | Self::AsyncFunction | Self::Method)
     }
-
-    fn is_function(self) -> bool {
-        self.has_body()
-            || matches!(
-                self,
-                Self::ExternFunction | Self::IntrinsicFunction | Self::TraitMethod
-            )
-    }
 }
 
 /// Reported for an attribute that would do nothing without a message.
@@ -580,11 +572,13 @@ pub(crate) const ATTRIBUTE_WITHOUT_EFFECT: &str = "E1376";
 /// The attributes that `aic test` reads.
 pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property"];
 
-/// The attributes that `src/web_annotations.rs` reads.
-pub(crate) const WEB_ATTRIBUTES: &[&str] = &[
-    "get", "post", "put", "patch", "delete", "filter", "body", "header", "path", "query",
-    "validate",
-];
+/// The names of all attributes that something reads.
+pub(crate) fn known_attributes() -> impl Iterator<Item = &'static str> {
+    TEST_ATTRIBUTES
+        .iter()
+        .copied()
+        .chain([NO_SHARE, MUST_END, DERIVE])
+}
 
 impl<'a> Parser<'a> {
     fn new(file: &'a str, tokens: Vec<Token>) -> Self {
@@ -933,17 +927,11 @@ impl<'a> Parser<'a> {
 
     fn report_unknown_attribute(&mut self, attr: &Attribute) {
         let name = &attr.name;
-        let known = || {
-            TEST_ATTRIBUTES
-                .iter()
-                .chain([&NO_SHARE, &MUST_END, &DERIVE])
-                .chain(WEB_ATTRIBUTES)
-        };
-        let near = suggest::closest_name(name, known().copied());
+        let near = suggest::closest_name(name, known_attributes());
         let help = if let Some(near) = &near {
             format!("did you mean `#[{near}]`?")
         } else {
-            let names = known().map(|name| format!("`{name}`")).collect::<Vec<_>>();
+            let names: Vec<_> = known_attributes().map(|name| format!("`{name}`")).collect();
             format!("the known attributes are {}", names.join(", "))
         };
         self.report_attribute_without_effect(attr, format!("unknown attribute `#[{name}]`"), help);
@@ -1175,113 +1163,11 @@ impl<'a> Parser<'a> {
         self.validate_test_attributes(attrs, target);
         self.validate_derives(attrs, target);
         self.validate_must_end(attrs, target);
-        for (index, attr) in attrs.iter().enumerate() {
-            if !WEB_ATTRIBUTES.contains(&attr.name.as_str()) {
-                let name = attr.name.as_str();
-                if ![NO_SHARE, MUST_END, DERIVE].contains(&name) && !TEST_ATTRIBUTES.contains(&name)
-                {
-                    self.report_unknown_attribute(attr);
-                }
-                continue;
-            }
-            self.validate_web_attribute_target(attr, target);
-            self.validate_web_attribute_shape(attr);
-            if attrs[..index]
-                .iter()
-                .any(|earlier| earlier.name == attr.name)
-            {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1096",
-                        format!("duplicate framework attribute `#[{}]`", attr.name),
-                        self.file,
-                        attr.span,
-                    )
-                    .with_help("remove the duplicate attribute on this declaration"),
-                );
+        for attr in attrs {
+            if !known_attributes().any(|known| known == attr.name) {
+                self.report_unknown_attribute(attr);
             }
         }
-    }
-
-    fn validate_web_attribute_target(&mut self, attr: &Attribute, target: AttributeTarget) {
-        let allowed = match attr.name.as_str() {
-            "get" | "post" | "put" | "patch" | "delete" => target.is_function(),
-            "filter" => target == AttributeTarget::Struct,
-            "body" | "header" | "path" | "query" => target == AttributeTarget::Param,
-            "validate" => target == AttributeTarget::Field || target == AttributeTarget::Param,
-            _ => true,
-        };
-        if !allowed {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1096",
-                    format!(
-                        "framework attribute `#[{}]` is not supported on {}",
-                        attr.name,
-                        self.attribute_target_label(target)
-                    ),
-                    self.file,
-                    attr.span,
-                )
-                .with_help(self.attribute_target_help(&attr.name)),
-            );
-        }
-    }
-
-    fn validate_web_attribute_shape(&mut self, attr: &Attribute) {
-        let valid = match attr.name.as_str() {
-            "get" | "post" | "put" | "patch" | "delete" => self.has_one_positional_string(attr),
-            "filter" => self.has_named_int(attr, "order"),
-            "body" => attr.args.is_empty(),
-            "header" | "path" | "query" => self.has_one_positional_string(attr),
-            "validate" => !attr.args.is_empty(),
-            _ => true,
-        };
-        if !valid {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1097",
-                    format!(
-                        "invalid argument shape for framework attribute `#[{}]`",
-                        attr.name
-                    ),
-                    self.file,
-                    attr.span,
-                )
-                .with_help(self.attribute_shape_help(&attr.name)),
-            );
-        }
-    }
-
-    fn has_one_positional_string(&self, attr: &Attribute) -> bool {
-        if attr.args.len() != 1 {
-            return false;
-        }
-        matches!(
-            &attr.args[0],
-            AttributeArg::Positional(AttributeValue {
-                kind: AttributeValueKind::String(_),
-                ..
-            })
-        )
-    }
-
-    fn has_named_int(&self, attr: &Attribute, expected_name: &str) -> bool {
-        if attr.args.len() != 1 {
-            return false;
-        }
-        matches!(
-            &attr.args[0],
-            AttributeArg::Named {
-                name,
-                value:
-                    AttributeValue {
-                        kind: AttributeValueKind::Int(_),
-                        ..
-                    },
-                ..
-            } if name == expected_name
-        )
     }
 
     fn attribute_target_label(&self, target: AttributeTarget) -> &'static str {
@@ -1303,35 +1189,6 @@ impl<'a> Parser<'a> {
             AttributeTarget::RefinementType => "a refinement type",
             AttributeTarget::Const => "a const item",
             AttributeTarget::Effect => "an effect",
-        }
-    }
-
-    fn attribute_target_help(&self, name: &str) -> &'static str {
-        match name {
-            "get" | "post" | "put" | "patch" | "delete" => {
-                "place route attributes on handler functions"
-            }
-            "filter" => "place filter attributes on filter structs",
-            "body" | "header" | "path" | "query" => {
-                "place extractor attributes on handler parameters"
-            }
-            "validate" => "place validation attributes on DTO fields or handler parameters",
-            _ => "move the attribute to a supported declaration",
-        }
-    }
-
-    fn attribute_shape_help(&self, name: &str) -> &'static str {
-        match name {
-            "get" | "post" | "put" | "patch" | "delete" => {
-                "use a single path literal, for example #[get(\"/users/:id\")]"
-            }
-            "filter" => "use #[filter(order = 10)]",
-            "body" => "use #[body] without arguments",
-            "header" => "use a single header literal, for example #[header(\"x-request-id\")]",
-            "path" => "use a single path-parameter literal, for example #[path(\"id\")]",
-            "query" => "use a single query-parameter literal, for example #[query(\"page\")]",
-            "validate" => "use at least one validation rule, for example #[validate(required)]",
-            _ => "use a supported framework attribute shape",
         }
     }
 
@@ -3293,7 +3150,7 @@ impl<'a> Parser<'a> {
                 self.peek(1).map(|token| &token.kind),
                 Some(TokenKind::Colon)
             ),
-            // An attribute of the next parameter: `self #[body] x: T`.
+            // An attribute of the next parameter: `self #[note] x: T`.
             TokenKind::Hash => true,
             _ => false,
         };
@@ -8804,13 +8661,14 @@ fn f(method: String, c: Char, u: User) -> Int {
     #[test]
     fn attribute_integer_arguments_must_fit_int() {
         let (_, diagnostics) = parse(
-            "#[filter(order = -9223372036854775808)] struct A {}",
+            "#[limit(order = -9223372036854775808)] struct A {}",
             "test.aic",
         );
-        assert!(diagnostics.is_empty(), "diags={diagnostics:#?}");
+        let codes = diagnostics.iter().map(|diag| diag.code.as_str());
+        assert_eq!(codes.collect::<Vec<_>>(), ["E1376"], "{diagnostics:#?}");
         for src in [
-            "#[filter(order = 9223372036854775808)] struct A {}",
-            "#[filter(order = -9223372036854775809)] struct A {}",
+            "#[limit(order = 9223372036854775808)] struct A {}",
+            "#[limit(order = -9223372036854775809)] struct A {}",
         ] {
             let (_, diagnostics) = parse(src, "test.aic");
             assert!(
@@ -9256,9 +9114,9 @@ fn main() -> Int {
     #[test]
     fn parses_general_attributes_on_items_fields_params_and_variants() {
         let src = r#"
-#[filter(order = 1)]
-struct UsersFilter {
-    #[validate(required)]
+#[layout(order = 1)]
+struct Users {
+    #[note(short)]
     name: String,
 }
 
@@ -9267,27 +9125,27 @@ enum Reply {
     Ok(String),
 }
 
-#[get("/:id")]
+#[label("/:id")]
 async fn show_user(
-    #[path("id")] id: String,
-    #[header("x-request-id")] request_id: String
+    #[from("id")] id: String,
+    #[from("x-request-id")] request_id: String
 ) -> Int {
     0
 }
 "#;
-        // No attribute of a variant is known. The parser keeps it all the same.
+        // No attribute here is known. The parser keeps them all the same.
         let (program, diagnostics) = parse(src, "test.aic");
         let codes = diagnostics.iter().map(|diag| diag.code.as_str());
-        assert_eq!(codes.collect::<Vec<_>>(), ["E1376"], "{diagnostics:#?}");
+        assert_eq!(codes.collect::<Vec<_>>(), ["E1376"; 6], "{diagnostics:#?}");
         let program = program.expect("program");
 
-        let controller = match &program.items[0] {
+        let users = match &program.items[0] {
             Item::Struct(value) => value,
             other => panic!("expected struct, got {other:?}"),
         };
-        assert_eq!(controller.attrs.len(), 1);
-        assert_eq!(controller.attrs[0].name, "filter");
-        assert_eq!(controller.fields[0].attrs[0].name, "validate");
+        assert_eq!(users.attrs.len(), 1);
+        assert_eq!(users.attrs[0].name, "layout");
+        assert_eq!(users.fields[0].attrs[0].name, "note");
 
         let reply = match &program.items[1] {
             Item::Enum(value) => value,
@@ -9295,59 +9153,42 @@ async fn show_user(
         };
         assert_eq!(reply.variants[0].attrs[0].name, "status");
 
-        let handler = match &program.items[2] {
+        let show_user = match &program.items[2] {
             Item::Function(value) => value,
             other => panic!("expected function, got {other:?}"),
         };
-        assert_eq!(handler.attrs[0].name, "get");
-        assert_eq!(handler.params[0].attrs[0].name, "path");
-        assert_eq!(handler.params[1].attrs[0].name, "header");
+        assert_eq!(show_user.attrs[0].name, "label");
+        assert_eq!(show_user.params[0].attrs[0].name, "from");
+        assert_eq!(show_user.params[1].attrs[0].name, "from");
     }
 
+    /// The compiler knew these attributes before #553.
     #[test]
-    fn parses_framework_attribute_contract_shapes() {
-        let src = r#"
-#[filter(order = 10)]
-struct RequestIdFilter {}
-
-struct CreateUser {
-    #[validate(required)]
-    name: String,
-}
-
-#[post("/users")]
-fn create_user(
-    #[body] payload: CreateUser,
-    #[query("verbose")] verbose: String,
-    #[header("x-request-id")] request_id: String
-) -> Int {
-    0
-}
-"#;
-        let (program, diagnostics) = parse(src, "test.aic");
-        assert!(diagnostics.is_empty(), "diagnostics={diagnostics:#?}");
-        let program = program.expect("program");
-
-        let filter = match &program.items[0] {
-            Item::Struct(value) => value,
-            other => panic!("expected struct, got {other:?}"),
-        };
-        assert_eq!(filter.attrs[0].name, "filter");
-
-        let dto = match &program.items[1] {
-            Item::Struct(value) => value,
-            other => panic!("expected struct, got {other:?}"),
-        };
-        assert_eq!(dto.fields[0].attrs[0].name, "validate");
-
-        let handler = match &program.items[2] {
-            Item::Function(value) => value,
-            other => panic!("expected function, got {other:?}"),
-        };
-        assert_eq!(handler.attrs[0].name, "post");
-        assert_eq!(handler.params[0].attrs[0].name, "body");
-        assert_eq!(handler.params[1].attrs[0].name, "query");
-        assert_eq!(handler.params[2].attrs[0].name, "header");
+    fn attributes_of_a_web_framework_are_unknown() {
+        let cases = [
+            ("#[get(\"/a\")] fn a() -> Int { 0 }", "get"),
+            ("#[post(\"/a\")] async fn a() -> Int { 0 }", "post"),
+            ("#[put(\"/a\")] fn a() -> Int { 0 }", "put"),
+            ("#[patch(\"/a\")] fn a() -> Int { 0 }", "patch"),
+            ("#[delete(\"/a\")] fn a() -> Int { 0 }", "delete"),
+            ("#[filter(order = 1)] struct A {}", "filter"),
+            ("fn a(#[body] n: Int) -> Int { n }", "body"),
+            ("fn a(#[header(\"n\")] n: Int) -> Int { n }", "header"),
+            ("fn a(#[path(\"n\")] n: Int) -> Int { n }", "path"),
+            ("fn a(#[query(\"n\")] n: Int) -> Int { n }", "query"),
+            ("struct A { #[validate(min = 1)] n: Int }", "validate"),
+        ];
+        for (src, name) in cases {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let [found] = &diagnostics[..] else {
+                panic!("{src}: {diagnostics:#?}");
+            };
+            assert_eq!(found.code, "E1376", "{src}");
+            assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
+            let known = "the known attributes are `test`, `should_panic`, `property`, \
+                         `no_share`, `must_end`, `derive`";
+            assert_eq!(found.help, [known], "{src}");
+        }
     }
 
     #[test]
@@ -9526,44 +9367,6 @@ fn create_user(
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
             assert_eq!(codes, ["E1095", "E1358"], "{src}: {diagnostics:#?}");
         }
-    }
-
-    #[test]
-    fn reports_invalid_framework_attribute_targets_and_shapes() {
-        let src = r#"
-#[get("/bad")]
-struct BadRoute {}
-
-#[filter(10)]
-struct BadFilter {}
-
-fn bad(
-    #[body("payload")] payload: Int,
-    #[header("x-request-id")]
-    #[header("x-request-id")] request_id: String
-) -> Int {
-    0
-}
-"#;
-        let (_program, diagnostics) = parse(src, "test.aic");
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == "E1096" && d.message.contains("not supported")),
-            "diagnostics={diagnostics:#?}"
-        );
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == "E1096" && d.message.contains("duplicate framework attribute")),
-            "diagnostics={diagnostics:#?}"
-        );
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == "E1097" && d.message.contains("invalid argument shape")),
-            "diagnostics={diagnostics:#?}"
-        );
     }
 
     #[test]
@@ -10950,11 +10753,21 @@ fn g() -> () {
         // #520: each of these was accepted, or cascaded, without the comma.
         for (container, end) in [("impl P", " { x }"), ("trait T[A]", ";")] {
             for receiver in ["self", "self: P", "&self", "&mut self"] {
-                for rest in ["x: Int", "#[body] x: Int", "x: Int, y: Int,"] {
+                // No known attribute goes before a parameter, so `#[note]` is one more error.
+                for (rest, others) in [
+                    ("x: Int", vec![]),
+                    ("#[note] x: Int", vec!["E1376"]),
+                    ("x: Int, y: Int,", vec![]),
+                ] {
                     let src =
                         format!("{container} {{ fn g({receiver} {rest}) -> Int{end} }} fn h() -> Int {{ 0 }}");
-                    let (program, diagnostics) = parse(&src, "test.aic");
-                    assert_eq!(diagnostics.len(), 1, "{src}\n{diagnostics:#?}");
+                    let (program, mut diagnostics) = parse(&src, "test.aic");
+                    diagnostics.sort_by(|a, b| a.code.cmp(&b.code));
+                    assert_eq!(
+                        diagnostics.len(),
+                        1 + others.len(),
+                        "{src}\n{diagnostics:#?}"
+                    );
                     assert_eq!(diagnostics[0].code, "E1024", "{src}");
                     assert_eq!(program.expect("program").items.len(), 2, "{src}");
                     let fix = &diagnostics[0].suggested_fixes[0];
@@ -10965,7 +10778,7 @@ fn g() -> () {
                         fixed,
                         src.replace(&format!("({receiver} "), &format!("({receiver}, "))
                     );
-                    assert_eq!(error_codes(&fixed), Vec::<String>::new(), "{fixed}");
+                    assert_eq!(error_codes(&fixed), others, "{fixed}");
                 }
                 for rest in ["", ",", ", x: Int", ", x: Int, y: Int,"] {
                     let src = format!("{container} {{ fn g({receiver}{rest}) -> Int{end} }}");
