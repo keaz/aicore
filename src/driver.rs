@@ -896,24 +896,28 @@ fn apply_let_binding_types(
         from_later_use,
         fill_untyped: false,
     };
-    let pick = |is_async: bool| if is_async { &async_fill } else { &sync_fill };
+    let in_function = |func: &mut ir::Function| {
+        let fill = if func.is_async {
+            &async_fill
+        } else {
+            &sync_fill
+        };
+        for clause in func.requires.iter_mut().chain(&mut func.ensures) {
+            apply_let_binding_types_in_expr(clause, fill);
+        }
+        apply_let_binding_types_in_block(&mut func.body, fill);
+    };
     for item in &mut program.items {
         match item {
-            ir::Item::Function(func) => {
-                apply_let_binding_types_in_block(&mut func.body, pick(func.is_async));
+            ir::Item::Function(func) => in_function(func),
+            ir::Item::Struct(def) => {
+                if let Some(invariant) = &mut def.invariant {
+                    apply_let_binding_types_in_expr(invariant, &sync_fill);
+                }
             }
-            ir::Item::Struct(_) => {}
             ir::Item::Enum(_) | ir::Item::Effect(_) => {}
-            ir::Item::Trait(trait_def) => {
-                for method in &mut trait_def.methods {
-                    apply_let_binding_types_in_block(&mut method.body, pick(method.is_async));
-                }
-            }
-            ir::Item::Impl(impl_def) => {
-                for method in &mut impl_def.methods {
-                    apply_let_binding_types_in_block(&mut method.body, pick(method.is_async));
-                }
-            }
+            ir::Item::Trait(def) => def.methods.iter_mut().for_each(in_function),
+            ir::Item::Impl(def) => def.methods.iter_mut().for_each(in_function),
         }
     }
 }
