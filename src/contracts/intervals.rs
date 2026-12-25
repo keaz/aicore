@@ -65,10 +65,28 @@ pub(super) fn prove_requires(
     clause: &ir::Expr,
     types: &dyn TypeNames,
 ) -> ProofState {
-    let env = Env::of_params(func, types);
-    Evaluation::of_clause(clause, &env, None)
-        .logic(clause)
-        .verdict()
+    Env::of_params(func, types).verdict(clause)
+}
+
+/// The first `requires` clause that is never true after the ones before it, so
+/// no argument fulfills them together.
+pub(super) fn contradicting_requires<'f>(
+    func: &'f ir::Function,
+    types: &dyn TypeNames,
+) -> Option<&'f ir::Expr> {
+    let clauses = func.requires_clauses();
+    if clauses.len() < 2 {
+        return None;
+    }
+    let mut places = vec![Env::of_params(func, types)];
+    clauses.into_iter().find(|clause| {
+        let split = std::mem::take(&mut places).into_iter();
+        places = split.flat_map(|env| env.split(clause, true)).collect();
+        if places.len() > MAX_PATHS {
+            places = vec![Env::of_params(func, types)];
+        }
+        places.is_empty()
+    })
 }
 
 /// Proves an `invariant` for all values of the fields.
@@ -78,10 +96,7 @@ pub(super) fn prove_invariant(
     types: &dyn TypeNames,
 ) -> ProofState {
     let fields = fields.iter().map(|field| (&field.name, field.ty));
-    let env = Env::new(fields, types);
-    Evaluation::of_clause(invariant, &env, None)
-        .logic(invariant)
-        .verdict()
+    Env::new(fields, types).verdict(invariant)
 }
 
 /// Proves an `ensures` clause for each path through the body. The body only
@@ -93,10 +108,7 @@ pub(super) fn prove_ensures(
 ) -> EnsuresProof {
     let env = Env::of_params(func, types);
     let returned = Value::of_type(func.ret_type, types);
-    let direct = Evaluation::of_clause(clause, &env, Some(returned))
-        .logic(clause)
-        .verdict();
-    match direct {
+    match env.clone().with_result(returned).verdict(clause) {
         ProofState::True => return EnsuresProof::True,
         ProofState::False => return EnsuresProof::AlwaysFalse,
         ProofState::Unknown => {}
@@ -124,10 +136,7 @@ pub(super) fn prove_ensures(
             // Each result overflows, so no call returns here.
             continue;
         }
-        let verdict = Evaluation::of_clause(clause, &path.env, Some(result))
-            .logic(clause)
-            .verdict();
-        match verdict {
+        match path.env.clone().with_result(result).verdict(clause) {
             ProofState::True => {}
             ProofState::False if path.is_taken() => return EnsuresProof::BrokenAt(path.span),
             ProofState::False | ProofState::Unknown => all_true = false,
@@ -303,16 +312,6 @@ impl Outcomes {
     fn is_only(self, value: bool) -> bool {
         self.yes == value && self.no != value && !self.panics
     }
-
-    fn verdict(self) -> ProofState {
-        if !self.yes {
-            ProofState::False
-        } else if self.no || self.panics {
-            ProofState::Unknown
-        } else {
-            ProofState::True
-        }
-    }
 }
 
 /// What is known about a parameter, a field or a result.
@@ -393,6 +392,25 @@ impl<'f> Env<'f> {
         Self::new(params, types)
     }
 
+    /// The place of an `ensures` clause, where `result` is the returned value.
+    fn with_result(mut self, result: Value) -> Self {
+        self.values.insert("result".to_string(), result);
+        self
+    }
+
+    /// Whether `clause` is true at this place. A clause that can panic is not
+    /// always true.
+    fn verdict(self, clause: &'f ir::Expr) -> ProofState {
+        let can_panic = Evaluation::of_clause(clause, &self).logic(clause).panics;
+        if self.clone().split(clause, true).is_empty() {
+            ProofState::False
+        } else if !can_panic && self.split(clause, false).is_empty() {
+            ProofState::True
+        } else {
+            ProofState::Unknown
+        }
+    }
+
     /// The places where `cond` is `truth`: none when it cannot be, and several
     /// for `a || b`.
     fn split(self, cond: &'f ir::Expr, truth: bool) -> Vec<Self> {
@@ -428,7 +446,7 @@ impl<'f> Env<'f> {
                 }
                 envs
             }
-            _ if Evaluation::of_clause(cond, &self, None)
+            _ if Evaluation::of_clause(cond, &self)
                 .logic(cond)
                 .is_only(truth) =>
             {
@@ -587,7 +605,7 @@ impl Path<'_> {
 
     /// Whether `result` has a value for some arguments that lead here.
     fn gives_value(&self, result: &ir::Expr) -> bool {
-        let evaluation = Evaluation::of_clause(result, &self.env, None);
+        let evaluation = Evaluation::of_clause(result, &self.env);
         match evaluation.int(result) {
             Some(number) if !number.panics => true,
             // With one operation and without other conditions, the arguments
@@ -726,8 +744,6 @@ struct Number {
 /// The evaluation of expressions at one place.
 struct Evaluation<'e> {
     env: &'e Env<'e>,
-    /// What `result` means in an `ensures` clause.
-    result: Option<Value>,
     /// Arithmetic with a result outside of these limits can panic.
     limits: IntRange,
 }
@@ -738,7 +754,6 @@ impl<'e> Evaluation<'e> {
     fn of_body(env: &'e Env) -> Self {
         Self {
             env,
-            result: None,
             limits: IntRange::ALL,
         }
     }
@@ -746,10 +761,9 @@ impl<'e> Evaluation<'e> {
     /// Evaluates a clause. It proves nothing when it panics itself: the type
     /// of its arithmetic is the one of a name, a literal with a suffix or
     /// `Int`, so a result must fit all of them.
-    fn of_clause(clause: &ir::Expr, env: &'e Env, result: Option<Value>) -> Self {
+    fn of_clause(clause: &ir::Expr, env: &'e Env) -> Self {
         let mut evaluation = Self {
             env,
-            result,
             limits: IntRange::of_kind(IntKind::INT),
         };
         evaluation.limit_to_types_in(clause);
@@ -780,10 +794,7 @@ impl<'e> Evaluation<'e> {
     }
 
     fn value(&self, name: &str) -> Value {
-        match self.result {
-            Some(result) if name == "result" => result,
-            _ => self.env.values.get(name).copied().unwrap_or(Value::Other),
-        }
+        self.env.values.get(name).copied().unwrap_or(Value::Other)
     }
 
     /// What can happen when the condition `expr` runs.
@@ -1095,6 +1106,89 @@ mod tests {
                 // The sum in the body ends the call when it overflows.
                 "fn f(x: Int) -> Int ensures result > 5 { if x > 5 { x + 1 } else { 6 } }",
             ],
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_clause_count_together() {
+        assert_verdicts(
+            "E4001",
+            &[
+                "fn f(x: Int) -> Int requires x > 5 && x < 3 { 1 }",
+                "fn f(x: Int) -> Int requires (x > 5 || x < -5) && x == 0 { 1 }",
+                "fn f(x: Int, on: Bool) -> Int requires !(x > 5 || x <= 5 || on) { 1 }",
+                "fn f(x: Int8) -> Int requires x > 126 && x != 127 && x > 127 { 1 }",
+            ],
+        );
+        assert_verdicts(
+            "E4002",
+            &["fn f(x: Int) -> Int ensures result > 5 && result < 3 { g(x) }"],
+        );
+        assert_verdicts("E4004", &["struct S { v: Int } invariant v > 5 && v < 3"]);
+        assert_verdicts(
+            "E4005",
+            &[
+                "fn f(x: Int) -> Int requires x < 5 || x >= 5 { 1 }",
+                "fn f(x: Int) -> Int requires !(x > 5 && x < 3) { 1 }",
+                "fn f(x: Int) -> Int requires x < 5 || x > 3 && x != 2 { 1 }",
+            ],
+        );
+        assert_verdicts(
+            "E4003",
+            &[
+                "fn f(x: Int) -> Int requires x > 5 && x < 7 { 1 }",
+                // Not true for NaN.
+                "fn f(x: Float) -> Int requires x < 5.0 || x >= 5.0 { 1 }",
+                // True when it does not panic.
+                "fn f(x: Int) -> Int requires x + 1 > 5 || x < 5 { 1 }",
+            ],
+        );
+    }
+
+    #[test]
+    fn requirements_that_exclude_each_other_are_an_error() {
+        let verdicts = |clauses: &str| {
+            let source = format!("fn f(x: Int, y: Int) -> Int {clauses} {{ 1 }}");
+            let (program, diagnostics) = parse(&source, "test.aic");
+            assert!(diagnostics.is_empty(), "{source}\n{diagnostics:#?}");
+            let program = build(&program.expect("program"));
+            let verdicts = verify_static(&program, "test.aic");
+            verdicts
+                .into_iter()
+                .map(|verdict| {
+                    (
+                        verdict.code,
+                        source[verdict.spans[0].start..verdict.spans[0].end].to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let found = |code: &str, clause: &str| (code.to_string(), clause.to_string());
+        assert_eq!(
+            verdicts("requires x > 5 requires y > 0 requires x < 3 requires y > 9"),
+            [
+                found("E4003", "x > 5"),
+                found("E4003", "y > 0"),
+                found("E4001", "x < 3"),
+                found("E4003", "y > 9"),
+            ]
+        );
+        assert_eq!(
+            verdicts("requires x > 5 requires y > 0 requires x < 7"),
+            [
+                found("E4003", "x > 5"),
+                found("E4003", "y > 0"),
+                found("E4003", "x < 7"),
+            ]
+        );
+        // One clause that is never true is reported alone.
+        assert_eq!(
+            verdicts("requires x > 5 requires false requires x < 3"),
+            [
+                found("E4003", "x > 5"),
+                found("E4001", "false"),
+                found("E4003", "x < 3"),
+            ]
         );
     }
 

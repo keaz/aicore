@@ -95,13 +95,14 @@ fn seen(clause: Option[Bool]) -> Int {
 
 /// Three functions with the parameters `a` and `b`: one with a `requires` clause,
 /// one that returns a wrong result when the condition `reached` is true, and one
-/// with a random body and an `ensures` clause, which can use what it `assumes`.
+/// with a random body and an `ensures` clause, which can use what it `assumes`: up
+/// to two `requires` clauses.
 struct Case {
     params: [Type; 2],
     ret: Type,
     requires: String,
     reached: String,
-    assumes: Option<String>,
+    assumes: Vec<String>,
     ensures: String,
     body: String,
 }
@@ -120,7 +121,8 @@ impl Case {
         let body = source.body(ret, depth);
         let requires = source.condition(2);
         let reached = source.condition(1);
-        let assumes = (source.random.below(3) == 0).then(|| source.condition(1));
+        let assumes = [0, 0, 1, 2, 2][source.random.below(5)];
+        let assumes = (0..assumes).map(|_| source.condition(1)).collect();
         names.push(("result", ret));
         let ensures = Source {
             random,
@@ -294,8 +296,9 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
             body,
             ..
         } = case;
-        let assumes = case.assumes.as_ref();
-        let assumes = assumes.map_or(String::new(), |clause| format!("requires {clause}"));
+        let assumes = case.assumes.iter();
+        let assumes = assumes.map(|clause| format!("requires {clause} "));
+        let assumes = assumes.collect::<String>();
         writeln!(
             source,
             "fn requires{index}({signature}) -> Int requires {requires} {{ 0 }}"
@@ -332,6 +335,10 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
             .nth(1)
             .expect("function name");
         if name.starts_with("ensures") && diagnostic.message.starts_with("requires") {
+            if diagnostic.code == "E4001" {
+                let name = name.replace("ensures", "assumes");
+                verdicts.insert(name, diagnostic.code.clone());
+            }
             continue;
         }
         let never = diagnostic.code == "E4002" && diagnostic.message.ends_with("always false");
@@ -342,7 +349,8 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
         };
         verdicts.insert(name.to_string(), verdict.to_string());
     }
-    assert_eq!(verdicts.len(), 3 * cases.len());
+    let of_clauses = verdicts.keys().filter(|name| !name.starts_with("assumes"));
+    assert_eq!(of_clauses.count(), 3 * cases.len());
     verdicts
 }
 
@@ -360,7 +368,10 @@ fn outcomes(cases: &[Case]) -> BTreeMap<String, u32> {
             body,
             ..
         } = case;
-        let assumes = case.assumes.as_deref().unwrap_or("true");
+        let assumes = match case.assumes.as_slice() {
+            [] => "true".to_string(),
+            clauses => clauses.join(" && "),
+        };
         write!(
             source,
             r#"
@@ -372,12 +383,14 @@ fn ensures{index}({signature}, result: {ret}) -> Bool {{ {ensures} }}
 fn run{index}() -> () {effects} {{
     let mut before = 0;
     let mut path = 0;
+    let mut assumed = 0;
     let mut after = 0;
     for a in values_{a}() {{
         for b in values_{b}() {{
             before = before | seen(attempt(|| -> Bool {{ requires{index}(a, b) }}));
             path = path | seen(attempt(|| -> Bool {{ reached{index}(a, b) }}));
             let runs = attempt(|| -> Bool {{ assumes{index}(a, b) }});
+            assumed = assumed | seen(runs);
             match attempt(|| -> {ret} {{ body{index}(a, b) }}) {{
                 Some(value) if runs == Some(true) => {{ after = after | seen(attempt(|| -> Bool {{ ensures{index}(a, b, value) }})); }},
                 _ => (),
@@ -386,6 +399,7 @@ fn run{index}() -> () {effects} {{
     }}
     println_str(f"requires{index} {{before}}");
     println_str(f"reached{index} {{path}}");
+    println_str(f"assumes{index} {{assumed}}");
     println_str(f"ensures{index} {{after}}");
 }}
 "#
@@ -436,7 +450,7 @@ fn verdicts_agree_with_real_runs() {
         let agrees = match code.as_str() {
             // Proved: true each time, and the clause cannot panic.
             "E4005" => seen & fails == 0,
-            // `requires` is never true.
+            // `requires` is never true, or both clauses together are not.
             "E4001" => seen & TRUE == 0,
             // `ensures` is false for some call.
             "E4002" => seen & fails != 0,
@@ -462,6 +476,8 @@ fn verdicts_agree_with_real_runs() {
         }
     }
     assert!(wrong.is_empty(), "{counts:?}\n{}", wrong.join("\n"));
+    let excluded = verdicts.keys().filter(|name| name.starts_with("assumes"));
+    assert!(excluded.count() >= 10, "{counts:?}");
     for code in ["E4001", "E4002", "E4003", "E4005"] {
         assert!(counts.get(code) >= Some(&10), "too few {code}: {counts:?}");
     }

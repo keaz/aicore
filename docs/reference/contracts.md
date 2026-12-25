@@ -60,8 +60,9 @@ fn main() -> Int {
   - a contract can call a function value (`requires is_valid(x)` with `is_valid: Fn(Int) -> Bool`). Its type does not say what it captured, so the compiler does not see a change through a captured `RefMut`: give such a function closures that only read.
 - Static contract verifier (`verify_static`) classifies obligations into:
   - statically false: compile-time error (`E4001`, `E4002`, `E4004`), for example `requires 1 > 2`, or `requires x < 0` for a `UInt8`
+    - The parts of a clause count together: no `x` fulfills `requires x > 5 && x < 3`. The same holds for all `requires` clauses of a function. `requires x > 5 requires x < 3` is `E4001` at the second one.
     - `E4002` is also the error for an `ensures` clause that is false for a value which some call returns. It shows the place of that value.
-  - statically true: compile-time discharge note (`E4005`), for example `requires true`
+  - statically true: compile-time discharge note (`E4005`), for example `requires true`, or `requires x < 5 || x >= 5` for an `Int`
   - unknown: residual runtime obligation note (`E4003`)
 - A clause counts as true only when it is true for each value of its names and cannot panic itself. `requires x + 1 > x` stays a run-time check, because `x + 1` overflows for the largest `Int`.
 - The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
@@ -78,7 +79,7 @@ fn main() -> Int {
 ## Diagnostic mapping
 
 - `E2002`: a contract with an effect, or one that changes a value
-- `E4001`: statically false `requires`
+- `E4001`: statically false `requires`, or several `requires` clauses that are never true together
 - `E4002`: statically false `ensures`, or a call that returns a value which breaks it
 - `E4003`: residual runtime obligation (note)
 - `E4004`: statically false struct invariant

@@ -6,7 +6,10 @@ use crate::ir;
 mod intervals;
 
 pub(crate) use intervals::TypeNames;
-use intervals::{prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState};
+use intervals::{
+    contradicting_requires, prove_ensures, prove_invariant, prove_requires, EnsuresProof,
+    ProofState,
+};
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -91,8 +94,34 @@ fn verify_function_contracts(
 ) {
     // Each written clause is proved and reported on its own, so a false or
     // discharged clause points at that clause (#504).
-    for req in func.requires_clauses() {
-        match prove_requires(func, req, types) {
+    let requires = func.requires_clauses();
+    let verdicts = requires
+        .iter()
+        .map(|req| prove_requires(func, req, types))
+        .collect::<Vec<_>>();
+    let contradiction = match verdicts.contains(&ProofState::False) {
+        true => None,
+        false => contradicting_requires(func, types),
+    };
+    for (req, verdict) in requires.into_iter().zip(verdicts) {
+        if contradiction.is_some_and(|clause| std::ptr::eq(clause, req)) {
+            diagnostics.push(
+                Diagnostic::error(
+                    "E4001",
+                    format!(
+                        "requires contracts for '{}' are never true together",
+                        func.name
+                    ),
+                    item_file,
+                    req.span,
+                )
+                .with_help(
+                    "no argument fulfills this clause and the ones before it; change one of them",
+                ),
+            );
+            continue;
+        }
+        match verdict {
             ProofState::False => diagnostics.push(
                 Diagnostic::error(
                     "E4001",
