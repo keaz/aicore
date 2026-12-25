@@ -21,7 +21,7 @@ main = "src/main.aic"
 util = { path = "deps/util" }
 ```
 
-Each value is on one line. These are all sections and keys:
+A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have several lines. These are all sections and keys:
 
 | Section | Key | Value |
 |---|---|---|

@@ -10228,7 +10228,7 @@ fn a_manifest_line_that_aic_cannot_use_is_an_error() {
         ),
         ("[package\n", "E2128 1:1 `[package` is no line of a manifest"),
         (
-            "[native]\nlibs = [\n  \"z\",\n]\n",
+            "[native]\nlibs = [\n  \"z\",\n",
             "E2128 2:8 expected a list of strings, found `[`",
         ),
         (

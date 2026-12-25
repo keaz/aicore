@@ -1,6 +1,6 @@
 //! The text of `aic.toml` and `aic.workspace.toml`.
 //!
-//! Both are TOML with one value on each line. A key or a section that `aic` does
+//! Both are TOML with one value on each line; only a list can have several. A key or a section that `aic` does
 //! not know is a warning, because `aic` works without it. Each other line that
 //! `aic` cannot use is an error: without its value the program can be another one.
 
@@ -68,13 +68,9 @@ impl<'a> Text<'a> {
         Span::new(self.start, self.end())
     }
 
-    /// The two parts around the first `separator` that is in no string.
+    /// The two parts around the first `separator` that is in no string and no comment.
     fn split_once(self, separator: char) -> Option<(Self, Self)> {
-        let mut in_string = false;
-        let (at, _) = self.text.char_indices().find(|&(_, c)| {
-            in_string ^= c == '"';
-            c == separator && !in_string
-        })?;
+        let (at, _) = code(self.text).find(|&(_, c)| c == separator)?;
         let after = at + separator.len_utf8();
         Some((
             Self::new(&self.text[..at], self.start),
@@ -91,12 +87,22 @@ impl<'a> Text<'a> {
                 Some((item, after)) => (item, Some(after)),
                 None => (text, None),
             };
+            let item = item.without_comments();
             if !item.text.is_empty() {
                 items.push(item);
             }
             rest = after;
         }
         items
+    }
+
+    /// An item of a list on several lines can have comments before it and after it.
+    fn without_comments(mut self) -> Self {
+        while self.text.starts_with('#') {
+            let end = self.text.find('\n').unwrap_or(self.text.len());
+            self = Self::new(&self.text[end..], self.start + end);
+        }
+        self.split_once('#').map_or(self, |(code, _)| code)
     }
 
     fn between(self, open: char, close: char) -> Option<Self> {
@@ -110,23 +116,67 @@ impl<'a> Text<'a> {
     }
 }
 
-/// The lines of a manifest that are not empty, without their comments.
+/// The characters of `text` that are in no string and no comment. A string begins with its
+/// first `"`, and a comment with its `#`.
+fn code(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let (mut in_string, mut in_comment) = (false, false);
+    text.char_indices().filter(move |&(_, c)| {
+        let is_code = !in_string && !in_comment;
+        if c == '\n' {
+            (in_string, in_comment) = (false, false);
+        } else if !in_comment {
+            in_string ^= c == '"';
+            in_comment = c == '#' && !in_string;
+        }
+        is_code
+    })
+}
+
+/// The lines of a manifest that are not empty, without their comments. A list is one line.
 pub(crate) fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
     let mut start = 0;
-    text.split_inclusive('\n').filter_map(move |raw| {
-        let line = Text::new(raw, start);
+    std::iter::from_fn(move || loop {
+        let raw = text[start..].split_inclusive('\n').next()?;
+        let line = Text::new(raw, start).without_comments();
         start += raw.len();
-        let line = line.split_once('#').map_or(line, |(code, _)| code);
         if line.text.is_empty() {
-            None
-        } else if let Some(name) = line.between('[', ']') {
-            Some(Line::Section(name))
-        } else if let Some((key, value)) = line.split_once('=') {
-            Some(Line::Value(key, value))
-        } else {
-            Some(Line::Other(line))
+            continue;
         }
+        if let Some(name) = line.between('[', ']') {
+            return Some(Line::Section(name));
+        }
+        let Some((key, mut value)) = line.split_once('=') else {
+            return Some(Line::Other(line));
+        };
+        let end = end_of_list(&text[value.start..]).map_or(0, |end| value.start + end);
+        if end > start {
+            let last = text[end..].split_inclusive('\n').next().unwrap_or_default();
+            start = end + last.len();
+            let last = Text::new(last, end).without_comments();
+            let end = if last.text.is_empty() {
+                end
+            } else {
+                last.end()
+            };
+            value = Text::new(&text[value.start..end], value.start);
+        }
+        return Some(Line::Value(key, value));
     })
+}
+
+/// The place after the list with which `text` begins.
+fn end_of_list(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let brackets = code(text).take_while(|&(at, c)| at > 0 || c == '[');
+    for (at, c) in brackets {
+        match c {
+            '[' => depth += 1,
+            ']' if depth == 1 => return Some(at + 1),
+            ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The first value of `key` in `section`.
@@ -181,7 +231,7 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
                 Line::Other(line) => return Err(reader.error(
                     line,
                     format!("`{}` is no line of a manifest", line.text),
-                    "write each value on one line, as `key = value`, and a section as `[package]`",
+                    "write a value as `key = value` on one line, or a list on several, and a section as `[package]`",
                 )),
             };
         match (section, key.key()) {
@@ -270,8 +320,8 @@ impl Reader<'_> {
     fn string(&self, value: Text) -> Result<String, Diagnostic> {
         let string = value.text.strip_prefix('"');
         match string.and_then(|string| string.strip_suffix('"')) {
-            Some(string) => Ok(string.to_string()),
-            None => Err(self.error(
+            Some(string) if !string.contains('"') => Ok(string.to_string()),
+            _ => Err(self.error(
                 value,
                 format!("expected a string in quotes, found `{}`", value.text),
                 "write the value as `\"value\"`",
@@ -284,7 +334,7 @@ impl Reader<'_> {
             return Err(self.error(
                 value,
                 format!("expected a list of strings, found `{}`", value.text),
-                "write the list on one line, such as `[\"foo\", \"bar\"]`",
+                "a list is `[\"foo\", \"bar\"]`, on one line or on several",
             ));
         };
         list.items()
@@ -489,5 +539,35 @@ mod tests {
         assert_eq!(dependency.name, "corp/x");
         assert_eq!(dependency.path, "deps/a, b");
         assert_eq!(dependency.resolved_version.as_deref(), Some("1.0.0"));
+    }
+
+    #[test]
+    fn a_list_can_have_several_lines() {
+        let text = "[tool.x]\nmap = [\n  [\"]\", 1], # ]\n]\n[native]\nlibs = [ # first ]\n  \
+                    # \"no\",\n  \"a#b\", # \"no\"\r\n\n  \"c]\"\n  # last\n]  # end\n\
+                    objects = [\"o\",\n\"p\"]\n[package]\nname = \"app\"";
+        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        assert_eq!(manifest.native.libs, ["a#b", "c]"]);
+        assert_eq!(manifest.native.objects, ["o", "p"]);
+        assert_eq!(manifest.package_name, "app");
+        assert_eq!(manifest.warnings.len(), 1);
+
+        let members = "[workspace]\nmembers = [\n  \"b\",\n  \"a\",\n]\n";
+        let workspace = parse_workspace_manifest(members, "aic.workspace.toml").expect("members");
+        assert_eq!(workspace.members, ["a", "b"]);
+
+        // No end, more after the end, no comma, and a value that is no list.
+        for value in [
+            "[\n\"a\",\n",
+            "[\n\"a\"\n] \"b\"",
+            "[\"a\"] x",
+            "[\"a\"\n\"b\"]",
+            "{\n}",
+        ] {
+            let text = format!("[native]\nlibs = {value}\n");
+            let error = parse_manifest(&text, Path::new("aic.toml"), "aic.toml").expect_err(value);
+            assert_eq!(error.code, "E2128", "{value}");
+            assert_eq!(text[..error.spans[0].start].lines().count(), 2, "{value}");
+        }
     }
 }
