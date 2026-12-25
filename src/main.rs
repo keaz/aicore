@@ -1675,6 +1675,9 @@ fn run_cli() -> anyhow::Result<i32> {
             let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
             let has_any_errors = has_errors(&front.diagnostics);
             let report = aicore::suggest_effects::analyze(&front);
+            if let Some(error) = front.package_error() {
+                return Err(error.into());
+            }
             println!("{}", serde_json::to_string_pretty(&report)?);
             if has_any_errors {
                 EXIT_DIAGNOSTIC_ERROR
@@ -1691,6 +1694,9 @@ fn run_cli() -> anyhow::Result<i32> {
             let front = run_frontend_with_options(&input, options)?;
             let has_any_errors = has_errors(&front.diagnostics);
             let report = match has_any_errors {
+            if let Some(error) = front.package_error() {
+                return Err(error.into());
+            }
                 true => SuggestContractsResponse::default(),
                 false => suggest_contracts::analyze(&front, options)?,
             };

@@ -14,7 +14,7 @@ use crate::lsp::symbol_docs_for_offset;
 use crate::lsp_names::{files_of_items, item_with_code_of, written_functions};
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::{self, ParameterMode};
-use crate::package_loader::{resolve_entry_path, ON_DISK};
+use crate::package_loader::ON_DISK;
 use crate::package_workflow::collect_project_sources;
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
@@ -154,10 +154,12 @@ pub fn build_context_report(
         true => project,
         false => project_root,
     };
-    let front = resolve_entry_path(entry).and_then(|entry| {
-        run_frontend_with_options(&entry, FrontendOptions::default())
-            .with_context(|| format!("cannot load the program `{}`", entry.display()))
-    });
+    let front = run_frontend_with_options(entry, FrontendOptions::default())
+        .with_context(|| format!("cannot load the program `{}`", entry.display()))
+        .and_then(|front| match front.package_error() {
+            Some(error) => Err(error.into()),
+            None => Ok(front),
+        });
     let mut declared_effects = None;
     match front {
         Ok(front) => {

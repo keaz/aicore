@@ -66,6 +66,19 @@ impl FrontendOutput {
         })
     }
 
+    /// The error in the manifest, in the lockfile or in the path because of which the
+    /// compiler read no file of the program.
+    pub fn package_error(&self) -> Option<DiagnosticError> {
+        let [error] = self.diagnostics.as_slice() else {
+            return None;
+        };
+        let file = error.spans.first().map(|span| Path::new(&span.file));
+        let is_source = file.is_some_and(|file| file.extension().is_some_and(|it| it == "aic"));
+        let is_of_package = error.code == "E2131" || !is_source;
+        let is_alone = self.ast.items.is_empty() && error.is_error();
+        (is_alone && is_of_package).then(|| error.clone().into())
+    }
+
     /// The functions with the default bodies and the contracts of the traits of this
     /// package (see `ir_builder::default_methods`).
     pub(crate) fn package_functions_of_traits(&self) -> impl Iterator<Item = &ir::Function> + '_ {

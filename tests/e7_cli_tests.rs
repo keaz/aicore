@@ -10396,6 +10396,21 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
     )
     .expect("rename main");
     assert_eq!(message("."), "the package has no file `src/main.aic`");
+    for command in [
+        "suggest-contracts",
+        "suggest-effects",
+        "context --for main --project",
+    ] {
+        let args: Vec<_> = command.split(' ').chain(["."]).collect();
+        let output = run_aic_in_dir(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        assert!(output.stdout.is_empty(), "{command}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            text.contains("the package has no file `src/main.aic`"),
+            "{command}: {text}"
+        );
+    }
     assert_eq!(
         message("src"),
         "there is no program in `src`: it has no `aic.toml` and no `src/main.aic`"
