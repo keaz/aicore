@@ -43,6 +43,7 @@ mod generator_core;
 mod generator_crypto_web;
 mod generator_derives;
 mod generator_dyn;
+mod generator_fs_dir;
 mod generator_fs_env;
 mod generator_io;
 mod generator_json_objects;
@@ -1842,6 +1843,19 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_fs_copy_intrinsic",
     "aic_fs_create_symlink_intrinsic",
     "aic_fs_delete_intrinsic",
+    "aic_fs_dir_append_text_intrinsic",
+    "aic_fs_dir_create_intrinsic",
+    "aic_fs_dir_delete_intrinsic",
+    "aic_fs_dir_exists_intrinsic",
+    "aic_fs_dir_list_intrinsic",
+    "aic_fs_dir_open_intrinsic",
+    "aic_fs_dir_open_read_intrinsic",
+    "aic_fs_dir_open_write_intrinsic",
+    "aic_fs_dir_read_text_intrinsic",
+    "aic_fs_dir_scratch_intrinsic",
+    "aic_fs_dir_share_intrinsic",
+    "aic_fs_dir_subdir_intrinsic",
+    "aic_fs_dir_write_text_intrinsic",
     "aic_fs_exists_intrinsic",
     "aic_fs_file_close_intrinsic",
     "aic_fs_file_read_line_intrinsic",

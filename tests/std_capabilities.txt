@@ -173,6 +173,7 @@ std.fs [-]
   fs_async_wait_bool_task
   fs_async_wait_bytes_task
   fs_async_wait_text_task
+  scratch_dir
 std.fs [concurrency]
   async_runtime_pressure
   async_shutdown
@@ -208,6 +209,7 @@ std.fs [fs]
   mkdir_all
   move
   open_append
+  open_dir
   open_read
   open_write
   read_bytes

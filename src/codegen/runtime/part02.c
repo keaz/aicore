@@ -537,7 +537,10 @@ static int64_t aic_rt_fs_read_line_from(
 
 int64_t aic_rt_fs_file_read_line(int64_t handle, char** out_ptr, int64_t* out_len, int64_t* out_has_line) {
     AIC_RT_CLEAR_OUT(out_ptr);
-    AIC_RT_SANDBOX_BLOCK_FS("file_read_line", 2);
+    int64_t refused = aic_rt_fs_file_refused(handle, "file_read_line");
+    if (refused != 0) {
+        return refused;
+    }
     if (out_ptr != NULL) {
         *out_ptr = NULL;
     }
@@ -566,7 +569,10 @@ int64_t aic_rt_fs_file_write_str(
     int64_t content_cap
 ) {
     (void)content_cap;
-    AIC_RT_SANDBOX_BLOCK_FS("file_write_str", 2);
+    int64_t refused = aic_rt_fs_file_refused(handle, "file_write_str");
+    if (refused != 0) {
+        return refused;
+    }
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
@@ -588,7 +594,10 @@ int64_t aic_rt_fs_file_write_str(
 }
 
 int64_t aic_rt_fs_file_close(int64_t handle) {
-    AIC_RT_SANDBOX_BLOCK_FS("file_close", 2);
+    int64_t refused = aic_rt_fs_file_refused(handle, "file_close");
+    if (refused != 0) {
+        return refused;
+    }
     AicFsFileSlot* slot = (AicFsFileSlot*)aic_rt_slot_close(&aic_rt_fs_files, handle);
     if (slot == NULL) {
         return 4;
@@ -700,6 +709,37 @@ int64_t aic_rt_fs_rmdir(const char* path_ptr, int64_t path_len, int64_t path_cap
     return 0;
 }
 
+#ifndef _WIN32
+/* The names in the open directory `dir`, which is closed then. */
+static int64_t aic_rt_fs_list_entries(DIR* dir, char** out_ptr, int64_t* out_count) {
+    AicString* items = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    int64_t result = 0;
+    while (result == 0) {
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        if (entry == NULL) {
+            result = errno == 0 ? 0 : aic_rt_fs_map_errno(errno);
+            break;
+        }
+        const char* name = entry->d_name;
+        if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+            result = aic_rt_fs_push_string_item(&items, &len, &cap, name);
+        }
+    }
+    if (closedir(dir) != 0 && result == 0) {
+        result = aic_rt_fs_map_errno(errno);
+    }
+    if (result != 0) {
+        aic_rt_fs_free_string_items(items, len);
+        return result;
+    }
+    aic_rt_fs_write_string_items(out_ptr, out_count, items, len);
+    return 0;
+}
+#endif
+
 int64_t aic_rt_fs_list_dir(
     const char* path_ptr,
     int64_t path_len,
@@ -725,11 +765,10 @@ int64_t aic_rt_fs_list_dir(
         return 4;
     }
 
+#ifdef _WIN32
     AicString* items = NULL;
     size_t len = 0;
     size_t cap = 0;
-
-#ifdef _WIN32
     size_t path_n = strlen(path);
     const char* suffix =
         (path_n > 0 && aic_rt_fs_is_sep(path[path_n - 1])) ? "*" : "\\*";
@@ -759,6 +798,9 @@ int64_t aic_rt_fs_list_dir(
         }
     } while (FindNextFileA(find, &entry) != 0);
     FindClose(find);
+    free(path);
+    aic_rt_fs_write_string_items(out_ptr, out_count, items, len);
+    return 0;
 #else
     DIR* dir = opendir(path);
     if (dir == NULL) {
@@ -766,31 +808,9 @@ int64_t aic_rt_fs_list_dir(
         free(path);
         return aic_rt_fs_map_errno(err);
     }
-    struct dirent* entry = NULL;
-    while ((entry = readdir(dir)) != NULL) {
-        const char* name = entry->d_name;
-        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-            continue;
-        }
-        int64_t push_err = aic_rt_fs_push_string_item(&items, &len, &cap, name);
-        if (push_err != 0) {
-            closedir(dir);
-            free(path);
-            aic_rt_fs_free_string_items(items, len);
-            return push_err;
-        }
-    }
-    if (closedir(dir) != 0) {
-        int err = errno;
-        free(path);
-        aic_rt_fs_free_string_items(items, len);
-        return aic_rt_fs_map_errno(err);
-    }
-#endif
-
     free(path);
-    aic_rt_fs_write_string_items(out_ptr, out_count, items, len);
-    return 0;
+    return aic_rt_fs_list_entries(dir, out_ptr, out_count);
+#endif
 }
 
 int64_t aic_rt_fs_create_symlink(

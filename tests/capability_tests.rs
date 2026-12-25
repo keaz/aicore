@@ -168,7 +168,7 @@ fn top(p: String) -> Bool effects { fs } { middle(p) }";
         .iter()
         .map(|it| (it.message.as_str(), it.help.join("; ")))
         .collect();
-    let value = "or take a value that is open already, such as a `FileHandle`: its functions need no capability";
+    let value = "or take a value that is open already, such as a `FileHandle` or a `Dir`: its functions need no capability";
     let expected = [
         (
             "function 'middle' requires capability 'fs' via call path middle -> has",

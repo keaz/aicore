@@ -144,6 +144,7 @@ test-exec:
 # A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
 STD_AND_CLI_TESTS := \
 	contract_data_proof_tests \
+	dir_tests \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \

@@ -62,6 +62,42 @@ struct FileHandle {
     pub(crate) handle: Int,
 }
 
+/// A directory of the file system that a program can use without `capabilities { fs }`.
+///
+/// Every name that a method takes is below this directory. The system checks each step of
+/// the name, so `..`, an absolute path or a link that leads out of the directory gives
+/// `Err(PermissionDenied())`, also when somebody changes a link at the same time. No path is
+/// kept: a `Dir` stays the same directory when somebody renames it, and `env.set_cwd` does not
+/// change it.
+///
+/// Only `open_dir` and `scratch_dir` make one from nothing. The directory is closed when its
+/// owner goes away.
+///
+/// ## Example
+/// ```aic
+/// fn save(dir: Dir, text: String) -> Result[Bool, FsError] effects { fs } {
+///     dir.write_text("notes.txt", text)
+/// }
+/// ```
+struct Dir {
+    pub(crate) handle: FileHandle,
+}
+
+/// A directory that a program can only read. It comes from `Dir.read_only`.
+///
+/// It has no method that writes, so a function with a `ReadDir` cannot change a file. Names
+/// work as they do for `Dir`.
+///
+/// ## Example
+/// ```aic
+/// fn load_config(dir: ReadDir) -> Result[String, FsError] effects { fs } {
+///     dir.read_text("app.conf")
+/// }
+/// ```
+struct ReadDir {
+    pub(crate) handle: FileHandle,
+}
+
 /// `AsyncFsBoolOp` is a `struct` in `std.fs`.
 struct AsyncFsBoolOp {
     pub(crate) handle: Int,
@@ -482,6 +518,45 @@ intrinsic fn aic_fs_read_symlink_intrinsic(path: String) -> Result[String, FsErr
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_fs_set_readonly_intrinsic(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs };
+
+/// Opens a directory for `open_dir`.
+intrinsic fn aic_fs_dir_open_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs };
+
+/// Makes the directory of `scratch_dir`. It goes away with the handle.
+intrinsic fn aic_fs_dir_scratch_intrinsic() -> Result[FileHandle, FsError] effects { fs };
+
+/// A second handle of an open directory.
+intrinsic fn aic_fs_dir_share_intrinsic(dir: FileHandle) -> Result[FileHandle, FsError] effects { fs };
+
+/// Opens a directory below `dir`.
+intrinsic fn aic_fs_dir_subdir_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
+
+/// Opens a file below `dir` for reading.
+intrinsic fn aic_fs_dir_open_read_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
+
+/// Opens a file below `dir` for writing.
+intrinsic fn aic_fs_dir_open_write_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs };
+
+/// Reads a file below `dir`.
+intrinsic fn aic_fs_dir_read_text_intrinsic(dir: FileHandle, name: String) -> Result[String, FsError] effects { fs };
+
+/// Writes a file below `dir`.
+intrinsic fn aic_fs_dir_write_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs };
+
+/// Adds to a file below `dir`.
+intrinsic fn aic_fs_dir_append_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs };
+
+/// Whether `dir` has something with this name.
+intrinsic fn aic_fs_dir_exists_intrinsic(dir: FileHandle, name: String) -> Bool effects { fs };
+
+/// The names in a directory below `dir`.
+intrinsic fn aic_fs_dir_list_intrinsic(dir: FileHandle, name: String) -> Result[Vec[String], FsError] effects { fs };
+
+/// Makes a directory below `dir`.
+intrinsic fn aic_fs_dir_create_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
+
+/// Deletes something below `dir`.
+intrinsic fn aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs };
 
 /// `aic_fs_async_submit_allowed_intrinsic` in `std.fs`.
 ///
@@ -1707,4 +1782,200 @@ fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabili
 /// Returns module-defined error variants when the operation fails.
 fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_set_readonly_intrinsic(path, readonly)
+}
+
+/// Opens the directory `path`. The result works without `capabilities { fs }`.
+///
+/// Returns `Err(Io())` on a system that cannot keep names below a directory: Windows, Linux
+/// before 5.6 and old versions of macOS.
+///
+/// ## Example
+/// ```aic
+/// fn load() -> Result[String, FsError] effects { fs } capabilities { fs } {
+///     let data = fs.open_dir("data")?;
+///     load_config(data.read_only()?)
+/// }
+/// ```
+///
+/// ## Effects
+/// `fs`, with the capability, because any path is possible.
+///
+/// ## Errors
+/// `NotFound`, `PermissionDenied`, or `Io` for a file that is no directory.
+fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs } {
+    match aic_fs_dir_open_intrinsic(path) {
+        Ok(handle) => Ok(Dir { handle: handle }),
+        Err(err) => Err(err),
+    }
+}
+
+/// Makes a new, empty directory for temporary files.
+///
+/// It needs no capability, because it can reach only what the program puts into it. The
+/// directory and all that is in it go away with the value that this function returns, also
+/// after a panic. After `env.exit` or a crash the directory can stay. It works in `aic test`
+/// too, where other files are refused.
+///
+/// ## Example
+/// ```aic
+/// #[test]
+/// fn a_note_is_saved() -> () effects { fs, panic } {
+///     let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
+///     assert(save(dir, "hello").is_ok());
+///     assert(dir.exists("notes.txt"));
+/// }
+/// ```
+///
+/// ## Effects
+/// `fs`, without the capability.
+///
+/// ## Errors
+/// The error of the system when it cannot make a directory in the one for temporary files
+/// (`TMPDIR`, or `/tmp`).
+fn scratch_dir() -> Result[Dir, FsError] effects { fs } {
+    match aic_fs_dir_scratch_intrinsic() {
+        Ok(handle) => Ok(Dir { handle: handle }),
+        Err(err) => Err(err),
+    }
+}
+
+/// What a program can do in a `Dir`.
+impl Dir {
+    /// Opens the directory `name` as a `Dir` of its own. `subdir(".")` gives this directory again.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn subdir(self, name: String) -> Result[Dir, FsError] effects { fs } {
+        match aic_fs_dir_subdir_intrinsic(self.handle, name) {
+            Ok(handle) => Ok(Dir { handle: handle }),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The same directory without the methods that write. The new value has its own open directory,
+    /// so both can be used, and `Err(Io())` says that too many files are open.
+    ///
+    /// The directory of `scratch_dir` still goes away with the first value.
+    fn read_only(self) -> Result[ReadDir, FsError] effects { fs } {
+        match aic_fs_dir_share_intrinsic(self.handle) {
+            Ok(handle) => Ok(ReadDir { handle: handle }),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Reads the file `name` as text.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn read_text(self, name: String) -> Result[String, FsError] effects { fs } {
+        aic_fs_dir_read_text_intrinsic(self.handle, name)
+    }
+
+    /// Opens the file `name` for reading, for `fs.file_read_line`.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn open_read(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
+        aic_fs_dir_open_read_intrinsic(self.handle, name)
+    }
+
+    /// Whether there is a file or a directory `name`. A name that leads out of the directory gives
+    /// `false`, whether there is something or not.
+    fn exists(self, name: String) -> Bool effects { fs } {
+        aic_fs_dir_exists_intrinsic(self.handle, name)
+    }
+
+    /// The names in the directory `name`, in no fixed order. `list(".")` shows this directory.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn list(self, name: String) -> Result[Vec[String], FsError] effects { fs } {
+        aic_fs_dir_list_intrinsic(self.handle, name)
+    }
+
+    /// Writes the file `name`. A file that is there gets the new content.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn write_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_write_text_intrinsic(self.handle, name, content)
+    }
+
+    /// Adds to the end of the file `name`, and makes it when it is not there.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn append_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_append_text_intrinsic(self.handle, name, content)
+    }
+
+    /// Opens the file `name` for writing, for `fs.file_write_str`. The file is empty then.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
+        aic_fs_dir_open_write_intrinsic(self.handle, name)
+    }
+
+    /// Makes the directory `name`. The directory around it must be there.
+    ///
+    /// Errors: `AlreadyExists`, `NotFound`, `PermissionDenied` for a name that leads out of the
+    /// directory, `InvalidInput` for an empty name or one that ends with `.` or `..`.
+    fn create_dir(self, name: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_create_intrinsic(self.handle, name)
+    }
+
+    /// Deletes the file, the link or the empty directory `name`. For a link, the link goes away and
+    /// not its target.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory,
+    /// `InvalidInput` for an empty name or one that ends with `.` or `..`, and `Io` for a directory
+    /// that is not empty.
+    fn delete(self, name: String) -> Result[Bool, FsError] effects { fs } {
+        aic_fs_dir_delete_intrinsic(self.handle, name)
+    }
+}
+
+/// What a program can do in a `ReadDir`.
+impl ReadDir {
+    /// Opens the directory `name` as a `ReadDir` of its own. `subdir(".")` gives this directory again.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn subdir(self, name: String) -> Result[ReadDir, FsError] effects { fs } {
+        match aic_fs_dir_subdir_intrinsic(self.handle, name) {
+            Ok(handle) => Ok(ReadDir { handle: handle }),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Reads the file `name` as text.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn read_text(self, name: String) -> Result[String, FsError] effects { fs } {
+        aic_fs_dir_read_text_intrinsic(self.handle, name)
+    }
+
+    /// Opens the file `name` for reading, for `fs.file_read_line`.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn open_read(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
+        aic_fs_dir_open_read_intrinsic(self.handle, name)
+    }
+
+    /// Whether there is a file or a directory `name`. A name that leads out of the directory gives
+    /// `false`, whether there is something or not.
+    fn exists(self, name: String) -> Bool effects { fs } {
+        aic_fs_dir_exists_intrinsic(self.handle, name)
+    }
+
+    /// The names in the directory `name`, in no fixed order. `list(".")` shows this directory.
+    ///
+    /// Errors: `NotFound`, `PermissionDenied` for a name that leads out of the directory, `InvalidInput`
+    /// for an empty name.
+    fn list(self, name: String) -> Result[Vec[String], FsError] effects { fs } {
+        aic_fs_dir_list_intrinsic(self.handle, name)
+    }
 }

@@ -3096,6 +3096,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         include_str!("generator_concurrency.rs"),
         include_str!("generator_control_flow.rs"),
         include_str!("generator_crypto_web.rs"),
+        include_str!("generator_fs_dir.rs"),
         include_str!("generator_fs_env.rs"),
         include_str!("generator_io.rs"),
         include_str!("generator_json_regex.rs"),

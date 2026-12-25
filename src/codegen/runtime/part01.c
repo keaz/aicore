@@ -52,6 +52,7 @@
 #ifdef __linux__
 #include <sys/epoll.h>
 #include <sys/random.h>
+#include <sys/syscall.h>
 #endif
 #ifdef __APPLE__
 #include <sys/random.h>
@@ -9262,9 +9263,17 @@ static int aic_rt_fs_invalid_input_path(const char* path) {
     return path == NULL || path[0] == '\0';
 }
 
+/* A directory of `scratch_dir`. It goes away with its handle. */
+typedef struct {
+    int parent; /* the open directory around it */
+    char* name; /* in `parent` */
+} AicScratchDir;
+
 typedef struct {
     AicSlotHeader header;
-    FILE* file; /* locked by the C library, see aic_rt_fs_file_leave */
+    FILE* file;             /* locked by the C library, see aic_rt_fs_file_leave */
+    int in_scratch;         /* a scratch directory, or something below one */
+    AicScratchDir* scratch; /* the handle that owns the scratch directory, or NULL */
 } AicFsFileSlot;
 static AicSlotTable aic_rt_fs_files = AIC_RT_SLOT_TABLE_INIT(AicFsFileSlot);
 static int64_t aic_rt_fs_file_table_limit = AIC_RT_SLOT_MAX;
@@ -9289,6 +9298,9 @@ static AicFsFileSlot* aic_rt_fs_file_enter(int64_t handle) {
     return (AicFsFileSlot*)aic_rt_slot_enter(&aic_rt_fs_files, handle);
 }
 
+/* See `Dir` and `ReadDir` in `part03.c`. */
+static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir);
+
 /* The last thread that leaves a closed file closes it. Returns the `errno` of a
  * close that failed, or 0. */
 static int aic_rt_fs_file_leave(AicFsFileSlot* slot) {
@@ -9296,12 +9308,37 @@ static int aic_rt_fs_file_leave(AicFsFileSlot* slot) {
         return 0;
     }
     FILE* file = slot->file;
+    AicScratchDir* scratch = slot->scratch;
     slot->file = NULL;
+    slot->scratch = NULL;
     aic_rt_slot_put(&aic_rt_fs_files, slot);
+    if (scratch != NULL) {
+        aic_rt_scratch_remove(scratch, fileno(file));
+    }
     return fclose(file) == 0 ? 0 : errno;
 }
 
-static int64_t aic_rt_fs_store_file_handle(FILE* file, int64_t* out_handle) {
+/* Whether the sandbox or a test refuses `operation` on an open file. A test can use what is
+ * in a scratch directory. Returns 0 or the error code. */
+static int64_t aic_rt_fs_file_refused(int64_t handle, const char* operation) {
+    int allowed = aic_rt_sandbox_allow_fs();
+    if (allowed && aic_rt_mock_no_real_io()) {
+        AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+        allowed = slot != NULL && slot->in_scratch;
+        if (slot != NULL) {
+            (void)aic_rt_fs_file_leave(slot);
+        }
+    }
+    return allowed ? 0 : aic_rt_sandbox_violation("fs", operation, 2);
+}
+
+/* Gives `file` a handle, and `scratch` with it. Both are gone when this fails. */
+static int64_t aic_rt_fs_store_file(
+    FILE* file,
+    int in_scratch,
+    AicScratchDir* scratch,
+    int64_t* out_handle
+) {
     if (out_handle != NULL) {
         *out_handle = 0;
     }
@@ -9312,15 +9349,24 @@ static int64_t aic_rt_fs_store_file_handle(FILE* file, int64_t* out_handle) {
     AicFsFileSlot* slot =
         (AicFsFileSlot*)aic_rt_slot_take(&aic_rt_fs_files, aic_rt_fs_file_table_limit);
     if (slot == NULL) {
+        if (scratch != NULL) {
+            aic_rt_scratch_remove(scratch, fileno(file));
+        }
         fclose(file);
         return 5;
     }
     slot->file = file;
+    slot->in_scratch = in_scratch;
+    slot->scratch = scratch;
     int64_t handle = aic_rt_slot_open(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
     }
     return 0;
+}
+
+static int64_t aic_rt_fs_store_file_handle(FILE* file, int64_t* out_handle) {
+    return aic_rt_fs_store_file(file, 0, NULL, out_handle);
 }
 
 static int aic_rt_fs_is_sep(char ch) {
@@ -9450,37 +9496,14 @@ int64_t aic_rt_fs_exists(const char* path_ptr, int64_t path_len, int64_t path_ca
     return ok ? 1 : 0;
 }
 
-int64_t aic_rt_fs_read_text(
-    const char* path_ptr,
-    int64_t path_len,
-    int64_t path_cap,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    (void)path_cap;
-    AIC_RT_CLEAR_OUT(out_ptr);
-    AIC_RT_SANDBOX_BLOCK_FS("read_text", 2);
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
+/* Reads the rest of `f` and closes it. */
+static int64_t aic_rt_fs_read_all(FILE* f, char** out_ptr, int64_t* out_len) {
+    /* A directory can be opened, and its size says nothing. */
+    struct stat info;
+    if (fstat(fileno(f), &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR) {
+        fclose(f);
+        return 5;
     }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
-    if (path == NULL) {
-        return 4;
-    }
-    if (aic_rt_fs_invalid_input_path(path)) {
-        free(path);
-        return 4;
-    }
-
-    FILE* f = fopen(path, "rb");
-    free(path);
-    if (f == NULL) {
-        return aic_rt_fs_map_errno(errno);
-    }
-
     if (fseek(f, 0, SEEK_END) != 0) {
         int err = errno;
         fclose(f);
@@ -9519,6 +9542,58 @@ int64_t aic_rt_fs_read_text(
     return 0;
 }
 
+int64_t aic_rt_fs_read_text(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    (void)path_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_FS("read_text", 2);
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    if (path == NULL) {
+        return 4;
+    }
+    if (aic_rt_fs_invalid_input_path(path)) {
+        free(path);
+        return 4;
+    }
+
+    FILE* f = fopen(path, "rb");
+    free(path);
+    if (f == NULL) {
+        return aic_rt_fs_map_errno(errno);
+    }
+
+    return aic_rt_fs_read_all(f, out_ptr, out_len);
+}
+
+/* Writes the text to `f` and closes it. */
+static int64_t aic_rt_fs_write_all(FILE* f, const char* content_ptr, int64_t content_len) {
+    size_t target = (size_t)content_len;
+    if (target > 0) {
+        size_t written = fwrite(content_ptr, 1, target, f);
+        if (written != target) {
+            int err = errno;
+            fclose(f);
+            return aic_rt_fs_map_errno(err);
+        }
+    }
+
+    if (fclose(f) != 0) {
+        return aic_rt_fs_map_errno(errno);
+    }
+    return 0;
+}
+
 int64_t aic_rt_fs_write_text(
     const char* path_ptr,
     int64_t path_len,
@@ -9548,20 +9623,7 @@ int64_t aic_rt_fs_write_text(
         return aic_rt_fs_map_errno(errno);
     }
 
-    size_t target = (size_t)content_len;
-    if (target > 0) {
-        size_t written = fwrite(content_ptr, 1, target, f);
-        if (written != target) {
-            int err = errno;
-            fclose(f);
-            return aic_rt_fs_map_errno(err);
-        }
-    }
-
-    if (fclose(f) != 0) {
-        return aic_rt_fs_map_errno(errno);
-    }
-    return 0;
+    return aic_rt_fs_write_all(f, content_ptr, content_len);
 }
 
 int64_t aic_rt_fs_append_text(
@@ -9593,20 +9655,7 @@ int64_t aic_rt_fs_append_text(
         return aic_rt_fs_map_errno(errno);
     }
 
-    size_t target = (size_t)content_len;
-    if (target > 0) {
-        size_t written = fwrite(content_ptr, 1, target, f);
-        if (written != target) {
-            int err = errno;
-            fclose(f);
-            return aic_rt_fs_map_errno(err);
-        }
-    }
-
-    if (fclose(f) != 0) {
-        return aic_rt_fs_map_errno(errno);
-    }
-    return 0;
+    return aic_rt_fs_write_all(f, content_ptr, content_len);
 }
 
 int64_t aic_rt_fs_copy(

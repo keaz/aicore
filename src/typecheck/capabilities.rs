@@ -528,12 +528,12 @@ fn explain_way(first: &Use, names: &[String]) -> Option<String> {
 /// What a function can take in place of a capability.
 fn value_instead(capability: &str) -> Option<String> {
     let ty = match capability {
-        "fs" => "FileHandle",
-        "net" => "TcpStream",
-        "proc" => "ProcHandle",
+        "fs" => "`FileHandle` or a `Dir`",
+        "net" => "`TcpStream`",
+        "proc" => "`ProcHandle`",
         _ => return None,
     };
     Some(format!(
-        "or take a value that is open already, such as a `{ty}`: its functions need no capability"
+        "or take a value that is open already, such as a {ty}: its functions need no capability"
     ))
 }

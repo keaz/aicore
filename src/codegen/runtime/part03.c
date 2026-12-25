@@ -5564,3 +5564,682 @@ void aic_rt_conc_mutex_retain(int64_t handle) {
 int64_t aic_rt_conc_mutex_end(int64_t handle) {
     return aic_rt_conc_lock_owner_ends(&aic_rt_conc_mutexes, handle);
 }
+
+/* `Dir` and `ReadDir` of `std.fs`: an open directory that finds names below itself.
+ *
+ * The system checks each step of a name. So neither `..` nor a link leads out of the
+ * directory, also when another program changes a link at the same time. No path is kept.
+ * A system without this check gives an error, and never a weaker check. See ADR 0003. */
+
+#ifdef _WIN32
+
+/* Windows has no such check for `_open`, so there is no way to get a directory here. The
+ * functions that take one have no handle to work with. */
+#define AIC_RT_DIR_UNSUPPORTED 5
+
+int64_t aic_rt_fs_dir_open(const char* path_ptr, int64_t path_len, int64_t path_cap, int64_t* out_handle) {
+    (void)path_ptr;
+    (void)path_len;
+    (void)path_cap;
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    AIC_RT_SANDBOX_BLOCK_FS("open_dir", 2);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_scratch(int64_t* out_handle) {
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_share(int64_t handle, int64_t* out_handle) {
+    (void)handle;
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_open_at(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    int64_t kind,
+    int64_t* out_handle
+) {
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    (void)kind;
+    return aic_rt_fs_dir_share(handle, out_handle);
+}
+
+int64_t aic_rt_fs_dir_read_text(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    (void)handle;
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_write_text(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    const char* content_ptr,
+    int64_t content_len,
+    int64_t content_cap,
+    int64_t append
+) {
+    (void)handle;
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    (void)content_ptr;
+    (void)content_len;
+    (void)content_cap;
+    (void)append;
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_exists(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)handle;
+    (void)name_ptr;
+    (void)name_len;
+    (void)name_cap;
+    return 0;
+}
+
+int64_t aic_rt_fs_dir_list(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    char** out_ptr,
+    int64_t* out_count
+) {
+    return aic_rt_fs_dir_read_text(handle, name_ptr, name_len, name_cap, out_ptr, out_count);
+}
+
+int64_t aic_rt_fs_dir_create(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)aic_rt_fs_dir_exists(handle, name_ptr, name_len, name_cap);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+int64_t aic_rt_fs_dir_delete(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)aic_rt_fs_dir_exists(handle, name_ptr, name_len, name_cap);
+    return AIC_RT_DIR_UNSUPPORTED;
+}
+
+static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir) {
+    (void)scratch;
+    (void)dir;
+}
+
+#else
+
+#ifdef __linux__
+/* These are part of the interface of the kernel. <linux/openat2.h> is missing on
+ * systems with older headers. */
+#ifndef SYS_openat2
+#define SYS_openat2 437
+#endif
+#define AIC_RT_RESOLVE_NO_MAGICLINKS UINT64_C(0x02)
+#define AIC_RT_RESOLVE_BENEATH UINT64_C(0x08)
+typedef struct {
+    uint64_t flags;
+    uint64_t mode;
+    uint64_t resolve;
+} AicOpenHow;
+#endif
+
+#ifdef __APPLE__
+/* Older headers do not have them. `aic_rt_dir_is_guarded` asks the running system. */
+#ifndef O_RESOLVE_BENEATH
+#define O_RESOLVE_BENEATH 0x00001000
+#endif
+#ifndef AT_RESOLVE_BENEATH
+#define AT_RESOLVE_BENEATH 0x2000
+#endif
+#ifndef ENOTCAPABLE
+#define ENOTCAPABLE 107
+#endif
+#endif
+
+/* Whether the system refused a name because it leads out of the directory. */
+static int aic_rt_dir_is_refusal(int err) {
+#if defined(__linux__)
+    return err == EXDEV;
+#elif defined(ENOTCAPABLE)
+    return err == ENOTCAPABLE;
+#else
+    (void)err;
+    return 0;
+#endif
+}
+
+static int64_t aic_rt_dir_map_errno(int err) {
+    return aic_rt_dir_is_refusal(err) ? 2 : aic_rt_fs_map_errno(err);
+}
+
+/* `openat` that never leaves `dir`. Returns -1 and sets `errno` when it fails. */
+static int aic_rt_dir_openat(int dir, const char* name, int flags, mode_t mode) {
+#if defined(__linux__)
+    AicOpenHow how = {
+        .flags = (uint64_t)(flags | O_CLOEXEC),
+        .mode = (flags & O_CREAT) != 0 ? (uint64_t)mode : 0,
+        .resolve = AIC_RT_RESOLVE_BENEATH | AIC_RT_RESOLVE_NO_MAGICLINKS,
+    };
+    /* The kernel says EAGAIN when something in the tree moved while it looked at a `..`. */
+    int fd = -1;
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        fd = (int)syscall(SYS_openat2, dir, name, &how, sizeof(how));
+        if (fd >= 0 || errno != EAGAIN) {
+            break;
+        }
+    }
+    return fd;
+#elif defined(O_RESOLVE_BENEATH)
+    return openat(dir, name, flags | O_RESOLVE_BENEATH | O_CLOEXEC, mode);
+#else
+    (void)dir;
+    (void)name;
+    (void)flags;
+    (void)mode;
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
+/* Whether something has this name. Needs no right to read it. */
+static int aic_rt_dir_has(int dir, const char* name) {
+#if defined(__linux__)
+    int fd = aic_rt_dir_openat(dir, name, O_PATH, 0);
+    if (fd >= 0) {
+        close(fd);
+    }
+    return fd >= 0;
+#elif defined(AT_RESOLVE_BENEATH)
+    struct stat info;
+    return fstatat(dir, name, &info, AT_RESOLVE_BENEATH) == 0;
+#else
+    (void)dir;
+    (void)name;
+    errno = ENOSYS;
+    return 0;
+#endif
+}
+
+/* An older system can ignore the flags without an error. So each new directory first
+ * tries the name `/`, which leads out of every directory. */
+static int aic_rt_dir_is_guarded(int dir) {
+    int fd = aic_rt_dir_openat(dir, "/", O_RDONLY | O_DIRECTORY, 0);
+    if (fd >= 0) {
+        close(fd);
+        return 0;
+    }
+    return aic_rt_dir_is_refusal(errno) && !aic_rt_dir_has(dir, "/") && aic_rt_dir_is_refusal(errno);
+}
+
+/* The name as a C string, or NULL for one that no file can have. A zero byte would end
+ * the name early. */
+static char* aic_rt_dir_name(const char* ptr, int64_t len) {
+    if (ptr == NULL || len <= 0 || memchr(ptr, '\0', (size_t)len) != NULL) {
+        return NULL;
+    }
+    return aic_rt_fs_copy_slice(ptr, len);
+}
+
+/* Starts an operation in a directory: the caller leaves `out_slot` and frees `out_name`
+ * when the result is 0. */
+static int64_t aic_rt_dir_begin(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    const char* operation,
+    AicFsFileSlot** out_slot,
+    char** out_name
+) {
+    int64_t refused = aic_rt_fs_file_refused(handle, operation);
+    if (refused != 0) {
+        return refused;
+    }
+    char* name = aic_rt_dir_name(name_ptr, name_len);
+    if (name == NULL) {
+        return 4;
+    }
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+    if (slot == NULL) {
+        free(name);
+        return 4;
+    }
+    *out_slot = slot;
+    *out_name = name;
+    return 0;
+}
+
+static void aic_rt_dir_end(AicFsFileSlot* slot, char* name) {
+    free(name);
+    (void)aic_rt_fs_file_leave(slot);
+}
+
+/* Gives the open file or directory `fd` a handle. */
+static int64_t aic_rt_dir_store(int fd, const char* mode, int in_scratch, int64_t* out_handle) {
+    FILE* file = fdopen(fd, mode);
+    if (file == NULL) {
+        int err = errno;
+        close(fd);
+        return aic_rt_fs_map_errno(err);
+    }
+    return aic_rt_fs_store_file(file, in_scratch, NULL, out_handle);
+}
+
+int64_t aic_rt_fs_dir_open(const char* path_ptr, int64_t path_len, int64_t path_cap, int64_t* out_handle) {
+    (void)path_cap;
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    AIC_RT_SANDBOX_BLOCK_FS("open_dir", 2);
+    char* path = aic_rt_dir_name(path_ptr, path_len);
+    if (path == NULL) {
+        return 4;
+    }
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int err = errno;
+    free(path);
+    if (fd < 0) {
+        return aic_rt_fs_map_errno(err);
+    }
+    if (!aic_rt_dir_is_guarded(fd)) {
+        close(fd);
+        return 5;
+    }
+    return aic_rt_dir_store(fd, "rb", 0, out_handle);
+}
+
+/* A second handle of the same directory. */
+int64_t aic_rt_fs_dir_share(int64_t handle, int64_t* out_handle) {
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    int64_t refused = aic_rt_fs_file_refused(handle, "read_only");
+    if (refused != 0) {
+        return refused;
+    }
+    AicFsFileSlot* slot = aic_rt_fs_file_enter(handle);
+    if (slot == NULL) {
+        return 4;
+    }
+    int in_scratch = slot->in_scratch;
+    int fd = fcntl(fileno(slot->file), F_DUPFD_CLOEXEC, 0);
+    int err = errno;
+    (void)aic_rt_fs_file_leave(slot);
+    return fd < 0 ? aic_rt_fs_map_errno(err) : aic_rt_dir_store(fd, "rb", in_scratch, out_handle);
+}
+
+/* The ways to open a name. `src/codegen/generator_fs_dir.rs` has the same numbers. */
+#define AIC_RT_DIR_READ 1
+#define AIC_RT_DIR_WRITE 2
+#define AIC_RT_DIR_APPEND 3
+static const struct {
+    const char* operation;
+    const char* mode;
+    int flags;
+} aic_rt_dir_ways[] = {
+    {"dir_subdir", "rb", O_RDONLY | O_DIRECTORY},
+    {"dir_open_read", "rb", O_RDONLY},
+    {"dir_open_write", "wb", O_WRONLY | O_CREAT | O_TRUNC},
+    {"dir_open_append", "ab", O_WRONLY | O_CREAT | O_APPEND},
+};
+#define AIC_RT_DIR_WAYS ((int64_t)(sizeof(aic_rt_dir_ways) / sizeof(aic_rt_dir_ways[0])))
+
+static FILE* aic_rt_dir_open_file(int dir, const char* name, int64_t way) {
+    int fd = aic_rt_dir_openat(dir, name, aic_rt_dir_ways[way].flags, 0666);
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE* file = fdopen(fd, aic_rt_dir_ways[way].mode);
+    if (file == NULL) {
+        int err = errno;
+        close(fd);
+        errno = err;
+    }
+    return file;
+}
+
+int64_t aic_rt_fs_dir_open_at(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    int64_t way,
+    int64_t* out_handle
+) {
+    (void)name_cap;
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    if (way < 0 || way >= AIC_RT_DIR_WAYS) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    const char* operation = aic_rt_dir_ways[way].operation;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, operation, &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    int in_scratch = slot->in_scratch;
+    FILE* file = aic_rt_dir_open_file(fileno(slot->file), name, way);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    if (file == NULL) {
+        return aic_rt_dir_map_errno(err);
+    }
+    return aic_rt_fs_store_file(file, in_scratch, NULL, out_handle);
+}
+
+int64_t aic_rt_fs_dir_read_text(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    (void)name_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, "dir_read_text", &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    FILE* file = aic_rt_dir_open_file(fileno(slot->file), name, AIC_RT_DIR_READ);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    return file == NULL ? aic_rt_dir_map_errno(err) : aic_rt_fs_read_all(file, out_ptr, out_len);
+}
+
+int64_t aic_rt_fs_dir_write_text(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    const char* content_ptr,
+    int64_t content_len,
+    int64_t content_cap,
+    int64_t append
+) {
+    (void)name_cap;
+    (void)content_cap;
+    if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
+        return 4;
+    }
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    const char* operation = append != 0 ? "dir_append_text" : "dir_write_text";
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, operation, &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    int64_t way = append != 0 ? AIC_RT_DIR_APPEND : AIC_RT_DIR_WRITE;
+    FILE* file = aic_rt_dir_open_file(fileno(slot->file), name, way);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    return file == NULL ? aic_rt_dir_map_errno(err) : aic_rt_fs_write_all(file, content_ptr, content_len);
+}
+
+int64_t aic_rt_fs_dir_exists(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)name_cap;
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    if (aic_rt_dir_begin(handle, name_ptr, name_len, "dir_exists", &slot, &name) != 0) {
+        return 0;
+    }
+    int found = aic_rt_dir_has(fileno(slot->file), name);
+    aic_rt_dir_end(slot, name);
+    return found;
+}
+
+/* A new list of what is in the directory `name`. A shared one would have one position
+ * for all threads. */
+static DIR* aic_rt_dir_entries(int dir, const char* name) {
+    int fd = aic_rt_dir_openat(dir, name, O_RDONLY | O_DIRECTORY, 0);
+    if (fd < 0) {
+        return NULL;
+    }
+    DIR* entries = fdopendir(fd);
+    if (entries == NULL) {
+        int err = errno;
+        close(fd);
+        errno = err;
+    }
+    return entries;
+}
+
+int64_t aic_rt_fs_dir_list(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    int64_t name_cap,
+    char** out_ptr,
+    int64_t* out_count
+) {
+    (void)name_cap;
+    AIC_RT_CLEAR_OUT(out_ptr);
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, "dir_list", &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    DIR* entries = aic_rt_dir_entries(fileno(slot->file), name);
+    int err = errno;
+    aic_rt_dir_end(slot, name);
+    return entries == NULL ? aic_rt_dir_map_errno(err) : aic_rt_fs_list_entries(entries, out_ptr, out_count);
+}
+
+/* Opens the directory that has the last part of `name`, and returns this part. It is a
+ * plain name there, so a call that has no flag against leaving `dir` cannot leave it.
+ * Returns -1 and sets `errno` when it fails. */
+static int aic_rt_dir_open_parent(int dir, char* name, const char** out_last) {
+    size_t len = strlen(name);
+    while (len > 1 && name[len - 1] == '/') {
+        name[--len] = '\0';
+    }
+    const char* parent = ".";
+    const char* last = name;
+    char* slash = strrchr(name, '/');
+    if (slash != NULL) {
+        parent = slash == name ? "/" : name;
+        last = slash + 1;
+        *slash = '\0';
+    }
+    if (last[0] == '\0' || strcmp(last, ".") == 0 || strcmp(last, "..") == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    *out_last = last;
+    return aic_rt_dir_openat(dir, parent, O_RDONLY | O_DIRECTORY, 0);
+}
+
+/* Deletes a file, a link or an empty directory, and does not follow a link. */
+static int aic_rt_dir_delete_entry(int parent, const char* name) {
+    struct stat info;
+    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        return -1;
+    }
+    return unlinkat(parent, name, S_ISDIR(info.st_mode) ? AT_REMOVEDIR : 0);
+}
+
+static int aic_rt_dir_create_entry(int parent, const char* name) {
+    return mkdirat(parent, name, 0777);
+}
+
+static int64_t aic_rt_dir_change(
+    int64_t handle,
+    const char* name_ptr,
+    int64_t name_len,
+    const char* operation,
+    int (*change)(int parent, const char* name)
+) {
+    AicFsFileSlot* slot = NULL;
+    char* name = NULL;
+    int64_t result = aic_rt_dir_begin(handle, name_ptr, name_len, operation, &slot, &name);
+    if (result != 0) {
+        return result;
+    }
+    const char* last = NULL;
+    int parent = aic_rt_dir_open_parent(fileno(slot->file), name, &last);
+    if (parent < 0 || change(parent, last) != 0) {
+        result = aic_rt_dir_map_errno(errno);
+    }
+    if (parent >= 0) {
+        close(parent);
+    }
+    aic_rt_dir_end(slot, name);
+    return result;
+}
+
+int64_t aic_rt_fs_dir_create(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)name_cap;
+    return aic_rt_dir_change(handle, name_ptr, name_len, "dir_create_dir", aic_rt_dir_create_entry);
+}
+
+int64_t aic_rt_fs_dir_delete(int64_t handle, const char* name_ptr, int64_t name_len, int64_t name_cap) {
+    (void)name_cap;
+    return aic_rt_dir_change(handle, name_ptr, name_len, "dir_delete", aic_rt_dir_delete_entry);
+}
+
+/* Makes a new, empty directory for temporary files. It goes away with its handle. */
+int64_t aic_rt_fs_dir_scratch(int64_t* out_handle) {
+    if (out_handle != NULL) {
+        *out_handle = 0;
+    }
+    /* A test may use it: nothing else is in it. */
+    if (!aic_rt_sandbox_allow_fs()) {
+        return aic_rt_sandbox_violation("fs", "scratch_dir", 2);
+    }
+    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    const char* pattern = "/aic_scratch_XXXXXX";
+    size_t size = strlen(tmp) + strlen(pattern) + 1;
+    char* path = (char*)malloc(size);
+    snprintf(path, size, "%s%s", tmp, pattern);
+    int parent = open(tmp, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int err = errno;
+    aic_rt_sys_free(tmp);
+    if (parent < 0) {
+        free(path);
+        return aic_rt_fs_map_errno(err);
+    }
+    if (mkdtemp(path) == NULL) {
+        err = errno;
+        free(path);
+        close(parent);
+        return aic_rt_fs_map_errno(err);
+    }
+    AicScratchDir* scratch = (AicScratchDir*)malloc(sizeof(AicScratchDir));
+    scratch->parent = parent;
+    scratch->name = aic_rt_dir_name(strrchr(path, '/') + 1, (int64_t)strlen(strrchr(path, '/') + 1));
+    free(path);
+
+    int fd = openat(parent, scratch->name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    FILE* file = fd >= 0 && aic_rt_dir_is_guarded(fd) ? fdopen(fd, "rb") : NULL;
+    if (file == NULL) {
+        aic_rt_scratch_remove(scratch, fd);
+        if (fd >= 0) {
+            close(fd);
+        }
+        return 5;
+    }
+    return aic_rt_fs_store_file(file, 1, scratch, out_handle);
+}
+
+static int aic_rt_dir_is_dot(const char* name) {
+    return strcmp(name, ".") == 0 || strcmp(name, "..") == 0;
+}
+
+/* Deletes what is in the directory `name` of `dir`, and moves the directories there that
+ * are not empty up into `dir`. Returns whether something changed. */
+static int aic_rt_scratch_lift(int dir, const char* name, uint64_t* counter) {
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    DIR* entries = fd < 0 ? NULL : fdopendir(fd);
+    if (entries == NULL) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        return 0;
+    }
+    int changed = 0;
+    struct dirent* entry = NULL;
+    while ((entry = readdir(entries)) != NULL) {
+        if (aic_rt_dir_is_dot(entry->d_name)) {
+            continue;
+        }
+        if (aic_rt_dir_delete_entry(fd, entry->d_name) == 0) {
+            changed = 1;
+            continue;
+        }
+        char lifted[40];
+        snprintf(lifted, sizeof(lifted), "aic_lifted_%" PRIu64, (*counter)++);
+        if (renameat(fd, entry->d_name, dir, lifted) == 0) {
+            changed = 1;
+        }
+    }
+    closedir(entries);
+    return changed;
+}
+
+/* Deletes the directory with all that is in it. The tree can be deep, and this needs
+ * neither a deep stack nor an open file for each level. */
+static void aic_rt_scratch_remove(AicScratchDir* scratch, int dir) {
+    uint64_t counter = 0;
+    int changed = dir >= 0;
+    /* The limit is for a thread that writes into the directory without an end. */
+    for (int round = 0; changed && round < 100000; ++round) {
+        changed = 0;
+        DIR* entries = aic_rt_dir_entries(dir, ".");
+        struct dirent* entry = NULL;
+        while (entries != NULL && (entry = readdir(entries)) != NULL) {
+            if (aic_rt_dir_is_dot(entry->d_name)) {
+                continue;
+            }
+            if (aic_rt_dir_delete_entry(dir, entry->d_name) == 0 ||
+                aic_rt_scratch_lift(dir, entry->d_name, &counter)) {
+                changed = 1;
+            }
+        }
+        if (entries != NULL) {
+            closedir(entries);
+        }
+    }
+    (void)unlinkat(scratch->parent, scratch->name, AT_REMOVEDIR);
+    close(scratch->parent);
+    free(scratch->name);
+    free(scratch);
+}
+
+#endif

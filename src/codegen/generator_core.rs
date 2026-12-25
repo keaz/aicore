@@ -6186,6 +6186,9 @@ impl<'a> Generator<'a> {
         if builtin_name == "aic_conc_guard_end_intrinsic" {
             return self.gen_guard_end_call(args, span, fctx);
         }
+        if let Some(result) = self.gen_fs_dir_builtin_call(builtin_name, args, span, fctx) {
+            return result;
+        }
         if let Some(result) = self.gen_fs_builtin_call(builtin_name, args, span, fctx) {
             return result;
         }
