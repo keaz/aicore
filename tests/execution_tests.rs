@@ -3884,13 +3884,28 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
-/// The functions of `std.math` over the C library give what Rust gives, bit by bit. Rust has
-/// its own `cbrt`, so the last digit of that one can differ by one step.
+/// The functions of `std.math` over the C library give what Rust gives. C defines the result of
+/// `EXACT` to the last bit. The last digit of the others can differ by one step, but not a NaN,
+/// an infinity, or the sign of a zero.
 #[test]
 fn exec_math_float_functions_equal_the_ones_of_the_system() {
     type Unary = (&'static str, fn(f64) -> f64);
     type Binary = (&'static str, fn(f64, f64) -> f64);
-    let unary: [Unary; 15] = [
+    const EXACT: [&str; 8] = [
+        "sqrt",
+        "trunc",
+        "floor_float",
+        "ceil_float",
+        "round_float",
+        "rem",
+        "min_float",
+        "max_float",
+    ];
+    let unary: [Unary; 19] = [
+        ("sqrt", f64::sqrt),
+        ("log", f64::ln),
+        ("sin", f64::sin),
+        ("cos", f64::cos),
         ("tan", f64::tan),
         ("asin", f64::asin),
         ("acos", f64::acos),
@@ -3915,7 +3930,8 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         true => f64::from_bits(a.to_bits() & b.to_bits()),
         false => a.max(b),
     };
-    let binary: [Binary; 5] = [
+    let binary: [Binary; 6] = [
+        ("pow", f64::powf),
         ("atan2", f64::atan2),
         ("hypot", f64::hypot),
         ("rem", |x, y| x % y),
@@ -3931,7 +3947,7 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         it if it.is_infinite() => "-inf".to_string(),
         it => format!("{it:?}"),
     };
-    let mut calls = Vec::new();
+    let mut calls = vec![("rem(1e300, 7.0)".to_string(), text(1e300 % 7.0))];
     for x in &values {
         for (name, function) in unary {
             calls.push((format!("{name}({})", text(*x)), text(function(*x))));
@@ -3944,20 +3960,18 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
         }
     }
     let checks = calls.iter().map(|(call, result)| {
-        let steps = if call.starts_with("cbrt") {
-            "1.0"
-        } else {
-            "0.0"
-        };
-        format!("    check({call:?}, math.{call}, {result}, {steps});\n")
+        let name = call.split('(').next().unwrap_or_default();
+        let is_exact = EXACT.contains(&name);
+        format!("    check({call:?}, math.{call}, {result}, {is_exact});\n")
     });
     let source = format!(
         r#"import std.io;
 import std.math;
-fn check(call: String, found: Float, expected: Float, steps: Float) -> () effects {{ io }} capabilities {{ io }} {{
+fn check(call: String, found: Float, expected: Float, is_exact: Bool) -> () effects {{ io }} capabilities {{ io }} {{
     let is_same = found == expected && 1.0 / found == 1.0 / expected;
     let step = math.abs_float(expected) * 2.220446049250313e-16;
-    let is_near = expected != 0.0 && math.abs_float(found - expected) <= step * steps;
+    let has_steps = !is_exact && expected != 0.0 && !math.is_infinite(expected);
+    let is_near = has_steps && math.abs_float(found - expected) <= step;
     if !is_same && !is_near && !(math.is_nan(found) && math.is_nan(expected)) {{
         println_str(f"{{call}}: {{found}}, not {{expected}}");
     }};
