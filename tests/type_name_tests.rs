@@ -11,7 +11,7 @@ use std::thread;
 use aicore::ast;
 use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
-use aicore::package_loader::{load_entry, PackageLoadResult};
+use aicore::package_loader::{load_entry, PackageLoadResult, ON_DISK};
 use aicore::type_names::{self, separate, Modules};
 
 const MARKS: [char; 3] = ['\u{01C0}', '\u{01C1}', '\u{01C2}'];
@@ -394,7 +394,7 @@ fn separated(load: &PackageLoadResult, file: &str) -> Option<ast::Program> {
         files: &load.module_files,
         entry_file: file,
     };
-    separate(load.program.as_ref()?, &modules).program
+    separate(load.program.as_ref()?, &modules, &ON_DISK).program
 }
 
 /// Without equal names the compiler gets the program as it was, so the
@@ -423,11 +423,13 @@ fn a_program_without_equal_names_stays_as_it_is() {
 }
 
 /// These examples and projects declare a `Task`, `Box` or `Response`, or have two
-/// modules with the same names.
-const WITH_EQUAL_NAMES: [&str; 6] = [
+/// modules with the same names. The invalid one has effects that do not exist, and
+/// the compiler leaves them out after the error.
+const WITH_EQUAL_NAMES: [&str; 7] = [
     "core/element_references.aic",
     "core/equal_type_names/",
     "core/generic_argument_inference.aic",
+    "core/user_effects/src/main_invalid.aic",
     "e3/generic_id.aic",
     "e3/result_payloads.aic",
     "e7/task_cli_tooling/",
