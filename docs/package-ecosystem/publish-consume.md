@@ -18,6 +18,10 @@ AIC
 aic pkg publish /tmp/http_client --registry /tmp/aic-registry
 ```
 
+`aic pkg publish` copies the folder of the package. It leaves out `.git`, `target` and the folders that `aic` writes: `.aic`, `.aic-cache`, `.aic-checkpoints`, `.aic-replay` and `.aic-sessions`. Every other file goes into the registry, also a program that `aic build` wrote into the folder. Build with `-o` to a path outside the package, or delete the program first.
+
+The checksum counts `aic.toml` and all `.aic` files outside these folders, so a build does not change it.
+
 ## Search and install into a consumer
 
 ```bash

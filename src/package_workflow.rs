@@ -1309,15 +1309,7 @@ fn collect_checksum_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> any
             .unwrap_or_default();
 
         if path.is_dir() {
-            if matches!(
-                name,
-                ".git"
-                    | "target"
-                    | CACHE_DIR_NAME
-                    | ".aic-checkpoints"
-                    | ".aic-replay"
-                    | ".aic-sessions"
-            ) {
+            if !is_part_of_package(name) {
                 continue;
             }
             collect_checksum_files(root, &path, out)?;
@@ -1409,8 +1401,20 @@ fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-fn is_copied(name: &str) -> bool {
-    !matches!(name, ".git" | "target" | CACHE_DIR_NAME)
+/// Whether an entry with this name in the folder of a package belongs to the package.
+/// The others are of git, or `aic` writes them. The checksum, a published package, an
+/// installed one and the cache have to agree on this, so all of them ask here.
+pub(crate) fn is_part_of_package(name: &str) -> bool {
+    !matches!(
+        name,
+        ".git"
+            | "target"
+            | ".aic"
+            | CACHE_DIR_NAME
+            | ".aic-checkpoints"
+            | ".aic-replay"
+            | ".aic-sessions"
+    )
 }
 
 /// Whether `copy_tree(src, dst)` would change nothing.
@@ -1420,7 +1424,7 @@ fn is_copy_of(src: &Path, dst: &Path) -> std::io::Result<bool> {
         for entry in fs::read_dir(dir)? {
             names.insert(entry?.file_name());
         }
-        names.retain(|name| is_copied(&name.to_string_lossy()));
+        names.retain(|name| is_part_of_package(&name.to_string_lossy()));
         Ok(names)
     };
     let found = names(src)?;
@@ -1451,7 +1455,7 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        if !is_copied(name) {
+        if !is_part_of_package(name) {
             continue;
         }
         let dst_path = dst.join(name);

@@ -8394,6 +8394,77 @@ fn a_new_project_shows_only_files_of_its_author_in_git() {
     assert_eq!(rules, "mine\n");
 }
 
+/// Each file below `root` with its content.
+fn files_below(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn collect(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        files: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    ) {
+        for entry in fs::read_dir(dir).expect("read a folder") {
+            let path = entry.expect("read an entry").path();
+            if path.is_dir() {
+                collect(root, &path, files);
+            } else {
+                let name = path.strip_prefix(root).expect("a path below the root");
+                let content = fs::read(&path).expect("read a file");
+                files.insert(name.to_string_lossy().replace('\\', "/"), content);
+            }
+        }
+    }
+    let mut files = std::collections::BTreeMap::new();
+    collect(root, root, &mut files);
+    files
+}
+
+#[test]
+fn a_build_does_not_change_the_published_package() {
+    let dir = tempdir().expect("tempdir");
+    let util = dir.path().join("util");
+    write_pkg_project(&util, "util", "1.0.0", "util", "fn main() -> Int { 0 }");
+    let run = |args: &[&str]| {
+        let output = run_aic_in_dir(dir.path(), args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+    };
+
+    run(&["pkg", "publish", "util", "--registry", "before"]);
+    // `.aic/` keeps a copy of each program, with its name. One looks like a source.
+    run(&["build", "util/src/main.aic", "-o", "util/tool"]);
+    run(&["build", "util/src/main.aic", "-o", "util/src/tool.aic"]);
+    fs::remove_file(util.join("tool")).expect("remove a program");
+    fs::remove_file(util.join("src/tool.aic")).expect("remove a program");
+    assert!(util.join(".aic").exists() && util.join("src/.aic").exists());
+    run(&["pkg", "publish", "util", "--registry", "after"]);
+
+    // The index has the checksum, so it is the same too.
+    let before = files_below(&dir.path().join("before"));
+    let names: Vec<&String> = before.keys().collect();
+    assert_eq!(
+        names,
+        [
+            "index/util.json",
+            "packages/util/1.0.0/aic.toml",
+            "packages/util/1.0.0/src/main.aic"
+        ]
+    );
+    assert!(files_below(&dir.path().join("after")) == before);
+
+    // A project that uses the folder has the same files in its cache.
+    let app = dir.path().join("app");
+    write_consumer_project(&app);
+    let manifest = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    let manifest = format!("{manifest}\n[dependencies]\nutil = {{ path = \"../util\" }}\n");
+    fs::write(app.join("aic.toml"), manifest).expect("write manifest");
+    run(&["lock", "app"]);
+    run(&["check", "app"]);
+    let cache = files_below(&app.join(".aic-cache"));
+    let names: Vec<&str> = cache
+        .keys()
+        .filter_map(|name| Some(name.split_once('/')?.1))
+        .collect();
+    assert_eq!(names, ["aic.toml", "src/main.aic"]);
+}
+
 #[test]
 fn files_of_test_runs_have_no_path_of_the_machine_and_do_not_pile_up() {
     let dir = tempdir().expect("tempdir");

@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostics::Diagnostic;
 use crate::machine_paths;
-use crate::package_workflow::{compute_package_checksum_for_path, generate_and_write_lockfile};
+use crate::package_workflow::{
+    compute_package_checksum_for_path, generate_and_write_lockfile, is_part_of_package,
+};
 use crate::span::Span;
 
 const ENV_REGISTRY_ROOT: &str = "AIC_PKG_REGISTRY";
@@ -1130,10 +1132,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path) -> Result<(), Diagnostic> {
             continue;
         };
 
-        if matches!(
-            name,
-            ".git" | "target" | ".aic-cache" | ".aic-checkpoints" | ".aic-replay" | ".aic-sessions"
-        ) {
+        if !is_part_of_package(name) {
             continue;
         }
 
