@@ -571,6 +571,9 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_net_tcp_send(i64, i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_send_timeout(i64, i8*, i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_recv(i64, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_net_tcp_recv_exact(i64, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_net_tcp_recv_frame(i64, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_io_tcp_error(i64, i64)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_close(i64)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_set_nodelay(i64, i64)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_get_nodelay(i64, i64*)\n");
@@ -622,6 +625,8 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_tls_send(i64, i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_tls_send_timeout(i64, i8*, i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_tls_recv(i64, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_tls_recv_exact(i64, i64, i64, i8**, i64*)\n");
+        text.push_str("declare i64 @aic_rt_tls_recv_frame(i64, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_tls_async_send_submit(i64, i8*, i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_tls_async_recv_submit(i64, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_tls_async_wait_int(i64, i64, i64*)\n");

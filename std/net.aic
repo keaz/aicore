@@ -30,15 +30,15 @@ enum NetError {
     PermissionDenied,
     /// `Refused` enum variant.
     Refused,
-    /// `Timeout` enum variant.
+    /// The time was over. The bytes that came before that stay in the stream.
     Timeout,
     /// `AddressInUse` enum variant.
     AddressInUse,
-    /// `InvalidInput` enum variant.
+    /// An argument is wrong, for example a negative number of bytes.
     InvalidInput,
     /// `Io` enum variant.
     Io,
-    /// `ConnectionClosed` enum variant.
+    /// The peer closed the connection, or the program closed this handle.
     ConnectionClosed,
     /// `Cancelled` enum variant.
     Cancelled,
@@ -311,6 +311,10 @@ intrinsic fn aic_net_tcp_send_timeout_intrinsic(handle: Int, payload: String, ti
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `tcp_stream_recv_exact`.
+intrinsic fn aic_net_tcp_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
+/// The runtime part of `tcp_stream_recv_framed`.
+intrinsic fn aic_net_tcp_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
 /// `aic_net_tcp_close_intrinsic` in `std.net`.
 ///
 /// ## Example
@@ -1139,18 +1143,12 @@ fn tcp_stream_recv_framed_payload_u32(
     }
 }
 
-/// `tcp_stream_recv_framed_payload` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream_recv_framed_payload` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// Reads the data of a frame whose length was read before: `frame_header` has these 4 bytes.
+/// A call that fails takes nothing from the stream, so it can come again with the same header.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The errors of `tcp_stream_recv_framed`, and `InvalidInput` for a header that does not have
+/// 4 bytes.
 fn tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     let frame_len = tcp_stream_frame_len_be(frame_header);
     match frame_len {
@@ -1163,16 +1161,15 @@ fn tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_fr
     }
 }
 
-/// `tcp_stream_recv_framed_deadline_u32` in `std.net`.
+/// `tcp_stream_recv_framed_deadline` with an unsigned limit.
 fn tcp_stream_recv_framed_deadline_u32(
     stream: TcpStream,
     max_frame_bytes: FrameLengthU32,
     deadline_ms: Int,
 ) -> Result[Bytes, NetError] effects { net, time } {
-    let header = tcp_stream_recv_exact_deadline(stream, 4, deadline_ms);
-    match header {
+    match net_u32_to_int(max_frame_bytes) {
+        Ok(max_frame_bytes_int) => tcp_stream_recv_framed_deadline(stream, max_frame_bytes_int, deadline_ms),
         Err(err) => Err(err),
-        Ok(frame_header) => tcp_stream_recv_framed_payload_u32(stream, frame_header, max_frame_bytes, deadline_ms),
     }
 }
 
@@ -1219,64 +1216,13 @@ fn net_timeout_error() -> NetError {
     out
 }
 
-/// `tcp_stream_recv_exact_deadline` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream_recv_exact_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tcp_stream_recv_exact` with a point in time in place of a duration. `time.deadline_after_ms`
+/// gives one, and several reads can share it. After that time, the call still takes what is
+/// there already, but it does not wait.
 fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    if expected_bytes < 0 {
-        Err(InvalidInput())
-    } else {
-        let mut remaining = expected_bytes;
-        let mut out = empty();
-        let mut failed = false;
-        let mut failure: NetError = net_io_error();
-        while remaining > 0 && !failed {
-            let timeout_ms = own_time_left(deadline_ms);
-            if timeout_ms <= 0 {
-                failed = true;
-                failure = net_timeout_error();
-            } else {
-                let next = tcp_stream_recv(stream, remaining, timeout_ms);
-                let next_failed = match next {
-                    Err(_) => true,
-                    Ok(_) => false,
-                };
-                if next_failed {
-                    failed = true;
-                    failure = match next {
-                        Err(err) => err,
-                        Ok(_) => net_io_error(),
-                    };
-                } else {
-                    let chunk = match next {
-                        Ok(value) => value,
-                        Err(_) => empty(),
-                    };
-                    let read_count = byte_len(chunk);
-                    if read_count <= 0 {
-                        failed = true;
-                        failure = net_io_error();
-                    } else {
-                        out = concat(out, chunk);
-                        remaining = remaining - read_count;
-                    }
-                };
-            }
-        };
-        if failed {
-            Err(failure)
-        } else {
-            Ok(out)
-        }
+    match aic_net_tcp_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms)) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
     }
 }
 
@@ -1292,18 +1238,30 @@ fn tcp_stream_recv_exact_deadline_u32(
     }
 }
 
-/// `tcp_stream_recv_exact` in `std.net`.
+/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` for all of them.
+///
+/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`,
+/// the same call can come again and gets the complete data, and `tcp_stream_recv` gets the part
+/// that came.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_recv_exact` with module-specific arguments.
+/// import std.bytes;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(client) = net.tcp_connect(address, 2000) else { return };
+/// let Ok(server) = net.tcp_accept(listener, 2000) else { return };
+/// let _ = net.tcp_send(client, bytes.from_string("gre"));
+/// assert(match net.tcp_stream_recv_exact(server, 5, 50) { Err(Timeout) => true, _ => false });
+/// let _ = net.tcp_send(client, bytes.from_string("en"));
+/// let Ok(word) = net.tcp_stream_recv_exact(server, 5, 2000) else { return };
+/// assert_eq(bytes.to_string_lossy(word), "green");
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
+/// came or the program closed the stream, and `InvalidInput` for a negative number.
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
@@ -1319,42 +1277,26 @@ fn tcp_stream_recv_exact_u32(
     tcp_stream_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
-/// `tcp_stream_recv_framed_deadline` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream_recv_framed_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tcp_stream_recv_framed` with a point in time in place of a duration, as in
+/// `tcp_stream_recv_exact_deadline`.
 fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    if max_frame_bytes < 0 {
-        Err(InvalidInput())
-    } else {
-        let header = tcp_stream_recv_exact_deadline(stream, 4, deadline_ms);
-        match header {
-            Err(err) => Err(err),
-            Ok(frame_header) => tcp_stream_recv_framed_payload(stream, frame_header, max_frame_bytes, deadline_ms),
-        }
+    match aic_net_tcp_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms)) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
     }
 }
 
-/// `tcp_stream_recv_framed` in `std.net`.
+/// Reads a frame and returns its data: 4 bytes with the length, the highest byte first, and then
+/// so many bytes. It waits at most `timeout_ms` for the complete frame.
 ///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream_recv_framed` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// It is all or nothing, as `tcp_stream_recv_exact` is: a call that fails takes neither the
+/// length nor the data from the stream. So after a `Timeout`, the same call can come again.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before the frame
+/// does or the program closed the stream, and `InvalidInput` for a frame of more than
+/// `max_frame_bytes` bytes and for a negative limit. A frame above the limit stays in the stream:
+/// close the connection, or read the frame with a higher limit.
 fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)

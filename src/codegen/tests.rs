@@ -2355,6 +2355,9 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_tls_recv(i64, i64, i64, i8**, i64*)"));
     assert!(output
         .llvm_ir
+        .contains("declare i64 @aic_rt_tls_recv_exact(i64, i64, i64, i8**, i64*)"));
+    assert!(output
+        .llvm_ir
         .contains("declare i64 @aic_rt_tls_async_send_submit(i64, i8*, i64, i64, i64, i64*)"));
     assert!(output
         .llvm_ir
@@ -2754,6 +2757,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_accept("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_send("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_recv("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_tls_recv_exact("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_send_submit("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_recv_submit("));
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_async_wait_int("));

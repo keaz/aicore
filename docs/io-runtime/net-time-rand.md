@@ -181,12 +181,14 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 - `timeout_ms` is explicit in accept/connect/recv APIs for liveness control.
 - `tcp_send_timeout` and `tcp_stream_send_timeout` enforce timeout-bounded write loops.
 - `tcp_recv` reports `ConnectionClosed` on peer EOF/close; `Timeout` remains distinct.
+- Every function reports `ConnectionClosed` for a socket that the program closed, and `InvalidInput` for a wrong argument.
 - `async_cancel_*` keeps peer-close separate by surfacing `Cancelled` from cancelled waits.
 - `dns_lookup_all` returns de-duplicated numeric host addresses in deterministic lexicographic order.
 - Protocol clients can pair `dns_lookup_all` with retry/timeout budgets to attempt each address deterministically.
 - DNS reverse may legitimately return `NotFound` for unmapped addresses.
 - Exact stream reads are deadline-based: `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is met.
 - Framed stream reads are length-prefixed: `tcp_stream_recv_framed*` consumes a 4-byte big-endian frame length and enforces `max_frame_bytes`.
+- Exact and framed reads take everything or nothing: after a `Timeout`, the bytes that came are still in the stream, and the next call gets the complete data.
 - Socket tuning is explicit and typed:
   - `tcp_set/get_nodelay` toggles Nagle behavior.
   - `tcp_set/get_keepalive` toggles keepalive probes.
@@ -218,7 +220,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
   - Supported and Windows-smoke-backed: TCP loopback and async accept/recv wait/cancel/shutdown client-transport paths.
   - Partial on Windows: UDP/DNS/socket tuning/shutdown/peer-address helpers are implemented in the shared runtime backend, but are not yet covered by Windows CI smoke.
   - Unsupported socket-option paths return `NetError::Io` deterministically; invalid-handle/type misuse remains typed as `NetError::InvalidInput`.
-- Invalid-handle/type socket-control calls remain typed (`NetError::InvalidInput`), and shutdown on already-closed streams may surface `NetError::ConnectionClosed` depending on platform socket state.
+- Socket-control calls on a socket that the program closed return `NetError::ConnectionClosed`. A shutdown of a stream that the peer closed can return it too: that depends on the platform.
 
 ### Example
 

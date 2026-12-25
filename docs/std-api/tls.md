@@ -308,6 +308,9 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `default_tls_config()` is secure-by-default (`verify_server: true`).
 - `unsafe_insecure_tls_config(...)` must only be used in explicitly audited scenarios.
 - `tls_recv` / `tls_recv_bytes` surface peer EOF/close as `TlsError::ConnectionClosed`; timeout remains the non-close path (`TlsError::Timeout`).
+- `tls_recv_exact*`, `tls_recv_framed*` and the functions of `ByteStream` with these names take everything or nothing. A call that fails leaves the bytes that came in the stream, also the length of a frame. So the same call can come again after a `Timeout`, and `tls_recv_bytes` can read the part.
+- A stream that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is for a wrong argument or configuration.
+- The time limit of `tls_connect_addr` covers the connection and the handshake together. `tls_accept_timeout` waits that long for a client, and then gives the client the same time for the handshake. `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have no limit for the handshake.
 - `tls_close` takes the `TlsStream` over. Using it afterwards is `E1277`.
 - `TlsStream` also participates in runtime handle cleanup on scope drop (RAII close path).
 - `ByteStream` provides protocol-agnostic byte I/O by adapting `TcpStream` and `TlsStream`.

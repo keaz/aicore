@@ -772,12 +772,14 @@ typedef struct AicKeptChunk {
 
 typedef struct {
     AicKeptChunk* first; /* in the order of the positions */
+    AicKeptChunk* last;
     int64_t next_pos;    /* the position of the next byte from the peer */
     atomic_size_t len;
 } AicKeptBytes;
 
 static void aic_rt_kept_init(AicKeptBytes* kept) {
     kept->first = NULL;
+    kept->last = NULL;
     kept->next_pos = 0;
     atomic_store(&kept->len, 0);
 }
@@ -788,6 +790,7 @@ static void aic_rt_kept_clear(AicKeptBytes* kept) {
         kept->first = chunk->next;
         free(chunk);
     }
+    kept->last = NULL;
 }
 
 static void aic_rt_kept_put(AicKeptBytes* kept, int64_t pos, const char* bytes, size_t len) {
@@ -800,11 +803,17 @@ static void aic_rt_kept_put(AicKeptBytes* kept, int64_t pos, const char* bytes, 
     chunk->len = len;
     memcpy(chunk->bytes, bytes, len);
     AicKeptChunk** place = &kept->first;
+    if (kept->last != NULL && kept->last->pos < pos) {
+        place = &kept->last->next; /* the usual case */
+    }
     while (*place != NULL && (*place)->pos < pos) {
         place = &(*place)->next;
     }
     chunk->next = *place;
     *place = chunk;
+    if (chunk->next == NULL) {
+        kept->last = chunk;
+    }
     (void)atomic_fetch_add(&kept->len, len);
 }
 
@@ -827,11 +836,96 @@ static size_t aic_rt_kept_take(AicKeptBytes* kept, char* buffer, size_t cap, int
         chunk->len -= n;
         if (chunk->len == 0) {
             kept->first = chunk->next;
+            if (kept->first == NULL) {
+                kept->last = NULL;
+            }
             free(chunk);
         }
     }
     (void)atomic_fetch_sub(&kept->len, taken);
     return taken;
+}
+
+/* Copies the first `len` bytes. There are so many. */
+static void aic_rt_kept_peek(const AicKeptBytes* kept, char* out, size_t len) {
+    for (const AicKeptChunk* chunk = kept->first; len > 0; chunk = chunk->next) {
+        size_t n = chunk->len < len ? chunk->len : len;
+        memcpy(out, chunk->bytes + chunk->start, n);
+        out += n;
+        len -= n;
+    }
+}
+
+/* What an exact read takes from the stream: `limit` bytes, or a frame. That is a length in
+ * 4 bytes, the highest first, and then so many bytes, at most `limit`. */
+typedef struct {
+    int is_frame;
+    int64_t limit;
+} AicExactRead;
+
+#define AIC_RT_EXACT_READ_MAX 16384
+
+/* An exact read whose time is over still takes what came before that, and no more: a peer that
+ * sends without a pause cannot keep the read going. */
+typedef struct {
+    int is_late;
+    int64_t left; /* how many bytes of the time before are still to come */
+} AicExactLate;
+
+/* Notes that `count` bytes came after the time was over. `there` is what the system holds for
+ * the stream now. Returns 1 when the read has to stop. */
+static int aic_rt_exact_is_late(AicExactLate* late, int64_t count, int64_t there) {
+    if (!late->is_late) {
+        late->is_late = 1;
+        late->left = there;
+    } else {
+        late->left -= count;
+    }
+    return late->left < 0;
+}
+
+/* Takes the bytes of an exact read when all of them are in the store. Returns 0, or how
+ * many bytes are missing. Those that came stay in the stream until then, so a read that
+ * fails loses nothing. `*out_text` stays NULL for a frame above the limit. */
+static uint64_t aic_rt_kept_take_exact(
+    AicKeptBytes* kept,
+    AicExactRead want,
+    char** out_text,
+    int64_t* out_len
+) {
+    uint64_t have = atomic_load(&kept->len);
+    uint64_t count = (uint64_t)want.limit;
+    char header[4];
+    if (want.is_frame) {
+        if (have < sizeof(header)) {
+            return sizeof(header) - have;
+        }
+        aic_rt_kept_peek(kept, header, sizeof(header));
+        count = 0;
+        for (size_t i = 0; i < sizeof(header); ++i) {
+            count = (count << 8) | (unsigned char)header[i];
+        }
+        if (count > (uint64_t)want.limit) {
+            return 0;
+        }
+        have -= sizeof(header);
+    }
+    if (have < count) {
+        return count - have;
+    }
+    char* text = (char*)malloc((size_t)count + 1);
+    int64_t pos = 0;
+    for (size_t rest = want.is_frame ? sizeof(header) : 0; rest > 0;) {
+        rest -= aic_rt_kept_take(kept, header, rest, &pos);
+    }
+    /* Another reader can have bytes from the middle, so this can need more than one step. */
+    for (size_t taken = 0; taken < count;) {
+        taken += aic_rt_kept_take(kept, text + taken, (size_t)count - taken, &pos);
+    }
+    text[count] = '\0';
+    *out_text = text;
+    *out_len = (int64_t)count;
+    return 0;
 }
 
 #define AIC_RT_NET_KIND_TCP_LISTENER 1
@@ -988,6 +1082,13 @@ static void aic_rt_net_socket_exit(AicNetSlot** slot) {
     *slot = NULL;
 }
 
+/* The network error code for a handle that the program closed, 8 (ConnectionClosed), or for one
+ * of another kind and a number that is no handle, 6 (InvalidInput). `slot` is NULL when the
+ * handle is not open. */
+static int64_t aic_rt_net_handle_error(const AicNetSlot* slot, int64_t handle) {
+    return slot == NULL && aic_rt_slot_was_used(&aic_rt_net_sockets, handle) ? 8 : 6;
+}
+
 /* Declares `slot` as the entered socket of `handle` until the end of the scope,
  * or NULL when it is closed. */
 #define AIC_RT_USE_SOCKET(slot, handle) \
@@ -1068,12 +1169,14 @@ static void aic_rt_net_wake_users(aic_rt_socket_t fd) {
 
 static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {
     AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);
-    if (slot == NULL) {
-        return 6;
-    }
-    if ((slot->kind != kind_a && slot->kind != kind_b) || !aic_rt_slot_end(slot)) {
+    if (slot == NULL || (slot->kind != kind_a && slot->kind != kind_b)) {
+        int64_t err = aic_rt_net_handle_error(slot, handle);
         (void)aic_rt_net_socket_leave(slot);
-        return 6;
+        return err;
+    }
+    if (!aic_rt_slot_end(slot)) {
+        (void)aic_rt_net_socket_leave(slot);
+        return 8;
     }
     if (aic_rt_slot_is_shared(slot)) {
         aic_rt_net_wake_users(slot->fd);
@@ -1200,6 +1303,18 @@ static int64_t aic_rt_net_wait_fd(aic_rt_socket_t fd, int want_read, int64_t tim
 #define AIC_RT_NET_RECV_FLAGS 0
 #endif
 
+/* Reads the next bytes from the peer. Returns their number, 0 at the end of the stream, or
+ * -1 with the reason in `*out_error`. The caller holds `read_mutex`. */
+static ssize_t aic_rt_net_read_new(AicNetSlot* slot, char* buffer, size_t cap, int* out_error) {
+    ssize_t n = recv(slot->fd, buffer, cap, AIC_RT_NET_RECV_FLAGS);
+    if (n > 0) {
+        slot->kept.next_pos += (int64_t)n;
+    } else if (n < 0) {
+        *out_error = aic_rt_net_last_socket_error();
+    }
+    return n;
+}
+
 /* Reads the next bytes of a TCP stream, first those that went back into it. Returns
  * their number, 0 at the end of the stream, or -1 with the reason in `*out_error`.
  * `*out_pos` is the position of the first byte. The caller has entered the slot and
@@ -1216,12 +1331,7 @@ static ssize_t aic_rt_net_read_now(
     ssize_t n = (ssize_t)aic_rt_kept_take(&slot->kept, buffer, cap, out_pos);
     if (n == 0) {
         *out_pos = slot->kept.next_pos;
-        n = recv(slot->fd, buffer, cap, AIC_RT_NET_RECV_FLAGS);
-        if (n > 0) {
-            slot->kept.next_pos += (int64_t)n;
-        } else if (n < 0) {
-            *out_error = aic_rt_net_last_socket_error();
-        }
+        n = aic_rt_net_read_new(slot, buffer, cap, out_error);
     }
     pthread_mutex_unlock(&slot->read_mutex);
     return n;
@@ -2386,7 +2496,7 @@ static int64_t aic_rt_net_async_submit(
     op->out_int = 0;
     op->out_string_ptr = NULL;
     op->out_string_len = 0;
-    op->closed_error = socket == NULL ? 6 : 8;
+    op->closed_error = socket == NULL ? aic_rt_net_handle_error(NULL, arg0) : 8;
     op->socket = NULL;
     op->reactor_events = 0;
     op->send_progress = 0;
@@ -2839,7 +2949,7 @@ int64_t aic_rt_net_tcp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
 
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || (slot->kind != AIC_RT_NET_KIND_TCP_LISTENER && slot->kind != AIC_RT_NET_KIND_TCP_STREAM)) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 
     struct sockaddr_storage addr;
@@ -2869,7 +2979,7 @@ int64_t aic_rt_net_tcp_accept(int64_t listener, int64_t timeout_ms, int64_t* out
     }
     AIC_RT_USE_SOCKET(slot, listener);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_LISTENER) {
-        return 6;
+        return aic_rt_net_handle_error(slot, listener);
     }
     /* Another thread can take the connection between the wait and the accept.
      * The call must not block then, or a close would never end it. */
@@ -3038,7 +3148,7 @@ int64_t aic_rt_net_tcp_send(
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
     size_t remaining = (size_t)payload_len;
     const char* cursor = payload_ptr;
@@ -3088,7 +3198,7 @@ int64_t aic_rt_net_tcp_send_timeout(
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 
     int64_t deadline_ms = -1;
@@ -3189,7 +3299,7 @@ static int64_t aic_rt_net_tcp_recv_at(
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = NULL;
@@ -3250,6 +3360,112 @@ int64_t aic_rt_net_tcp_recv(
     return err;
 }
 
+/* How many bytes the system holds for the reader of `fd`. */
+static int64_t aic_rt_net_available(aic_rt_socket_t fd) {
+#ifdef _WIN32
+    u_long count = 0;
+    return ioctlsocket(fd, FIONREAD, &count) == 0 ? (int64_t)count : 0;
+#else
+    int count = 0;
+    return ioctl(fd, FIONREAD, &count) == 0 ? count : 0;
+#endif
+}
+
+/* A read of `want`, all or nothing. See aic_rt_kept_take_exact. */
+static int64_t aic_rt_net_tcp_recv_whole(
+    int64_t handle,
+    AicExactRead want,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    *out_len = 0;
+    AIC_RT_SANDBOX_BLOCK_NET("tcp_recv", 2);
+    if (want.limit < 0 || timeout_ms < 0) {
+        return 6;
+    }
+    AIC_RT_USE_SOCKET(slot, handle);
+    if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
+        return aic_rt_net_handle_error(slot, handle);
+    }
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    AicExactLate late = {0, 0};
+    int is_ready = 0;
+    for (;;) {
+        char bytes[AIC_RT_EXACT_READ_MAX];
+        ssize_t n = 0;
+        int err = 0;
+        pthread_mutex_lock(&slot->read_mutex);
+        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, want, out_ptr, out_len);
+        if (missing > 0 && is_ready) {
+            int64_t pos = slot->kept.next_pos;
+            size_t cap = missing < sizeof(bytes) ? (size_t)missing : sizeof(bytes);
+            n = aic_rt_net_read_new(slot, bytes, cap, &err);
+            aic_rt_kept_put(&slot->kept, pos, bytes, n > 0 ? (size_t)n : 0);
+        }
+        pthread_mutex_unlock(&slot->read_mutex);
+        if (missing == 0) {
+            return *out_ptr == NULL ? 6 : 0;
+        }
+        if (is_ready && n == 0) {
+            return 8;
+        }
+        if (n < 0 && !aic_rt_net_is_would_block(err)) {
+            return aic_rt_net_call_error(slot, err);
+        }
+        is_ready = 0;
+        if (n > 0 && (uint64_t)n == missing) {
+            continue;
+        }
+        /* The wait is short, because another reader can give bytes back. */
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        if (left == 0 && aic_rt_exact_is_late(&late, n, aic_rt_net_available(slot->fd))) {
+            return 4;
+        }
+        int64_t slice = left > AIC_RT_NET_CLOSE_CHECK_MS ? AIC_RT_NET_CLOSE_CHECK_MS : left;
+        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 1, slice);
+        if (waited != 0 && (waited != 4 || slice == left)) {
+            return waited;
+        }
+        is_ready = waited == 0;
+    }
+}
+
+/* Reads `count` bytes. */
+int64_t aic_rt_net_tcp_recv_exact(
+    int64_t handle,
+    int64_t count,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AicExactRead want = {0, count};
+    return aic_rt_net_tcp_recv_whole(handle, want, timeout_ms, out_ptr, out_len);
+}
+
+/* Reads a frame of at most `max_bytes` and gives its bytes without the length. */
+int64_t aic_rt_net_tcp_recv_frame(
+    int64_t handle,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AicExactRead want = {1, max_bytes};
+    return aic_rt_net_tcp_recv_whole(handle, want, timeout_ms, out_ptr, out_len);
+}
+
+/* The network error code for `std.io`. A connection that ended is the end of the input there,
+ * but a handle that the program closed is a wrong argument. */
+int64_t aic_rt_io_tcp_error(int64_t handle, int64_t err) {
+    if (err != 8) {
+        return err;
+    }
+    AIC_RT_USE_SOCKET(slot, handle);
+    return slot == NULL ? 6 : 8;
+}
+
 int64_t aic_rt_net_tcp_close(int64_t handle) {
     AIC_RT_SANDBOX_BLOCK_NET("tcp_close", 2);
     return aic_rt_net_socket_close(
@@ -3266,7 +3482,7 @@ int64_t aic_rt_net_tcp_set_nodelay(int64_t handle, int64_t enabled) {
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_NODELAY
     int flag = (enabled != 0) ? 1 : 0;
@@ -3286,7 +3502,7 @@ int64_t aic_rt_net_tcp_get_nodelay(int64_t handle, int64_t* out_enabled) {
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_NODELAY
     int flag = 0;
@@ -3310,7 +3526,7 @@ int64_t aic_rt_net_tcp_set_keepalive(int64_t handle, int64_t enabled) {
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_KEEPALIVE
     int flag = (enabled != 0) ? 1 : 0;
@@ -3330,7 +3546,7 @@ int64_t aic_rt_net_tcp_get_keepalive(int64_t handle, int64_t* out_enabled) {
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_KEEPALIVE
     int flag = 0;
@@ -3354,7 +3570,7 @@ int64_t aic_rt_net_tcp_set_keepalive_idle_secs(int64_t handle, int64_t idle_secs
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #if defined(TCP_KEEPIDLE)
     int value = (int)idle_secs;
@@ -3386,7 +3602,7 @@ int64_t aic_rt_net_tcp_get_keepalive_idle_secs(int64_t handle, int64_t* out_idle
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #if defined(TCP_KEEPIDLE)
     int value = 0;
@@ -3420,7 +3636,7 @@ int64_t aic_rt_net_tcp_set_keepalive_interval_secs(int64_t handle, int64_t inter
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_KEEPINTVL
     int value = (int)interval_secs;
@@ -3443,7 +3659,7 @@ int64_t aic_rt_net_tcp_get_keepalive_interval_secs(int64_t handle, int64_t* out_
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_KEEPINTVL
     int value = 0;
@@ -3467,7 +3683,7 @@ int64_t aic_rt_net_tcp_set_keepalive_count(int64_t handle, int64_t probe_count) 
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_KEEPCNT
     int value = (int)probe_count;
@@ -3490,7 +3706,7 @@ int64_t aic_rt_net_tcp_get_keepalive_count(int64_t handle, int64_t* out_probe_co
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef TCP_KEEPCNT
     int value = 0;
@@ -3519,7 +3735,7 @@ int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_le
 
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 
     struct sockaddr_storage addr;
@@ -3545,7 +3761,7 @@ int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_le
 static int64_t aic_rt_net_tcp_shutdown_mode(int64_t handle, int how) {
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
     if (shutdown(slot->fd, how) != 0) {
         return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
@@ -3590,7 +3806,7 @@ int64_t aic_rt_net_tcp_set_send_buffer_size(int64_t handle, int64_t size_bytes) 
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_SNDBUF
     int size = (int)size_bytes;
@@ -3613,7 +3829,7 @@ int64_t aic_rt_net_tcp_get_send_buffer_size(int64_t handle, int64_t* out_size_by
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_SNDBUF
     int size = 0;
@@ -3637,7 +3853,7 @@ int64_t aic_rt_net_tcp_set_recv_buffer_size(int64_t handle, int64_t size_bytes) 
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_RCVBUF
     int size = (int)size_bytes;
@@ -3660,7 +3876,7 @@ int64_t aic_rt_net_tcp_get_recv_buffer_size(int64_t handle, int64_t* out_size_by
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 #ifdef SO_RCVBUF
     int size = 0;
@@ -3738,7 +3954,7 @@ int64_t aic_rt_net_udp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
     struct sockaddr_storage addr;
     socklen_t addr_len = (socklen_t)sizeof(addr);
@@ -3781,7 +3997,7 @@ int64_t aic_rt_net_udp_send_to(
     }
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 
     char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
@@ -3864,7 +4080,7 @@ int64_t aic_rt_net_udp_recv_from(
 
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_UDP) {
-        return 6;
+        return aic_rt_net_handle_error(slot, handle);
     }
 
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
@@ -4274,6 +4490,11 @@ static void aic_rt_tls_stream_exit(AicTlsSlot** slot) {
     *slot = NULL;
 }
 
+/* The TLS error code for a handle without an open stream, see aic_rt_net_handle_error. */
+static int64_t aic_rt_tls_handle_error(int64_t handle) {
+    return aic_rt_slot_was_used(&aic_rt_tls_streams, handle) ? 6 : 5;
+}
+
 /* Declares `slot` as the entered stream of `handle` until the end of the scope,
  * or NULL when it is closed. */
 #define AIC_RT_USE_TLS(slot, handle) \
@@ -4464,31 +4685,18 @@ static void aic_rt_tls_signal_drop(AicTlsSignalHold* hold) {
 
 /* One SSL_read or SSL_write. Returns the result of the call. `*out_error` is 0
  * when the call has to be repeated after the socket is ready for reading or
- * writing (`*out_want_read`), and an error code when the stream failed. A read
- * takes the bytes first that went back into the stream, and `*out_pos` is the
- * position of its first byte; for a write, `out_pos` is NULL. */
-static int aic_rt_tls_io(
+ * writing (`*out_want_read`), and an error code when the stream failed. The
+ * caller holds `mutex`. */
+static int aic_rt_tls_io_locked(
     AicTlsSlot* slot,
     void* buffer,
     int len,
-    int64_t* out_pos,
+    int is_write,
     int* out_want_read,
     int64_t* out_error
 ) {
-    int is_write = out_pos == NULL;
     *out_want_read = 1;
     *out_error = 7;
-    if (pthread_mutex_lock(&slot->mutex) != 0) {
-        return -1;
-    }
-    if (!is_write) {
-        size_t taken = aic_rt_kept_take(&slot->kept, (char*)buffer, (size_t)len, out_pos);
-        if (taken > 0) {
-            pthread_mutex_unlock(&slot->mutex);
-            return (int)taken;
-        }
-        *out_pos = slot->kept.next_pos;
-    }
     AIC_RT_TLS_NO_SIGPIPE();
     /* SSL_get_error also reads the errors that other streams left in this thread. */
     ERR_clear_error();
@@ -4521,6 +4729,35 @@ static int aic_rt_tls_io(
     } else if (!is_write) {
         slot->kept.next_pos += rc;
     }
+    return rc;
+}
+
+/* The same for a caller without the mutex. A read takes the bytes first that went back into
+ * the stream, and `*out_pos` is the position of its first byte; for a write, `out_pos` is
+ * NULL. */
+static int aic_rt_tls_io(
+    AicTlsSlot* slot,
+    void* buffer,
+    int len,
+    int64_t* out_pos,
+    int* out_want_read,
+    int64_t* out_error
+) {
+    *out_want_read = 1;
+    *out_error = 7;
+    if (pthread_mutex_lock(&slot->mutex) != 0) {
+        return -1;
+    }
+    int rc = 0;
+    if (out_pos != NULL) {
+        rc = (int)aic_rt_kept_take(&slot->kept, (char*)buffer, (size_t)len, out_pos);
+    }
+    if (rc == 0) {
+        if (out_pos != NULL) {
+            *out_pos = slot->kept.next_pos;
+        }
+        rc = aic_rt_tls_io_locked(slot, buffer, len, out_pos == NULL, out_want_read, out_error);
+    }
     pthread_mutex_unlock(&slot->mutex);
     return rc;
 }
@@ -4545,11 +4782,12 @@ static int64_t aic_rt_tls_stop_reason(AicTlsSlot* slot, AicTlsAsyncOp* op, int64
 }
 
 /* Waits until the socket is ready or the caller must stop. A receive also goes on when
- * bytes went back into the stream. */
+ * bytes went back into the stream: `seen` is the number that it saw there. It is NULL for
+ * a send. */
 static int64_t aic_rt_tls_wait_ready(
     AicTlsSlot* slot,
     AicTlsAsyncOp* op,
-    int is_receive,
+    const size_t* seen,
     int want_read,
     int64_t deadline_ms
 ) {
@@ -4558,7 +4796,7 @@ static int64_t aic_rt_tls_wait_ready(
         if (stop != 0) {
             return stop;
         }
-        if (is_receive && atomic_load(&slot->kept.len) != 0) {
+        if (seen != NULL && atomic_load(&slot->kept.len) != *seen) {
             return 0;
         }
         int64_t left = aic_rt_net_time_left(deadline_ms);
@@ -4615,7 +4853,7 @@ static int64_t aic_rt_tls_send_all(
     *out_sent = 0;
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     (void)op;
@@ -4644,7 +4882,7 @@ static int64_t aic_rt_tls_send_all(
             *out_sent += rc;
             err = 0;
         } else if (err == 0) {
-            err = aic_rt_tls_wait_ready(slot, op, 0, want_read, deadline_ms);
+            err = aic_rt_tls_wait_ready(slot, op, NULL, want_read, deadline_ms);
         }
     }
     aic_rt_tls_write_end(slot);
@@ -4669,7 +4907,7 @@ static int64_t aic_rt_tls_recv_some(
     *out_pos = 0;
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     (void)op;
@@ -4679,6 +4917,7 @@ static int64_t aic_rt_tls_recv_some(
 #else
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = (char*)malloc((size_t)max_bytes + 1);
+    size_t nothing = 0;
     for (;;) {
         /* Reads before it waits: another reader can have moved the data from the
          * socket into the SSL object. */
@@ -4712,7 +4951,7 @@ static int64_t aic_rt_tls_recv_some(
             return 0;
         }
         if (err == 0) {
-            err = aic_rt_tls_wait_ready(slot, op, 1, want_read, deadline_ms);
+            err = aic_rt_tls_wait_ready(slot, op, &nothing, want_read, deadline_ms);
         }
         if (err != 0) {
             free(buffer);
@@ -5188,6 +5427,12 @@ static int64_t aic_rt_tls_map_ssl_handshake_error(SSL* ssl, int ssl_error, int64
         return 6;
     }
     if (ssl_error == SSL_ERROR_SSL) {
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+        /* Since version 3, OpenSSL reports a peer that went away like this. */
+        if (ERR_GET_REASON(ERR_peek_error()) == SSL_R_UNEXPECTED_EOF_WHILE_READING) {
+            return 6;
+        }
+#endif
         if (verify_server != 0) {
             int64_t verify_error = (int64_t)SSL_get_verify_result(ssl);
             int64_t mapped = aic_rt_tls_map_verify_error(verify_error);
@@ -5198,6 +5443,37 @@ static int64_t aic_rt_tls_map_ssl_handshake_error(SSL* ssl, int ssl_error, int64
         return 1;
     }
     return 1;
+}
+
+/* Runs the handshake on the socket of `net_slot`, which is in non-blocking mode. A peer that
+ * sends nothing can hold it no longer than `deadline_ms`. */
+static int64_t aic_rt_tls_handshake(
+    SSL* ssl,
+    AicNetSlot* net_slot,
+    int is_server,
+    int64_t verify_server,
+    int64_t deadline_ms
+) {
+    for (;;) {
+        ERR_clear_error();
+        errno = 0;
+        int rc = is_server ? SSL_accept(ssl) : SSL_connect(ssl);
+        if (rc == 1) {
+            return 0;
+        }
+        int ssl_error = SSL_get_error(ssl, rc);
+        int want_read = ssl_error == SSL_ERROR_WANT_READ;
+        if (!want_read && ssl_error != SSL_ERROR_WANT_WRITE) {
+            return aic_rt_slot_is_closing(net_slot)
+                ? 6
+                : aic_rt_tls_map_ssl_handshake_error(ssl, ssl_error, verify_server);
+        }
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t waited = aic_rt_net_wait_open(net_slot, net_slot->fd, want_read, left);
+        if (waited != 0) {
+            return aic_rt_tls_map_net_error(waited);
+        }
+    }
 }
 #endif
 
@@ -5296,8 +5572,10 @@ static int64_t aic_rt_tls_connect_core(
     int64_t server_name_len,
     int64_t server_name_cap,
     int64_t has_server_name,
+    int64_t deadline_ms,
     int64_t* out_tls_handle
 ) {
+    (void)deadline_ms;
     (void)ca_cert_cap;
     (void)client_cert_cap;
     (void)client_key_cap;
@@ -5321,23 +5599,17 @@ static int64_t aic_rt_tls_connect_core(
 
     AIC_RT_USE_SOCKET(net_slot, tcp_handle);
     if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 5;
+        return aic_rt_tls_map_net_error(aic_rt_net_handle_error(net_slot, tcp_handle));
     }
     if (atomic_load(&net_slot->kept.len) != 0) {
         /* The peer sent something else than TLS after its last request. */
         return 5;
     }
     aic_rt_socket_t fd = net_slot->fd;
-    int nonblocking_state = 0;
-    int nonblocking_rc = aic_rt_net_get_nonblocking_state(fd, &nonblocking_state);
+    /* The handshake waits by itself. After a failure, the caller closes the socket. */
+    int nonblocking_rc = aic_rt_net_set_nonblocking_state(fd, 1);
     if (nonblocking_rc != 0) {
         return aic_rt_tls_map_net_error(aic_rt_net_map_errno(nonblocking_rc));
-    }
-    if (nonblocking_state != 0) {
-        int restore_rc = aic_rt_net_set_nonblocking_state(fd, 0);
-        if (restore_rc != 0) {
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(restore_rc));
-        }
     }
 
     char* ca_cert = NULL;
@@ -5494,10 +5766,8 @@ static int64_t aic_rt_tls_connect_core(
 #endif
     }
 
-    int connect_rc = SSL_connect(ssl);
-    if (connect_rc != 1) {
-        int ssl_error = SSL_get_error(ssl, connect_rc);
-        result = aic_rt_tls_map_ssl_handshake_error(ssl, ssl_error, verify_server);
+    result = aic_rt_tls_handshake(ssl, net_slot, 0, verify_server, deadline_ms);
+    if (result != 0) {
         SSL_free(ssl);
         SSL_CTX_free(ctx);
         goto cleanup;
@@ -5537,8 +5807,10 @@ static int64_t aic_rt_tls_accept_core(
     int64_t client_key_len,
     int64_t client_key_cap,
     int64_t has_client_key,
+    int64_t deadline_ms,
     int64_t* out_tls_handle
 ) {
+    (void)deadline_ms;
     (void)ca_cert_cap;
     (void)client_cert_cap;
     (void)client_key_cap;
@@ -5559,19 +5831,13 @@ static int64_t aic_rt_tls_accept_core(
 
     AIC_RT_USE_SOCKET(net_slot, tcp_handle);
     if (net_slot == NULL || net_slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
-        return 5;
+        return aic_rt_tls_map_net_error(aic_rt_net_handle_error(net_slot, tcp_handle));
     }
     aic_rt_socket_t fd = net_slot->fd;
-    int nonblocking_state = 0;
-    int nonblocking_rc = aic_rt_net_get_nonblocking_state(fd, &nonblocking_state);
+    /* The handshake waits by itself. After a failure, the caller closes the socket. */
+    int nonblocking_rc = aic_rt_net_set_nonblocking_state(fd, 1);
     if (nonblocking_rc != 0) {
         return aic_rt_tls_map_net_error(aic_rt_net_map_errno(nonblocking_rc));
-    }
-    if (nonblocking_state != 0) {
-        int restore_rc = aic_rt_net_set_nonblocking_state(fd, 0);
-        if (restore_rc != 0) {
-            return aic_rt_tls_map_net_error(aic_rt_net_map_errno(restore_rc));
-        }
     }
 
     char* ca_cert = NULL;
@@ -5671,10 +5937,8 @@ static int64_t aic_rt_tls_accept_core(
         goto cleanup;
     }
 
-    int accept_rc = SSL_accept(ssl);
-    if (accept_rc != 1) {
-        int ssl_error = SSL_get_error(ssl, accept_rc);
-        result = aic_rt_tls_map_ssl_handshake_error(ssl, ssl_error, verify_server);
+    result = aic_rt_tls_handshake(ssl, net_slot, 1, verify_server, deadline_ms);
+    if (result != 0) {
         SSL_free(ssl);
         SSL_CTX_free(ctx);
         goto cleanup;
@@ -5739,6 +6003,7 @@ int64_t aic_rt_tls_connect(
         server_name_len,
         server_name_cap,
         has_server_name,
+        INT64_MAX,
         out_tls_handle
     );
     if (tls_rc != 0) {
@@ -5776,6 +6041,7 @@ int64_t aic_rt_tls_connect_addr(
     /* No connection can become a TLS stream, so the network does not matter. */
     return 5;
 #endif
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     int64_t tcp_handle = 0;
     int64_t connect_rc = aic_rt_net_tcp_connect(addr_ptr, addr_len, addr_cap, timeout_ms, &tcp_handle);
     if (connect_rc != 0) {
@@ -5800,6 +6066,7 @@ int64_t aic_rt_tls_connect_addr(
         server_name_len,
         server_name_cap,
         has_server_name,
+        deadline_ms,
         out_tls_handle
     );
     if (tls_rc != 0) {
@@ -5836,6 +6103,8 @@ int64_t aic_rt_tls_accept(
     if (accept_rc != 0) {
         return aic_rt_tls_map_net_error(accept_rc);
     }
+    /* The client gets the whole time again. So one that comes at the end of the wait is
+     * not turned away. */
     int64_t tls_rc = aic_rt_tls_accept_core(
         tcp_handle,
         verify_server,
@@ -5851,6 +6120,7 @@ int64_t aic_rt_tls_accept(
         client_key_len,
         client_key_cap,
         has_client_key,
+        aic_rt_net_deadline(timeout_ms),
         out_tls_handle
     );
     if (tls_rc != 0) {
@@ -5941,11 +6211,102 @@ int64_t aic_rt_tls_recv(
     return err;
 }
 
+/* A read of `want`, all or nothing. See aic_rt_kept_take_exact. */
+static int64_t aic_rt_tls_recv_whole(
+    int64_t tls_handle,
+    AicExactRead want,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    *out_len = 0;
+    AIC_RT_SANDBOX_BLOCK_NET("tls_recv", 2);
+    if (want.limit < 0 || timeout_ms < 0) {
+        return 5;
+    }
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    return 5;
+#else
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    AicExactLate late = {0, 0};
+    for (;;) {
+        char bytes[AIC_RT_EXACT_READ_MAX];
+        int rc = 0;
+        int want_read = 1;
+        int64_t err = 0;
+        pthread_mutex_lock(&slot->mutex);
+        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, want, out_ptr, out_len);
+        if (missing > 0) {
+            int64_t pos = slot->kept.next_pos;
+            int cap = missing < sizeof(bytes) ? (int)missing : (int)sizeof(bytes);
+            rc = aic_rt_tls_io_locked(slot, bytes, cap, 0, &want_read, &err);
+            aic_rt_kept_put(&slot->kept, pos, bytes, rc > 0 ? (size_t)rc : 0);
+        }
+        size_t seen = atomic_load(&slot->kept.len);
+        int is_late = rc > 0 && aic_rt_net_time_left(deadline_ms) == 0 &&
+                      aic_rt_exact_is_late(
+                          &late,
+                          rc,
+                          aic_rt_net_available(slot->fd) + SSL_pending(slot->ssl)
+                      );
+        pthread_mutex_unlock(&slot->mutex);
+        if (missing == 0) {
+            return *out_ptr == NULL ? 5 : 0;
+        }
+        if (rc > 0) {
+            if (aic_rt_slot_is_closing(slot)) {
+                return 6;
+            }
+            /* The last of the missing bytes can have come with this read. */
+            if (is_late && (uint64_t)rc < missing) {
+                return 8;
+            }
+            continue;
+        }
+        if (err == 0) {
+            err = aic_rt_tls_wait_ready(slot, NULL, &seen, want_read, deadline_ms);
+        }
+        if (err != 0) {
+            return err;
+        }
+    }
+#endif
+}
+
+/* Reads `count` bytes. */
+int64_t aic_rt_tls_recv_exact(
+    int64_t tls_handle,
+    int64_t count,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AicExactRead want = {0, count};
+    return aic_rt_tls_recv_whole(tls_handle, want, timeout_ms, out_ptr, out_len);
+}
+
+/* Reads a frame of at most `max_bytes` and gives its bytes without the length. */
+int64_t aic_rt_tls_recv_frame(
+    int64_t tls_handle,
+    int64_t max_bytes,
+    int64_t timeout_ms,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    AicExactRead want = {1, max_bytes};
+    return aic_rt_tls_recv_whole(tls_handle, want, timeout_ms, out_ptr, out_len);
+}
+
 int64_t aic_rt_tls_close(int64_t tls_handle) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_close", 2);
     AicTlsSlot* slot = (AicTlsSlot*)aic_rt_slot_close(&aic_rt_tls_streams, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
     if (!aic_rt_slot_is_shared(slot)) {
         /* No other thread waits, so the last message to the peer may block. */
@@ -6051,7 +6412,7 @@ int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out
     }
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
@@ -6077,7 +6438,7 @@ int64_t aic_rt_tls_peer_issuer(int64_t tls_handle, char** out_ptr, int64_t* out_
     }
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
@@ -6103,7 +6464,7 @@ int64_t aic_rt_tls_peer_fingerprint_sha256(int64_t tls_handle, char** out_ptr, i
     }
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
@@ -6157,7 +6518,7 @@ int64_t aic_rt_tls_peer_san_entries(int64_t tls_handle, char** out_ptr, int64_t*
     }
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;
@@ -6261,7 +6622,7 @@ int64_t aic_rt_tls_version(int64_t tls_handle, int64_t* out_version) {
     }
     AIC_RT_USE_TLS(slot, tls_handle);
     if (slot == NULL) {
-        return 5;
+        return aic_rt_tls_handle_error(tls_handle);
     }
 #if !AIC_RT_TLS_OPENSSL
     return 5;

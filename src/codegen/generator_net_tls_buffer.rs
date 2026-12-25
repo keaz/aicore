@@ -16,6 +16,8 @@ impl<'a> Generator<'a> {
             "tcp_send" | "aic_net_tcp_send_intrinsic" => "tcp_send",
             "tcp_send_timeout" | "aic_net_tcp_send_timeout_intrinsic" => "tcp_send_timeout",
             "aic_net_tcp_recv_intrinsic" => "tcp_recv",
+            "aic_net_tcp_recv_exact_intrinsic" => "tcp_recv_exact",
+            "aic_net_tcp_recv_frame_intrinsic" => "tcp_recv_frame",
             "tcp_close" | "aic_net_tcp_close_intrinsic" => "tcp_close",
             "tcp_set_nodelay" | "aic_net_tcp_set_nodelay_intrinsic" => "tcp_set_nodelay",
             "tcp_get_nodelay" | "aic_net_tcp_get_nodelay_intrinsic" => "tcp_get_nodelay",
@@ -170,7 +172,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_net_tcp_send_timeout_call(name, args, span, fctx))
             }
-            "tcp_recv"
+            "tcp_recv" | "tcp_recv_exact" | "tcp_recv_frame"
                 if self.sig_matches_shape(
                     name,
                     &["Int", "Int", "Int"],
@@ -181,7 +183,7 @@ impl<'a> Generator<'a> {
                     "Result[String, NetError]",
                 ) =>
             {
-                Some(self.gen_net_tcp_recv_call(name, args, span, fctx))
+                Some(self.gen_net_tcp_recv_call(name, canonical, args, span, fctx))
             }
             "tcp_close" if self.sig_matches_shape(name, &["Int"], "Result[Bool, NetError]") => {
                 Some(self.gen_net_close_call(name, "aic_rt_net_tcp_close", args, span, fctx))
@@ -510,6 +512,8 @@ impl<'a> Generator<'a> {
             "aic_tls_send_intrinsic" => "tls_send",
             "aic_tls_send_timeout_intrinsic" => "tls_send_timeout",
             "aic_tls_recv_intrinsic" => "tls_recv",
+            "aic_tls_recv_exact_intrinsic" => "tls_recv_exact",
+            "aic_tls_recv_frame_intrinsic" => "tls_recv_frame",
             "aic_tls_async_send_submit_intrinsic" => "tls_async_send_submit",
             "aic_tls_async_recv_submit_intrinsic" => "tls_async_recv_submit",
             "aic_tls_async_wait_int_intrinsic" => "tls_async_wait_int",
@@ -577,14 +581,14 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_tls_send_timeout_call(name, args, span, fctx))
             }
-            "tls_recv"
+            "tls_recv" | "tls_recv_exact" | "tls_recv_frame"
                 if self.sig_matches_shape(
                     name,
                     &["Int", "Int", "Int"],
                     "Result[String, TlsError]",
                 ) =>
             {
-                Some(self.gen_tls_recv_call(name, args, span, fctx))
+                Some(self.gen_tls_recv_call(name, canonical, args, span, fctx))
             }
             "tls_async_send_submit"
                 if self.sig_matches_shape(
@@ -1207,9 +1211,11 @@ impl<'a> Generator<'a> {
         self.wrap_tls_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
+    /// `canonical` is the name of the runtime function behind `aic_rt_`.
     pub(super) fn gen_tls_recv_call(
         &mut self,
         name: &str,
+        canonical: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -1217,7 +1223,7 @@ impl<'a> Generator<'a> {
         if args.len() != 3 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "aic_tls_recv_intrinsic expects three arguments",
+                format!("{canonical} expects three arguments"),
                 self.file,
                 span,
             ));
@@ -1229,7 +1235,7 @@ impl<'a> Generator<'a> {
         if handle.ty != LType::Int || max_bytes.ty != LType::Int || timeout_ms.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "aic_tls_recv_intrinsic expects (Int, Int, Int)",
+                format!("{canonical} expects (Int, Int, Int)"),
                 self.file,
                 span,
             ));
@@ -1241,7 +1247,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_tls_recv(i64 {}, i64 {}, i64 {}, i8** {}, i64* {})",
+            "  {} = call i64 @aic_rt_{canonical}(i64 {}, i64 {}, i64 {}, i8** {}, i64* {})",
             err,
             handle.repr.clone().unwrap_or_else(|| "0".to_string()),
             max_bytes.repr.clone().unwrap_or_else(|| "0".to_string()),
@@ -3625,9 +3631,11 @@ impl<'a> Generator<'a> {
         self.wrap_net_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
+    /// `canonical` is the name of the runtime function behind `aic_rt_net_`.
     pub(super) fn gen_net_tcp_recv_call(
         &mut self,
         name: &str,
+        canonical: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -3635,7 +3643,7 @@ impl<'a> Generator<'a> {
         if args.len() != 3 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "tcp_recv expects three arguments",
+                format!("{canonical} expects three arguments"),
                 self.file,
                 span,
             ));
@@ -3647,7 +3655,7 @@ impl<'a> Generator<'a> {
         if handle.ty != LType::Int || max_bytes.ty != LType::Int || timeout.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "tcp_recv expects (Int, Int, Int)",
+                format!("{canonical} expects (Int, Int, Int)"),
                 self.file,
                 span,
             ));
@@ -3659,7 +3667,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_net_tcp_recv(i64 {}, i64 {}, i64 {}, i8** {}, i64* {})",
+            "  {} = call i64 @aic_rt_net_{canonical}(i64 {}, i64 {}, i64 {}, i8** {}, i64* {})",
             err,
             handle.repr.clone().unwrap_or_else(|| "0".to_string()),
             max_bytes.repr.clone().unwrap_or_else(|| "0".to_string()),

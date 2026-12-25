@@ -6684,6 +6684,16 @@
     {
       "module": "std.net",
       "kind": "fn",
+      "signature": "aic_net_tcp_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
+      "signature": "aic_net_tcp_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"
+    },
+    {
+      "module": "std.net",
+      "kind": "fn",
       "signature": "aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"
     },
     {
@@ -10476,6 +10486,16 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "aic_tls_peer_subject_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
+      "signature": "aic_tls_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
     },
     {
       "module": "std.tls",

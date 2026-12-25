@@ -544,7 +544,20 @@ impl<'a> Generator<'a> {
 
     /// The same mapping as `from_net_error` in `std.io`: a timeout (4) and a closed
     /// connection (8) are the end of the input.
-    pub(super) fn map_net_err_to_io_code(&mut self, net_err: &str, fctx: &mut FnCtx) -> String {
+    ///
+    /// A stream that the program closed gives 6 here, as a wrong argument does: a copy from it
+    /// must not look like one that is complete.
+    pub(super) fn map_net_err_to_io_code(
+        &mut self,
+        handle: &str,
+        net_err: &str,
+        fctx: &mut FnCtx,
+    ) -> String {
+        let checked = self.new_temp();
+        fctx.lines.push(format!(
+            "  {checked} = call i64 @aic_rt_io_tcp_error(i64 {handle}, i64 {net_err})"
+        ));
+        let net_err = &checked;
         let is_timeout = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp eq i64 {}, 4", is_timeout, net_err));
@@ -778,17 +791,13 @@ impl<'a> Generator<'a> {
         let (ptr, len, cap) = self.string_parts(&payload, args[1].span, fctx)?;
         let sent_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", sent_slot));
+        let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
         let net_err = self.new_temp();
         fctx.lines.push(format!(
             "  {} = call i64 @aic_rt_net_tcp_send(i64 {}, i8* {}, i64 {}, i64 {}, i64* {})",
-            net_err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string()),
-            ptr,
-            len,
-            cap,
-            sent_slot
+            net_err, id, ptr, len, cap, sent_slot
         ));
-        let io_err = self.map_net_err_to_io_code(&net_err, fctx);
+        let io_err = self.map_net_err_to_io_code(&id, &net_err, fctx);
         let sent = self.new_temp();
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", sent, sent_slot));
@@ -840,17 +849,18 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         let out_len_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
+        let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
         let net_err = self.new_temp();
         fctx.lines.push(format!(
             "  {} = call i64 @aic_rt_net_tcp_recv(i64 {}, i64 {}, i64 {}, i8** {}, i64* {})",
             net_err,
-            handle.repr.clone().unwrap_or_else(|| "0".to_string()),
+            id,
             max_bytes.repr.clone().unwrap_or_else(|| "0".to_string()),
             timeout.repr.clone().unwrap_or_else(|| "0".to_string()),
             out_ptr_slot,
             out_len_slot
         ));
-        let io_err = self.map_net_err_to_io_code(&net_err, fctx);
+        let io_err = self.map_net_err_to_io_code(&id, &net_err, fctx);
         let out_ptr = self.new_temp();
         fctx.lines
             .push(format!("  {} = load i8*, i8** {}", out_ptr, out_ptr_slot));
@@ -898,7 +908,7 @@ impl<'a> Generator<'a> {
         }
         let id = handle.repr.clone().unwrap_or_else(|| "0".to_string());
         let net_err = self.emit_handle_close("aic_rt_net_tcp_close", &handle, &id, fctx);
-        let io_err = self.map_net_err_to_io_code(&net_err, fctx);
+        let io_err = self.map_net_err_to_io_code(&id, &net_err, fctx);
         let ok_payload = Value {
             ty: LType::Bool,
             repr: Some("1".to_string()),

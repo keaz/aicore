@@ -666,6 +666,7 @@ Notes:
   - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
   - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
 - `tcp_recv` and async recv wait paths return `NetError::ConnectionClosed` on peer EOF/close.
+- A socket that the program closed gives `NetError::ConnectionClosed` too, in every function of `std.net`. `NetError::InvalidInput` is only for a wrong argument, for example a negative number of bytes.
 - `async_cancel_*` keeps peer-close distinct by surfacing `NetError::Cancelled` on cancelled waits.
 - `dns_lookup_all` returns de-duplicated numeric addresses sorted lexicographically for deterministic failover iteration.
 - Windows `std.net` service-library contract:
@@ -675,6 +676,7 @@ Notes:
 - `tcp_send_timeout` and `tcp_stream_send_timeout` enforce a total write timeout budget.
 - `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is satisfied or the deadline expires.
 - `tcp_stream_recv_framed*` expects a 4-byte big-endian length prefix and enforces `max_frame_bytes`.
+- Both take everything or nothing. A call that fails leaves the bytes that came in the stream, also the length of a frame, so the same call can come again after a `Timeout`, and `tcp_recv` can read the part. A frame above `max_frame_bytes` stays in the stream too. Example: `examples/io/exact_reads.aic`.
 - `tcp_set_nodelay` and `tcp_set_keepalive` toggle runtime socket flags and can be read back with `tcp_get_*`.
 - `tcp_set/get_keepalive_idle_secs`, `tcp_set/get_keepalive_interval_secs`, and `tcp_set/get_keepalive_count` tune keepalive probe behavior where supported.
 - Fixed-width wrappers (`*_u32`) are available for keepalive tunables and preserve deterministic `Int <-> UInt32` boundary checks.
@@ -696,7 +698,7 @@ Notes:
 - Capacity planning baseline: set `AIC_RT_LIMIT_NET_ASYNC_OPS` to peak in-flight async ops per process, size `AIC_RT_LIMIT_NET_ASYNC_QUEUE` to absorb expected burst submissions, and raise `AIC_RT_LIMIT_NET_ASYNC_WORKERS` above `1` when service libraries need to spread async socket progress across multiple cores.
 - Failover baseline: call `dns_lookup_all(host)` once per retry window, then iterate returned addresses in order while applying your per-attempt timeout budget.
 - For unsupported socket options/platforms, socket-tuning APIs return `NetError::Io` deterministically.
-- Invalid-handle/type socket-control calls remain typed (`NetError::InvalidInput`), and shutdown on already-closed streams may surface `NetError::ConnectionClosed` depending on platform socket state.
+- Socket-control calls on a socket that the program closed return `NetError::ConnectionClosed`. A shutdown of a stream that the peer closed can return it too: that depends on the platform.
 - Port-domain policy for Wave 5A uses bounded unsigned ports (`UInt16`) for typed parse/format wrappers while keeping existing `addr: String` compatibility signatures unchanged.
 - Wave 5C typed endpoint ABI contract:
   - Runtime boundary is unchanged: lower-level net runtime and intrinsics continue to consume/produce `addr: String` endpoints.
@@ -848,8 +850,12 @@ Notes:
 - `tls_connect_with_config` upgrades an existing TCP connection handle using `config.server_name` when provided.
 - `tls_connect` / `tls_upgrade` are explicit hostname-aware wrappers for StartTLS-style upgrades over existing TCP handles.
 - With `verify_server: true`, the host name is matched against `subjectAltName` DNS entries only, never the subject CN, on OpenSSL 3.x and 4.x alike; a CN-only certificate fails with `TlsError::HostnameMismatch`. Supported OpenSSL versions: see `docs/std-api/tls.md`.
-- `tls_connect_addr` performs TCP connect + TLS handshake in one call.
-- `tls_accept` / `tls_accept_timeout` provide server-side TLS wrapping over listener handles.
+- `tls_connect_addr` performs TCP connect + TLS handshake in one call, and `timeout_ms` is the limit for both together.
+- `tls_accept` / `tls_accept_timeout` provide server-side TLS wrapping over listener handles. The limit counts for the wait for a client, and then again for the handshake, so a client that sends nothing cannot hold the server.
+- `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have no limit for the handshake.
+- A handshake that the other side ends gives `TlsError::ConnectionClosed`.
+- A stream or listener that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is only for a wrong argument or configuration, and for a build without TLS.
+- `tls_recv_exact*` and `tls_recv_framed*` take everything or nothing, as in `std.net`, and return `TlsError::Timeout` when the time is over. The functions of `ByteStream` do the same for both kinds of streams.
 - `tls_send_bytes` / `tls_recv_bytes` are the stable binary payload APIs for protocol clients.
 - `tls_send_timeout` / `tls_send_bytes_timeout` provide timeout-bounded TLS write APIs.
 - TLS async submit/wait APIs are bytes-first and typed:

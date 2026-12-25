@@ -4834,7 +4834,7 @@ fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
     );
     assert!(
         source.contains("own_time_left(deadline_ms)"),
-        "std/net.aic deadline APIs must compute per-iteration remaining budget"
+        "std/net.aic deadline APIs must pass the remaining budget to the runtime"
     );
     assert!(
         source.contains("fn tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError]"),
@@ -4867,16 +4867,20 @@ fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
         "std/net.aic must expose fixed-width framed stream-read wrapper"
     );
     assert!(
-        source.contains("tcp_stream_recv_exact_deadline(stream, 4, deadline_ms)"),
-        "std/net.aic framed reads must consume exact 4-byte frame headers"
+        source.contains(
+            "aic_net_tcp_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms))"
+        ),
+        "an exact read must be one step of the runtime, so that a failed one loses no data"
+    );
+    assert!(
+        source.contains(
+            "aic_net_tcp_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms))"
+        ),
+        "a framed read must be one step of the runtime, so that a failed one loses no header"
     );
     assert!(
         source.contains("tcp_stream_recv_exact_deadline(stream, payload_len, deadline_ms)"),
-        "std/net.aic framed reads must consume exact payload lengths"
-    );
-    assert!(
-        source.contains("failure = net_timeout_error();"),
-        "std/net.aic exact read deadline path must map budget exhaustion to Timeout"
+        "std/net.aic must read the data of a header with an exact read"
     );
 }
 
@@ -5482,8 +5486,16 @@ fn unit_std_tls_exact_and_framed_reads_have_deadline_and_byte_stream_adapters() 
         "std/tls.aic must expose fixed-width frame-header parser wrapper"
     );
     assert!(
-        source.contains("tls_recv_exact_deadline(stream, 4, deadline_ms)"),
-        "std/tls.aic framed reads must consume exact 4-byte frame headers"
+        source.contains(
+            "aic_tls_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms))"
+        ),
+        "an exact read must be one step of the runtime, so that a failed one loses no data"
+    );
+    assert!(
+        source.contains(
+            "aic_tls_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms))"
+        ),
+        "a framed read must be one step of the runtime, so that a failed one loses no header"
     );
     assert!(
         source.contains("tls_recv_exact_deadline(stream, payload_len, deadline_ms)"),

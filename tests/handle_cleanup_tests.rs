@@ -1515,6 +1515,329 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     );
 }
 
+/// Uses the two ends of a connection. `sender` and `closed` are other names of `client`. The two
+/// tests below run it for a TCP and for a TLS connection.
+const EXACT_READS: &str = r#"
+fn shown(result: Result[Bytes, ByteStreamError]) -> String {
+    match result {
+        Ok(data) => f"'{bytes.to_string_lossy(data)}'",
+        Err(Net(err)) => net_error(err),
+        Err(Tls(ProtocolError)) => "invalid input",
+        Err(Tls(err)) => tls_error(err),
+    }
+}
+fn is_sent(result: Result[Int, ByteStreamError]) -> String {
+    match result { Ok(count) => f"sent {count}", Err(err) => shown(Err(err)) }
+}
+fn send(s: ByteStream, text: String) -> () effects { net } capabilities { net } {
+    let _ = byte_stream_send(s, bytes.from_string(text));
+}
+fn exact(s: ByteStream, count: Int, timeout_ms: Int) -> () effects { io, net, time } capabilities { io, net, time } {
+    println_str(shown(byte_stream_recv_exact(s, count, timeout_ms)));
+}
+fn framed(s: ByteStream, limit: Int, timeout_ms: Int) -> () effects { io, net, time } capabilities { io, net, time } {
+    println_str(shown(byte_stream_recv_framed(s, limit, timeout_ms)));
+}
+fn rest(s: ByteStream) -> () effects { io, net } capabilities { io, net } {
+    println_str(shown(byte_stream_recv(s, 100, 2000)));
+}
+fn uses(client: ByteStream, sender: ByteStream, closed: ByteStream, server: ByteStream) -> () effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    // The part that came before the timeout is in the next result.
+    send(client, "gre");
+    exact(server, 5, 100);
+    exact(server, 5, 0);
+    send(client, "en tea");
+    exact(server, 5, 2000);
+    exact(server, 0, 0);
+    rest(server);
+    send(client, "ab");
+    exact(server, 3, 100);
+    rest(server);
+
+    // The same for a frame, in the middle of the length and in the middle of the data.
+    send(client, "\0\0\0");
+    framed(server, 100, 100);
+    send(client, "\u{5}");
+    framed(server, 100, 100);
+    send(client, "he");
+    framed(server, 100, 100);
+    send(client, "llo!");
+    framed(server, 100, 2000);
+    rest(server);
+    send(client, "\0\0\0\0");
+    framed(server, 0, 2000);
+
+    // A frame above the limit stays in the stream.
+    send(client, "\0\0\0\u{5}large");
+    framed(server, 4, 2000);
+    framed(server, 5, 2000);
+
+    exact(server, -1, 100);
+    exact(server, 1, -1);
+    framed(server, -1, 100);
+
+    // More than the system holds for a connection, with a sender that waits.
+    let text = string.repeat("0123456789", 1000000);
+    let task = try_spawn(|| -> String { is_sent(byte_stream_send(sender, bytes.from_string(text))) });
+    println_str(match byte_stream_recv_exact(server, 10000000, 1) { Ok(_) => "all", Err(err) => shown(Err(err)) });
+    println_bool(shown(byte_stream_recv_exact(server, 10000000, 20000)) == f"'{text}'");
+    println_str(joined(task));
+
+    // The stream ends in the middle: the part can be read, and then nothing comes.
+    send(client, "\0\0\0\u{5}part");
+    let _ = byte_stream_close(client);
+    exact(server, 9, 2000);
+    framed(server, 5, 2000);
+    let _length = byte_stream_recv_exact(server, 4, 2000);
+    rest(server);
+    exact(server, 1, 2000);
+
+    exact(closed, -1, 100);
+
+    // A handle that the program closed is not a wrong argument.
+    exact(closed, 1, 100);
+    framed(closed, 1, 100);
+    println_str(shown(byte_stream_recv(closed, 1, 100)));
+    println_str(is_sent(byte_stream_send(closed, bytes.from_string("x"))));
+    match byte_stream_close(closed) { Ok(_) => println_str("closed twice"), Err(err) => println_str(shown(Err(err))) };
+    }
+fn never_open(s: ByteStream) -> () effects { io, net, time } capabilities { io, net, time } {
+    exact(s, 1, 100);
+    framed(s, 1, 100);
+}
+"#;
+
+const EXACT_READS_OUTPUT: &str = "timeout; timeout; 'green'; ''; ' tea'; timeout; 'ab'; \
+    timeout; timeout; timeout; 'hello'; '!'; ''; invalid input; 'large'; \
+    invalid input; timeout; invalid input; \
+    timeout; true; sent 10000000; \
+    closed; closed; 'part'; closed; \
+    invalid input; closed; closed; closed; closed; closed; \
+    invalid input; invalid input";
+
+#[test]
+fn an_exact_read_of_a_tcp_stream_takes_everything_or_nothing() {
+    let source = r#"
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let l = listener();
+    let client = stream(address(l));
+    let (sender, closed) = (client.second(), client.second());
+    uses(Tcp(client), Tcp(sender), Tcp(closed), Tcp(accepted(l)));
+    never_open(Tcp(stream_of(0)));
+    0
+}
+"#;
+    assert_net_output(
+        &format!("{TLS_PRELUDE}{EXACT_READS}{source}"),
+        EXACT_READS_OUTPUT,
+    );
+}
+
+#[test]
+fn an_exact_read_of_a_tls_stream_takes_everything_or_nothing() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let (client, server) = pair(listener());
+    let (sender, closed) = (client.second(), client.second());
+    uses(Tls(client), Tls(sender), Tls(closed), Tls(server));
+    never_open(Tls(tls_of(0)));
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!(
+            "{NET_PRELUDE}{}{EXACT_READS}{source}",
+            tls_prelude(dir.path())
+        ),
+        EXACT_READS_OUTPUT,
+    );
+}
+
+/// Several tasks read records from one stream. The bytes of a record stay together.
+#[test]
+fn exact_reads_of_several_tasks_do_not_mix() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn whole(s: ByteStream, count: Int) -> String effects { net, time } capabilities { net, time } {
+    let mut good = 0;
+    for _ in 0..count {
+        let Ok(data) = byte_stream_recv_exact(s, 40, 20000) else { return "no data"; };
+        let text = bytes.to_string_lossy(data);
+        let first = string.substring(text, 0, 1);
+        good = good + one(text == string.repeat(first, 40));
+    };
+    f"{good}"
+}
+fn readers(client: ByteStream, a: ByteStream, b: ByteStream, c: ByteStream) -> () effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let first = try_spawn(|| -> String { whole(a, 300) });
+    let next = try_spawn(|| -> String { whole(b, 300) });
+    let last = try_spawn(|| -> String { whole(c, 300) });
+    let records = f"{string.repeat("a", 40)}{string.repeat("b", 40)}{string.repeat("c", 40)}";
+    let all = string.repeat(records, 300);
+    // The parts do not end where the records do.
+    let mut at = 0;
+    while at < 36000 {
+        let _ = byte_stream_send(client, bytes.from_string(string.substring(all, at, at + 90)));
+        at = at + 90;
+    };
+    println_str(joined(first));
+    println_str(joined(next));
+    println_str(joined(last));
+}
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let l = listener();
+    let client = stream(address(l));
+    let server = accepted(l);
+    readers(Tcp(client), Tcp(server.second()), Tcp(server.second()), Tcp(server.second()));
+    let (tls_client, tls_server) = pair(l);
+    readers(Tls(tls_client), Tls(tls_server.second()), Tls(tls_server.second()), Tls(tls_server.second()));
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        "300; 300; 300; 300; 300; 300",
+    );
+}
+
+/// Every function of `std.net` and `std.tls` tells a closed handle from a wrong argument, and
+/// `std.io` does not take a closed handle for the end of the input.
+#[test]
+fn a_closed_handle_has_an_error_of_its_own() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn of[T](result: Result[T, NetError]) -> String {
+    match result { Ok(_) => "ok", Err(err) => net_error(err) }
+}
+fn of_tls[T](result: Result[T, TlsError]) -> String {
+    match result { Ok(_) => "ok", Err(ProtocolError) => "invalid input", Err(err) => tls_error(err) }
+}
+fn of_io[T](result: Result[T, IoError]) -> String {
+    match result { Ok(_) => "ok", Err(EndOfInput) => "end", Err(InvalidInput) => "invalid input", Err(_) => "other" }
+}
+fn tcp(l: TcpListener, s: TcpStream) -> () effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    println_str(f"{of(tcp_accept(l, 10))} {of(tcp_local_addr(l))} {of(tcp_shutdown(stream_of(l.id())))}");
+    println_str(f"{of(tcp_send(s, bytes.from_string("x")))} {of(tcp_send_timeout(s, bytes.from_string("x"), 10))} {of(tcp_recv(s, 1, 10))}");
+    println_str(f"{of(tcp_peer_addr(s))} {of(tcp_set_nodelay(s, true))} {of(tcp_shutdown_write(s))} {of(async_tcp_recv(s, 1, 100))}");
+}
+fn udp_all(s: UdpSocket) -> () effects { io, net } capabilities { io, net } {
+    println_str(f"{of(udp_local_addr(s))} {of(udp_send_to(s, "127.0.0.1:9", bytes.from_string("x")))} {of(udp_recv_from(s, 1, 10))} {of(udp_close(s))}");
+}
+fn tls_all(s: TlsStream) -> () effects { io, net, concurrency } capabilities { io, net, concurrency } {
+    println_str(f"{of_tls(tls_send(s, "x"))} {of_tls(tls_recv(s, 1, 10))} {of_tls(tls_async_recv(s, 1, 100))}");
+    println_str(f"{of_tls(tls_peer_subject(s))} {of_tls(tls_version(s))} {of_tls(tls_close(s))}");
+}
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let l = listener();
+    let s = stream(address(l));
+    let peer = accepted(l);
+    let u = udp();
+    let (a, b) = pair(l);
+    let (l2, s2, u2, a2) = (l.second(), s.second(), u.second(), a.second());
+    let _ = tcp_send(peer, bytes.from_string("unread"));
+
+    // A stream that the program closed is not one that ended.
+    let (reader, copy) = (io.tcp_reader(s.second(), 6, 2000), io.tcp_reader(s.second(), 6, 2000));
+    let _ = tcp_shutdown_write(peer);
+    println_str(of_io(io.stream_copy(reader, io.stdout_writer())));
+    println_str(of_io(io.read_stream(copy)));
+    println_str(f"{of(tcp_close(l))} {of(tcp_close(s))} {of(udp_close(u))} {of_tls(tls_close(a))}");
+    println_str(of_io(io.stream_copy(io.tcp_reader(s2.second(), 6, 2000), io.stdout_writer())));
+    println_str(of_io(io.write_stream(io.tcp_writer(s2.second()), "x")));
+
+    println_str(f"{of_tls(tls_connect_with_config(s2.second(), unsafe_insecure_tls_config(None())))} {of_tls(tls_accept_timeout(l2.second(), server_config(), 10))}");
+    tcp(l2, s2);
+    udp_all(u2);
+    tls_all(a2);
+    println_str("never open");
+    tcp(listener_of(0), stream_of(-1));
+    udp_all(udp_of(99999999));
+    tls_all(tls_of(0));
+    let _ = tls_close(b);
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        "unreadok; end; ok ok ok ok; invalid input; invalid input; closed closed; \
+         closed closed closed; closed closed closed; closed closed closed closed; \
+         closed closed closed closed; closed closed closed; closed closed closed; never open; \
+         invalid input invalid input invalid input; invalid input invalid input invalid input; \
+         invalid input invalid input invalid input invalid input; \
+         invalid input invalid input invalid input invalid input; \
+         invalid input invalid input invalid input; invalid input invalid input invalid input",
+    );
+}
+
+/// A peer that opens a connection and sends no handshake, or sends it a byte at a time.
+#[test]
+fn the_time_limit_of_tls_covers_the_handshake() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+fn in_time(start: Int) -> String effects { time } capabilities { time } {
+    let took = monotonic_ms() - start;
+    if took >= 290 && took < 5000 { "in time" } else { f"{took} ms" }
+}
+fn drips(s: TcpStream) -> String effects { net, time } capabilities { net, time } {
+    // The start of a handshake record of 512 bytes, which never ends.
+    let _ = tcp_send(s, bytes.from_string("\u{16}\u{3}\u{1}\u{2}\u{0}"));
+    let mut open = true;
+    while open {
+        sleep_ms(20);
+        open = match tcp_send(s, bytes.from_string("\u{1}")) { Ok(_) => true, Err(_) => false };
+    };
+    "closed"
+}
+fn accepts(l: TcpListener, timeout_ms: Int) -> String effects { net } capabilities { net } {
+    match tls_accept_timeout(l, server_config(), timeout_ms) { Ok(_) => "accepted", Err(err) => tls_error(err) }
+}
+fn connects(l: TcpListener, timeout_ms: Int) -> String effects { net } capabilities { net } {
+    match tls_connect_addr(address(l), unsafe_insecure_tls_config(Some("localhost")), timeout_ms) {
+        Ok(_) => "connected",
+        Err(err) => tls_error(err),
+    }
+}
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let l = listener();
+    let start = monotonic_ms();
+    println_str(f"{connects(l, 300)} {in_time(start)}");
+    let _gone = accepted(l);
+
+    let silent = stream(address(l));
+    let start = monotonic_ms();
+    println_str(f"{accepts(l, 300)} {in_time(start)}");
+    println_str(match tcp_recv(silent, 1, 2000) { Ok(_) => "data", Err(err) => net_error(err) });
+
+    let slow = stream(address(l));
+    let task = try_spawn(|| -> String { drips(slow) });
+    let start = monotonic_ms();
+    println_str(f"{accepts(l, 300)} {in_time(start)}");
+    println_str(joined(task));
+
+    let ends = stream(address(l));
+    let _ = tcp_close(ends);
+    println_str(accepts(l, 20000));
+
+    // Nobody came, and then the same listener takes a good client.
+    println_str(accepts(l, 300));
+    let other = l.second();
+    let task = try_spawn(|| -> String { accepts(other, 10000) });
+    println_str(connects(l, 10000));
+    println_str(joined(task));
+    0
+}
+"#;
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        "timeout in time; timeout in time; closed; timeout in time; closed; closed; timeout; connected; accepted",
+    );
+}
+
 #[test]
 fn copies_of_a_client_share_a_tcp_or_tls_connection_in_a_mutex() {
     let Some(dir) = tls_dir() else { return };

@@ -32,15 +32,16 @@ enum TlsError {
     CertificateExpired,
     /// `HostnameMismatch` enum variant.
     HostnameMismatch,
-    /// `ProtocolError` enum variant.
+    /// An argument is wrong, for example a negative number of bytes or a text without a
+    /// certificate.
     ProtocolError,
-    /// `ConnectionClosed` enum variant.
+    /// The peer closed the connection, or the program closed this handle.
     ConnectionClosed,
     /// `Cancelled` enum variant.
     Cancelled,
     /// `Io` enum variant.
     Io,
-    /// `Timeout` enum variant.
+    /// The time was over. The bytes that came before that stay in the stream.
     Timeout,
 }
 
@@ -276,6 +277,10 @@ intrinsic fn aic_tls_send_timeout_intrinsic(handle: Int, payload: String, timeou
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_tls_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
+/// The runtime part of `tls_recv_exact`.
+intrinsic fn aic_tls_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
+/// The runtime part of `tls_recv_framed`.
+intrinsic fn aic_tls_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
 /// `aic_tls_async_send_submit_intrinsic` in `std.tls`.
 ///
 /// ## Example
@@ -558,20 +563,15 @@ fn option_present(value: Option[String]) -> Bool {
     }
 }
 
-/// `tls_connect_with_config` in `std.tls`.
+/// Makes the TLS handshake as a client on an open TCP connection. `stream` cannot be used after
+/// that: the TLS stream has the connection, and a handshake that fails closes it.
 ///
-/// Takes the connection over. When the handshake fails, the connection closes.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_connect_with_config` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// The handshake has no time limit. `tls_connect_addr` has one.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `ConnectionClosed` when the peer ends the connection or the program closed `stream`, and
+/// `ProtocolError` for a wrong configuration, and when the peer sent bytes before the handshake.
+/// The others say why the certificate is not good.
 fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_connect_intrinsic(
         stream.handle,
@@ -591,18 +591,8 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
     }
 }
 
-/// `tls_connect` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_connect` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tls_connect_with_config` with `hostname` as the server name. The handshake has no time limit;
+/// `tls_connect_addr` has one.
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let applied = TlsConfig {
         verify_server: config.verify_server,
@@ -614,34 +604,17 @@ fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
     tls_connect_with_config(stream, applied)
 }
 
-/// `tls_upgrade` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_upgrade` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The same as `tls_connect`, for a protocol that starts without TLS and then changes to it.
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_connect(stream, hostname, config)
 }
 
-/// `tls_connect_addr` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_connect_addr` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// Connects to `addr`, for example `"example.com:443"`, and makes the TLS handshake. Both
+/// together take at most `timeout_ms`.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over, also when the peer accepts the connection and then sends
+/// nothing. The others say why there is no connection, or why the certificate is not good.
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
     let raw = aic_tls_connect_addr_intrinsic(
         addr,
@@ -662,18 +635,14 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
     }
 }
 
-/// `tls_accept_timeout` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_accept_timeout` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// Waits at most `timeout_ms` for a connection, and then makes the TLS handshake as a server. The
+/// client has `timeout_ms` for the handshake too, so the call takes at most twice that time. A
+/// handshake that fails closes the connection of the client; the listener stays open.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when no client came, and when a client did not end the handshake in time.
+/// `ConnectionClosed` when the client ended the connection, or the program closed `listener`.
+/// `ProtocolError` for a wrong configuration.
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_accept_intrinsic(
         listener.handle,
@@ -692,18 +661,7 @@ fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int)
     }
 }
 
-/// `tls_accept` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_accept` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tls_accept_timeout` with 30 seconds.
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_accept_timeout(listener, config, 30000)
 }
@@ -1504,18 +1462,12 @@ fn tls_recv_framed_payload_u32(
     }
 }
 
-/// `tls_recv_framed_payload` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_recv_framed_payload` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// Reads the data of a frame whose length was read before: `frame_header` has these 4 bytes.
+/// A call that fails takes nothing from the stream, so it can come again with the same header.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The errors of `tls_recv_framed`, and `ProtocolError` for a header that does not have
+/// 4 bytes.
 fn tls_recv_framed_payload(stream: TlsStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     let frame_len = tls_frame_len_be(frame_header);
     match frame_len {
@@ -1595,64 +1547,13 @@ fn tls_connection_closed_error() -> TlsError {
     ConnectionClosed()
 }
 
-/// `tls_recv_exact_deadline` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_recv_exact_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tls_recv_exact` with a point in time in place of a duration. `time.deadline_after_ms` gives
+/// one, and several reads can share it. After that time, the call still takes what is there
+/// already, but it does not wait.
 fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    if expected_bytes < 0 {
-        Err(ProtocolError())
-    } else {
-        let mut remaining = expected_bytes;
-        let mut out = empty();
-        let mut failed = false;
-        let mut failure: TlsError = tls_io_error();
-        while remaining > 0 && !failed {
-            let timeout_ms = own_time_left(deadline_ms);
-            if timeout_ms <= 0 {
-                failed = true;
-                failure = tls_io_error();
-            } else {
-                let next = tls_recv_bytes(stream, remaining, timeout_ms);
-                let next_failed = match next {
-                    Err(_) => true,
-                    Ok(_) => false,
-                };
-                if next_failed {
-                    failed = true;
-                    failure = match next {
-                        Err(err) => err,
-                        Ok(_) => tls_io_error(),
-                    };
-                } else {
-                    let chunk = match next {
-                        Ok(value) => value,
-                        Err(_) => empty(),
-                    };
-                    let read_count = byte_len(chunk);
-                    if read_count <= 0 {
-                        failed = true;
-                        failure = tls_connection_closed_error();
-                    } else {
-                        out = concat(out, chunk);
-                        remaining = remaining - read_count;
-                    }
-                };
-            }
-        };
-        if failed {
-            Err(failure)
-        } else {
-            Ok(out)
-        }
+    match aic_tls_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms)) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
     }
 }
 
@@ -1668,18 +1569,15 @@ fn tls_recv_exact_deadline_u32(
     }
 }
 
-/// `tls_recv_exact` in `std.tls`.
+/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` for all of them.
 ///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_recv_exact` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`,
+/// the same call can come again and gets the complete data, and `tls_recv_bytes` gets the part
+/// that came.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
+/// came or the program closed the stream, and `ProtocolError` for a negative number.
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline(stream, expected_bytes, deadline_ms)
@@ -1695,55 +1593,38 @@ fn tls_recv_exact_u32(
     tls_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
-/// `tls_recv_framed_deadline` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_recv_framed_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `tls_recv_framed` with a point in time in place of a duration, as in
+/// `tls_recv_exact_deadline`.
 fn tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    if max_frame_bytes < 0 {
-        Err(ProtocolError())
-    } else {
-        let header = tls_recv_exact_deadline(stream, 4, deadline_ms);
-        match header {
-            Err(err) => Err(err),
-            Ok(frame_header) => tls_recv_framed_payload(stream, frame_header, max_frame_bytes, deadline_ms),
-        }
+    match aic_tls_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms)) {
+        Ok(data) => Ok(Bytes { data: data }),
+        Err(err) => Err(err),
     }
 }
 
-/// `tls_recv_framed_deadline_u32` in `std.tls`.
+/// `tls_recv_framed_deadline` with an unsigned limit.
 fn tls_recv_framed_deadline_u32(
     stream: TlsStream,
     max_frame_bytes: TlsFrameLengthU32,
     deadline_ms: Int,
 ) -> Result[Bytes, TlsError] effects { net, time } {
-    let header = tls_recv_exact_deadline(stream, 4, deadline_ms);
-    match header {
+    match tls_u32_to_int(max_frame_bytes) {
+        Ok(max_frame_bytes_int) => tls_recv_framed_deadline(stream, max_frame_bytes_int, deadline_ms),
         Err(err) => Err(err),
-        Ok(frame_header) => tls_recv_framed_payload_u32(stream, frame_header, max_frame_bytes, deadline_ms),
     }
 }
 
-/// `tls_recv_framed` in `std.tls`.
+/// Reads a frame and returns its data: 4 bytes with the length, the highest byte first, and then
+/// so many bytes. It waits at most `timeout_ms` for the complete frame.
 ///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_recv_framed` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// It is all or nothing, as `tls_recv_exact` is: a call that fails takes neither the length nor
+/// the data from the stream. So after a `Timeout`, the same call can come again.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before the frame
+/// does or the program closed the stream, and `ProtocolError` for a frame of more than
+/// `max_frame_bytes` bytes and for a negative limit. A frame above the limit stays in the stream:
+/// close the connection, or read the frame with a higher limit.
 fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tls_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
@@ -1930,18 +1811,7 @@ fn byte_stream_recv_u32(
     }
 }
 
-/// `byte_stream_recv_exact_deadline` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `byte_stream_recv_exact_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `byte_stream_recv_exact` with a point in time in place of a duration.
 fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact_deadline(tcp, expected_bytes, deadline_ms)),
@@ -1961,18 +1831,8 @@ fn byte_stream_recv_exact_deadline_u32(
     }
 }
 
-/// `byte_stream_recv_exact` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `byte_stream_recv_exact` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Reads exactly `expected_bytes` bytes within `timeout_ms`, or takes nothing from the stream: see
+/// `tcp_stream_recv_exact` in `std.net` and `tls_recv_exact`, which also have the errors.
 fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact(tcp, expected_bytes, timeout_ms)),
@@ -1992,18 +1852,7 @@ fn byte_stream_recv_exact_u32(
     }
 }
 
-/// `byte_stream_recv_framed_deadline` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `byte_stream_recv_framed_deadline` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `byte_stream_recv_framed` with a point in time in place of a duration.
 fn byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed_deadline(tcp, max_frame_bytes, deadline_ms)),
@@ -2023,18 +1872,8 @@ fn byte_stream_recv_framed_deadline_u32(
     }
 }
 
-/// `byte_stream_recv_framed` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `byte_stream_recv_framed` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// Reads a complete frame within `timeout_ms`, or takes nothing from the stream: see
+/// `tcp_stream_recv_framed` in `std.net` and `tls_recv_framed`, which also have the errors.
 fn byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed(tcp, max_frame_bytes, timeout_ms)),
