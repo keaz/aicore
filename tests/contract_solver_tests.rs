@@ -341,6 +341,34 @@ impl Row { const IS_OPEN: Bool = true; }
     );
 }
 
+/// A walk that takes one side again for each outcome of the other side doubles its
+/// work with each level, so this test would not end.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn deep_conditions_are_walked_once() {
+    let levels = 1..60;
+    let left = levels.clone().fold("(a > 0)".to_string(), |inner, level| {
+        let op = if level % 2 == 0 { "&&" } else { "||" };
+        format!("({inner} {op} b > {level})")
+    });
+    let right = levels.clone().fold("(a > 0)".to_string(), |inner, level| {
+        format!("(b > {level} && !{inner})")
+    });
+    let blocks = levels.fold("(a > 0)".to_string(), |inner, level| {
+        format!("(if {inner} {{ b > {level} }} else {{ b < {level} }})")
+    });
+    for condition in [left, right, blocks] {
+        let function = format!(
+            "fn f(a: Int, b: Int) -> Int requires a >= 0 {{ if {condition} {{ pos(a) }} else {{ 0 }} }}"
+        );
+        let findings = findings(&function);
+        assert!(
+            findings.iter().any(|it| it.starts_with("E4005 ")),
+            "{findings:#?}"
+        );
+    }
+}
+
 /// A call in a closure may never run, so it is not an error.
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
