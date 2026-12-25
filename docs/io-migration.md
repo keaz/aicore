@@ -210,6 +210,8 @@ The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `Router
 | `fn unwrap(r: Result[FileHandle, FsError]) -> FileHandle` with a handle `0` for an error | remove it, and use `let Ok(f) = ... else` in the caller |
 | `if stream.handle > 0 { ... }` | not needed: a `TcpStream` always comes from a connection. Keep an `Option[TcpStream]` when there can be none |
 | `let id = listener.handle;` and `TcpListener { handle: id }` in a task | an `Arc`: `let shared = try_arc_new(listener)?; let mine = try_arc_clone(shared)?;`, and in the task `let Ok(listener) = arc_get(mine) else { return 0; };` |
+| `TcpStream { handle: h }` as a second name, so that several values share one connection | a lock: `conn: Mutex[TcpStream]` in the struct, `let guard = lock(c.conn)?;`, and `guard.value` for the calls of `std.net`. Copies of the struct share the lock, and the last one closes the connection. `tcp_close(guard.value)` closes it early for every copy. For a value without a connection, use `Mutex[Option[TcpStream]]` in place of `TcpStream { handle: 0 }`. See [Share One Connection](agent-recipes/memory-ownership.md#share-one-connection) |
+| a closure that captures the stream to keep it open, beside a copy of its number | the same lock. It is the owner, so the closure goes away |
 | `ProcHandle { handle: id }` in a task that calls `wait`, and any other call that takes the handle over | send the handle through a channel: `send(tx, process)`, and `recv(rx)` in the task |
 | `Sender { handle: tx.handle }`, and the same for a lock, task or pool | a copy: `let other = tx;` |
 | `a.handle == b.handle` | give the values a name or an index of your own |

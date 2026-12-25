@@ -192,6 +192,37 @@ fn no_other_way_leads_to_a_handle() {
     ]);
 }
 
+/// A second name for a connection was the way to share it.
+#[test]
+fn the_help_says_how_to_share_a_connection() {
+    let recipe = "docs/agent-recipes/memory-ownership.md#share-one-connection";
+    let text = std::fs::read_to_string("docs/agent-recipes/memory-ownership.md").expect("recipe");
+    assert!(text.contains("\n## Share One Connection\n"));
+    for (module, name, what) in [
+        ("net", "TcpStream", "a connection"),
+        ("tls", "TlsStream", "a connection"),
+        ("net", "UdpSocket", "a socket"),
+        ("fs", "FileHandle", "a file"),
+    ] {
+        let help = format!(
+            "to share {what} between several values, keep it in a `Mutex[{name}]`: see {recipe}"
+        );
+        let source = format!(
+            "import std.{module};\nfn id(x: {name}) -> Int {{ x.handle }}\nfn second(n: Int) -> {name} {{ {name} {{ handle: n }} }}\nfn main() -> Int {{ 0 }}"
+        );
+        let found = errors(&source);
+        assert_eq!(found.len(), 2, "{found:#?}");
+        for error in &found {
+            assert!(error.help.contains(&help), "{error:#?}");
+        }
+    }
+    // Copies of a lock or a channel share it already.
+    let found = errors(
+        "import std.concurrent;\nfn id(x: Sender[Int]) -> Int { x.handle }\nfn main() -> Int { 0 }",
+    );
+    assert!(!found[0].help.join(" ").contains("to share"), "{found:#?}");
+}
+
 /// A payload number stands for a value of any type. A program that could read one with
 /// another type would take the memory of one type for the other.
 #[test]

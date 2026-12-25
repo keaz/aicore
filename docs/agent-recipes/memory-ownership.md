@@ -484,6 +484,61 @@ fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
 - To get the value when the tasks are done, let a block end with it: `let all = { let guard = lock(seen)?; guard.value };`. Data is copied out, and the lock stays usable. A value with one owner, such as a `Map`, moves out: the lock is closed then, and the next `lock` returns `Err(Closed)`.
 - A closure for a task takes a copy of each `Sender` and `Receiver` that it uses, and the copy ends with the task. When `recv` never returns, some other `Sender` is still alive, mostly the one of the function that made the channel.
 
+## Share One Connection
+
+A `TcpStream` has one owner, and a program cannot make a second handle for it (`E2102`). When several values use one connection, such as the copies of a database client, keep it in a `Mutex`. The copies share the lock, and the connection closes when the last one goes away.
+
+```aic
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+
+struct Client {
+    conn: Mutex[Option[TcpStream]],     // `None`: no connection, or closed
+}
+
+fn send_text(client: Client, text: String) -> Result[Int, NetError] effects { concurrency, net } {
+    let Ok(guard) = lock(client.conn) else { return Err(ConnectionClosed()); };
+    match guard.value {                 // lends the stream to the arm
+        Some(stream) => {
+            let sent = tcp_send(stream, bytes.from_string(text))?;
+            Ok(sent)                    // `?` gives the lock back, too
+        },
+        None => Err(ConnectionClosed()),
+    }
+}
+
+fn close(client: Client) -> Bool effects { concurrency, net } {
+    let Ok(held) = lock(client.conn) else { return false; };
+    let mut guard = held;
+    let taken = guard.value;            // moves the stream out
+    guard.value = None();               // what every copy sees now
+    match taken {
+        Some(stream) => match tcp_close(stream) { Ok(done) => done, Err(_) => false },
+        None => false,
+    }
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io } {
+    let Ok(conn) = try_new_mutex(None()) else { return 1; };
+    let first = Client { conn: conn };
+    let second = first;                 // the same lock
+    match send_text(second, "hello") {
+        Ok(_) => print_str("sent"),
+        Err(_) => print_str("no connection"),   // no connection
+    };
+    0
+}
+```
+
+- Use `match guard.value { Some(stream) => .. }`. With `let Some(stream) = guard.value else { .. };` the stream moves out of the lock: the call works, then the connection closes, and the next `lock` returns `Err(Closed)`.
+- After an early close, put `None()` into the lock, as `close` does. Without that line the lock is closed as well.
+- Hold the lock for a request and its answer. Then the requests of two tasks do not mix.
+- `Mutex[TcpStream]` is enough when each client has a connection: pass `guard.value` to the calls. `tcp_close(guard.value)` closes it for every copy, and the next `lock` returns `Err(Closed)`. A `ByteStream` of `std.tls` in the lock takes TCP and TLS.
+
+[`examples/io/shared_connection.aic`](../../examples/io/shared_connection.aic) has the complete client with a server and an error in the middle. To give a listener to several tasks, use an `Arc`, see [Memory](../reference/memory.md#what-is-freed-and-when).
+
 ## Rust Habits That Are Not Needed
 
 | Rust | AICore |

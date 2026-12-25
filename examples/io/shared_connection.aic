@@ -1,0 +1,152 @@
+// A client whose copies use one connection. A `TcpStream` has one owner, so the client
+// keeps it in a `Mutex`: each copy of the client has the same lock, and the connection
+// closes when the last copy goes away. The `Option` in the lock is for a client without
+// a connection, and for a close that all copies see.
+
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+
+struct Client {
+    name: String,
+    conn: Mutex[Option[TcpStream]],
+}
+
+enum ClientError {
+    NotConnected,
+    Refused(String),
+    Network,
+}
+
+fn connect(name: String, address: String) -> Result[Client, ClientError] effects { concurrency, net } capabilities { concurrency, net } {
+    let Ok(stream) = tcp_connect(address, 5000) else {
+        return Err(Network());
+    };
+    with_connection(name, Some(stream))
+}
+
+fn with_connection(name: String, stream: Option[TcpStream]) -> Result[Client, ClientError] effects { concurrency } capabilities { concurrency } {
+    match try_new_mutex(stream) {
+        Ok(conn) => Ok(Client {name: name, conn: conn}),
+        Err(_) => Err(Network()),
+    }
+}
+
+// Sends a request and waits for its answer. The lock is held for both, so requests of
+// two tasks do not mix. Each `return` and each `?` gives the lock back.
+fn ask(client: Client, request: String) -> Result[String, ClientError] effects { concurrency, net } {
+    let Ok(guard) = lock(client.conn) else {
+        return Err(Network());
+    };
+    // `match` lends the connection to the arm. `let Some(stream) = guard.value else`
+    // would take it out of the lock for good.
+    let answer = match guard.value {
+        Some(stream) => bytes.to_string_lossy(exchange(stream, request)?),
+        None => return Err(NotConnected()),
+    };
+    if answer == "refused" {
+        return Err(Refused(request));
+    };
+    Ok(f"{client.name}: {answer}")
+}
+
+fn exchange(stream: TcpStream, request: String) -> Result[Bytes, ClientError] effects { net } {
+    let Ok(_) = tcp_send(stream, bytes.from_string(request)) else {
+        return Err(Network());
+    };
+    match tcp_recv(stream, 64, 5000) {
+        Ok(answer) => Ok(answer),
+        Err(_) => Err(Network()),
+    }
+}
+
+// Closes the connection for every copy. A second close finds nothing to do.
+fn close(client: Client) -> Bool effects { concurrency, net } {
+    let Ok(held) = lock(client.conn) else {
+        return false;
+    };
+    let mut guard = held;
+    let taken = guard.value;
+    guard.value = None;
+    match taken {
+        Some(stream) => match tcp_close(stream) {
+            Ok(closed) => closed,
+            Err(_) => false,
+        },
+        None => false,
+    }
+}
+
+fn shown(result: Result[String, ClientError]) -> String {
+    match result {
+        Ok(answer) => answer,
+        Err(NotConnected) => "not connected",
+        Err(Refused(request)) => f"refused: {request}",
+        Err(Network) => "network error",
+    }
+}
+
+// Answers until the client closes the connection. Returns the number of requests.
+fn serve(listener: TcpListener) -> Int effects { net } {
+    let Ok(stream) = tcp_accept(listener, 5000) else {
+        return -1;
+    };
+    let mut requests = 0;
+    while let Ok(request) = tcp_recv(stream, 64, 5000) {
+        if bytes.is_empty(request) {
+            break;
+        };
+        requests += 1;
+        let text = bytes.to_string_lossy(request);
+        let answer = if text == "insert" {
+            "refused"
+        } else {
+            f"{text} done"
+        };
+        let _sent = tcp_send(stream, bytes.from_string(answer));
+    };
+    requests
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else {
+        return 1;
+    };
+    let Ok(address) = tcp_local_addr(listener) else {
+        return 1;
+    };
+    let Ok(server) = try_spawn(|| -> Int {
+        serve(listener)
+    }) else {
+        return 1;
+    };
+
+    // Two copies, one connection.
+    let Ok(client) = connect("first", address) else {
+        return 1;
+    };
+    let second = Client {name: "second", conn: client.conn};
+    println_str(shown(ask(client, "begin"))); // first: begin done
+    println_str(shown(ask(second, "insert"))); // refused: insert
+
+    // The error in the middle gave the lock back, so the client can go on.
+    println_str(shown(ask(client, "rollback"))); // first: rollback done
+
+    // An early close counts for each copy.
+    println_bool(close(second)); // true
+    println_str(shown(ask(client, "begin"))); // not connected
+    println_bool(close(client)); // false
+
+    // A client that never had a connection.
+    let Ok(offline) = with_connection("offline", None) else {
+        return 1;
+    };
+    println_str(shown(ask(offline, "begin"))); // not connected
+
+    match join_value(server) {
+        Ok(requests) => print_int(requests), // 3
+        Err(_) => print_int(0),
+    };
+    0
+}

@@ -90,6 +90,8 @@ let task = try_spawn(|| -> Int { serve(mine) })?;
 
 `serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, send it through a channel: `recv` returns it to the other task, which owns it then. [`examples/io/shared_listener.aic`](../../examples/io/shared_listener.aic) shows both.
 
+**One connection in several values.** Keep it in a `Mutex[TcpStream]`. Copies of a struct with such a field share the lock, `lock` gives `guard.value` to the functions of `std.net`, and the last copy closes the connection. The recipe [Share One Connection](../agent-recipes/memory-ownership.md#share-one-connection) shows a client with an early close and one without a connection.
+
 **When the owner goes away while an operation still waits,** for example a receive that `async_tcp_recv_submit` started, the resource closes at once, and no operation waits for ever:
 
 | Operation that waits | It returns |

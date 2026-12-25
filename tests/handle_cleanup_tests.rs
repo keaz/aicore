@@ -1469,6 +1469,86 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     );
 }
 
+/// The way to share a connection without a second handle for it, for both transports of
+/// `std.tls`: examples/io/shared_connection.aic shows it for TCP.
+#[test]
+fn copies_of_a_client_share_a_tcp_or_tls_connection_in_a_mutex() {
+    let Some(dir) = tls_dir() else { return };
+    let source = r#"
+struct Client { conn: Mutex[Option[ByteStream]] }
+fn send_text(c: Client, text: String) -> Result[Int, String] effects { net, concurrency } {
+    let Ok(guard) = lock(c.conn) else { return Err("lock"); };
+    match guard.value {
+        Some(conn) => {
+            let Ok(n) = byte_stream_send(conn, bytes.from_string(text)) else { return Err("send"); };
+            if text == "bad" { Err("bad") } else { Ok(n) }
+        },
+        None => Err("none"),
+    }
+}
+fn close(c: Client) -> Bool effects { net, concurrency } {
+    let Ok(held) = lock(c.conn) else { return false; };
+    let mut guard = held;
+    let taken = guard.value;
+    guard.value = None();
+    match taken { Some(conn) => match byte_stream_close(conn) { Ok(done) => done, Err(_) => false }, None => false }
+}
+fn shown(result: Result[Int, String]) -> String {
+    match result { Ok(n) => f"{n}", Err(text) => text }
+}
+fn received(peer: ByteStream, count: Int) -> String effects { net, time } {
+    match byte_stream_recv_exact(peer, count, 5000) { Ok(data) => bytes.to_string_lossy(data), Err(_) => "end" }
+}
+fn use_copies(conn: ByteStream) -> () effects { io, net, concurrency } capabilities { io, concurrency } {
+    let first = Client { conn: new_mutex(Some(conn)) };
+    let second = first;
+    println_str(shown(send_text(first, "one")));
+    println_str(shown(send_text(second, "bad")));
+    println_str(shown(send_text(first, "three")));
+}
+fn closes(conn: ByteStream) -> () effects { io, net, concurrency } capabilities { io, concurrency } {
+    let first = Client { conn: new_mutex(Some(conn)) };
+    let second = first;
+    println_bool(close(second));
+    println_str(shown(send_text(first, "one")));
+    println_bool(close(first));
+}
+fn both_ways(conn: ByteStream, peer: ByteStream, conn2: ByteStream, peer2: ByteStream) -> () effects { io, net, concurrency, time } capabilities { io, concurrency } {
+    // The last copy closes the connection.
+    use_copies(conn);
+    println_str(received(peer, 11));
+    println_str(received(peer, 1));
+    closes(conn2);
+    println_str(received(peer2, 1));
+}
+fn tcp_pair(l: TcpListener) -> (ByteStream, ByteStream) effects { net } capabilities { net } {
+    let client = stream(address(l));
+    let server = match tcp_accept(l, 5000) { Ok(s) => s, Err(_) => stream_of(0) };
+    (Tcp(client), Tcp(server))
+}
+fn tls_pair(l: TcpListener) -> (ByteStream, ByteStream) effects { net, concurrency } capabilities { net, concurrency } {
+    let (client, server) = pair(l);
+    (Tls(client), Tls(server))
+}
+fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
+    let l = listener();
+    let (a, b) = tcp_pair(l);
+    let (c, d) = tcp_pair(l);
+    both_ways(a, b, c, d);
+    let (e, f) = tls_pair(l);
+    let (g, h) = tls_pair(l);
+    both_ways(e, f, g, h);
+    0
+}
+"#;
+    let each = "3; bad; 5; onebadthree; end; true; none; false; end";
+    assert_program(
+        dir.path(),
+        &format!("{NET_PRELUDE}{TLS_PRELUDE}{source}"),
+        &format!("{each}; {each}"),
+    );
+}
+
 #[test]
 fn a_tls_send_ends_when_the_owner_of_its_stream_goes_away() {
     let Some(dir) = tls_dir() else { return };

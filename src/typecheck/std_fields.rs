@@ -11,6 +11,20 @@ const MAX_MAKERS: usize = 3;
 /// What changes the length of a `Vec`, for the help texts.
 const CHANGE_LENGTH: &str = "`vec.push`, `vec.pop` and `vec.clear` change the length of a `Vec`";
 
+/// The help for a program that made a second name for a file or a connection, because
+/// several values use it.
+fn how_to_share(name: &str) -> Option<String> {
+    let what = match name {
+        "FileHandle" => "a file",
+        "TcpStream" | "TlsStream" => "a connection",
+        "UdpSocket" => "a socket",
+        _ => return None,
+    };
+    Some(format!(
+        "to share {what} between several values, keep it in a `Mutex[{name}]`: see docs/agent-recipes/memory-ownership.md#share-one-connection"
+    ))
+}
+
 /// Whether a value of the type `base` can be in a value of type `ty` that a function
 /// returns.
 fn makes(ty: &str, base: &str) -> bool {
@@ -97,7 +111,11 @@ impl Checker<'_> {
         };
         let message =
             format!("field '{owner}.{field}' belongs to `std`, and a program cannot use it");
-        Diagnostic::error("E2102", message, self.file, span).with_help(help)
+        let error = Diagnostic::error("E2102", message, self.file, span).with_help(help);
+        match how_to_share(owner) {
+            Some(share) => error.with_help(share),
+            None => error,
+        }
     }
 
     /// `E2102` for a literal such as `FileHandle { handle: 0 }`, with the functions that
@@ -118,7 +136,10 @@ impl Checker<'_> {
             error = error.with_help(makers);
         }
         if !self.is_result_of_failed_arm(literal) {
-            return error;
+            return match how_to_share(owner) {
+                Some(share) => error.with_help(share),
+                None => error,
+            };
         }
         let is_main = self.current_function == Some(self.current_function_key_for("main"))
             && self.current_function_ret_type.as_deref() == Some("Int")
