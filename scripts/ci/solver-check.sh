@@ -22,4 +22,5 @@ if [[ "$found" != "Z3 version $version "* ]]; then
 fi
 
 "${CARGO:-cargo}" test --locked \
-  --test contract_solver_tests --test contract_proof_tests -- --ignored
+  --test contract_solver_tests --test contract_proof_tests \
+  --test contract_data_proof_tests -- --ignored

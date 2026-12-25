@@ -4201,12 +4201,13 @@ fn method_name(name: &str) -> &str {
 }
 
 /// The name without its module or type path.
-fn last_segment(name: &str) -> &str {
+pub(crate) fn last_segment(name: &str) -> &str {
     let name = name.rsplit("::").next().unwrap_or(name);
     name.rsplit('.').next().unwrap_or(name)
 }
 
-fn base_of(ty: &str) -> &str {
+/// `ty` without its type arguments.
+pub(crate) fn base_of(ty: &str) -> &str {
     ty.split('[').next().unwrap_or(ty).trim()
 }
 
@@ -4219,7 +4220,8 @@ fn short_name(ty: &str) -> &str {
     }
 }
 
-fn type_args(ty: &str) -> Vec<String> {
+/// The type arguments in `ty`: `Int` and `Bool` in `Map[Int, Bool]`.
+pub(crate) fn type_args(ty: &str) -> Vec<String> {
     let (Some(start), Some(end)) = (ty.find('['), ty.rfind(']')) else {
         return Vec::new();
     };

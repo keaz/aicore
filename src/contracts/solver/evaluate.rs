@@ -5,14 +5,17 @@
 //! function with these arguments gets to the clause and the clause is false there.
 //! The run stops at everything that it does not know.
 
-use super::program::{Type, TypedProgram};
+use super::program::{Data, DataName, Type, TypeArgs, TypedProgram};
+use super::walk::{is_written_by, path_of, root_name, written_receiver};
+use super::Site;
 use crate::ast::{
     BinOp, IntPatternValue as ExactInt, RangeBound, UnaryOp, CAST_BUILTIN_PREFIX,
-    FOR_RANGE_STEP_BUILTIN,
+    FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
 };
 use crate::const_eval::IntKind;
 use crate::contracts::calls::all_args;
 use crate::ir;
+use crate::ownership::base_of;
 use crate::span::Span;
 
 /// The most expressions that a run evaluates.
@@ -27,32 +30,143 @@ pub(super) enum Value {
     },
     Bool(bool),
     Unit,
+    /// A struct or a tuple.
+    Struct {
+        ty: DataName,
+        fields: Vec<(String, Value)>,
+    },
+    Enum {
+        ty: DataName,
+        /// The name and the number of the variant.
+        name: String,
+        variant: usize,
+        payload: Option<Box<Value>>,
+    },
     /// A value that the run does not know. It can only go from place to place.
     Any,
 }
 
 impl Value {
-    /// The value as the program writes it.
+    /// The value as the program writes it, with `..` and `_` for the parts that are
+    /// not known.
     pub(super) fn text(&self) -> Option<String> {
         match self {
             Value::Int { value, .. } => Some(value.to_string()),
             Value::Bool(value) => Some(value.to_string()),
             Value::Unit => Some("()".to_string()),
+            Value::Struct { ty, fields } => {
+                let is_known = |(_, field): &(String, Value)| field.text().is_some();
+                let name = base_of(ty);
+                (fields.is_empty() || fields.iter().any(is_known)).then(|| match name {
+                    "Tuple" => fields_text("", fields),
+                    _ => fields_text(name, fields),
+                })
+            }
+            Value::Enum {
+                ty, name, payload, ..
+            } => {
+                let name = match base_of(ty) {
+                    "Option" | "Result" => name.clone(),
+                    ty => format!("{ty}::{name}"),
+                };
+                Some(match payload.as_deref() {
+                    None => name,
+                    Some(Value::Struct { ty: inside, fields }) if is_part_of(inside, ty) => {
+                        fields_text(&name, fields)
+                    }
+                    Some(payload) => {
+                        let payload = payload.text().unwrap_or("_".to_string());
+                        format!("{name}({payload})")
+                    }
+                })
+            }
             Value::Any => None,
         }
     }
+
+    fn field(&self, name: &str) -> Option<&Value> {
+        self.part(&[name.to_string()])
+    }
+
+    /// The part at the end of `path`.
+    fn part(&self, path: &[String]) -> Option<&Value> {
+        let Some((name, rest)) = path.split_first() else {
+            return Some(self);
+        };
+        let Value::Struct { fields, .. } = self else {
+            return None;
+        };
+        let (_, field) = fields.iter().find(|(field, _)| field == name)?;
+        field.part(rest)
+    }
+
+    /// Writes `new` to the part at the end of `path`.
+    fn set(&mut self, path: &[String], new: Value) {
+        let Some((name, rest)) = path.split_first() else {
+            *self = new;
+            return;
+        };
+        if let Value::Struct { fields, .. } = self {
+            if let Some((_, field)) = fields.iter_mut().find(|(field, _)| field == name) {
+                field.set(rest, new);
+            }
+        }
+    }
+}
+
+/// Whether the struct `inside` has the values of a variant of the enum `ty`:
+/// `Pair(1, 2)` or `Move { x: 1 }`.
+fn is_part_of(inside: &str, ty: &str) -> bool {
+    let inside = base_of(inside);
+    let rest = inside.strip_prefix(base_of(ty));
+    inside == "Tuple" || rest.is_some_and(|rest| rest.starts_with("__"))
+}
+
+/// `name { a: 1, b: 2 }` or `name(1, 2)`.
+fn fields_text(name: &str, fields: &[(String, Value)]) -> String {
+    if fields.is_empty() {
+        return name.to_string();
+    }
+    if fields[0].0 == "0" {
+        let fields = fields.iter().map(|(_, value)| value.text());
+        let fields = fields.map(|text| text.unwrap_or("_".to_string()));
+        return format!("{name}({})", fields.collect::<Vec<_>>().join(", "));
+    }
+    let known = fields.iter();
+    let known = known.filter_map(|(name, value)| Some(format!("{name}: {}", value.text()?)));
+    let mut parts = known.collect::<Vec<_>>();
+    if parts.len() < fields.len() {
+        parts.push("..".to_string());
+    }
+    format!("{name} {{ {} }}", parts.join(", "))
 }
 
 /// A clause that is false in a run.
 #[derive(Debug)]
 pub(super) struct Broken<'p> {
     pub(super) clause: &'p ir::Expr,
-    /// The call whose `requires` clause this is. `None` for an `ensures` clause.
-    pub(super) call: Option<ir::NodeId>,
+    pub(super) site: Site,
     /// The names that the clause can use, with their values.
-    pub(super) names: Vec<(String, Value)>,
+    names: Vec<(String, Value)>,
     /// The place of the result.
     pub(super) result: Option<Span>,
+}
+
+impl Broken<'_> {
+    /// The value of a name or a field in the clause.
+    pub(super) fn value_of(&self, place: &ir::Expr) -> Option<&Value> {
+        match &place.kind {
+            ir::ExprKind::Var(name) => {
+                let found = self.names.iter().rfind(|(it, _)| it == name);
+                found.map(|(_, value)| value)
+            }
+            ir::ExprKind::FieldAccess { base, field } => match field.as_str() {
+                REFERENCE_FIELD => self.value_of(base),
+                _ => self.value_of(base)?.field(field),
+            },
+            _ => None,
+        }
+    }
 }
 
 /// Why a run does not go on to the next expression.
@@ -67,19 +181,30 @@ enum Stop<'p> {
 }
 
 /// Runs `func`. The result is the first broken contract, when it is an `ensures`
-/// clause of `func` or a `requires` clause of a function that `func` itself calls.
+/// clause of `func` or a clause that must be true in the code of `func` itself.
 pub(super) fn first_broken<'p>(
     program: &TypedProgram<'p>,
     func: &'p ir::Function,
     args: Vec<Value>,
 ) -> Option<Broken<'p>> {
+    // A `drop` method runs where nobody sees it, and it could stop the program.
+    if func.params.iter().any(|param| program.can_drop(param.ty)) {
+        return None;
+    }
     let mut run = Run {
         program,
         locals: Vec::new(),
+        type_args: TypeArgs::new(),
         steps: 0,
         depth: 0,
         depth_of_broken: 0,
     };
+    for arg in &args {
+        // Nobody can make a struct whose invariant is false.
+        if !matches!(run.has_true_invariants(arg), Ok(true)) {
+            return None;
+        }
+    }
     let names = func.params.iter().map(|param| param.name.clone());
     run.locals = names.zip(args).collect();
     for clause in func.requires_clauses() {
@@ -97,6 +222,8 @@ struct Run<'p, 'c> {
     program: &'c TypedProgram<'p>,
     /// The names of the present function.
     locals: Vec<(String, Value)>,
+    /// The types behind its type parameters.
+    type_args: TypeArgs,
     steps: u32,
     /// How many calls are open.
     depth: usize,
@@ -108,7 +235,6 @@ impl<'p> Run<'p, '_> {
     /// Runs the body and the `ensures` clauses of `func`, with its arguments in
     /// `locals`.
     fn body(&mut self, func: &'p ir::Function) -> Result<Value, Stop<'p>> {
-        let entry = self.locals.clone();
         let (value, span) = match self.block(&func.body) {
             Ok(value) => {
                 let tail = func.body.tail.as_ref();
@@ -117,26 +243,137 @@ impl<'p> Run<'p, '_> {
             Err(Stop::Return(value, span)) => (value, span),
             Err(stop) => return Err(stop),
         };
-        let value = self.converted(value, func.ret_type);
-        self.locals = entry;
+        let value = self.converted(value, &self.type_with_id(func.ret_type));
+        // The parameters. Only `&mut self` can have another value now.
+        self.locals.truncate(func.params.len());
         self.locals.push(("result".to_string(), value.clone()));
         for clause in func.ensures_clauses() {
             if !self.condition(clause)? {
-                self.depth_of_broken = self.depth;
-                return Err(Stop::Broken(Broken {
-                    clause,
-                    call: None,
-                    names: std::mem::take(&mut self.locals),
-                    result: Some(span),
-                }));
+                return Err(self.broken(clause, Site::Return, self.depth, Some(span)));
             }
         }
         Ok(value)
     }
 
-    /// `value` in a place of the type `ty`.
-    fn converted(&self, value: Value, ty: ir::TypeId) -> Value {
-        of_type(value, self.program.type_with_id(ty))
+    /// The run stops because `clause` is false for the present names.
+    fn broken(
+        &mut self,
+        clause: &'p ir::Expr,
+        site: Site,
+        depth: usize,
+        result: Option<Span>,
+    ) -> Stop<'p> {
+        self.depth_of_broken = depth;
+        Stop::Broken(Broken {
+            clause,
+            site,
+            names: std::mem::take(&mut self.locals),
+            result,
+        })
+    }
+
+    /// Runs `work` in other code, which sees only `names`.
+    fn with_names<R>(
+        &mut self,
+        names: Vec<(String, Value)>,
+        args: TypeArgs,
+        work: impl FnOnce(&mut Self) -> Result<R, Stop<'p>>,
+    ) -> Result<R, Stop<'p>> {
+        let locals = std::mem::replace(&mut self.locals, names);
+        let args = std::mem::replace(&mut self.type_args, args);
+        // Only a run that goes on needs its names again.
+        let result = work(self)?;
+        self.locals = locals;
+        self.type_args = args;
+        Ok(result)
+    }
+
+    /// Whether the invariants of all structs in `value` are true.
+    fn has_true_invariants(&mut self, value: &Value) -> Result<bool, Stop<'p>> {
+        match value {
+            Value::Struct { ty, fields } => {
+                for (_, field) in fields {
+                    if !self.has_true_invariants(field)? {
+                        return Ok(false);
+                    }
+                }
+                let Some((owner, clause)) = self.program.invariant(ty) else {
+                    return Ok(true);
+                };
+                let args = self.program.args_of(owner, ty);
+                self.with_names(fields.clone(), args, |run| run.condition(clause))
+            }
+            Value::Enum {
+                payload: Some(payload),
+                ..
+            } => self.has_true_invariants(payload),
+            _ => Ok(true),
+        }
+    }
+
+    /// The program checks the invariant of the struct `value` at `site`.
+    fn check_invariant(&mut self, value: &Value, site: Site) -> Result<(), Stop<'p>> {
+        let Value::Struct { ty, fields } = value else {
+            return Ok(());
+        };
+        let Some((owner, clause)) = self.program.invariant(ty) else {
+            return Ok(());
+        };
+        let args = self.program.args_of(owner, ty);
+        self.with_names(fields.clone(), args, |run| match run.condition(clause)? {
+            true => Ok(()),
+            false => Err(run.broken(clause, site, run.depth, None)),
+        })
+    }
+
+    fn type_with_id(&self, id: ir::TypeId) -> Type {
+        self.program.type_with_id(id, &self.type_args)
+    }
+
+    /// `value` in a place of the type `ty`. The type checker allows only a type that
+    /// has each value of the other one.
+    fn converted(&self, value: Value, ty: &Type) -> Value {
+        match (value, ty) {
+            (Value::Int { value, .. }, Type::Int(kind)) => Value::Int { value, kind: *kind },
+            (Value::Struct { ty: old, fields }, Type::Data(new))
+                if base_of(&old) == base_of(new) =>
+            {
+                let Data::Struct { fields: types, .. } = self.program.data(new) else {
+                    return Value::Any;
+                };
+                let fields = fields.into_iter().zip(types);
+                let fields =
+                    fields.map(|((name, value), (_, ty))| (name, self.converted(value, &ty)));
+                Value::Struct {
+                    ty: new.clone(),
+                    fields: fields.collect(),
+                }
+            }
+            (
+                Value::Enum {
+                    ty: old,
+                    name,
+                    variant,
+                    payload,
+                },
+                Type::Data(new),
+            ) if base_of(&old) == base_of(new) => {
+                let Data::Enum(variants) = self.program.data(new) else {
+                    return Value::Any;
+                };
+                let payload = payload.map(|payload| match &variants[variant].1 {
+                    Some(ty) => Box::new(self.converted(*payload, ty)),
+                    None => payload,
+                });
+                Value::Enum {
+                    ty: new.clone(),
+                    name,
+                    variant,
+                    payload,
+                }
+            }
+            (value, _) => value,
+        }
     }
 
     fn block(&mut self, block: &'p ir::Block) -> Result<Value, Stop<'p>> {
@@ -163,11 +400,11 @@ impl<'p> Run<'p, '_> {
                 ..
             } => {
                 let value = self.value(expr)?;
-                let value = match (ty, self.program.type_of_binding(*symbol)) {
-                    (Some(ty), _) => self.converted(value, *ty),
-                    (None, Type::Other) => value,
-                    (None, ty) => of_type(value, ty),
+                let ty = match ty {
+                    Some(ty) => self.type_with_id(*ty),
+                    None => self.program.type_of_binding(*symbol, &self.type_args),
                 };
+                let value = self.converted(value, &ty);
                 if let Some(pattern) = pattern {
                     if !self.matches(pattern, &value)? {
                         return Err(Stop::Unknown);
@@ -181,17 +418,7 @@ impl<'p> Run<'p, '_> {
                 op,
                 expr,
                 ..
-            } => {
-                let new = self.value(expr)?;
-                let local = self.locals.iter().rposition(|(name, _)| name == target);
-                let index = local.filter(|_| path.is_empty()).ok_or(Stop::Unknown)?;
-                let old = self.locals[index].1.clone();
-                self.locals[index].1 = match (op, &old) {
-                    (Some(op), _) => operation(*op, old, new)?,
-                    (None, Value::Int { kind, .. }) => of_type(new, Type::Int(*kind)),
-                    (None, _) => new,
-                };
-            }
+            } => self.assign(target, path, *op, expr)?,
             ir::Stmt::Expr { expr, .. } => {
                 self.value(expr)?;
             }
@@ -203,6 +430,55 @@ impl<'p> Run<'p, '_> {
             }
         }
         Ok(())
+    }
+
+    fn assign(
+        &mut self,
+        target: &str,
+        path: &[ir::PlaceProjection],
+        op: Option<BinOp>,
+        expr: &'p ir::Expr,
+    ) -> Result<(), Stop<'p>> {
+        let new = self.value(expr)?;
+        let path = path.iter().map(|step| match step {
+            ir::PlaceProjection::Field { name, .. } => Ok(name.clone()),
+            ir::PlaceProjection::Index { .. } => Err(Stop::Unknown),
+        });
+        let path = path.collect::<Result<Vec<_>, _>>()?;
+        let local = self.local(target)?;
+        let old = local.part(&path).cloned().ok_or(Stop::Unknown)?;
+        let ty = type_of(&old);
+        let new = match op {
+            Some(op) => self.operation(op, old, new)?,
+            None => self.converted(new, &ty),
+        };
+        self.write(target, &path, new, expr)
+    }
+
+    /// The program writes `value` to the part of `name` at the end of `path`. The
+    /// write has the node of `source`.
+    fn write(
+        &mut self,
+        name: &str,
+        path: &[String],
+        value: Value,
+        source: &ir::Expr,
+    ) -> Result<(), Stop<'p>> {
+        let local = self.local(name)?;
+        local.part(path).ok_or(Stop::Unknown)?;
+        local.set(path, value);
+        // The program checks the structs around the place, from the inside out.
+        for length in (0..path.len()).rev() {
+            if let Some(around) = self.local(name)?.part(&path[..length]).cloned() {
+                self.check_invariant(&around, Site::Write(source.node))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn local(&mut self, name: &str) -> Result<&mut Value, Stop<'p>> {
+        let local = self.locals.iter_mut().rfind(|(local, _)| local == name);
+        local.map(|(_, value)| value).ok_or(Stop::Unknown)
     }
 
     fn returned(&mut self, expr: Option<&'p ir::Expr>, span: Span) -> Result<Stop<'p>, Stop<'p>> {
@@ -225,7 +501,7 @@ impl<'p> Run<'p, '_> {
             return Err(Stop::Unknown);
         }
         match &expr.kind {
-            ir::ExprKind::Int(value, _) => match self.program.type_of(expr) {
+            ir::ExprKind::Int(value, _) => match self.type_of(expr) {
                 Type::Int(kind) => Ok(Value::Int {
                     value: ExactInt::from(*value),
                     kind,
@@ -248,7 +524,8 @@ impl<'p> Run<'p, '_> {
                 BinOp::Or => Ok(Value::Bool(self.condition(lhs)? || self.condition(rhs)?)),
                 _ => {
                     let left = self.value(lhs)?;
-                    operation(*op, left, self.value(rhs)?)
+                    let right = self.value(rhs)?;
+                    self.operation(*op, left, right)
                 }
             },
             ir::ExprKind::If {
@@ -307,8 +584,68 @@ impl<'p> Run<'p, '_> {
                 ir::ExprKind::Call { .. } => self.value(expr),
                 _ => Err(Stop::Unknown),
             },
+            ir::ExprKind::Borrow {
+                mutable: false,
+                expr,
+            } => self.value(expr),
+            ir::ExprKind::Try { expr: operand } => match self.value(operand)? {
+                Value::Enum {
+                    name,
+                    payload: Some(payload),
+                    ..
+                } if name == "Some" || name == "Ok" => Ok(*payload),
+                rest @ Value::Enum { .. } => Err(Stop::Return(rest, expr.span)),
+                _ => Err(Stop::Unknown),
+            },
+            ir::ExprKind::StructInit { fields, .. } => self.struct_literal(expr, fields),
+            ir::ExprKind::FieldAccess { base, field } => {
+                let base = self.value(base)?;
+                match field.as_str() {
+                    REFERENCE_FIELD if base != Value::Any => Ok(base),
+                    _ => base.field(field).cloned().ok_or(Stop::Unknown),
+                }
+            }
             _ => Err(Stop::Unknown),
         }
+    }
+
+    fn type_of(&self, expr: &ir::Expr) -> Type {
+        self.program.type_of(expr, &self.type_args)
+    }
+
+    /// A struct or a tuple with the `fields` of a literal.
+    fn struct_literal(
+        &mut self,
+        expr: &'p ir::Expr,
+        fields: &'p [(String, ir::Expr, Span)],
+    ) -> Result<Value, Stop<'p>> {
+        let mut values = Vec::new();
+        for (name, field, _) in fields {
+            values.push((name, self.value(field)?));
+        }
+        let Type::Data(ty) = self.type_of(expr) else {
+            return Err(Stop::Unknown);
+        };
+        let Data::Struct { def, fields } = self.program.data(&ty) else {
+            return Err(Stop::Unknown);
+        };
+        let mut parts = Vec::new();
+        for (index, (name, field_ty)) in fields.into_iter().enumerate() {
+            let given = values.iter().position(|(given, _)| **given == name);
+            let value = match given {
+                Some(given) => values.swap_remove(given).1,
+                None => {
+                    let field = def.and_then(|def| def.fields.get(index));
+                    let default = field.and_then(|field| field.default_value.as_ref());
+                    let default = default.ok_or(Stop::Unknown)?;
+                    self.with_names(Vec::new(), TypeArgs::new(), |run| run.value(default))?
+                }
+            };
+            parts.push((name, self.converted(value, &field_ty)));
+        }
+        let value = Value::Struct { ty, fields: parts };
+        self.check_invariant(&value, Site::Node(expr.node))?;
+        Ok(value)
     }
 
     fn name(&mut self, name: &str) -> Result<Value, Stop<'p>> {
@@ -316,10 +653,10 @@ impl<'p> Run<'p, '_> {
             return Ok(value.clone());
         }
         let constant = self.program.constant(name).ok_or(Stop::Unknown)?;
-        let locals = std::mem::take(&mut self.locals);
-        let value = self.value(constant.value)?;
-        self.locals = locals;
-        Ok(self.converted(value, constant.ty))
+        let nothing = TypeArgs::new();
+        let ty = self.program.type_with_id(constant.ty, &nothing);
+        let value = self.with_names(Vec::new(), nothing, |run| run.value(constant.value))?;
+        Ok(self.converted(value, &ty))
     }
 
     /// Whether `pattern` matches `value`. The names of the pattern are bound then.
@@ -367,8 +704,54 @@ impl<'p> Run<'p, '_> {
                 }
                 Ok(false)
             }
+            (
+                ir::PatternKind::Variant { name, args },
+                Value::Enum {
+                    ty,
+                    variant,
+                    payload,
+                    ..
+                },
+            ) => {
+                let index = self.program.variant(ty, name).ok_or(Stop::Unknown)?;
+                if index != *variant {
+                    return Ok(false);
+                }
+                match (args.as_slice(), payload) {
+                    ([], _) => Ok(true),
+                    ([arg], Some(payload)) => self.matches(arg, payload),
+                    (args, Some(payload)) => self.tuple_matches(args, payload),
+                    (_, None) => Err(Stop::Unknown),
+                }
+            }
+            (ir::PatternKind::Variant { args, .. }, Value::Struct { .. }) => {
+                self.tuple_matches(args, value)
+            }
+            (ir::PatternKind::Struct { fields, .. }, Value::Struct { .. }) => {
+                for field in fields {
+                    let part = value.field(&field.name).ok_or(Stop::Unknown)?;
+                    if !self.matches(&field.pattern, part)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             _ => Err(Stop::Unknown),
         }
+    }
+
+    /// Whether the patterns `args` match the fields of `value`.
+    fn tuple_matches(&mut self, args: &[ir::Pattern], value: &Value) -> Result<bool, Stop<'p>> {
+        let fields = match value {
+            Value::Struct { fields, .. } if fields.len() == args.len() => fields,
+            _ => return Err(Stop::Unknown),
+        };
+        for (arg, (_, field)) in args.iter().zip(fields) {
+            if !self.matches(arg, field)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn repeat(
@@ -411,86 +794,179 @@ impl<'p> Run<'p, '_> {
         symbol: Option<ir::SymbolId>,
     ) -> Result<Value, Stop<'p>> {
         let Some(func) = symbol.and_then(|symbol| self.program.function(symbol)) else {
-            return match (&name.kind, args) {
-                (ir::ExprKind::Var(name), [arg]) => {
-                    let value = self.value(arg)?;
-                    builtin(name, value)
-                }
+            let ir::ExprKind::Var(name) = &name.kind else {
+                return Err(Stop::Unknown);
+            };
+            if symbol.is_some() || self.locals.iter().any(|(local, _)| local == name) {
+                return Err(Stop::Unknown);
+            }
+            let mut values = Vec::new();
+            for arg in args {
+                values.push(self.value(arg)?);
+            }
+            return match (self.variant(expr, name, &values), values.as_slice()) {
+                (Some(value), _) => Ok(value),
+                (None, [value]) => builtin(name, value),
                 _ => Err(Stop::Unknown),
             };
         };
-        let is_known = !func.is_extern
-            && !func.is_intrinsic
-            && !func.params.iter().any(|param| param.mutable_receiver);
+        let is_known = !func.is_extern && !func.is_intrinsic;
+        let receiver = written_receiver(self.program, expr, name, args);
+        if receiver.is_some_and(|receiver| is_written_by(self.program, receiver, args)) {
+            // The method gets the receiver as the arguments leave it.
+            return Err(Stop::Unknown);
+        }
+        let type_args = self.program.type_args(expr.node, func, &self.type_args);
+        let type_args = type_args.ok_or(Stop::Unknown)?;
         let args = all_args(func, name, args).filter(|_| is_known);
         let mut entry = Vec::new();
         for (param, arg) in func.params.iter().zip(args.ok_or(Stop::Unknown)?) {
             let value = self.value(arg)?;
-            entry.push((param.name.clone(), self.converted(value, param.ty)));
+            let ty = self.program.type_with_id(param.ty, &type_args);
+            entry.push((param.name.clone(), self.converted(value, &ty)));
         }
         if self.depth == MAX_CALL_DEPTH {
             return Err(Stop::Unknown);
         }
-        let locals = std::mem::replace(&mut self.locals, entry);
         self.depth += 1;
-        for clause in func.requires_clauses() {
-            if !self.condition(clause)? {
-                self.depth_of_broken = self.depth - 1;
-                return Err(Stop::Broken(Broken {
-                    clause,
-                    call: Some(expr.node),
-                    names: std::mem::take(&mut self.locals),
-                    result: None,
-                }));
+        let (value, written) = self.with_names(entry, type_args, |run| {
+            for clause in func.requires_clauses() {
+                if !run.condition(clause)? {
+                    let site = Site::Node(expr.node);
+                    return Err(run.broken(clause, site, run.depth - 1, None));
+                }
             }
-        }
-        let value = self.body(func)?;
+            let value = run.body(func)?;
+            Ok((value, run.locals.swap_remove(0).1))
+        })?;
         self.depth -= 1;
-        self.locals = locals;
+        if let Some(receiver) = receiver {
+            let root = root_name(receiver).ok_or(Stop::Unknown)?;
+            self.write(root, &path_of(receiver), written, name)?;
+        }
         Ok(value)
     }
-}
 
-/// `value` in a place of the type `ty`. The type checker allows only a type that
-/// has each value of the other one.
-fn of_type(value: Value, ty: Type) -> Value {
-    match (value, ty) {
-        (Value::Int { value, .. }, Type::Int(kind)) => Value::Int { value, kind },
-        (value, _) => value,
+    /// The variant `name` with `values`. `None` when the call makes no variant.
+    fn variant(&self, expr: &ir::Expr, name: &str, values: &[Value]) -> Option<Value> {
+        let Type::Data(ty) = self.type_of(expr) else {
+            return None;
+        };
+        let variant = self.program.variant(&ty, name)?;
+        let Data::Enum(variants) = self.program.data(&ty) else {
+            return None;
+        };
+        let (name, payload) = &variants[variant];
+        let payload = match (payload, values) {
+            (None, []) => None,
+            (Some(ty), [value]) => Some(self.converted(value.clone(), ty)),
+            // More values are a tuple.
+            (Some(Type::Data(ty)), values) => {
+                let Data::Struct { fields, .. } = self.program.data(ty) else {
+                    return None;
+                };
+                let fields = fields.into_iter().zip(values);
+                let fields = fields
+                    .map(|((name, ty), value)| (name, self.converted(value.clone(), &ty)))
+                    .collect();
+                let ty = ty.clone();
+                Some(Value::Struct { ty, fields })
+            }
+            _ => return None,
+        };
+        Some(Value::Enum {
+            name: name.to_string(),
+            payload: payload.map(Box::new),
+            ty,
+            variant,
+        })
+    }
+
+    /// `a op b` for an operator other than `&&` and `||`.
+    fn operation(&self, op: BinOp, a: Value, b: Value) -> Result<Value, Stop<'p>> {
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let is_equal = self.is_equal(&a, &b).ok_or(Stop::Unknown)?;
+            return Ok(Value::Bool(is_equal == (op == BinOp::Eq)));
+        }
+        match (a, b) {
+            (Value::Int { value: a, .. }, Value::Int { value: b, .. }) if op.is_comparison() => {
+                Ok(Value::Bool(match op {
+                    BinOp::Lt => a < b,
+                    BinOp::Le => a <= b,
+                    BinOp::Gt => a > b,
+                    _ => a >= b,
+                }))
+            }
+            (
+                Value::Int { value: a, kind },
+                Value::Int {
+                    value: b,
+                    kind: other,
+                },
+            ) if kind == other => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                    fitting(a.checked_op(op, b), kind)
+                }
+                _ => Err(Stop::Unknown),
+            },
+            _ => Err(Stop::Unknown),
+        }
+    }
+
+    /// Whether `a == b`. `None` when the run does not know a part of them, or when
+    /// the program has its own way to compare them.
+    fn is_equal(&self, a: &Value, b: &Value) -> Option<bool> {
+        let is_plain = |a: &str, b: &str| {
+            let is_same = base_of(a) == base_of(b);
+            is_same && !self.program.has_own_equality(a)
+        };
+        match (a, b) {
+            (Value::Int { value: a, .. }, Value::Int { value: b, .. }) => Some(a == b),
+            (Value::Bool(a), Value::Bool(b)) => Some(a == b),
+            (Value::Unit, Value::Unit) => Some(true),
+            (
+                Value::Struct { ty, fields },
+                Value::Struct {
+                    ty: other,
+                    fields: others,
+                },
+            ) if is_plain(ty, other) => {
+                let mut is_equal = true;
+                for ((_, a), (_, b)) in fields.iter().zip(others) {
+                    is_equal &= self.is_equal(a, b)?;
+                }
+                Some(is_equal)
+            }
+            (
+                Value::Enum {
+                    ty,
+                    variant,
+                    payload,
+                    ..
+                },
+                Value::Enum {
+                    ty: other_ty,
+                    variant: other,
+                    payload: other_payload,
+                    ..
+                },
+            ) if is_plain(ty, other_ty) => match (payload, other_payload) {
+                _ if variant != other => Some(false),
+                (Some(a), Some(b)) => self.is_equal(a, b),
+                _ => Some(true),
+            },
+            _ => None,
+        }
     }
 }
 
-/// `a op b` for an operator other than `&&` and `||`.
-fn operation<'p>(op: BinOp, a: Value, b: Value) -> Result<Value, Stop<'p>> {
-    match (a, b) {
-        (Value::Bool(a), Value::Bool(b)) => match op {
-            BinOp::Eq => Ok(Value::Bool(a == b)),
-            BinOp::Ne => Ok(Value::Bool(a != b)),
-            _ => Err(Stop::Unknown),
-        },
-        (Value::Int { value: a, .. }, Value::Int { value: b, .. }) if op.is_comparison() => {
-            Ok(Value::Bool(match op {
-                BinOp::Eq => a == b,
-                BinOp::Ne => a != b,
-                BinOp::Lt => a < b,
-                BinOp::Le => a <= b,
-                BinOp::Gt => a > b,
-                _ => a >= b,
-            }))
-        }
-        (
-            Value::Int { value: a, kind },
-            Value::Int {
-                value: b,
-                kind: other,
-            },
-        ) if kind == other => match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                fitting(a.checked_op(op, b), kind)
-            }
-            _ => Err(Stop::Unknown),
-        },
-        _ => Err(Stop::Unknown),
+fn type_of(value: &Value) -> Type {
+    match value {
+        Value::Int { kind, .. } => Type::Int(*kind),
+        Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
+        Value::Bool(_) => Type::Bool,
+        Value::Unit => Type::Unit,
+        Value::Any => Type::Other,
     }
 }
 
@@ -502,8 +978,8 @@ fn fitting<'p>(value: Option<ExactInt>, kind: IntKind) -> Result<Value, Stop<'p>
     }
 }
 
-fn builtin<'p>(name: &str, value: Value) -> Result<Value, Stop<'p>> {
-    let Value::Int { value, kind } = value else {
+fn builtin<'p>(name: &str, value: &Value) -> Result<Value, Stop<'p>> {
+    let Value::Int { value, kind } = *value else {
         return Err(Stop::Unknown);
     };
     if let Some(target) = name.strip_prefix(CAST_BUILTIN_PREFIX) {

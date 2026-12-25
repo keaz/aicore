@@ -32,6 +32,15 @@ pub(super) enum Term {
     Name(usize),
 }
 
+/// The values that a free name can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Domain {
+    Bool,
+    Int(IntKind),
+    /// The number of a variant of an enum with so many variants.
+    Variant(usize),
+}
+
 /// A value of the program that the walk knows nothing about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Unknown {
@@ -47,7 +56,7 @@ struct Name {
 enum NameKind {
     /// An argument of the function, or an unknown value.
     Free {
-        kind: Option<IntKind>,
+        domain: Domain,
         unknown: Option<Unknown>,
     },
     Defined(Operation),
@@ -67,18 +76,13 @@ pub(super) struct Terms {
 }
 
 impl Terms {
-    /// An argument. An integer has the limits of `kind`.
-    pub(super) fn input(&mut self, kind: Option<IntKind>) -> Term {
-        self.free(kind, None)
-    }
-
-    pub(super) fn unknown(&mut self, kind: Option<IntKind>, unknown: Unknown) -> Term {
-        self.free(kind, Some(unknown))
-    }
-
-    fn free(&mut self, kind: Option<IntKind>, unknown: Option<Unknown>) -> Term {
-        let sort = kind.map_or(Sort::Bool, |_| Sort::Int);
-        let kind = NameKind::Free { kind, unknown };
+    /// An argument, or a value that the walk does not know.
+    pub(super) fn free(&mut self, domain: Domain, unknown: Option<Unknown>) -> Term {
+        let sort = match domain {
+            Domain::Bool => Sort::Bool,
+            Domain::Int(_) | Domain::Variant(_) => Sort::Int,
+        };
+        let kind = NameKind::Free { domain, unknown };
         self.names.push(Name { sort, kind });
         Term::Name(self.names.len() - 1)
     }
@@ -323,7 +327,7 @@ impl Terms {
     }
 
     /// Asks whether all `facts` can be true together. `limit` keeps each free
-    /// integer between `-limit` and `limit`.
+    /// integer of the program between `-limit` and `limit`.
     pub(super) fn query(&self, facts: &[Term], limit: Option<u32>) -> Query {
         // The numbers of the names depend only on this question, so a change
         // elsewhere in the function does not change the text.
@@ -336,17 +340,23 @@ impl Terms {
         for name in names {
             let number = numbers[&name];
             match &self.names[name].kind {
-                NameKind::Free { kind, .. } => {
+                NameKind::Free { domain, .. } => {
                     free.push(name);
-                    let Some(kind) = kind else {
-                        writeln!(text, "(declare-const v{number} Bool)").expect("text");
-                        continue;
+                    let (min, max) = match domain {
+                        Domain::Bool => {
+                            writeln!(text, "(declare-const v{number} Bool)").expect("text");
+                            continue;
+                        }
+                        Domain::Int(kind) => kind.limits(),
+                        Domain::Variant(count) => {
+                            let last = count.saturating_sub(1) as u128;
+                            (ExactInt::from(0u128), ExactInt::from(last))
+                        }
                     };
-                    let (min, max) = kind.limits();
                     let (min, max) = (integer(min), integer(max));
                     writeln!(text, "(declare-const v{number} Int)").expect("text");
                     writeln!(text, "(assert (<= {min} v{number} {max}))").expect("text");
-                    if let Some(limit) = limit {
+                    if let (Domain::Int(_), Some(limit)) = (domain, limit) {
                         writeln!(text, "(assert (<= (- {limit}) v{number} {limit}))")
                             .expect("text");
                     }

@@ -31,6 +31,16 @@ pub(super) fn expr(expr: &ir::Expr) -> String {
             _ if crate::ast::is_dereference(field) => format!("*{}", nested(base)),
             _ => format!("{}.{field}", nested(base)),
         },
+        ir::ExprKind::Call { callee, args, .. } => {
+            let name = render_expr(callee);
+            // The compiler makes a call of a variant without a value.
+            let variant = name.rsplit("::").next().unwrap_or_default();
+            if args.is_empty() && variant.starts_with(char::is_uppercase) {
+                return name;
+            }
+            let args = args.iter().map(self::expr).collect::<Vec<_>>();
+            format!("{name}({})", args.join(", "))
+        }
         _ => render_expr(expr),
     }
 }

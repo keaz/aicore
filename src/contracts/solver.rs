@@ -14,10 +14,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use self::evaluate::{first_broken, Broken};
-use self::program::{Type, TypedProgram};
+use self::program::{Data, TypedProgram};
 use self::terms::{Answer, Example, Term};
 use self::walk::{Obligation, Questions};
-use super::intervals::{prove_ensures, prove_requires, EnsuresProof, ProofState, TypeNames};
+use super::intervals::{
+    prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState, TypeNames,
+};
 use crate::ast::IntPatternValue as ExactInt;
 use crate::driver::COMPILER_THREAD_STACK_BYTES;
 use crate::ir;
@@ -49,6 +51,39 @@ pub(super) enum Place<'p> {
     },
     /// At each return of the function.
     Return,
+    /// At a literal of the struct `owner`, or after a write to a part of one.
+    Struct {
+        node: ir::NodeId,
+        span: Span,
+        is_write: bool,
+        owner: &'p ir::StructDef,
+    },
+}
+
+/// What tells the places of a function apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    Node(ir::NodeId),
+    Write(ir::NodeId),
+    Return,
+}
+
+impl Place<'_> {
+    fn site(self) -> Site {
+        match self {
+            Place::Call { node, .. } => Site::Node(node),
+            Place::Struct { node, is_write, .. } if is_write => Site::Write(node),
+            Place::Struct { node, .. } => Site::Node(node),
+            Place::Return => Site::Return,
+        }
+    }
+}
+
+/// What a clause belongs to.
+#[derive(Clone, Copy)]
+enum Contract<'p> {
+    Function(&'p ir::Function),
+    Struct(&'p ir::StructDef),
 }
 
 /// What the solver found out about a clause at a place.
@@ -86,7 +121,13 @@ pub(super) fn check<'p>(
 ) -> Result<Vec<Finding<'p>>, String> {
     z3::find()?;
     let types: &dyn TypeNames = &program.types;
-    let is_proved = |func: &ir::Function, clause: &ir::Expr| {
+    let is_proved = |contract: Contract, clause: &ir::Expr| {
+        let func = match contract {
+            Contract::Function(func) => func,
+            Contract::Struct(owner) => {
+                return prove_invariant(&owner.fields, clause, types) == ProofState::True;
+            }
+        };
         let is_requires = |it: &&ir::Expr| std::ptr::eq(*it, clause);
         match func.requires_clauses().iter().any(is_requires) {
             true => prove_requires(func, clause, types) == ProofState::True,
@@ -110,9 +151,12 @@ pub(super) fn check<'p>(
         let Questions {
             terms,
             params,
+            invariants,
             obligations,
         } = questions;
         // Only an example without unknown values is one of the program.
+        let are_known = terms.is_known(*invariants);
+        let invariants = terms.and(*invariants, are_known);
         let known = obligations.iter().map(|it| terms.is_known(it.is_broken));
         let known = known.collect::<Vec<_>>();
         let (terms, params) = (&*terms, &*params);
@@ -121,6 +165,7 @@ pub(super) fn check<'p>(
             func,
             terms,
             params,
+            invariants,
             obligation,
             is_known,
         })
@@ -166,7 +211,9 @@ fn in_parallel<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> V
 struct Job<'p, 'q> {
     func: &'p ir::Function,
     terms: &'q terms::Terms,
-    params: &'q [(&'p ir::Param, Type, Option<Term>)],
+    params: &'q [(&'p ir::Param, walk::Value)],
+    /// The invariants in the parameters are true.
+    invariants: Term,
     obligation: &'q Obligation<'p>,
     /// No unknown value decides whether the clause is broken.
     is_known: Term,
@@ -184,7 +231,7 @@ impl<'p> Job<'p, '_> {
             Answer::Never => return Ok(Verdict::Proved),
             answer => answer == Answer::Unknown,
         };
-        let facts = [is_broken, self.is_known];
+        let facts = [is_broken, self.is_known, self.invariants];
         let mut unconfirmed = None;
         if !facts.contains(&Term::Bool(false)) {
             for limit in LIMITS {
@@ -192,82 +239,135 @@ impl<'p> Job<'p, '_> {
                     Answer::Never => {}
                     Answer::Unknown => gave_up = true,
                     Answer::Example(example) => {
-                        let args = self.args(&example);
-                        if let Some(broken) = self.run(program, args.clone()) {
-                            return Ok(Verdict::Broken(self.example(&args, &broken)));
+                        let args = self.params.iter();
+                        let args = args.map(|(_, value)| concrete(program, value, &example, true));
+                        let shown = self.shown(program, &example);
+                        if let Some(broken) = self.run(program, args.collect()) {
+                            return Ok(Verdict::Broken(self.example(shown, &broken)));
                         }
-                        unconfirmed = Some(list(&self.named(&args)));
+                        unconfirmed = Some(list(&shown));
                     }
                 }
             }
+        }
+        // The invariants alone keep the clause from being broken.
+        let mut needs_invariants = false;
+        if unconfirmed.is_none() && !gave_up && self.invariants != Term::Bool(true) {
+            let facts = self.terms.query(&facts[..2], None);
+            needs_invariants = matches!(z3::answer(&facts)?, Answer::Example(_));
         }
         let unknown = self.terms.unknowns_in(is_open).next();
         Ok(Verdict::Open(match (unknown, unconfirmed) {
             (Some(unknown), _) => format!("the solver does not know {}", unknown.what),
             (None, Some(args)) => format!("a run with {args} did not confirm the solver"),
+            (None, None) if needs_invariants => {
+                "the solver does not rely on the invariant of an argument".to_string()
+            }
             (None, None) if gave_up => "the solver gave up".to_string(),
             (None, None) => "the solver found that the clause itself can panic".to_string(),
         }))
     }
 
-    /// The arguments of the function in `example`.
-    fn args(&self, example: &Example) -> Vec<evaluate::Value> {
-        let args = self.params.iter().map(|(_, ty, term)| {
-            let known = match term {
-                Some(Term::Name(name)) => example.get(name),
-                _ => None,
-            };
-            match (ty, known) {
-                (Type::Int(kind), Some(Term::Int(value))) => evaluate::Value::Int {
-                    value: *value,
-                    kind: *kind,
-                },
-                // An argument without a part in the example.
-                (Type::Int(kind), _) => evaluate::Value::Int {
-                    value: ExactInt::from(0u128),
-                    kind: *kind,
-                },
-                (Type::Bool, known) => evaluate::Value::Bool(known == Some(&Term::Bool(true))),
-                (Type::Unit, _) => evaluate::Value::Unit,
-                _ => evaluate::Value::Any,
-            }
+    /// The parameters with their values in `example`, without what does not matter.
+    fn shown(&self, program: &TypedProgram, example: &Example) -> Vec<(String, String)> {
+        let shown = self.params.iter().filter_map(|(param, value)| {
+            let is_simple = !matches!(value, walk::Value::Struct { .. } | walk::Value::Enum { .. });
+            let value = concrete(program, value, example, is_simple);
+            Some((param.name.clone(), value.text()?))
         });
-        args.collect()
+        shown.collect()
     }
 
     /// Runs the function and looks whether it breaks this clause at this place.
     fn run(&self, program: &TypedProgram<'p>, args: Vec<evaluate::Value>) -> Option<Broken<'p>> {
         let broken = first_broken(program, self.func, args)?;
-        let call = match self.obligation.place {
-            Place::Call { node, .. } => Some(node),
-            Place::Return => None,
-        };
-        let is_same = std::ptr::eq(broken.clause, self.obligation.clause) && broken.call == call;
+        let is_clause = std::ptr::eq(broken.clause, self.obligation.clause);
+        let is_same = is_clause && broken.site == self.obligation.place.site();
         is_same.then_some(broken)
     }
 
-    fn example(&self, args: &[evaluate::Value], broken: &Broken) -> BrokenExample {
+    fn example(&self, args: Vec<(String, String)>, broken: &Broken) -> BrokenExample {
         let mut values = Vec::new();
         super::calls::each_place(self.obligation.clause, &mut |place| {
             let name = super::text::expr(place);
-            let known = broken.names.iter().rfind(|(it, _)| *it == name);
-            let known = known.and_then(|(_, value)| value.text());
+            let known = broken.value_of(place).and_then(|value| value.text());
             if let Some(known) = known.filter(|_| values.iter().all(|(it, _)| *it != name)) {
                 values.push((name, known));
             }
         });
         BrokenExample {
-            args: self.named(args),
+            args,
             values,
             result: broken.result,
         }
     }
+}
 
-    /// The known `args` with the names of their parameters.
-    fn named(&self, args: &[evaluate::Value]) -> Vec<(String, String)> {
-        let args = self.params.iter().zip(args);
-        let args = args.filter_map(|((param, ..), arg)| Some((param.name.clone(), arg.text()?)));
-        args.collect()
+/// The `value` of a parameter in `example`. A part that does not matter there is
+/// zero with `is_whole`, else it is not known.
+fn concrete(
+    program: &TypedProgram,
+    value: &walk::Value,
+    example: &Example,
+    is_whole: bool,
+) -> evaluate::Value {
+    let known = |term: &Term| match term {
+        Term::Name(name) => example.get(name).copied(),
+        term => Some(*term),
+    };
+    let nothing = |value| match is_whole {
+        true => value,
+        false => evaluate::Value::Any,
+    };
+    match value {
+        walk::Value::Int { term, kind } => {
+            let whole = |value| evaluate::Value::Int { value, kind: *kind };
+            match known(term) {
+                Some(Term::Int(value)) => whole(value),
+                _ => nothing(whole(ExactInt::from(0u128))),
+            }
+        }
+        walk::Value::Bool(term) => match known(term) {
+            Some(Term::Bool(value)) => evaluate::Value::Bool(value),
+            _ => nothing(evaluate::Value::Bool(false)),
+        },
+        walk::Value::Unit => evaluate::Value::Unit,
+        walk::Value::Struct { ty, fields } => {
+            let fields = fields.iter().map(|(name, field)| {
+                let field = concrete(program, field, example, is_whole);
+                (name.clone(), field)
+            });
+            evaluate::Value::Struct {
+                ty: ty.clone(),
+                fields: fields.collect(),
+            }
+        }
+        walk::Value::Enum {
+            ty,
+            variant,
+            payloads,
+        } => {
+            let index = match known(variant) {
+                Some(Term::Int(index)) => usize::try_from(index.magnitude()).ok(),
+                _ if is_whole => Some(0),
+                _ => None,
+            };
+            let (Some(index), Data::Enum(variants)) = (index, program.data(ty)) else {
+                return evaluate::Value::Any;
+            };
+            let Some((name, _)) = variants.get(index) else {
+                return evaluate::Value::Any;
+            };
+            let payload = payloads[index].as_ref();
+            let payload = payload.map(|it| concrete(program, it, example, is_whole));
+            evaluate::Value::Enum {
+                ty: ty.clone(),
+                name: name.to_string(),
+                variant: index,
+                payload: payload.map(Box::new),
+            }
+        }
+        walk::Value::Other => evaluate::Value::Any,
     }
 }
 

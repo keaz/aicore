@@ -110,6 +110,7 @@
         "src/contracts/solver/terms.rs",
         "src/contracts/solver/tests.rs",
         "src/contracts/solver/walk.rs",
+        "src/contracts/solver/walk/values.rs",
         "src/contracts/solver/z3.rs",
         "src/contracts/text.rs",
         "src/contracts/values.rs",

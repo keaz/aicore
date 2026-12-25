@@ -233,7 +233,7 @@ Recent core-language additions:
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant` proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, with the values that are known at the call.
-- `E4007`: with `aic check --solver`, a call that can break a `requires` clause, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result.
+- `E4007`: with `aic check --solver`, a call that can break a `requires` clause, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result, or an invariant that a struct can break, with arguments.
 - `E4009`: `aic check --solver` finds no `z3`, or one with another version than 5.5.0.
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.

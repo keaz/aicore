@@ -2,10 +2,10 @@
 //! that confirm an example.
 
 use super::evaluate::{first_broken, Value};
-use super::program::{Type, TypedProgram};
-use super::terms::{Answer, Term, Terms, Unknown};
+use super::program::{Type, TypeArgs, TypedProgram};
+use super::terms::{Answer, Domain, Term, Terms, Unknown};
 use super::walk::questions;
-use super::Place;
+use super::{Place, Site};
 use crate::ast::{BinOp, IntPatternValue as ExactInt};
 use crate::const_eval::IntKind;
 use crate::diagnostics::Severity;
@@ -74,10 +74,25 @@ fn a_question_has_the_limits_of_each_type_and_of_each_operation() {
 }
 
 #[test]
+fn an_enum_is_a_number_and_its_payloads() {
+    let source = "enum E { A, B(Int8), C } fn f(e: E) -> Int8 ensures result != 1 { match e { B(x) => x, _ => 0 } }";
+    let expected = "\
+(declare-const v0 Int)
+(assert (<= 0 v0 2))
+(declare-const v1 Int)
+(assert (<= (- 128) v1 127))
+(define-fun v2 () Bool (= v0 1))
+";
+    let texts = texts(source);
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].starts_with(expected), "{}", texts[0]);
+}
+
+#[test]
 fn a_division_rounds_to_zero_and_a_rest_has_the_sign_of_the_left_side() {
     for (op, name) in [(BinOp::Div, "div"), (BinOp::Mod, "mod")] {
         let mut terms = Terms::default();
-        let a = terms.input(Some(IntKind::INT));
+        let a = terms.free(Domain::Int(IntKind::INT), None);
         let result = terms.arithmetic(op, a, int(7));
         let fact = terms.equal(result, int(-1));
         let text = terms.query(&[fact], None).text;
@@ -110,8 +125,8 @@ fn a_division_rounds_to_zero_and_a_rest_has_the_sign_of_the_left_side() {
 #[test]
 fn a_question_for_an_example_limits_each_integer() {
     let mut terms = Terms::default();
-    let a = terms.input(Some(IntKind::INT));
-    let on = terms.input(None);
+    let a = terms.free(Domain::Int(IntKind::INT), None);
+    let on = terms.free(Domain::Bool, None);
     let is_small = terms.compare(BinOp::Lt, a, int(-3));
     let text = terms.query(&[is_small, on], Some(10)).text;
     for line in [
@@ -128,11 +143,11 @@ fn a_question_for_an_example_limits_each_integer() {
 #[test]
 fn a_condition_that_is_never_true_needs_no_solver() {
     let mut terms = Terms::default();
-    let on = terms.input(None);
+    let on = terms.free(Domain::Bool, None);
     let off = terms.not(on);
     assert_eq!(terms.not(off), on);
     assert_eq!(terms.or(on, off), Term::Bool(true));
-    let a = terms.input(None);
+    let a = terms.free(Domain::Bool, None);
     let (then, other) = (terms.and(a, on), terms.and(a, off));
     // Both ways of an `if` lead to the place after it.
     assert_eq!(terms.or(then, other), a);
@@ -144,9 +159,9 @@ fn a_condition_that_is_never_true_needs_no_solver() {
 #[test]
 fn an_example_does_not_depend_on_unknown_values() {
     let mut terms = Terms::default();
-    let a = terms.input(None);
+    let a = terms.free(Domain::Bool, None);
     let what = "the value of `x`".to_string();
-    let x = terms.unknown(None, Unknown { what });
+    let x = terms.free(Domain::Bool, Some(Unknown { what }));
     assert_eq!(terms.is_known(a), Term::Bool(true));
     assert_eq!(terms.is_known(x), Term::Bool(false));
     let unknowns = |terms: &Terms, term| terms.unknowns_in(term).count();
@@ -165,8 +180,8 @@ fn an_example_does_not_depend_on_unknown_values() {
 #[test]
 fn answers_are_read_and_other_texts_are_not() {
     let mut terms = Terms::default();
-    let a = terms.input(Some(IntKind::INT));
-    let on = terms.input(None);
+    let a = terms.free(Domain::Int(IntKind::INT), None);
+    let on = terms.free(Domain::Bool, None);
     let is_small = terms.compare(BinOp::Lt, a, int(-3));
     let query = terms.query(&[is_small, on], None);
     let output = "sat\n((v0 (- 170141183460469231731687303715884105728))\n (v1 true))\n";
@@ -200,30 +215,36 @@ fn answers_are_read_and_other_texts_are_not() {
     );
 }
 
-/// The first clause that `f` breaks with the arguments `args`: "`ensures` with
-/// `result = 1`" or "`requires` of a call with `x = 1`".
+/// The first clause that `f` breaks with the arguments `args`, with the values in the
+/// clause: "`ensures` with `result = 1`" or "`requires` of a call with `x = 1`".
 fn run(source: &str, args: &[i128]) -> Option<String> {
     let front = compile(source);
     let program = TypedProgram::new(&front.ir, &front.typecheck);
     let func = function(&front.ir, "f");
     let args = func.params.iter().zip(args).map(|(param, arg)| {
         let value = ExactInt::from(*arg);
-        match program.type_with_id(param.ty) {
+        match program.type_with_id(param.ty, &TypeArgs::new()) {
             Type::Int(kind) => Value::Int { value, kind },
             Type::Bool => Value::Bool(*arg != 0),
             _ => Value::Any,
         }
     });
     let broken = first_broken(&program, func, args.collect())?;
-    let (name, value) = broken.names.last().expect("a name in the clause");
-    let place = match broken.call {
-        Some(_) => "requires",
-        None => "ensures",
+    let place = match broken.site {
+        Site::Return => "ensures",
+        Site::Write(_) => "write",
+        Site::Node(_) => "node",
     };
-    Some(format!(
-        "{place} {name} = {}",
-        value.text().unwrap_or_default()
-    ))
+    let mut values = Vec::new();
+    crate::contracts::calls::each_place(broken.clause, &mut |place| {
+        if let Some(value) = broken.value_of(place).and_then(|value| value.text()) {
+            values.push(format!(
+                " {} = {value}",
+                crate::contracts::text::expr(place)
+            ));
+        }
+    });
+    Some(format!("{place}{}", values.concat()))
 }
 
 #[test]
@@ -247,7 +268,7 @@ fn a_run_does_what_the_program_does() {
             Some("ensures result = 0"),
         ),
         // The parameter, and not the other `x`.
-        ("fn f(x: Int) -> Int ensures result > x { let x = x - 1; x }", vec![5], Some("ensures result = 4")),
+        ("fn f(x: Int) -> Int ensures result > x { let x = x - 1; x }", vec![5], Some("ensures result = 4 x = 5")),
         (
             "fn f(n: Int) -> Int ensures result != 10 { let mut s = 0; for i in 0..n { s += i; } s }",
             vec![5],
@@ -270,8 +291,36 @@ fn a_run_does_what_the_program_does() {
     ] {
         assert_eq!(run(source, &args).as_deref(), expected, "{source}");
     }
+    let types = "
+        struct In { n: Int } invariant n >= 0
+        struct Out { inside: In, id: Int8 = 1 } invariant inside.n != 5
+        enum Shape { Dot, Pair(Int, Int), Move { x: Int } }
+        impl In { fn add(&mut self, k: Int) -> Int { self.n += k; self.n } }";
+    for (source, args, expected) in [
+        // The part and the struct, and not the copy.
+        ("fn f(x: Int) -> Int ensures result != 9 { let mut a = In { n: 1 }; let b = a; a.n = x; a.n + b.n }", 8, Some("ensures result = 9")),
+        ("fn f(x: Int) -> In ensures result.n != 8 { In { n: x } }", 8, Some("ensures result.n = 8")),
+        ("fn f(x: Int) -> In ensures true { In { n: x } }", -1, Some("node n = -1")),
+        ("fn f(x: Int) -> In ensures true { let mut a = In { n: 1 }; a.n = x; a }", -1, Some("write n = -1")),
+        // The inner struct comes first.
+        ("fn f(x: Int) -> Out ensures true { let mut a = Out { inside: In { n: 1 } }; a.inside.n = x; a }", -1, Some("write n = -1")),
+        ("fn f(x: Int) -> Out ensures true { let mut a = Out { inside: In { n: 1 } }; a.inside.n = x; a }", 5, Some("write inside.n = 5")),
+        ("fn f(x: Int) -> Out ensures true { let mut a = Out { inside: In { n: 1 } }; a.inside.add(x); a }", 4, Some("write inside.n = 5")),
+        // The method breaks its own contract.
+        ("fn f(x: Int) -> Out ensures true { let mut a = Out { inside: In { n: 1 } }; a.inside.add(x); a }", -4, None),
+        ("fn f(x: Int) -> Int8 ensures result != 1 { Out { inside: In { n: x } }.id }", 2, Some("ensures result = 1")),
+        ("fn f(x: Int) -> Bool ensures result { Shape::Pair(x, 1) != Shape::Pair(2, 1) }", 2, Some("ensures result = false")),
+        ("fn f(x: Int) -> Bool ensures result { Shape::Move { x: x } == Shape::Dot }", 2, Some("ensures result = false")),
+        ("fn f(x: Int) -> Int ensures result != 6 { match Shape::Pair(x, 4) { Dot => 0, Pair(1, _) => 1, Pair(a, b) => a + b, Move { x } => x } }", 2, Some("ensures result = 6")),
+        ("fn f(x: Int) -> Option[Int] ensures result != None { let a = (if x > 0 { Some(x) } else { None })?; Some(a) }", 0, Some("ensures result = None")),
+        ("fn f(x: Int) -> Result[Int, Int] ensures result != Err(3) { let a = (if x > 3 { Ok(x) } else { Err(x) })?; Ok(a) }", 3, Some("ensures result = Err(3)")),
+        ("fn f(x: Int) -> (Int, Bool) ensures result.0 > 0 { let (a, b) = (x, true); (a, b) }", 0, Some("ensures result.0 = 0")),
+    ] {
+        let source = format!("{types} {source}");
+        assert_eq!(run(&source, &[args]).as_deref(), expected, "{source}");
+    }
     for (body, args, expected) in [
-        ("pos(n - 3)", vec![1], Some("requires x = -2")),
+        ("pos(n - 3)", vec![1], Some("node x = -2")),
         ("pos(n - 3)", vec![3], None),
         ("if n < 0 { return 0; } pos(n)", vec![-1], None),
         // The other call breaks its own contract.
@@ -279,7 +328,7 @@ fn a_run_does_what_the_program_does() {
         (
             "let a: Int = pos(n); pos(a - 2)",
             vec![1],
-            Some("requires x = -1"),
+            Some("node x = -1"),
         ),
     ] {
         let source =

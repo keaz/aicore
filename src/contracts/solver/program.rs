@@ -1,22 +1,45 @@
 //! What the type checker found out about a program, for the walk and for runs.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::ast::decode_internal_const;
 use crate::const_eval::{literal_suffix_kind, IntKind};
 use crate::contracts::calls::functions;
+use crate::core_traits::{built_in, CoreTrait};
 use crate::ir;
+use crate::ownership::{base_of, last_segment, type_args};
 use crate::typecheck::TypecheckOutput;
 
 /// The types that the solver knows something about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Type {
     Int(IntKind),
     Bool,
     Unit,
     /// `!`: the program does not go on.
     Never,
+    /// A struct, a tuple or an enum. [`TypedProgram::data`] knows its parts.
+    Data(DataName),
     Other,
+}
+
+/// The full name of a type: `Option[Int]`.
+pub(super) type DataName = Arc<str>;
+
+/// The types that the type parameters of a function stand for.
+pub(super) type TypeArgs = BTreeMap<String, String>;
+
+/// The parts of a type.
+pub(super) enum Data<'p> {
+    Struct {
+        /// `None` for a tuple.
+        def: Option<&'p ir::StructDef>,
+        fields: Vec<(String, Type)>,
+    },
+    /// The variants, with the type of the value inside. A variant with more values
+    /// has a tuple.
+    Enum(Vec<(&'p str, Option<Type>)>),
 }
 
 pub(super) struct TypedProgram<'p> {
@@ -24,11 +47,32 @@ pub(super) struct TypedProgram<'p> {
     plain_types: BTreeMap<ir::NodeId, &'static str>,
     types: BTreeMap<ir::TypeId, &'p str>,
     /// The other names of types, without those that also name a type parameter.
-    aliases: BTreeMap<&'p str, &'p str>,
+    aliases: BTreeMap<&'p str, (&'p [String], &'p str)>,
+    /// The structs and enums whose names stand for one type.
+    data: BTreeMap<&'p str, DataDef<'p>>,
+    /// The types with a `drop` method, which runs at places that nobody sees.
+    dropped: BTreeSet<&'p str>,
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
     /// The values of the constants whose names stand for one constant.
     constants: BTreeMap<&'p str, Constant<'p>>,
 }
+
+#[derive(Clone, Copy)]
+enum DataDef<'p> {
+    Struct(&'p ir::StructDef),
+    Enum(&'p ir::EnumDef),
+    BuiltIn(BuiltInVariants),
+}
+
+/// The variants of an enum, each with the number of the type argument that is
+/// the type of its value.
+type BuiltInVariants = &'static [(&'static str, Option<usize>)];
+
+/// The enums that a program can use without an import of their modules.
+const BUILT_IN_ENUMS: [(&str, BuiltInVariants); 2] = [
+    ("Option", &[("None", None), ("Some", Some(0))]),
+    ("Result", &[("Ok", Some(0)), ("Err", Some(1))]),
+];
 
 /// A constant: a function without parameters.
 #[derive(Clone, Copy)]
@@ -39,33 +83,52 @@ pub(super) struct Constant<'p> {
 
 impl<'p> TypedProgram<'p> {
     pub(super) fn new(program: &'p ir::Program, checked: &'p TypecheckOutput) -> Self {
-        let mut constants = BTreeMap::new();
-        let mut ambiguous = BTreeSet::new();
-        for func in functions(program) {
-            let Some(name) = decode_internal_const(&func.name) else {
-                continue;
-            };
-            let value = func.body.tail.as_deref();
+        let types = program.types.iter().map(|def| (def.id, def.repr.as_str()));
+        let types = types.collect::<BTreeMap<_, _>>();
+        let constants = functions(program).filter_map(|func| {
+            let name = decode_internal_const(&func.name)?;
+            let value = func.body.tail.as_deref()?;
             let ty = func.ret_type;
-            let constant = value.map(|value| Constant { value, ty });
-            if constant.is_none_or(|it| constants.insert(name, it).is_some()) {
-                ambiguous.insert(name);
-            }
-        }
-        constants.retain(|name, _| !ambiguous.contains(name));
+            Some((name, Constant { value, ty }))
+        });
         let parameters = type_parameters(program);
         let aliases = checked.type_aliases.iter();
         let aliases = aliases
-            .filter(|(name, (params, _))| params.is_empty() && !parameters.contains(name.as_str()))
-            .map(|(name, (_, target))| (name.as_str(), target.as_str()));
-        let types = program.types.iter();
+            .filter(|(name, _)| !parameters.contains(name.as_str()))
+            .map(|(name, (params, target))| (name.as_str(), (params.as_slice(), target.as_str())));
+        let data = program.items.iter().filter_map(|item| match item {
+            ir::Item::Struct(def) => Some((def.name.as_str(), DataDef::Struct(def))),
+            ir::Item::Enum(def) => Some((def.name.as_str(), DataDef::Enum(def))),
+            _ => None,
+        });
+        let mut data = only_unique(data);
+        data.retain(|name, _| !parameters.contains(name) && is_plain_data(name));
+        for (name, variants) in BUILT_IN_ENUMS {
+            let is_name = |item: &ir::Item| match item {
+                ir::Item::Struct(def) => def.name == name,
+                ir::Item::Enum(def) => def.name == name,
+                _ => false,
+            };
+            if !parameters.contains(name) && !program.items.iter().any(is_name) {
+                data.insert(name, DataDef::BuiltIn(variants));
+            }
+        }
+        let dropped = program.items.iter().filter_map(|item| match item {
+            ir::Item::Impl(def) if !def.is_inherent && last_segment(&def.trait_name) == "Drop" => {
+                let target = def.target.or_else(|| def.trait_args.first().copied())?;
+                Some(last_segment(base_of(types.get(&target)?)))
+            }
+            _ => None,
+        });
         Self {
             checked,
             plain_types: checked.plain_expr_types.iter().copied().collect(),
-            types: types.map(|def| (def.id, def.repr.as_str())).collect(),
             aliases: aliases.collect(),
+            data,
+            dropped: dropped.collect(),
+            types,
             functions: functions(program).map(|it| (it.symbol, it)).collect(),
-            constants,
+            constants: only_unique(constants),
         }
     }
 
@@ -84,46 +147,228 @@ impl<'p> TypedProgram<'p> {
         self.checked.mutable_receiver_calls.contains_key(&node)
     }
 
-    pub(super) fn type_of(&self, expr: &ir::Expr) -> Type {
+    /// The type parameters of `callee` in the call `node`, which stands in a
+    /// function with `args`. `None` when the type checker does not know them all.
+    pub(super) fn type_args(
+        &self,
+        node: ir::NodeId,
+        callee: &ir::Function,
+        args: &TypeArgs,
+    ) -> Option<TypeArgs> {
+        if callee.generics.is_empty() {
+            return Some(TypeArgs::new());
+        }
+        let known = self.checked.call_type_args.get(&node)?;
+        let is_same = known.callee == callee.symbol && known.types.len() == callee.generics.len();
+        let types = known.types.iter().map(|ty| self.full_name(ty, args));
+        let types = types.collect::<Vec<_>>();
+        let is_known = is_same && types.iter().all(|ty| !ty.contains("<?>"));
+        let names = callee.generics.iter().map(|param| param.name.clone());
+        is_known.then(|| names.zip(types).collect())
+    }
+
+    pub(super) fn type_of(&self, expr: &ir::Expr, args: &TypeArgs) -> Type {
         if let ir::ExprKind::Int(_, suffix) = &expr.kind {
             let hint = self.checked.expr_type_hints.get(&expr.node);
             return match (suffix, hint) {
                 (Some(suffix), _) => Type::Int(literal_suffix_kind(suffix.kind)),
-                (None, Some(hint)) => self.type_named(hint),
+                (None, Some(hint)) => self.type_named(hint, args),
                 (None, None) => Type::Int(IntKind::INT),
             };
         }
         let known = self.checked.expr_types.get(&expr.node);
-        let known = known.filter(|ty| !ty.contains("<?>"));
+        let known = known.filter(|ty| *ty != "<?>");
         let plain = || self.plain_types.get(&expr.node).copied();
         let name = known.map(String::as_str).or_else(plain);
-        name.map_or(Type::Other, |name| self.type_named(name))
+        name.map_or(Type::Other, |name| self.type_named(name, args))
     }
 
-    pub(super) fn type_with_id(&self, id: ir::TypeId) -> Type {
+    pub(super) fn type_with_id(&self, id: ir::TypeId, args: &TypeArgs) -> Type {
         let name = self.types.get(&id);
-        name.map_or(Type::Other, |name| self.type_named(name))
+        name.map_or(Type::Other, |name| self.type_named(name, args))
     }
 
     /// The type of the name that a `let` binds.
-    pub(super) fn type_of_binding(&self, symbol: ir::SymbolId) -> Type {
+    pub(super) fn type_of_binding(&self, symbol: ir::SymbolId, args: &TypeArgs) -> Type {
         let name = self.checked.let_binding_types.get(&symbol);
-        name.map_or(Type::Other, |name| self.type_named(name))
+        name.map_or(Type::Other, |name| self.type_named(name, args))
     }
 
-    fn type_named(&self, name: &str) -> Type {
-        let mut name = name;
-        // The type checker refuses circles.
-        while let Some(target) = self.aliases.get(name) {
-            name = target;
-        }
+    fn type_named(&self, name: &str, args: &TypeArgs) -> Type {
+        self.type_with_name(&self.full_name(name, args))
+    }
+
+    /// The type with a name from [`Self::full_name`].
+    fn type_with_name(&self, name: &str) -> Type {
         match name {
-            "Bool" => Type::Bool,
-            "()" => Type::Unit,
-            "!" => Type::Never,
-            _ => IntKind::from_type_name(name).map_or(Type::Other, Type::Int),
+            "Bool" => return Type::Bool,
+            "()" => return Type::Unit,
+            "!" => return Type::Never,
+            _ => {}
+        }
+        if let Some(kind) = IntKind::from_type_name(name) {
+            return Type::Int(kind);
+        }
+        let base = base_of(name);
+        let is_data = base == "Tuple" || self.data.contains_key(base);
+        match is_data && !self.dropped.contains(base) {
+            true => Type::Data(name.into()),
+            false => Type::Other,
         }
     }
+
+    /// The name of a type without modules, aliases and type parameters. A `Ref`
+    /// has the name of the type behind it: nothing can change the value as long as
+    /// the reference is there.
+    fn full_name(&self, name: &str, args: &TypeArgs) -> String {
+        let name = name.trim();
+        let base = base_of(name);
+        // A function type or `dyn Trait`.
+        if base != "()" && base.contains(['(', ' ']) {
+            return name.to_string();
+        }
+        if let Some(ty) = args.get(base) {
+            return ty.clone();
+        }
+        let base = last_segment(base);
+        let parts = type_args(name).into_iter();
+        let mut parts = parts.map(|part| self.full_name(&part, args));
+        if base == "Ref" {
+            return parts.next().unwrap_or_default();
+        }
+        // The type checker refuses circles.
+        if let Some((params, target)) = self.aliases.get(base) {
+            return self.full_name(target, &params.iter().cloned().zip(parts).collect());
+        }
+        match parts.collect::<Vec<_>>().join(", ") {
+            parts if parts.is_empty() => base.to_string(),
+            parts => format!("{base}[{parts}]"),
+        }
+    }
+
+    /// The parts of the type `name`.
+    pub(super) fn data(&self, name: &str) -> Data<'p> {
+        let args = type_args(name);
+        let named = |generics: &[ir::GenericParam]| -> TypeArgs {
+            let names = generics.iter().map(|param| param.name.clone());
+            names.zip(args.iter().cloned()).collect()
+        };
+        match self.data.get(base_of(name)) {
+            None => {
+                let fields = args.iter().enumerate();
+                let fields = fields.map(|(index, ty)| (index.to_string(), self.type_with_name(ty)));
+                Data::Struct {
+                    def: None,
+                    fields: fields.collect(),
+                }
+            }
+            Some(DataDef::Struct(def)) => {
+                let args = named(&def.generics);
+                let fields = def.fields.iter();
+                let fields =
+                    fields.map(|field| (field.name.clone(), self.type_with_id(field.ty, &args)));
+                Data::Struct {
+                    def: Some(def),
+                    fields: fields.collect(),
+                }
+            }
+            Some(DataDef::Enum(def)) => {
+                let args = named(&def.generics);
+                let variants = def.variants.iter().map(|variant| {
+                    let payload = variant.payload.map(|ty| self.type_with_id(ty, &args));
+                    (variant.name.as_str(), payload)
+                });
+                Data::Enum(variants.collect())
+            }
+            Some(DataDef::BuiltIn(variants)) => {
+                let argument = |index: usize| match args.get(index) {
+                    Some(ty) => self.type_with_name(ty),
+                    None => Type::Other,
+                };
+                let variants = variants.iter();
+                Data::Enum(
+                    variants
+                        .map(|(name, ty)| (*name, ty.map(argument)))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// The struct `ty` with its invariant.
+    pub(super) fn invariant(&self, ty: &str) -> Option<(&'p ir::StructDef, &'p ir::Expr)> {
+        let Some(DataDef::Struct(def)) = self.data.get(base_of(ty)) else {
+            return None;
+        };
+        Some((def, def.invariant.as_ref()?))
+    }
+
+    /// The type arguments of the struct `def` in its type `ty`.
+    pub(super) fn args_of(&self, def: &ir::StructDef, ty: &str) -> TypeArgs {
+        let names = def.generics.iter().map(|param| param.name.clone());
+        names.zip(type_args(ty)).collect()
+    }
+
+    /// The number of the variant `name` of the enum `ty`.
+    pub(super) fn variant(&self, ty: &str, name: &str) -> Option<usize> {
+        let name = last_segment(name);
+        match self.data.get(base_of(ty))? {
+            DataDef::Struct(_) => None,
+            DataDef::Enum(def) => def.variants.iter().position(|it| it.name == name),
+            DataDef::BuiltIn(variants) => variants.iter().position(|(it, _)| *it == name),
+        }
+    }
+
+    /// Whether `==` runs a method of the program for values of the type `ty`.
+    pub(super) fn has_own_equality(&self, ty: &str) -> bool {
+        let found = self.checked.core_impls.find(CoreTrait::Eq, ty);
+        found.is_some()
+    }
+
+    /// Whether a value of the parameter type `id` can run a `drop` method.
+    pub(super) fn can_drop(&self, id: ir::TypeId) -> bool {
+        let mut open = Vec::from_iter(self.types.get(&id).copied());
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = open.pop().filter(|_| !self.dropped.is_empty()) {
+            for name in ty.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                if self.dropped.contains(name) || name == "dyn" {
+                    return true;
+                }
+                if !seen.insert(name) {
+                    continue;
+                }
+                open.extend(self.aliases.get(name).map(|(_, target)| *target));
+                let parts = match self.data.get(name) {
+                    Some(DataDef::Struct(def)) => def.fields.iter().map(|it| it.ty).collect(),
+                    Some(DataDef::Enum(def)) => {
+                        def.variants.iter().filter_map(|it| it.payload).collect()
+                    }
+                    Some(DataDef::BuiltIn(_)) | None => Vec::new(),
+                };
+                open.extend(parts.iter().filter_map(|ty| self.types.get(ty).copied()));
+            }
+        }
+        false
+    }
+}
+
+/// The entries whose name is there only once.
+fn only_unique<'p, T>(entries: impl Iterator<Item = (&'p str, T)>) -> BTreeMap<&'p str, T> {
+    let mut unique = BTreeMap::new();
+    let mut ambiguous = BTreeSet::new();
+    for (name, entry) in entries {
+        if unique.insert(name, entry).is_some() {
+            ambiguous.insert(name);
+        }
+    }
+    unique.retain(|name, _| !ambiguous.contains(name));
+    unique
+}
+
+/// Whether the declaration of the type `name` says all about its values. The
+/// compiler knows more about a `Vec` or a file.
+fn is_plain_data(name: &str) -> bool {
+    matches!(name, "Option" | "Result") || built_in(CoreTrait::Eq, name).is_none()
 }
 
 /// The names of all type parameters of a program.

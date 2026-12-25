@@ -23,6 +23,20 @@ fn div(a: Int, b: Int) -> Int requires b != 0 { a / b }
 fn second[T](first: T, n: Int) -> T requires n > 0 { first }
 fn by_ref(r: Ref[Int]) -> Int requires *r > 0 { *r }
 async fn later(x: Int) -> Int requires x >= 0 { x }
+struct Pt { x: Int, y: Int8 }
+struct Span { low: Int, high: Int } invariant low <= high
+struct Room { span: Span, id: Int = 1 } invariant id != span.low
+impl Span {
+    fn grow(&mut self, by: Int) -> () requires by > 0 { self.high += by; }
+    fn shift(&mut self, by: Int) -> () { self.low += by; }
+    fn size(self) -> Int { self.high - self.low }
+}
+enum Shape { Dot, Circle(Int), Pair(Int, Int), Move { x: Int, to: Pt } }
+struct Wrap[T] { value: T, n: Int }
+struct Named { name: String, age: Int }
+fn sum(n: Int) -> Int requires n < 1000 { let mut s = 0; for i in 0..n { s += i; } s }
+fn top(n: Int) -> Int ensures result >= n { let mut s = n; for i in 0..3 { s += i; } s }
+fn half(o: Option[Int]) -> Option[Int] { let v = o?; if v % 2 == 0 { Some(v / 2) } else { None } }
 "#;
 
 /// What the solver says about the clauses of `function` and about its calls, with
@@ -40,7 +54,8 @@ fn findings(function: &str) -> Vec<String> {
     let is_from_solver = |message: &str| message.contains("solver");
     let findings = front.diagnostics.iter().filter(|it| {
         assert!(!(it.code == "E4009"), "{}", it.message);
-        it.severity == Severity::Error || is_from_solver(&it.message)
+        let is_in_function = it.spans[0].start >= FUNCTIONS.len();
+        is_in_function && (it.severity == Severity::Error || is_from_solver(&it.message))
     });
     let findings = findings.map(|it| format!("{} {}", it.code, it.message));
     findings.collect()
@@ -84,6 +99,7 @@ fn clauses_that_need_more_than_intervals_are_proved() {
         "fn f(n: Int) -> Int requires n > 0 ensures result == n { let mut k = 0; loop { k += 1; if k == n { break k } } }",
         // The calls.
         "fn f(n: Int) -> Int requires n > 3 { pos(n - 3) }",
+        "fn f(r: Ref[Int]) -> Int requires *r > 0 { pos(*r - 1) }",
         "fn f(n: Int) -> Int { pos(n * n) }",
         "fn f(n: Int) -> Int { if n < 0 { return 0; } pos(n) }",
         "fn f(n: Int) -> Int { if n != 0 && div(8, n) > 1 { 1 } else { 0 } }",
@@ -173,6 +189,74 @@ fn a_wrong_clause_has_an_example() {
 
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
+fn clauses_about_structs_and_enums_are_proved() {
+    assert_proved(&[
+        "fn f(p: Pt) -> Pt ensures result.x == p.x && result.y > p.y { Pt { x: p.x, y: p.y + 1 } }",
+        "fn f(x: Int) -> (Int, Bool) ensures result.0 > 0 || !result.1 { (x, x > 0) }",
+        "fn f(p: Pt) -> Bool ensures result { let q = p; q == p }",
+        "fn f(s: Shape) -> Int ensures result >= 0 { match s { Dot => 0, Circle(r) if r > 3 => r, Circle(_) => 4, Pair(a, b) => if a < b { 1 } else { 2 }, Move { x: 0..=5, .. } => 6, Move { x, to: Pt { x: w, .. } } => if x == w { 7 } else { 8 } } }",
+        "fn f(o: Option[Int]) -> Int ensures result != 0 { match o { Some(0) | None => 1, Some(k) => k } }",
+        "fn f(o: Option[Int]) -> Result[Int, Bool] ensures result != Ok(0) { match o { Some(k) if k != 0 => Ok(k), Some(_) => Err(true), None => Err(false) } }",
+        "fn f(o: Option[Int]) -> Option[Int] ensures o != None || result == None { let v = o?; Some(v) }",
+        "fn f(n: Int8) -> Wrap[Int8] ensures result.value == n { Wrap { value: n, n: 1 } }",
+        // The changes of a part.
+        "fn f(n: Int) -> Int ensures result == n + 1 { let mut p = Pt { x: 0, y: 1 }; p.x = n; p.x += 1; p.x }",
+        "fn f(n: Int) -> Int ensures result == 0 { let mut p = Pt { x: 0, y: 1 }; let q = p; p.x = n; q.x }",
+        // The invariants.
+        "fn f(n: Int) -> Span requires n >= 0 { Span { low: 0 - n, high: n } }",
+        "fn f(n: Int) -> Room requires n < 0 { Room { span: Span { low: n, high: n } } }",
+        "fn f(n: Int) -> Span requires n > 0 { let mut s = Span { low: 0, high: 1 }; s.high = n + 5; s.low = n; s }",
+        // The body of a function, and its clauses.
+        "fn f(n: Int) -> Int requires n > 0 { let mut s = Span { low: 0, high: 1 }; s.grow(n); pos(s.high - n - 1) }",
+        "fn f(n: Int) -> Int requires n > 0 { let mut s = Span { low: 0, high: 1 }; Span::grow(s, n); pos(s.high - n - 1) }",
+        "fn f(n: Int) -> Int { pos(top(n) - n) }",
+        "fn f(n: Int) -> Int ensures result == n { match half(Some(n * 2)) { Some(k) => k, None => 0 } }",
+        "fn f(o: Option[Int]) -> Int { pos(o.unwrap_or(3) * o.unwrap_or(3)) }",
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn an_example_shows_the_parts_that_matter() {
+    assert_findings(&[
+        (
+            "fn f(p: Pt) -> Int { pos(p.x) }",
+            "E4007 'pos' requires `x >= 0`, but `x` is `-1` here for `p = Pt { x: -1, .. }`",
+        ),
+        (
+            "fn f(o: Option[Int]) -> Int { pos(o.unwrap_or(0)) }",
+            "E4007 'pos' requires `x >= 0`, but `x` is `-1` here for `o = Some(-1)`",
+        ),
+        (
+            "fn f(s: Shape) -> Int ensures result != 7 { match s { Move { x, .. } => x, _ => 0 } }",
+            "E4008 'f' can return a value that breaks `result != 7`: `7` for `s = Shape::Move { x: 7, .. }`",
+        ),
+        (
+            "fn f(t: (Int, Bool)) -> Bool ensures result { t.1 }",
+            "E4008 'f' can return a value that breaks `result`: `false` for `t = (_, false)`",
+        ),
+        (
+            "fn f(x: Int) -> (Int, Int) ensures result.1 != 3 { (x, x) }",
+            "E4008 'f' can return a value that breaks `result.1 != 3`: `result.1 = 3` for `x = 3`",
+        ),
+        (
+            "fn f(n: Int) -> Span { Span { low: n, high: 5 } }",
+            "E4008 'Span' has the invariant `low <= high`, but `low` is `6` and `high` is `5` here for `n = 6`",
+        ),
+        (
+            "fn f(n: Int) -> Int { let mut s = Span { low: 0, high: 5 }; s.low = n; s.low }",
+            "E4008 'Span' has the invariant `low <= high`, but `low` is `6` and `high` is `5` here for `n = 6`",
+        ),
+        // The method changes a part of the struct.
+        (
+            "fn f(n: Int) -> Int requires n < 6 { let mut r = Room { span: Span { low: 0, high: 5 }, id: 3 }; r.span.shift(n); 0 }",
+            "E4008 'Room' has the invariant `id != span.low`, but `id` is `3` and `span.low` is `3` here for `n = 3`",
+        ),
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
 fn an_unknown_value_leaves_the_check_and_is_named() {
     let call = "E4003 'pos' requires `x >= 0`, which stays a runtime check for this call; the solver does not know";
     let clause = "E4003 ensures contract for 'f' kept as residual runtime obligation;";
@@ -182,7 +266,7 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
             format!("{call} the value of `k`"),
         ),
         (
-            "fn f(r: Ref[Int]) -> Int requires *r > 0 { pos(*r) }",
+            "fn f(r: RefMut[Int]) -> Int requires *r > 0 { pos(*r) }",
             format!("{call} the value of `*r`"),
         ),
         (
@@ -200,6 +284,19 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
         (
             "fn f(a: Int) -> Int ensures result + 1 > a { a }",
             format!("{clause} the solver found that the clause itself can panic"),
+        ),
+        (
+            "fn f(n: Int) -> Int requires n < 9 { pos(sum(n)) }",
+            format!("{call} what `sum(n)` does"),
+        ),
+        (
+            "fn f(p: Named) -> Bool ensures result { p.name == \"a\" }",
+            format!("{clause} the solver does not know what `p.name == \"a\"` does"),
+        ),
+        // A value that `json.decode_with` made can break its invariant.
+        (
+            "fn f(s: Span) -> Int { pos(s.size()) }",
+            "E4003 'pos' requires `x >= 0`, which stays a runtime check for this call; the solver does not rely on the invariant of an argument".to_string(),
         ),
     ];
     let cases = cases

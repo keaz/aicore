@@ -125,7 +125,7 @@ pub fn check_calls(
             ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => Vec::new(),
         };
         for call in broken {
-            let callee_file = files.of_function(call.callee.symbol);
+            let callee_file = files.of_symbol(call.callee.symbol);
             diagnostics.push(broken_call_error(&call, files.of_item(index), callee_file));
         }
     }
@@ -147,11 +147,12 @@ impl<'a> SourceFiles<'a> {
         file_for_module(self.module_files, &module_name, self.file)
     }
 
-    /// The file of the function or method `symbol`.
-    fn of_function(self, symbol: ir::SymbolId) -> &'a str {
+    /// The file of the function, method or struct `symbol`.
+    fn of_symbol(self, symbol: ir::SymbolId) -> &'a str {
         let declares = |item: &ir::Item| match item {
             ir::Item::Function(func) => func.symbol == symbol,
             ir::Item::Impl(def) => def.methods.iter().any(|method| method.symbol == symbol),
+            ir::Item::Struct(def) => def.symbol == symbol,
             _ => false,
         };
         let item = self.program.items.iter().position(declares);
@@ -208,101 +209,133 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
 }
 
 fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
-    let Finding {
-        func,
-        place,
-        clause,
-        verdict,
-    } = finding;
-    let file = files.of_function(func.symbol);
-    let (span, callee) = match place {
-        Place::Return => (clause.span, None),
-        Place::Call { span, callee, .. } => (*span, Some(callee)),
+    let file = files.of_symbol(finding.func.symbol);
+    let name = &finding.func.name;
+    let text = text::expr(finding.clause);
+    let span = match finding.place {
+        Place::Return => finding.clause.span,
+        Place::Call { span, .. } | Place::Struct { span, .. } => span,
     };
-    let text = text::expr(clause);
-    let (example, other) = match (verdict, callee) {
-        (Verdict::Proved, None) => {
-            let name = &func.name;
-            let message = format!(
-                "ensures contract for '{name}' is proved by the solver; the check at run time stays"
-            );
-            return discharge_note(file, span, message);
+    let stays = "the check at run time stays";
+    match (&finding.verdict, finding.place) {
+        (Verdict::Proved, Place::Return) => discharge_note(
+            file,
+            span,
+            format!("ensures contract for '{name}' is proved by the solver; {stays}"),
+        ),
+        (Verdict::Proved, Place::Call { callee, .. }) => discharge_note(
+            file,
+            span,
+            format!(
+                "this call always fulfills `{text}`, which '{}' requires; the solver proved it, \
+                 and {stays}",
+                callee.name
+            ),
+        ),
+        (Verdict::Proved, Place::Struct { owner, .. }) => discharge_note(
+            file,
+            span,
+            format!(
+                "the invariant `{text}` of '{}' is always true here; the solver proved it, and \
+                 {stays}",
+                owner.name
+            ),
+        ),
+        (Verdict::Open(reason), Place::Return) => residual_note(
+            file,
+            span,
+            format!("ensures contract for '{name}' kept as residual runtime obligation; {reason}"),
+        ),
+        (Verdict::Open(reason), Place::Call { callee, .. }) => residual_note(
+            file,
+            span,
+            format!(
+                "'{}' requires `{text}`, which stays a runtime check for this call; {reason}",
+                callee.name
+            ),
+        ),
+        (Verdict::Open(reason), Place::Struct { owner, .. }) => residual_note(
+            file,
+            span,
+            format!(
+                "the invariant `{text}` of '{}' stays a runtime check here; {reason}",
+                owner.name
+            ),
+        ),
+        (Verdict::Broken(example), Place::Return) => {
+            broken_ensures_error(finding, example, &text, file)
         }
-        (Verdict::Proved, Some(callee)) => {
-            let name = &callee.name;
-            let message = format!(
-                "this call always fulfills `{text}`, which '{name}' requires; the solver proved it, \
-                 and the check at run time stays"
-            );
-            return discharge_note(file, span, message);
-        }
-        (Verdict::Open(reason), None) => {
-            let name = &func.name;
-            let message = format!(
-                "ensures contract for '{name}' kept as residual runtime obligation; {reason}"
-            );
-            return residual_note(file, span, message);
-        }
-        (Verdict::Open(reason), Some(callee)) => {
-            let name = &callee.name;
-            let message = format!(
-                "'{name}' requires `{text}`, which stays a runtime check for this call; {reason}"
-            );
-            return residual_note(file, span, message);
-        }
-        (Verdict::Broken(example), callee) => (example, callee),
-    };
-    let args = match example.args.as_slice() {
-        [] => String::new(),
-        args => format!(" for {}", solver::list(args)),
-    };
-    let (mut diagnostic, related) = match other {
-        None => {
-            let result = example.values.iter().find(|(name, _)| name == "result");
-            let result = result.map_or(String::new(), |(_, value)| format!(" `{value}`"));
-            let found = match format!("{result}{args}") {
-                found if found.is_empty() => found,
-                found => format!(":{found}"),
-            };
-            let message = format!(
-                "'{}' can return a value that breaks `{text}`{found}",
-                func.name
-            );
-            let help = "return another value on this path, exclude the arguments that lead to it \
-                        with `requires`, or change the clause";
-            let label = "this result breaks the clause";
-            let related = example.result.map(|span| (file, span, label));
-            let diagnostic = Diagnostic::error("E4008", message, file, span).with_help(help);
-            (diagnostic, related)
-        }
-        Some(callee) => {
-            let values = match example.values.as_slice() {
-                [] => "which is false here".to_string(),
-                values => {
-                    let values = values.iter();
-                    let values = values.map(|(name, value)| format!("`{name}` is `{value}`"));
-                    format!("but {} here", values.collect::<Vec<_>>().join(" and "))
-                }
-            };
-            let message = format!("'{}' requires `{text}`, {values}{args}", callee.name);
+        (Verdict::Broken(example), Place::Call { callee, .. }) => {
             let help = "call it only when the arguments fit, or exclude the arguments that lead \
                         here with a `requires` clause";
+            let values = example_text(example);
+            let message = format!("'{}' requires `{text}`, {values}", callee.name);
+            let clause_file = files.of_symbol(callee.symbol);
             let label = "the call can break this clause";
-            let related = Some((files.of_function(callee.symbol), clause.span, label));
-            let diagnostic = Diagnostic::error("E4007", message, file, span).with_help(help);
-            (diagnostic, related)
+            let error = Diagnostic::error("E4007", message, file, span).with_help(help);
+            with_place(error, clause_file, finding.clause.span, label)
         }
+        (Verdict::Broken(example), Place::Struct { owner, .. }) => {
+            let help = "make the struct only with values that fit, or exclude the arguments that \
+                        lead here with a `requires` clause";
+            let values = example_text(example);
+            let message = format!("'{}' has the invariant `{text}`, {values}", owner.name);
+            let clause_file = files.of_symbol(owner.symbol);
+            let label = "this invariant can be false";
+            let error = Diagnostic::error("E4008", message, file, span).with_help(help);
+            with_place(error, clause_file, finding.clause.span, label)
+        }
+    }
+}
+
+/// "but `x` is `-4` here for `n = -1`".
+fn example_text(example: &solver::BrokenExample) -> String {
+    let values = example.values.iter();
+    let values = values.map(|(name, value)| format!("`{name}` is `{value}`"));
+    let values = match values.collect::<Vec<_>>().join(" and ") {
+        values if values.is_empty() => "which is false here".to_string(),
+        values => format!("but {values} here"),
     };
-    diagnostic
-        .spans
-        .extend(related.map(|(file, span, label)| DiagnosticSpan {
-            file: file.to_string(),
-            start: span.start,
-            end: span.end,
-            label: Some(label.to_string()),
-            ..DiagnosticSpan::default()
-        }));
-    diagnostic
+    match example.args.as_slice() {
+        [] => values,
+        args => format!("{values} for {}", solver::list(args)),
+    }
+}
+
+fn broken_ensures_error(
+    finding: &Finding,
+    example: &solver::BrokenExample,
+    text: &str,
+    file: &str,
+) -> Diagnostic {
+    let results = example.values.iter().filter_map(|(name, value)| {
+        let part = name.strip_prefix("result")?;
+        match part.chars().next() {
+            None => Some(format!("`{value}`")),
+            Some('.') => Some(format!("`{name} = {value}`")),
+            Some(_) => None,
+        }
+    });
+    let results = results.collect::<Vec<_>>().join(" and ");
+    let args = match example.args.as_slice() {
+        [] => String::new(),
+        args => format!("for {}", solver::list(args)),
+    };
+    let found = [results, args].join(" ");
+    let found = match found.trim() {
+        "" => String::new(),
+        found => format!(": {found}"),
+    };
+    let name = &finding.func.name;
+    let message = format!("'{name}' can return a value that breaks `{text}`{found}");
+    let error = Diagnostic::error("E4008", message, file, finding.clause.span).with_help(
+        "return another value on this path, exclude the arguments that lead to it with \
+         `requires`, or change the clause",
+    );
+    match example.result {
+        Some(span) => with_place(error, file, span, "this result breaks the clause"),
+        None => error,
+    }
 }
 
 fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) -> Diagnostic {
@@ -314,18 +347,20 @@ fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) ->
         true => "which is never true for this call".to_string(),
         false => format!("but {values} here"),
     };
-    let mut diagnostic = Diagnostic::error(
-        "E4006",
-        format!("'{}' requires `{clause}`, {reason}", call.callee.name),
-        file,
-        call.span,
-    )
-    .with_help("this call always panics; pass other arguments, or call it only when they fit");
+    let message = format!("'{}' requires `{clause}`, {reason}", call.callee.name);
+    let error = Diagnostic::error("E4006", message, file, call.span)
+        .with_help("this call always panics; pass other arguments, or call it only when they fit");
+    let label = "the call breaks this clause";
+    with_place(error, callee_file, call.clause.span, label)
+}
+
+/// `diagnostic` with a second place.
+fn with_place(mut diagnostic: Diagnostic, file: &str, span: Span, label: &str) -> Diagnostic {
     diagnostic.spans.push(DiagnosticSpan {
-        file: callee_file.to_string(),
-        start: call.clause.span.start,
-        end: call.clause.span.end,
-        label: Some("the call breaks this clause".to_string()),
+        file: file.to_string(),
+        start: span.start,
+        end: span.end,
+        label: Some(label.to_string()),
         ..DiagnosticSpan::default()
     });
     diagnostic

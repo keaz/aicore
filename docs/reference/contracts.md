@@ -110,7 +110,7 @@ Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls
 
 ## The solver
 
-`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, and about each call of a function with `requires` clauses.
+`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, and about each place that makes or changes a struct with an `invariant`.
 
 ```aic
 fn largest(a: Int, b: Int) -> Int ensures result >= a && result >= b {
@@ -130,8 +130,36 @@ error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1
 ```
 
 - **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `aic build` does not use the solver: the same source gives the same program with and without `z3`.
-- **Broken** (`E4007` for a call, `E4008` for an `ensures` clause): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
+- **Broken** (`E4007` for a call, `E4008` for an `ensures` clause or an invariant): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
 - **Open** (`E4003`): the clause stays a check at run time, and the note says what the solver does not know, for example "the value of `k`".
+
+The solver knows integers, `Bool`, structs, tuples, enums, `Option` and `Result`, with their parts, `match`, `?` and the changes of `mut` names:
+
+```aic
+struct Account { balance: Int, limit: Int } invariant balance >= 0 - limit
+
+impl Account {
+    fn pay(&mut self, amount: Int) -> () requires amount > 0 {
+        self.balance = self.balance - amount;
+    }
+}
+
+fn first_payment(amount: Option[Int]) -> Int {
+    let mut account = Account { balance: 0, limit: 100 };
+    match amount { Some(value) if value > 0 => account.pay(value), _ => () };
+    account.balance
+}
+
+fn main() -> Int { first_payment(Some(20)) }
+```
+
+```text
+error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance` is `-1` and `limit` is `0` here for `self = Account { balance: 0, limit: 0 }` and `amount = 1`
+```
+
+- After a call, the solver knows the `requires` and `ensures` clauses of the function. It also looks into the body when this is short and has no loop, no closure and no recursion. An `ensures` clause says what callers can count on when the body is longer.
+- An invariant is no fact about an argument: a value that `json.decode_with` made can break it. A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
+- A part of an argument that has no role in an example is `..` or `_`: `Account { balance: -1, .. }`.
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
 
@@ -145,5 +173,5 @@ A `requires` clause itself keeps its note `E4003`: whether it is true depends on
 - `E4005`: statically discharged obligation (note)
 - `E4006`: a call that always breaks a `requires` clause
 - `E4007`: a call that can break a `requires` clause, with an example (`--solver`)
-- `E4008`: an `ensures` clause that can be false, with an example (`--solver`)
+- `E4008`: an `ensures` clause or an invariant that can be false, with an example (`--solver`)
 - `E4009`: `--solver` without `z3` 5.5.0

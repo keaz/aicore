@@ -6,31 +6,35 @@
 //! walk does not know the value of gets a new free name, so the solver tries each
 //! value of its type.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::program::{Constant, Type, TypedProgram};
-use super::terms::{Term, Terms, Unknown};
-use super::Place;
+use self::values::{number, Source};
+use super::program::{Constant, Data, Type, TypeArgs, TypedProgram};
+use super::terms::{Domain, Term, Terms, Unknown};
+use super::{Contract, Place};
 use crate::ast::{
-    BinOp, IntPatternValue as ExactInt, RangeBound, UnaryOp, CAST_BUILTIN_PREFIX,
-    FOR_RANGE_STEP_BUILTIN,
+    BinOp, IntPatternValue as ExactInt, UnaryOp, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN,
+    REFERENCE_FIELD,
 };
 use crate::const_eval::IntKind;
 use crate::contracts::calls::all_args;
 use crate::contracts::text;
 use crate::ir;
+use crate::ownership::FOR_ITERATOR;
+use crate::span::Span;
 use crate::totality::{for_each_child, range_for_loop, Child};
+
+mod values;
+
+pub(super) use self::values::Value;
 
 /// A longer expression is cut in a message.
 const MAX_TEXT: usize = 60;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Value {
-    Int { term: Term, kind: IntKind },
-    Bool(Term),
-    Unit,
-    Other,
-}
+/// The most expressions in the body of a function that the walk puts in the place
+/// of a call.
+const MAX_INLINED: usize = 200;
+/// The most expressions that all calls in one function bring in.
+const MAX_INLINED_IN_ALL: usize = 5_000;
 
 /// A name that the program can use at a place.
 #[derive(Debug, Clone)]
@@ -76,9 +80,12 @@ pub(super) struct Obligation<'p> {
 /// The questions about one function.
 pub(super) struct Questions<'p> {
     pub(super) terms: Terms,
-    /// The parameters of the function. A parameter without a term has a type that
-    /// the solver knows nothing about.
-    pub(super) params: Vec<(&'p ir::Param, Type, Option<Term>)>,
+    /// The parameters of the function, with free names for their parts.
+    pub(super) params: Vec<(&'p ir::Param, Value)>,
+    /// True when the invariants of all structs in the parameters are true. This is
+    /// no fact for a proof: a caller that stops a panic can keep a struct whose
+    /// invariant is false.
+    pub(super) invariants: Term,
     pub(super) obligations: Vec<Obligation<'p>>,
 }
 
@@ -86,7 +93,7 @@ pub(super) struct Questions<'p> {
 /// knows about.
 pub(super) fn questions<'p>(
     program: &TypedProgram<'p>,
-    is_proved: &dyn Fn(&'p ir::Function, &'p ir::Expr) -> bool,
+    is_proved: &dyn Fn(Contract<'p>, &'p ir::Expr) -> bool,
     func: &'p ir::Function,
 ) -> Questions<'p> {
     let mut walk = Walk {
@@ -101,27 +108,36 @@ pub(super) fn questions<'p>(
         loops: Vec::new(),
         obligations: Vec::new(),
         awaited: None,
-        return_type: program.type_with_id(func.ret_type),
+        return_type: program.type_with_id(func.ret_type, &TypeArgs::new()),
+        type_args: TypeArgs::new(),
         is_inside_call: false,
+        open_functions: vec![func.symbol],
+        inlined_call: None,
+        room: MAX_INLINED_IN_ALL,
+        sizes: BTreeMap::new(),
     };
     let mut params = Vec::new();
+    let mut invariants = Term::Bool(true);
     for param in &func.params {
-        let ty = program.type_with_id(param.ty);
-        let (value, term) = walk.input(ty);
-        params.push((param, ty, term));
-        walk.bind_param(param, value);
+        let ty = program.type_with_id(param.ty, &walk.type_args);
+        let value = walk.fresh(&ty, &Source::Argument);
+        let are_true = walk.invariants(&value);
+        invariants = walk.terms.and(invariants, are_true);
+        params.push((param, value.clone()));
+        walk.bind(&param.name, value, param.mutable_receiver);
     }
     walk.function(func);
     Questions {
         terms: walk.terms,
         params,
+        invariants,
         obligations: walk.obligations,
     }
 }
 
 struct Walk<'p, 'c> {
     program: &'c TypedProgram<'p>,
-    is_proved: &'c dyn Fn(&'p ir::Function, &'p ir::Expr) -> bool,
+    is_proved: &'c dyn Fn(Contract<'p>, &'p ir::Expr) -> bool,
     terms: Terms,
     /// `None` when the program cannot get to the present place.
     state: Option<State>,
@@ -131,9 +147,19 @@ struct Walk<'p, 'c> {
     /// The operand of the last `await`.
     awaited: Option<ir::NodeId>,
     return_type: Type,
-    /// The walk is in a contract of a called function. That function has the
-    /// obligations there.
+    /// The types behind the type parameters of the present function.
+    type_args: TypeArgs,
+    /// The walk is in the contract or the body of a called function. That function
+    /// has the obligations there.
     is_inside_call: bool,
+    /// The functions whose bodies the walk is in.
+    open_functions: Vec<ir::SymbolId>,
+    /// The call in the function of the question whose body the walk is in.
+    inlined_call: Option<String>,
+    /// How many expressions of called functions the walk can still go through.
+    room: usize,
+    /// How many expressions a function has. `None` when it stays a call.
+    sizes: BTreeMap<ir::SymbolId, Option<usize>>,
 }
 
 impl<'p> Walk<'p, '_> {
@@ -141,20 +167,19 @@ impl<'p> Walk<'p, '_> {
         for clause in func.requires_clauses() {
             self.require(clause, None);
         }
-        let Some(start) = self.state.clone() else {
+        if self.state.is_none() {
             return;
-        };
+        }
         let result = self.block(&func.body);
         self.return_value(result, func.body.tail.as_deref());
         let clauses = func.ensures_clauses();
         for exit in std::mem::take(&mut self.returns) {
-            self.state = Some(State {
-                path: exit.state.path,
-                locals: start.locals.clone(),
-            });
+            self.state = Some(exit.state);
+            // The parameters. Only `&mut self` can have another value now.
+            self.leave_scope(func.params.len());
             self.bind("result", exit.value, false);
             for clause in &clauses {
-                let is_proved = (self.is_proved)(func, clause);
+                let is_proved = (self.is_proved)(Contract::Function(func), clause);
                 self.require(clause, (!is_proved).then_some(Place::Return));
             }
         }
@@ -178,14 +203,10 @@ impl<'p> Walk<'p, '_> {
         let is_false = self.terms.not(value);
         let is_broken = self.terms.and(after, is_false);
         // The program gets to the clause on more than one way.
-        let known = self.obligations.iter_mut().find(|known| {
-            let is_same_place = match (known.place, place) {
-                (Place::Call { node: a, .. }, Place::Call { node: b, .. }) => a == b,
-                (Place::Return, Place::Return) => true,
-                _ => false,
-            };
-            is_same_place && std::ptr::eq(known.clause, clause)
-        });
+        let known = self
+            .obligations
+            .iter_mut()
+            .find(|known| known.place.site() == place.site() && std::ptr::eq(known.clause, clause));
         match known {
             Some(known) => {
                 known.is_open = self.terms.or(known.is_open, is_open);
@@ -253,24 +274,6 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    fn choose(&mut self, cond: Term, a: Value, b: Value) -> Value {
-        match (a, b) {
-            (
-                Value::Int { term: a, kind },
-                Value::Int {
-                    term: b,
-                    kind: other,
-                },
-            ) if kind == other => {
-                let term = self.terms.choose(cond, a, b);
-                Value::Int { term, kind }
-            }
-            (Value::Bool(a), Value::Bool(b)) => Value::Bool(self.terms.choose(cond, a, b)),
-            (Value::Unit, Value::Unit) => Value::Unit,
-            _ => Value::Other,
-        }
-    }
-
     fn bind(&mut self, name: &str, value: Value, is_mutable: bool) {
         if let Some(state) = &mut self.state {
             state.locals.push(Local {
@@ -279,13 +282,6 @@ impl<'p> Walk<'p, '_> {
                 is_mutable,
                 is_shared: false,
             });
-        }
-    }
-
-    fn bind_param(&mut self, param: &ir::Param, value: Value) {
-        self.bind(&param.name, value, param.mutable_receiver);
-        if param.mutable_receiver {
-            self.share(Some(&param.name));
         }
     }
 
@@ -304,65 +300,56 @@ impl<'p> Walk<'p, '_> {
         locals.iter_mut().rev().find(|local| local.name == name)
     }
 
-    /// A new value of the type `ty`, with its term.
-    fn input(&mut self, ty: Type) -> (Value, Option<Term>) {
-        match ty {
-            Type::Int(kind) => {
-                let term = self.terms.input(Some(kind));
-                (Value::Int { term, kind }, Some(term))
-            }
-            Type::Bool => {
-                let term = self.terms.input(None);
-                (Value::Bool(term), Some(term))
-            }
-            Type::Unit => (Value::Unit, None),
-            Type::Never | Type::Other => (Value::Other, None),
+    fn type_of(&self, expr: &ir::Expr) -> Type {
+        self.program.type_of(expr, &self.type_args)
+    }
+
+    fn type_with_id(&self, id: ir::TypeId) -> Type {
+        self.program.type_with_id(id, &self.type_args)
+    }
+
+    /// The source of the value of `text`. A message is about code that the reader
+    /// sees in the function, so inside of another function it is the call.
+    fn place(&self, text: String) -> Source {
+        match &self.inlined_call {
+            Some(call) => Source::Code(call.clone()),
+            None => Source::Place(text),
         }
     }
 
     /// Any value of the type `ty`, for the expression `text`.
-    fn any(&mut self, ty: Type, text: &str) -> Value {
-        let what = format!("the value of `{text}`");
-        match ty {
-            Type::Int(kind) => {
-                let term = self.terms.unknown(Some(kind), Unknown { what });
-                Value::Int { term, kind }
-            }
-            Type::Bool => Value::Bool(self.terms.unknown(None, Unknown { what })),
-            Type::Unit => Value::Unit,
-            Type::Never | Type::Other => Value::Other,
-        }
+    fn any(&mut self, ty: &Type, text: &str) -> Value {
+        let source = self.place(text.to_string());
+        self.fresh(ty, &source)
     }
 
     /// Any value of the type of `expr`.
     fn unknown(&mut self, expr: &ir::Expr) -> Value {
-        let ty = self.program.type_of(expr);
-        self.any(ty, &short_text(expr))
+        self.any(&self.type_of(expr), &short_text(expr))
     }
 
     /// Any value of the type of `expr`, when its code returns at all.
     fn unknown_code(&mut self, expr: &ir::Expr) -> Value {
-        let ty = self.program.type_of(expr);
+        let ty = self.type_of(expr);
         self.may_return(expr);
         if ty == Type::Never {
             self.state = None;
         }
-        self.any(ty, &short_text(expr))
+        self.any(&ty, &short_text(expr))
     }
 
     fn may_return(&mut self, expr: &ir::Expr) {
-        let what = format!("what `{}` does", short_text(expr));
-        let returns = self.terms.unknown(None, Unknown { what });
+        let code = self.inlined_call.clone();
+        let code = code.unwrap_or_else(|| short_text(expr));
+        let what = format!("what `{code}` does");
+        let returns = self.terms.free(Domain::Bool, Some(Unknown { what }));
         self.assume(returns);
     }
 
-    /// `value` in a place of the type `ty`.
-    fn converted(&mut self, value: Value, ty: Type, expr: &ir::Expr) -> Value {
-        match (value, ty) {
-            (Value::Int { term, .. }, Type::Int(kind)) => Value::Int { term, kind },
-            (Value::Bool(_), Type::Bool) | (Value::Unit, Type::Unit) => value,
-            _ => self.any(ty, &short_text(expr)),
-        }
+    /// The `value` of `expr` in a place of the type `ty`.
+    fn moved(&mut self, value: Value, ty: &Type, expr: &ir::Expr) -> Value {
+        let source = self.place(short_text(expr));
+        self.converted(value, ty, &source)
     }
 
     fn block(&mut self, block: &'p ir::Block) -> Value {
@@ -394,15 +381,15 @@ impl<'p> Walk<'p, '_> {
             } => {
                 let mut value = self.value(expr);
                 let ty = match ty {
-                    Some(ty) => self.program.type_with_id(*ty),
-                    None => match self.program.type_of_binding(*symbol) {
-                        Type::Other => type_of(value),
+                    Some(ty) => self.type_with_id(*ty),
+                    None => match self.program.type_of_binding(*symbol, &self.type_args) {
+                        Type::Other => value.ty(),
                         ty => ty,
                     },
                 };
-                value = self.converted(value, ty, expr);
+                value = self.moved(value, &ty, expr);
                 if let Some(pattern) = pattern {
-                    self.pattern(pattern, value);
+                    self.pattern(pattern, value.clone());
                 }
                 self.bind(name, value, *mutable);
             }
@@ -411,29 +398,8 @@ impl<'p> Walk<'p, '_> {
                 path,
                 op,
                 expr,
-                ..
-            } => {
-                let new = self.value(expr);
-                let writes_target = names_written(self.program, expr).contains(target.as_str());
-                let Some(local) = self.local(target).filter(|_| path.is_empty()) else {
-                    return;
-                };
-                let old = local.value;
-                let value = match (op, old) {
-                    (_, Value::Other) => Value::Other,
-                    (Some(op), Value::Int { kind, .. }) => {
-                        match self.operation(*op, old, new, expr) {
-                            Some(value) if !writes_target => value,
-                            _ => self.any(Type::Int(kind), target),
-                        }
-                    }
-                    (Some(_), _) => self.any(type_of(old), target),
-                    (None, _) => self.converted(new, type_of(old), expr),
-                };
-                if let Some(local) = self.local(target) {
-                    local.value = value;
-                }
-            }
+                span,
+            } => self.assign(target, path, *op, expr, *span),
             ir::Stmt::Expr { expr, .. } => {
                 self.value(expr);
             }
@@ -445,6 +411,105 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
+    fn assign(
+        &mut self,
+        target: &'p str,
+        path: &[ir::PlaceProjection],
+        op: Option<BinOp>,
+        expr: &'p ir::Expr,
+        span: Span,
+    ) {
+        let new = self.value(expr);
+        let writes_target = names_written(self.program, expr).contains(target);
+        let path = path.iter().map(|step| match step {
+            ir::PlaceProjection::Field { name, .. } => name.clone(),
+            // The walk knows nothing about elements.
+            ir::PlaceProjection::Index { .. } => "[]".to_string(),
+        });
+        let path = path.collect::<Vec<_>>();
+        let place = [&[target.to_string()], path.as_slice()].concat().join(".");
+        let old = self.local(target).and_then(|local| local.value.part(&path));
+        let Some(old) = old.cloned() else {
+            return;
+        };
+        let ty = old.ty();
+        let value = match (op, old) {
+            (_, Value::Other) => return,
+            (Some(op), old @ Value::Int { .. }) => match self.operation(op, old, new, expr) {
+                Some(value) if !writes_target => value,
+                _ => self.any(&ty, &place),
+            },
+            (Some(_), _) => self.any(&ty, &place),
+            (None, _) => self.moved(new, &ty, expr),
+        };
+        self.write(target, &path, value, expr, span);
+    }
+
+    /// The program writes `value` to the part of `name` at the end of `path`. The
+    /// write has the node of `source`.
+    fn write(
+        &mut self,
+        name: &str,
+        path: &[String],
+        value: Value,
+        source: &'p ir::Expr,
+        span: Span,
+    ) {
+        if let Some(local) = self.local(name) {
+            local.value.set(path, value);
+        }
+        // The program checks the structs around the place, from the inside out.
+        for length in (0..path.len()).rev() {
+            let whole = self.name(name, source);
+            if let Some(around) = whole.part(&path[..length]).cloned() {
+                self.check_invariant(&around, source.node, span, true);
+            }
+        }
+    }
+
+    /// The program checks the invariant of the struct `value` at `node`.
+    fn check_invariant(&mut self, value: &Value, node: ir::NodeId, span: Span, is_write: bool) {
+        let Value::Struct { ty, fields } = value else {
+            return;
+        };
+        let Some((owner, clause)) = self.program.invariant(ty) else {
+            return;
+        };
+        let is_proved = (self.is_proved)(Contract::Struct(owner), clause);
+        let is_question = !self.is_inside_call && !is_proved;
+        let place = is_question.then_some(Place::Struct {
+            node,
+            span,
+            is_write,
+            owner,
+        });
+        let args = self.program.args_of(owner, ty);
+        self.with_names(fields.clone(), args, |walk| walk.require(clause, place));
+    }
+
+    /// Runs `work` in other code, which sees only `names`.
+    fn with_names<R>(
+        &mut self,
+        names: Vec<(String, Value)>,
+        args: TypeArgs,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let state = self.state.as_mut();
+        let locals = state.map_or(Vec::new(), |state| std::mem::take(&mut state.locals));
+        for (name, value) in names {
+            self.bind(&name, value, false);
+        }
+        let args = std::mem::replace(&mut self.type_args, args);
+        let was_inside = std::mem::replace(&mut self.is_inside_call, true);
+        let result = work(self);
+        self.is_inside_call = was_inside;
+        self.type_args = args;
+        if let Some(state) = &mut self.state {
+            state.locals = locals;
+        }
+        result
+    }
+
     fn return_expr(&mut self, expr: Option<&'p ir::Expr>) {
         let value = expr.map_or(Value::Unit, |expr| self.value(expr));
         self.return_value(value, expr);
@@ -453,7 +518,7 @@ impl<'p> Walk<'p, '_> {
     /// The function returns `value`, which `expr` gives.
     fn return_value(&mut self, value: Value, expr: Option<&ir::Expr>) {
         let value = match expr {
-            Some(expr) => self.converted(value, self.return_type, expr),
+            Some(expr) => self.moved(value, &self.return_type.clone(), expr),
             None => value,
         };
         self.returns.extend({
@@ -465,7 +530,7 @@ impl<'p> Walk<'p, '_> {
     /// The value of `expr` as a condition.
     fn condition(&mut self, expr: &'p ir::Expr) -> Term {
         let value = self.value(expr);
-        match self.converted(value, Type::Bool, expr) {
+        match self.moved(value, &Type::Bool, expr) {
             Value::Bool(term) => term,
             _ => unreachable!("a `Bool`"),
         }
@@ -476,7 +541,7 @@ impl<'p> Walk<'p, '_> {
             return Value::Other;
         }
         match &expr.kind {
-            ir::ExprKind::Int(value, _) => match self.program.type_of(expr) {
+            ir::ExprKind::Int(value, _) => match self.type_of(expr) {
                 Type::Int(kind) => Value::Int {
                     term: Term::Int(ExactInt::from(*value)),
                     kind,
@@ -512,26 +577,29 @@ impl<'p> Walk<'p, '_> {
                 let other = self.split(cond);
                 let mut exits = Vec::new();
                 let value = self.block(then_block);
-                exits.extend(self.exit(value));
+                exits.extend(self.exit(value, expr));
                 self.state = other;
                 let value = self.block(else_block);
-                exits.extend(self.exit(value));
+                exits.extend(self.exit(value, expr));
                 self.meet(exits)
             }
-            ir::ExprKind::Match { expr, arms } => self.match_arms(expr, arms),
+            ir::ExprKind::Match {
+                expr: matched,
+                arms,
+            } => self.match_arms(expr, matched, arms),
             ir::ExprKind::While { cond, body, label } => {
                 self.repeat(expr, Some(cond), body, label.as_ref())
             }
             ir::ExprKind::Loop { body, label } => self.repeat(expr, None, body, label.as_ref()),
             ir::ExprKind::Break { expr, label } => {
                 let value = expr.as_ref().map_or(Value::Unit, |it| self.value(it));
-                let exit = self.exit(value);
+                let state = self.state.take();
                 let is_target =
                     |frame: &&mut LoopExits| label.is_none() || frame.label == label.as_ref();
                 let frame = self.loops.iter_mut().rev().find(is_target);
-                if let (Some(frame), Some(mut exit)) = (frame, exit) {
-                    exit.state.locals.truncate(frame.scope);
-                    frame.exits.push(exit);
+                if let (Some(frame), Some(mut state)) = (frame, state) {
+                    state.locals.truncate(frame.scope);
+                    frame.exits.push(Exit { state, value });
                 }
                 Value::Other
             }
@@ -556,11 +624,17 @@ impl<'p> Walk<'p, '_> {
                 self.closure(params, body);
                 Value::Other
             }
-            ir::ExprKind::Borrow { mutable, expr } => {
+            // Nothing changes the value while a `Ref` to it is there.
+            ir::ExprKind::Borrow {
+                mutable: false,
+                expr,
+            } => self.value(expr),
+            ir::ExprKind::Borrow {
+                mutable: true,
+                expr,
+            } => {
                 self.value(expr);
-                if *mutable {
-                    self.share(root_name(expr));
-                }
+                self.share(root_name(expr));
                 Value::Other
             }
             ir::ExprKind::Await { expr: operand } => {
@@ -570,37 +644,36 @@ impl<'p> Walk<'p, '_> {
                     result => result,
                 }
             }
-            ir::ExprKind::Try { expr: operand } => {
-                self.value(operand);
-                let what = format!("the value of `{}`", short_text(operand));
-                let goes_on = self.terms.unknown(None, Unknown { what });
-                let other = self.split(goes_on);
-                let start = std::mem::replace(&mut self.state, other);
-                self.return_value(Value::Other, Some(expr));
-                self.state = start;
-                self.unknown(expr)
-            }
+            ir::ExprKind::Try { expr: operand } => self.tried(expr, operand),
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 for arg in args {
                     self.value(arg);
                 }
                 self.unknown_code(expr)
             }
-            ir::ExprKind::StructInit { fields, .. } => {
-                for (_, value, _) in fields {
-                    self.value(value);
+            ir::ExprKind::StructInit { fields, .. } => self.struct_literal(expr, fields),
+            ir::ExprKind::FieldAccess { base, field } => {
+                let base = self.value(base);
+                let part = match field.as_str() {
+                    // The value of a `Ref` stands for the value behind it.
+                    REFERENCE_FIELD => Some(&base),
+                    _ => base.part(std::slice::from_ref(field)),
+                };
+                match part {
+                    None | Some(Value::Other) => self.unknown(expr),
+                    Some(part) => part.clone(),
                 }
-                Value::Other
-            }
-            ir::ExprKind::FieldAccess { base, .. } => {
-                self.value(base);
-                self.unknown(expr)
             }
         }
     }
 
-    /// Ends the present way with `value`.
-    fn exit(&mut self, value: Value) -> Option<Exit> {
+    /// Ends the present way through `expr` with `value`.
+    fn exit(&mut self, value: Value, expr: &ir::Expr) -> Option<Exit> {
+        // Each way can know only a part of a type: `Ok(1)` and `Err(true)`.
+        let value = match self.type_of(expr) {
+            ty @ Type::Data(_) => self.moved(value, &ty, expr),
+            _ => value,
+        };
         let state = self.state.take()?;
         Some(Exit { state, value })
     }
@@ -614,24 +687,98 @@ impl<'p> Walk<'p, '_> {
 
     fn name(&mut self, name: &str, expr: &ir::Expr) -> Value {
         if let Some(local) = self.local(name) {
-            let (value, is_shared) = (local.value, local.is_shared);
+            let (value, is_shared) = (local.value.clone(), local.is_shared);
             return match is_shared {
-                true => self.any(type_of(value), name),
+                true => self.any(&value.ty(), name),
                 false => value,
             };
         }
         let Some(Constant { value, ty }) = self.program.constant(name) else {
             return self.unknown(expr);
         };
-        // The compiler works out the value of a constant, so it cannot panic.
+        let ty = self.program.type_with_id(ty, &TypeArgs::new());
+        self.constant(value, &ty, expr)
+    }
+
+    /// The `value` of a constant. The compiler works it out, so it cannot panic.
+    fn constant(&mut self, value: &'p ir::Expr, ty: &Type, expr: &ir::Expr) -> Value {
         let state = self.state.clone();
-        if let Some(state) = &mut self.state {
-            state.locals.clear();
-        }
-        let known = self.value(value);
-        let known = self.converted(known, self.program.type_with_id(ty), expr);
+        let known = self.with_names(Vec::new(), TypeArgs::new(), |walk| walk.value(value));
         self.state = state;
-        known
+        self.moved(known, ty, expr)
+    }
+
+    /// A struct or a tuple with the `fields` of a literal.
+    fn struct_literal(
+        &mut self,
+        expr: &'p ir::Expr,
+        fields: &'p [(String, ir::Expr, Span)],
+    ) -> Value {
+        let values = fields.iter().map(|(name, field, _)| {
+            let value = self.value(field);
+            (name, field, value)
+        });
+        let mut values = values.collect::<Vec<_>>();
+        if self.state.is_none() {
+            return Value::Other;
+        }
+        let Type::Data(ty) = self.type_of(expr) else {
+            return Value::Other;
+        };
+        let Data::Struct { def, fields } = self.program.data(&ty) else {
+            return Value::Other;
+        };
+        let mut parts = Vec::new();
+        for (index, (name, field_ty)) in fields.into_iter().enumerate() {
+            let default = || def?.fields.get(index)?.default_value.as_ref();
+            let given = values.iter().position(|(given, ..)| **given == name);
+            let part = match (given.map(|given| values.swap_remove(given)), default()) {
+                (Some((_, field, value)), _) => self.moved(value, &field_ty, field),
+                (None, Some(default)) => self.constant(default, &field_ty, default),
+                (None, None) => self.any(&field_ty, &name),
+            };
+            parts.push((name, part));
+        }
+        let value = Value::Struct { ty, fields: parts };
+        self.check_invariant(&value, expr.node, expr.span, false);
+        value
+    }
+
+    /// `operand?`: a `None` or an `Err` goes to the caller as it is.
+    fn tried(&mut self, expr: &'p ir::Expr, operand: &'p ir::Expr) -> Value {
+        let value = self.value(operand);
+        if self.state.is_none() {
+            return Value::Other;
+        }
+        let value = self.moved(value, &self.type_of(operand), operand);
+        let found = match &value {
+            Value::Enum { ty, variant, .. } => {
+                let index = self.program.variant(ty, "Some");
+                let index = index.or_else(|| self.program.variant(ty, "Ok"));
+                index.map(|index| (index, *variant))
+            }
+            _ => None,
+        };
+        let goes_on = match found {
+            Some((index, variant)) => self.terms.equal(variant, number(index)),
+            None => match self.any(&Type::Bool, &short_text(operand)) {
+                Value::Bool(goes_on) => goes_on,
+                _ => unreachable!("a `Bool`"),
+            },
+        };
+        let other = self.split(goes_on);
+        let start = std::mem::replace(&mut self.state, other);
+        let mut rest = value;
+        let mut inside = None;
+        if let (Value::Enum { payloads, .. }, Some((index, _))) = (&mut rest, found) {
+            inside = payloads[index].take();
+        }
+        self.return_value(rest, Some(expr));
+        self.state = start;
+        match inside {
+            None | Some(Value::Other) => self.unknown(expr),
+            Some(inside) => inside,
+        }
     }
 
     fn logic(&mut self, op: BinOp, lhs: &'p ir::Expr, rhs: &'p ir::Expr) -> Value {
@@ -645,7 +792,7 @@ impl<'p> Walk<'p, '_> {
         let right = self.condition(rhs);
         let value = Value::Bool(Term::Bool(op == BinOp::Or));
         let mut exits = Vec::new();
-        exits.extend(self.exit(Value::Bool(right)));
+        exits.extend(self.exit(Value::Bool(right), rhs));
         exits.extend(other.map(|state| Exit { state, value }));
         self.meet(exits);
         Value::Bool(match op {
@@ -670,10 +817,13 @@ impl<'p> Walk<'p, '_> {
     /// `||` are not among them.
     fn operation(&mut self, op: BinOp, a: Value, b: Value, expr: &ir::Expr) -> Option<Value> {
         match (a, b) {
-            (Value::Bool(a), Value::Bool(b)) => match op {
-                BinOp::Eq | BinOp::Ne => Some(Value::Bool(self.terms.compare(op, a, b))),
-                _ => None,
-            },
+            (a, b) if matches!(op, BinOp::Eq | BinOp::Ne) => {
+                let equal = self.equal(&a, &b)?;
+                Some(Value::Bool(match op {
+                    BinOp::Eq => equal,
+                    _ => self.terms.not(equal),
+                }))
+            }
             (Value::Int { term: a, .. }, Value::Int { term: b, .. }) if op.is_comparison() => {
                 Some(Value::Bool(self.terms.compare(op, a, b)))
             }
@@ -710,7 +860,12 @@ impl<'p> Walk<'p, '_> {
         Value::Int { term, kind }
     }
 
-    fn match_arms(&mut self, matched: &'p ir::Expr, arms: &'p [ir::MatchArm]) -> Value {
+    fn match_arms(
+        &mut self,
+        expr: &'p ir::Expr,
+        matched: &'p ir::Expr,
+        arms: &'p [ir::MatchArm],
+    ) -> Value {
         let value = self.value(matched);
         let scope = self.scope();
         let mut exits = Vec::new();
@@ -718,7 +873,7 @@ impl<'p> Walk<'p, '_> {
             if self.state.is_none() {
                 break;
             }
-            let matches = self.pattern(&arm.pattern, value);
+            let matches = self.pattern(&arm.pattern, value.clone());
             // The type checker made sure that the arms match each value.
             let is_last = index + 1 == arms.len();
             let mut rest = self.split(match is_last {
@@ -743,97 +898,10 @@ impl<'p> Walk<'p, '_> {
             }
             let result = self.value(&arm.body);
             self.leave_scope(scope);
-            exits.extend(self.exit(result));
+            exits.extend(self.exit(result, expr));
             self.state = rest;
         }
         self.meet(exits)
-    }
-
-    /// Whether `pattern` matches `value`. Its names are bound after this.
-    fn pattern(&mut self, pattern: &'p ir::Pattern, value: Value) -> Term {
-        match (&pattern.kind, value) {
-            (ir::PatternKind::Wildcard, _) => Term::Bool(true),
-            (ir::PatternKind::Var(name), _) => {
-                self.bind(name, value, false);
-                Term::Bool(true)
-            }
-            (ir::PatternKind::Binding { name, pattern }, _) => {
-                self.bind(name, value, false);
-                self.pattern(pattern, value)
-            }
-            (ir::PatternKind::Unit, _) => Term::Bool(true),
-            (ir::PatternKind::Bool(expected), Value::Bool(term)) => match expected {
-                true => term,
-                false => self.terms.not(term),
-            },
-            (ir::PatternKind::Int(expected, _), Value::Int { term, .. }) => {
-                self.terms.equal(term, Term::Int(*expected))
-            }
-            (
-                ir::PatternKind::Range {
-                    start,
-                    end,
-                    inclusive,
-                },
-                Value::Int { term, .. },
-            ) => {
-                let bound = |bound: &Option<RangeBound>| match bound {
-                    Some(RangeBound::Int(value)) => Some(Term::Int(*value)),
-                    _ => None,
-                };
-                let below = match inclusive {
-                    true => BinOp::Le,
-                    false => BinOp::Lt,
-                };
-                let mut matches = Term::Bool(true);
-                if let Some(start) = bound(start) {
-                    matches = self.terms.compare(BinOp::Le, start, term);
-                }
-                if let Some(end) = bound(end) {
-                    let is_below = self.terms.compare(below, term, end);
-                    matches = self.terms.and(matches, is_below);
-                }
-                matches
-            }
-            (ir::PatternKind::Or { patterns }, _) => {
-                let mut matches = Term::Bool(false);
-                let scope = self.scope();
-                for (index, pattern) in patterns.iter().enumerate() {
-                    let part = self.pattern(pattern, value);
-                    matches = self.terms.or(matches, part);
-                    if index + 1 < patterns.len() {
-                        self.leave_scope(scope);
-                    }
-                }
-                // Each part binds the same names, to different parts of the value.
-                if let Some(state) = &mut self.state {
-                    let names = state.locals.drain(scope..);
-                    let names = names.map(|local| local.name).collect::<Vec<_>>();
-                    for name in names {
-                        self.bind(&name, Value::Other, false);
-                    }
-                }
-                matches
-            }
-            (ir::PatternKind::Variant { args, .. }, _) => {
-                for arg in args {
-                    self.pattern(arg, Value::Other);
-                }
-                self.unknown_match()
-            }
-            (ir::PatternKind::Struct { fields, .. }, _) => {
-                for field in fields {
-                    self.pattern(&field.pattern, Value::Other);
-                }
-                self.unknown_match()
-            }
-            _ => self.unknown_match(),
-        }
-    }
-
-    fn unknown_match(&mut self) -> Term {
-        let what = "which pattern of a `match` fits".to_string();
-        self.terms.unknown(None, Unknown { what })
     }
 
     /// Walks a loop. Its state stands for the start of any round: the names that
@@ -848,7 +916,7 @@ impl<'p> Walk<'p, '_> {
         let counter = range_for_loop(body).filter(|_| cond.is_none());
         let counter = counter.filter(|it| it.terminates).map(|it| it.counter);
         let first = counter.and_then(|name| {
-            let first = self.local(&name)?.value;
+            let first = self.local(&name)?.value.clone();
             Some((name, first))
         });
         let written = names_written(self.program, expr);
@@ -861,7 +929,7 @@ impl<'p> Walk<'p, '_> {
             };
             let Local { name, value, .. } = state.locals[index].clone();
             if written.contains(name.as_str()) {
-                let value = self.any(type_of(value), &name);
+                let value = self.any(&value.ty(), &name);
                 if let Some(state) = &mut self.state {
                     state.locals[index].value = value;
                 }
@@ -869,7 +937,8 @@ impl<'p> Walk<'p, '_> {
         }
         // The counter of `for i in a..b` only grows.
         if let Some((name, Value::Int { term: first, .. })) = first {
-            if let Some(Value::Int { term, .. }) = self.local(&name).map(|it| it.value) {
+            let now = self.local(&name).map(|it| it.value.clone());
+            if let Some(Value::Int { term, .. }) = now {
                 let has_grown = self.terms.compare(BinOp::Le, first, term);
                 self.assume(has_grown);
             }
@@ -908,10 +977,8 @@ impl<'p> Walk<'p, '_> {
         }
         let start = self.state.clone();
         for param in params {
-            let ty = param
-                .ty
-                .map_or(Type::Other, |ty| self.program.type_with_id(ty));
-            let value = self.any(ty, &param.name);
+            let ty = param.ty.map_or(Type::Other, |ty| self.type_with_id(ty));
+            let value = self.any(&ty, &param.name);
             self.bind(&param.name, value, false);
         }
         let returns = std::mem::take(&mut self.returns);
@@ -933,9 +1000,6 @@ impl<'p> Walk<'p, '_> {
         match &name.kind {
             ir::ExprKind::FieldAccess { base, .. } if symbol.is_some() => {
                 values.push(self.value(base));
-                if self.program.changes_receiver(expr.node) {
-                    self.share(root_name(base));
-                }
             }
             ir::ExprKind::Var(_) => {}
             _ => {
@@ -948,10 +1012,15 @@ impl<'p> Walk<'p, '_> {
         if self.state.is_none() {
             return Value::Other;
         }
-        if let (ir::ExprKind::Var(name), None, [value]) = (&name.kind, symbol, values.as_slice()) {
-            if let Some(value) = self.builtin(name, *value) {
+        if let (ir::ExprKind::Var(name), None) = (&name.kind, symbol) {
+            if let Some(value) = self.variant_or_builtin(expr, name, args, &values) {
                 return value;
             }
+        }
+        let receiver = written_receiver(self.program, expr, name, args);
+        if receiver.is_some_and(|receiver| is_written_by(self.program, receiver, args)) {
+            // The method gets the receiver as the arguments leave it.
+            values[0] = self.any(&values[0].ty(), &short_text(expr));
         }
         let func = symbol.and_then(|symbol| self.program.function(symbol));
         // Nothing checks a contract of code that is not AICore.
@@ -960,40 +1029,71 @@ impl<'p> Walk<'p, '_> {
         let func = func.filter(is_code);
         let args = func.and_then(|func| all_args(func, name, args));
         let (Some(func), Some(args)) = (func, args) else {
+            self.share(receiver.and_then(root_name));
             return self.unknown_code(expr);
         };
         if func.is_async && !is_awaited {
             // The function does not run yet.
             return Value::Other;
         }
+        let type_args = self.program.type_args(expr.node, func, &self.type_args);
+        let is_generic = type_args.is_none();
+        let type_args = type_args.unwrap_or_default();
         let mut entry = Vec::new();
         for ((param, arg), value) in func.params.iter().zip(args).zip(values) {
-            let ty = self.program.type_with_id(param.ty);
-            entry.push((param, self.converted(value, ty, arg)));
+            let ty = self.program.type_with_id(param.ty, &type_args);
+            entry.push((param.name.clone(), self.moved(value, &ty, arg)));
         }
         let place = (!self.is_inside_call).then_some(Place::Call {
             node: expr.node,
             span: expr.span,
             callee: func,
         });
-        self.run_contract(func, &entry, None, place);
+        self.run_contract(func, &type_args, &entry, None, place);
         if self.state.is_none() {
             return Value::Other;
         }
-        if !func.is_total {
-            self.may_return(expr);
-        }
-        let ty = match self.program.type_with_id(func.ret_type) {
-            Type::Never => {
-                self.state = None;
-                return Value::Other;
-            }
-            // A type parameter.
-            Type::Other if !func.is_async => self.program.type_of(expr),
+        let ty = match self.program.type_with_id(func.ret_type, &type_args) {
+            // A type parameter that the type checker did not say.
+            Type::Other if !func.is_async => self.type_of(expr),
             ty => ty,
         };
-        let result = self.any(ty, &short_text(expr));
-        self.run_contract(func, &entry, Some(result), None);
+        let inlined = match is_generic {
+            true => None,
+            false => self.inline(func, &type_args, &entry, expr),
+        };
+        // A method can write to its receiver only when that is a place.
+        let changes = func.params.first().is_some_and(|it| it.mutable_receiver);
+        let result = match inlined {
+            Some((result, changed)) => {
+                if let (true, Some((_, value))) = (changes, entry.first_mut()) {
+                    *value = changed;
+                }
+                result
+            }
+            None => {
+                if let (true, Some((_, value))) = (changes, entry.first_mut()) {
+                    *value = self.any(&value.ty(), &short_text(expr));
+                }
+                if !func.is_total {
+                    self.may_return(expr);
+                }
+                if ty == Type::Never {
+                    self.state = None;
+                }
+                self.any(&ty, &short_text(expr))
+            }
+        };
+        self.run_contract(func, &type_args, &entry, Some(&result), None);
+        let root = receiver.and_then(root_name);
+        if let (Some(receiver), Some(root), true) = (receiver, root, self.state.is_some()) {
+            let (_, value) = entry.swap_remove(0);
+            self.write(root, &path_of(receiver), value, name, expr.span);
+            if !self.is_plain(&ty, 0) {
+                // The result can have a reference to the receiver.
+                self.share(Some(root));
+            }
+        }
         result
     }
 
@@ -1002,37 +1102,153 @@ impl<'p> Walk<'p, '_> {
     fn run_contract(
         &mut self,
         func: &'p ir::Function,
-        entry: &[(&'p ir::Param, Value)],
-        result: Option<Value>,
+        type_args: &TypeArgs,
+        entry: &[(String, Value)],
+        result: Option<&Value>,
         place: Option<Place<'p>>,
     ) {
         let clauses = match result {
             None => func.requires_clauses(),
             Some(_) => func.ensures_clauses(),
         };
-        let Some(state) = self.state.as_mut().filter(|_| !clauses.is_empty()) else {
+        if self.state.is_none() || clauses.is_empty() {
             return;
-        };
-        let locals = std::mem::take(&mut state.locals);
-        for (param, value) in entry {
-            self.bind_param(param, *value);
         }
-        if let Some(result) = result {
-            self.bind("result", result, false);
+        let mut names = entry.to_vec();
+        names.extend(result.map(|result| ("result".to_string(), result.clone())));
+        let is_proved = self.is_proved;
+        self.with_names(names, type_args.clone(), |walk| {
+            for clause in clauses {
+                let is_open = |_: &Place| !is_proved(Contract::Function(func), clause);
+                walk.require(clause, place.filter(is_open));
+            }
+        });
+    }
+
+    /// Walks the body of `func` in the place of the call `expr`. The result comes with
+    /// the last value of the first parameter, which `&mut self` can change. `None`
+    /// when both stay unknown: the function is large, has a loop or calls itself.
+    fn inline(
+        &mut self,
+        func: &'p ir::Function,
+        type_args: &TypeArgs,
+        entry: &[(String, Value)],
+        expr: &ir::Expr,
+    ) -> Option<(Value, Value)> {
+        let known = self.sizes.get(&func.symbol).copied();
+        let size = known.unwrap_or_else(|| inlined_size(func));
+        self.sizes.insert(func.symbol, size);
+        let size = size.filter(|_| !self.open_functions.contains(&func.symbol))?;
+        let locals = self.state.as_ref()?.locals.clone();
+        self.room = self.room.checked_sub(size)?;
+        self.open_functions.push(func.symbol);
+        let call = self.inlined_call.clone();
+        self.inlined_call.get_or_insert_with(|| short_text(expr));
+        let ty = self.program.type_with_id(func.ret_type, type_args);
+        let ty = std::mem::replace(&mut self.return_type, ty);
+        let returns = std::mem::take(&mut self.returns);
+        let exits = self.with_names(entry.to_vec(), type_args.clone(), |walk| {
+            let result = walk.block(&func.body);
+            walk.return_value(result, func.body.tail.as_deref());
+            std::mem::take(&mut walk.returns)
+        });
+        self.returns = returns;
+        self.return_type = ty;
+        self.inlined_call = call;
+        self.open_functions.pop();
+        let mut ways = Vec::new();
+        for Exit { state, value } in exits {
+            let State {
+                path,
+                locals: names,
+            } = state;
+            let first = match names.into_iter().next() {
+                Some(first) if first.is_shared => self.any(&first.value.ty(), &short_text(expr)),
+                Some(first) => first.value,
+                None => Value::Unit,
+            };
+            let locals = locals.clone();
+            let state = State { path, locals };
+            ways.push(Exit {
+                state,
+                value: Value::pair(value, first),
+            });
         }
-        let was_inside = std::mem::replace(&mut self.is_inside_call, true);
-        for clause in clauses {
-            self.require(clause, place.filter(|_| !(self.is_proved)(func, clause)));
-        }
-        self.is_inside_call = was_inside;
-        if let Some(state) = &mut self.state {
-            state.locals = locals;
+        Some(self.meet(ways).into_pair())
+    }
+
+    /// Whether the walk knows all parts of a value of the type `ty`, so that none of
+    /// them is a reference.
+    fn is_plain(&self, ty: &Type, depth: usize) -> bool {
+        match ty {
+            Type::Int(_) | Type::Bool | Type::Unit | Type::Never => true,
+            Type::Data(ty) if depth < 4 => match self.program.data(ty) {
+                Data::Struct { fields, .. } => {
+                    let mut fields = fields.iter();
+                    fields.all(|(_, ty)| self.is_plain(ty, depth + 1))
+                }
+                Data::Enum(variants) => {
+                    let mut payloads = variants.iter().filter_map(|(_, ty)| ty.as_ref());
+                    payloads.all(|ty| self.is_plain(ty, depth + 1))
+                }
+            },
+            Type::Data(_) | Type::Other => false,
         }
     }
 
+    /// The result of a call of `name` when it makes a variant of an enum or is a
+    /// builtin.
+    fn variant_or_builtin(
+        &mut self,
+        expr: &ir::Expr,
+        name: &str,
+        args: &[ir::Expr],
+        values: &[Value],
+    ) -> Option<Value> {
+        if self.local(name).is_some() {
+            return None;
+        }
+        if let [value] = values {
+            if let Some(value) = self.builtin(name, value) {
+                return Some(value);
+            }
+        }
+        let Type::Data(ty) = self.type_of(expr) else {
+            return None;
+        };
+        let index = self.program.variant(&ty, name)?;
+        let Data::Enum(variants) = self.program.data(&ty) else {
+            return None;
+        };
+        let payload = match (&variants[index].1, values) {
+            (None, []) => None,
+            (Some(ty), [value]) => Some(self.moved(value.clone(), ty, &args[0])),
+            // More values are a tuple.
+            (Some(Type::Data(ty)), values) => {
+                let Data::Struct { fields: types, .. } = self.program.data(ty) else {
+                    return None;
+                };
+                let mut fields = Vec::new();
+                for ((name, ty), (value, arg)) in types.iter().zip(values.iter().zip(args)) {
+                    fields.push((name.clone(), self.moved(value.clone(), ty, arg)));
+                }
+                let ty = ty.clone();
+                Some(Value::Struct { ty, fields })
+            }
+            _ => return None,
+        };
+        let mut payloads = vec![None; variants.len()];
+        payloads[index] = payload;
+        Some(Value::Enum {
+            ty,
+            variant: number(index),
+            payloads,
+        })
+    }
+
     /// The value of the builtin `name` for `value`.
-    fn builtin(&mut self, name: &str, value: Value) -> Option<Value> {
-        let Value::Int { term, kind } = value else {
+    fn builtin(&mut self, name: &str, value: &Value) -> Option<Value> {
+        let Value::Int { term, kind } = *value else {
             return None;
         };
         if let Some(target) = name.strip_prefix(CAST_BUILTIN_PREFIX) {
@@ -1049,18 +1265,16 @@ impl<'p> Walk<'p, '_> {
     }
 }
 
-fn type_of(value: Value) -> Type {
-    match value {
-        Value::Int { kind, .. } => Type::Int(kind),
-        Value::Bool(_) => Type::Bool,
-        Value::Unit => Type::Unit,
-        Value::Other => Type::Other,
-    }
-}
-
 /// `expr` as the program writes it, cut when it is long.
 fn short_text(expr: &ir::Expr) -> String {
-    let text = text::expr(expr);
+    let text = match &expr.kind {
+        // The compiler makes this call for the head of a loop.
+        ir::ExprKind::Call { callee, args, .. } if is_named(callee, FOR_ITERATOR) => {
+            let items = args.iter().map(text::expr);
+            format!("for .. in {}", items.collect::<String>())
+        }
+        _ => text::expr(expr),
+    };
     let line = text.lines().next().unwrap_or_default();
     match line.char_indices().nth(MAX_TEXT) {
         Some((end, _)) => format!("{}...", &line[..end]),
@@ -1069,12 +1283,28 @@ fn short_text(expr: &ir::Expr) -> String {
     }
 }
 
+fn is_named(callee: &ir::Expr, name: &str) -> bool {
+    matches!(&callee.kind, ir::ExprKind::Var(it) if it == name)
+}
+
 /// The variable that a place is a part of. A reference stands for another place.
-fn root_name(place: &ir::Expr) -> Option<&str> {
+pub(super) fn root_name(place: &ir::Expr) -> Option<&str> {
     match &ir::place_steps(place).last()?.kind {
         ir::ExprKind::Var(name) => Some(name),
         _ => None,
     }
+}
+
+/// The way from the variable of `place` to the place, with "[]" for an element.
+pub(super) fn path_of(place: &ir::Expr) -> Vec<String> {
+    let path = ir::place_steps(place).filter_map(|step| match &step.kind {
+        ir::ExprKind::Var(_) => None,
+        ir::ExprKind::FieldAccess { field, .. } => Some(field.clone()),
+        _ => Some("[]".to_string()),
+    });
+    let mut path = path.collect::<Vec<_>>();
+    path.reverse();
+    path
 }
 
 /// The names that `expr` can write to.
@@ -1088,15 +1318,62 @@ fn names_written<'e>(program: &TypedProgram, expr: &'e ir::Expr) -> BTreeSet<&'e
                 expr,
             } => names.extend(root_name(expr)),
             ir::ExprKind::Closure { body, .. } => names.extend(names_in_block(body)),
-            ir::ExprKind::Call { callee, .. } if program.changes_receiver(expr.node) => {
-                if let ir::ExprKind::FieldAccess { base, .. } = &callee.kind {
-                    names.extend(root_name(base));
-                }
+            ir::ExprKind::Call { callee, args, .. } => {
+                names.extend(written_receiver(program, expr, callee, args).and_then(root_name));
             }
             _ => {}
         },
     });
     names
+}
+
+/// The receiver in `value.method(..)` and `Type::method(value, ..)` when the method
+/// has a `&mut self`.
+pub(super) fn written_receiver<'e>(
+    program: &TypedProgram,
+    expr: &ir::Expr,
+    name: &'e ir::Expr,
+    args: &'e [ir::Expr],
+) -> Option<&'e ir::Expr> {
+    if !program.changes_receiver(expr.node) {
+        return None;
+    }
+    match &name.kind {
+        ir::ExprKind::FieldAccess { base, .. } => Some(base),
+        _ => args.first(),
+    }
+}
+
+/// Whether one of the `args` of a method can change its `receiver`.
+pub(super) fn is_written_by(
+    program: &TypedProgram,
+    receiver: &ir::Expr,
+    args: &[ir::Expr],
+) -> bool {
+    let is_written = |name| {
+        let mut args = args.iter();
+        args.any(|arg| names_written(program, arg).contains(name))
+    };
+    root_name(receiver).is_none_or(is_written)
+}
+
+/// How many expressions the body of `func` has. `None` when the walk does not know
+/// its result without a call.
+fn inlined_size(func: &ir::Function) -> Option<usize> {
+    let mut size = 0;
+    let mut is_simple = true;
+    each_part(Child::Block(&func.body), &mut |part| {
+        if let Part::Expr(expr) = part {
+            size += 1;
+            is_simple &= !matches!(
+                &expr.kind,
+                ir::ExprKind::While { .. }
+                    | ir::ExprKind::Loop { .. }
+                    | ir::ExprKind::Closure { .. }
+            );
+        }
+    });
+    (is_simple && size <= MAX_INLINED).then_some(size)
 }
 
 /// All names in `block`.
