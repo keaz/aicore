@@ -1,0 +1,91 @@
+// A TLS server for more than one client. The loop only accepts the connections. Each client makes
+// its handshake in a task of its own, with a time limit. So a client that connects and sends
+// nothing holds nobody else, and the server closes its connection after the limit.
+//
+// The certificate and its key are only for this example. Everybody can read them here, so never use
+// them for a real server.
+
+import std.concurrent;
+import std.io;
+import std.net;
+import std.string;
+import std.tls;
+import std.vec;
+
+fn certificate() -> String {
+    string.join(["-----BEGIN CERTIFICATE-----", "MIIBdTCCARqgAwIBAgIUHFpBzt7DH7eBmi+5utpvsVNJ+LQwCgYIKoZIzj0EAwIw", "FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyNTE5MjIxOFoYDzIxMjYxMjAx", "MTkyMjE4WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO", "PQMBBwNCAAQ50/exrxAOmY8tu6fvrUPEUMGYevtBFBRzZax16IYAFRH2uHT/iy63", "Nmu/ytTcydjU1FEM/9VHJkH0i5YtSUhco0gwRjAdBgNVHQ4EFgQUwfjbb9SQc+/+", "Us6nGXkC9jZ33J4wDwYDVR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhv", "c3QwCgYIKoZIzj0EAwIDSQAwRgIhAMZRWA6pi9SP1WnLiaIdxAkVy2LCOmPOXo15", "3bvlYqaPAiEA7raSAKluCSXLa4VHGOczwz9By8df0wY3wwFxhEV6rRg=", "-----END CERTIFICATE-----", ""], "\n")
+}
+
+fn private_key() -> String {
+    string.join(["-----BEGIN PRIVATE KEY-----", "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgU/gS16y7fBpvUEpo", "61Xlve3k7w+FMTqOcokBY4G1dO+hRANCAAQ50/exrxAOmY8tu6fvrUPEUMGYevtB", "FBRzZax16IYAFRH2uHT/iy63Nmu/ytTcydjU1FEM/9VHJkH0i5YtSUhc", "-----END PRIVATE KEY-----", ""], "\n")
+}
+
+fn server_config() -> TlsConfig {
+    TlsConfig {verify_server: false, ca_cert_pem: None, client_cert_pem: Some(certificate()), client_key_pem: Some(private_key()), server_name: None}
+}
+
+// The client trusts the certificate of this server, and checks the name in it.
+fn client_config() -> TlsConfig {
+    TlsConfig {verify_server: true, ca_cert_pem: Some(certificate()), client_cert_pem: None, client_key_pem: None, server_name: Some("localhost")}
+}
+
+fn answer(connections: Receiver[TcpStream]) -> () effects { concurrency, net } capabilities { concurrency, net } {
+    let Ok(connection) = recv(connections) else {
+        return;
+    };
+    // An error ends here: the server has closed the connection, and goes on.
+    let Ok(client) = tls_accept_stream(connection, server_config(), 2000) else {
+        return;
+    };
+    let _sent = tls_send(client, "hello over TLS");
+}
+
+fn serve(listener: TcpListener, count: Int) -> () effects { concurrency, net } capabilities { concurrency, net } {
+    for _ in 0..count {
+        let Ok(connection) = tcp_accept(listener, 10000) else {
+            return;
+        };
+        // A closure keeps what it holds. The channel gives the connection to the task for good.
+        let Ok(gives, takes) = try_buffered_channel::[TcpStream](1) else {
+            return;
+        };
+        let _sent = send(gives, connection);
+        let _task = try_spawn(|| -> () {
+            answer(takes)
+        });
+    }
+}
+
+fn greeting(address: String) -> Result[String, TlsError] effects { net } capabilities { net } {
+    let Ok(connection) = tcp_connect(address, 5000) else {
+        return Err(Io());
+    };
+    let server = tls_connect_timeout(connection, client_config(), 5000)?;
+    tls_recv(server, 64, 5000)
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else {
+        return 1;
+    };
+    let Ok(address) = tcp_local_addr(listener) else {
+        return 1;
+    };
+    let _server = try_spawn(|| -> () {
+        serve(listener, 2)
+    });
+
+    // This client is the first one, and sends nothing.
+    let Ok(silent) = tcp_connect(address, 5000) else {
+        return 1;
+    };
+    println_str(match greeting(address) {
+        Ok(text) => text,
+        Err(_) => "no greeting",
+    });
+    println_str(match tcp_recv(silent, 1, 10000) {
+        Err(ConnectionClosed) => "the silent client is out",
+        _ => "the silent client is still there",
+    });
+    0
+}

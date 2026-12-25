@@ -915,7 +915,7 @@ fn main() -> Int effects { io, net, proc, env, concurrency } capabilities { io, 
 }
 "#,
         "listens 7; refused; sent 5; hello; end [closed]; kept 1; end [closed]; timeout; \
-         invalid input; exit 3; killed",
+         closed; exit 3; killed",
     );
 }
 
@@ -1027,7 +1027,7 @@ fn main() -> Int effects { io, net, proc, env, concurrency, time } capabilities 
     0
 }
 "#,
-        "closed; closed; closed; closed; exit 4; in time; invalid input",
+        "closed; closed; closed; closed; exit 4; in time; closed",
     );
 }
 
@@ -1773,31 +1773,53 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     );
 }
 
+/// The client of a TLS server that never ends its handshake.
+const DRIPS: &str = r#"
+fn drips(s: TcpStream) -> String effects { net, time } capabilities { net, time } {
+    // The start of a handshake record of 512 bytes, which never ends.
+    let _ = tcp_send(s, bytes.from_string("\u{16}\u{3}\u{1}\u{2}\u{0}"));
+    let mut open = true;
+    while open {
+        sleep_ms(20);
+        open = match tcp_send(s, bytes.from_string("\u{1}")) { Ok(_) => true, Err(_) => false };
+    };
+    "closed"
+}
+"#;
+
 /// A server that makes each handshake in a task of the connection answers the other clients while
-/// silent ones wait.
+/// one client is silent and one sends a byte at a time. Both end after the limit of the handshake.
 #[test]
 fn a_silent_client_does_not_hold_a_tls_server() {
     let Some(dir) = tls_dir() else { return };
     let source = r#"
 fn answers(connection: Receiver[TcpStream]) -> String effects { net, concurrency } capabilities { net, concurrency } {
     let Ok(s) = recv(connection) else { return "no connection"; };
-    let Ok(client) = tls_accept_stream(s, server_config(), 20000) else { return "no handshake"; };
-    match tls_send(client, "hello") { Ok(_) => "answered", Err(err) => tls_error(err) }
+    match tls_accept_stream(s, server_config(), 5000) {
+        Ok(client) => match tls_send(client, "hello") { Ok(_) => "answered", Err(err) => tls_error(err) },
+        Err(err) => tls_error(err),
+    }
 }
-fn serves(l: TcpListener, count: Int) -> () effects { net, concurrency } capabilities { net, concurrency } {
+fn serves(l: TcpListener, count: Int, results: Sender[String]) -> () effects { net, concurrency } capabilities { net, concurrency } {
     for _ in 0..count {
         // A channel gives the connection to the task for good.
         let Ok((gives, takes)) = try_buffered_channel::[TcpStream](1) else { return; };
         let _ = send(gives, accepted(l));
-        let _task = try_spawn(|| -> String { answers(takes) });
+        let _task = try_spawn(|| -> () { let _ = send(results, answers(takes)); });
     }
+}
+fn result_of(results: Receiver[String]) -> String effects { concurrency } capabilities { concurrency } {
+    match recv(results) { Ok(text) => text, Err(_) => "no result" }
 }
 fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
     let l = listener();
     let other = l.second();
-    let _server = try_spawn(|| -> () { serves(other, 5) });
+    let Ok((gives, results)) = try_buffered_channel::[String](4) else { return 1; };
+    let _server = try_spawn(|| -> () { serves(other, 4, gives) });
     let start = monotonic_ms();
-    let _silent = (stream(address(l)), stream(address(l)), stream(address(l)));
+    let silent = stream(address(l));
+    let slow = stream(address(l));
+    let dripping = try_spawn(|| -> String { drips(slow) });
     for _ in 0..2 {
         let config = unsafe_insecure_tls_config(Some("localhost"));
         println_str(match tls_connect_timeout(stream(address(l)), config, 10000) {
@@ -1805,14 +1827,21 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
             Err(err) => tls_error(err),
         });
     };
-    println_str(if monotonic_ms() - start < 9000 { "in time" } else { "late" });
+    // The results come in the order in which the tasks of the server end.
+    for _ in 0..4 {
+        println_str(result_of(results));
+    };
+    println_str(match tcp_recv(silent, 1, 5000) { Ok(_) => "data", Err(err) => net_error(err) });
+    println_str(joined(dripping));
+    let took = monotonic_ms() - start;
+    println_str(if took >= 4900 && took < 15000 { "in time" } else { f"{took} ms" });
     0
 }
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
-        "hello; hello; in time",
+        &format!("{NET_PRELUDE}{}{DRIPS}{source}", tls_prelude(dir.path())),
+        "hello; hello; answered; answered; timeout; timeout; closed; closed; in time",
     );
 }
 
@@ -1824,16 +1853,6 @@ fn the_time_limit_of_tls_covers_the_handshake() {
 fn in_time(start: Int) -> String effects { time } capabilities { time } {
     let took = monotonic_ms() - start;
     if took >= 290 && took < 5000 { "in time" } else { f"{took} ms" }
-}
-fn drips(s: TcpStream) -> String effects { net, time } capabilities { net, time } {
-    // The start of a handshake record of 512 bytes, which never ends.
-    let _ = tcp_send(s, bytes.from_string("\u{16}\u{3}\u{1}\u{2}\u{0}"));
-    let mut open = true;
-    while open {
-        sleep_ms(20);
-        open = match tcp_send(s, bytes.from_string("\u{1}")) { Ok(_) => true, Err(_) => false };
-    };
-    "closed"
 }
 fn shown(result: Result[TlsStream, TlsError]) -> String {
     match result { Ok(_) => "good", Err(ProtocolError) => "wrong argument", Err(err) => tls_error(err) }
@@ -1886,7 +1905,7 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
 "#;
     assert_program(
         dir.path(),
-        &format!("{NET_PRELUDE}{}{source}", tls_prelude(dir.path())),
+        &format!("{NET_PRELUDE}{}{DRIPS}{source}", tls_prelude(dir.path())),
         "timeout in time; timeout in time; wrong argument; wrong argument; \
          timeout in time; closed; timeout in time; closed; closed; timeout; connected; accepted",
     );

@@ -630,7 +630,8 @@ fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
     tls_connect_with_config(stream, applied)
 }
 
-/// The same as `tls_connect`, for a protocol that starts without TLS and then changes to it.
+/// The same as `tls_connect`, for a protocol that starts without TLS and then changes to it. The
+/// handshake has no time limit; `tls_connect_timeout` has one.
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_connect(stream, hostname, config)
 }
@@ -767,7 +768,8 @@ fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int)
     }
 }
 
-/// `tls_accept_timeout` with 30 seconds.
+/// `tls_accept_timeout` with 30 seconds. The other clients wait while one makes its handshake. A
+/// server for more than one client uses `tcp_accept` and `tls_accept_stream`.
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_accept_timeout(listener, config, 30000)
 }

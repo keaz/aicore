@@ -503,6 +503,7 @@ std.tls [-]
   byte_stream_send
   byte_stream_send_timeout
   tls_accept
+  tls_accept_stream
   tls_accept_timeout
   tls_async_cancel_int
   tls_async_cancel_string
@@ -528,6 +529,7 @@ std.tls [-]
   tls_async_wait_string
   tls_close
   tls_connect
+  tls_connect_timeout
   tls_connect_with_config
   tls_peer_cn
   tls_peer_fingerprint_sha256
