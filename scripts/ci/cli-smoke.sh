@@ -79,7 +79,8 @@ expect_json 'report["direct_callers"] == ["agent_commands.main.points", "agent_c
   impact adult "$AGENT_PROJECT"
 expect_json 'report["ok"] and report["modules"] == ["agent_commands.main", "agent_commands.users"]' \
   validate-type 'Option[User]' --project "$AGENT_PROJECT"
-expect_json '[entry["function"] for entry in report["suggestions"]] == ["adult", "child", "main", "older", "points"]' \
+# Nothing for `points`: an `if` that only selects a result is no condition of the argument.
+expect_json '[entry["function"] for entry in report["suggestions"]] == ["adult", "child", "main", "older"]' \
   suggest-contracts "$AGENT_PROJECT" --json
 expect_json '[f["name"] for file in report["files"] for f in file["functions"] if f["covered"]] == ["adult", "older"]' \
   coverage "$AGENT_PROJECT" --check --min 40
