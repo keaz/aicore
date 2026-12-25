@@ -242,6 +242,7 @@ A clause solves it, as for a call: `fn quiet() -> Int effects { io } capabilitie
 - **A method of a trait stands for all its implementations.** With `d: dyn Shelf` or `[T: Shelf]`, the caller gives an argument away when one of them takes it over. Where another one only reads it, the value goes away after the call, so the caller needs the effects.
 - **A default body has its clause in the trait.** An `impl` that inherits the method cannot add effects, so `E2001` stands at the `impl` and names the method of the trait.
 - **A `total` function** cannot let a value go when its `drop` method has `panic` or `diverge` (`E2012`).
+- **A contract is pure**, so no value with such a `drop` method can go away in `requires`, `ensures`, `invariant` or `decreases` (`E2002`): `requires open(n).id > 0` makes a lease and lets it go. A clause does not let its parameters and `result` go, so `requires l.id > 0` is fine.
 - **A panic does not count.** It releases everything on its way and can come from nearly every line.
 - **A handle of `std` does not count.** The end of a `FileHandle` closes it without an effect, as the end of a `String` releases its memory. Only written `drop` methods count.
 

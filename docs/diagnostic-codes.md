@@ -290,7 +290,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | Code | Trigger (current behavior) | Deterministic remediation |
 |---|---|---|
 | `E2001` | Effectful call is used without required `effects { ... }` declaration. | Add the missing effects to the enclosing function signature. |
-| `E2002` | A contract (`requires`/`ensures`/invariant) calls something with effects, or changes a parameter, `self`, `result` or a field. Contracts must remain pure. | Remove side effects from contracts; read values, or lend them with `&`; move checks into executable code paths. |
+| `E2002` | A contract (`requires`/`ensures`/invariant) calls something with effects, lets a value go whose `drop` method has effects, or changes a parameter, `self`, `result` or a field. Contracts must remain pure. | Remove side effects from contracts; read values, or lend them with `&`; move checks into executable code paths. |
 | `E2003` | Unknown effect name in a function signature. | Use an effect of the language (`io, fs, net, time, rand, env, proc, concurrency, panic, diverge`), or declare it: `effect db;`. |
 | `E2004` | Duplicate effect listed in one function signature. | Remove duplicates; keep one declaration per effect. |
 | `E2005` | Transitive effect required through call graph but not declared at caller boundary. | Declare the transitive effect at the root function or refactor call boundaries. |

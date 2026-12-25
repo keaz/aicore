@@ -1025,32 +1025,33 @@ impl<'a> Analysis<'a> {
         for (symbol, info) in &self.functions {
             let found = callees.entry(*symbol).or_default();
             visit_block(&info.func.body, &mut |expr| {
-                let ir::ExprKind::Call {
-                    callee,
-                    args,
-                    symbol,
-                    ..
-                } = &expr.kind
-                else {
-                    return;
-                };
-                match symbol {
-                    Some(symbol) => found.extend(self.targets_of(*symbol)),
-                    None => {
-                        let first = args.first().and_then(|arg| {
-                            let ty = self.checked.expr_types.get(&arg.node);
-                            ty.map(String::as_str)
-                        });
-                        let is_method = matches!(callee.kind, ir::ExprKind::FieldAccess { .. });
-                        found.extend(self.named_targets(&callee_name(callee), first, is_method));
-                    }
-                }
+                found.extend(self.reached_by(expr))
             });
         }
         CallOrder {
             group: call_groups(&callees),
             callees,
         }
+    }
+
+    /// The functions that `expr` calls itself.
+    fn reached_by(&self, expr: &ir::Expr) -> Vec<ir::SymbolId> {
+        let ir::ExprKind::Call {
+            callee,
+            args,
+            symbol,
+            ..
+        } = &expr.kind
+        else {
+            return Vec::new();
+        };
+        if let Some(symbol) = symbol {
+            return self.targets_of(*symbol);
+        }
+        let first = args.first();
+        let first = first.and_then(|arg| self.checked.expr_types.get(&arg.node));
+        let is_method = matches!(callee.kind, ir::ExprKind::FieldAccess { .. });
+        self.named_targets(&callee_name(callee), first.map(String::as_str), is_method)
     }
 
     /// The functions a call without a resolved target can reach: the `next` of

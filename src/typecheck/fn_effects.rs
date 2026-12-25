@@ -441,15 +441,11 @@ impl Checker<'_> {
             return;
         }
         if contract_mode {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E2002",
-                    "contracts must be pure; effectful call found",
-                    self.file,
-                    span,
-                )
-                .with_help("remove IO/time/rand/net/fs calls from requires/ensures/invariant"),
-            );
+            let message = "contracts must be pure; effectful call found";
+            let error = Diagnostic::error("E2002", message, self.file, span)
+                .with_help("remove IO/time/rand/net/fs calls from requires/ensures/invariant");
+            let error = self.explain_drops(error, effects);
+            self.diagnostics.push(error);
         }
         ctx.effects_used.extend(effects.iter().cloned());
         if self.closure_depth > 0 {

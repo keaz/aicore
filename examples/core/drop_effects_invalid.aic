@@ -71,6 +71,10 @@ fn hide(lease: Lease) -> dyn Named {
     lease // E2018: no method of `Named` has the effect `io`
 }
 
+fn opened(number: Int) -> Int requires (Lease {id: number}).id > 0 { // E2002: the lease goes away in the contract
+    number
+}
+
 fn main() -> Int {
     0
 }

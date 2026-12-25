@@ -59,6 +59,7 @@ fn main() -> Int {
   - `invariant` must have type `Bool` (`E1203`)
 - `ensures` expressions may reference synthetic `result` bound to the function return value type.
 - Contracts run in pure mode; effectful calls in contract expressions are rejected (`E2002`), and so is `return` (`E1279`).
+- The end of a value counts too: when a clause makes a value and its [`drop` method has effects](./effects.md#effects-of-drop-methods), it is `E2002`. In a generic function the call says which type it is, so the error is there.
 - A contract only reads. It runs at each call, but not when the verifier proves it, so a change in it would come and go. `E2002` rejects each change of a parameter, `self`, `result` or a field from inside a contract:
   - an assignment to it or to a part of it, `&mut` of it, and a `&mut self` method on it, also when it is a copy that belongs to the function
   - any use of a `RefMut` except reading the value: `c.n`, `*c`, `c.get()` and `look(&*c)` are fine, `grow(c)` is not

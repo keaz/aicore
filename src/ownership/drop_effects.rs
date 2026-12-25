@@ -20,8 +20,13 @@
 //!   (`E2018`).
 //! - A panic runs `drop` methods as well. It can happen nearly everywhere, so these
 //!   runs do not count, and neither does the closing of a handle of `std`.
+//! - A contract is pure, so no such method can run in a clause (`contracts`).
+
+mod contracts;
 
 use super::*;
+use crate::loop_clauses;
+use contracts::Invariant;
 
 /// The struct that `next` of an iterator returns.
 const ITERATOR_STEP: &str = "IterStep";
@@ -61,13 +66,23 @@ pub struct DropEffects {
     /// What a function lets go that the program uses as a value. It owns its arguments
     /// then, also the ones that it only reads.
     pub values: BTreeMap<ir::SymbolId, Vec<DropPoint>>,
-    /// Values that a `dyn` value hides (`E2018`).
+    /// Values that a `dyn` value hides (`E2018`), and the ones that go away in a contract
+    /// (`E2002`).
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl DropEffects {
     pub fn is_empty(&self) -> bool {
         self.functions.is_empty() && self.closures.is_empty() && self.values.is_empty()
+    }
+
+    /// A clause of a trait method is in the contract of each `impl` too.
+    fn add_diagnostics(&mut self, found: BTreeMap<(usize, String), Diagnostic>) {
+        for diagnostic in found.into_values() {
+            if !self.diagnostics.contains(&diagnostic) {
+                self.diagnostics.push(diagnostic);
+            }
+        }
     }
 }
 
@@ -101,10 +116,31 @@ pub enum Ending {
     EarlyExit,
     /// A value that the called function lets go.
     InCall(String),
+    /// A value that a clause of the called function lets go, or the invariant of a struct.
+    InContract(String),
     /// A variable that the closure captured.
     Captured(String),
     /// An argument of the function with this name, which the program uses as a value.
     Argument(String),
+}
+
+impl Ending {
+    pub(crate) fn describe(&self) -> String {
+        match self {
+            Self::Variable(name) => format!("'{name}' goes away"),
+            Self::RestOf(name) => format!("the rest of '{name}' goes away"),
+            Self::Replaced(place) => format!("the old value of '{place}' goes away"),
+            Self::LoopItems => "the items of the loop go away".to_string(),
+            Self::Unnamed => "a value that nothing keeps goes away".to_string(),
+            Self::EarlyExit => {
+                "a value goes away when an operand after it leaves early".to_string()
+            }
+            Self::InCall(callee) => format!("'{callee}' lets a value go"),
+            Self::InContract(name) => format!("'{name}' runs a contract that lets a value go"),
+            Self::Captured(name) => format!("the captured '{name}' goes away"),
+            Self::Argument(name) => format!("the argument of '{name}' goes away"),
+        }
+    }
 }
 
 /// Whether a `drop` method of the program has effects. Without one there is nothing to
@@ -130,11 +166,15 @@ pub fn drop_effects(
 ) -> DropEffects {
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
     let mut search = Search::new(&analysis, program);
+    search.invariants = contracts::invariants(program, file, item_modules, module_files);
     search.solve();
     let mut found = DropEffects::default();
     for symbol in &search.followed {
         let info = &analysis.functions[symbol];
-        if errors.iter().any(|error| is_about(error, info)) {
+        if errors
+            .iter()
+            .any(|error| is_about(error, &info.file, info.func.span))
+        {
             continue;
         }
         let walked = search.walk(info);
@@ -148,7 +188,20 @@ pub fn drop_effects(
         for (closure, points) in walked.closures {
             found.closures.insert(closure, listed(points));
         }
-        found.diagnostics.extend(walked.diagnostics.into_values());
+        found.add_diagnostics(walked.diagnostics);
+    }
+    for invariant in search.invariants.values() {
+        if errors
+            .iter()
+            .any(|error| is_about(error, &invariant.file, invariant.span))
+        {
+            continue;
+        }
+        let walked = search.walk_invariant(invariant);
+        for (closure, points) in walked.closures {
+            found.closures.insert(closure, listed(points));
+        }
+        found.add_diagnostics(walked.diagnostics);
     }
     let used_as_values: BTreeSet<_> = checked.value_symbols.values().collect();
     for symbol in used_as_values {
@@ -165,18 +218,19 @@ fn listed(points: BTreeSet<DropPoint>) -> Vec<DropPoint> {
     points.into_iter().collect()
 }
 
-/// Whether `error` is in the function and makes its analysis unreliable. Missing
+/// Whether `error` is in the item at `span` and makes its analysis unreliable. Missing
 /// effects do not.
-fn is_about(error: &Diagnostic, info: &FnInfo) -> bool {
+fn is_about(error: &Diagnostic, file: &str, span: Span) -> bool {
     let only_effects = matches!(
         error.code.as_str(),
         "E2001" | "E2009" | "E2012" | "E2013" | "E2014" | "E2015" | "E2016" | "E2017"
     );
     !only_effects
         && matches!(error.severity, crate::diagnostics::Severity::Error)
-        && error.spans.first().is_some_and(|at| {
-            at.file == info.file && info.func.span.start <= at.start && at.end <= info.func.span.end
-        })
+        && error
+            .spans
+            .first()
+            .is_some_and(|at| at.file == file && span.start <= at.start && at.end <= span.end)
 }
 
 /// What lets a value of a type go: the `drop` methods with effects that run, and the
@@ -220,7 +274,9 @@ impl Ends {
         *self == Ends::default()
     }
 
-    fn join(&mut self, other: &Ends) {
+    /// Whether there is something new in `other`.
+    fn join(&mut self, other: &Ends) -> bool {
+        let before = self.clone();
         self.params.extend(other.params.iter().cloned());
         self.finished.extend(other.finished.iter().cloned());
         for (param, types) in &other.in_methods {
@@ -232,6 +288,7 @@ impl Ends {
             known.extend(dyns.iter().cloned());
         }
         self.payload |= other.payload;
+        *self != before
     }
 }
 
@@ -257,6 +314,11 @@ struct Search<'a> {
     traits: BTreeMap<String, TraitMethods>,
     followed: Vec<ir::SymbolId>,
     ends: BTreeMap<ir::SymbolId, Ends>,
+    /// What the clauses of a function do.
+    contract_ends: BTreeMap<ir::SymbolId, Ends>,
+    /// The structs with an invariant, by name, and what the invariants of generic ones do.
+    invariants: BTreeMap<String, Invariant>,
+    invariant_ends: BTreeMap<String, Ends>,
     known_facts: RefCell<HashMap<BTreeSet<String>, HashMap<String, Facts>>>,
 }
 
@@ -350,18 +412,22 @@ impl<'s> TypesWithDrops<'s> {
             ty.is_some_and(|ty| self.is_in(ty))
         });
         if !found {
-            visit_block(&info.func.body, &mut |expr| {
-                let checked = analysis.checked;
-                let ty = checked.expr_types.get(&expr.node);
-                found = found || ty.is_some_and(|ty| self.is_in(ty));
-                // `load::[Lease]()` makes one, and nothing else in the text says so.
-                if let Some(call) = checked.call_type_args.get(&expr.node) {
-                    let types = call.own.iter().chain(&call.types).chain(&call.of_method);
-                    found = found || { types }.any(|ty| self.is_in(ty));
-                }
-            });
+            let mut look = |expr: &ir::Expr| found = found || self.is_type_of(expr);
+            visit_block(&info.func.body, &mut look);
+            for clause in info.func.requires.iter().chain(&info.func.ensures) {
+                visit_expr(clause, &mut look);
+            }
         }
         found
+    }
+
+    fn is_type_of(&self, expr: &ir::Expr) -> bool {
+        let checked = self.search.analysis.checked;
+        // `load::[Lease]()` makes one, and nothing else in the text says so.
+        let call = checked.call_type_args.get(&expr.node).into_iter();
+        let args = call.flat_map(|it| it.own.iter().chain(&it.types).chain(&it.of_method));
+        let types = checked.expr_types.get(&expr.node).into_iter();
+        types.chain(args).any(|ty| self.is_in(ty))
     }
 }
 
@@ -390,6 +456,9 @@ impl<'a> Search<'a> {
             traits: methods_of_traits(program),
             followed: Vec::new(),
             ends: BTreeMap::new(),
+            contract_ends: BTreeMap::new(),
+            invariants: BTreeMap::new(),
+            invariant_ends: BTreeMap::new(),
             known_facts: RefCell::default(),
         }
     }
@@ -398,16 +467,26 @@ impl<'a> Search<'a> {
     /// A generic function is walked again until nothing changes, which happens because
     /// `Ends` only grow.
     fn solve(&mut self) {
-        self.followed = {
+        let (followed, invariants) = {
             let types = TypesWithDrops::new(self);
             let functions = self.analysis.functions.iter();
             let functions = functions.filter(|(_, info)| types.are_in(info));
-            functions.map(|(symbol, _)| *symbol).collect()
+            let invariants = self
+                .invariants
+                .iter()
+                .filter(|(_, it)| types.are_in_clause(it));
+            let invariants: BTreeSet<_> = invariants.map(|(name, _)| name.clone()).collect();
+            (functions.map(|(symbol, _)| *symbol).collect(), invariants)
         };
+        self.followed = followed;
+        self.invariants.retain(|name, _| invariants.contains(name));
         let order = self.analysis.call_order();
         let mut open = Vec::new();
         let mut reached = BTreeSet::new();
         let mut next = self.followed.clone();
+        for invariant in self.invariants.values() {
+            next.extend(self.callees_in(&invariant.clause));
+        }
         while let Some(symbol) = next.pop() {
             let info = self.analysis.functions.get(&symbol);
             let Some(info) = info.filter(|_| reached.insert(symbol)) else {
@@ -426,17 +505,20 @@ impl<'a> Search<'a> {
                 open.push(symbol);
             }
             next.extend(order.callees.get(&symbol).into_iter().flatten());
+            for clause in info.func.requires.iter().chain(&info.func.ensures) {
+                next.extend(self.callees_in(clause));
+            }
         }
         open.sort_by_key(|symbol| (order.group_of(*symbol), *symbol));
         loop {
             let mut is_new = false;
             for symbol in &open {
-                let found = self.walk(&self.analysis.functions[symbol]).ends;
-                let ends = self.ends.entry(*symbol).or_default();
-                let before = ends.clone();
-                ends.join(&found);
-                is_new |= *ends != before;
+                let found = self.walk(&self.analysis.functions[symbol]);
+                is_new |= self.ends.entry(*symbol).or_default().join(&found.ends);
+                let ends = self.contract_ends.entry(*symbol).or_default();
+                is_new |= ends.join(&found.contract_ends);
             }
+            is_new |= self.solve_invariants();
             if !is_new {
                 break;
             }
@@ -484,8 +566,9 @@ impl<'a> Search<'a> {
     }
 
     fn walk(&self, info: &'a FnInfo<'a>) -> Walked {
-        let mut walker = DropWalker::new(self, info);
-        walker.run();
+        let mut walker = DropWalker::new(self, &info.func.generics, &info.file);
+        walker.run(info);
+        walker.run_contract(info);
         walker.found
     }
 
@@ -799,14 +882,20 @@ struct Walked {
     points: BTreeSet<DropPoint>,
     closures: BTreeMap<ir::NodeId, BTreeSet<DropPoint>>,
     ends: Ends,
+    /// What the clauses do, also the ones of loops.
+    contract_ends: Ends,
     diagnostics: BTreeMap<(usize, String), Diagnostic>,
 }
 
 struct DropWalker<'s, 'a> {
     search: &'s Search<'a>,
     analysis: &'a Analysis<'a>,
-    info: &'a FnInfo<'a>,
+    file: &'s str,
+    /// The type that `return` gives a value of.
+    ret: String,
     generics: BTreeSet<String>,
+    /// The code is in a clause of a contract.
+    in_contract: bool,
     roots: Vec<DropRoot>,
     scopes: Vec<DropScope>,
     loops: Vec<DropLoop>,
@@ -817,12 +906,14 @@ struct DropWalker<'s, 'a> {
 }
 
 impl<'s, 'a> DropWalker<'s, 'a> {
-    fn new(search: &'s Search<'a>, info: &'a FnInfo<'a>) -> Self {
+    fn new(search: &'s Search<'a>, generics: &[ir::GenericParam], file: &'s str) -> Self {
         DropWalker {
             search,
             analysis: search.analysis,
-            info,
-            generics: generic_names(&info.func.generics).into_iter().collect(),
+            file,
+            ret: String::new(),
+            generics: generic_names(generics).into_iter().collect(),
+            in_contract: false,
             roots: Vec::new(),
             scopes: Vec::new(),
             loops: Vec::new(),
@@ -832,15 +923,15 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         }
     }
 
-    fn run(&mut self) {
-        let func = self.info.func;
+    fn run(&mut self, info: &FnInfo) {
+        let func = info.func;
         let summary = self.search.program.ownership.functions.get(&func.symbol);
         self.scopes.push(DropScope::default());
         for (index, param) in func.params.iter().enumerate() {
             let ty = self.analysis.type_of_id(param.ty);
             let root = self.bind(&param.name, ty.clone(), param.span);
             // After `drop`, what is left of the value belongs to who let it go.
-            if param.mutable_receiver || self.info.drops {
+            if param.mutable_receiver || info.drops {
                 continue;
             }
             let is_taken = func.is_async || summary.is_some_and(|it| it.takes(index));
@@ -856,7 +947,8 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 self.state.gone.extend(others);
             }
         }
-        let ret = self.analysis.type_of_id(func.ret_type);
+        self.ret = self.analysis.type_of_id(func.ret_type);
+        let ret = self.ret.clone();
         self.eval_body(&func.body, Some(&ret));
         self.scopes.pop();
     }
@@ -1054,7 +1146,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 Ending::LoopItems
             } else if name == WAITING {
                 Ending::EarlyExit
-            } else if name.starts_with(['$', '<']) || name.starts_with("__") {
+            } else if ["$", "<", "__", "_$"].iter().any(|it| name.starts_with(it)) {
                 Ending::Unnamed
             } else if gone.iter().all(is_payload) {
                 Ending::Variable(name.clone())
@@ -1111,9 +1203,10 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 .entry(closure)
                 .or_default()
                 .extend(points),
+            None if self.in_contract => self.refuse_in_contract(points),
             None => self.found.points.extend(points),
         }
-        self.found.ends.params.extend(facts.params);
+        self.ends().params.extend(facts.params);
     }
 
     // ---- values ----
@@ -1129,8 +1222,9 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             return Value::Plain;
         }
         let is_unique = self.analysis.holds(&ty, &self.generics).any();
-        // `moves` has the places that a value with one owner leaves.
-        if is_unique || !places.iter().all(|place| self.is_own(place)) {
+        // `moves` has the places that a value with one owner leaves. A clause leaves each
+        // value where it is.
+        if is_unique || self.in_contract || !places.iter().all(|place| self.is_own(place)) {
             return Value::Borrowed;
         }
         for place in &places {
@@ -1167,12 +1261,8 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         }
         let to = self.analysis.expand(to);
         for param in facts.params {
-            self.found
-                .ends
-                .boxed
-                .entry(param)
-                .or_default()
-                .insert(to.clone());
+            let boxed = self.ends().boxed.entry(param).or_default();
+            boxed.insert(to.clone());
         }
         let name = to.trim_start_matches("dyn ");
         let declared = self.search.traits.get(last_segment(base_of(name)));
@@ -1191,7 +1281,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             let message = format!(
                 "a '{to}' value would hide the effects of the `drop` method of '{ty}': {effects}"
             );
-            let error = Diagnostic::error("E2018", message, &self.info.file, span)
+            let error = Diagnostic::error("E2018", message, self.file, span)
                 .with_help(format!(
                     "declare `effects {{ {effects} }}` on a method of '{name}', so that every user of the value sees them"
                 ))
@@ -1219,7 +1309,8 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 let declared = ty.map(|ty| self.analysis.type_of_id(ty));
                 let declared = declared.filter(|ty| !ty.contains("<?>"));
                 let ty = declared.unwrap_or_else(|| self.expr_type(expr));
-                let value = self.eval_into(expr, &ty);
+                let is_clause = self.in_contract || loop_clauses::is_measure(name);
+                let value = self.with_contract(is_clause, |it| it.eval_into(expr, &ty));
                 let root = self.bind(name, ty, *span);
                 self.store(root, value);
             }
@@ -1295,7 +1386,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         if let Some(expr) = expr {
             let ret = match self.closure {
                 Some(_) => self.expr_type(expr),
-                None => self.analysis.type_of_id(self.info.func.ret_type),
+                None => self.ret.clone(),
             };
             self.eval_into(expr, &ret);
         }
@@ -1505,6 +1596,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                     self.hold(&value, expr.span, &mut held);
                 }
                 self.release(held);
+                self.end_in_invariant(expr, &ty);
                 self.new_value_without(ty, gone)
             }
         }
@@ -1592,7 +1684,8 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             let place = Place::root(root);
             let facts = self.facts(&ty);
             let is_moved = moves.is_some_and(|names| names.contains(&vec![name.clone()]));
-            if !facts.is_empty() && (is_moved || self.is_own(&place)) {
+            let is_shared = !self.in_contract && self.is_own(&place);
+            if !facts.is_empty() && (is_moved || is_shared) {
                 let facts = self.remains(&ty, &self.gone_in(&place));
                 let ending = Ending::Captured(name.clone());
                 self.record_for(Some(expr.node), expr.span, ending, facts);
@@ -1669,6 +1762,10 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         });
         let mut exit = Owned::unreachable();
         if let Some(cond) = cond {
+            let (invariants, cond) = loop_clauses::condition(cond);
+            for invariant in invariants {
+                self.with_contract(true, |it| it.look_at(invariant));
+            }
             self.look_at(cond);
             if !matches!(cond.kind, ir::ExprKind::Bool(true)) {
                 exit = self.state.clone();
@@ -1994,6 +2091,11 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 let value = self.eval(operand, Want::Value);
                 let value = self.own(value, operand);
                 self.hold(&value, operand.span, &mut held);
+                if self.in_contract {
+                    // A clause only lends a parameter, so `[a, b]` does not own its items.
+                    keeps_argument |= matches!(value, Value::New { .. });
+                    shows_argument |= matches!(value, Value::Borrowed);
+                }
                 if let Value::New { ty, gone } = value {
                     for gone in self.left_by(&methods, index, &gone) {
                         let facts = self.remains(&ty, &gone);
@@ -2182,41 +2284,79 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         ret: &str,
     ) {
         let search = self.search;
-        let Some(ends) = search.ends.get(&target).filter(|ends| !ends.is_empty()) else {
+        let own = search.ends.get(&target).map(|it| (it, false));
+        let of_contract = search.contract_ends.get(&target).map(|it| (it, true));
+        let all = own.into_iter().chain(of_contract);
+        let all: Vec<_> = all.filter(|(ends, _)| !ends.is_empty()).collect();
+        if all.is_empty() {
             return;
-        };
-        if ends.payload && !self.state.unreachable {
-            match self.generics.is_empty() {
-                true => self.found.ends.payload = true,
-                false => self.found.ends.params.extend(self.generics.iter().cloned()),
-            }
         }
         let func = self.analysis.functions[&target].func;
         let generics: BTreeSet<_> = generic_names(&func.generics).into_iter().collect();
         let bindings = self.bindings(expr, func, types, ret);
-        let (params, args): (Vec<_>, Vec<_>) =
-            bindings.iter().map(|(a, b)| (a.clone(), b.clone())).unzip();
-        let in_call = |param: &String| match generics.contains(param) {
-            true => bindings.get(param).cloned(),
-            false => Some(self.analysis.substitute(param, &params, &args)),
-        };
-        let mut ended = Vec::new();
-        let (mut finished, mut in_methods) = (Vec::new(), Vec::new());
         // Behind a bound `I: Iterator`, the `I` says what the method is and which items
         // there are. Another function takes the `I` for a type parameter of its own.
         let receiver = types.first().filter(|ty| self.is_open(ty));
         let own = receiver.and(func.params.first());
         let own = own.map(|own| self.analysis.expand(&self.analysis.type_of_id(own.ty)));
         let own = own.filter(|own| !generics.contains(own));
-        let in_own = own.as_ref().map(|own| search.facts(own, &generics).params);
-        for param in &ends.params {
-            match (receiver, &own) {
-                (Some(receiver), Some(own))
-                    if in_own.as_ref().is_some_and(|it| it.contains(param)) =>
-                {
-                    in_methods.push((receiver.clone(), base_of(own).to_string()));
+        let own = receiver.zip(own).map(|(receiver, own)| OwnMethod {
+            params: search.facts(&own, &generics).params,
+            receiver: receiver.clone(),
+            ty: base_of(&own).to_string(),
+        });
+        let in_call = self.replaced(&generics, &bindings);
+        for (ends, is_contract) in all {
+            let ending = match is_contract {
+                true => Ending::InContract(name.to_string()),
+                false => in_call_of(name),
+            };
+            let in_contract = self.in_contract || is_contract;
+            self.with_contract(in_contract, |it| {
+                it.count(expr.span, ends, &in_call, own.as_ref(), &ending)
+            });
+        }
+    }
+
+    /// What a type of a generic item is where its `generics` stand for `bindings`.
+    fn replaced<'b>(
+        &self,
+        generics: &'b BTreeSet<String>,
+        bindings: &'b BTreeMap<String, String>,
+    ) -> impl Fn(&String) -> Option<String> + use<'a, 'b> {
+        let (params, args): (Vec<_>, Vec<_>) =
+            bindings.iter().map(|(a, b)| (a.clone(), b.clone())).unzip();
+        let analysis = self.analysis;
+        move |ty| match generics.contains(ty) {
+            true => bindings.get(ty).cloned(),
+            false => Some(analysis.substitute(ty, &params, &args)),
+        }
+    }
+
+    /// Counts `ends` at `span`, where `in_call` says what the type parameters are.
+    fn count(
+        &mut self,
+        span: Span,
+        ends: &Ends,
+        in_call: &dyn Fn(&String) -> Option<String>,
+        own: Option<&OwnMethod>,
+        ending: &Ending,
+    ) {
+        if ends.payload && !self.state.unreachable {
+            match self.generics.is_empty() {
+                true => self.ends().payload = true,
+                false => {
+                    let generics = self.generics.clone();
+                    self.ends().params.extend(generics);
                 }
-                _ => ended.extend(in_call(param)),
+            }
+        }
+        let mut ended = Vec::new();
+        let (mut finished, mut in_methods) = (Vec::new(), Vec::new());
+        for param in &ends.params {
+            match own.filter(|own| own.params.contains(param)) {
+                Some(own) => in_methods.push((own.receiver.clone(), own.ty.clone())),
+                None => ended.extend(in_call(param)),
             }
         }
         for param in &ends.finished {
@@ -2236,25 +2376,30 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         let boxed: Vec<_> = (ends.boxed.iter())
             .filter_map(|(param, dyns)| Some((in_call(param)?, dyns)))
             .collect();
-        self.found.ends.finished.extend(finished);
+        self.ends().finished.extend(finished);
         for (param, method) in in_methods {
-            self.found
-                .ends
-                .in_methods
-                .entry(param)
-                .or_default()
-                .insert(method);
+            let methods = self.ends().in_methods.entry(param).or_default();
+            methods.insert(method);
         }
         for ty in ended {
             let facts = self.facts(&ty);
-            self.record(expr.span, in_call_of(name), facts);
+            self.record(span, ending.clone(), facts);
         }
         for (ty, dyns) in boxed {
             for to in dyns {
-                self.check_boxed(&ty, to, expr.span);
+                self.check_boxed(&ty, to, span);
             }
         }
     }
+}
+
+/// A method behind a bound, whose own type has type parameters.
+struct OwnMethod {
+    /// The type parameters whose values go away with the receiver.
+    params: BTreeSet<String>,
+    /// The type of the receiver in the call, a type parameter.
+    receiver: String,
+    ty: String,
 }
 
 fn in_call_of(name: &str) -> Ending {

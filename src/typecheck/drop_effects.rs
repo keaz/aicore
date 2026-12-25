@@ -388,7 +388,7 @@ impl Checker<'_> {
                 ),
                 ending => format!(
                     "in the closure {}, and the `drop` method of '{}' has the effects {effects}",
-                    describe(ending),
+                    ending.describe(),
                     point.ty
                 ),
             };
@@ -427,7 +427,7 @@ impl Checker<'_> {
         }
         let message = format!(
             "{} in '{}', and the `drop` method of '{}' requires undeclared effects: {}",
-            describe(&point.ending),
+            point.ending.describe(),
             func.name,
             point.ty,
             missing.list_of_program()
@@ -444,19 +444,5 @@ impl Checker<'_> {
             )),
             _ => error,
         });
-    }
-}
-
-fn describe(ending: &Ending) -> String {
-    match ending {
-        Ending::Variable(name) => format!("'{name}' goes away"),
-        Ending::RestOf(name) => format!("the rest of '{name}' goes away"),
-        Ending::Replaced(place) => format!("the old value of '{place}' goes away"),
-        Ending::LoopItems => "the items of the loop go away".to_string(),
-        Ending::Unnamed => "a value that nothing keeps goes away".to_string(),
-        Ending::EarlyExit => "a value goes away when an operand after it leaves early".to_string(),
-        Ending::InCall(callee) => format!("'{callee}' lets a value go"),
-        Ending::Captured(name) => format!("the captured '{name}' goes away"),
-        Ending::Argument(name) => format!("the argument of '{name}' goes away"),
     }
 }

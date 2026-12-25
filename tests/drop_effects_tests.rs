@@ -334,6 +334,68 @@ fn a_function_value_owns_its_arguments() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// Each line has the clause of a contract. The comment says what lets a value go in it,
+/// in the words of `E2002`.
+#[test]
+fn a_contract_runs_no_drop_with_effects() {
+    let prelude = format!(
+        "{PRELUDE}trait Make[T] {{ fn build() -> T; }}
+        impl Make[Lease] {{ fn build() -> Lease {{ make(9) }} }}
+        fn count[T](items: Vec[T]) -> Int {{ items.len() }}
+        fn all(p: Fn(Int) -> Bool) -> Bool {{ p(1) }}
+        fn built[T: Make](x: Int) -> Int requires count([T::build()]) > 0 {{ x }}
+        fn behind[T: Make](x: Int) -> Int {{ built::[T](x) }}
+        struct Shelf[T: Make] {{ n: Int, items: Vec[T] }} invariant count([T::build()]) > n
+        fn shelf[T: Make]() -> Shelf[T] {{ Shelf {{ n: 0, items: [] }} }}
+        "
+    );
+    let cases = "fn f(n: Int) -> Int requires make(n).id > 0 { n } // a value that nothing keeps goes away
+        fn f(n: Int) -> Int ensures desk(make(result)) > 0 { n } // a value that nothing keeps goes away
+        fn f(n: Int) -> Int ensures result >= old(make(n).id) { n } // a value that nothing keeps goes away
+        fn f(n: Int) -> Int requires ({ let g = make(n); g.id > 0 }) { n } // 'g' goes away
+        fn f(n: Int) -> Int requires forall i in 0..n { make(i).id >= 0 } { n } // a value that nothing keeps goes away
+        fn f(l: Lease) -> Int requires count([l, make(1)]) > 0 { l.id } // a value that nothing keeps goes away
+        fn f(n: Int) -> Int effects { io } capabilities { io } requires make(n).id > 0 { n } // a value that nothing keeps goes away
+        struct Seat { n: Int } invariant make(n).id > 0 // a value that nothing keeps goes away
+        fn f(n: Int) -> () { let mut i = 0; while i < n invariant make(i).id >= 0 { i += 1; } } // a value that nothing keeps goes away
+        fn f(n: Int) -> () { let mut i = 0; while i < n decreases make(n).id - i { i += 1; } } // a value that nothing keeps goes away
+        fn f(n: Int) -> Int decreases make(n).id { if n <= 0 { 0 } else { f(n - 1) } } // a value that nothing keeps goes away
+        trait Rule { fn go(self: Self, n: Int) -> Int requires make(n).id > 0; } impl Rule[Quiet] { fn go(self: Quiet, n: Int) -> Int { n } } // a value that nothing keeps goes away
+        fn f() -> Int { built::[Lease](1) } // 'built' runs a contract that lets a value go
+        fn f() -> Int { behind::[Lease](1) } // 'behind' runs a contract that lets a value go
+        fn f() -> Shelf[Lease] { shelf() } // 'shelf' runs a contract that lets a value go
+        fn f() -> Shelf[Lease] { Shelf { n: 0, items: [] } } // 'Shelf' runs a contract that lets a value go
+        fn f(n: Int) -> Int requires Quiet { id: n }.id > 0 { n }
+        fn f(l: Lease) -> Int requires desk(l) > 0 && count([l]) > 0 && Some(l).is_some() { l.id }
+        fn f(n: Int) -> Lease ensures result.id == n && count([result]) > 0 { make(n) }
+        fn f(l: Lease) -> Int requires all(|x: Int| -> Bool { l.id > x }) { l.id }
+        fn f(l: Lease) -> Int { let mut i = 0; while i < l.id invariant l.id > 0 decreases l.id - i { i += 1; }; i }
+        struct Seat { l: Lease } invariant l.id > 0 && count([l]) > 0";
+    let mut wrong = Vec::new();
+    for case in cases.lines() {
+        let (code, expected) = case.trim().split_once("// ").unwrap_or((case, ""));
+        let expected = match expected {
+            "" => String::new(),
+            place => format!(
+                "E2002 contracts must be pure: {place}, and the `drop` method of 'Lease' has the effects io"
+            ),
+        };
+        let found = errors(&format!("{prelude}{code}\n"));
+        let found = found.iter().map(|it| format!("{} {}", it.code, it.message));
+        let found = found.collect::<Vec<_>>().join("; ");
+        if found != expected {
+            wrong.push(format!("{code}: {found}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_error(
+        "fn f(n: Int) -> Int requires (|| -> Bool { make(n).id > 0 })() { n }",
+        "E2002",
+        "contracts must be pure; effectful call found",
+        "in the closure a value that nothing keeps goes away, and the `drop` method of 'Lease' has the effects io",
+    );
+}
+
 #[test]
 fn an_inherited_method_names_the_trait() {
     let source = "trait Count[T] { fn count(self: T) -> Int { let v = [self]; vec.vec_len(v) } }

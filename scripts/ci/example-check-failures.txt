@@ -22,7 +22,7 @@ examples/core/core_traits_invalid.aic E1204,E1228,E1291,E1355,E1356,E1357 # show
 examples/core/derive_invalid.aic E1351,E1359,E1360 # shows `#[derive(..)]` for types that cannot have the trait by their parts
 examples/core/did_you_mean_invalid.aic E1208,E1218,E1228 # shows did-you-mean suggestions and their fixes
 examples/core/discard_bindings_invalid.aic E1031,E1041 # shows `let mut _` and `_` used as a value
-examples/core/drop_effects_invalid.aic E2001,E2009,E2016,E2018 # shows the errors about the effects of `drop` methods
+examples/core/drop_effects_invalid.aic E2001,E2002,E2009,E2016,E2018 # shows the errors about the effects of `drop` methods
 examples/core/drop_single_owner_invalid.aic E1277 # shows uses of a value with a `drop` method after it moved
 examples/core/drop_target_invalid.aic E1375 # shows types that cannot have a `drop` method
 examples/core/effect_polymorphism_invalid.aic E2001,E2002,E2009,E2016,E2017,E2019,E2020,E4003 # shows the errors about effects in function types and effect variables
