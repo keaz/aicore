@@ -1932,3 +1932,45 @@ fn main() -> Int {
     let codes: Vec<&str> = front.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert_eq!(codes, ["E1277"], "{:#?}", front.diagnostics);
 }
+
+/// Each level of nested loops was twice the work before, so 30 of them did not end. A name
+/// of an outer loop that gets a value in the innermost one is the hardest case: the inner
+/// loops start with another state in each round of the outer ones.
+#[test]
+fn nested_loops_do_not_double_the_work() {
+    let nested = |level: &dyn Fn(usize) -> (String, String), inside: &str| {
+        (0..30).fold(inside.to_string(), |inner, depth| {
+            let (before, after) = level(depth);
+            format!("for i{depth} in 0..2 {{ {before} {inner} {after} }};")
+        })
+    };
+    let one_map = nested(
+        &|_| Default::default(),
+        "s = s + 1; map.insert(m, \"a\", s);",
+    );
+    let start = "let m = open(); let mut s = 0;";
+    let program = format!("fn main() -> Int {{ {start} {one_map} size_of(m) + s }}");
+    assert_eq!(errors(&program), [""; 0]);
+
+    let own_map = |depth| {
+        let own = format!("let mut m{depth} = open();");
+        (own, format!("if s > 2 {{ m{} = m{depth}; }};", depth + 1))
+    };
+    let own_maps = nested(&own_map, "s = s + 1;");
+    let program = format!(
+        "fn main() -> Int {{ let mut m30 = open(); let mut s = 0; {own_maps} size_of(m30) }}"
+    );
+    assert_eq!(errors(&program), [""; 0]);
+
+    let filled: String = (0..30).map(|it| format!("m{it} = open();")).collect();
+    let program = format!(
+        "fn main() -> Int {{ let mut m30 = open(); {} size_of(m30) }}",
+        nested(&own_map, &filled).replace("s > 2", "flag()")
+    );
+    assert_eq!(errors(&program), [""; 0]);
+
+    let moved = nested(&|_| Default::default(), "s = s + finish(m);");
+    let found = errors(&format!("fn main() -> Int {{ {start} {moved} s }}"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].starts_with("E1277 "), "{found:#?}");
+}

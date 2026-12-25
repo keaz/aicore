@@ -874,12 +874,20 @@ impl Owned {
             *self = other;
             return;
         }
+        // A variable that owns a value on one path only has none on the other path. So what
+        // is gone on the first path is gone on both.
+        let gone_in_both = |one: &Owned, other: &Owned| -> Vec<Place> {
+            let is_gone = |place: &&Place| {
+                let is_only_here =
+                    one.owners.contains(&place.root) && !other.owners.contains(&place.root);
+                is_only_here || other.gone.iter().any(|it| place.is_within(it))
+            };
+            one.gone.iter().filter(is_gone).cloned().collect()
+        };
+        let mut gone = gone_in_both(self, &other);
+        gone.extend(gone_in_both(&other, self));
+        self.gone = gone.into_iter().collect();
         self.owners.extend(other.owners);
-        let is_in =
-            |place: &Place, gone: &BTreeSet<Place>| gone.iter().any(|it| place.is_within(it));
-        let both = (self.gone.iter().filter(|place| is_in(place, &other.gone)))
-            .chain(other.gone.iter().filter(|place| is_in(place, &self.gone)));
-        self.gone = both.cloned().collect();
     }
 
     fn forget(&mut self, roots: &[RootId]) {
@@ -924,8 +932,15 @@ struct DropWalker<'s, 'a> {
     /// The code is in a clause of a contract.
     in_contract: bool,
     roots: Vec<DropRoot>,
+    /// The numbers of the variables with this place and name in the code. A variable keeps
+    /// its number when the body of a loop is walked again.
+    root_ids: BTreeMap<(usize, usize, String), Vec<RootId>>,
     scopes: Vec<DropScope>,
     loops: Vec<DropLoop>,
+    /// The last state at the start of each loop. A loop in another one starts with it when
+    /// the outer body is walked again. Without it, each level of nested loops doubles the
+    /// work.
+    heads: BTreeMap<*const ir::Block, Owned>,
     state: Owned,
     /// The closure around the code, with the number of scopes outside of it.
     closure: Option<(ir::NodeId, usize)>,
@@ -942,8 +957,10 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             generics: generic_names(generics).into_iter().collect(),
             in_contract: false,
             roots: Vec::new(),
+            root_ids: BTreeMap::new(),
             scopes: Vec::new(),
             loops: Vec::new(),
+            heads: BTreeMap::new(),
             state: Owned::default(),
             closure: None,
             found: Walked::default(),
@@ -1056,13 +1073,26 @@ impl<'s, 'a> DropWalker<'s, 'a> {
     }
 
     fn new_root(&mut self, name: &str, ty: String, span: Span) -> RootId {
-        let root = self.roots.len();
-        self.roots.push(DropRoot {
+        let ids = self
+            .root_ids
+            .entry((span.start, span.end, name.to_string()));
+        let ids = ids.or_default();
+        let in_use = |root: &RootId| self.scopes.iter().any(|scope| scope.roots.contains(root));
+        let known = ids.iter().copied().find(|root| !in_use(root));
+        let root = known.unwrap_or(self.roots.len());
+        let variable = DropRoot {
             name: name.to_string(),
             ty,
             span,
             origins: Vec::new(),
-        });
+        };
+        match self.roots.get_mut(root) {
+            Some(known) => *known = variable,
+            None => {
+                self.roots.push(variable);
+                ids.push(root);
+            }
+        }
         let scope = self.scopes.last_mut().expect("open scope");
         scope.roots.push(root);
         root
@@ -1094,6 +1124,9 @@ impl<'s, 'a> DropWalker<'s, 'a> {
 
     fn release(&mut self, held: Vec<RootId>) {
         self.state.forget(&held);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.roots.retain(|root| !held.contains(root));
+        }
     }
 
     /// Puts the value into the variable, which has none.
@@ -1757,6 +1790,11 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         body: &ir::Block,
     ) -> Value {
         let mut head = self.state.clone();
+        if let Some(known) = self.heads.get(&std::ptr::from_ref(body)) {
+            if !head.unreachable {
+                head.join(known.clone());
+            }
+        }
         loop {
             let before = self.found.clone();
             self.state = head.clone();
@@ -1766,6 +1804,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             // Each round adds owners or takes away places that are gone. Only the last one
             // knows the state at the start of the body.
             if next == head {
+                self.heads.insert(body, head);
                 self.state = exit;
                 return result;
             }

@@ -1857,6 +1857,10 @@ struct Walker<'w, 'a> {
     /// The code that is analyzed now, for owners that end without a statement.
     here: Span,
     loops: Vec<LoopFrame>,
+    /// The last state at the start of each loop. A loop in another one starts with it
+    /// when the outer body is analyzed again. Without it, and with a pass that only
+    /// repeats the last round, each level of nested loops doubles the work.
+    heads: BTreeMap<*const ir::Block, State>,
     /// Bodies of closures around the current code.
     closures: usize,
     summary: FnOwnership,
@@ -1926,6 +1930,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             state: State::default(),
             here: info.func.span,
             loops: Vec::new(),
+            heads: BTreeMap::new(),
             closures: 0,
             summary: FnOwnership {
                 params: vec![ParamMode::Use; info.func.params.len()],
@@ -3718,17 +3723,28 @@ impl<'w, 'a> Walker<'w, 'a> {
     ) -> Flow {
         let report = std::mem::replace(&mut self.report, false);
         let mut head = self.state.clone();
+        if let Some(known) = self.heads.get(&std::ptr::from_ref(body)) {
+            if !head.unreachable {
+                head.join(known.clone());
+            }
+        }
         for _ in 0..MAX_LOOP_ROUNDS {
             self.state = head.clone();
-            let (back, _, _) = self.eval_loop_round(label, cond, body);
+            let (back, exit, result) = self.eval_loop_round(label, cond, body);
             let mut next = head.clone();
             next.join(back);
             if next == head {
+                if !report {
+                    self.heads.insert(body, head);
+                    self.state = exit;
+                    return result;
+                }
                 break;
             }
             head = next;
         }
         self.report = report;
+        self.heads.insert(body, head.clone());
         self.state = head;
         let (_, exit, result) = self.eval_loop_round(label, cond, body);
         self.state = exit;

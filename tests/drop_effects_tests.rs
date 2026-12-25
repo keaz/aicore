@@ -112,6 +112,33 @@ fn the_owner_of_a_value_needs_the_effects_of_its_drop() {
     );
 }
 
+/// A variable that owns a value on one path only has nothing to let go on the other one.
+#[test]
+fn a_value_that_one_path_makes_and_gives_away_is_gone() {
+    assert_places(
+        "fn made_and_given(l: Lease, c: Bool) -> Vec[Lease] { let mut g = l; let mut v: Vec[Lease] = []; if c { g = make(2); v = vec.push(v, g); }; v }
+        fn made(l: Lease, c: Bool) -> Int { let mut g = l; if c { g = make(2); }; 1 } // 'g' goes away
+        fn given(c: Bool) -> Vec[Lease] { let mut g = make(1); let mut v: Vec[Lease] = []; if c { v = vec.push(v, g); }; v } // 'g' goes away
+        fn each_turn(l: Lease, n: Int) -> Vec[Lease] { let mut g = l; let mut v: Vec[Lease] = []; for i in 0..n { for k in 0..2 { print(k); }; g = make(i); v = vec.push(v, g); }; v }
+        fn some_turns(l: Lease, n: Int) -> Vec[Lease] { let mut g = l; let mut v: Vec[Lease] = []; for i in 0..n { g = make(i); if i > 1 { v = vec.push(v, g); }; }; v } // 'g' goes away; the old value of 'g' goes away
+        fn print(n: Int) -> () { () }",
+    );
+}
+
+/// Each level was twice the work before, so 30 of them did not end.
+#[test]
+fn nested_loops_do_not_double_the_work() {
+    let filled: String = (0..30)
+        .map(|it| format!("d{it} = Some(make({it}));"))
+        .collect();
+    let loops = (0..30).fold(filled, |inner, depth| {
+        format!("for i{depth} in 0..2 {{ let mut d{depth}: Option[Lease] = None(); {inner} }};")
+    });
+    let found = errors(&format!("{PRELUDE}fn deep() -> Int {{ {loops} 1 }}\n"));
+    let of_variable = |error: &&Diagnostic| error.message.starts_with("'d");
+    assert_eq!(found.iter().filter(of_variable).count(), 30, "{found:#?}");
+}
+
 #[test]
 fn parts_of_a_value_count() {
     assert_places(
