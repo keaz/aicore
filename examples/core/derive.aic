@@ -36,9 +36,9 @@ enum Event {
     Release { version: Version, notes: Vec[String] },
 }
 
-// The type argument decides: a `Range[Float]` has `Debug`, and no `Ord`.
+// The type argument decides: an `Interval[Float]` has `Debug`, and no `Ord`.
 #[derive(Ord, Debug)]
-struct Range[T] {
+struct Interval[T] {
     from: T,
     to: T,
 }
@@ -100,8 +100,8 @@ fn main() -> Int effects { io } capabilities { io } {
 
     let events = [Start, Login(UserId(7)), Resize(80, 24), Release {version: new, notes: ["fast"]}];
     println_str(events.debug());
-    println_str(Range {from: 0.5, to: 1.0}.debug());
-    println_bool(Range {from: 1, to: 5} < Range {from: 1, to: 6});
+    println_str(Interval {from: 0.5, to: 1.0}.debug());
+    println_bool(Interval {from: 1, to: 5} < Interval {from: 1, to: 6});
 
     let tree = Node {left: box.new_box(node(1)), value: 2, right: box.new_box(Leaf)};
     println_str(tree.clone().debug());
