@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::ast::BinOp;
+use crate::contracts::old::old_value;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
 use crate::fn_effects::{in_source_form, result_in_source_form};
@@ -1179,7 +1180,10 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
             crate::ast::render_field_access(&render_expr(base), deref, field)
         }
         ir::ExprKind::UnsafeBlock { .. } => "unsafe { ... }".to_string(),
-        ir::ExprKind::Block { .. } => "{ ... }".to_string(),
+        ir::ExprKind::Block { .. } => match old_value(expr) {
+            Some(old) => format!("old({})", render_expr(old.value)),
+            None => "{ ... }".to_string(),
+        },
     }
 }
 

@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::*;
 use crate::ast::{BinOp, UnaryOp};
+use crate::contracts::old::{old_value, old_values};
 use crate::ir_builder::PLACE_INDEX_BINDING_PREFIX;
 use refill::{Index, Refill};
 
@@ -935,6 +936,11 @@ impl<'l> Lowering<'l> {
             self.eval(requires, &Need::Borrow, &mut steps);
         }
         if let Some(ensures) = self.checked_ensures() {
+            for old in old_values(ensures) {
+                let ty = self.expr_type(old.value);
+                let key = (LET_KEY, old.symbol.0, old.name.to_string());
+                self.eval_let(key, false, Some(ty), old.value, &mut steps);
+            }
             let mut exit = Vec::new();
             self.eval(ensures, &Need::Borrow, &mut exit);
             self.exit = exit;
@@ -1925,7 +1931,11 @@ impl<'l> Lowering<'l> {
             }
             ir::ExprKind::Try { expr: inner } => self.eval_try(expr, inner, out),
             ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-                self.eval_block(block, need, out)
+                match old_value(expr) {
+                    // The start of the function gave it a name.
+                    Some(old) => self.eval(old.named, need, out),
+                    None => self.eval_block(block, need, out),
+                }
             }
             ir::ExprKind::StructInit { name, fields } => {
                 let ty = self.expr_type(expr);

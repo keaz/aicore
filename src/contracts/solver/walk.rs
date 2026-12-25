@@ -18,6 +18,7 @@ use crate::ast::{
 };
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::all_args;
+use crate::contracts::old::{old_value, old_values};
 use crate::contracts::text;
 use crate::ir;
 use crate::ownership::FOR_ITERATOR;
@@ -174,17 +175,31 @@ impl<'p> Walk<'p, '_> {
         if self.state.is_none() {
             return;
         }
+        let clauses = func.ensures_clauses();
+        let mut panics = Vec::new();
+        for clause in &clauses {
+            let Some(before) = self.path() else {
+                return;
+            };
+            for (name, value) in self.old_values(clause) {
+                self.bind(&name, value, false);
+            }
+            let after = self.path().unwrap_or(Term::Bool(false));
+            let is_past = self.terms.not(after);
+            panics.push(self.terms.and(before, is_past));
+        }
+        let scope = self.scope();
         let result = match func.default_method {
             // Each `impl` has a body.
             ir::DefaultMethod::Contract => self.any(&self.return_type.clone(), "result"),
             _ => self.block(&func.body),
         };
         self.return_value(result, func.body.tail.as_deref());
-        let clauses = func.ensures_clauses();
         for exit in std::mem::take(&mut self.returns) {
             self.state = Some(exit.state);
-            // The parameters. Only `&mut self` can have another value now.
-            self.leave_scope(func.params.len());
+            // The parameters and the old values. Only `&mut self` can have another
+            // value now.
+            self.leave_scope(scope);
             self.bind("result", exit.value, false);
             for (index, clause) in clauses.iter().enumerate() {
                 let is_proved = (self.is_proved)(Contract::Function(func), clause);
@@ -193,6 +208,20 @@ impl<'p> Walk<'p, '_> {
             }
             self.is_inside_call = false;
         }
+        // A clause whose old value panics is not proved.
+        for (clause, panics) in clauses.into_iter().zip(panics) {
+            let mut known = self.obligations.iter_mut();
+            if let Some(known) = known.find(|known| std::ptr::eq(known.clause, clause)) {
+                known.is_open = self.terms.or(known.is_open, panics);
+            }
+        }
+    }
+
+    /// The names and the present values for each `old(e)` in `clause`.
+    fn old_values(&mut self, clause: &'p ir::Expr) -> Vec<(String, Value)> {
+        let values = old_values(clause).into_iter();
+        let values = values.map(|old| (old.name.to_string(), self.value(old.value)));
+        values.collect()
     }
 
     /// The program goes on only when `clause` is true. This is a question for the
@@ -635,7 +664,10 @@ impl<'p> Walk<'p, '_> {
                 Value::Other
             }
             ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => {
-                self.block(block)
+                match old_value(expr) {
+                    Some(old) => self.name(old.name, old.named),
+                    None => self.block(block),
+                }
             }
             ir::ExprKind::Call {
                 callee,
@@ -1074,6 +1106,10 @@ impl<'p> Walk<'p, '_> {
             callee: func,
         });
         self.run_contract(func, &type_args, &entry, None, place);
+        let old = self.with_names(entry.clone(), type_args.clone(), |walk| {
+            let clauses = func.ensures_clauses().into_iter();
+            clauses.flat_map(|clause| walk.old_values(clause)).collect()
+        });
         if self.state.is_none() {
             return Value::Other;
         }
@@ -1108,7 +1144,7 @@ impl<'p> Walk<'p, '_> {
                 self.any(&ty, &short_text(expr))
             }
         };
-        self.run_contract(func, &type_args, &entry, Some(&result), None);
+        self.run_contract(func, &type_args, &entry, Some((&result, old)), None);
         let root = receiver.and_then(root_name);
         if let (Some(receiver), Some(root), true) = (receiver, root, self.state.is_some()) {
             let (_, value) = entry.swap_remove(0);
@@ -1122,13 +1158,13 @@ impl<'p> Walk<'p, '_> {
     }
 
     /// Runs the `requires` clauses of `func` with the arguments `entry`, or its
-    /// `ensures` clauses when there is a `result`.
+    /// `ensures` clauses when there is a result, with their old values.
     fn run_contract(
         &mut self,
         func: &'p ir::Function,
         type_args: &TypeArgs,
         entry: &[(String, Value)],
-        result: Option<&Value>,
+        result: Option<(&Value, Vec<(String, Value)>)>,
         place: Option<Place<'p>>,
     ) {
         let clauses = match result {
@@ -1139,7 +1175,10 @@ impl<'p> Walk<'p, '_> {
             return;
         }
         let mut names = entry.to_vec();
-        names.extend(result.map(|result| ("result".to_string(), result.clone())));
+        if let Some((result, old)) = result {
+            names.extend(old);
+            names.push(("result".to_string(), result.clone()));
+        }
         let is_proved = self.is_proved;
         self.with_names(names, type_args.clone(), |walk| {
             for clause in clauses {

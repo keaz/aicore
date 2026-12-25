@@ -17,6 +17,7 @@ use crate::ast::{
 };
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::{all_args, conjuncts};
+use crate::contracts::old::{old_value, old_values};
 use crate::formatter::escape_aic_string_literal;
 use crate::ir;
 use crate::ownership::base_of;
@@ -476,6 +477,11 @@ impl<'p, 'c> Run<'p, 'c> {
     /// Runs the body and the `ensures` clauses of `func`, with its arguments in
     /// `locals`.
     fn body(&mut self, func: &'p ir::Function) -> Result<Value, Stop<'p>> {
+        for old in func.ensures_clauses().into_iter().flat_map(old_values) {
+            let value = self.value(old.value)?;
+            self.locals.push((old.name.to_string(), value));
+        }
+        let names = self.locals.len();
         let (value, span) = match self.block(&func.body) {
             Ok(value) => {
                 let tail = func.body.tail.as_ref();
@@ -485,8 +491,9 @@ impl<'p, 'c> Run<'p, 'c> {
             Err(stop) => return Err(stop),
         };
         let value = self.converted(value, &self.type_with_id(func.ret_type));
-        // The parameters. Only `&mut self` can have another value now.
-        self.locals.truncate(func.params.len());
+        // The parameters and the old values. Only `&mut self` can have another value
+        // now.
+        self.locals.truncate(names);
         self.locals.push(("result".to_string(), value.clone()));
         if self.depth == 0 {
             self.ensures = Some(self.event_count());
@@ -854,7 +861,10 @@ impl<'p, 'c> Run<'p, 'c> {
                 Err(self.returned(value.as_deref(), expr.span)?)
             }
             ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => {
-                self.block(block)
+                match old_value(expr) {
+                    Some(old) => self.name(old.name),
+                    None => self.block(block),
+                }
             }
             ir::ExprKind::Call {
                 callee,

@@ -11,6 +11,7 @@ use crate::ownership::NO_SHARE;
 use crate::span::Span;
 use crate::suggest;
 
+mod clauses;
 mod effects;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
@@ -436,6 +437,8 @@ struct Parser<'a> {
     /// The next type is the result of a function, so an `effects` clause after it
     /// belongs to that function.
     at_return_type: bool,
+    /// In an `ensures` clause, where `old(e)` has a meaning of its own.
+    in_ensures: bool,
 }
 
 /// What a `{` means where an expression is parsed. Brackets and blocks inside
@@ -544,6 +547,7 @@ impl<'a> Parser<'a> {
             stuck_at: Cell::new(0),
             pending_angle_closes: Vec::new(),
             at_return_type: false,
+            in_ensures: false,
         }
     }
 
@@ -1495,10 +1499,17 @@ impl<'a> Parser<'a> {
                 return Some(found);
             }
             self.bump();
-            let clause = self.parse_expr_before_block()?;
-            let (all, count) = match is_requires {
-                true => (&mut found.requires, &mut found.requires_count),
-                false => (&mut found.ensures, &mut found.ensures_count),
+            let (clause, all, count) = match is_requires {
+                true => (
+                    self.parse_expr_before_block()?,
+                    &mut found.requires,
+                    &mut found.requires_count,
+                ),
+                false => (
+                    self.parse_ensures_clause()?,
+                    &mut found.ensures,
+                    &mut found.ensures_count,
+                ),
             };
             *all = Some(conjoin_contract_clause(all.take(), clause));
             *count += 1;
@@ -4851,6 +4862,7 @@ impl<'a> Parser<'a> {
                     },
                     span,
                 };
+                expr = self.call_or_old_value(expr);
                 continue;
             }
 

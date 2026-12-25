@@ -41,6 +41,7 @@ mod map_elements;
 mod module_values;
 mod mutability;
 mod number_literals;
+mod old_values;
 mod projections;
 mod references;
 mod supertraits;
@@ -2452,7 +2453,9 @@ impl<'a> Checker<'a> {
             self.explain_reference(&[local_ty]);
             return;
         }
-        if self.report_crate_hidden_variant(rendered_path, true, callee.span) {
+        if self.report_crate_hidden_variant(rendered_path, true, callee.span)
+            || self.is_misplaced_old(rendered_path, callee.span)
+        {
             return;
         }
         let mut diag = Diagnostic::error(
@@ -3793,6 +3796,7 @@ impl<'a> Checker<'a> {
                 );
             }
             self.check_contract_changes(ensures, &names, errors);
+            self.check_old_values(ensures);
         }
 
         let mut body_ctx = ExprContext {

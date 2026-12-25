@@ -77,6 +77,35 @@ fn with_new_names(
     renaming.free
 }
 
+/// The uses of names in `clause` that the clause binds itself, and with
+/// `has_result` those of the result.
+pub(super) fn bound_in(clause: &ir::Expr, has_result: bool) -> BTreeSet<ir::NodeId> {
+    let names_of = |clause: &mut ir::Expr| {
+        let mut names = BTreeMap::new();
+        ir::visit_expr_mut(clause, &mut |expr| {
+            if let ir::ExprKind::Var(name) = &expr.kind {
+                names.insert(expr.node, name.clone());
+            }
+        });
+        names
+    };
+    let mut renamed = clause.clone();
+    let before = names_of(&mut renamed);
+    let result = has_result.then(|| (RESULT.to_string(), Some(format!("new {RESULT}"))));
+    let mut renaming = Renaming {
+        locals: &before.values().cloned().collect(),
+        scope: result.into_iter().collect(),
+        moves: None,
+        free: BTreeSet::new(),
+    };
+    renaming.expr(&mut renamed);
+    let after = names_of(&mut renamed);
+    let changed = before
+        .iter()
+        .filter(|(node, name)| after.get(node) != Some(name));
+    changed.map(|(node, _)| *node).collect()
+}
+
 struct Renaming<'n> {
     /// The locals that get a new name.
     locals: &'n BTreeSet<String>,

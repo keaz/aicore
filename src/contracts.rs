@@ -14,6 +14,7 @@ mod inherit;
 mod intervals;
 mod names;
 mod of_trait;
+pub(crate) mod old;
 pub(crate) mod solver;
 pub(crate) mod text;
 mod values;
@@ -769,7 +770,7 @@ fn lower_function_contracts(
         .filter(|req| prove_requires(func, req, types) != ProofState::True)
         .cloned()
         .collect::<Vec<_>>();
-    let residual_ensures = func
+    let mut residual_ensures = func
         .ensures_clauses()
         .into_iter()
         .filter(|ens| prove_ensures(func, ens, types) != EnsuresProof::True)
@@ -778,6 +779,9 @@ fn lower_function_contracts(
 
     rewrite_struct_inits_in_block(&mut func.body, helper_names, field_orders, alloc);
 
+    let old_values = residual_ensures.iter_mut().flat_map(old::take_old_values);
+    let old_values = old_values.collect::<Vec<_>>();
+    let start = residual_requires.len();
     if !residual_requires.is_empty() {
         let mut stmts = residual_requires
             .iter()
@@ -801,6 +805,8 @@ fn lower_function_contracts(
             alloc,
             true,
         );
+        // After the `requires` clauses, which `old(a / b)` can count on.
+        func.body.stmts.splice(start..start, old_values);
     }
 }
 

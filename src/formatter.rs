@@ -14,6 +14,7 @@ use crate::ast::{
     self, decode_internal_const, decode_internal_type_alias, supertrait_clause, Attribute,
     AttributeArg, AttributeValue, AttributeValueKind, BinOp, BoolLiteral, UnaryOp, Visibility,
 };
+use crate::contracts::old::old_value;
 use crate::diagnostics::Diagnostic;
 use crate::effects::order;
 use crate::fn_effects;
@@ -2496,7 +2497,14 @@ impl<'a> Printer<'a> {
                 self.out.push_str("unsafe ");
                 self.block(block, indent);
             }
-            ir::ExprKind::Block { block } => self.block(block, indent),
+            ir::ExprKind::Block { block } => match old_value(expr) {
+                Some(old) => {
+                    self.out.push_str("old(");
+                    self.nested(old.value, indent);
+                    self.out.push(')');
+                }
+                None => self.block(block, indent),
+            },
             ir::ExprKind::StructInit { name, fields } => {
                 if name == TUPLE_INTERNAL_NAME {
                     let mut indexed = fields
@@ -3637,7 +3645,8 @@ const POSTFIX_OPERAND_PREC: u8 = 12;
 fn needs_parens_in_head(expr: &ir::Expr) -> bool {
     match &expr.kind {
         ir::ExprKind::StructInit { name, .. } => name != TUPLE_INTERNAL_NAME,
-        ir::ExprKind::Block { .. } | ir::ExprKind::Closure { .. } => true,
+        ir::ExprKind::Block { .. } => old_value(expr).is_none(),
+        ir::ExprKind::Closure { .. } => true,
         // `if return {` would read the block as the returned value.
         ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => expr.is_none(),
         _ => false,

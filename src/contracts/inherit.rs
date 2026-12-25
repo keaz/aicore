@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{clone_expr, head_of, names, IdAlloc, SourceFiles};
+use super::{clone_expr, head_of, names, old, IdAlloc, SourceFiles};
 use crate::ast::BinOp;
 use crate::ir;
 use crate::ir_builder::rename_types_of_path;
@@ -393,6 +393,7 @@ impl<'p> Copies<'p> {
 
     /// Replaces the types that `expr` itself has.
     fn replace_types(&mut self, expr: &mut ir::Expr, types: &BTreeMap<String, String>) {
+        let mut last_symbol = None;
         for block in ir::blocks_of_mut(expr) {
             for stmt in &mut block.stmts {
                 let ir::Stmt::Let { symbol, ty, .. } = stmt else {
@@ -411,8 +412,12 @@ impl<'p> Copies<'p> {
                     self.program.symbols.push(def);
                 }
                 *symbol = copy;
+                last_symbol = Some(copy);
                 ty.iter_mut().for_each(|ty| self.replace_type(ty, types));
             }
+        }
+        if let Some(symbol) = last_symbol {
+            old::rename_copy(expr, symbol);
         }
         match &mut expr.kind {
             ir::ExprKind::Call { type_args, .. } => {

@@ -1199,6 +1199,22 @@ pub const LET_ELSE_BINDING: &str = "_$let_else";
 /// with more than one binding.
 pub const LET_ELSE_TMP_PREFIX: &str = "_$let_else_value_";
 
+/// Prefix of the name for `old(e)` in an `ensures` clause. The parser writes
+/// `{ let _$old_12 = e; _$old_12 }` for it, so the clause has a value there for
+/// everything that reads it; `contracts::old` knows when it is worked out.
+pub const OLD_VALUE_PREFIX: &str = "_$old_";
+
+/// `e` when `expr` is `old(e)`.
+pub fn old_value(expr: &Expr) -> Option<&Expr> {
+    let ExprKind::Block { block } = &expr.kind else {
+        return None;
+    };
+    match block.stmts.first() {
+        Some(Stmt::Let { name, expr, .. }) if name.starts_with(OLD_VALUE_PREFIX) => Some(expr),
+        _ => None,
+    }
+}
+
 /// The field of the value a `Box` holds: `*b` is the field access `b.*`, so
 /// everything that follows field paths follows `*` as well.
 pub const DEREF_FIELD: &str = "*";

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::old;
 use super::values::{IntRange, Outcomes, Value};
 use crate::ast::{BinOp, UnaryOp};
 use crate::const_eval::{self, IntKind};
@@ -775,6 +776,8 @@ impl<'e, 'f> Evaluation<'e, 'f> {
     }
 
     fn limit_to_types_in(&mut self, expr: &ir::Expr) {
+        // What this verifier knows about a name is true all the time.
+        let expr = old::without_old(expr);
         let kind = match &expr.kind {
             ir::ExprKind::Int(_, None) => return,
             ir::ExprKind::Int(_, Some(literal)) => {
@@ -807,6 +810,7 @@ impl<'e, 'f> Evaluation<'e, 'f> {
 
     /// What can happen when the condition `expr` runs.
     pub(super) fn logic(&self, expr: &ir::Expr) -> Outcomes {
+        let expr = old::without_old(expr);
         match &expr.kind {
             ir::ExprKind::Bool(value) => Outcomes::only(*value),
             ir::ExprKind::Var(_)
@@ -868,6 +872,7 @@ impl<'e, 'f> Evaluation<'e, 'f> {
 
     /// The value of `expr`, or `None` when nothing is known about it.
     fn int(&self, expr: &ir::Expr) -> Option<Number> {
+        let expr = old::without_old(expr);
         if let Some(value) = int_literal(expr) {
             return Some(Number {
                 range: IntRange::exactly(value),
@@ -922,6 +927,7 @@ impl<'e, 'f> Evaluation<'e, 'f> {
 
     /// What is known about the value of `expr`, when it has one.
     pub(super) fn value(&self, expr: &ir::Expr) -> Value {
+        let expr = old::without_old(expr);
         match &expr.kind {
             ir::ExprKind::Var(_)
             | ir::ExprKind::FieldAccess { .. }
@@ -978,6 +984,7 @@ impl<'e, 'f> Evaluation<'e, 'f> {
 
     /// The type of an integer expression, when something in it tells.
     fn kind(&self, expr: &ir::Expr) -> Option<IntKind> {
+        let expr = old::without_old(expr);
         match &expr.kind {
             ir::ExprKind::Int(_, literal) => {
                 let literal = literal.as_ref()?;

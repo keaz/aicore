@@ -1,5 +1,6 @@
 //! Contract clauses as text, for messages.
 
+use super::old::old_value;
 use crate::ast::{UnaryOp, REFERENCE_FIELD};
 use crate::const_eval::binary_op_symbol;
 use crate::docgen::render_expr;
@@ -46,6 +47,9 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
             let args = args.iter().map(self::expr).collect::<Vec<_>>();
             format!("{name}({})", args.join(", "))
         }
-        _ => render_expr(expr),
+        _ => match old_value(expr) {
+            Some(old) => format!("old({})", self::expr(old.value)),
+            None => render_expr(expr),
+        },
     }
 }
