@@ -419,6 +419,21 @@ impl Checker<'_> {
         Some((found, holds))
     }
 
+    /// The index of the `impl` of the trait `name` for the type arguments `args`, whose
+    /// parts are all known. Its bounds hold.
+    pub(super) fn impl_for(&self, name: &str, args: &[String]) -> Option<usize> {
+        let args: Vec<_> = args.iter().map(|ty| self.read_type(ty)).collect();
+        let vars = Vars::default();
+        let holds = |head: &&ImplHead| {
+            let found = self.head_holds(head, &args, &vars);
+            found.is_some_and(|(_, holds)| holds == Holds::Yes)
+        };
+        self.impl_table
+            .of_trait(name)
+            .find(holds)
+            .map(|head| head.item)
+    }
+
     /// The bounds of the `impl` with the index `item` for a value of the type `ty`:
     /// `None` when its head is not for the type, and else the first bound that does
     /// not hold, with the type that misses it.

@@ -19,6 +19,7 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 mod bound_calls;
 mod branch_types;
 mod core_traits;
+mod early_exit;
 mod generic_parts;
 mod hidden_items;
 mod impl_checks;
@@ -709,6 +710,8 @@ struct Checker<'a> {
     /// The module and the name of the method that a method call runs, until the
     /// call is checked as a call of a function.
     chosen_methods: BTreeMap<ir::NodeId, (String, String)>,
+    /// The same for a method that a bound of a type parameter promises.
+    chosen_bounds: BTreeMap<ir::NodeId, TraitBoundMethod>,
     /// The calls that build the list of a list literal.
     list_calls: BTreeSet<ir::NodeId>,
     call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -1523,6 +1526,7 @@ impl<'a> Checker<'a> {
             modules_of_values: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
             chosen_methods: BTreeMap::new(),
+            chosen_bounds: BTreeMap::new(),
             list_calls: BTreeSet::new(),
             call_target_modules: BTreeMap::new(),
             expr_type_hints: BTreeMap::new(),
@@ -1626,6 +1630,7 @@ impl<'a> Checker<'a> {
                             if !self.refuse_impl_for_all_types(index, impl_def) {
                                 self.check_drop_target(impl_def);
                                 self.check_core_impl_target(index, impl_def);
+                                self.check_error_impl_types(impl_def);
                             }
                             self.check_impl_supertraits(impl_def);
                         }
@@ -7107,7 +7112,9 @@ impl<'a> Checker<'a> {
         }
         if base == "Result" {
             let error = extract_generic_args(&function_ret)?.into_iter().nth(1)?;
-            completed = self.complete_type_argument(&completed, 1, &error)?;
+            // An error of another type converts, and says nothing about its own.
+            let known = self.complete_type_argument(&completed, 1, &error);
+            completed = known.unwrap_or(completed);
         }
         Some(completed)
     }
@@ -10751,28 +10758,19 @@ impl<'a> Checker<'a> {
                 let expr_err = &args[1];
                 let fn_err = &fn_args[1];
                 if !self.try_error_types_match(fn_err, expr_err) {
-                    let help = match (parse_integer_kind(fn_err), parse_integer_kind(expr_err)) {
-                        (Some(fn_kind), Some(expr_kind)) => format!(
-                            "`?` returns the error value unchanged and does not {} it; convert it first: `.map_err(|e: {expr_err}| -> {fn_err} {{ e as {fn_err} }})?`",
-                            if integer_conversion_is_lossless(fn_kind, expr_kind) {
-                                "widen"
-                            } else {
-                                "convert"
-                            }
-                        ),
-                        _ => "align Result error types explicitly; implicit error conversions are not allowed (convert the error with `map_err` before `?`)".to_string(),
+                    let tried = early_exit::TryExpr {
+                        expr,
+                        operand: inner,
+                        operand_ty: &ty_norm,
+                        function_ret: &function_ret,
                     };
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1262",
-                            format!(
-                                "`?` error type mismatch: expression has '{}', function expects '{}'",
-                                expr_err, fn_err
-                            ),
-                            self.file,
-                            expr.span,
-                        )
-                        .with_help(help),
+                    self.check_error_conversion(
+                        &tried,
+                        (expr_err, fn_err),
+                        locals,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
                     );
                 }
 
@@ -11714,7 +11712,11 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        let mut bounds = self.find_trait_bound_methods(&receiver_ty, field);
+        let chosen = self.chosen_bounds.remove(&call_expr.node);
+        let mut bounds = chosen.map_or_else(
+            || self.find_trait_bound_methods(&receiver_ty, field),
+            |bound| vec![bound],
+        );
         if bounds.len() > 1 {
             let traits: Vec<_> = bounds.into_iter().map(|bound| bound.of).collect();
             self.report_ambiguous_bounds(&receiver_ty, field, &traits, call_expr.span);
@@ -19187,7 +19189,7 @@ impl Checker<'_> {
         // Calls the checker synthesizes (indexing, list literals) stand for
         // an operation that is classified at its own node.
         if total.closure_depth > 0
-            || expr.node.0 >= ir::NodeId::SYNTHETIC_FLOOR
+            || expr.node.is_synthetic()
             || !total.classified_calls.insert(expr.node)
         {
             return;
@@ -19283,7 +19285,7 @@ impl Checker<'_> {
             return;
         };
         if total.closure_depth > 0
-            || expr.node.0 >= ir::NodeId::SYNTHETIC_FLOOR
+            || expr.node.is_synthetic()
             || !total.classified_calls.insert(expr.node)
         {
             return;
@@ -24910,7 +24912,7 @@ mod try_error_type_tests {
                     && help.contains("`.map_err(|e: Int| -> Int8 { e as Int8 })?`")),
             "{found:#?}"
         );
-        // Other mismatches keep the general help.
+        // Two other types of the language have no conversion (`E1365`).
         let found = errors(
             "fn a(r: Result[Int, Bool]) -> Result[Int, Int] { let v = r?; Ok(v) }\nfn main() -> Int { 0 }\n",
         );
@@ -24918,7 +24920,7 @@ mod try_error_type_tests {
             found
                 .iter()
                 .flat_map(|d| d.help.iter())
-                .all(|help| help.starts_with("align Result error types explicitly")),
+                .all(|help| help.starts_with("nothing converts 'Bool' to 'Int' by itself")),
             "{found:#?}"
         );
     }

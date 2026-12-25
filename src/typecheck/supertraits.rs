@@ -137,6 +137,31 @@ impl Checker<'_> {
         receiver_ty: &str,
         method_name: &str,
     ) -> Vec<TraitBoundMethod> {
+        self.trait_methods_named(&self.bounds_of_param(receiver_ty), method_name)
+    }
+
+    /// The method `method_name` of the trait `name` with the type arguments `args`,
+    /// when a bound of the type parameter `args[0]` promises this trait. A method of
+    /// another trait does not hide it.
+    pub(super) fn promised_method(
+        &self,
+        name: &str,
+        args: &[String],
+        method_name: &str,
+    ) -> Option<TraitBoundMethod> {
+        let wanted = TraitRef {
+            name: name.to_string(),
+            args: args.to_vec(),
+        };
+        let bounds = self.bounds_of_param(args.first()?);
+        let is_promised = (bounds.iter()).any(|bound| self.supertraits_of(bound).contains(&wanted));
+        self.trait_methods_named(is_promised.then_some(wanted).as_slice(), method_name)
+            .pop()
+    }
+
+    /// The traits that bound the type parameter `receiver_ty` of the current
+    /// function.
+    fn bounds_of_param(&self, receiver_ty: &str) -> Vec<TraitRef> {
         // In a file with a `module` line the key is `module::name`, which
         // `self.functions` (bare names) does not hold.
         let current = self.current_function.as_ref();
@@ -166,7 +191,7 @@ impl Checker<'_> {
             }
             traits.push(bound);
         }
-        self.trait_methods_named(&traits, method_name)
+        traits
     }
 
     /// The methods `method_name` of `traits` and of their supertraits. A method hides

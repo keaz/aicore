@@ -766,3 +766,49 @@ fn lsp_knows_the_type_parameters_of_an_impl() {
     drop(stdin);
     assert!(child.wait().expect("lsp exit").success());
 }
+
+/// `x?` that converts its error is code of the checker. It has the type of its
+/// value, and not also the types of the two errors.
+#[test]
+fn lsp_finds_a_field_behind_a_converting_try() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let main = "module app.main;\nimport std.traits;\nstruct Low { size: Int }\n\
+                struct High { size: Int }\nstruct Item { size: Int }\n\
+                impl IntoError[Low, High] { fn into_error(self: Low) -> High { High { size: 1 } } }\n\
+                fn item() -> Result[Item, Low] { Ok(Item { size: 2 }) }\n\
+                fn size() -> Result[Int, High] { Ok(item()?.size) }\nfn main() -> Int { 0 }\n";
+    fs::write(&path, main).expect("main");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut ask = |id: u64, method: &str, params: Value| {
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer;
+            }
+        }
+    };
+    let root = file_uri(dir.path());
+    ask(
+        1,
+        "initialize",
+        json!({"rootUri": root, "capabilities": {}}),
+    );
+    let row = main.lines().nth(7).expect("line");
+    let start = row.find("size)").expect("field");
+    let place = json!({"textDocument": {"uri": file_uri(&path)}, "position": {"line": 7, "character": start}});
+    let answer = ask(2, "textDocument/definition", place);
+    assert_eq!(answer["result"]["range"]["start"]["line"], 4, "{answer:#}");
+    child.kill().expect("stop the server");
+    child.wait().expect("the server ends");
+}

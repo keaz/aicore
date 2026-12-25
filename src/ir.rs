@@ -33,11 +33,16 @@ impl NodeId {
     /// numeric conversion rewrites).
     pub const SYNTHETIC_FLOOR: u32 = 1 << 31;
 
+    /// Whether the node belongs to code that the type checker made.
+    pub fn is_synthetic(self) -> bool {
+        self.0 >= Self::SYNTHETIC_FLOOR
+    }
+
     /// The id for computing where a later pass may allocate fresh ids:
     /// synthetic ids count as 0, so fresh ids start above the parsed ones
     /// and never overflow.
     pub fn allocation_id(self) -> u32 {
-        if self.0 >= Self::SYNTHETIC_FLOOR {
+        if self.is_synthetic() {
             0
         } else {
             self.0

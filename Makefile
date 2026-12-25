@@ -153,6 +153,7 @@ STD_AND_CLI_TESTS := \
 	std_essentials_tests \
 	suggest_contracts_cli_tests \
 	supertrait_tests \
+	error_conversion_tests \
 	generic_impl_tests \
 	trait_method_tests \
 	work_dir_tests

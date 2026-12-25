@@ -1895,8 +1895,14 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn describe(&self, place: &Place) -> String {
+        let root = &self.roots[place.root];
+        // The program does not know the names in code that the checker made.
+        let origin = root.origins.keys().next();
+        if let Some(origin) = origin.filter(|_| root.name.starts_with('$')) {
+            return self.describe(&origin.join(&place.path));
+        }
         let steps = place.path.iter().filter(|step| !step.contains('.'));
-        render_place(&self.roots[place.root].name, steps)
+        render_place(&root.name, steps)
     }
 
     /// The place, and the places it stands for when it is a pattern binding.

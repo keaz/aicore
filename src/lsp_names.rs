@@ -406,6 +406,11 @@ impl Checked {
     }
 
     fn add_node(&mut self, front: &FrontendOutput, item: usize, expr: &ir::Expr) {
+        // The checker makes code for `x?` and `v[i]`. It has the place of the
+        // expression, and only its outermost node has the type of the expression.
+        if expr.node.is_synthetic() {
+            return;
+        }
         let node = (item, expr.span.start, expr.span.end);
         let ty = front.typecheck.expr_types.get(&expr.node);
         if let ir::ExprKind::Var(name) = &expr.kind {
