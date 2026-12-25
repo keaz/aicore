@@ -1,6 +1,6 @@
 # Features That Help AI Agents Write Correct Code: Proposal
 
-Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for the first release on the same day; they are items 2.9 to 2.12 of the [execution plan](execution-plan.md). The other proposals are open. Nothing in this document is implemented, unless it says "today". The tests ran with the compiler of commit `5e6001b9`. Numbers such as `#541` are issues of this repository.
+Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for the first release on the same day; they are items 2.9 to 2.12 of the [execution plan](execution-plan.md), issues #549 to #552. The other proposals are open. Nothing in this document is implemented, unless it says "today". The tests ran with the compiler of commit `5e6001b9`. Numbers such as `#541` are issues of this repository.
 
 - [Summary](#summary)
 - [The yardstick](#the-yardstick)

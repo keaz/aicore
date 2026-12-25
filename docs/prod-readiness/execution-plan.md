@@ -211,10 +211,10 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
 | 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.12 |
-| 2.9 | A function says what it changes | needs issue | M | 5.8, 5.9 |
-| 2.10 | An ignored result is an error | needs issue | S | – |
-| 2.11 | Contracts and tests that say nothing are reported | needs issue | S | – |
-| 2.12 | The right answer for a wrong name or a foreign form | needs issue | S | [#535], [#544], [#545] |
+| 2.9 | A function says what it changes | [#549] | M | 5.8, 5.9 |
+| 2.10 | An ignored result is an error | [#550] | S | – |
+| 2.11 | Contracts and tests that say nothing are reported | [#551] | S | – |
+| 2.12 | The right answer for a wrong name or a foreign form | [#552] | S | [#535], [#544], [#545] |
 
 Notes:
 
@@ -754,7 +754,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1372`-`E1375` | 3.10 (MEM-T11, no issue yet): `#[no_share]`; `E1374`: a call of a `drop` method; `E1375`: `Drop` for a type that cannot have it |
 | `E1376` | attributes that would do nothing (no issue) |
 | `E1377` | a struct literal without parentheses before a block (no issue) |
-| `E1378`-`E1380` | 2.9 (no issue yet): a function changes a value of its caller |
+| `E1378`-`E1380` | [#549] (2.9): a function changes a value of its caller |
 | `E1381`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
@@ -766,12 +766,12 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4006`-`E4009` | [#489] SMT verification (5.1) |
 | `E4010`-`E4014` | [#490] contract language (5.2) |
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
-| `E4018`-`E4020` | 2.11 (no issue yet): clauses and tests that say nothing |
+| `E4018`-`E4020` | [#551] (2.11): clauses and tests that say nothing |
 | `E4021`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
-| `E6008` | warning for an unused result (no issue); an error with 2.10 |
-| `E6009` | 2.10 (no issue yet): an unused `Result` of a call with effects |
+| `E6008` | warning for an unused result (no issue); an error with [#550] (2.10) |
+| `E6009` | [#550] (2.10): an unused `Result` of a call with effects |
 | `E0011`+, `E1112`-`E1199`, `E2128`+, `E5040`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
@@ -865,3 +865,7 @@ The roadmap's exit criteria and the waves that meet them:
 [#535]: https://github.com/keaz/aicore/issues/535
 [#544]: https://github.com/keaz/aicore/issues/544
 [#545]: https://github.com/keaz/aicore/issues/545
+[#549]: https://github.com/keaz/aicore/issues/549
+[#550]: https://github.com/keaz/aicore/issues/550
+[#551]: https://github.com/keaz/aicore/issues/551
+[#552]: https://github.com/keaz/aicore/issues/552
