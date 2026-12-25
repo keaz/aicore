@@ -611,6 +611,7 @@ Usage:
 
 ```bash
 aic testgen --strategy boundary --for function normalize_age --project . --emit-dir . --seed 17 --json
+aic testgen --strategy boundary --for function normalize_age --project . --solver
 ```
 
 JSON payload:
@@ -621,9 +622,9 @@ JSON payload:
 - `seed`
 - `target` (`name`, `kind`, optional `module`)
 - `artifacts[]`
-  - `kind` (`attribute-test-fixture`, `run-pass-fixture`, `compile-fail-fixture`)
+  - `kind` (`attribute-test-fixture`, `module-tests`, `run-pass-fixture`, `compile-fail-fixture`)
   - `name`
-  - `path_hint`
+  - `path_hint`: the path of a new file, or for `module-tests` the file that gets the test functions
   - `content`
   - optional `written_path` when `--emit-dir` materializes the artifact
   - optional `reason`
@@ -631,10 +632,20 @@ JSON payload:
 
 Generation behavior:
 
-- `boundary` derives direct integer edge cases from supported `requires` clauses and emits runnable attribute tests
-- `invariant-violation` emits one valid `run-pass` fixture and one failing attribute-test fixture for supported struct invariants
-- `exhaustive-match` emits one attribute test per enum variant with a generated exhaustive `match`
-- `effect-coverage` emits a declared-effect `run-pass` fixture and, for effectful targets, a missing-effect `compile-fail` fixture
+- the program must pass `aic check`; with an error in it, the command names the first error and generates nothing
+- the tests call the real function or make the real struct; they hold no copy of the target
+- the compiler runs the target with many arguments and keeps those at the edge of a comparison: where `requires`, `ensures`, an `if` or a loop condition changes its answer. A condition can have several parameters, fields and calls of other functions (`first + 2 * second <= SEATS`)
+- a test with accepted arguments asserts each `ensures` clause. A test with rejected arguments has `#[should_panic]`. The comment above a test names the edge
+- `boundary` (function) emits tests for these edges, for both ways of each `if`, and for loops that make no full pass, one, and more. When it can, a way through the function also gets a case whose numbers all differ, because equal numbers hide mistakes that mix two values up
+- `exhaustive-match` emits for a function one test for each arm of each `match` and for each variant of an enum parameter, and for an enum one test per variant with a `match` that names all variants
+- `invariant-violation` (struct) emits values that the invariant accepts and rejects, and a write to one field that breaks it, in one file
+- `effect-coverage` (function) emits a `run-pass` fixture that calls the function with its effects and, for a target with effects, a `compile-fail` fixture without them
+- tests of a private target cannot be in a module of their own. Without `--emit-dir` the artifact has the kind `module-tests`: test functions to add to the file in `path_hint`. With `--emit-dir` the command fails and names `pub(crate)`
+- when a test fails now, because the function breaks its own `ensures` clause, a note names the test, the clause and the arguments: change the function and not the test
+- a note names each condition that has no test, each arm that the search did not reach, and code that the compiler cannot run itself
+- `--solver` (with `boundary`) asks `z3` for arguments with which the function breaks a contract, and adds a test for each. Without `z3` the command fails with the text of `E4009`
+- a type parameter is `Int`. The command fails for a parameter that is a function, a reference that can write, or a type with a `drop` method, and for functions that are `async`, `unsafe` or `extern`
+- every generated file passes `aic check` (a `compile-fail` fixture has the expected error) and has the form of `aic fmt`
 - generated values are deterministic for a fixed seed and selector
 - previously materialized `generated.testgen.*` fixtures are ignored for future target discovery, so rerunning the same command stays idempotent
 - unsupported strategy/target pairs fail with actionable diagnostics instead of producing partial output

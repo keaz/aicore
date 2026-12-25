@@ -1,0 +1,40 @@
+module generated_tests.booking;
+
+import std.io;
+
+pub struct Hall {
+    pub size: Int,
+    pub sold: Int,
+} invariant sold >= 0 && sold <= size
+
+pub enum Guest {
+    Child,
+    Adult(Int),
+    Group(Int, Int),
+}
+
+impl Hall {
+    /// Sells `count` seats. The result is the number of free seats.
+    pub fn sell(&mut self, count: Int) -> Int requires count > 0 && self.sold + count <= self.size ensures result == self.size - self.sold {
+        self.sold += count;
+        self.size - self.sold
+    }
+}
+
+pub fn price(guest: Guest) -> Int ensures match guest {
+    Child => result == 5,
+    Adult(age) => result == 20 || age >= 65 && result == 15,
+    Group(count, each) => result == count * each,
+} {
+    match guest {
+        Child => 5,
+        Adult(age) if age >= 65 => 15,
+        Adult(_) => 20,
+        Group(count, each) => count * each,
+    }
+}
+
+pub fn print_free(free: Int) -> Int effects { io } capabilities { io } requires free >= 0 ensures result == free {
+    println_int(free);
+    free
+}

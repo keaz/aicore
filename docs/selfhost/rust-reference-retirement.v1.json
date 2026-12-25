@@ -294,6 +294,10 @@
         "src/test_harness.rs",
         "src/test_program.rs",
         "src/testgen.rs",
+        "src/testgen/render.rs",
+        "src/testgen/search.rs",
+        "src/testgen/strategies.rs",
+        "src/testgen/target.rs",
         "src/web_annotations.rs"
       ],
       "removal_allowed": false,

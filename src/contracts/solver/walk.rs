@@ -383,7 +383,7 @@ impl<'p> Walk<'p, '_> {
                 let ty = match ty {
                     Some(ty) => self.type_with_id(*ty),
                     None => match self.program.type_of_binding(*symbol, &self.type_args) {
-                        Type::Other => value.ty(),
+                        Type::Other(_) => value.ty(),
                         ty => ty,
                     },
                 };
@@ -990,7 +990,7 @@ impl<'p> Walk<'p, '_> {
         }
         let start = self.state.clone();
         for param in params {
-            let ty = param.ty.map_or(Type::Other, |ty| self.type_with_id(ty));
+            let ty = param.ty.map_or(Type::unknown(), |ty| self.type_with_id(ty));
             let value = self.any(&ty, &param.name);
             self.bind(&param.name, value, false);
         }
@@ -1068,7 +1068,7 @@ impl<'p> Walk<'p, '_> {
         }
         let ty = match self.program.type_with_id(func.ret_type, &type_args) {
             // A type parameter that the type checker did not say.
-            Type::Other if !func.is_async => self.type_of(expr),
+            Type::Other(_) if !func.is_async => self.type_of(expr),
             ty => ty,
         };
         let inlined = match is_generic {
@@ -1205,7 +1205,7 @@ impl<'p> Walk<'p, '_> {
                     payloads.all(|ty| self.is_plain(ty, depth + 1))
                 }
             },
-            Type::Data(_) | Type::Other => false,
+            Type::Data(_) | Type::Other(_) => false,
         }
     }
 

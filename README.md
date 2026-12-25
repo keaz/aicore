@@ -557,7 +557,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Error handling | Works | `Result`, `Option` and `?` on both. `?` converts an error with an `impl IntoError` for the two types ([rules](docs/reference/core-traits.md#error-conversion)). | – |
 | Standard library | Partial | IO, filesystem, networking, HTTP, TLS, JSON, regex, collections, time, random numbers (including OS-secure `secure_*`), `std.args`, `std.testing`. `Map` and `Set` take every key with `Hash` and `Eq`. | – |
 | Diagnostics | Works | Stable codes, JSON and SARIF output, "did you mean" suggestions, `aic diag apply-fixes` (missing imports, missing match arms, effects), per-code `aic explain` text from [`docs/errors/catalog.md`](docs/errors/catalog.md). | – |
-| Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` emits placeholder `assert(true)` tests. | VERIFY-T12 [#496](https://github.com/keaz/aicore/issues/496) |
+| Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` writes tests that call a function at the edges of its contracts and assert its `ensures` clauses ([rules](docs/cli-contract.md#aic-testgen-output-modes)). | – |
 | Testing | Works | `aic test`, `#[test]`, `#[property]` with shrinking, `std.testing` assertions with structured failure reports. | – |
 | Packages | Works | Lockfile, checksums, offline cache, workspaces. | – |
 | Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |

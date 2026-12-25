@@ -1,0 +1,61 @@
+module generated.testgen.invariant_violation.hall_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+// The edge of `sold >= 0`: -1 and 0.
+#[test]
+#[should_panic]
+fn test_hall_invariant_rejects_1() -> () {
+    let value: Hall = Hall {size: 3, sold: -1};
+}
+
+// The edge of `sold >= 0`: -1 and 0.
+#[test]
+#[should_panic]
+fn test_hall_invariant_rejects_write_1() -> () {
+    let mut value: Hall = Hall {size: 3, sold: 0};
+    value.sold = -1;
+}
+
+// The edge of `sold >= 0`: 0 and 0.
+#[test]
+fn test_hall_invariant_accepts_1() -> () effects { panic } {
+    let value: Hall = Hall {size: 3, sold: 0};
+    let sold = value.sold;
+    let size = value.size;
+    assert(sold >= 0 && sold <= size);
+}
+
+// The edge of `sold <= size`: 5 and 5.
+#[test]
+fn test_hall_invariant_accepts_2() -> () effects { panic } {
+    let value: Hall = Hall {size: 5, sold: 5};
+    let sold = value.sold;
+    let size = value.size;
+    assert(sold >= 0 && sold <= size);
+}
+
+// The edge of `sold <= size`: 5 and 4.
+#[test]
+#[should_panic]
+fn test_hall_invariant_rejects_2() -> () {
+    let value: Hall = Hall {size: 4, sold: 5};
+}
+
+// The edge of `sold <= size`: 5 and 4.
+#[test]
+#[should_panic]
+fn test_hall_invariant_rejects_write_2() -> () {
+    let mut value: Hall = Hall {size: 5, sold: 5};
+    value.size = 4;
+}
+
+// Numbers that differ from each other and from 0.
+#[test]
+fn test_hall_invariant_accepts_3() -> () effects { panic } {
+    let value: Hall = Hall {size: 6, sold: 5};
+    let sold = value.sold;
+    let size = value.size;
+    assert(sold >= 0 && sold <= size);
+}

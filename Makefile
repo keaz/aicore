@@ -141,6 +141,7 @@ STD_AND_CLI_TESTS := \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \
+	testgen_tests \
 	default_method_tests \
 	e7_build_hermetic_tests \
 	ffi_string_return_interop_tests \

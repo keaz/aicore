@@ -82,6 +82,7 @@ examples/verify/fs_protocol_invalid.aic E2006 # shows an fs protocol violation
 examples/verify/generic_channel_protocol_invalid.aic E2006 # shows a channel protocol violation
 examples/verify/net_proc_protocol_invalid.aic E2006 # shows a net/proc protocol violation
 examples/verify/qv_contract_proof_fail.aic E4002 # shows a contract the verifier disproves
+examples/verify/generated_tests/tests/generated/compile-fail/effect_print_free_missing_effect.aic E2001,E2009,E4003 # generated `compile-fail` case of `aic testgen` (a call without its effect)
 examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 
 # Test files: `aic test` rewrites `assert`/`assert_eq` into its harness, so a
@@ -89,7 +90,6 @@ examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E2009 # `aic test` compile-fail case (expect-error)
 examples/e7/property_framework/properties.aic E1218 # checked by `aic test examples/e7/property_framework`
 examples/e7/scaffold_examples/tests/generated_tests.aic E1218 # checked by `aic test examples/e7/scaffold_examples`
-examples/e7/task_cli_tooling/tests/generated/boundary_validate_task_index.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
 examples/e7/task_cli_tooling/tests/task_cli_tests.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
 examples/test/mock_io.aic E1218 # `aic test` mock I/O demonstration
 examples/test/mock_isolation_violation.aic E1218 # `aic test` mock isolation failure demonstration

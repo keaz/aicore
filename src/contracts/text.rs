@@ -6,7 +6,7 @@ use crate::docgen::render_expr;
 use crate::ir;
 
 /// `expr` as a program writes it: `x >= 0 && !on`.
-pub(super) fn expr(expr: &ir::Expr) -> String {
+pub(crate) fn expr(expr: &ir::Expr) -> String {
     let nested = |inner: &ir::Expr| match inner.kind {
         ir::ExprKind::Binary { .. } => format!("({})", self::expr(inner)),
         _ => self::expr(inner),

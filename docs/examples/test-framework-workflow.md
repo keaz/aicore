@@ -37,6 +37,10 @@ See `docs/std-api/testing.md`. Files that do not import `std.testing` still
 get the runner's built-in `assert` / `assert_eq` / `assert_ne` (no values in
 the report, and `aic check` reports `E1218` for them).
 
+`aic testgen` writes such tests for a function, a struct or an enum: see
+[output modes](../cli-contract.md#aic-testgen-output-modes) and the project
+`examples/verify/generated_tests`.
+
 A file with a `main` can have tests too: `aic test` puts a `main` of its own in
 the place of it, and a test can call the other one as `main()`.
 

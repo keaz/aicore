@@ -1,0 +1,10 @@
+// expect-error: E2001
+module generated.testgen.effect_coverage.print_free_missing_effect;
+
+import generated_tests.booking;
+
+fn main() -> Int {
+    let free: Int = 5;
+    let _ = booking.print_free(free);
+    0
+}

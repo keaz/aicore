@@ -44,7 +44,7 @@ impl Value {
             Value::Bool(_) => Type::Bool,
             Value::Unit => Type::Unit,
             Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
-            Value::Other => Type::Other,
+            Value::Other => Type::unknown(),
         }
     }
 
@@ -145,7 +145,7 @@ impl<'p> Walk<'p, '_> {
             Type::Bool => return Value::Bool(self.terms.free(Domain::Bool, source.unknown())),
             Type::Unit => return Value::Unit,
             Type::Data(ty) if depth < MAX_DEPTH => ty,
-            Type::Data(_) | Type::Never | Type::Other => return Value::Other,
+            Type::Data(_) | Type::Never | Type::Other(_) => return Value::Other,
         };
         match self.program.data(ty) {
             Data::Struct { fields, .. } => {

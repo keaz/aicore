@@ -641,6 +641,14 @@ Notes:
   - *Limits:* the solver does not know `Float`, strings, containers, bit operations, closures, `dyn`, functions with effects, and what a loop writes. It does not count on the invariant of an argument, because a panic in the middle of a change can leave a struct whose invariant is false (a `drop` method or `clear_panic` shows it). A `total` function needs a proof by the interval verifier.
   - Codes `E4006` to `E4009`. Examples `examples/verify/checked_calls.aic`, `checked_calls_invalid.aic`, `contract_exits.aic`, `solver_proofs.aic` and `solver_counterexamples.aic`.
 - **5.2** Unblocks `total` functions from 2.3.
+- **5.5** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
+  - *Before:* `aic testgen` wrote `assert(true)`, called a copy of the target, and read only clauses with one parameter and one number. A target that broke its `ensures` clause passed.
+  - *Now:* the compiler runs the target with many arguments, one change at a time and a fixed number of steps, and keeps the arguments at the edges: of clauses with several parameters, fields and calls, of each `if` and loop, and of each arm of a `match`. The tests call the real target and assert each `ensures` clause, or expect the panic.
+  - *Proof:* `tests/testgen_tests.rs` breaks each target of a table in several ways, and the tests of each strategy must find every one.
+  - *A target that is wrong now:* the test is written and fails, and a note names the clause and the arguments. `--solver` adds the examples of `z3`.
+  - *Private targets:* the command gives test functions for the file of the target (new kind `module-tests`), and an error with `--emit-dir`. The program must pass `aic check`.
+  - *Limits:* no parameters that are functions, `RefMut` or types with a `drop` method. The command writes no `#[property]` tests: a property gets 100 values from -100 to 100 and cannot refuse one, so a `requires n >= 1000` would never see a value that it accepts.
+  - No new codes; `E4018` and `E4019` are free again. Example `examples/verify/generated_tests/`, which `scripts/ci/examples.sh` runs with `aic test`.
 - **5.6** Using a function that has effects as a value reports `E1283` today.
 - **5.7** A program declares effects of its own: `pub effect db;`. [Effects](../reference/effects.md#declared-effects) has the rules.
   - *Decisions:* an effect belongs to its module, so equal names in two modules are two effects, and a caller imports the module of the effect. It needs the capability with its name. It does not include other effects, and the names of the language are taken (`E2022`). A function cannot be more visible than its effects (`E2023`).
@@ -700,8 +708,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4006`-`E4009` | [#489] SMT verification (5.1) |
 | `E4010`-`E4014` | [#490] contract language (5.2) |
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
-| `E4018`-`E4019` | [#496] testgen (5.5) |
-| `E4020`-`E4099` | unassigned |
+| `E4018`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
 | `E6008` | warning for an unused result (no issue) |

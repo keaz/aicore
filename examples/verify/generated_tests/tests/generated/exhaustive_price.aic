@@ -1,0 +1,52 @@
+module generated.testgen.exhaustive_match.price_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+// The arm `Adult(age) if age >= 65`.
+#[test]
+fn test_price_match_accepts_1() -> () effects { panic } {
+    let guest: Guest = Guest::Adult(65);
+    let result = booking.price(guest);
+    assert(match guest {
+        Child => result == 5,
+        Adult(age) => result == 20 || age >= 65 && result == 15,
+        Group(count, each) => result == count * each,
+    });
+}
+
+// The arm `Adult(_)`.
+#[test]
+fn test_price_match_accepts_2() -> () effects { panic } {
+    let guest: Guest = Guest::Adult(5);
+    let result = booking.price(guest);
+    assert(match guest {
+        Child => result == 5,
+        Adult(age) => result == 20 || age >= 65 && result == 15,
+        Group(count, each) => result == count * each,
+    });
+}
+
+// The arm `Group(count, each)`.
+#[test]
+fn test_price_match_accepts_3() -> () effects { panic } {
+    let guest: Guest = Guest::Group(5, 3);
+    let result = booking.price(guest);
+    assert(match guest {
+        Child => result == 5,
+        Adult(age) => result == 20 || age >= 65 && result == 15,
+        Group(count, each) => result == count * each,
+    });
+}
+
+// The arm `Child`.
+#[test]
+fn test_price_match_accepts_4() -> () effects { panic } {
+    let guest: Guest = Guest::Child;
+    let result = booking.price(guest);
+    assert(match guest {
+        Child => result == 5,
+        Adult(age) => result == 20 || age >= 65 && result == 15,
+        Group(count, each) => result == count * each,
+    });
+}

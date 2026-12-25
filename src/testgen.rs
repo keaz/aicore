@@ -1,16 +1,33 @@
-use std::collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet};
+//! Tests for a function, a struct or an enum (`aic testgen`).
+//!
+//! The tests call the real program. [`search`] finds the arguments: those at the edges
+//! of the comparisons in the target, or those for each way of its `match` expressions.
+//! The tests compare the `ensures` clauses of the target, or expect a panic. The front
+//! end checks each file before anybody gets it.
+
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{anyhow, bail, Context};
 use serde::Serialize;
 
-use crate::ast::{self, BinOp, Expr, ExprKind, TypeExpr, TypeKind};
+use self::render::Home;
+use self::strategies::{accepted_call, enum_suite, function_suite, struct_suite, Suite};
+use self::target::{error_text, Item, Target};
+use crate::attr_test_runner::check_test_file;
+use crate::diagnostics::Diagnostic;
+use crate::driver::FrontendOptions;
+use crate::formatter::format_source;
+use crate::ir;
 use crate::machine_paths::normalize_separators_path;
-use crate::parser;
-use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
+
+mod render;
+mod search;
+mod strategies;
+mod target;
 
 const TESTGEN_PROTOCOL_VERSION: &str = "1.0";
 const TESTGEN_PHASE: &str = "testgen";
@@ -25,6 +42,51 @@ pub enum TestgenStrategy {
 }
 
 impl TestgenStrategy {
+    /// The word in the names of the tests.
+    fn test_word(self) -> &'static str {
+        match self {
+            Self::Boundary => "boundary",
+            Self::InvariantViolation => "invariant",
+            Self::ExhaustiveMatch => "match",
+            Self::EffectCoverage => "effect",
+        }
+    }
+
+    /// The word in the names of the files.
+    fn file_word(self) -> &'static str {
+        match self {
+            Self::ExhaustiveMatch => "exhaustive",
+            other => other.test_word(),
+        }
+    }
+
+    /// The word in the names of the modules. `match` and `invariant` are keywords.
+    fn module_word(self) -> String {
+        self.as_str().replace('-', "_")
+    }
+
+    fn check_kind(self, target: &SymbolRecord) -> anyhow::Result<()> {
+        let (is_right, wanted) = match self {
+            Self::Boundary | Self::EffectCoverage => {
+                (target.kind == SymbolKind::Function, "a function target")
+            }
+            Self::InvariantViolation => (target.kind == SymbolKind::Struct, "a struct target"),
+            Self::ExhaustiveMatch => (
+                matches!(target.kind, SymbolKind::Function | SymbolKind::Enum),
+                "a function or enum target",
+            ),
+        };
+        if !is_right {
+            bail!(
+                "strategy `{}` requires {wanted}; got {} `{}`",
+                self.as_str(),
+                target.kind.as_str(),
+                target.name
+            );
+        }
+        Ok(())
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Boundary => "boundary",
@@ -76,125 +138,269 @@ struct TargetSelector {
     module: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct ParsedFile {
-    source: String,
-    program: ast::Program,
-}
-
-#[derive(Debug, Clone)]
-struct ParsedContext {
-    source: String,
-    program: ast::Program,
-    imports: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct StructContext {
-    def: ast::StructDef,
-    snippet: String,
-}
-
-#[derive(Debug, Clone)]
-struct EnumContext {
-    def: ast::EnumDef,
-    snippet: String,
-}
-
-#[derive(Debug, Clone, Default)]
-struct TypeIndex {
-    structs: BTreeMap<String, StructContext>,
-    enums: BTreeMap<String, EnumContext>,
-}
-
-#[derive(Debug, Clone)]
-struct BoundaryCase {
-    param: String,
-    positive_value: String,
-    negative_value: String,
-    label: String,
-}
-
-pub fn generate_tests(
-    project_root: &Path,
-    strategy: TestgenStrategy,
-    target_tokens: &[String],
-    seed: u64,
-) -> anyhow::Result<TestgenResponse> {
-    let selector = parse_target_selector(target_tokens)?;
-    let symbols = symbol_query::list_symbols(project_root)?;
-    let target = select_target_symbol(&symbols, &selector)?;
-
-    let mut parsed_cache = BTreeMap::<PathBuf, ParsedFile>::new();
-    let type_index = build_type_index(&symbols, &mut parsed_cache)?;
-    let mut notes = Vec::new();
-    let artifacts = match strategy {
-        TestgenStrategy::Boundary => build_boundary_artifacts(
-            project_root,
-            target,
-            &type_index,
-            &mut parsed_cache,
-            &mut notes,
-            seed,
-        )?,
-        TestgenStrategy::InvariantViolation => build_invariant_artifacts(
-            project_root,
-            target,
-            &type_index,
-            &mut parsed_cache,
-            &mut notes,
-            seed,
-        )?,
-        TestgenStrategy::ExhaustiveMatch => build_exhaustive_artifacts(
-            project_root,
-            target,
-            &type_index,
-            &mut parsed_cache,
-            &mut notes,
-            seed,
-        )?,
-        TestgenStrategy::EffectCoverage => build_effect_artifacts(
-            project_root,
-            target,
-            &type_index,
-            &mut parsed_cache,
-            &mut notes,
-            seed,
-        )?,
-    };
-
-    Ok(TestgenResponse {
-        protocol_version: TESTGEN_PROTOCOL_VERSION.to_string(),
-        phase: TESTGEN_PHASE.to_string(),
-        strategy: strategy.as_str().to_string(),
-        seed,
-        target: TestgenTarget {
-            name: target.name.clone(),
-            kind: target.kind,
-            module: target.module.clone(),
-        },
-        artifacts,
-        notes,
-    })
-}
-
+/// Generates tests. With `emit_dir`, a folder below the project or an absolute one, it
+/// also writes them to files there. With `use_solver`, `z3` looks for arguments with
+/// which the target breaks a contract.
 pub fn generate(
     project_root: &Path,
     strategy: TestStrategy,
     target_tokens: &[String],
     seed: u64,
     emit_dir: Option<&Path>,
+    use_solver: bool,
 ) -> anyhow::Result<TestgenResponse> {
-    let mut response = generate_tests(project_root, strategy, target_tokens, seed)?;
-    if let Some(dir) = emit_dir {
-        let resolved_emit_dir = if dir.is_absolute() {
-            dir.to_path_buf()
-        } else {
-            project_root.join(dir)
-        };
-        materialize_artifacts(&mut response.artifacts, project_root, &resolved_emit_dir)?;
+    let selector = parse_target_selector(target_tokens)?;
+    let (symbols, skipped) = symbol_query::list_symbols_and_skipped(project_root)?;
+    let symbol = select_target_symbol(&symbols, &selector).map_err(|error| {
+        // The target can be in a file that is not in the list.
+        match skipped.first() {
+            Some(skipped) => anyhow!("{error}; {} has errors: {}", skipped.file, skipped.summary),
+            None => error,
+        }
+    })?;
+    if use_solver && strategy != TestgenStrategy::Boundary {
+        bail!("`--solver` works with the strategy `boundary`");
     }
-    Ok(response)
+    strategy.check_kind(symbol)?;
+    let file = &symbol.location.file;
+    let source = fs::read_to_string(file).with_context(|| format!("failed to read {file}"))?;
+    let front = target::load(symbol)?;
+    let target = Target::new(&front, &source, symbol, project_root, seed)?;
+    let generator = Generator {
+        target: &target,
+        strategy,
+        project_root,
+        name: &symbol.name,
+        can_use_target_file: emit_dir.is_none(),
+    };
+    let (mut artifacts, notes) = match (&target.item, strategy) {
+        (Item::Function(func), TestgenStrategy::EffectCoverage) => generator.effects(func)?,
+        (Item::Function(func), _) => {
+            generator.tests(function_suite(&target, func, strategy, use_solver)?)?
+        }
+        (Item::Struct(def), _) => generator.tests(struct_suite(&target, def)?)?,
+        (Item::Enum(def), _) => generator.tests(enum_suite(&target, def)?)?,
+    };
+    if let Some(dir) = emit_dir {
+        let dir = match dir.is_absolute() {
+            true => dir.to_path_buf(),
+            false => project_root.join(dir),
+        };
+        materialize_artifacts(&mut artifacts, project_root, &dir)?;
+    }
+    Ok(TestgenResponse {
+        protocol_version: TESTGEN_PROTOCOL_VERSION.to_string(),
+        phase: TESTGEN_PHASE.to_string(),
+        strategy: strategy.as_str().to_string(),
+        seed,
+        target: TestgenTarget {
+            name: symbol.name.clone(),
+            kind: symbol.kind,
+            module: symbol.module.clone(),
+        },
+        artifacts,
+        notes,
+    })
+}
+
+/// Makes the files of the tests.
+struct Generator<'t> {
+    target: &'t Target<'t>,
+    strategy: TestgenStrategy,
+    project_root: &'t Path,
+    name: &'t str,
+    /// Whether the tests can be functions for the file of the target.
+    can_use_target_file: bool,
+}
+
+type Generated = (Vec<TestgenArtifact>, Vec<String>);
+
+impl Generator<'_> {
+    /// A file with test functions. When its own module cannot use the target, the
+    /// functions are for the file of the target.
+    fn tests(&self, suite: Suite) -> anyhow::Result<Generated> {
+        let target = self.target;
+        let word = self.strategy.test_word();
+        let label = &target.label;
+        let mut notes = suite.notes;
+        let path = format!("tests/generated/{}_{label}.aic", self.strategy.file_word());
+        let error = match &target.module {
+            None => format!("{} has no `module` line", target.file.display()),
+            Some(_) => {
+                let tests = (suite.tests)(Home::OwnModule);
+                let lines = tests.iter().map(|test| test.lines.as_slice());
+                let lines = lines.collect::<Vec<_>>();
+                let functions = target.functions(word, &tests);
+                let module = format!("{}.{label}_tests", self.strategy.module_word());
+                let (content, errors) = self.file(&path, |has_file_imports| {
+                    let header = target.header(&module, &lines, &suite.values, has_file_imports);
+                    format!("{header}\n{functions}")
+                })?;
+                if errors.is_empty() {
+                    let reason = "tests that call the target from a module of their own";
+                    let artifact =
+                        self.artifact("attribute-test-fixture", word, path, content, reason);
+                    return Ok((vec![artifact], notes));
+                }
+                error_text(&errors)
+            }
+        };
+        let name = self.name;
+        let file = target.file.display();
+        if !self.can_use_target_file {
+            bail!(
+                "a module of its own cannot test `{name}`: {error}. Make what the tests use \
+                 `pub(crate)` in a file with a `module` line, or run the command without \
+                 `--emit-dir` and add the tests to {file}"
+            );
+        }
+        let functions = target.functions(word, &(suite.tests)(Home::TargetModule));
+        let content = formatted(&functions, &path)?;
+        // The file can have the tests of an earlier run.
+        let checked = content.replace("\nfn test_", "\nfn check_of_test_");
+        let checked = format!("{}\n{checked}", target.source);
+        let errors = self.errors(&self.project_root.join(&target.file), &checked)?;
+        if !errors.is_empty() {
+            bail!(
+                "`aic testgen` cannot write tests for `{name}`: in a module of their own: {error}; \
+                 in {file}: {}",
+                error_text(&errors)
+            );
+        }
+        let has_testing = target.imports.iter().any(|it| it == "import std.testing;");
+        if content.contains("assert(") && !has_testing {
+            notes.push(format!(
+                "add `import std.testing;` to {file}, so that `aic check` knows `assert`"
+            ));
+        }
+        let hint = normalize_separators_path(&target.file);
+        let reason = format!("test functions to add to {file}, because {error}");
+        let artifact = self.artifact("module-tests", word, hint, content, &reason);
+        Ok((vec![artifact], notes))
+    }
+
+    /// A program that calls the function with its effects, and one without them.
+    fn effects(&self, func: &ir::Function) -> anyhow::Result<Generated> {
+        let target = self.target;
+        let label = &target.label;
+        let word = self.strategy.module_word();
+        if target.module.is_none() {
+            bail!(
+                "a program of its own cannot call `{}`, because {} has no `module` line",
+                self.name,
+                target.file.display()
+            );
+        }
+        let (args, mut notes) = accepted_call(target, func)?;
+
+        let lines = target.call(func, &args, Home::OwnModule, true);
+        let effects = target.effect_clauses(&lines, &["io"]);
+        let path = format!("tests/generated/run-pass/effect_{label}_declared.aic");
+        let module = format!("{word}.{label}_declared");
+        let (content, errors) = self.file(&path, |has_file_imports| {
+            let header = target.header(&module, &[&lines], &args, has_file_imports);
+            let header = match header.contains("import std.io;") {
+                true => header,
+                false => format!("{header}import std.io;\n"),
+            };
+            let body = lines.join("\n    ");
+            format!(
+                "// expect: 1\n{header}\nfn main() -> Int{effects} {{\n    {body}\n    \
+                 print_int(1);\n    0\n}}\n"
+            )
+        })?;
+        if !errors.is_empty() {
+            bail!(
+                "a program of its own cannot call `{}`: {}. Make what it uses `pub(crate)`",
+                self.name,
+                error_text(&errors)
+            );
+        }
+        let reason = "a program that declares the effects and capabilities of the target";
+        let mut artifacts =
+            vec![self.artifact("run-pass-fixture", "effect_declared", path, content, reason)];
+        if func.effects.is_empty() && func.capabilities.is_empty() {
+            notes.push("the target has no effects, so there is no fixture without them".into());
+            return Ok((artifacts, notes));
+        }
+
+        let lines = target.call(func, &args, Home::OwnModule, false);
+        let path = format!("tests/generated/compile-fail/effect_{label}_missing_effect.aic");
+        let module = format!("{word}.{label}_missing_effect");
+        let (content, errors) = self.file(&path, |_| {
+            let header = target.header(&module, &[&lines], &args, false);
+            let body = lines.join("\n    ");
+            format!(
+                "// expect-error: {EFFECT_DIAGNOSTIC_CODE}\n{header}\nfn main() -> Int {{\n    \
+                 {body}\n    0\n}}\n"
+            )
+        })?;
+        if !errors.iter().any(|it| it.code == EFFECT_DIAGNOSTIC_CODE) {
+            bail!(
+                "a call of `{}` without its effects does not give {EFFECT_DIAGNOSTIC_CODE}: {}",
+                self.name,
+                error_text(&errors)
+            );
+        }
+        let reason = "a program that calls the target without its effects";
+        let name = "effect_missing_effect";
+        artifacts.push(self.artifact("compile-fail-fixture", name, path, content, reason));
+        Ok((artifacts, notes))
+    }
+
+    /// The file `path` with the text of `source`, and the errors in it. `source` gets
+    /// `true` when the file needs the imports of the target's file.
+    fn file(
+        &self,
+        path: &str,
+        source: impl Fn(bool) -> String,
+    ) -> anyhow::Result<(String, Vec<Diagnostic>)> {
+        // The folder of the file does not have to exist.
+        let file = self.project_root.join("testgen.aic");
+        let content = formatted(&source(false), path)?;
+        let errors = self.errors(&file, &content)?;
+        if errors.is_empty() {
+            return Ok((content, errors));
+        }
+        let with_imports = formatted(&source(true), path)?;
+        let other_errors = self.errors(&file, &with_imports)?;
+        match other_errors.is_empty() {
+            true => Ok((with_imports, other_errors)),
+            false => Ok((content, errors)),
+        }
+    }
+
+    /// The errors of a program or a test file with the text `source`, as if it was the
+    /// file `file`.
+    fn errors(&self, file: &Path, source: &str) -> anyhow::Result<Vec<Diagnostic>> {
+        let front = check_test_file(file, source, FrontendOptions::default())?;
+        let errors = front.diagnostics.into_iter().filter(|it| it.is_error());
+        Ok(errors.collect())
+    }
+
+    fn artifact(
+        &self,
+        kind: &str,
+        suffix: &str,
+        path_hint: String,
+        content: String,
+        reason: &str,
+    ) -> TestgenArtifact {
+        TestgenArtifact {
+            kind: kind.to_string(),
+            name: format!("{}_{suffix}", self.name),
+            path_hint,
+            content,
+            written_path: None,
+            reason: Some(reason.to_string()),
+        }
+    }
+}
+
+/// `source` in the form of `aic fmt`.
+fn formatted(source: &str, file: &str) -> anyhow::Result<String> {
+    format_source(source, file)
+        .map_err(|error| anyhow!("cannot format the generated tests: {error}"))
 }
 
 pub fn format_text(response: &TestgenResponse) -> String {
@@ -226,473 +432,6 @@ pub fn format_text(response: &TestgenResponse) -> String {
         }
     }
     lines.join("\n")
-}
-
-fn build_boundary_artifacts(
-    _project_root: &Path,
-    target: &SymbolRecord,
-    type_index: &TypeIndex,
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-    notes: &mut Vec<String>,
-    seed: u64,
-) -> anyhow::Result<Vec<TestgenArtifact>> {
-    if target.kind != SymbolKind::Function {
-        bail!(
-            "strategy `boundary` requires a function target; got {} `{}`",
-            target.kind.as_str(),
-            target.name
-        );
-    }
-
-    let context = load_context(target, parsed_cache)?;
-    let function = find_function(&context.program, target)?;
-    let function_snippet = snippet_for_span(&context.source, function.span)?;
-    let boundaries = function
-        .requires
-        .as_ref()
-        .map(derive_boundary_cases)
-        .unwrap_or_default();
-    if boundaries.is_empty() {
-        bail!(
-            "boundary strategy currently supports integer comparison requires clauses like `x >= 0`"
-        );
-    }
-    let ensure_assert = function
-        .ensures_clauses()
-        .iter()
-        .map(|clause| snippet_for_span(&context.source, clause.span).ok())
-        .collect::<Option<Vec<_>>>()
-        .and_then(crate::ast::join_contract_clause_texts)
-        .map(|expr| format!("assert({});", expr.replace("result", "out")));
-
-    let mut type_names = BTreeSet::new();
-    for param in &function.params {
-        collect_named_types(&param.ty, &mut type_names);
-    }
-    collect_named_types(&function.ret_type, &mut type_names);
-    let mut dependency_snippets = collect_dependency_snippets(type_index, &type_names);
-    dependency_snippets.extend(effect_declarations(&context.program, function));
-    let effects = render_effects_clause(&function.effects);
-    let capabilities = render_capabilities_clause(&function.capabilities);
-
-    let mut tests = Vec::new();
-    for case in &boundaries {
-        if case.param.contains('.') {
-            bail!(
-                "boundary strategy currently supports direct parameter comparisons, not field paths like `{}`",
-                case.param
-            );
-        }
-        let mut positive_overrides = BTreeMap::new();
-        positive_overrides.insert(case.param.clone(), case.positive_value.clone());
-        let positive_args =
-            render_function_args(&function.params, type_index, &positive_overrides, seed)?;
-        let positive_assert = ensure_assert
-            .clone()
-            .unwrap_or_else(|| "assert(true);".to_string());
-        tests.push(format!(
-            "#[test]\nfn test_{}_boundary_accepts_{}() -> (){effects}{capabilities} {{\n    let out = {}({});\n    {}\n}}",
-            sanitize_identifier(&target.name),
-            sanitize_identifier(&case.label),
-            function.name,
-            positive_args,
-            positive_assert
-        ));
-
-        let mut negative_overrides = BTreeMap::new();
-        negative_overrides.insert(case.param.clone(), case.negative_value.clone());
-        let negative_args =
-            render_function_args(&function.params, type_index, &negative_overrides, seed)?;
-        tests.push(format!(
-            "#[test]\n#[should_panic]\nfn test_{}_boundary_rejects_{}() -> (){effects}{capabilities} {{\n    let rejected = {}({});\n    rejected;\n}}",
-            sanitize_identifier(&target.name),
-            sanitize_identifier(&case.label),
-            function.name,
-            negative_args
-        ));
-    }
-
-    if function.ensures.is_none() {
-        notes.push("generated boundary tests without an ensures-derived assertion because the target does not declare `ensures`".to_string());
-    }
-
-    let content = join_sections(&[
-        render_module_and_imports(
-            &format!(
-                "generated.testgen.boundary.{}",
-                sanitize_identifier(&target.name)
-            ),
-            &context.imports,
-            false,
-        ),
-        render_snippet_block(&dependency_snippets),
-        function_snippet,
-        tests.join("\n\n"),
-    ]);
-
-    Ok(vec![TestgenArtifact {
-        kind: "attribute-test-fixture".to_string(),
-        name: format!("{}_boundary", target.name),
-        path_hint: format!(
-            "tests/generated/boundary_{}.aic",
-            sanitize_identifier(&target.name)
-        ),
-        content,
-        written_path: None,
-        reason: Some(
-            "self-contained boundary tests generated from supported requires/ensures clauses"
-                .to_string(),
-        ),
-    }])
-}
-
-fn build_invariant_artifacts(
-    _project_root: &Path,
-    target: &SymbolRecord,
-    type_index: &TypeIndex,
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-    _notes: &mut Vec<String>,
-    seed: u64,
-) -> anyhow::Result<Vec<TestgenArtifact>> {
-    if target.kind != SymbolKind::Struct {
-        bail!(
-            "strategy `invariant-violation` requires a struct target; got {} `{}`",
-            target.kind.as_str(),
-            target.name
-        );
-    }
-
-    let context = load_context(target, parsed_cache)?;
-    let strukt = find_struct(&context.program, target)?;
-    let struct_snippet = snippet_for_span(&context.source, strukt.span)?;
-    let invariant = strukt
-        .invariant
-        .as_ref()
-        .ok_or_else(|| anyhow!("struct `{}` does not declare an invariant", strukt.name))?;
-    let invariant_text = snippet_for_span(&context.source, invariant.span)?;
-    let struct_with_invariant = format!("{struct_snippet} invariant {invariant_text}");
-    let boundaries = derive_boundary_cases(invariant);
-    let boundary = boundaries.first().cloned().ok_or_else(|| {
-        anyhow!(
-            "invariant strategy currently supports integer comparison invariants like `age >= 0`"
-        )
-    })?;
-    if boundary.param.contains('.') {
-        bail!(
-            "invariant strategy currently supports direct field comparisons, not field paths like `{}`",
-            boundary.param
-        );
-    }
-
-    let mut valid_fields = Vec::new();
-    let mut invalid_fields = Vec::new();
-    for field in &strukt.fields {
-        let default = render_value_for_type(&field.ty, type_index, None, seed, &field.name)?;
-        let positive = if field.name == boundary.param {
-            boundary.positive_value.clone()
-        } else {
-            default.clone()
-        };
-        let negative = if field.name == boundary.param {
-            boundary.negative_value.clone()
-        } else {
-            default
-        };
-        valid_fields.push(format!("{}: {}", field.name, positive));
-        invalid_fields.push(format!("{}: {}", field.name, negative));
-    }
-
-    let valid_content = join_sections(&[
-        format!("// expect: 1\n{}", render_module_and_imports(
-            &format!("generated.testgen.inv.{}_valid", sanitize_identifier(&target.name)),
-            &context.imports,
-            true,
-        )),
-        struct_with_invariant.clone(),
-        format!(
-            "fn main() -> Int effects {{ io }} capabilities {{ io }} {{\n    let valid_value = {} {{ {} }};\n    valid_value.age;\n    print_int(1);\n    0\n}}",
-            strukt.name,
-            valid_fields.join(", ")
-        ),
-    ]);
-
-    let invalid_content = join_sections(&[
-        render_module_and_imports(
-            &format!(
-                "generated.testgen.inv.{}_invalid",
-                sanitize_identifier(&target.name)
-            ),
-            &context.imports,
-            false,
-        ),
-        struct_with_invariant,
-        format!(
-            "#[test]\n#[should_panic]\nfn test_{}_invariant_rejects_invalid_construction() -> () {{\n    let invalid_value = {} {{ {} }};\n    invalid_value.age;\n}}",
-            sanitize_identifier(&target.name),
-            strukt.name,
-            invalid_fields.join(", ")
-        ),
-    ]);
-
-    Ok(vec![
-        TestgenArtifact {
-            kind: "run-pass-fixture".to_string(),
-            name: format!("{}_invariant_valid", target.name),
-            path_hint: format!(
-                "tests/generated/run-pass/invariant_{}_valid.aic",
-                sanitize_identifier(&target.name)
-            ),
-            content: valid_content,
-            written_path: None,
-            reason: Some("valid invariant-preserving construction case".to_string()),
-        },
-        TestgenArtifact {
-            kind: "attribute-test-fixture".to_string(),
-            name: format!("{}_invariant_invalid", target.name),
-            path_hint: format!(
-                "tests/generated/invariant_{}_invalid.aic",
-                sanitize_identifier(&target.name)
-            ),
-            content: invalid_content,
-            written_path: None,
-            reason: Some(
-                "invalid construction case expected to panic through the lowered invariant helper"
-                    .to_string(),
-            ),
-        },
-    ])
-}
-
-fn build_exhaustive_artifacts(
-    _project_root: &Path,
-    target: &SymbolRecord,
-    type_index: &TypeIndex,
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-    _notes: &mut Vec<String>,
-    seed: u64,
-) -> anyhow::Result<Vec<TestgenArtifact>> {
-    if target.kind != SymbolKind::Enum {
-        bail!(
-            "strategy `exhaustive-match` requires an enum target; got {} `{}`",
-            target.kind.as_str(),
-            target.name
-        );
-    }
-
-    let context = load_context(target, parsed_cache)?;
-    let enm = find_enum(&context.program, target)?;
-    let enum_snippet = snippet_for_span(&context.source, enm.span)?;
-    if enm.variants.is_empty() {
-        bail!(
-            "enum `{}` has no variants to generate exhaustive tests for",
-            enm.name
-        );
-    }
-
-    let mut tests = Vec::new();
-    for (index, variant) in enm.variants.iter().enumerate() {
-        let value = if let Some(payload) = &variant.payload {
-            format!(
-                "{}({})",
-                variant.name,
-                render_value_for_type(payload, type_index, None, seed, &variant.name)?
-            )
-        } else {
-            format!("{}()", variant.name)
-        };
-        let match_arms = enm
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(arm_index, entry)| {
-                if entry.payload.is_some() {
-                    format!(
-                        "        {}(_) => {},",
-                        entry.name,
-                        if arm_index == index { 1 } else { 0 }
-                    )
-                } else {
-                    format!(
-                        "        {} => {},",
-                        entry.name,
-                        if arm_index == index { 1 } else { 0 }
-                    )
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        tests.push(format!(
-            "#[test]\nfn test_{}_variant_{}_is_covered() -> () {{\n    let value: {} = {};\n    let out = match value {{\n{}\n    }};\n    assert(out == 1);\n}}",
-            sanitize_identifier(&target.name),
-            sanitize_identifier(&variant.name),
-            target.name,
-            value,
-            match_arms
-        ));
-    }
-
-    let content = join_sections(&[
-        render_module_and_imports(
-            &format!(
-                "generated.testgen.exhaustive.{}",
-                sanitize_identifier(&target.name)
-            ),
-            &context.imports,
-            false,
-        ),
-        enum_snippet,
-        tests.join("\n\n"),
-    ]);
-
-    Ok(vec![TestgenArtifact {
-        kind: "attribute-test-fixture".to_string(),
-        name: format!("{}_exhaustive", target.name),
-        path_hint: format!(
-            "tests/generated/exhaustive_{}.aic",
-            sanitize_identifier(&target.name)
-        ),
-        content,
-        written_path: None,
-        reason: Some(
-            "one generated attribute test per enum variant with an exhaustive match body"
-                .to_string(),
-        ),
-    }])
-}
-
-fn build_effect_artifacts(
-    _project_root: &Path,
-    target: &SymbolRecord,
-    type_index: &TypeIndex,
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-    notes: &mut Vec<String>,
-    seed: u64,
-) -> anyhow::Result<Vec<TestgenArtifact>> {
-    if target.kind != SymbolKind::Function {
-        bail!(
-            "strategy `effect-coverage` requires a function target; got {} `{}`",
-            target.kind.as_str(),
-            target.name
-        );
-    }
-
-    let context = load_context(target, parsed_cache)?;
-    let function = find_function(&context.program, target)?;
-    let function_snippet = snippet_for_span(&context.source, function.span)?;
-    let args = render_function_args(&function.params, type_index, &BTreeMap::new(), seed)?;
-
-    let mut type_names = BTreeSet::new();
-    for param in &function.params {
-        collect_named_types(&param.ty, &mut type_names);
-    }
-    collect_named_types(&function.ret_type, &mut type_names);
-    let mut dependency_snippets = collect_dependency_snippets(type_index, &type_names);
-    dependency_snippets.extend(effect_declarations(&context.program, function));
-
-    let mut declared_effects = function.effects.clone();
-    let mut declared_capabilities = function.capabilities.clone();
-    if !declared_effects.contains(&"io".to_string()) {
-        declared_effects.push("io".to_string());
-    }
-    if !declared_capabilities.contains(&"io".to_string()) {
-        declared_capabilities.push("io".to_string());
-    }
-    declared_effects.sort();
-    declared_effects.dedup();
-    declared_capabilities.sort();
-    declared_capabilities.dedup();
-
-    let run_pass = join_sections(&[
-        format!(
-            "// expect: 1\n{}",
-            render_module_and_imports(
-                &format!(
-                    "generated.testgen.effect.{}_declared",
-                    sanitize_identifier(&target.name)
-                ),
-                &context.imports,
-                true,
-            )
-        ),
-        render_snippet_block(&dependency_snippets),
-        function_snippet.clone(),
-        format!(
-            "fn main() -> Int{}{} {{\n    let observed = {}({});\n    observed;\n    print_int(1);\n    0\n}}",
-            render_effects_clause(&declared_effects),
-            render_capabilities_clause(&declared_capabilities),
-            function.name,
-            args
-        ),
-    ]);
-
-    let mut artifacts = vec![TestgenArtifact {
-        kind: "run-pass-fixture".to_string(),
-        name: format!("{}_effect_declared", target.name),
-        path_hint: format!(
-            "tests/generated/run-pass/effect_{}_declared.aic",
-            sanitize_identifier(&target.name)
-        ),
-        content: run_pass,
-        written_path: None,
-        reason: Some("effectful wrapper declares the required effect/capability set".to_string()),
-    }];
-
-    if function.effects.is_empty() && function.capabilities.is_empty() {
-        notes.push(
-            "target is pure, so the compile-fail missing-effect fixture was skipped".to_string(),
-        );
-        return Ok(artifacts);
-    }
-
-    let compile_fail = join_sections(&[
-        format!(
-            "// expect-error: {}\n{}",
-            EFFECT_DIAGNOSTIC_CODE,
-            render_module_and_imports(
-                &format!(
-                    "generated.testgen.effect.{}_missing_effect",
-                    sanitize_identifier(&target.name)
-                ),
-                &context.imports,
-                false,
-            )
-        ),
-        render_snippet_block(&dependency_snippets),
-        function_snippet,
-        format!(
-            "fn main() -> Int {{\n    let observed = {}({});\n    observed\n}}",
-            function.name, args
-        ),
-    ]);
-    artifacts.push(TestgenArtifact {
-        kind: "compile-fail-fixture".to_string(),
-        name: format!("{}_effect_missing_effect", target.name),
-        path_hint: format!(
-            "tests/generated/compile-fail/effect_{}_missing_effect.aic",
-            sanitize_identifier(&target.name)
-        ),
-        content: compile_fail,
-        written_path: None,
-        reason: Some(
-            "missing-effect coverage fixture expected to fail with the canonical diagnostic"
-                .to_string(),
-        ),
-    });
-
-    Ok(artifacts)
-}
-
-/// The declarations of the effects of `function` that its own module has. The
-/// generated module does not import that one.
-fn effect_declarations(program: &ast::Program, function: &ast::Function) -> Vec<String> {
-    let names = || function.effects.iter().chain(&function.capabilities);
-    let declarations = program.items.iter().filter_map(|item| match item {
-        ast::Item::Effect(def) if names().any(|name| *name == def.name) => {
-            Some(format!("effect {};", def.name))
-        }
-        _ => None,
-    });
-    declarations.collect()
 }
 
 fn parse_target_selector(tokens: &[String]) -> anyhow::Result<TargetSelector> {
@@ -793,224 +532,6 @@ fn select_target_symbol<'a>(
     }
 }
 
-fn build_type_index(
-    symbols: &[SymbolRecord],
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-) -> anyhow::Result<TypeIndex> {
-    let mut index = TypeIndex::default();
-    for symbol in symbols
-        .iter()
-        .filter(|symbol| matches!(symbol.kind, SymbolKind::Struct | SymbolKind::Enum))
-    {
-        let path = PathBuf::from(&symbol.location.file);
-        let parsed = load_parsed_file(parsed_cache, &path)?;
-        match symbol.kind {
-            SymbolKind::Struct => {
-                if let Some(strukt) = parsed.program.items.iter().find_map(|item| match item {
-                    ast::Item::Struct(strukt)
-                        if strukt.name == symbol.name && span_matches(symbol, strukt.span) =>
-                    {
-                        Some(strukt)
-                    }
-                    _ => None,
-                }) {
-                    index
-                        .structs
-                        .entry(strukt.name.clone())
-                        .or_insert(StructContext {
-                            def: strukt.clone(),
-                            snippet: snippet_for_span(&parsed.source, strukt.span)?,
-                        });
-                }
-            }
-            SymbolKind::Enum => {
-                if let Some(enm) = parsed.program.items.iter().find_map(|item| match item {
-                    ast::Item::Enum(enm)
-                        if enm.name == symbol.name && span_matches(symbol, enm.span) =>
-                    {
-                        Some(enm)
-                    }
-                    _ => None,
-                }) {
-                    index.enums.entry(enm.name.clone()).or_insert(EnumContext {
-                        def: enm.clone(),
-                        snippet: snippet_for_span(&parsed.source, enm.span)?,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(index)
-}
-
-fn load_context(
-    target: &SymbolRecord,
-    parsed_cache: &mut BTreeMap<PathBuf, ParsedFile>,
-) -> anyhow::Result<ParsedContext> {
-    let path = PathBuf::from(&target.location.file);
-    let parsed = load_parsed_file(parsed_cache, &path)?;
-    let imports = parsed
-        .program
-        .imports
-        .iter()
-        .map(|import| format!("import {};", import.path.join(".")))
-        .collect::<Vec<_>>();
-    Ok(ParsedContext {
-        source: parsed.source.clone(),
-        program: parsed.program.clone(),
-        imports,
-    })
-}
-
-fn load_parsed_file<'a>(
-    cache: &'a mut BTreeMap<PathBuf, ParsedFile>,
-    path: &Path,
-) -> anyhow::Result<&'a ParsedFile> {
-    if !cache.contains_key(path) {
-        let source = fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        let (program, diagnostics) = parser::parse(&source, &path.to_string_lossy());
-        if diagnostics.iter().any(|diag| diag.is_error()) {
-            bail!(
-                "failed to parse {} for testgen context: {diagnostics:#?}",
-                path.display()
-            );
-        }
-        let program =
-            program.ok_or_else(|| anyhow!("parser returned no AST for {}", path.display()))?;
-        cache.insert(path.to_path_buf(), ParsedFile { source, program });
-    }
-    cache
-        .get(path)
-        .ok_or_else(|| anyhow!("missing parsed file for {}", path.display()))
-}
-
-fn find_function<'a>(
-    program: &'a ast::Program,
-    target: &SymbolRecord,
-) -> anyhow::Result<&'a ast::Function> {
-    program
-        .items
-        .iter()
-        .find_map(|item| match item {
-            ast::Item::Function(function)
-                if function.name == target.name && span_matches(target, function.span) =>
-            {
-                Some(function)
-            }
-            _ => None,
-        })
-        .ok_or_else(|| anyhow!("failed to resolve function `{}` from source", target.name))
-}
-
-fn find_struct<'a>(
-    program: &'a ast::Program,
-    target: &SymbolRecord,
-) -> anyhow::Result<&'a ast::StructDef> {
-    program
-        .items
-        .iter()
-        .find_map(|item| match item {
-            ast::Item::Struct(strukt)
-                if strukt.name == target.name && span_matches(target, strukt.span) =>
-            {
-                Some(strukt)
-            }
-            _ => None,
-        })
-        .ok_or_else(|| anyhow!("failed to resolve struct `{}` from source", target.name))
-}
-
-fn find_enum<'a>(
-    program: &'a ast::Program,
-    target: &SymbolRecord,
-) -> anyhow::Result<&'a ast::EnumDef> {
-    program
-        .items
-        .iter()
-        .find_map(|item| match item {
-            ast::Item::Enum(enm) if enm.name == target.name && span_matches(target, enm.span) => {
-                Some(enm)
-            }
-            _ => None,
-        })
-        .ok_or_else(|| anyhow!("failed to resolve enum `{}` from source", target.name))
-}
-
-fn render_module_and_imports(
-    module_name: &str,
-    imports: &[String],
-    include_std_io: bool,
-) -> String {
-    let mut rendered_imports = imports.iter().cloned().collect::<BTreeSet<_>>();
-    if include_std_io {
-        rendered_imports.insert("import std.io;".to_string());
-    }
-
-    let mut lines = vec![format!("module {module_name};")];
-    lines.extend(rendered_imports);
-    lines.join("\n")
-}
-
-fn render_snippet_block(snippets: &[String]) -> String {
-    snippets.join("\n\n")
-}
-
-fn collect_dependency_snippets(type_index: &TypeIndex, names: &BTreeSet<String>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut pending = names.iter().cloned().collect::<Vec<_>>();
-    pending.sort();
-
-    while let Some(name) = pending.pop() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        if let Some(strukt) = type_index.structs.get(&name) {
-            out.push(strukt.snippet.clone());
-            let mut nested = BTreeSet::new();
-            for field in &strukt.def.fields {
-                collect_named_types(&field.ty, &mut nested);
-            }
-            for item in nested.into_iter().rev() {
-                pending.push(item);
-            }
-            continue;
-        }
-        if let Some(enm) = type_index.enums.get(&name) {
-            out.push(enm.snippet.clone());
-            let mut nested = BTreeSet::new();
-            for variant in &enm.def.variants {
-                if let Some(payload) = &variant.payload {
-                    collect_named_types(payload, &mut nested);
-                }
-            }
-            for item in nested.into_iter().rev() {
-                pending.push(item);
-            }
-        }
-    }
-
-    out.sort();
-    out.dedup();
-    out
-}
-
-fn collect_named_types(ty: &TypeExpr, out: &mut BTreeSet<String>) {
-    match &ty.kind {
-        TypeKind::Named { name, args } => {
-            if !is_builtin_type(name) && crate::ast::associated_type(ty).is_none() {
-                out.insert(name.clone());
-            }
-            for arg in args {
-                collect_named_types(arg, out);
-            }
-        }
-        TypeKind::DynTrait { .. } | TypeKind::Unit | TypeKind::Hole => {}
-    }
-}
-
 fn materialize_artifacts(
     artifacts: &mut [TestgenArtifact],
     project_root: &Path,
@@ -1054,140 +575,6 @@ fn materialize_artifacts(
     Ok(())
 }
 
-fn render_function_args(
-    params: &[ast::Param],
-    type_index: &TypeIndex,
-    overrides: &BTreeMap<String, String>,
-    seed: u64,
-) -> anyhow::Result<String> {
-    params
-        .iter()
-        .map(|param| {
-            render_value_for_type(
-                &param.ty,
-                type_index,
-                overrides.get(&param.name).map(|value| value.as_str()),
-                seed,
-                &param.name,
-            )
-        })
-        .collect::<anyhow::Result<Vec<_>>>()
-        .map(|values| values.join(", "))
-}
-
-fn render_value_for_type(
-    ty: &TypeExpr,
-    type_index: &TypeIndex,
-    override_value: Option<&str>,
-    seed: u64,
-    label: &str,
-) -> anyhow::Result<String> {
-    if let Some(value) = override_value {
-        return Ok(value.to_string());
-    }
-
-    match &ty.kind {
-        TypeKind::Unit => Ok("()".to_string()),
-        TypeKind::Named { name, args } => match name.as_str() {
-            "Int" | "I8" | "I16" | "I32" | "I64" | "ISize" => {
-                Ok(seeded_small_int(seed, label).to_string())
-            }
-            "UInt" | "U8" | "U16" | "U32" | "U64" | "USize" => {
-                Ok(seeded_small_int(seed, label).to_string())
-            }
-            "Bool" => Ok(if seeded_index(seed, label, 2) == 0 {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            }),
-            "String" => Ok(format!(
-                "\"{}-{}\"",
-                sanitize_identifier(label),
-                seeded_index(seed, label, 97)
-            )),
-            "Float" | "Float32" | "Float64" => Ok(format!("{}.0", seeded_small_int(seed, label))),
-            "Option" => {
-                let inner = args
-                    .first()
-                    .ok_or_else(|| anyhow!("Option requires one type argument"))?;
-                if seeded_index(seed, label, 2) == 0 {
-                    Ok("None".to_string())
-                } else {
-                    Ok(format!(
-                        "Some({})",
-                        render_value_for_type(
-                            inner,
-                            type_index,
-                            None,
-                            seed,
-                            &format!("{label}.some"),
-                        )?
-                    ))
-                }
-            }
-            "Result" => {
-                let inner = args
-                    .first()
-                    .ok_or_else(|| anyhow!("Result requires an ok type argument"))?;
-                Ok(format!(
-                    "Ok({})",
-                    render_value_for_type(inner, type_index, None, seed, &format!("{label}.ok"))?
-                ))
-            }
-            custom => {
-                if let Some(strukt) = type_index.structs.get(custom) {
-                    let fields = strukt
-                        .def
-                        .fields
-                        .iter()
-                        .map(|field| {
-                            Ok(format!(
-                                "{}: {}",
-                                field.name,
-                                render_value_for_type(
-                                    &field.ty,
-                                    type_index,
-                                    None,
-                                    seed,
-                                    &format!("{label}.{}", field.name),
-                                )?
-                            ))
-                        })
-                        .collect::<anyhow::Result<Vec<_>>>()?;
-                    return Ok(format!("{} {{ {} }}", custom, fields.join(", ")));
-                }
-                if let Some(enm) = type_index.enums.get(custom) {
-                    let index = seeded_index(seed, label, enm.def.variants.len());
-                    let first = enm
-                        .def
-                        .variants
-                        .get(index)
-                        .ok_or_else(|| anyhow!("enum `{custom}` has no variants"))?;
-                    if let Some(payload) = &first.payload {
-                        return Ok(format!(
-                            "{}({})",
-                            first.name,
-                            render_value_for_type(
-                                payload,
-                                type_index,
-                                None,
-                                seed,
-                                &format!("{label}.{}", first.name),
-                            )?
-                        ));
-                    }
-                    return Ok(first.name.clone());
-                }
-                bail!("testgen does not yet know how to synthesize a value for type `{custom}`")
-            }
-        },
-        TypeKind::DynTrait { trait_name } => {
-            bail!("testgen does not support dynamic trait parameter `{trait_name}` yet")
-        }
-        TypeKind::Hole => bail!("testgen does not support type holes in generated values"),
-    }
-}
-
 fn seeded_index(seed: u64, label: &str, len: usize) -> usize {
     if len == 0 {
         return 0;
@@ -1206,144 +593,6 @@ fn stable_hash(seed: u64, label: &str) -> u64 {
     hasher.finish()
 }
 
-fn derive_boundary_cases(expr: &Expr) -> Vec<BoundaryCase> {
-    let mut out = Vec::new();
-    collect_boundary_cases(expr, &mut out);
-    out.sort_by(|lhs, rhs| lhs.param.cmp(&rhs.param).then(lhs.label.cmp(&rhs.label)));
-    out.dedup_by(|lhs, rhs| lhs.param == rhs.param && lhs.label == rhs.label);
-    out
-}
-
-fn collect_boundary_cases(expr: &Expr, out: &mut Vec<BoundaryCase>) {
-    match &expr.kind {
-        ExprKind::Binary {
-            op: BinOp::And,
-            lhs,
-            rhs,
-        }
-        | ExprKind::Binary {
-            op: BinOp::Or,
-            lhs,
-            rhs,
-        } => {
-            collect_boundary_cases(lhs, out);
-            collect_boundary_cases(rhs, out);
-        }
-        ExprKind::Binary { .. } => {
-            if let Some(case) = boundary_case(expr) {
-                out.push(case);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn boundary_case(expr: &Expr) -> Option<BoundaryCase> {
-    let ExprKind::Binary { op, lhs, rhs } = &expr.kind else {
-        return None;
-    };
-
-    if let (Some(param), Some(value)) = (path_name(lhs), int_literal(rhs)) {
-        return boundary_from_comparison(param, *op, value);
-    }
-    if let (Some(param), Some(value)) = (path_name(rhs), int_literal(lhs)) {
-        return boundary_from_comparison(param, flip_operator(*op), value);
-    }
-    None
-}
-
-fn boundary_from_comparison(param: String, op: BinOp, value: i64) -> Option<BoundaryCase> {
-    let (positive_value, negative_value, label) = match op {
-        BinOp::Ge => (
-            value.to_string(),
-            (value - 1).to_string(),
-            format!("{}_ge_{}", param, value),
-        ),
-        BinOp::Gt => (
-            (value + 1).to_string(),
-            value.to_string(),
-            format!("{}_gt_{}", param, value),
-        ),
-        BinOp::Le => (
-            value.to_string(),
-            (value + 1).to_string(),
-            format!("{}_le_{}", param, value),
-        ),
-        BinOp::Lt => (
-            (value - 1).to_string(),
-            value.to_string(),
-            format!("{}_lt_{}", param, value),
-        ),
-        BinOp::Eq => (
-            value.to_string(),
-            (value + 1).to_string(),
-            format!("{}_eq_{}", param, value),
-        ),
-        _ => return None,
-    };
-    Some(BoundaryCase {
-        param,
-        positive_value,
-        negative_value,
-        label,
-    })
-}
-
-fn path_name(expr: &Expr) -> Option<String> {
-    match &expr.kind {
-        ExprKind::Var(name) => Some(name.clone()),
-        _ => None,
-    }
-}
-
-/// An integer literal's value when it fits `Int`, the type generated
-/// tests use.
-fn int_literal(expr: &Expr) -> Option<i64> {
-    match expr.kind {
-        ExprKind::Int(value, ..) => i64::try_from(value).ok(),
-        _ => None,
-    }
-}
-
-fn flip_operator(op: BinOp) -> BinOp {
-    match op {
-        BinOp::Lt => BinOp::Gt,
-        BinOp::Le => BinOp::Ge,
-        BinOp::Gt => BinOp::Lt,
-        BinOp::Ge => BinOp::Le,
-        other => other,
-    }
-}
-
-fn render_effects_clause(effects: &[String]) -> String {
-    if effects.is_empty() {
-        String::new()
-    } else {
-        format!(" effects {{ {} }}", effects.join(", "))
-    }
-}
-
-fn render_capabilities_clause(capabilities: &[String]) -> String {
-    if capabilities.is_empty() {
-        String::new()
-    } else {
-        format!(" capabilities {{ {} }}", capabilities.join(", "))
-    }
-}
-
-fn snippet_for_span(source: &str, span: Span) -> anyhow::Result<String> {
-    let start = span.start.min(source.len());
-    let end = span.end.min(source.len());
-    if start > end || !source.is_char_boundary(start) || !source.is_char_boundary(end) {
-        bail!("invalid source span {}..{}", span.start, span.end);
-    }
-    Ok(source[start..end].trim().to_string())
-}
-
-fn span_matches(target: &SymbolRecord, span: Span) -> bool {
-    target.location.span_start == span.start && target.location.span_end == span.end
-}
-
 fn sanitize_identifier(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
@@ -1358,317 +607,5 @@ fn sanitize_identifier(raw: &str) -> String {
         "generated".to_string()
     } else {
         trimmed
-    }
-}
-
-fn join_sections(parts: &[String]) -> String {
-    parts
-        .iter()
-        .filter(|part| !part.trim().is_empty())
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-fn is_builtin_type(name: &str) -> bool {
-    matches!(
-        name,
-        "Int"
-            | "I8"
-            | "I16"
-            | "I32"
-            | "I64"
-            | "ISize"
-            | "UInt"
-            | "U8"
-            | "U16"
-            | "U32"
-            | "U64"
-            | "USize"
-            | "Float"
-            | "Float32"
-            | "Float64"
-            | "Bool"
-            | "String"
-            | "Option"
-            | "Result"
-            | "Unit"
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{derive_boundary_cases, generate, generate_tests, TestgenStrategy};
-    use crate::attr_test_runner::run_attribute_tests;
-    use crate::parser;
-    use crate::test_harness::{run_harness, HarnessMode};
-    use tempfile::tempdir;
-
-    #[test]
-    fn boundary_case_derivation_handles_comparisons() {
-        let source = "fn demo(x: Int) -> Int requires x >= 0 ensures result >= 0 { x }";
-        let (program, diagnostics) = parser::parse(source, "<memory>");
-        assert!(diagnostics.iter().all(|diag| !diag.is_error()));
-        let program = program.expect("program");
-        let function = match &program.items[0] {
-            crate::ast::Item::Function(function) => function,
-            _ => panic!("expected function"),
-        };
-        let cases = derive_boundary_cases(function.requires.as_ref().expect("requires"));
-        assert_eq!(cases.len(), 1);
-        assert_eq!(cases[0].param, "x");
-        assert_eq!(cases[0].positive_value, "0");
-        assert_eq!(cases[0].negative_value, "-1");
-    }
-
-    #[test]
-    fn testgen_generates_effect_fixtures_for_simple_function() {
-        let project = tempdir().expect("tempdir");
-        std::fs::create_dir_all(project.path().join("src")).expect("mkdir src");
-        std::fs::write(
-            project.path().join("aic.toml"),
-            "[package]\nname = \"testgen_fixture\"\nversion = \"0.1.0\"\n",
-        )
-        .expect("write manifest");
-        std::fs::write(
-            project.path().join("src/main.aic"),
-            concat!(
-                "module demo.testgen;\n",
-                "import std.io;\n\n",
-                "fn emit_signal(x: Int) -> Int effects { io } capabilities { io } {\n",
-                "    print_int(x);\n",
-                "    x\n",
-                "}\n",
-            ),
-        )
-        .expect("write source");
-
-        let response = generate_tests(
-            project.path(),
-            TestgenStrategy::EffectCoverage,
-            &["function".to_string(), "emit_signal".to_string()],
-            7,
-        )
-        .expect("testgen response");
-        assert_eq!(response.phase, "testgen");
-        assert_eq!(response.strategy, "effect-coverage");
-        assert_eq!(response.artifacts.len(), 2);
-        assert!(response
-            .artifacts
-            .iter()
-            .any(|artifact| artifact.kind == "compile-fail-fixture"));
-        assert!(response
-            .artifacts
-            .iter()
-            .any(|artifact| artifact.kind == "run-pass-fixture"));
-    }
-
-    fn write_testgen_fixture(root: &std::path::Path) {
-        std::fs::create_dir_all(root.join("src")).expect("mkdir src");
-        std::fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"testgen_fixture\"\nversion = \"0.1.0\"\n",
-        )
-        .expect("write manifest");
-        std::fs::write(
-            root.join("src/main.aic"),
-            concat!(
-                "module demo.testgen;\n",
-                "import std.io;\n\n",
-                "struct User {\n",
-                "    age: Int,\n",
-                "} invariant age >= 0\n\n",
-                "enum WorkflowState {\n",
-                "    Idle,\n",
-                "    Running(Int),\n",
-                "    Failed,\n",
-                "}\n\n",
-                "fn normalize_age(age: Int) -> Int requires age >= 0 ensures result >= 0 {\n",
-                "    age\n",
-                "}\n\n",
-                "fn emit_signal(x: Int) -> Int effects { io } capabilities { io } {\n",
-                "    print_int(x);\n",
-                "    x\n",
-                "}\n",
-            ),
-        )
-        .expect("write source");
-    }
-
-    #[test]
-    fn testgen_materializes_and_executes_all_strategy_outputs() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-
-        generate(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            11,
-            Some(project.path()),
-        )
-        .expect("generate boundary");
-        generate(
-            project.path(),
-            TestgenStrategy::InvariantViolation,
-            &["struct".to_string(), "User".to_string()],
-            11,
-            Some(project.path()),
-        )
-        .expect("generate invariant");
-        generate(
-            project.path(),
-            TestgenStrategy::ExhaustiveMatch,
-            &["enum".to_string(), "WorkflowState".to_string()],
-            11,
-            Some(project.path()),
-        )
-        .expect("generate exhaustive");
-        generate(
-            project.path(),
-            TestgenStrategy::EffectCoverage,
-            &["function".to_string(), "emit_signal".to_string()],
-            11,
-            Some(project.path()),
-        )
-        .expect("generate effect");
-
-        let harness = run_harness(project.path(), HarnessMode::All).expect("run harness");
-        assert_eq!(harness.failed, 0, "harness cases: {:#?}", harness.cases);
-        assert_eq!(harness.total, 3);
-
-        let attr = run_attribute_tests(project.path(), Some("test_"), 11).expect("run attrs");
-        assert_eq!(attr.failed, 0, "attr cases: {:#?}", attr.cases);
-        assert_eq!(attr.total, 6);
-    }
-
-    /// The tests of `half` need its effects, and `cache` has to be declared in
-    /// the generated modules too.
-    #[test]
-    fn testgen_output_for_a_function_with_effects_passes() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-        std::fs::write(
-            project.path().join("src/cached.aic"),
-            "module demo.cached;\npub effect cache;\npub fn half(n: Int) -> Int effects { cache, fs } \
-             capabilities { cache, fs } requires n > 0 ensures result >= 0 { n / 2 }\n",
-        )
-        .expect("write source");
-        for strategy in [TestgenStrategy::Boundary, TestgenStrategy::EffectCoverage] {
-            let target = ["function".to_string(), "half".to_string()];
-            generate(project.path(), strategy, &target, 11, Some(project.path()))
-                .expect("generate");
-        }
-        let harness = run_harness(project.path(), HarnessMode::All).expect("run harness");
-        assert_eq!((harness.total, harness.failed), (2, 0), "{harness:#?}");
-        let attr = run_attribute_tests(project.path(), Some("test_"), 11).expect("run attrs");
-        assert_eq!((attr.total, attr.failed), (2, 0), "{:#?}", attr.cases);
-    }
-
-    #[test]
-    fn testgen_output_is_deterministic_for_fixed_seed() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-
-        let first = generate_tests(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            19,
-        )
-        .expect("first response");
-        let second = generate_tests(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            19,
-        )
-        .expect("second response");
-
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn testgen_emit_dir_is_resolved_from_project_root_without_duplicate_prefixes() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-
-        let response = generate(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            19,
-            Some(Path::new("tests/generated")),
-        )
-        .expect("generate boundary into tests/generated");
-
-        let artifact = response
-            .artifacts
-            .iter()
-            .find(|artifact| artifact.kind == "attribute-test-fixture")
-            .expect("boundary artifact");
-        assert_eq!(
-            artifact.written_path.as_deref(),
-            Some("tests/generated/boundary_normalize_age.aic")
-        );
-        assert!(
-            project
-                .path()
-                .join("tests/generated/boundary_normalize_age.aic")
-                .exists(),
-            "expected materialized artifact in project-relative tests/generated"
-        );
-        assert!(
-            !project
-                .path()
-                .join("tests/generated/tests/generated/boundary_normalize_age.aic")
-                .exists(),
-            "testgen must not duplicate the tests/generated prefix"
-        );
-    }
-
-    #[test]
-    fn testgen_ignores_previously_materialized_testgen_fixtures() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-
-        let first = generate(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            19,
-            Some(project.path()),
-        )
-        .expect("first materialized generate");
-        let second = generate(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["function".to_string(), "normalize_age".to_string()],
-            19,
-            Some(project.path()),
-        )
-        .expect("second materialized generate");
-
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn testgen_rejects_unsupported_strategy_target_pairs() {
-        let project = tempdir().expect("tempdir");
-        write_testgen_fixture(project.path());
-
-        let err = generate_tests(
-            project.path(),
-            TestgenStrategy::Boundary,
-            &["struct".to_string(), "User".to_string()],
-            0,
-        )
-        .expect_err("boundary should reject struct target");
-
-        assert!(err
-            .to_string()
-            .contains("strategy `boundary` requires a function target"));
     }
 }

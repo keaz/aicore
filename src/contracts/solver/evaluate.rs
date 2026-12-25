@@ -1,9 +1,12 @@
-//! Runs a function with given arguments, to confirm an example of the solver.
+//! Runs a function with given arguments, to confirm an example of the solver and to
+//! find arguments for tests (`aic testgen`).
 //!
 //! The solver answers a question that the walk wrote. A mistake on the way would
 //! make a correct program an error, so an example counts only when a run of the
 //! function with these arguments gets to the clause and the clause is false there.
 //! The run stops at everything that it does not know.
+
+use std::ops::Range;
 
 use super::program::{Data, DataName, Type, TypeArgs, TypedProgram};
 use super::walk::{is_written_by, path_of, root_name, written_receiver};
@@ -13,7 +16,7 @@ use crate::ast::{
     FOR_RANGE_STEP_BUILTIN, REFERENCE_FIELD,
 };
 use crate::const_eval::{ConstValue, IntKind};
-use crate::contracts::calls::all_args;
+use crate::contracts::calls::{all_args, conjuncts};
 use crate::ir;
 use crate::ownership::base_of;
 use crate::span::Span;
@@ -21,9 +24,11 @@ use crate::span::Span;
 /// The most expressions that a run evaluates.
 const MAX_STEPS: u32 = 200_000;
 const MAX_CALL_DEPTH: usize = 100;
+/// What `panic` in `std.io` calls.
+const PANIC_INTRINSIC: &str = "aic_io_panic_intrinsic";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Value {
+pub(crate) enum Value {
     Int {
         value: ExactInt,
         kind: IntKind,
@@ -42,6 +47,8 @@ pub(super) enum Value {
         variant: usize,
         payload: Option<Box<Value>>,
     },
+    /// A value that the run does not know, as the program writes it.
+    Written(String),
     /// A value that the run does not know. It can only go from place to place.
     Any,
 }
@@ -49,7 +56,7 @@ pub(super) enum Value {
 impl Value {
     /// The value as the program writes it, with `..` and `_` for the parts that are
     /// not known.
-    pub(super) fn text(&self) -> Option<String> {
+    pub(crate) fn text(&self) -> Option<String> {
         match self {
             Value::Int { value, .. } => Some(value.to_string()),
             Value::Bool(value) => Some(value.to_string()),
@@ -59,6 +66,7 @@ impl Value {
                 let name = base_of(ty);
                 (fields.is_empty() || fields.iter().any(is_known)).then(|| match name {
                     "Tuple" => fields_text("", fields),
+                    _ if fields.is_empty() => format!("{name} {{}}"),
                     _ => fields_text(name, fields),
                 })
             }
@@ -80,6 +88,7 @@ impl Value {
                     }
                 })
             }
+            Value::Written(text) => Some(text.clone()),
             Value::Any => None,
         }
     }
@@ -116,7 +125,7 @@ impl Value {
 
 /// Whether the struct `inside` has the values of a variant of the enum `ty`:
 /// `Pair(1, 2)` or `Move { x: 1 }`.
-fn is_part_of(inside: &str, ty: &str) -> bool {
+pub(crate) fn is_part_of(inside: &str, ty: &str) -> bool {
     let inside = base_of(inside);
     let rest = inside.strip_prefix(base_of(ty));
     inside == "Tuple" || rest.is_some_and(|rest| rest.starts_with("__"))
@@ -142,9 +151,9 @@ fn fields_text(name: &str, fields: &[(String, Value)]) -> String {
 }
 
 /// A clause that is false in a run.
-#[derive(Debug)]
-pub(super) struct Broken<'p> {
-    pub(super) clause: &'p ir::Expr,
+#[derive(Debug, Clone)]
+pub(crate) struct Broken<'p> {
+    pub(crate) clause: &'p ir::Expr,
     pub(super) site: Site,
     /// The names that the clause can use, with their values.
     names: Vec<(String, Value)>,
@@ -191,14 +200,7 @@ pub(super) fn first_broken<'p>(
     if func.params.iter().any(|param| program.can_drop(param.ty)) {
         return None;
     }
-    let mut run = Run {
-        program,
-        locals: Vec::new(),
-        type_args: TypeArgs::new(),
-        steps: 0,
-        depth: 0,
-        depth_of_broken: 0,
-    };
+    let mut run = Run::new(program, MAX_STEPS);
     for arg in &args {
         // Only a panic can leave a struct whose invariant is false.
         if !matches!(run.has_true_invariants(arg), Ok(true)) {
@@ -218,6 +220,142 @@ pub(super) fn first_broken<'p>(
     }
 }
 
+/// What a run came by.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Event<'p> {
+    /// Two numbers met in the comparison or the pattern with this node.
+    Compared {
+        node: ir::NodeId,
+        /// `None` for a pattern.
+        comparison: Option<&'p ir::Expr>,
+        op: BinOp,
+        left: ExactInt,
+        right: ExactInt,
+    },
+    /// The run took this way: the number of an arm of a `match`, 0 for the first block
+    /// of an `if` and 1 for the second, or 0, 1 or 2 for a loop that ended after no
+    /// full pass, one or more. (A `for` breaks its last pass.)
+    Took { node: ir::NodeId, way: usize },
+}
+
+/// Whether a clause is true in a run. One that panics is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Yes,
+    No,
+    /// The run does not know a part of it.
+    Unknown,
+}
+
+/// A part of a contract that is on one side of an `&&`, or all of it.
+#[derive(Debug, Clone)]
+pub(crate) struct Answered<'p> {
+    pub(crate) clause: &'p ir::Expr,
+    pub(crate) answer: Answer,
+    /// The events of this clause.
+    pub(crate) events: Range<usize>,
+}
+
+/// How the run of a body ends.
+#[derive(Debug, Clone)]
+pub(crate) enum End<'p> {
+    Returned,
+    Panicked,
+    /// A contract is broken, here or in a function that this one calls.
+    Broken(Broken<'p>),
+    Unknown,
+}
+
+/// All that a run of a function with given arguments did.
+#[derive(Debug, Clone)]
+pub(crate) struct Observed<'p> {
+    pub(crate) events: Vec<Event<'p>>,
+    /// The invariants of the structs in the arguments.
+    pub(crate) invariants: Vec<Answered<'p>>,
+    /// The `requires` clauses, or the invariant of the struct itself.
+    pub(crate) conditions: Vec<Answered<'p>>,
+    /// The first events of the body and of the `ensures` clauses.
+    pub(crate) body: usize,
+    pub(crate) ensures: usize,
+    /// `None` when the body did not run, because a clause before it is not true.
+    pub(crate) end: Option<End<'p>>,
+    pub(crate) steps: u32,
+}
+
+/// Runs `func` with `args` and tells what it did. A run has at most `max_steps`.
+pub(crate) fn observe_call<'p>(
+    program: &TypedProgram<'p>,
+    func: &'p ir::Function,
+    type_args: &TypeArgs,
+    args: &[Value],
+    max_steps: u32,
+) -> Observed<'p> {
+    let mut run = Run::new(program, max_steps);
+    run.events = Some(Vec::new());
+    let mut invariants = Vec::new();
+    for arg in args {
+        run.answer_invariants(arg, &mut invariants);
+    }
+    let names = func.params.iter().map(|param| param.name.clone());
+    let names = names.zip(args.iter().cloned()).collect::<Vec<_>>();
+    let mut conditions = Vec::new();
+    for clause in func.requires_clauses() {
+        run.answer(clause, &names, type_args, &mut conditions);
+    }
+    let body = run.event_count();
+    let mut clauses = invariants.iter().chain(&conditions);
+    let end = clauses.all(|it| it.answer == Answer::Yes).then(|| {
+        run.locals = names;
+        run.type_args = type_args.clone();
+        run.depth = 0;
+        match run.body(func) {
+            Ok(_) => End::Returned,
+            Err(Stop::Panic) => End::Panicked,
+            Err(Stop::Broken(broken)) => End::Broken(broken),
+            Err(_) => End::Unknown,
+        }
+    });
+    Observed {
+        body,
+        ensures: run.ensures.unwrap_or(run.event_count()),
+        events: run.events.unwrap_or_default(),
+        invariants,
+        conditions,
+        end,
+        steps: run.steps,
+    }
+}
+
+/// Tells whether the struct `value` has a true invariant.
+pub(crate) fn observe_struct<'p>(
+    program: &TypedProgram<'p>,
+    value: &Value,
+    max_steps: u32,
+) -> Observed<'p> {
+    let mut run = Run::new(program, max_steps);
+    run.events = Some(Vec::new());
+    let mut invariants = Vec::new();
+    let mut conditions = Vec::new();
+    if let Value::Struct { ty, fields } = value {
+        for (_, field) in fields {
+            run.answer_invariants(field, &mut invariants);
+        }
+        if let Some((owner, clause)) = program.invariant(ty) {
+            let type_args = program.args_of(owner, ty);
+            run.answer(clause, fields, &type_args, &mut conditions);
+        }
+    }
+    Observed {
+        body: run.event_count(),
+        ensures: run.event_count(),
+        events: run.events.unwrap_or_default(),
+        invariants,
+        conditions,
+        end: None,
+        steps: run.steps,
+    }
+}
+
 struct Run<'p, 'c> {
     program: &'c TypedProgram<'p>,
     /// The names of the present function.
@@ -225,13 +363,107 @@ struct Run<'p, 'c> {
     /// The types behind its type parameters.
     type_args: TypeArgs,
     steps: u32,
+    max_steps: u32,
     /// How many calls are open.
     depth: usize,
     /// The value of `depth` in the function that broke a contract.
     depth_of_broken: usize,
+    /// What happened, when somebody wants to know.
+    events: Option<Vec<Event<'p>>>,
+    /// The number of events before the first `ensures` clause of the function itself.
+    ensures: Option<usize>,
 }
 
-impl<'p> Run<'p, '_> {
+impl<'p, 'c> Run<'p, 'c> {
+    fn new(program: &'c TypedProgram<'p>, max_steps: u32) -> Self {
+        Self {
+            program,
+            locals: Vec::new(),
+            type_args: TypeArgs::new(),
+            steps: 0,
+            max_steps,
+            depth: 0,
+            depth_of_broken: 0,
+            events: None,
+            ensures: None,
+        }
+    }
+
+    fn step(&mut self) -> Result<(), Stop<'p>> {
+        self.steps += 1;
+        match self.steps > self.max_steps {
+            true => Err(Stop::Unknown),
+            false => Ok(()),
+        }
+    }
+
+    fn event_count(&self) -> usize {
+        self.events.as_ref().map_or(0, Vec::len)
+    }
+
+    fn happens(&mut self, event: impl FnOnce() -> Event<'p>) {
+        if let Some(events) = &mut self.events {
+            events.push(event());
+        }
+    }
+
+    /// Two numbers meet at the pattern `node`.
+    fn meets_pattern(&mut self, node: ir::NodeId, left: ExactInt, op: BinOp, right: ExactInt) {
+        self.happens(|| Event::Compared {
+            node,
+            comparison: None,
+            op,
+            left,
+            right,
+        });
+    }
+
+    /// Adds the answer of each part of `clause`, which sees only `names`.
+    fn answer(
+        &mut self,
+        clause: &'p ir::Expr,
+        names: &[(String, Value)],
+        type_args: &TypeArgs,
+        answers: &mut Vec<Answered<'p>>,
+    ) {
+        for clause in conjuncts(clause) {
+            let start = self.event_count();
+            self.locals = names.to_vec();
+            self.type_args = type_args.clone();
+            self.depth = 0;
+            let answer = match self.condition(clause) {
+                Ok(true) => Answer::Yes,
+                Ok(false) | Err(Stop::Panic | Stop::Broken(_)) => Answer::No,
+                Err(_) => Answer::Unknown,
+            };
+            answers.push(Answered {
+                clause,
+                answer,
+                events: start..self.event_count(),
+            });
+        }
+    }
+
+    /// Adds the answers of the invariants of all structs in `value`.
+    fn answer_invariants(&mut self, value: &Value, answers: &mut Vec<Answered<'p>>) {
+        match value {
+            Value::Struct { ty, fields } => {
+                for (_, field) in fields {
+                    self.answer_invariants(field, answers);
+                }
+                if let Some((owner, clause)) = self.program.invariant(ty) {
+                    let type_args = self.program.args_of(owner, ty);
+                    self.answer(clause, fields, &type_args, answers);
+                }
+            }
+            Value::Enum {
+                payload: Some(payload),
+                ..
+            } => self.answer_invariants(payload, answers),
+            _ => {}
+        }
+    }
+
     /// Runs the body and the `ensures` clauses of `func`, with its arguments in
     /// `locals`.
     fn body(&mut self, func: &'p ir::Function) -> Result<Value, Stop<'p>> {
@@ -247,6 +479,9 @@ impl<'p> Run<'p, '_> {
         // The parameters. Only `&mut self` can have another value now.
         self.locals.truncate(func.params.len());
         self.locals.push(("result".to_string(), value.clone()));
+        if self.depth == 0 {
+            self.ensures = Some(self.event_count());
+        }
         for clause in func.ensures_clauses() {
             if !self.condition(clause)? {
                 return Err(self.broken(clause, Site::Return, self.depth, Some(span)));
@@ -496,10 +731,7 @@ impl<'p> Run<'p, '_> {
     }
 
     fn value(&mut self, expr: &'p ir::Expr) -> Result<Value, Stop<'p>> {
-        self.steps += 1;
-        if self.steps > MAX_STEPS {
-            return Err(Stop::Unknown);
-        }
+        self.step()?;
         match self.program.constant_of_type(expr.node) {
             Some(ConstValue::Int {
                 value,
@@ -538,6 +770,19 @@ impl<'p> Run<'p, '_> {
                 _ => {
                     let left = self.value(lhs)?;
                     let right = self.value(rhs)?;
+                    if let (Value::Int { value: left, .. }, Value::Int { value: right, .. }) =
+                        (&left, &right)
+                    {
+                        if op.is_comparison() {
+                            self.happens(|| Event::Compared {
+                                node: expr.node,
+                                comparison: Some(expr),
+                                op: *op,
+                                left: *left,
+                                right: *right,
+                            });
+                        }
+                    }
                     self.operation(*op, left, right)
                 }
             },
@@ -545,20 +790,28 @@ impl<'p> Run<'p, '_> {
                 cond,
                 then_block,
                 else_block,
-            } => match self.condition(cond)? {
-                true => self.block(then_block),
-                false => self.block(else_block),
-            },
-            ir::ExprKind::Match { expr, arms } => {
-                let value = self.value(expr)?;
+            } => {
+                let is_true = self.condition(cond)?;
+                self.happens(|| Event::Took {
+                    node: expr.node,
+                    way: usize::from(!is_true),
+                });
+                self.block(if is_true { then_block } else { else_block })
+            }
+            ir::ExprKind::Match { expr: value, arms } => {
+                let value = self.value(value)?;
                 let scope = self.locals.len();
-                for arm in arms {
+                for (way, arm) in arms.iter().enumerate() {
                     if self.matches(&arm.pattern, &value)?
                         && match &arm.guard {
                             Some(guard) => self.condition(guard)?,
                             None => true,
                         }
                     {
+                        self.happens(|| Event::Took {
+                            node: expr.node,
+                            way,
+                        });
                         let result = self.value(&arm.body)?;
                         self.locals.truncate(scope);
                         return Ok(result);
@@ -568,9 +821,11 @@ impl<'p> Run<'p, '_> {
                 Err(Stop::Unknown)
             }
             ir::ExprKind::While { cond, body, label } => {
-                self.repeat(Some(cond), body, label.as_ref())
+                self.repeat(expr.node, Some(cond), body, label.as_ref())
             }
-            ir::ExprKind::Loop { body, label } => self.repeat(None, body, label.as_ref()),
+            ir::ExprKind::Loop { body, label } => {
+                self.repeat(expr.node, None, body, label.as_ref())
+            }
             ir::ExprKind::Break { expr, label } => {
                 let value = match expr {
                     Some(expr) => self.value(expr)?,
@@ -614,7 +869,7 @@ impl<'p> Run<'p, '_> {
             ir::ExprKind::FieldAccess { base, field } => {
                 let base = self.value(base)?;
                 match field.as_str() {
-                    REFERENCE_FIELD if base != Value::Any => Ok(base),
+                    REFERENCE_FIELD if !matches!(base, Value::Any | Value::Written(_)) => Ok(base),
                     _ => base.field(field).cloned().ok_or(Stop::Unknown),
                 }
             }
@@ -686,7 +941,10 @@ impl<'p> Run<'p, '_> {
             }
             (ir::PatternKind::Unit, Value::Unit) => Ok(true),
             (ir::PatternKind::Bool(expected), Value::Bool(value)) => Ok(expected == value),
-            (ir::PatternKind::Int(expected, _), Value::Int { value, .. }) => Ok(expected == value),
+            (ir::PatternKind::Int(expected, _), Value::Int { value, .. }) => {
+                self.meets_pattern(pattern.node, *value, BinOp::Eq, *expected);
+                Ok(expected == value)
+            }
             (
                 ir::PatternKind::Range {
                     start,
@@ -695,6 +953,13 @@ impl<'p> Run<'p, '_> {
                 },
                 Value::Int { value, .. },
             ) => {
+                if let Some(RangeBound::Int(start)) = start {
+                    self.meets_pattern(pattern.node, *value, BinOp::Ge, *start);
+                }
+                if let Some(RangeBound::Int(end)) = end {
+                    let op = if *inclusive { BinOp::Le } else { BinOp::Lt };
+                    self.meets_pattern(pattern.node, *value, op, *end);
+                }
                 let is_after = match start {
                     None => true,
                     Some(RangeBound::Int(start)) => start <= value,
@@ -769,34 +1034,36 @@ impl<'p> Run<'p, '_> {
 
     fn repeat(
         &mut self,
+        node: ir::NodeId,
         cond: Option<&'p ir::Expr>,
         body: &'p ir::Block,
         label: Option<&'p String>,
     ) -> Result<Value, Stop<'p>> {
         let scope = self.locals.len();
         let is_here = |target: Option<&String>| target.is_none() || target == label;
-        loop {
+        let mut passes = 0;
+        let value = loop {
             // An empty loop has no other expression to count.
-            self.steps += 1;
-            if self.steps > MAX_STEPS {
-                return Err(Stop::Unknown);
-            }
+            self.step()?;
             if let Some(cond) = cond {
                 if !self.condition(cond)? {
-                    return Ok(Value::Unit);
+                    break Value::Unit;
                 }
             }
             match self.block(body) {
                 Ok(_) => {}
                 Err(Stop::Break(target, value)) if is_here(target) => {
                     self.locals.truncate(scope);
-                    return Ok(value);
+                    break value;
                 }
                 Err(Stop::Continue(target)) if is_here(target) => {}
                 Err(stop) => return Err(stop),
             }
             self.locals.truncate(scope);
-        }
+            passes = 2.min(passes + 1);
+        };
+        self.happens(|| Event::Took { node, way: passes });
+        Ok(value)
     }
 
     fn call(
@@ -823,6 +1090,9 @@ impl<'p> Run<'p, '_> {
                 _ => Err(Stop::Unknown),
             };
         };
+        if func.is_intrinsic && func.name == PANIC_INTRINSIC {
+            return Err(Stop::Panic);
+        }
         let is_known = !func.is_extern && !func.is_intrinsic;
         let receiver = written_receiver(self.program, expr, name, args);
         if receiver.is_some_and(|receiver| is_written_by(self.program, receiver, args)) {
@@ -979,7 +1249,7 @@ fn type_of(value: &Value) -> Type {
         Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
         Value::Bool(_) => Type::Bool,
         Value::Unit => Type::Unit,
-        Value::Any => Type::Other,
+        Value::Written(_) | Value::Any => Type::unknown(),
     }
 }
 

@@ -1,0 +1,14 @@
+// expect: 1
+module generated.testgen.effect_coverage.print_free_declared;
+
+import generated_tests.booking;
+import std.io;
+import std.testing;
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let free: Int = 5;
+    let result = booking.print_free(free);
+    assert(result == free);
+    print_int(1);
+    0
+}

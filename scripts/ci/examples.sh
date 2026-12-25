@@ -343,6 +343,7 @@ check_pass=(
   "examples/verify/checked_calls.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
+  "examples/verify/generated_tests"
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
@@ -1626,6 +1627,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/verify/range_proofs.aic" "5"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"
     expect_run_value "examples/verify/method_contracts.aic" "44"
+    expect_run_value "examples/verify/generated_tests" "6"
     if [[ "${#wave1_numeric_run_smoke[@]}" -gt 0 ]]; then
       for f in "${wave1_numeric_run_smoke[@]}"; do
         expect_run_success "$f"
@@ -1672,6 +1674,10 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     "${AIC[@]}" test "examples/e7/harness" --json >"$ARTIFACT_DIR/harness_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/harness_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/harness_report.json"
+    "${AIC[@]}" test "examples/verify/generated_tests" --json >"$ARTIFACT_DIR/generated_tests_report.json"
+    python3 -m json.tool "$ARTIFACT_DIR/generated_tests_report.json" >/dev/null
+    grep -q '"failed": 0' "$ARTIFACT_DIR/generated_tests_report.json"
+    grep -q '"total": 20' "$ARTIFACT_DIR/generated_tests_report.json"
     "${AIC[@]}" test "examples/e7/scaffold_examples" --json >"$ARTIFACT_DIR/scaffold_examples_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/scaffold_examples_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/scaffold_examples_report.json"

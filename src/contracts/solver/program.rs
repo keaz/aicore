@@ -14,7 +14,7 @@ use crate::typecheck::TypecheckOutput;
 
 /// The types that the solver knows something about.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Type {
+pub(crate) enum Type {
     Int(IntKind),
     Bool,
     Unit,
@@ -22,17 +22,25 @@ pub(super) enum Type {
     Never,
     /// A struct, a tuple or an enum. [`TypedProgram::data`] knows its parts.
     Data(DataName),
-    Other,
+    /// A type that the solver does not look into, with its name. The name is empty
+    /// when the type checker does not know the type.
+    Other(DataName),
+}
+
+impl Type {
+    pub(crate) fn unknown() -> Self {
+        Type::Other("".into())
+    }
 }
 
 /// The full name of a type: `Option[Int]`.
-pub(super) type DataName = Arc<str>;
+pub(crate) type DataName = Arc<str>;
 
 /// The types that the type parameters of a function stand for.
-pub(super) type TypeArgs = BTreeMap<String, String>;
+pub(crate) type TypeArgs = BTreeMap<String, String>;
 
 /// The parts of a type.
-pub(super) enum Data<'p> {
+pub(crate) enum Data<'p> {
     Struct {
         /// `None` for a tuple.
         def: Option<&'p ir::StructDef>,
@@ -43,7 +51,7 @@ pub(super) enum Data<'p> {
     Enum(Vec<(&'p str, Option<Type>)>),
 }
 
-pub(super) struct TypedProgram<'p> {
+pub(crate) struct TypedProgram<'p> {
     checked: &'p TypecheckOutput,
     plain_types: BTreeMap<ir::NodeId, &'static str>,
     types: BTreeMap<ir::TypeId, &'p str>,
@@ -79,13 +87,13 @@ const BUILT_IN_ENUMS: [(&str, BuiltInVariants); 2] = [
 
 /// A constant: a function without parameters.
 #[derive(Clone, Copy)]
-pub(super) struct Constant<'p> {
-    pub(super) value: &'p ir::Expr,
-    pub(super) ty: ir::TypeId,
+pub(crate) struct Constant<'p> {
+    pub(crate) value: &'p ir::Expr,
+    pub(crate) ty: ir::TypeId,
 }
 
 impl<'p> TypedProgram<'p> {
-    pub(super) fn new(program: &'p ir::Program, checked: &'p TypecheckOutput) -> Self {
+    pub(crate) fn new(program: &'p ir::Program, checked: &'p TypecheckOutput) -> Self {
         let types = program.types.iter().map(|def| (def.id, def.repr.as_str()));
         let types = types.collect::<BTreeMap<_, _>>();
         let constants = functions(program).filter_map(|func| {
@@ -138,27 +146,27 @@ impl<'p> TypedProgram<'p> {
 
     /// The function that a call of `symbol` runs. `None` for a method of a trait,
     /// where the type of a value decides.
-    pub(super) fn function(&self, symbol: ir::SymbolId) -> Option<&'p ir::Function> {
+    pub(crate) fn function(&self, symbol: ir::SymbolId) -> Option<&'p ir::Function> {
         self.functions.get(&symbol).copied()
     }
 
-    pub(super) fn constant(&self, name: &str) -> Option<Constant<'p>> {
+    pub(crate) fn constant(&self, name: &str) -> Option<Constant<'p>> {
         self.constants.get(name).copied()
     }
 
     /// The value of the constant of a type that the expression `node` names.
-    pub(super) fn constant_of_type(&self, node: ir::NodeId) -> Option<&'p ConstValue> {
+    pub(crate) fn constant_of_type(&self, node: ir::NodeId) -> Option<&'p ConstValue> {
         self.constant_values.get(&node)
     }
 
     /// Whether the call `node` is one of a `&mut self` method.
-    pub(super) fn changes_receiver(&self, node: ir::NodeId) -> bool {
+    pub(crate) fn changes_receiver(&self, node: ir::NodeId) -> bool {
         self.checked.mutable_receiver_calls.contains_key(&node)
     }
 
     /// The type parameters of `callee` in the call `node`, which stands in a
     /// function with `args`. `None` when the type checker does not know them all.
-    pub(super) fn type_args(
+    pub(crate) fn type_args(
         &self,
         node: ir::NodeId,
         callee: &ir::Function,
@@ -176,7 +184,7 @@ impl<'p> TypedProgram<'p> {
         is_known.then(|| names.zip(types).collect())
     }
 
-    pub(super) fn type_of(&self, expr: &ir::Expr, args: &TypeArgs) -> Type {
+    pub(crate) fn type_of(&self, expr: &ir::Expr, args: &TypeArgs) -> Type {
         if let ir::ExprKind::Int(_, suffix) = &expr.kind {
             let hint = self.checked.expr_type_hints.get(&expr.node);
             return match (suffix, hint) {
@@ -189,21 +197,27 @@ impl<'p> TypedProgram<'p> {
         let known = known.filter(|ty| *ty != "<?>");
         let plain = || self.plain_types.get(&expr.node).copied();
         let name = known.map(String::as_str).or_else(plain);
-        name.map_or(Type::Other, |name| self.type_named(name, args))
+        name.map_or(Type::unknown(), |name| self.type_named(name, args))
     }
 
-    pub(super) fn type_with_id(&self, id: ir::TypeId, args: &TypeArgs) -> Type {
+    pub(crate) fn type_with_id(&self, id: ir::TypeId, args: &TypeArgs) -> Type {
         let name = self.types.get(&id);
-        name.map_or(Type::Other, |name| self.type_named(name, args))
+        name.map_or(Type::unknown(), |name| self.type_named(name, args))
+    }
+
+    /// The name of the type `id`, as [`Self::full_name`] writes it.
+    pub(crate) fn name_with_id(&self, id: ir::TypeId, args: &TypeArgs) -> String {
+        let name = self.types.get(&id);
+        name.map_or_else(String::new, |name| self.full_name(name, args))
     }
 
     /// The type of the name that a `let` binds.
-    pub(super) fn type_of_binding(&self, symbol: ir::SymbolId, args: &TypeArgs) -> Type {
+    pub(crate) fn type_of_binding(&self, symbol: ir::SymbolId, args: &TypeArgs) -> Type {
         let name = self.checked.let_binding_types.get(&symbol);
-        name.map_or(Type::Other, |name| self.type_named(name, args))
+        name.map_or(Type::unknown(), |name| self.type_named(name, args))
     }
 
-    fn type_named(&self, name: &str, args: &TypeArgs) -> Type {
+    pub(crate) fn type_named(&self, name: &str, args: &TypeArgs) -> Type {
         self.type_with_name(&self.full_name(name, args))
     }
 
@@ -222,7 +236,7 @@ impl<'p> TypedProgram<'p> {
         let is_data = base == "Tuple" || self.data.contains_key(base);
         match is_data && !self.dropped.contains(base) {
             true => Type::Data(name.into()),
-            false => Type::Other,
+            false => Type::Other(name.into()),
         }
     }
 
@@ -264,7 +278,7 @@ impl<'p> TypedProgram<'p> {
     }
 
     /// The parts of the type `name`.
-    pub(super) fn data(&self, name: &str) -> Data<'p> {
+    pub(crate) fn data(&self, name: &str) -> Data<'p> {
         let args = type_args(name);
         let named = |generics: &[ir::GenericParam]| -> TypeArgs {
             let names = generics.iter().map(|param| param.name.clone());
@@ -300,7 +314,7 @@ impl<'p> TypedProgram<'p> {
             Some(DataDef::BuiltIn(variants)) => {
                 let argument = |index: usize| match args.get(index) {
                     Some(ty) => self.type_with_name(ty),
-                    None => Type::Other,
+                    None => Type::unknown(),
                 };
                 let variants = variants.iter();
                 Data::Enum(
@@ -313,7 +327,7 @@ impl<'p> TypedProgram<'p> {
     }
 
     /// The struct `ty` with its invariant.
-    pub(super) fn invariant(&self, ty: &str) -> Option<(&'p ir::StructDef, &'p ir::Expr)> {
+    pub(crate) fn invariant(&self, ty: &str) -> Option<(&'p ir::StructDef, &'p ir::Expr)> {
         let Some(DataDef::Struct(def)) = self.data.get(base_of(ty)) else {
             return None;
         };
@@ -321,13 +335,13 @@ impl<'p> TypedProgram<'p> {
     }
 
     /// The type arguments of the struct `def` in its type `ty`.
-    pub(super) fn args_of(&self, def: &ir::StructDef, ty: &str) -> TypeArgs {
+    pub(crate) fn args_of(&self, def: &ir::StructDef, ty: &str) -> TypeArgs {
         let names = def.generics.iter().map(|param| param.name.clone());
         names.zip(type_args(ty)).collect()
     }
 
     /// The number of the variant `name` of the enum `ty`.
-    pub(super) fn variant(&self, ty: &str, name: &str) -> Option<usize> {
+    pub(crate) fn variant(&self, ty: &str, name: &str) -> Option<usize> {
         let name = last_segment(name);
         match self.data.get(base_of(ty))? {
             DataDef::Struct(_) => None,
@@ -337,13 +351,13 @@ impl<'p> TypedProgram<'p> {
     }
 
     /// Whether `==` runs a method of the program for values of the type `ty`.
-    pub(super) fn has_own_equality(&self, ty: &str) -> bool {
+    pub(crate) fn has_own_equality(&self, ty: &str) -> bool {
         let found = self.checked.core_impls.find(CoreTrait::Eq, ty);
         found.is_some()
     }
 
     /// Whether a value of the parameter type `id` can run a `drop` method.
-    pub(super) fn can_drop(&self, id: ir::TypeId) -> bool {
+    pub(crate) fn can_drop(&self, id: ir::TypeId) -> bool {
         let known = |id: ir::TypeId| {
             let name = self.types.get(&id)?;
             Some(self.full_name(name, &TypeArgs::new()))

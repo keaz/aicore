@@ -30,8 +30,8 @@ use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
-mod evaluate;
-mod program;
+pub(crate) mod evaluate;
+pub(crate) mod program;
 mod terms;
 #[cfg(test)]
 mod tests;
@@ -91,15 +91,15 @@ enum Contract<'p> {
 }
 
 /// What the solver found out about a clause at a place.
-pub(super) struct Finding<'p> {
+pub(crate) struct Finding<'p> {
     /// The function with the place.
     pub(super) func: &'p ir::Function,
     pub(super) place: Place<'p>,
     pub(super) clause: &'p ir::Expr,
-    pub(super) verdict: Verdict,
+    pub(crate) verdict: Verdict,
 }
 
-pub(super) enum Verdict {
+pub(crate) enum Verdict {
     Proved,
     Broken(BrokenExample),
     /// The reason why the solver has no answer.
@@ -107,9 +107,11 @@ pub(super) enum Verdict {
 }
 
 /// Arguments with which a function breaks a clause.
-pub(super) struct BrokenExample {
+pub(crate) struct BrokenExample {
     /// The parameters with their values. One without a value can have any.
     pub(super) args: Vec<(String, String)>,
+    /// The same as values, with one for each parameter.
+    pub(crate) arguments: Vec<evaluate::Value>,
     /// The values of the names in the clause.
     pub(super) values: Vec<(String, String)>,
     /// The place of the result, for an `ensures` clause.
@@ -119,7 +121,7 @@ pub(super) struct BrokenExample {
 /// Checks the contracts of `functions` that the interval verifier left open, and
 /// their calls. `answers` is the folder for the answers of `z3`. The error is a
 /// message about `z3`.
-pub(super) fn check<'p>(
+pub(crate) fn check<'p>(
     program: &'p ir::Program,
     checked: &'p TypecheckOutput,
     functions: &[&'p ir::Function],
@@ -247,9 +249,10 @@ impl<'p> Job<'p, '_> {
                     Answer::Example(example) => {
                         let args = self.params.iter();
                         let args = args.map(|(_, value)| concrete(program, value, &example, true));
+                        let args = args.collect::<Vec<_>>();
                         let shown = self.shown(program, &example);
-                        if let Some(broken) = self.run(program, args.collect()) {
-                            return Ok(Verdict::Broken(self.example(shown, &broken)));
+                        if let Some(broken) = self.run(program, args.clone()) {
+                            return Ok(Verdict::Broken(self.example(shown, args, &broken)));
                         }
                         unconfirmed = Some(list(&shown));
                     }
@@ -292,7 +295,12 @@ impl<'p> Job<'p, '_> {
         is_same.then_some(broken)
     }
 
-    fn example(&self, args: Vec<(String, String)>, broken: &Broken) -> BrokenExample {
+    fn example(
+        &self,
+        args: Vec<(String, String)>,
+        arguments: Vec<evaluate::Value>,
+        broken: &Broken,
+    ) -> BrokenExample {
         let mut values = Vec::new();
         super::calls::each_place(self.obligation.clause, &mut |place| {
             let name = super::text::expr(place);
@@ -303,6 +311,7 @@ impl<'p> Job<'p, '_> {
         });
         BrokenExample {
             args,
+            arguments,
             values,
             result: broken.result,
         }
@@ -378,7 +387,7 @@ fn concrete(
 }
 
 /// "`x = 1`, `y = 2` and `z = 3`".
-pub(super) fn list(values: &[(String, String)]) -> String {
+pub(crate) fn list(values: &[(String, String)]) -> String {
     let values = values
         .iter()
         .map(|(name, value)| format!("`{name} = {value}`"));

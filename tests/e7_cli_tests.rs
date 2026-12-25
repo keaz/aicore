@@ -441,18 +441,18 @@ fn write_testgen_fixture(root: &std::path::Path) {
         concat!(
             "module demo.testgen;\n",
             "import std.io;\n\n",
-            "struct User {\n",
-            "    age: Int,\n",
+            "pub struct User {\n",
+            "    pub age: Int,\n",
             "} invariant age >= 0\n\n",
-            "enum WorkflowState {\n",
+            "pub enum WorkflowState {\n",
             "    Idle,\n",
             "    Running(Int),\n",
             "    Failed,\n",
             "}\n\n",
-            "fn normalize_age(age: Int) -> Int requires age >= 0 ensures result >= 0 {\n",
+            "pub fn normalize_age(age: Int) -> Int requires age >= 0 ensures result >= 0 {\n",
             "    age\n",
             "}\n\n",
-            "fn emit_signal(x: Int) -> Int effects { io } capabilities { io } {\n",
+            "pub(crate) fn emit_signal(x: Int) -> Int effects { io } capabilities { io } {\n",
             "    print_int(x);\n",
             "    x\n",
             "}\n",
@@ -2246,9 +2246,9 @@ fn testgen_command_emits_deterministic_harness_artifacts_and_runs_them() {
     );
     let report: Value = serde_json::from_slice(&run_output.stdout).expect("test report");
     assert_eq!(report["failed"], 0);
-    assert_eq!(report["by_category"]["run-pass"], 2);
+    assert_eq!(report["by_category"]["run-pass"], 1);
     assert_eq!(report["by_category"]["compile-fail"], 1);
-    assert_eq!(report["by_category"]["attribute-test"], 6);
+    assert_eq!(report["by_category"]["attribute-test"], 10);
 }
 
 #[test]
@@ -2518,7 +2518,7 @@ fn task_cli_tooling_example_exercises_new_feature_workflow() {
     );
     let tests_json: Value = serde_json::from_slice(&tests.stdout).expect("test json");
     assert_eq!(tests_json["failed"], 0);
-    assert_eq!(tests_json["passed"], 5);
+    assert_eq!(tests_json["passed"], 6);
 }
 
 #[test]

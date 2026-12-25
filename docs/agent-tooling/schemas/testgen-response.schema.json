@@ -41,7 +41,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["attribute-test-fixture", "run-pass-fixture", "compile-fail-fixture"]
+          "enum": ["attribute-test-fixture", "module-tests", "run-pass-fixture", "compile-fail-fixture"]
         },
         "name": { "type": "string" },
         "path_hint": { "type": "string" },

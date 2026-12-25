@@ -264,6 +264,14 @@ pub fn list_symbols(entry_path: &Path) -> anyhow::Result<Vec<SymbolRecord>> {
     Ok(index_symbols(entry_path)?.symbols)
 }
 
+/// The symbols, and the files that the list has no symbols of.
+pub(crate) fn list_symbols_and_skipped(
+    entry_path: &Path,
+) -> anyhow::Result<(Vec<SymbolRecord>, Vec<SymbolIndexWarning>)> {
+    let index = index_symbols(entry_path)?;
+    Ok((index.symbols, index.skipped_files))
+}
+
 fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
     let root = symbol_index_root(entry_path);
     let mut files = Vec::new();

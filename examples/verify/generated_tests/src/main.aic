@@ -1,0 +1,19 @@
+module generated_tests.main;
+
+import generated_tests.booking;
+
+// `aic testgen` wrote the files in `tests/generated`. They call the functions of
+// `booking.aic` and fail when somebody breaks a contract there:
+//
+//   aic testgen --strategy boundary --for function sell --project . --emit-dir .
+//   aic testgen --strategy exhaustive-match --for function price --project . --emit-dir .
+//   aic testgen --strategy exhaustive-match --for enum Guest --project . --emit-dir .
+//   aic testgen --strategy invariant-violation --for struct Hall --project . --emit-dir .
+//   aic testgen --strategy effect-coverage --for function print_free --project . --emit-dir .
+//   aic test .
+fn main() -> Int effects { io } capabilities { io } {
+    let mut hall = Hall {size: 10, sold: 0};
+    let free = hall.sell(4);
+    print_free(free);
+    0
+}

@@ -1,0 +1,40 @@
+module generated.testgen.boundary.hall_sell_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+// The edge of `count > 0`: 0 and 0.
+#[test]
+#[should_panic]
+fn test_hall_sell_boundary_rejects_1() -> () {
+    let mut this: Hall = Hall {size: 2, sold: 1};
+    let count: Int = 0;
+    let _ = this.sell(count);
+}
+
+// The edge of `count > 0`: 1 and 0.
+#[test]
+fn test_hall_sell_boundary_accepts_1() -> () effects { panic } {
+    let mut this: Hall = Hall {size: 2, sold: 1};
+    let count: Int = 1;
+    let result = this.sell(count);
+    assert(result == this.size - this.sold);
+}
+
+// The edge of `self.sold + count <= self.size`: 2 and 1.
+#[test]
+#[should_panic]
+fn test_hall_sell_boundary_rejects_2() -> () {
+    let mut this: Hall = Hall {size: 1, sold: 1};
+    let count: Int = 1;
+    let _ = this.sell(count);
+}
+
+// Numbers that differ from each other and from 0.
+#[test]
+fn test_hall_sell_boundary_accepts_2() -> () effects { panic } {
+    let mut this: Hall = Hall {size: 3, sold: 2};
+    let count: Int = 1;
+    let result = this.sell(count);
+    assert(result == this.size - this.sold);
+}

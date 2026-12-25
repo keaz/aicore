@@ -457,6 +457,9 @@ enum Command {
         emit_dir: Option<PathBuf>,
         #[arg(long, value_name = "N", default_value_t = 0)]
         seed: u64,
+        /// Let `z3` look for arguments with which the function breaks a contract.
+        #[arg(long)]
+        solver: bool,
         #[arg(long)]
         json: bool,
     },
@@ -2955,6 +2958,7 @@ fn run_cli() -> anyhow::Result<i32> {
             project,
             emit_dir,
             seed,
+            solver,
             json,
         } => {
             let project_root = resolve_project_root(&project);
@@ -2964,6 +2968,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 &target,
                 seed,
                 emit_dir.as_deref(),
+                solver,
             ) {
                 Ok(response) => response,
                 Err(err) => {

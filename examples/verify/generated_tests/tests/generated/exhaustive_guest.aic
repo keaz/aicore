@@ -1,0 +1,40 @@
+module generated.testgen.exhaustive_match.guest_tests;
+
+import generated_tests.booking;
+import std.testing;
+
+// The variant `Child`.
+#[test]
+fn test_guest_match_child() -> () effects { panic } {
+    let value: Guest = Guest::Child;
+    let is_known = match value {
+        Guest::Child => true,
+        Guest::Adult(_) => false,
+        Guest::Group(_, _) => false,
+    };
+    assert(is_known);
+}
+
+// The variant `Adult`.
+#[test]
+fn test_guest_match_adult() -> () effects { panic } {
+    let value: Guest = Guest::Adult(5);
+    let is_known = match value {
+        Guest::Child => false,
+        Guest::Adult(_) => true,
+        Guest::Group(_, _) => false,
+    };
+    assert(is_known);
+}
+
+// The variant `Group`.
+#[test]
+fn test_guest_match_group() -> () effects { panic } {
+    let value: Guest = Guest::Group(3, 5);
+    let is_known = match value {
+        Guest::Child => false,
+        Guest::Adult(_) => false,
+        Guest::Group(_, _) => true,
+    };
+    assert(is_known);
+}

@@ -1,28 +1,25 @@
-module generated.testgen.boundary.validate_task_index;
+module generated.testgen.boundary.validate_task_index_tests;
 
-import std.string;
-import taskcli.model;
+import taskcli.validators;
 
-enum TaskCliError {
-    Usage(String),
-    InvalidCommand(String),
-    InvalidIndex(String),
-    Storage(String),
-}
-
-fn validate_task_index(index: Int) -> Result[Bool, TaskCliError] requires index >= 0 {
-    Ok(true)
-}
-
-#[test]
-fn test_validate_task_index_boundary_accepts_index_ge_0() -> () {
-    let out = validate_task_index(0);
-    assert(true);
-}
-
+// The edge of `index >= 0`: -1 and 0.
 #[test]
 #[should_panic]
-fn test_validate_task_index_boundary_rejects_index_ge_0() -> () {
-    let rejected = validate_task_index(-1);
-    rejected;
+fn test_validate_task_index_boundary_rejects_1() -> () {
+    let index: Int = -1;
+    let _ = validators.validate_task_index(index);
+}
+
+// The edge of `index >= 0`: 0 and 0.
+#[test]
+fn test_validate_task_index_boundary_accepts_1() -> () {
+    let index: Int = 0;
+    let _ = validators.validate_task_index(index);
+}
+
+// Numbers that differ from each other and from 0.
+#[test]
+fn test_validate_task_index_boundary_accepts_2() -> () {
+    let index: Int = 2;
+    let _ = validators.validate_task_index(index);
 }

@@ -10,19 +10,14 @@
   },
   "artifacts": [
     {
-      "kind": "run-pass-fixture",
-      "name": "User_invariant_valid",
-      "path_hint": "tests/generated/run-pass/invariant_user_valid.aic",
-      "content": "// expect: 1\nmodule generated.testgen.inv.user_valid;\n\nimport std.io;\n\nstruct User {\n    age: Int,\n    name: String,\n} invariant age >= 0\n\nfn main() -> Int effects { io } capabilities { io } {\n    let valid_value = User { age: 0, name: \"name-5\" };\n    valid_value.age;\n    print_int(1);\n    0\n}",
-      "reason": "valid invariant-preserving construction case"
-    },
-    {
-      "kind": "attribute-test-fixture",
-      "name": "User_invariant_invalid",
-      "path_hint": "tests/generated/invariant_user_invalid.aic",
-      "content": "module generated.testgen.inv.user_invalid;\n\nstruct User {\n    age: Int,\n    name: String,\n} invariant age >= 0\n\n#[test]\n#[should_panic]\nfn test_user_invariant_rejects_invalid_construction() -> () {\n    let invalid_value = User { age: -1, name: \"name-5\" };\n    invalid_value.age;\n}",
-      "reason": "invalid construction case expected to panic through the lowered invariant helper"
+      "kind": "module-tests",
+      "name": "User_invariant",
+      "path_hint": "src/main.aic",
+      "content": "// The edge of `age >= 0`: -1 and 0.\n#[test]\n#[should_panic]\nfn test_user_invariant_rejects_1() -> () {\n    let value: User = User {age: -1, name: \"name-74\"};\n}\n\n// The edge of `age >= 0`: -1 and 0.\n#[test]\n#[should_panic]\nfn test_user_invariant_rejects_write_1() -> () {\n    let mut value: User = User {age: 1, name: \"name-74\"};\n    value.age = -1;\n}\n\n// The edge of `age >= 0`: 0 and 0.\n#[test]\nfn test_user_invariant_accepts_1() -> () effects { panic } {\n    let value: User = User {age: 0, name: \"name-74\"};\n    let age = value.age;\n    assert(age >= 0);\n}\n\n// Numbers that differ from each other and from 0.\n#[test]\nfn test_user_invariant_accepts_2() -> () effects { panic } {\n    let value: User = User {age: 1, name: \"name-74\"};\n    let age = value.age;\n    assert(age >= 0);\n}\n",
+      "reason": "test functions to add to src/main.aic, because E2102: type 'demo.spec_first.User' is private and not accessible from this module"
     }
   ],
-  "notes": []
+  "notes": [
+    "add `import std.testing;` to src/main.aic, so that `aic check` knows `assert`"
+  ]
 }

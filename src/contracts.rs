@@ -8,11 +8,11 @@ use crate::ownership::MovedParts;
 use crate::project_root::package_cache_root;
 use crate::span::Span;
 
-mod calls;
+pub(crate) mod calls;
 mod intervals;
 mod names;
-mod solver;
-mod text;
+pub(crate) mod solver;
+pub(crate) mod text;
 mod values;
 
 pub(crate) use intervals::TypeNames;

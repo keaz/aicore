@@ -494,7 +494,7 @@ pub(super) fn all_args<'e>(
 }
 
 /// The parts of `a && b && c`.
-pub(super) fn conjuncts(clause: &ir::Expr) -> Vec<&ir::Expr> {
+pub(crate) fn conjuncts(clause: &ir::Expr) -> Vec<&ir::Expr> {
     match &clause.kind {
         ir::ExprKind::Binary {
             op: BinOp::And,
@@ -575,7 +575,7 @@ fn describe_values(clause: &ir::Expr, entry: &Env, values: &mut Vec<(String, Str
 
 /// Calls `f` for each name and each constant of a type in `clause`, and for each
 /// field instead of its name.
-pub(super) fn each_place<'e>(clause: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
+pub(crate) fn each_place<'e>(clause: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
     if matches!(
         clause.kind,
         ir::ExprKind::Var(_)
