@@ -4934,7 +4934,7 @@ impl<'a> Generator<'a> {
                 };
                 let rv = self.gen_expr_with_expected(rhs, rhs_expected, fctx)?;
                 let divisor = if matches!(op, BinOp::Div | BinOp::Mod) {
-                    divisor_facts::divisor_fact(rhs, &fctx.divisor_facts)
+                    self.divisor_fact(rhs, fctx)
                 } else {
                     DivisorFact::Unknown
                 };

@@ -9,10 +9,16 @@
 //! - that the measure of a loop is not negative and gets smaller in each round;
 //! - that the measure of a function is not negative at a call that leads back into the
 //!   function, and that the measure of the call is smaller;
-//! - that an operation of a `total` function does not panic.
+//! - that an operation of a `total` function does not panic;
+//! - that a constructor gets a value that fulfills the condition of its type.
+//!
+//! A value of a type with a condition fulfills it, so each read of the value inside adds
+//! what the condition says ([`conditions`]).
 //!
 //! A clause that is not proved stays a check at run time. One that can panic itself, for
 //! example because `n - i` does not fit into its type, is not proved.
+
+mod conditions;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +28,7 @@ use super::linear::{Atom, Effort, Facts, Sum};
 use super::old::old_values;
 use crate::ast::{decode_internal_const, is_dereference, BinOp, IntPatternValue, UnaryOp};
 use crate::ast::{RangeBound, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN};
+use crate::condition_ranges::Allowed;
 use crate::const_eval::{ConstValue, IntKind};
 use crate::ir;
 use crate::loop_clauses::{condition, measure, Measure};
@@ -59,10 +66,12 @@ pub(super) enum Question {
     Divisor(Operation),
     /// The result of an operation in a `total` function fits into its type.
     Fits(Operation),
-    /// The clauses that the code at this node has to fulfill are true and cannot panic:
-    /// the `requires` clauses of a called function, or the `invariant` of a new struct.
-    /// Only for the nodes of [`Operation::Checked`].
+    /// The `requires` clauses of the function that the call at this node runs are true
+    /// there, and cannot panic. Only for the nodes of [`Operation::Checked`].
     Met(ir::NodeId),
+    /// The literal of a struct fulfills its `invariant`, or the constructor of a type gets
+    /// a value that fulfills its condition.
+    Made(ir::NodeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,8 +115,10 @@ pub(super) struct Scope<'p> {
     /// The constants with a name that only one has.
     constants: BTreeMap<String, Option<i128>>,
     paths: BTreeMap<ir::NodeId, i128>,
-    /// The structs with an `invariant`.
+    /// The structs with an `invariant` and the types with a condition.
     with_invariant: BTreeMap<&'p str, &'p ir::StructDef>,
+    /// The types with one value, and what their condition allows.
+    one_value: BTreeMap<&'p str, Option<Allowed>>,
     program: &'p ir::Program,
 }
 
@@ -150,6 +161,7 @@ impl<'p> Scope<'p> {
         }
         Self {
             with_invariant: with_invariant.collect(),
+            one_value: conditions::one_value_types(program),
             functions,
             types: types.map(|def| (def.id, def.repr.clone())).collect(),
             fields: fields.collect(),
@@ -226,6 +238,7 @@ fn walked<'p, 'c>(
         kinds: BTreeMap::new(),
         parts: BTreeMap::new(),
         origins: BTreeMap::new(),
+        results: BTreeMap::new(),
         volatile: changed,
         loops: Vec::new(),
         is_strict: false,
@@ -333,6 +346,9 @@ impl Way {
 /// The ways on which an expression has a value, with the value on each.
 type Values<T> = Vec<(Way, T)>;
 
+/// An operator, its type as sign and width, and both operands.
+type Calculation = (u8, Option<(bool, u8)>, Sum, Sum);
+
 struct OpenLoop<'p> {
     label: Option<&'p String>,
     /// How many locals are outside.
@@ -356,6 +372,9 @@ struct Walk<'p, 'c> {
     parts: BTreeMap<(Atom, String), Known>,
     /// The value before the change of one field.
     origins: BTreeMap<Atom, (Atom, String)>,
+    /// The results of operations that are no sums. `n % 2` is the same number each time
+    /// that the program works it out for the same `n`.
+    results: BTreeMap<Calculation, Atom>,
     /// The names that a closure or a `RefMut` can change at any time.
     volatile: BTreeSet<String>,
     loops: Vec<OpenLoop<'p>>,
@@ -380,9 +399,16 @@ impl<'p> Walk<'p, '_> {
     /// Any integer of the type `kind`.
     fn any_int(&mut self, way: &mut Way, kind: Option<IntKind>) -> Known {
         let atom = self.atom(None);
-        let sum = Sum::atom(atom);
         if let Some(kind) = kind {
             self.kinds.insert(atom, kind);
+        }
+        self.number(way, atom, kind)
+    }
+
+    /// The integer `atom` of the type `kind`.
+    fn number(&mut self, way: &mut Way, atom: Atom, kind: Option<IntKind>) -> Known {
+        let sum = Sum::atom(atom);
+        if let Some(kind) = kind {
             // The limits of a large type only make the facts longer.
             let above_min = sum.plus(-1, &Sum::number(kind.min()));
             if let Some(fact) = above_min.filter(|_| !kind.signed || kind.bits < 64) {
@@ -837,8 +863,11 @@ impl<'p> Walk<'p, '_> {
                     Known::Int(Sum::number(*value), None)
                 } else {
                     let bases = self.expr(way, base).into_iter();
-                    let parts = bases.map(|(mut way, base)| {
-                        let part = self.part(&mut way, &base, field);
+                    let parts = bases.map(|(mut way, value)| {
+                        let part = match self.scope.program.allowed_at.get(&expr.node) {
+                            Some(allowed) => self.value_inside(&mut way, base, value, allowed),
+                            None => self.part(&mut way, &value, field),
+                        };
                         (way, part)
                     });
                     return parts.collect();
@@ -896,19 +925,22 @@ impl<'p> Walk<'p, '_> {
             }
             ir::ExprKind::StructInit { name, fields } => {
                 let values = self.exprs(way, fields.iter().map(|(_, value, _)| value));
-                let values = values.into_iter().map(|(mut way, values)| {
+                let values = values.into_iter().flat_map(|(mut way, values)| {
                     let made = self.atom(Some(name));
                     for ((field, _, _), value) in fields.iter().zip(values) {
                         let ty = self.field_type(name, field);
-                        let kind = ty.as_deref().and_then(IntKind::from_type_name);
-                        let value = value.with_kind(kind);
+                        let value = match value {
+                            Known::Nothing => self.any(&mut way, ty.as_deref()),
+                            value => {
+                                value.with_kind(ty.as_deref().and_then(IntKind::from_type_name))
+                            }
+                        };
                         self.parts.insert((made, field.clone()), value);
                     }
-                    if let Some(def) = self.scope.with_invariant.get(name.as_str()) {
-                        self.trap(&way);
-                        self.answer_invariant_of(&mut way, expr.node, def, made);
+                    match self.scope.with_invariant.get(name.as_str()) {
+                        Some(def) => self.checked(way, expr.node, def, Known::Data(made)),
+                        None => vec![(way, Known::Data(made))],
                     }
-                    (way, Known::Data(made))
                 });
                 return values.collect();
             }
@@ -1077,6 +1109,13 @@ impl<'p> Walk<'p, '_> {
                 }
                 (self.joined_ways(fitting), left)
             }
+            ir::PatternKind::Struct { name, fields, .. }
+                if fields.len() == 1 && self.scope.one_value.contains_key(name.as_str()) =>
+            {
+                let mut way = way;
+                let part = self.part_of_pattern(&mut way, name, &fields[0], value, false);
+                self.fitting_ways(way, &fields[0].pattern, &part)
+            }
             _ => fitting_ways(&way, pattern, value),
         }
     }
@@ -1101,9 +1140,9 @@ impl<'p> Walk<'p, '_> {
                 }
                 self.bind_pattern(way, of, &named, is_only);
             }
-            ir::PatternKind::Struct { fields, .. } => {
+            ir::PatternKind::Struct { name, fields, .. } => {
                 for field in fields {
-                    let part = self.part(way, value, &field.name);
+                    let part = self.part_of_pattern(way, name, field, value, is_only);
                     self.bind_pattern(way, &field.pattern, &part, is_only);
                 }
             }
@@ -1371,42 +1410,6 @@ impl<'p> Walk<'p, '_> {
     /// Whether the question about the clauses at `node` needs an answer.
     fn is_checked(&self, node: ir::NodeId) -> bool {
         self.silent == 0 && self.operations.contains_key(&Operation::Checked(node))
-    }
-
-    /// Asks whether the code at `node`, which makes the value `made`, fulfills the
-    /// invariant of `def`.
-    fn answer_invariant_of(
-        &mut self,
-        way: &mut Way,
-        node: ir::NodeId,
-        def: &'p ir::StructDef,
-        made: Atom,
-    ) {
-        if !self.is_checked(node) {
-            return;
-        }
-        let mut locals = Vec::new();
-        for field in &def.fields {
-            let key = (made, field.name.clone());
-            let default = field.default_value.as_ref();
-            if let Some(default) = default.filter(|_| !self.parts.contains_key(&key)) {
-                let mut values = self.expr(Way::default(), default);
-                let value = values.pop().filter(|_| values.is_empty());
-                if let Some((_, value @ Known::Int(..))) = value {
-                    self.parts.insert(key, value);
-                }
-            }
-            locals.push(Local {
-                name: Some(field.name.clone()),
-                value: self.part(way, &Known::Data(made), &field.name),
-                can_change: false,
-            });
-        }
-        let entry = Way {
-            locals,
-            facts: way.facts.clone(),
-        };
-        self.answer_clauses(entry, node, &def.invariant.iter().collect::<Vec<_>>());
     }
 
     /// Asks whether `clauses`, which the code at `node` has to fulfill, are true on a way
@@ -1831,7 +1834,16 @@ impl<'p> Walk<'p, '_> {
         if is_division {
             way.facts.add_not_zero(b.clone());
         }
-        let result = self.any_int(way, kind);
+        let of_type = kind.map(|kind| (kind.signed, kind.bits));
+        let key = (op as u8, of_type, a.clone(), b.clone());
+        let result = match self.results.get(&key).copied() {
+            Some(atom) => self.number(way, atom, kind),
+            None => {
+                let result = self.any_int(way, kind);
+                self.results.insert(key, (self.atoms.len() - 1) as Atom);
+                result
+            }
+        };
         let Known::Int(value, _) = &result else {
             return result;
         };

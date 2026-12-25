@@ -11,6 +11,7 @@
 //!   `requires` clause (`n >= 0 && n <= 1000`) when the parameter is never
 //!   rebound or assigned, and for an immutable `let` by the range of its
 //!   initializer (`let x = byte as Int` is `0..=255`);
+//! - the condition of a newtype or a refinement type, for each read of the value inside;
 //! - nested `+`, `-`, `*`, unary `-`, `/` and `%` by a literal, `&` with a
 //!   non-negative operand, `>>` / `>>>` of a non-negative value by a literal,
 //!   and lossless `as` casts of a local.
@@ -25,6 +26,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{BinOp, UnaryOp};
+use crate::condition_ranges::{hull, Allowed};
 use crate::ir;
 
 use super::divisor_facts::{
@@ -185,35 +187,46 @@ pub(crate) fn proves_negation(operand: Range, ty: Range) -> bool {
     operand.lo > ty.lo && ty.contains(Range::new(-operand.hi, -operand.lo))
 }
 
+/// Gives the range of a name or a field, when something is known about it.
+pub(crate) type PlaceRange<'a> = &'a dyn Fn(&ir::Expr) -> Option<Range>;
+
+fn is_place(expr: &ir::Expr) -> bool {
+    matches!(
+        expr.kind,
+        ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. }
+    )
+}
+
+/// The range that the condition of a type allows.
+pub(crate) fn allowed_range(allowed: &Allowed) -> Option<Range> {
+    allowed.integer()?;
+    let (low, high) = hull(&allowed.ranges)?;
+    Some(Range::new(low.to_i128()?, high.to_i128()?))
+}
+
 /// The range of the integer expression `expr` whose type has range `ty`.
-/// `var_range` gives the range of a named local (its declared type,
-/// narrowed by `requires` facts).
-pub(crate) fn expr_range(
-    expr: &ir::Expr,
-    ty: Range,
-    var_range: &dyn Fn(&str) -> Option<Range>,
-) -> Range {
+/// `place_range` gives the range of a name or a field: the declared type of a local,
+/// narrowed by `requires` facts, and what the condition of a type allows.
+pub(crate) fn expr_range(expr: &ir::Expr, ty: Range, place_range: PlaceRange<'_>) -> Range {
     if let Some(value) = plain_int_literal(expr) {
         return Range::exact(value).clamp(ty);
     }
     let range = match &expr.kind {
-        ir::ExprKind::Var(name) => var_range(name),
+        ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => place_range(expr),
         ir::ExprKind::Unary {
             op: UnaryOp::Neg,
             expr: inner,
         } => {
-            let inner = expr_range(inner, ty, var_range);
+            let inner = expr_range(inner, ty, place_range);
             Some(Range::new(-inner.hi, -inner.lo))
         }
-        ir::ExprKind::Binary { op, lhs, rhs } => binary_range(*op, lhs, rhs, ty, var_range),
+        ir::ExprKind::Binary { op, lhs, rhs } => binary_range(*op, lhs, rhs, ty, place_range),
         ir::ExprKind::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
-            (
-                ir::ExprKind::Var(name),
-                [ir::Expr {
-                    kind: ir::ExprKind::Var(arg),
-                    ..
-                }],
-            ) if name.starts_with(crate::ast::CAST_BUILTIN_PREFIX) => var_range(arg),
+            (ir::ExprKind::Var(name), [arg])
+                if name.starts_with(crate::ast::CAST_BUILTIN_PREFIX) && is_place(arg) =>
+            {
+                place_range(arg)
+            }
             _ => None,
         },
         _ => None,
@@ -226,23 +239,23 @@ fn binary_range(
     lhs: &ir::Expr,
     rhs: &ir::Expr,
     ty: Range,
-    var_range: &dyn Fn(&str) -> Option<Range>,
+    place_range: PlaceRange<'_>,
 ) -> Option<Range> {
     match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul => arith_range(
             op,
-            expr_range(lhs, ty, var_range),
-            expr_range(rhs, ty, var_range),
+            expr_range(lhs, ty, place_range),
+            expr_range(rhs, ty, place_range),
         ),
         BinOp::Div => {
             let k = plain_int_literal(rhs).filter(|k| *k > 0)?;
-            let lhs = expr_range(lhs, ty, var_range);
+            let lhs = expr_range(lhs, ty, place_range);
             Some(Range::new(lhs.lo / k, lhs.hi / k))
         }
         BinOp::Mod => {
             let k = plain_int_literal(rhs).filter(|k| *k != 0)?;
             let max = k.abs() - 1;
-            let lhs = expr_range(lhs, ty, var_range);
+            let lhs = expr_range(lhs, ty, place_range);
             Some(if lhs.lo >= 0 {
                 Range::new(0, max.min(lhs.hi))
             } else if lhs.hi <= 0 {
@@ -253,8 +266,8 @@ fn binary_range(
         }
         BinOp::BitAnd => {
             // A non-negative operand clears the sign bit and bounds the result.
-            let lhs = expr_range(lhs, ty, var_range);
-            let rhs = expr_range(rhs, ty, var_range);
+            let lhs = expr_range(lhs, ty, place_range);
+            let rhs = expr_range(rhs, ty, place_range);
             match (lhs.lo >= 0, rhs.lo >= 0) {
                 (true, true) => Some(Range::new(0, lhs.hi.min(rhs.hi))),
                 (true, false) => Some(Range::new(0, lhs.hi)),
@@ -264,7 +277,7 @@ fn binary_range(
         }
         BinOp::Shr | BinOp::Ushr => {
             let k = plain_int_literal(rhs).filter(|k| (0..127).contains(k))?;
-            let lhs = expr_range(lhs, ty, var_range);
+            let lhs = expr_range(lhs, ty, place_range);
             (lhs.lo >= 0).then(|| Range::new(lhs.lo >> k, lhs.hi >> k))
         }
         _ => None,
@@ -358,7 +371,11 @@ mod tests {
     #[test]
     fn expression_ranges_use_literals_locals_and_operators() {
         let tail = |src: &str| *function(src).body.tail.expect("tail");
-        let locals = |name: &str| match name {
+        let name_of = |expr: &ir::Expr| match &expr.kind {
+            ir::ExprKind::Var(name) => name.clone(),
+            _ => String::new(),
+        };
+        let locals = |expr: &ir::Expr| match name_of(expr).as_str() {
             "x" => Some(Range::new(0, 1_000_000)),
             "y" => Some(I64),
             _ => None,
@@ -377,7 +394,7 @@ mod tests {
         let unknown = tail("fn f(x: Int, y: Int) -> Int { y >> 60 }");
         assert_eq!(expr_range(&unknown, I64, &locals), I64);
         let no_facts = BTreeMap::<String, Range>::new();
-        let lookup = |name: &str| no_facts.get(name).copied();
+        let lookup = |expr: &ir::Expr| no_facts.get(&name_of(expr)).copied();
         let wide = (i64::MAX / 1000) as i128;
         assert_eq!(
             expr_range(&sum, I64, &lookup),

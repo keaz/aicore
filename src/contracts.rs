@@ -10,6 +10,7 @@ use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod calls;
+mod constructors;
 mod failed_elements;
 mod inherit;
 mod intervals;
@@ -25,6 +26,7 @@ pub(crate) mod text;
 mod values;
 
 use calls::Callee;
+use constructors::Constructors;
 pub(crate) use inherit::{inherit, requires_for_ranges, TraitContracts};
 pub(crate) use intervals::TypeNames;
 use intervals::{
@@ -71,7 +73,7 @@ pub fn verify_static_with_context(
         let before = diagnostics.len();
         match item {
             ir::Item::Function(func) => {
-                verify_function_contracts(func, None, &program.types, item_file, &mut diagnostics);
+                verify_function_contracts(func, None, program, item_file, &mut diagnostics);
             }
             ir::Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
@@ -79,7 +81,7 @@ pub fn verify_static_with_context(
                     verify_function_contracts(
                         method,
                         of_trait.as_ref(),
-                        &program.types,
+                        program,
                         item_file,
                         &mut diagnostics,
                     );
@@ -88,7 +90,12 @@ pub fn verify_static_with_context(
             ir::Item::Struct(strukt) => {
                 if let Some(inv) = &strukt.invariant {
                     let condition = strukt.shape.condition_of(&strukt.name);
-                    match prove_invariant(&strukt.fields, inv, &program.types) {
+                    let allowed = program.allowed_values.get(&strukt.symbol);
+                    let proof = match allowed.is_some_and(Vec::is_empty) {
+                        true => ProofState::False,
+                        false => prove_invariant(&strukt.fields, inv, program),
+                    };
+                    match proof {
                         ProofState::False => diagnostics.push(
                             Diagnostic::error(
                                 "E4004",
@@ -873,22 +880,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     let int = measures::measure_type(&mut lowered, &mut alloc);
 
     let invariant_specs = collect_invariant_specs(&lowered);
-    let helper_names = invariant_specs
-        .keys()
-        .map(|name| (name.clone(), invariant_helper_name(name)))
-        .collect::<BTreeMap<_, _>>();
-    let field_orders = invariant_specs
-        .iter()
-        .map(|(name, spec)| {
-            (
-                name.clone(),
-                spec.fields
-                    .iter()
-                    .map(|field| field.name.clone())
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
+    let constructors = Constructors::of(&invariant_specs, operations::proved_values(program));
 
     for item in &mut lowered.items {
         match item {
@@ -896,9 +888,8 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                 checks.lower(func, int, &mut alloc);
                 lower_function_contracts(
                     func,
-                    &lowered.types,
-                    &helper_names,
-                    &field_orders,
+                    program,
+                    &constructors,
                     &mut lowered.ownership.moves,
                     &mut alloc,
                 );
@@ -909,9 +900,8 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                     checks.lower(method, int, &mut alloc);
                     lower_function_contracts(
                         method,
-                        &lowered.types,
-                        &helper_names,
-                        &field_orders,
+                        program,
+                        &constructors,
                         &mut lowered.ownership.moves,
                         &mut alloc,
                     );
@@ -923,7 +913,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     }
 
     let helper_functions =
-        build_invariant_helpers(&mut lowered, &invariant_specs, &helper_names, &mut alloc);
+        build_invariant_helpers(&mut lowered, &invariant_specs, &constructors, &mut alloc);
     for helper in helper_functions {
         lowered.items.push(ir::Item::Function(helper));
     }
@@ -943,6 +933,9 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
         if let Some(symbol) = lowered.value_symbols.get(&original).copied() {
             lowered.value_symbols.insert(copy, symbol);
         }
+        if let Some(allowed) = lowered.allowed_at.get(&original).cloned() {
+            lowered.allowed_at.insert(copy, allowed);
+        }
     }
 
     lowered
@@ -953,8 +946,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
 fn lower_function_contracts(
     func: &mut ir::Function,
     types: &dyn TypeNames,
-    helper_names: &BTreeMap<String, String>,
-    field_orders: &BTreeMap<String, Vec<String>>,
+    constructors: &Constructors,
     moves: &mut BTreeMap<ir::NodeId, MovedParts>,
     alloc: &mut IdAlloc,
 ) {
@@ -964,7 +956,7 @@ fn lower_function_contracts(
 
     // Only the clauses the prover cannot discharge are checked at run time,
     // in source order, so the first violated clause panics (#504).
-    let residual_requires = func
+    let mut residual_requires = func
         .requires_clauses()
         .into_iter()
         .filter(|req| prove_requires(func, req, types) != ProofState::True)
@@ -977,7 +969,10 @@ fn lower_function_contracts(
         .cloned()
         .collect::<Vec<_>>();
 
-    rewrite_struct_inits_in_block(&mut func.body, helper_names, field_orders, alloc);
+    constructors.check_in_block(&mut func.body, alloc);
+    for clause in residual_requires.iter_mut().chain(&mut residual_ensures) {
+        constructors.check_in(clause, alloc);
+    }
 
     let old_values = residual_ensures.iter_mut().flat_map(old::take_old_values);
     let old_values = old_values.collect::<Vec<_>>();
@@ -1110,16 +1105,12 @@ fn invariant_helper_name(struct_name: &str) -> String {
 fn build_invariant_helpers(
     program: &mut ir::Program,
     specs: &BTreeMap<String, InvariantSpec>,
-    helper_names: &BTreeMap<String, String>,
+    constructors: &Constructors,
     alloc: &mut IdAlloc,
 ) -> Vec<ir::Function> {
     let mut helpers = Vec::new();
 
     for (name, spec) in specs {
-        let helper_name = helper_names
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| invariant_helper_name(name));
         let ret_repr = if spec.generics.is_empty() {
             name.clone()
         } else {
@@ -1136,11 +1127,13 @@ fn build_invariant_helpers(
         let ret_type = intern_type(program, &ret_repr, alloc);
 
         let invariant_discharged =
-            prove_invariant(&spec.fields, &spec.invariant, &program.types) == ProofState::True;
+            prove_invariant(&spec.fields, &spec.invariant, &*program) == ProofState::True;
 
+        let mut invariant = spec.invariant.clone();
+        constructors.check_in(&mut invariant, alloc);
         let mut stmts = Vec::new();
         if !invariant_discharged {
-            let expr = clone_expr(&spec.invariant, alloc);
+            let expr = clone_expr(&invariant, alloc);
             let span = spec.invariant.span;
             stmts.push(contract_check(expr, "invariant", &spec.name, span, alloc));
         }
@@ -1169,7 +1162,7 @@ fn build_invariant_helpers(
         };
         helpers.push(invariant_function(
             spec,
-            helper_name,
+            invariant_helper_name(name),
             ret_type,
             stmts,
             tail,
@@ -1178,7 +1171,7 @@ fn build_invariant_helpers(
 
         if !invariant_discharged {
             let bool_type = intern_type(program, "Bool", alloc);
-            let holds = clone_expr(&spec.invariant, alloc);
+            let holds = clone_expr(&invariant, alloc);
             helpers.push(invariant_function(
                 spec,
                 format!("{INVARIANT_HOLDS_PREFIX}{name}"),
@@ -1245,145 +1238,6 @@ fn invariant_function(
             span: spec.span,
         },
         span: spec.span,
-    }
-}
-
-fn rewrite_struct_inits_in_block(
-    block: &mut ir::Block,
-    helper_names: &BTreeMap<String, String>,
-    field_orders: &BTreeMap<String, Vec<String>>,
-    alloc: &mut IdAlloc,
-) {
-    for stmt in &mut block.stmts {
-        match stmt {
-            ir::Stmt::Let { expr, .. }
-            | ir::Stmt::Assign { expr, .. }
-            | ir::Stmt::Expr { expr, .. }
-            | ir::Stmt::Assert { expr, .. } => {
-                rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-            }
-            ir::Stmt::Return {
-                expr: Some(expr), ..
-            } => rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc),
-            ir::Stmt::Return { expr: None, .. } => {}
-        }
-    }
-    if let Some(tail) = &mut block.tail {
-        rewrite_struct_inits_in_expr(tail, helper_names, field_orders, alloc);
-    }
-}
-
-fn rewrite_struct_inits_in_expr(
-    expr: &mut ir::Expr,
-    helper_names: &BTreeMap<String, String>,
-    field_orders: &BTreeMap<String, Vec<String>>,
-    alloc: &mut IdAlloc,
-) {
-    match &mut expr.kind {
-        ir::ExprKind::Call { callee, args, .. } => {
-            rewrite_struct_inits_in_expr(callee, helper_names, field_orders, alloc);
-            for arg in args {
-                rewrite_struct_inits_in_expr(arg, helper_names, field_orders, alloc);
-            }
-        }
-        ir::ExprKind::TemplateLiteral { args, .. } => {
-            for arg in args {
-                rewrite_struct_inits_in_expr(arg, helper_names, field_orders, alloc);
-            }
-        }
-        ir::ExprKind::Closure { body, .. } => {
-            rewrite_struct_inits_in_block(body, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::If {
-            cond,
-            then_block,
-            else_block,
-        } => {
-            rewrite_struct_inits_in_expr(cond, helper_names, field_orders, alloc);
-            rewrite_struct_inits_in_block(then_block, helper_names, field_orders, alloc);
-            rewrite_struct_inits_in_block(else_block, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::While { cond, body, .. } => {
-            rewrite_struct_inits_in_expr(cond, helper_names, field_orders, alloc);
-            rewrite_struct_inits_in_block(body, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Loop { body, .. } => {
-            rewrite_struct_inits_in_block(body, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
-            if let Some(expr) = expr {
-                rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-            }
-        }
-        ir::ExprKind::Continue { .. } => {}
-        ir::ExprKind::Match { expr, arms } => {
-            rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-            for arm in arms {
-                for expr in arm.guard.iter_mut().chain([&mut arm.body]) {
-                    rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-                }
-            }
-        }
-        ir::ExprKind::Binary { lhs, rhs, .. } => {
-            rewrite_struct_inits_in_expr(lhs, helper_names, field_orders, alloc);
-            rewrite_struct_inits_in_expr(rhs, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Unary { expr, .. } => {
-            rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Borrow { expr, .. } => {
-            rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Await { expr } => {
-            rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Try { expr } => {
-            rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-            rewrite_struct_inits_in_block(block, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::StructInit { name, fields } => {
-            for (_, value, _) in fields.iter_mut() {
-                rewrite_struct_inits_in_expr(value, helper_names, field_orders, alloc);
-            }
-            let Some(helper_name) = helper_names.get(name).cloned() else {
-                return;
-            };
-            let Some(order) = field_orders.get(name) else {
-                return;
-            };
-            let mut args = Vec::new();
-            for field_name in order {
-                let Some((_, value, _)) = fields.iter().find(|(name, _, _)| name == field_name)
-                else {
-                    return;
-                };
-                args.push(value.clone());
-            }
-            expr.kind = ir::ExprKind::Call {
-                is_path: false,
-                callee: Box::new(ir::Expr {
-                    node: ir::NodeId(alloc.next_node()),
-                    kind: ir::ExprKind::Var(helper_name),
-                    span: expr.span,
-                }),
-                args,
-                arg_names: Vec::new(),
-                type_args: Vec::new(),
-                symbol: None,
-            };
-        }
-        ir::ExprKind::FieldAccess { base, .. } => {
-            rewrite_struct_inits_in_expr(base, helper_names, field_orders, alloc);
-        }
-        ir::ExprKind::Int(_, ..)
-        | ir::ExprKind::Float(_, ..)
-        | ir::ExprKind::Bool(_)
-        | ir::ExprKind::Char(_)
-        | ir::ExprKind::String(_)
-        | ir::ExprKind::Unit
-        | ir::ExprKind::Var(_) => {}
     }
 }
 

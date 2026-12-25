@@ -79,7 +79,7 @@ impl Builder {
             extern_abi: None,
             is_intrinsic: false,
             intrinsic_abi: None,
-            is_total: false,
+            is_total: never_panics(condition),
             is_default: false,
             is_const: false,
             generics: def.generics.clone(),
@@ -131,6 +131,41 @@ impl Builder {
         }
         param.name = value;
     }
+}
+
+/// Whether `condition` always gives an answer, as far as its text tells: it compares the
+/// value and constants, and calculates only with operators that cannot fail. So a `total`
+/// function can call `Port::try_new`.
+fn never_panics(condition: &ast::Expr) -> bool {
+    let is_float = |expr: &ast::Expr| matches!(expr.kind, ast::ExprKind::Float(..));
+    match &condition.kind {
+        ast::ExprKind::Int(..)
+        | ast::ExprKind::Float(..)
+        | ast::ExprKind::Bool(_)
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::String(_)
+        | ast::ExprKind::Var(_)
+        | ast::ExprKind::Call { is_path: true, .. } => true,
+        ast::ExprKind::Unary { op, expr } => match op {
+            ast::UnaryOp::Not => never_panics(expr),
+            _ => matches!(expr.kind, ast::ExprKind::Int(..) | ast::ExprKind::Float(..)),
+        },
+        ast::ExprKind::Binary { op, lhs, rhs } => {
+            let is_safe = match op {
+                ast::BinOp::And | ast::BinOp::Or => true,
+                op if op.is_comparison() => true,
+                // Not 0, and not -1.
+                ast::BinOp::Div | ast::BinOp::Mod if is_positive(rhs) => true,
+                _ => is_float(lhs) || is_float(rhs),
+            };
+            is_safe && never_panics(lhs) && never_panics(rhs)
+        }
+        _ => false,
+    }
+}
+
+fn is_positive(expr: &ast::Expr) -> bool {
+    matches!(expr.kind, ast::ExprKind::Int(value, ..) if value > 0)
 }
 
 fn variable(name: &str, span: Span) -> ast::Expr {

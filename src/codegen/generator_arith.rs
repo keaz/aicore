@@ -124,6 +124,22 @@ impl<'a> Generator<'a> {
         Some(range)
     }
 
+    /// The range of a name or of the value inside of a type with a condition.
+    fn place_range(&self, place: &ir::Expr, fctx: &FnCtx) -> Option<Range> {
+        match &place.kind {
+            ir::ExprKind::Var(name) => Self::local_range(name, fctx),
+            _ => overflow_facts::allowed_range(self.program.allowed_at.get(&place.node)?),
+        }
+    }
+
+    /// What is known about a divisor.
+    pub(super) fn divisor_fact(&self, divisor: &ir::Expr, fctx: &FnCtx) -> DivisorFact {
+        match self.program.allowed_at.get(&divisor.node) {
+            Some(allowed) => divisor_facts::allowed_divisor(allowed),
+            None => divisor_facts::divisor_fact(divisor, &fctx.divisor_facts),
+        }
+    }
+
     /// Records the range of an immutable integer `let` whose initializer is
     /// narrower than its type (`let x = byte as Int` is `0..=255`). The slot
     /// `ptr` is unique to the binding, and the binding is never assigned.
@@ -137,7 +153,7 @@ impl<'a> Generator<'a> {
         let Some(ty_range) = Self::ltype_range(ty) else {
             return;
         };
-        let lookup = |name: &str| Self::local_range(name, fctx);
+        let lookup = |place: &ir::Expr| self.place_range(place, fctx);
         let range = overflow_facts::expr_range(init, ty_range, &lookup);
         if range != ty_range {
             fctx.local_ranges.insert(ptr.to_string(), range);
@@ -160,10 +176,10 @@ impl<'a> Generator<'a> {
         let Some(ty_range) = Self::ltype_range(ty) else {
             return false;
         };
-        let lookup = |name: &str| Self::local_range(name, fctx);
+        let lookup = |place: &ir::Expr| self.place_range(place, fctx);
         let lhs_range = match lhs {
             OverflowOperand::Expr(expr) => overflow_facts::expr_range(expr, ty_range, &lookup),
-            OverflowOperand::Local(name) => lookup(name).unwrap_or(ty_range),
+            OverflowOperand::Local(name) => Self::local_range(name, fctx).unwrap_or(ty_range),
             OverflowOperand::Unknown => ty_range,
         };
         let rhs_range = overflow_facts::expr_range(rhs, ty_range, &lookup);
@@ -180,7 +196,7 @@ impl<'a> Generator<'a> {
         let Some(ty_range) = Self::ltype_range(ty) else {
             return false;
         };
-        let lookup = |name: &str| Self::local_range(name, fctx);
+        let lookup = |place: &ir::Expr| self.place_range(place, fctx);
         let range = overflow_facts::expr_range(operand, ty_range, &lookup);
         overflow_facts::proves_negation(range, ty_range)
     }

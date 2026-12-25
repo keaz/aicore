@@ -592,12 +592,13 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
 fn the_solver_checks_conditions_and_names_the_value() {
     let source = with_port(
         r#"
 fn a(n: Int) -> Port requires n > 5 { Port(n) }
-fn b(n: Int) -> Port requires n > 5 && n < 100 { Port(n) }
-fn c(p: Port) -> Port { let mut q = p; while q > 1 { q = Port(q - 1); }; q }
+fn b(n: Int) -> Port requires n > 5 && n < 100 { Port(n * n - 2 * n) }
+fn c(p: Port) -> Port { let mut q = p; while q > 1 { q = Port(q * 2 - 2); }; q }
 fn main() -> Int { 0 }
 "#,
     );

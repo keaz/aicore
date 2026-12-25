@@ -18,7 +18,7 @@ use crate::parser::is_destructured_temporary;
 use crate::projection::{self, Projections};
 use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo};
 use crate::std_policy::find_deprecated_api;
-use crate::totality::{OpenOperation, Operation};
+use crate::totality::{OpenCheck, OpenSubject, Operation};
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 
@@ -158,6 +158,10 @@ pub struct TypecheckOutput {
     pub item_constants: BTreeMap<ir::SymbolId, crate::const_eval::ConstValue>,
     /// See `ir::Program::constant_values`.
     pub constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
+    /// See `ir::Program::allowed_values`.
+    pub allowed_values: BTreeMap<ir::SymbolId, Vec<crate::condition_ranges::Range>>,
+    /// See `ir::Program::allowed_at`.
+    pub allowed_at: BTreeMap<ir::NodeId, std::sync::Arc<crate::condition_ranges::Allowed>>,
     /// See `ir::Program::value_symbols`.
     pub value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     pub call_target_modules: BTreeMap<ir::NodeId, Vec<String>>,
@@ -173,7 +177,7 @@ pub struct TypecheckOutput {
     /// See `ir::Program::dyn_supertraits`.
     pub dyn_supertraits: BTreeMap<String, Vec<ir::TraitRef>>,
     /// The operations behind some of the `E2015` errors.
-    pub open_operations: Vec<OpenOperation>,
+    pub open_checks: Vec<OpenCheck>,
     /// See `ir::Program::projections`.
     pub projections: Projections,
     /// Inferred types of `_` holes in signatures and struct fields.
@@ -415,7 +419,7 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
     crate::driver::apply_typecheck_output(&mut checked, &output);
     crate::contracts::operations::drop_proved(
         &checked,
-        &output.open_operations,
+        &output.open_checks,
         &mut output.diagnostics,
     );
     let mut found = crate::ownership::check(&mut checked, &output, file, None, None, &ON_DISK);
@@ -881,8 +885,8 @@ struct Checker<'a> {
     total: Option<TotalContext>,
     /// Calls between total functions, for the recursion check.
     total_call_edges: Vec<crate::totality::TotalCallEdge>,
-    /// See `TypecheckOutput::open_operations`.
-    open_operations: Vec<OpenOperation>,
+    /// See `TypecheckOutput::open_checks`.
+    open_checks: Vec<OpenCheck>,
 }
 
 /// What the checker knows about a function for `total` checks.
@@ -1697,7 +1701,7 @@ impl<'a> Checker<'a> {
             derives: Derives::of(program),
             total: None,
             total_call_edges: Vec::new(),
-            open_operations: Vec::new(),
+            open_checks: Vec::new(),
         }
     }
 
@@ -2966,6 +2970,8 @@ impl<'a> Checker<'a> {
             dyn_calls: self.dyn_calls,
             item_constants,
             constant_values: self.constant_values,
+            allowed_at: self.refinements.allowed_at(),
+            allowed_values: self.refinements.allowed,
             value_symbols: self.value_symbols,
             call_target_modules: self.call_target_modules,
             expr_type_hints: self.expr_type_hints,
@@ -2973,7 +2979,7 @@ impl<'a> Checker<'a> {
             core_impls,
             trait_method_impls,
             dyn_supertraits,
-            open_operations: self.open_operations,
+            open_checks: self.open_checks,
             projections: self.projections,
             hole_types,
             variant_callees: self.variant_callees,
@@ -3538,6 +3544,7 @@ impl<'a> Checker<'a> {
         for pending in &defaults {
             self.evaluate_pending_compile_time_value(pending, &mut Vec::new());
         }
+        self.check_values_of_conditions();
         self.record_constant_values();
         self.activate_module_file(None);
     }
@@ -11012,7 +11019,11 @@ impl<'a> Checker<'a> {
                 }
                 let base_ty =
                     self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
-                self.field_projection_type(&base_ty, field, expr.span)
+                let ty = self.field_projection_type(&base_ty, field, expr.span);
+                if field == "0" {
+                    self.note_owner(expr.node, &base_ty, &ty);
+                }
+                ty
             }
         }
     }
@@ -18784,7 +18795,8 @@ impl Checker<'_> {
                 .ensures
                 .as_ref()
                 .map_or(func.span, |ensures| ensures.span);
-            self.report_total_trap(
+            self.report_open_check(
+                OpenSubject::Ensures,
                 span,
                 "its `ensures` clause is checked at run time and panics when it does not hold"
                     .to_string(),
@@ -18817,36 +18829,51 @@ impl Checker<'_> {
         );
     }
 
-    /// E2015 for an operation that `contracts::operations` looks at again.
+    /// E2015 for an operation.
     fn report_total_operation(
         &mut self,
-        (operation, kind): (Operation, Option<crate::const_eval::IntKind>),
+        (operation, kind): (Operation, crate::const_eval::IntKind),
         span: crate::span::Span,
         message: String,
         help: &str,
         with_divisor: Option<(String, String)>,
     ) {
-        let before = self.diagnostics.len();
-        self.report_total_trap(span, message, help);
-        let Some(total) = self.total.as_ref() else {
-            return;
-        };
-        let (function, name) = (total.symbol, &total.name);
+        let name = self.total_function_name();
         let with_divisor = with_divisor.map(|(message, help)| {
             (
                 format!("total function '{name}' may panic: {message}"),
                 help,
             )
         });
+        let subject = OpenSubject::Operation {
+            operation,
+            kind,
+            with_divisor,
+        };
+        self.report_open_check(subject, span, message, help);
+    }
+
+    /// E2015 for something that `contracts::operations` looks at again.
+    fn report_open_check(
+        &mut self,
+        subject: OpenSubject,
+        span: crate::span::Span,
+        message: String,
+        help: &str,
+    ) {
+        let before = self.diagnostics.len();
+        self.report_total_trap(span, message, help);
+        let Some(total) = self.total.as_ref() else {
+            return;
+        };
+        let function = total.symbol;
         let reported = self.diagnostics.get(before);
-        self.open_operations
-            .extend(reported.map(|diagnostic| OpenOperation {
+        self.open_checks
+            .extend(reported.map(|diagnostic| OpenCheck {
                 function,
-                operation,
-                kind,
+                subject,
                 span,
                 message: diagnostic.message.clone(),
-                with_divisor,
             }));
     }
 
@@ -19014,8 +19041,8 @@ impl Checker<'_> {
                         "'{rendered}' requires `{}`, and the compiler cannot prove this here",
                         crate::contracts::text::expr(requires)
                     );
-                    self.report_total_check(
-                        node,
+                    self.report_open_check(
+                        OpenSubject::Requires { callee, node },
                         span,
                         message,
                         "test the condition before the call, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
@@ -19038,10 +19065,15 @@ impl Checker<'_> {
                 self.file,
                 span,
             )
-            .with_help(format!(
-                "a total function may only call `total` functions and enum variant or struct constructors; mark '{}' `total` if it always returns, or remove `total` from '{}'",
-                rendered, caller
-            )),
+            .with_help(match self.owner_of_try_new(rendered) {
+                Some(owner) => format!(
+                    "the condition of '{owner}' can panic or run forever: it calls a function or calculates. Write a condition that only compares, a `total` function that compares the value and calls `{owner}(..)`, or remove `total` from '{caller}'"
+                ),
+                None => format!(
+                    "a total function may only call `total` functions and enum variant or struct constructors; mark '{}' `total` if it always returns, or remove `total` from '{}'",
+                    rendered, caller
+                ),
+            }),
         );
     }
 
@@ -19117,35 +19149,23 @@ impl Checker<'_> {
         let Some((def, invariant)) = made else {
             return;
         };
+        if self.owner_of_try_new(&self.total_function_name()).is_some() {
+            // The function looks at the condition itself.
+            return;
+        }
         let text = crate::contracts::text::expr(invariant);
         let message = format!(
             "a value of '{base}' has to fulfill `{}`, and the compiler cannot prove this here",
             crate::contracts::text::in_type(def, text)
         );
-        self.report_total_check(
-            Some(expr.node),
-            expr.span,
-            message,
-            "test the condition before, or put it into a `requires` clause of this function; a proof by `aic check --solver` does not count, because the check at run time stays",
+        let or_try = match def.shape.is_one_value() {
+            true => format!(", or call `{base}::try_new`, which gives `None` for a wrong value"),
+            false => String::new(),
+        };
+        let help = format!(
+            "test the condition before, or put it into a `requires` clause of this function{or_try}; a proof by `aic check --solver` does not count"
         );
-    }
-
-    /// E2015 for clauses that are checked at run time where `node` runs. The prover looks at
-    /// them again, when the program has the node.
-    fn report_total_check(
-        &mut self,
-        node: Option<ir::NodeId>,
-        span: crate::span::Span,
-        message: String,
-        help: &str,
-    ) {
-        match node {
-            Some(node) => {
-                let operation = (Operation::Checked(node), None);
-                self.report_total_operation(operation, span, message, help, None);
-            }
-            None => self.report_total_trap(span, message, help),
-        }
+        self.report_open_check(OpenSubject::Made(expr.node), expr.span, message, &help);
     }
 
     /// A `&mut self` call checks the invariants of the structs around its
@@ -19181,7 +19201,10 @@ impl Checker<'_> {
     ) -> crate::codegen::overflow_facts::Range {
         use crate::codegen::overflow_facts::{self, Range};
         let facts = self.total.as_ref().map(|total| &total.range_facts);
-        let lookup = |name: &str| -> Option<Range> {
+        let lookup = |place: &ir::Expr| -> Option<Range> {
+            let ir::ExprKind::Var(name) = &place.kind else {
+                return None;
+            };
             let ty = locals.get(name)?;
             let kind = crate::const_eval::IntKind::from_type_name(&self.normalize_type(ty))?;
             let mut range = overflow_facts::type_range(kind.signed, u32::from(kind.bits))?;
@@ -19257,7 +19280,7 @@ impl Checker<'_> {
         };
         let (operation, kind) = operation;
         self.report_total_operation(
-            (operation, Some(kind)),
+            (operation, kind),
             span,
             format!(
                 "integer `{}{}` can overflow '{}'",
@@ -19299,7 +19322,7 @@ impl Checker<'_> {
         );
         if !fact.excludes_zero() {
             self.report_total_operation(
-                (operation, Some(kind)),
+                (operation, kind),
                 span,
                 format!("integer `{symbol}{suffix}` panics when the divisor is zero"),
                 &format!(
@@ -19322,7 +19345,7 @@ impl Checker<'_> {
             );
         if dividend_can_be_min {
             let (message, help) = overflow;
-            self.report_total_operation((operation, Some(kind)), span, message, &help, None);
+            self.report_total_operation((operation, kind), span, message, &help, None);
         }
     }
 
@@ -19348,7 +19371,7 @@ impl Checker<'_> {
             });
         if !proven {
             self.report_total_operation(
-                (Operation::Value(expr.node), Some(kind)),
+                (Operation::Value(expr.node), kind),
                 expr.span,
                 format!("integer negation can overflow '{}' (negating its minimum value)", ty),
                 "use `wrapping_neg`, `checked_neg` or `saturating_neg`, or bound the operand with `requires`",

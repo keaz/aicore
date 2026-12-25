@@ -12,6 +12,7 @@ mod support;
 
 const PRELUDE: &str = r#"
 import std.box;
+import std.char;
 import std.io;
 import std.iterator;
 import std.panic;
@@ -252,6 +253,75 @@ fn main() -> Int effects { io, panic } capabilities { io } {
             "true",
             "true",
             "true",
+        ],
+    );
+}
+
+/// The values of a type with a condition fulfill it, or making them would panic. The first
+/// and the last one come too. The simplest one, which a list without choices makes, is next
+/// to the simplest one of the base: 0, or `a` for a `Char`.
+#[test]
+fn values_of_types_with_a_condition_fulfill_it() {
+    assert_lines(
+        r#"
+type Port = Int where 1 <= self && self <= 65535;
+type Debt = Int where self < -5;
+type Gap = Int where self < -10 || self > 20 && self != 30;
+type Digit = Char where '0' <= self && self <= '9';
+type Yes = Bool where self;
+type Big = UInt64 where self >= 18446744073709551610u64;
+type Wide = Int128 where self > 170141183460469231731687303715884105720i128;
+type Tiny = Int8 where self != 0;
+type Unit = Float where 0.0 <= self && self <= 1.0;
+#[derive(Arbitrary)]
+newtype Percent = pub Int where 0 <= self && self <= 100;
+#[derive(Arbitrary)]
+struct Server { port: Port, load: Percent }
+
+struct Seen { first: Int, low: Int, high: Int }
+
+fn range[T: Arbitrary](name: String, number: Fn(T) -> Int) -> () effects { io } capabilities { io } {
+    let mut simple = gen_from_text("");
+    let first = number(T::arbitrary(&mut simple));
+    let mut gen = seeded_gen(7u64);
+    let mut seen = Seen { first: first, low: first, high: first };
+    for _ in 0..3000 {
+        let next = number(T::arbitrary(&mut gen));
+        if next < seen.low { seen.low = next; };
+        if next > seen.high { seen.high = next; };
+    };
+    println_str(f"{name} {seen.first} {seen.low} {seen.high}");
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    range::[Port]("Port", |it: Port| -> Int { it });
+    range::[Debt]("Debt", |it: Debt| -> Int { it });
+    range::[Gap]("Gap", |it: Gap| -> Int { it });
+    range::[Digit]("Digit", |it: Digit| -> Int { char.char_to_int(it) });
+    range::[Yes]("Yes", |it: Yes| -> Int { if it { 1 } else { 0 } });
+    range::[Big]("Big", |it: Big| -> Int { it.wrapping_to_int() });
+    range::[Wide]("Wide", |it: Wide| -> Int { (it - 170141183460469231731687303715884105720i128).wrapping_to_int() });
+    range::[Tiny]("Tiny", |it: Tiny| -> Int { it });
+    range::[Unit]("Unit", |it: Unit| -> Int { if it == 0.0 { 0 } else if it == 1.0 { 2 } else { 1 } });
+    range::[Percent]("Percent", |it: Percent| -> Int { it.0 });
+    range::[Server]("Server", |it: Server| -> Int { it.port + it.load.0 });
+    range::[Option[Port]]("Option", |it: Option[Port]| -> Int { match it { Some(port) => port, None => 0 } });
+    0
+}
+"#,
+        &[
+            "Port 1 1 65535",
+            "Debt -6 -9223372036854775808 -6",
+            "Gap -11 -9223372036854775808 9223372036854775807",
+            "Digit 57 48 57",
+            "Yes 1 1 1",
+            "Big -6 -6 -1",
+            "Wide 1 1 7",
+            "Tiny 1 -128 127",
+            "Unit 0 0 2",
+            "Percent 0 0 100",
+            "Server 1 1 65635",
+            "Option 0 0 65535",
         ],
     );
 }
@@ -519,6 +589,18 @@ fn types_without_a_generator_are_errors() {
             "#[property] fn f[T: Arbitrary](a: Option[T]) -> () {}",
             &["E1258", "'Option[T]'", "no type for a type parameter"],
         ),
+        (
+            "#[derive(Arbitrary)] newtype A = Int where self % 2 == 0;",
+            &["E1360", "'A'", "fulfill the condition", "impl Arbitrary[A]"],
+        ),
+        (
+            "type A = Int where self % 2 == 0;\n#[property] fn f(a: Vec[A]) -> () {}",
+            &["E1258", "'A' has no `Arbitrary`", "impl Arbitrary[A]"],
+        ),
+        (
+            "type A = Int where self % 2 == 0;\n#[derive(Arbitrary)] struct B { a: A }",
+            &["E1359", "field 'a'", "impl Arbitrary[A]"],
+        ),
         // The type has an error already.
         (
             "#[property] fn f(a: Nope) -> () {}",
@@ -556,6 +638,10 @@ struct E { n: Int }
 impl Arbitrary[E] { fn arbitrary(gen: RefMut[Gen]) -> E { E { n: gen.pick(3) } } }
 fn f(gen: RefMut[Gen]) -> (A, B, C) { (A::arbitrary(gen), B::arbitrary(gen), C::arbitrary(gen)) }
 #[property] fn g(a: A, all: Vec[(B, D[Result[C, E]])]) -> () {}
+type F = Int where self % 2 == 0;
+impl Arbitrary[F] { fn arbitrary(gen: RefMut[Gen]) -> F { F(2 * gen.pick(3)) } }
+type G = Int where self > 5;
+#[property] fn h(f: F, all: Vec[(F, G)]) -> () {}
 ";
     assert_eq!(errors(good), Vec::<String>::new());
 }

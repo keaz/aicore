@@ -1,6 +1,7 @@
 //! `#[derive(..)]` in the type checker: whether a trait can be derived for a type
 //! (`E1360`), and whether all parts of the type have it (`E1359`).
 
+use super::refinements::CONDITION_WITHOUT_RANGES;
 use super::*;
 use crate::span::Span;
 
@@ -253,11 +254,18 @@ impl Checker<'_> {
             }
             CoreTrait::Arbitrary => {
                 let info = self.core_struct(ty);
-                if info.is_some_and(|info| info.invariant.is_some()) {
+                let info = info.filter(|it| it.invariant.is_some() && !self.has_known_ranges(ty));
+                if let Some(info) = info {
+                    let (reason, clause) = match info.shape.is_one_value() {
+                        true => (CONDITION_WITHOUT_RANGES, "fulfill the condition"),
+                        false => (
+                            "it has an `invariant`, and a derived generator does not know it",
+                            "keep the invariant",
+                        ),
+                    };
                     return Some((
-                        "it has an `invariant`, and a derived generator does not know it"
-                            .to_string(),
-                        format!("make only values that keep the invariant: {}", written()),
+                        reason.to_string(),
+                        format!("make only values that {clause}: {}", written()),
                     ));
                 }
                 if self.can_be_made(ty) {

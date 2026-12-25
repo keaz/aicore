@@ -7,6 +7,8 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
+#[path = "newtype_tests/facts.rs"]
+mod facts;
 #[path = "newtype_tests/refinements.rs"]
 mod refinements;
 mod support;

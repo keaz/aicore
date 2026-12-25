@@ -13,6 +13,15 @@ const MAX_DEPTH: usize = 4;
 /// How many parts of a value the walk looks at.
 const MAX_PARTS: usize = 64;
 
+/// Which clauses of the types of a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Clauses {
+    /// Those of newtypes and refinement types.
+    Conditions,
+    /// Those of structs with fields that a program can change.
+    Invariants,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::contracts::solver) enum Value {
     Int {
@@ -153,9 +162,18 @@ impl<'p> Walk<'p, '_> {
         match self.program.data(ty) {
             Data::Struct { def, fields } => {
                 let mut values = Vec::new();
+                let allowed = def.map_or(&[][..], |def| self.program.allowed_integers(def));
+                let allowed = allowed.to_vec();
                 for (name, field) in fields {
                     let source = source.field(def, &name);
-                    let value = self.fresh_part(&field, &source, depth + 1, room);
+                    let value = match field {
+                        Type::Int(kind) if !allowed.is_empty() => {
+                            let (domain, unknown) = (Domain::Int(kind), source.unknown());
+                            let term = self.terms.free_in(domain, allowed.clone(), unknown);
+                            Value::Int { term, kind }
+                        }
+                        _ => self.fresh_part(&field, &source, depth + 1, room),
+                    };
                     values.push((name, value));
                 }
                 Value::Struct {
@@ -344,16 +362,22 @@ impl<'p> Walk<'p, '_> {
         base_of(a) == base_of(b) && !self.program.has_own_equality(a)
     }
 
-    /// Whether the invariants of all structs in `value` are true.
-    pub(super) fn invariants(&mut self, value: &Value) -> Term {
+    /// Whether the conditions of all types in `value` are true, or the invariants of all
+    /// structs.
+    pub(super) fn clauses(&mut self, value: &Value, of: Clauses) -> Term {
         let mut all = Term::Bool(true);
         match value {
             Value::Struct { ty, fields } => {
                 for (_, field) in fields {
-                    let part = self.invariants(field);
+                    let part = self.clauses(field, of);
                     all = self.terms.and(all, part);
                 }
-                let Some((def, clause)) = self.program.invariant(ty) else {
+                let is_wanted = |def: &ir::StructDef| match of {
+                    Clauses::Conditions => def.shape.is_one_value(),
+                    Clauses::Invariants => !def.shape.is_one_value(),
+                };
+                let clause = self.program.invariant(ty);
+                let Some((def, clause)) = clause.filter(|(def, _)| is_wanted(def)) else {
                     return all;
                 };
                 let locals = Vec::new();
@@ -374,7 +398,7 @@ impl<'p> Walk<'p, '_> {
                     let Some(payload) = payload else {
                         continue;
                     };
-                    let inside = self.invariants(payload);
+                    let inside = self.clauses(payload, of);
                     let is_variant = self.terms.equal(*variant, number(index));
                     let is_other = self.terms.not(is_variant);
                     let part = self.terms.or(is_other, inside);

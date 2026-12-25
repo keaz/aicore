@@ -1,6 +1,7 @@
 //! The core traits (`crate::core_traits`) in the type checker: which types
 //! have them, and what the operators, the interpolation and the methods need.
 
+use super::refinements::CONDITION_WITHOUT_RANGES;
 use super::*;
 use crate::core_traits::{built_in, is_json_key, BuiltIn, CoreImpls, CoreTrait};
 
@@ -185,6 +186,14 @@ impl Checker<'_> {
             Some(Ok(())) => return None,
             Some(Err(reason)) => return Some(format!("'{ty}' has no {what}: {reason}")),
             None => {}
+        }
+        if core == CoreTrait::Arbitrary && self.refined_base(ty).is_some() {
+            return (!self.has_known_ranges(ty)).then(|| {
+                format!(
+                    "'{ty}' has no {what}, because {CONDITION_WITHOUT_RANGES}: {}",
+                    self.suggested_impl(core, ty)
+                )
+            });
         }
         let base = Self::unqualified_name(base_type_name(ty));
         let args = extract_generic_args(ty).unwrap_or_default();

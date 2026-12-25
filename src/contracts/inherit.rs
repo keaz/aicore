@@ -494,6 +494,9 @@ impl<'p> Copies<'p> {
         if let Some(symbol) = self.program.dyn_calls.get(&original).copied() {
             self.program.dyn_calls.insert(node, symbol);
         }
+        if let Some(allowed) = self.program.allowed_at.get(&original).cloned() {
+            self.program.allowed_at.insert(node, allowed);
+        }
         if let Some(call) = self.checked.mutable_receiver_calls.get(&original).cloned() {
             self.checked.mutable_receiver_calls.insert(node, call);
         }

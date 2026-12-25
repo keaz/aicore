@@ -7,6 +7,7 @@ pub mod attr_test_runner;
 pub mod checkpoint;
 pub mod cli_contract;
 pub mod codegen;
+mod condition_ranges;
 pub mod conformance;
 pub mod const_eval;
 pub mod context_query;

@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use super::old;
 use super::values::{IntRange, Outcomes, Value};
-use crate::ast::{BinOp, UnaryOp};
+use crate::ast::{BinOp, IntPatternValue as ExactInt, UnaryOp};
+use crate::condition_ranges::Allowed;
 use crate::const_eval::{self, IntKind};
 use crate::ir;
 use crate::quantifiers::{quantifier, Domain, Quantifier};
@@ -48,6 +49,22 @@ pub(super) enum EnsuresProof {
 /// The names of the types of a program.
 pub(crate) trait TypeNames {
     fn type_name(&self, id: ir::TypeId) -> Option<&str>;
+
+    /// The values that `node` can give because it reads the value inside of a type with a
+    /// condition. Only a program that the type checker accepted knows this.
+    fn allowed_at(&self, _node: ir::NodeId) -> Option<&Allowed> {
+        None
+    }
+}
+
+impl TypeNames for ir::Program {
+    fn type_name(&self, id: ir::TypeId) -> Option<&str> {
+        self.types.type_name(id)
+    }
+
+    fn allowed_at(&self, node: ir::NodeId) -> Option<&Allowed> {
+        self.allowed_at.get(&node).map(|allowed| allowed.as_ref())
+    }
 }
 
 impl TypeNames for Vec<ir::TypeDef> {
@@ -102,7 +119,7 @@ pub(super) fn prove_allowed(
     constants: Rc<Constants>,
     types: &dyn TypeNames,
 ) -> ProofState {
-    let mut env = Env::checked(constants);
+    let mut env = Env::checked(constants, types);
     for param in &func.params {
         env.bind(&param.name, Value::of_type(param.ty, types), true);
     }
@@ -164,7 +181,13 @@ pub(super) fn prove_ensures(
             Outcome::Value(expr) => Evaluation::of_body(&path.env).int(expr),
             Outcome::Unit | Outcome::Any => None,
         };
-        let result = returned.clone().with_range(value.map(|value| value.range));
+        let result = match path.result {
+            Outcome::Value(expr) if matches!(expr.kind, ir::ExprKind::StructInit { .. }) => {
+                let made = Evaluation::of_body(&path.env).value(expr);
+                returned.clone().when(&made)
+            }
+            _ => returned.clone().with_range(value.map(|value| value.range)),
+        };
         if result.is_impossible() {
             // Each result overflows, so no call returns here.
             continue;
@@ -193,12 +216,13 @@ pub(super) struct Constants {
 
 /// What is known at one place of the program. A fact is about a name that
 /// nothing can write to, so it stays true.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct Env<'f> {
     /// The names in scope; a later one hides an earlier one.
     names: Vec<Name>,
     /// The constants of the program, when the place knows them.
     constants: Option<Rc<Constants>>,
+    types: &'f dyn TypeNames,
     /// Whether a condition narrows a field of a struct too. Before the type
     /// checker has marked each `*r`, a field can be behind a reference.
     narrows_fields: bool,
@@ -226,11 +250,12 @@ struct Name {
 impl<'f> Env<'f> {
     fn new<'n>(
         names: impl Iterator<Item = (&'n String, ir::TypeId)>,
-        types: &dyn TypeNames,
+        types: &'f dyn TypeNames,
     ) -> Self {
         let mut env = Self {
             names: Vec::new(),
             constants: None,
+            types,
             narrows_fields: false,
             unknown_conditions: Vec::new(),
         };
@@ -240,17 +265,18 @@ impl<'f> Env<'f> {
         env
     }
 
-    fn of_params(func: &ir::Function, types: &dyn TypeNames) -> Self {
+    fn of_params(func: &ir::Function, types: &'f dyn TypeNames) -> Self {
         let params = func.params.iter().map(|param| (&param.name, param.ty));
         Self::new(params, types)
     }
 
     /// A place outside of all functions, in a program that the type checker
     /// accepted.
-    pub(super) fn checked(constants: Rc<Constants>) -> Self {
+    pub(super) fn checked(constants: Rc<Constants>, types: &'f dyn TypeNames) -> Self {
         Self {
             names: Vec::new(),
             constants: Some(constants),
+            types,
             narrows_fields: true,
             unknown_conditions: Vec::new(),
         }
@@ -314,7 +340,13 @@ impl<'f> Env<'f> {
                 let constant = constants.and_then(|constants| constants.paths.get(&place.node));
                 constant.cloned().unwrap_or(Value::Other)
             }
-            ir::ExprKind::FieldAccess { base, field } => self.value_of_place(base).field(field),
+            ir::ExprKind::FieldAccess { base, field } => {
+                let value = self.value_of_place(base).field(field);
+                match self.types.allowed_at(place.node) {
+                    Some(allowed) => value.allowed_by(allowed),
+                    None => value,
+                }
+            }
             _ => Value::Other,
         }
     }
@@ -482,8 +514,9 @@ impl<'f> Env<'f> {
     fn narrow_place(&mut self, place: &ir::Expr, known: Value) -> Option<bool> {
         let mut path = Vec::new();
         let mut root = place;
+        let narrows_fields = self.narrows_fields || self.types.allowed_at(place.node).is_some();
         while let ir::ExprKind::FieldAccess { base, field } = &root.kind {
-            if crate::ast::is_dereference(field) || !self.narrows_fields {
+            if crate::ast::is_dereference(field) || !narrows_fields {
                 return Some(false);
             }
             path.push(field.as_str());
@@ -817,7 +850,10 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             ir::ExprKind::Var(_)
             | ir::ExprKind::FieldAccess { .. }
             | ir::ExprKind::Call { is_path: true, .. } => match self.env.value_of_place(expr) {
-                Value::Bool(outcomes) => outcomes,
+                Value::Bool(outcomes) => Outcomes {
+                    panics: outcomes.panics || !is_place(expr),
+                    ..outcomes
+                },
                 _ => Outcomes::ANY,
             },
             ir::ExprKind::Unary {
@@ -915,8 +951,11 @@ impl<'e, 'f> Evaluation<'e, 'f> {
                 _ => Outcomes::ANY,
             };
         };
+        let is_never_equal = self.excludes(lhs, right) || self.excludes(rhs, left);
         let outcomes = if same_int_expr(lhs, rhs) {
             Outcomes::only(holds_for_equal)
+        } else if is_never_equal && matches!(op, BinOp::Eq | BinOp::Ne) {
+            Outcomes::only(op == BinOp::Ne)
         } else {
             match op {
                 BinOp::Lt => left.range.less(right.range),
@@ -931,6 +970,15 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             panics: left.panics || right.panics,
             ..outcomes
         }
+    }
+
+    /// Whether the condition of a type excludes the only value of `other` from those of
+    /// `place`: `self != 0` leaves numbers on both sides.
+    fn excludes(&self, place: &ir::Expr, other: Number) -> bool {
+        let allowed = self.env.types.allowed_at(old::without_old(place).node);
+        let number = other.range.single_value().map(ExactInt::from);
+        let both = allowed.zip(number);
+        both.is_some_and(|(allowed, number)| allowed.is_integer() && !allowed.contains(number))
     }
 
     /// The value of `expr`, or `None` when nothing is known about it.
@@ -948,7 +996,7 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             | ir::ExprKind::Call { is_path: true, .. } => {
                 return Some(Number {
                     range: self.env.value_of_place(expr).range()?,
-                    panics: false,
+                    panics: !is_place(expr),
                 });
             }
             ir::ExprKind::Unary {
@@ -1063,6 +1111,16 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             },
             _ => cast(expr).map(|(kind, _)| kind),
         }
+    }
+}
+
+/// Whether `expr` names a value: a name, a constant, or a part of one. Code that makes a
+/// value can panic first.
+fn is_place(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Var(_) | ir::ExprKind::Call { is_path: true, .. } => true,
+        ir::ExprKind::FieldAccess { base, .. } => is_place(old::without_old(base)),
+        _ => false,
     }
 }
 

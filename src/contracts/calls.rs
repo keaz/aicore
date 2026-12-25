@@ -51,7 +51,7 @@ impl<'p> Callees<'p> {
     /// `None` when no function of the program has such a clause.
     pub(super) fn of_program(program: &'p ir::Program) -> Option<Self> {
         let has_requires = |func: &&ir::Function| {
-            func.requires.is_some() && !func.is_extern && !is_never_callable(func, &program.types)
+            func.requires.is_some() && !func.is_extern && !is_never_callable(func, program)
         };
         let functions = functions(program).filter(has_requires);
         let functions = functions.map(|func| (func.symbol, func));
@@ -68,7 +68,7 @@ impl<'p> Callees<'p> {
         let conditions = program.items.iter().filter_map(|item| match item {
             ir::Item::Struct(def) if def.shape.is_one_value() => {
                 let condition = def.invariant.as_ref()?;
-                let state = prove_invariant(&def.fields, condition, &program.types);
+                let state = prove_invariant(&def.fields, condition, program);
                 (state != ProofState::False).then_some((def.name.as_str(), def))
             }
             _ => None,
@@ -149,7 +149,7 @@ impl<'p> Callees<'p> {
     fn walk<'c>(&'c self) -> Walk<'p, 'c> {
         Walk {
             callees: self,
-            env: Some(Env::checked(self.constants.clone())),
+            env: Some(Env::checked(self.constants.clone(), self.program)),
             awaited: None,
             broken: Vec::new(),
         }
@@ -220,10 +220,11 @@ pub(super) fn constants(program: &ir::Program, types: &dyn TypeNames) -> Constan
 
     let mut names = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
-    let only_paths = Env::checked(Rc::new(Constants {
+    let only_paths = Constants {
         names: BTreeMap::new(),
         paths: paths.clone(),
-    }));
+    };
+    let only_paths = Env::checked(Rc::new(only_paths), program);
     for func in functions(program) {
         let Some(name) = decode_internal_const(&func.name) else {
             continue;
@@ -503,7 +504,7 @@ impl<'p> Walk<'p, '_> {
         let Some(args) = all_args(callee, name, args) else {
             return;
         };
-        let mut entry = Env::checked(self.callees.constants.clone());
+        let mut entry = Env::checked(self.callees.constants.clone(), self.callees.program);
         for (param, arg) in callee.params.iter().zip(args) {
             let value = Value::of_type(param.ty, &self.callees.types).when(&self.value(arg));
             if value.is_impossible() {
@@ -526,7 +527,7 @@ impl<'p> Walk<'p, '_> {
         let (Some(def), Some(_)) = (self.callees.conditions.get(name).copied(), &self.env) else {
             return;
         };
-        let mut entry = Env::checked(self.callees.constants.clone());
+        let mut entry = Env::checked(self.callees.constants.clone(), self.callees.program);
         for (field, (_, arg, _)) in def.fields.iter().zip(fields) {
             let value = Value::of_type(field.ty, &self.callees.types).when(&self.value(arg));
             if value.is_impossible() {

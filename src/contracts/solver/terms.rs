@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use crate::ast::{BinOp, IntPatternValue as ExactInt};
+use crate::condition_ranges::Range;
 use crate::const_eval::IntKind;
 
 /// Settings that make an answer the same in each run and on each machine. The
@@ -57,6 +58,8 @@ enum NameKind {
     /// An argument of the function, or an unknown value.
     Free {
         domain: Domain,
+        /// Other values are not possible. Empty when the domain says everything.
+        ranges: Vec<Range>,
         unknown: Option<Unknown>,
     },
     Defined(Operation),
@@ -84,11 +87,25 @@ const FOR_ALL: &str = "forall";
 impl Terms {
     /// An argument, or a value that the walk does not know.
     pub(super) fn free(&mut self, domain: Domain, unknown: Option<Unknown>) -> Term {
+        self.free_in(domain, Vec::new(), unknown)
+    }
+
+    /// The same for a value that is in one of `ranges`.
+    pub(super) fn free_in(
+        &mut self,
+        domain: Domain,
+        ranges: Vec<Range>,
+        unknown: Option<Unknown>,
+    ) -> Term {
         let sort = match domain {
             Domain::Bool => Sort::Bool,
             Domain::Int(_) | Domain::Variant(_) => Sort::Int,
         };
-        let kind = NameKind::Free { domain, unknown };
+        let kind = NameKind::Free {
+            domain,
+            ranges,
+            unknown,
+        };
         self.names.push(Name { sort, kind });
         Term::Name(self.names.len() - 1)
     }
@@ -425,7 +442,7 @@ impl Terms {
         for name in names {
             let number = numbers[&name];
             match &self.names[name].kind {
-                NameKind::Free { domain, .. } => {
+                NameKind::Free { domain, ranges, .. } => {
                     free.push(name);
                     let (min, max) = match domain {
                         Domain::Bool => {
@@ -441,6 +458,13 @@ impl Terms {
                     let (min, max) = (integer(min), integer(max));
                     writeln!(text, "(declare-const v{number} Int)").expect("text");
                     writeln!(text, "(assert (<= {min} v{number} {max}))").expect("text");
+                    let ranges = ranges.iter().map(|(low, high)| {
+                        format!(" (<= {} v{number} {})", integer(*low), integer(*high))
+                    });
+                    let ranges = ranges.collect::<String>();
+                    if !ranges.is_empty() {
+                        writeln!(text, "(assert (or{ranges}))").expect("text");
+                    }
                     if let (Domain::Int(_), Some(limit)) = (domain, limit) {
                         writeln!(text, "(assert (<= (- {limit}) v{number} {limit}))")
                             .expect("text");

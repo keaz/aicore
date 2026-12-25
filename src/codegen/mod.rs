@@ -2204,6 +2204,8 @@ struct StructTemplate {
     generics: Vec<String>,
     fields: Vec<(String, String)>,
     field_defaults: BTreeMap<String, ir::Expr>,
+    /// See `ir::Program::allowed_values`.
+    allowed: Option<Vec<crate::condition_ranges::Range>>,
 }
 
 #[derive(Debug, Clone)]
@@ -3998,6 +4000,7 @@ fn collect_type_templates(
                     generics: strukt.generics.iter().map(|g| g.name.clone()).collect(),
                     fields,
                     field_defaults,
+                    allowed: program.allowed_values.get(&strukt.symbol).cloned(),
                 };
                 if let Some(module) = struct_modules_by_symbol.get(&strukt.symbol) {
                     struct_templates_by_module

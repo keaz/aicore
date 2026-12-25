@@ -293,6 +293,8 @@ fn run_frontend_passes(
                 call_type_args: Default::default(),
                 value_symbols: Default::default(),
                 constant_values: Default::default(),
+                allowed_values: Default::default(),
+                allowed_at: Default::default(),
                 ownership: Default::default(),
                 core_impls: Default::default(),
                 trait_method_impls: Default::default(),
@@ -394,7 +396,7 @@ fn run_frontend_passes(
     timings.typecheck_ms = elapsed_ms(typecheck_started);
     let unapplied = ownership::has_drop_with_effects(&ir).then(|| ir.clone());
     apply_typecheck_output(&mut ir, &typecheck);
-    contracts::operations::drop_proved(&ir, &typecheck.open_operations, &mut typecheck.diagnostics);
+    contracts::operations::drop_proved(&ir, &typecheck.open_checks, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     let has_errors_so_far = has_errors(&diagnostics) || has_errors(&typecheck.diagnostics);
     if !has_errors_so_far {
@@ -595,6 +597,8 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.value_symbols = checked.value_symbols.clone();
     ir.dyn_calls = checked.dyn_calls.clone();
     ir.constant_values = checked.constant_values.clone();
+    ir.allowed_values = checked.allowed_values.clone();
+    ir.allowed_at = checked.allowed_at.clone();
     ir.trait_method_impls = checked.trait_method_impls.clone();
     ir.dyn_supertraits = checked.dyn_supertraits.clone();
     ir.projections = checked.projections.clone();

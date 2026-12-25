@@ -7,11 +7,13 @@
 //! - a plain integer literal (not zero, and not `-1` for the overflow guard);
 //! - a function parameter that the function's `requires` clause proves
 //!   non-zero (`b != 0`, `b > 0`, `b >= 1`, `b < 0`, ...) and that is never
-//!   rebound or assigned in the body, so the fact holds at every use.
+//!   rebound or assigned in the body, so the fact holds at every use;
+//! - the value inside of a type whose condition excludes these numbers.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{BinOp, UnaryOp};
+use crate::ast::{BinOp, IntPatternValue as ExactInt, UnaryOp};
+use crate::condition_ranges::Allowed;
 use crate::ir;
 
 /// What is known about a divisor before the division runs.
@@ -92,6 +94,16 @@ pub(crate) fn enforced_requires(func: &ir::Function) -> Option<&ir::Expr> {
 /// Whether an assert with this message checks a `requires` clause.
 pub(crate) fn checks_requires(message: &str) -> bool {
     message.starts_with("contract_violation{kind:requires,")
+}
+
+/// The fact for a value that the condition of a type allows.
+pub(crate) fn allowed_divisor(allowed: &Allowed) -> DivisorFact {
+    let has = |value: i128| !allowed.is_integer() || allowed.contains(ExactInt::from(value));
+    match (has(0), has(-1)) {
+        (true, _) => DivisorFact::Unknown,
+        (false, true) => DivisorFact::NonZero,
+        (false, false) => DivisorFact::NonZeroNotMinusOne,
+    }
 }
 
 /// The fact for a divisor expression, given the facts of the current function.

@@ -409,6 +409,13 @@ fn aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int {
     };
     let ups = high.wrapping_sub(first).wrapping_to_u64();
     let downs = first.wrapping_sub(low).wrapping_to_u64();
+    aic_arbitrary_int_in(gen, first, ups, downs)
+}
+
+/// The value inside of a type with a condition, for the compiler: an integer, `Char` or
+/// `Bool` from `first - downs` to `first + ups`, where `first` is the simplest one. The
+/// numbers are the bits of their type, also for `UInt64`.
+fn aic_arbitrary_int_in(gen: RefMut[Gen], first: Int, ups: UInt64, downs: UInt64) -> Int {
     let random = aic_gen_random_in(gen, ups, downs);
     let is_random_down = random > ups;
     let is_down = aic_gen_is_down(gen, ups, downs, is_random_down);
@@ -471,18 +478,54 @@ fn aic_arbitrary_int(gen: RefMut[Gen], bits: UInt64, is_signed: Bool) -> Int {
     if is_down { 0.wrapping_sub(distance) } else { distance }
 }
 
-/// `aic_arbitrary_int` for 128 bits. The distance from 0 is `number << shift`, plus `rest`
-/// in the places that this leaves free. So it takes three choices, and a smaller choice is
-/// always a smaller distance: without a `shift`, `number` is the whole distance.
+/// `aic_arbitrary_int` for 128 bits.
 fn aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128 {
-    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
-    let is_down = aic_gen_is_down(gen, 1u64, if is_signed { 1u64 } else { 0u64 }, is_random_down);
     let half = 1u128 << 127u128;
-    let last = if is_down { half } else if is_signed { half - 1u128 } else { half - 1u128 + half };
-    let random = if aic_gen_is_rare(gen, 10u64) {
-        aic_gen_wide_edge(gen, if is_signed { 127u64 } else { 128u64 }, last)
+    if is_signed {
+        aic_arbitrary_wide_in(gen, 0u128, half - 1u128, half)
     } else {
-        aic_gen_random_to(gen, 100u64) as UInt128
+        aic_arbitrary_wide_in(gen, 0u128, half - 1u128 + half, 0u128)
+    }
+}
+
+/// `aic_arbitrary_int_in` for 128 bits. The distance from `first` is `number << shift`, plus
+/// `rest` in the places that this leaves free. So it takes three choices, and a smaller
+/// choice is always a smaller distance: without a `shift`, `number` is the whole distance.
+fn aic_arbitrary_wide_in(gen: RefMut[Gen], first: UInt128, ups: UInt128, downs: UInt128) -> UInt128 {
+    let half = 9223372036854775808u128;
+    if ups < half && downs < half {
+        let step = aic_arbitrary_int_in(gen, 0, ups.wrapping_to_u64(), downs.wrapping_to_u64());
+        return first.wrapping_add(step.wrapping_to_u128());
+    };
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let has_ups = if ups > 0u128 {
+        1u64
+    } else {
+        0u64
+    };
+    let has_downs = if downs > 0u128 {
+        1u64
+    } else {
+        0u64
+    };
+    let is_down = aic_gen_is_down(gen, has_ups, has_downs, is_random_down);
+    let last = if is_down {
+        downs
+    } else {
+        ups
+    };
+    let random = if aic_gen_is_rare(gen, 10u64) {
+        aic_gen_wide_edge(gen, if last >> 127u128 > 0u128 && !is_down {
+            128u64
+        } else {
+            127u64
+        }, last)
+    } else {
+        aic_gen_random_to(gen, if last < 100u128 {
+            last.wrapping_to_u64()
+        } else {
+            100u64
+        }) as UInt128
     };
     let mut shift = 0u64;
     while random >> (shift as UInt128) > 18446744073709551615u128 {
@@ -492,9 +535,17 @@ fn aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128 {
     let number = aic_gen_choose(gen, 18446744073709551615u64, (random >> shift).wrapping_to_u64());
     let free = (1u128 << shift) - 1u128;
     let rest = aic_gen_choose(gen, free.wrapping_to_u64(), (random & free).wrapping_to_u64());
-    let distance = ((number as UInt128) << shift) + (rest as UInt128);
-    let distance = if distance > last { last } else { distance };
-    if is_down { 0u128.wrapping_sub(distance) } else { distance }
+    let distance = (number as UInt128 << shift) + rest as UInt128;
+    let distance = if distance > last {
+        last
+    } else {
+        distance
+    };
+    if is_down {
+        first.wrapping_sub(distance)
+    } else {
+        first.wrapping_add(distance)
+    }
 }
 
 /// `aic_gen_edge` for 128 bits.
@@ -535,6 +586,71 @@ fn aic_arbitrary_float(gen: RefMut[Gen], is_wide: Bool) -> Float {
         if is_wide { 1.7976931348623157e308 } else { 3.4028234663852886e38 }
     };
     if is_down { -size } else { size }
+}
+
+/// `aic_arbitrary_int_in` for the floats from `low` to `high`. About one of eight is `low` or
+/// `high`. The others are `first` with a fraction added or taken away, which goes up to
+/// 10000. In a range shorter than 1 it is a fraction of the range.
+fn aic_arbitrary_float_in(gen: RefMut[Gen], first: Float64, low: Float64, high: Float64) -> Float64 {
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let has_ups = if first < high {
+        1u64
+    } else {
+        0u64
+    };
+    let has_downs = if low < first {
+        1u64
+    } else {
+        0u64
+    };
+    let is_down = aic_gen_is_down(gen, has_ups, has_downs, is_random_down);
+    let last = if is_down {
+        low
+    } else {
+        high
+    };
+    let random = if aic_gen_is_rare(gen, 8u64) {
+        1u64
+    } else {
+        0u64
+    };
+    if aic_gen_choose(gen, 1u64, random) == 1u64 || first == last {
+        return last;
+    };
+    let size = if is_down {
+        first - last
+    } else {
+        last - first
+    };
+    let unit = if size < 1.0 {
+        size
+    } else {
+        1.0
+    };
+    let random = aic_gen_random_to(gen, 99u64);
+    let part = aic_gen_choose(gen, 99u64, random) + 1u64;
+    let most = (size / unit * part.to_f64()).saturating_to_u64();
+    let most = if most > 10000u64 {
+        10000u64
+    } else {
+        most
+    };
+    let random = aic_gen_random_to(gen, most);
+    let whole = aic_gen_choose(gen, most, random);
+    let distance = unit * (whole.to_f64() / part.to_f64());
+    let made = if is_down {
+        first - distance
+    } else {
+        first + distance
+    };
+    // The sum is rounded, and can come after the last value.
+    if made < low {
+        low
+    } else if made > high {
+        high
+    } else {
+        made
+    }
 }
 
 /// `Char::arbitrary`: a letter, digit, space or sign of ASCII, with the letter `a` first.

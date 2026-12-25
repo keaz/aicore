@@ -147,6 +147,8 @@ fn build_items(
         call_type_args: Default::default(),
         value_symbols: Default::default(),
         constant_values: Default::default(),
+        allowed_values: Default::default(),
+        allowed_at: Default::default(),
         ownership: Default::default(),
         core_impls: Default::default(),
         trait_method_impls: Default::default(),

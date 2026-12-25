@@ -13,7 +13,10 @@
 use super::generator_memory::{drop_flag_index, hoist_allocas, is_vec_type, GlueKind};
 use super::generator_traits::field_parts;
 use super::*;
+use crate::ast::IntPatternValue as ExactInt;
+use crate::condition_ranges::{self, float_at, Range};
 use crate::core_traits::{CoreTrait, TESTING_MODULE};
+use crate::ir::FloatLiteralWidth;
 
 /// How many steps a value of a type needs at least; `None` when it has no end.
 type Steps = BTreeMap<String, usize>;
@@ -245,8 +248,14 @@ impl Generator<'_> {
         self.push_arbitrary_depth(can_nest, 1, gen_ty, lines);
         match ty {
             LType::Struct(layout) => {
+                let template = self.struct_templates.get(base_type_name(&layout.repr));
+                let allowed = template.and_then(|template| template.allowed.clone());
                 for (index, part_ty) in field_parts(layout) {
-                    self.push_arbitrary_part(ty, index, &part_ty, gen_ty, lines);
+                    let part = match &allowed {
+                        Some(ranges) => self.push_arbitrary_in(&part_ty, ranges, gen_ty, lines),
+                        None => self.push_arbitrary(&part_ty, gen_ty, "%gen", lines),
+                    };
+                    self.push_arbitrary_part(ty, index, &part_ty, part, lines);
                 }
             }
             LType::Enum(layout) => self.push_arbitrary_variant(ty, layout, gen_ty, lines),
@@ -266,16 +275,128 @@ impl Generator<'_> {
         ]);
     }
 
-    /// Makes part `index` of the value in `%slot`.
+    /// The value in a type with a condition: one of `allowed`, which has the positions of
+    /// all values that fulfill it (see `condition_ranges`).
+    fn push_arbitrary_in(
+        &mut self,
+        ty: &LType,
+        allowed: &[Range],
+        gen_ty: &LType,
+        lines: &mut Vec<String>,
+    ) -> Option<String> {
+        let gen_llvm = llvm_type(gen_ty);
+        let llvm_ty = llvm_type(ty);
+        let width = match ty {
+            LType::Float32 => Some(FloatLiteralWidth::W32),
+            LType::Float64 => Some(FloatLiteralWidth::W64),
+            _ => None,
+        };
+        let simplest = match ty {
+            LType::Char => u32::from('a'),
+            _ => 0,
+        };
+        let is_wide = integer_width_bits(ty) == Some(128);
+        let bits = if is_wide { 128_u8 } else { 64 };
+        let numbers = |(start, (low, high)): (ExactInt, Range)| match width {
+            Some(width) => {
+                [start, low, high].map(|position| llvm_float_literal(float_at(position, width)))
+            }
+            None => {
+                let distance = |from: ExactInt, to: ExactInt| {
+                    let distance = to.checked_op(BinOp::Sub, from);
+                    distance.unwrap_or(ExactInt::from(0_u128))
+                };
+                let ups = distance(start, high);
+                let downs = distance(low, start);
+                [start, ups, downs]
+                    .map(|number| ConstValue::int_repr_for_width(number, bits).to_string())
+            }
+        };
+        let ranges = allowed.iter().map(|range| match width {
+            Some(width) => condition_ranges::finite(*range, width),
+            None => *range,
+        });
+        let ranges: Vec<_> = ranges.collect();
+        let ranges = condition_ranges::from_simplest(&ranges, ExactInt::from(u128::from(simplest)));
+        let count = ranges.len();
+        let mut choices = ranges.into_iter().map(numbers);
+        let mut chosen = choices.next()?;
+        let (function, number_ty) = match width {
+            Some(_) => ("aic_arbitrary_float_in", "double"),
+            None if is_wide => ("aic_arbitrary_wide_in", "i128"),
+            None => ("aic_arbitrary_int_in", "i64"),
+        };
+        if count > 1 {
+            let call = ["i64", &gen_llvm, &format!(", i64 {count}")];
+            let choice = self.push_testing_call("aic_gen_pick", vec![], call, lines);
+            for (index, numbers) in (1..).zip(choices) {
+                let is_chosen = self.new_temp();
+                lines.push(format!("  {is_chosen} = icmp eq i64 {choice}, {index}"));
+                for (chosen, number) in chosen.iter_mut().zip(numbers) {
+                    let next = self.new_temp();
+                    lines.push(format!(
+                        "  {next} = select i1 {is_chosen}, {number_ty} {number}, {number_ty} {chosen}"
+                    ));
+                    *chosen = next;
+                }
+            }
+        }
+        let more = chosen.map(|number| format!(", {number_ty} {number}"));
+        let call = [number_ty, &gen_llvm, &more.concat()];
+        let made = self.push_testing_call(function, vec![], call, lines);
+        if number_ty == llvm_ty {
+            return Some(made);
+        }
+        let narrow = self.new_temp();
+        let conversion = if width.is_some() { "fptrunc" } else { "trunc" };
+        lines.push(format!(
+            "  {narrow} = {conversion} {number_ty} {made} to {llvm_ty}"
+        ));
+        if *ty == LType::Char {
+            return self.push_readable_char(&narrow, allowed, gen_ty, lines);
+        }
+        Some(narrow)
+    }
+
+    /// A character of `Char::arbitrary` when it is in `ranges`, because these have a
+    /// picture, and else `other`.
+    fn push_readable_char(
+        &mut self,
+        other: &str,
+        ranges: &[Range],
+        gen_ty: &LType,
+        lines: &mut Vec<String>,
+    ) -> Option<String> {
+        let char_ty = llvm_type(&LType::Char);
+        let common = self.push_arbitrary(&LType::Char, gen_ty, "%gen", lines)?;
+        let mut is_allowed = "false".to_string();
+        for (low, high) in ranges {
+            let [above, below, inside, next] = [(); 4].map(|()| self.new_temp());
+            lines.extend([
+                format!("  {above} = icmp uge {char_ty} {common}, {low}"),
+                format!("  {below} = icmp ule {char_ty} {common}, {high}"),
+                format!("  {inside} = and i1 {above}, {below}"),
+                format!("  {next} = or i1 {is_allowed}, {inside}"),
+            ]);
+            is_allowed = next;
+        }
+        let made = self.new_temp();
+        lines.push(format!(
+            "  {made} = select i1 {is_allowed}, {char_ty} {common}, {char_ty} {other}"
+        ));
+        Some(made)
+    }
+
+    /// Puts part `index` into the value in `%slot`.
     fn push_arbitrary_part(
         &mut self,
         ty: &LType,
         index: usize,
         part_ty: &LType,
-        gen_ty: &LType,
+        part: Option<String>,
         lines: &mut Vec<String>,
     ) {
-        if let Some(part) = self.push_arbitrary(part_ty, gen_ty, "%gen", lines) {
+        if let Some(part) = part {
             let place = self.push_place_of_part(ty, "%slot", index, lines);
             let llvm_ty = llvm_type(part_ty);
             lines.push(format!("  store {llvm_ty} {part}, {llvm_ty}* {place}"));
@@ -369,7 +490,8 @@ impl Generator<'_> {
             lines.push(format!("choice_{choice}:"));
             // The tag comes with the payload: until then a panic finds an empty value.
             if let Some(payload) = layout.variants[index].payload.clone() {
-                self.push_arbitrary_part(ty, index + 1, &payload, gen_ty, lines);
+                let part = self.push_arbitrary(&payload, gen_ty, "%gen", lines);
+                self.push_arbitrary_part(ty, index + 1, &payload, part, lines);
             }
             lines.extend([
                 format!("  store i32 {index}, i32* {tag_place}"),

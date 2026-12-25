@@ -3004,6 +3004,43 @@ fn main() -> Int { 0 }
     assert!(var.contains("@llvm.ssub.with.overflow.i8(i8 0, "), "{var}");
 }
 
+/// The operations with a value of a type with a condition whose guards are not needed.
+#[test]
+fn the_condition_of_a_type_leaves_out_guards() {
+    let src = r#"
+type Port = Int where 1 <= self && self <= 65535;
+type NonZero = Int where self != 0;
+fn share(p: Port) -> Int { 100 / p }
+fn above(p: Port) -> Int { p + 1 }
+fn below(p: Port) -> Port { if p > 1 { Port(p - 1) } else { p } }
+fn divided(n: Int, d: NonZero) -> Int { n / d }
+fn other(p: Port, n: Int) -> Int { 100 / (p - n) }
+fn main() -> Int { 0 }
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("guards.aic");
+    std::fs::write(&file, src).expect("write source");
+    let front = crate::driver::run_frontend(&file).expect("frontend");
+    assert!(!front.diagnostics.iter().any(|it| it.is_error()));
+    let lowered = lower_runtime_asserts(&front.ir);
+    let llvm = emit_llvm(&lowered, "guards.aic").expect("llvm").llvm_ir;
+    let has = |name: &str, part: &str| llvm_function_body(&llvm, name).contains(part);
+    for (name, part, is_there) in [
+        ("aic_share", "sdiv", true),
+        ("aic_share", "br i1", false),
+        ("aic_above", "with.overflow", false),
+        ("aic_below", "with.overflow", false),
+        ("aic_below", "invariant", false),
+        // `MIN / -1` stays.
+        ("aic_divided", "br i1", true),
+        ("aic_other", "br i1", true),
+        ("aic_other", "with.overflow", true),
+    ] {
+        let body = llvm_function_body(&llvm, name);
+        assert_eq!(has(name, part), is_there, "{name} {part}: {body}");
+    }
+}
+
 #[test]
 fn library_artifacts_get_a_weak_panic_fallback() {
     let ir = "declare void @aic_rt_panic(i8*, i64, i64, i64, i64)\n\

@@ -7,8 +7,16 @@
 //!
 //! The other way needs a check, so only `Port(..)` and `Port::try_new(..)` make a `Port`.
 
+use std::sync::Arc;
+
 use super::*;
 use crate::ast::StructShape;
+use crate::condition_ranges::{Allowed, Base, Condition, Range};
+use crate::const_eval;
+
+/// Why nothing can make the values of a type with such a condition by chance.
+pub(super) const CONDITION_WITHOUT_RANGES: &str =
+    "its condition does more than compare a number, a `Char` or a `Bool` with constants";
 
 /// The types that a condition can stand on. Nobody can change a value of them from
 /// inside, so a condition that holds once holds as long as the value lives.
@@ -25,6 +33,11 @@ pub(super) struct Refinements {
     pub(super) reads: BTreeMap<ir::NodeId, ir::NodeId>,
     /// The modules and names of the types whose condition has an error.
     wrong_conditions: BTreeSet<(Option<String>, String)>,
+    /// See `TypecheckOutput::allowed_values`.
+    pub(super) allowed: BTreeMap<ir::SymbolId, Vec<Range>>,
+    /// The type with a condition, and its base, whose value each read gives. `None` when
+    /// two checks of an expression found two types.
+    owners: BTreeMap<ir::NodeId, Option<(ir::SymbolId, Base)>>,
 }
 
 impl Refinements {
@@ -34,7 +47,24 @@ impl Refinements {
             are_used: program.items.iter().any(is_refined),
             reads: BTreeMap::new(),
             wrong_conditions: BTreeSet::new(),
+            allowed: BTreeMap::new(),
+            owners: BTreeMap::new(),
         }
+    }
+
+    /// See `TypecheckOutput::allowed_at`.
+    pub(super) fn allowed_at(&self) -> BTreeMap<ir::NodeId, Arc<Allowed>> {
+        let mut of_types = BTreeMap::new();
+        let reads = self.owners.iter().filter_map(|(read, owner)| {
+            let (symbol, base) = (*owner)?;
+            let ranges = self.allowed.get(&symbol)?;
+            let allowed = of_types.entry(symbol).or_insert_with(|| {
+                let ranges = ranges.clone();
+                Arc::new(Allowed { base, ranges })
+            });
+            Some((*read, allowed.clone()))
+        });
+        reads.collect()
     }
 }
 
@@ -105,7 +135,7 @@ impl Checker<'_> {
             can_have_condition(&expected) && self.types_compatible(&expected, &base)
         });
         if fits {
-            return self.read_refined(self.node_of_value(expr), base);
+            return self.read_refined(self.node_of_value(expr), &ty, base);
         }
         // An earlier check of the expression had another type in mind.
         let node = self.node_of_value(expr);
@@ -117,14 +147,14 @@ impl Checker<'_> {
     /// refinement type.
     pub(super) fn operand_type(&mut self, expr: &ir::Expr, ty: String) -> String {
         match self.refined_base(&ty) {
-            Some(base) => self.read_refined(self.node_of_value(expr), base),
+            Some(base) => self.read_refined(self.node_of_value(expr), &ty, base),
             None => ty,
         }
     }
 
     /// Notes that the program reads the value of type `base` inside of the expression with
-    /// the node `node`.
-    fn read_refined(&mut self, node: ir::NodeId, base: String) -> String {
+    /// the node `node` and the type `ty`.
+    fn read_refined(&mut self, node: ir::NodeId, ty: &str, base: String) -> String {
         if !self.refinements.reads.contains_key(&node) {
             let read = self.synthetic_node();
             self.refinements.reads.insert(node, read);
@@ -135,7 +165,26 @@ impl Checker<'_> {
                 }
             }
         }
+        if let Some(read) = self.refinements.reads.get(&node).copied() {
+            self.note_owner(read, ty, &base);
+        }
         base
+    }
+
+    /// Notes that the expression with the node `read` gives the value inside of one with
+    /// the type `ty`. Each such value fulfills the condition of `ty`: only the constructor
+    /// makes one, and no code can change it.
+    pub(super) fn note_owner(&mut self, read: ir::NodeId, ty: &str, base: &str) {
+        let Some(base) = Base::from_type_name(&self.normalize_type(base)) else {
+            return;
+        };
+        let owner = self.core_struct(&self.normalize_type(ty));
+        let owner = owner.filter(|it| it.shape.is_one_value() && it.invariant.is_some());
+        let owner = owner.map(|it| (it.symbol, base));
+        let known = self.refinements.owners.entry(read).or_insert(owner);
+        if *known != owner {
+            *known = None;
+        }
     }
 
     /// The node of the value of `expr`, behind the reference when the code around it
@@ -174,8 +223,11 @@ impl Checker<'_> {
         }
         for node in values {
             let found = self.expr_types.get(&node).cloned();
-            if let Some(base) = found.and_then(|ty| self.refined_base(&ty)) {
-                self.read_refined(node, base);
+            let Some(ty) = found else {
+                continue;
+            };
+            if let Some(base) = self.refined_base(&ty) {
+                self.read_refined(node, &ty, base);
             }
         }
     }
@@ -442,6 +494,82 @@ impl Checker<'_> {
             .with_help(help),
         );
         false
+    }
+
+    /// Whether the values of the newtype or refinement type `ty` that fulfill its condition
+    /// are known ranges, so that a program can make them by chance.
+    pub(super) fn has_known_ranges(&self, ty: &str) -> bool {
+        let Some(info) = self.core_struct(ty).filter(|it| it.shape.is_one_value()) else {
+            return false;
+        };
+        let base = info.fields.get("0").and_then(|base| self.types.get(base));
+        let base = base.and_then(|base| Base::from_type_name(&self.normalize_type(base)));
+        let Some(condition) = info.invariant.as_ref().filter(|_| base.is_some()) else {
+            return false;
+        };
+        // A constant of a type parameter is another one for each type.
+        let depends_on_types = !info.generics.is_empty() && {
+            let mut has_path = false;
+            ir::visit_expr_mut(&mut condition.clone(), &mut |part| {
+                has_path |= associated::path_of_type(part).is_some();
+            });
+            has_path
+        };
+        !depends_on_types && Condition::of(condition).is_some()
+    }
+
+    /// Computes the values that the condition of each type allows, now that the constants
+    /// are known: `E4004` when there is none, `E1317` when a constant in it has no value.
+    pub(super) fn check_values_of_conditions(&mut self) {
+        let program = self.program;
+        for (index, item) in program.items.iter().enumerate() {
+            let ir::Item::Struct(def) = item else {
+                continue;
+            };
+            if !def.shape.is_one_value() || def.invariant.is_none() {
+                continue;
+            }
+            self.activate_item_file(index);
+            self.current_module = Some(self.module_name_for_item(index));
+            let key = (self.current_module.clone(), def.name.clone());
+            let base = def.fields.first().and_then(|it| self.types.get(&it.ty));
+            let base = base.and_then(|base| Base::from_type_name(&self.normalize_type(base)));
+            let condition = self.recorded_invariant(&def.name);
+            let (Some(base), Some(condition)) = (base, condition) else {
+                continue;
+            };
+            if self.refinements.wrong_conditions.contains(&key) {
+                continue;
+            }
+            let Some(ranges) = Condition::of(&condition) else {
+                continue;
+            };
+            let ranges = ranges.ranges(base, &mut |expr, kind| {
+                const_eval::eval_expr(expr, kind, &mut |expr| {
+                    self.look_up_constant(expr, &BTreeMap::new(), &mut Vec::new())
+                })
+            });
+            let shown = def.shape.condition_of(&def.name);
+            let error = match ranges {
+                // `contracts.rs` reports a condition without values.
+                Ok(ranges) => {
+                    let ranges = ranges.map(|ranges| (def.symbol, ranges));
+                    self.refinements.allowed.extend(ranges);
+                    continue;
+                }
+                Err(error) => Diagnostic::error(
+                    "E1317",
+                    format!(
+                        "{shown} cannot be evaluated at compile time: it {}",
+                        error.message()
+                    ),
+                    self.file,
+                    error.span,
+                )
+                .with_help("change the constant, so that its value is defined and fits its type"),
+            };
+            self.diagnostics.push(error);
+        }
     }
 
     /// `E1375`: a program can read a value of a refinement type as one of its base, which

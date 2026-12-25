@@ -150,6 +150,7 @@ STD_AND_CLI_TESTS := \
 	contract_solver_tests \
 	contract_language_tests \
 	contract_loop_proof_tests \
+	contract_condition_proof_tests \
 	testgen_tests \
 	test_time_limit_tests \
 	default_method_tests \

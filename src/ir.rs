@@ -125,6 +125,16 @@ pub struct Program {
     /// IR.
     #[serde(skip)]
     pub constant_values: BTreeMap<NodeId, crate::const_eval::ConstValue>,
+    /// The values that the condition of a newtype or a refinement type allows, by the
+    /// type, when they are known ranges. Filled by the driver after type checking; not
+    /// part of the serialized IR.
+    #[serde(skip)]
+    pub allowed_values: BTreeMap<SymbolId, Vec<crate::condition_ranges::Range>>,
+    /// The values that an expression can give because it reads the value inside of a type
+    /// of `allowed_values`. Filled by the driver after type checking; not part of the
+    /// serialized IR.
+    #[serde(skip)]
+    pub allowed_at: BTreeMap<NodeId, std::sync::Arc<crate::condition_ranges::Allowed>>,
     /// What each function does with the resource handles it gets. Filled by
     /// the ownership analysis; not part of the serialized IR.
     #[serde(skip)]

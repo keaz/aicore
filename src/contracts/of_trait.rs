@@ -251,7 +251,7 @@ pub(super) fn check_requires(files: SourceFiles, checked: &TypecheckOutput) -> V
     if !program.inherited_contracts.values().any(has_own) {
         return Vec::new();
     }
-    let constants = Rc::new(constants(program, &program.types));
+    let constants = Rc::new(constants(program, program));
     let mut diagnostics = Vec::new();
     for (index, item) in program.items.iter().enumerate() {
         let ir::Item::Impl(def) = item else {
@@ -265,10 +265,10 @@ pub(super) fn check_requires(files: SourceFiles, checked: &TypecheckOutput) -> V
             let Some(weaker) = of_trait.inherited.weaker.as_deref() else {
                 continue;
             };
-            let verdict = |clause: &ir::Expr| prove_requires(method, clause, &program.types);
+            let verdict = |clause: &ir::Expr| prove_requires(method, clause, program);
             let clauses = method.requires_clauses();
             if clauses.iter().any(|it| verdict(it) == ProofState::False)
-                || contradicting_requires(method, &program.types).is_some()
+                || contradicting_requires(method, program).is_some()
             {
                 // No call is right (`E4001`).
                 continue;
@@ -286,7 +286,7 @@ pub(super) fn check_requires(files: SourceFiles, checked: &TypecheckOutput) -> V
                     diagnostics.push(error);
                     continue;
                 }
-                match prove_allowed(weaker, copy, constants.clone(), &program.types) {
+                match prove_allowed(weaker, copy, constants.clone(), program) {
                     ProofState::True => {}
                     verdict => open.push((clause, copy, verdict)),
                 }
@@ -335,7 +335,7 @@ pub(super) fn check_total_methods(files: SourceFiles) -> Vec<Diagnostic> {
                 let Some(written) = of_trait.ensures(number) else {
                     break;
                 };
-                if prove_ensures(method, clause, &program.types) == EnsuresProof::True {
+                if prove_ensures(method, clause, program) == EnsuresProof::True {
                     continue;
                 }
                 let message = format!(

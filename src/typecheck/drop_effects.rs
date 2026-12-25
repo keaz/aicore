@@ -76,7 +76,7 @@ pub fn add_drop_effects(
         output.diagnostics = second.diagnostics;
         crate::contracts::operations::drop_proved(
             applied,
-            &second.open_operations,
+            &second.open_checks,
             &mut output.diagnostics,
         );
         output.function_effect_usage = second.function_effect_usage;

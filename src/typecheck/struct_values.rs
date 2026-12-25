@@ -88,6 +88,12 @@ impl Checker<'_> {
         invariants.insert(key, invariant.clone());
     }
 
+    /// The invariant of the struct `name` of this module, with names in place of `self`.
+    pub(super) fn recorded_invariant(&self, name: &str) -> Option<ir::Expr> {
+        let key = self.invariant_key(None, name);
+        self.struct_values.invariants.get(&key).cloned()
+    }
+
     /// The value that the constructor call `expr` makes, where `types` has the type
     /// parameters of the code around it.
     pub(super) fn evaluate_constructor(

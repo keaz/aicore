@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::values::{number, Source};
+use self::values::{number, Clauses, Source};
 use super::program::{Constant, Data, Type, TypeArgs, TypedProgram};
 use super::terms::{Domain, Term, Terms, Unknown};
 use super::{Contract, Place};
@@ -128,8 +128,14 @@ pub(super) fn questions<'p>(
     for param in &func.params {
         let ty = program.type_with_id(param.ty, &walk.type_args);
         let value = walk.fresh(&ty, &Source::Argument);
-        let are_true = walk.invariants(&value);
+        let are_true = walk.clauses(&value, Clauses::Invariants);
         invariants = walk.terms.and(invariants, are_true);
+        // No code can change a part of a value that fulfills the condition of its type.
+        let is_possible = walk.clauses(&value, Clauses::Conditions);
+        match walk.terms.is_known(is_possible) {
+            Term::Bool(true) => walk.assume(is_possible),
+            _ => invariants = walk.terms.and(invariants, is_possible),
+        }
         params.push((param, value.clone()));
         walk.bind(&param.name, value, param.mutable_receiver);
     }
@@ -535,7 +541,8 @@ impl<'p> Walk<'p, '_> {
         let Some((owner, clause)) = self.program.invariant(ty) else {
             return;
         };
-        let is_proved = (self.is_proved)(Contract::Struct(owner), clause);
+        let is_proved = (self.is_proved)(Contract::Struct(owner), clause)
+            || (!is_write && self.program.proved_values.contains(&node));
         let is_question = !self.is_inside_call && !is_proved;
         let place = is_question.then_some(Place::Struct {
             node,

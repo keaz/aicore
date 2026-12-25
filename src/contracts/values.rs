@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::intervals::TypeNames;
-use crate::const_eval::IntKind;
+use crate::ast::IntPatternValue as ExactInt;
+use crate::condition_ranges::{hull, Allowed, Base};
+use crate::const_eval::{IntKind, NumKind};
 use crate::ir;
 
 /// The integers from `lower` to `upper`; `None` is no limit.
@@ -333,6 +335,47 @@ impl Value {
         match self {
             Value::Int { range, .. } => Some(*range),
             _ => None,
+        }
+    }
+
+    /// The value, which comes from inside of a type with a condition.
+    pub(super) fn allowed_by(self, allowed: &Allowed) -> Self {
+        let value = match (allowed.base, hull(&allowed.ranges)) {
+            (Base::Number(NumKind::Int(kind)), Some((lower, upper))) => {
+                let range = IntRange {
+                    lower: lower.to_i128(),
+                    upper: upper.to_i128(),
+                };
+                Value::int(range, Some(kind))
+            }
+            (Base::Bool, Some(_)) => {
+                let has = |value: bool| allowed.contains(ExactInt::from(u128::from(value)));
+                Value::Bool(Outcomes {
+                    yes: has(true),
+                    no: has(false),
+                    panics: false,
+                })
+            }
+            _ => return self,
+        };
+        let both = match (&self, &value) {
+            (Value::Int { range, .. }, _) => value.clone().with_range(Some(*range)),
+            (Value::Bool(known), Value::Bool(allowed)) => Value::Bool(Outcomes {
+                yes: known.yes && allowed.yes,
+                no: known.no && allowed.no,
+                panics: known.panics,
+            }),
+            _ => return value,
+        };
+        // The program stops at a constructor that gets a value without a place here.
+        match both {
+            Value::Bool(Outcomes {
+                yes: false,
+                no: false,
+                ..
+            }) => value,
+            both if both.is_impossible() => value,
+            both => both,
         }
     }
 

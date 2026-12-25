@@ -143,7 +143,7 @@ pub(crate) fn check<'p>(
     answers: Option<PathBuf>,
 ) -> Result<Vec<Finding<'p>>, String> {
     let solver = Solver::find(answers)?;
-    let types: &dyn TypeNames = &program.types;
+    let types: &dyn TypeNames = program;
     let is_proved = |contract: Contract, clause: &ir::Expr| {
         let func = match contract {
             Contract::Function(func) => func,

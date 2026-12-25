@@ -30,27 +30,43 @@ pub enum Operation {
     Value(ir::NodeId),
     /// `place op= value`, by the node of the value.
     Change(ir::NodeId),
-    /// A call of a function that checks its `requires` clauses, or a new struct with an
-    /// `invariant`, by the node of the expression.
+    /// A call of a function that checks its `requires` clauses, by the node of the call.
     Checked(ir::NodeId),
 }
 
-/// An operation in a total function that perhaps can panic, from its types and ranges.
+/// An error about a total function that the types alone do not settle.
 /// `contracts::operations` looks at it again.
 #[derive(Debug, Clone)]
-pub struct OpenOperation {
+pub struct OpenCheck {
     pub function: ir::SymbolId,
-    pub operation: Operation,
-    /// The type of the operands and of the result, for an operation on integers.
-    pub kind: Option<crate::const_eval::IntKind>,
+    pub subject: OpenSubject,
     pub span: crate::span::Span,
     /// The message of the error about it.
     pub message: String,
-    /// Message and help when only the divisor is settled: `MIN / -1` stays.
-    pub with_divisor: Option<(String, String)>,
 }
 
-impl OpenOperation {
+/// What can panic in a total function.
+#[derive(Debug, Clone)]
+pub enum OpenSubject {
+    Operation {
+        operation: Operation,
+        /// The type of the operands and of the result.
+        kind: crate::const_eval::IntKind,
+        /// Message and help when only the divisor is settled: `MIN / -1` stays.
+        with_divisor: Option<(String, String)>,
+    },
+    /// The invariant or the condition of the value that this expression makes.
+    Made(ir::NodeId),
+    /// The `requires` clauses of `callee`, at the call `node` if the program has one.
+    Requires {
+        callee: ir::SymbolId,
+        node: Option<ir::NodeId>,
+    },
+    /// The `ensures` clauses of the function itself.
+    Ensures,
+}
+
+impl OpenCheck {
     pub fn is_about(&self, diagnostic: &Diagnostic) -> bool {
         let is_there = |span: &crate::diagnostics::DiagnosticSpan| {
             (span.start, span.end) == (self.span.start, self.span.end)

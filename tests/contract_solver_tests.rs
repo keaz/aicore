@@ -240,9 +240,9 @@ fn clauses_about_structs_and_enums_are_proved() {
         // The changes of a part.
         "fn f(n: Int) -> Int ensures result == n + 1 { let mut p = Pt { x: 0, y: 1 }; p.x = n; p.x += 1; p.x }",
         "fn f(n: Int) -> Int ensures result == 0 { let mut p = Pt { x: 0, y: 1 }; let q = p; p.x = n; q.x }",
-        // The invariants.
-        "fn f(n: Int) -> Span requires n >= 0 { Span { low: 0 - n, high: n } }",
-        "fn f(n: Int) -> Room requires n < 0 { Room { span: Span { low: n, high: n } } }",
+        // The invariants. The compiler proves the ones without a product itself.
+        "fn f(n: Int) -> Span requires -9 < n && n < 9 { Span { low: 0 - n * n, high: n * n } }",
+        "fn f(n: Int) -> Room requires -9 < n && n < 0 { let k = 0 - n * n; Room { span: Span { low: k, high: k } } }",
         "fn f(n: Int) -> Span requires n > 0 { let mut s = Span { low: 0, high: 1 }; s.high = n + 5; s.low = n; s }",
         // The body of a function, and its clauses.
         "fn f(n: Int) -> Int requires n > 0 { let mut s = Span { low: 0, high: 1 }; s.grow(n); pos(s.high - n - 1) }",
@@ -656,7 +656,7 @@ fn a_project_keeps_the_answers() {
 #[ignore = "needs z3; `make solver-check` runs it"]
 fn the_examples_show_a_proof_and_a_counterexample() {
     for (name, code, errors, proofs) in [
-        ("solver_proofs", 0, vec![], 8),
+        ("solver_proofs", 0, vec![], 6),
         (
             "solver_counterexamples",
             1,

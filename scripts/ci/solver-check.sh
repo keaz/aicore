@@ -24,4 +24,5 @@ fi
 "${CARGO:-cargo}" test --locked \
   --test contract_solver_tests --test contract_proof_tests \
   --test contract_data_proof_tests --test contract_loop_proof_tests \
+  --test contract_condition_proof_tests --test newtype_tests \
   --test testgen_tests -- --ignored

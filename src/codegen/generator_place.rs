@@ -526,7 +526,7 @@ impl<'a> Generator<'a> {
                     return;
                 };
                 let divisor = if matches!(op, BinOp::Div | BinOp::Mod) {
-                    divisor_facts::divisor_fact(expr, &fctx.divisor_facts)
+                    self.divisor_fact(expr, fctx)
                 } else {
                     DivisorFact::Unknown
                 };

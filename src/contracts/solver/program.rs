@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ast::decode_internal_const;
+use crate::condition_ranges::{Allowed, Range};
 use crate::const_eval::{literal_suffix_kind, ConstValue, IntKind};
 use crate::contracts::calls::functions;
 use crate::contracts::measures::Checks;
+use crate::contracts::operations::proved_values;
 use crate::core_traits::{built_in, CoreTrait};
 use crate::ir;
 use crate::ownership::{base_of, last_segment, type_args};
@@ -65,12 +67,17 @@ pub(crate) struct TypedProgram<'p> {
     /// The functions, and for a trait method with a contract the function that has it.
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
     program: &'p ir::Program,
+    /// The newtypes and refinement types, and the values that their conditions allow.
+    one_value: BTreeMap<ir::SymbolId, Allowed>,
     /// The values of the constants whose names stand for one constant.
     constants: BTreeMap<&'p str, Constant<'p>>,
     /// The value of each path of a constant of a type (`Header::SIZE`).
     constant_values: &'p BTreeMap<ir::NodeId, ConstValue>,
     /// Which loop clauses and measures stay checks at run time.
     pub(super) checks: Checks,
+    /// The expressions that make a value whose condition or invariant the program does
+    /// not check, because it is always true.
+    pub(super) proved_values: BTreeSet<ir::NodeId>,
 }
 
 #[derive(Clone, Copy)]
@@ -154,9 +161,11 @@ impl<'p> TypedProgram<'p> {
             types,
             functions: by_symbol,
             program,
+            one_value: Allowed::of_types(program),
             constants: only_unique(constants),
             constant_values: &program.constant_values,
             checks: Checks::of_program(program),
+            proved_values: proved_values(program),
         }
     }
 
@@ -371,6 +380,25 @@ impl<'p> TypedProgram<'p> {
             return None;
         };
         Some((def, def.invariant.as_ref()?))
+    }
+
+    /// The integers that the condition of the type `def` allows.
+    pub(super) fn allowed_integers(&self, def: &ir::StructDef) -> &[Range] {
+        let allowed = self.one_value.get(&def.symbol);
+        let allowed = allowed.filter(|allowed| allowed.is_integer());
+        allowed.map_or(&[], |allowed| allowed.ranges.as_slice())
+    }
+
+    /// The newtypes and refinement types with their conditions.
+    pub(crate) fn conditions(
+        &self,
+    ) -> impl Iterator<Item = (&'p ir::StructDef, &'p ir::Expr)> + '_ {
+        self.data.values().filter_map(|def| match def {
+            DataDef::Struct(def) if def.shape.is_one_value() => {
+                Some((*def, def.invariant.as_ref()?))
+            }
+            _ => None,
+        })
     }
 
     /// The type arguments of the struct `def` in its type `ty`.
