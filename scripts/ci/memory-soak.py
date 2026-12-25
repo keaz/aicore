@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import ctypes
+import errno
 import json
 import os
 import re
@@ -56,6 +57,11 @@ TENTHS = 10
 CLIENTS = 4
 CUSTOMERS = 50  # of each client
 REQUESTS_PER_CONNECTION = 50
+# macOS has 16,384 ports for clients, and frees the port of a connection that the
+# client closed after 30 seconds. A run must leave ports for other programs, so the
+# clients of a large run close at most about this many connections after an answer.
+MOST_CONNECTIONS = 10_000
+PORT_WAIT_SECONDS = 60
 # One of so many connections closes in the middle of a request.
 BROKEN_CONNECTIONS = 10
 SOCKET_TIMEOUT_SECONDS = 120
@@ -89,8 +95,20 @@ def memory_of(pid: int) -> int:
 
 class Connection:
     def __init__(self, address: tuple[str, int]) -> None:
-        self.socket = socket.create_connection(address, SOCKET_TIMEOUT_SECONDS)
+        self.socket = self.connected(address)
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+    @staticmethod
+    def connected(address: tuple[str, int]) -> socket.socket:
+        """Waits while the system has no free port for a client."""
+        end = time.monotonic() + PORT_WAIT_SECONDS
+        while True:
+            try:
+                return socket.create_connection(address, SOCKET_TIMEOUT_SECONDS)
+            except OSError as error:
+                if error.errno != errno.EADDRNOTAVAIL or time.monotonic() > end:
+                    raise
+            time.sleep(0.5)
 
     def close(self) -> None:
         self.socket.close()
@@ -124,9 +142,10 @@ class Client:
     customers belong to it alone, so other clients do not change their numbers.
     """
 
-    def __init__(self, number: int, address: tuple[str, int]) -> None:
+    def __init__(self, number: int, address: tuple[str, int], per_connection: int) -> None:
         self.number = number
         self.address = address
+        self.per_connection = per_connection
         self.sent = 0
         self.connections = 0
         self.connection: Connection | None = None
@@ -138,7 +157,7 @@ class Client:
 
     def run(self, count: int) -> None:
         for _ in range(count):
-            if self.connection is None or self.sent % REQUESTS_PER_CONNECTION == 0:
+            if self.connection is None or self.sent % self.per_connection == 0:
                 self.connect()
             kind = KINDS[self.sent % len(KINDS)]
             self.sent += 1
@@ -277,7 +296,8 @@ def soak(program: Path, count: int) -> list[int]:
         if not port:
             raise SoakError("the server did not start")
         address = (host, int(port))
-        clients = [Client(number, address) for number in range(CLIENTS)]
+        per_connection = max(REQUESTS_PER_CONNECTION, count // MOST_CONNECTIONS)
+        clients = [Client(number, address, per_connection) for number in range(CLIENTS)]
         sizes = []
         with concurrent.futures.ThreadPoolExecutor(CLIENTS) as pool:
             for _ in range(TENTHS):
