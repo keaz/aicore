@@ -9,6 +9,7 @@ use crate::contracts::calls::functions;
 use crate::core_traits::{built_in, CoreTrait};
 use crate::ir;
 use crate::ownership::{base_of, last_segment, type_args};
+use crate::projection::is_projection;
 use crate::typecheck::TypecheckOutput;
 
 /// The types that the solver knows something about.
@@ -248,9 +249,17 @@ impl<'p> TypedProgram<'p> {
         if let Some((params, target)) = self.aliases.get(base) {
             return self.full_name(target, &params.iter().cloned().zip(parts).collect());
         }
-        match parts.collect::<Vec<_>>().join(", ") {
+        let name = match parts.collect::<Vec<_>>().join(", ") {
             parts if parts.is_empty() => base.to_string(),
             parts => format!("{base}[{parts}]"),
+        };
+        if !is_projection(&name) {
+            return name;
+        }
+        // An associated type. The `impl` writes its type with aliases too.
+        match self.checked.projections.known(name.clone()) {
+            known if known == name => name,
+            known => self.full_name(&known, &TypeArgs::new()),
         }
     }
 
@@ -335,25 +344,29 @@ impl<'p> TypedProgram<'p> {
 
     /// Whether a value of the parameter type `id` can run a `drop` method.
     pub(super) fn can_drop(&self, id: ir::TypeId) -> bool {
-        let mut open = Vec::from_iter(self.types.get(&id).copied());
+        let known = |id: ir::TypeId| {
+            let name = self.types.get(&id)?;
+            Some(self.full_name(name, &TypeArgs::new()))
+        };
+        let mut open = Vec::from_iter(known(id));
         let mut seen = BTreeSet::new();
         while let Some(ty) = open.pop().filter(|_| !self.dropped.is_empty()) {
             for name in ty.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
-                if self.dropped.contains(name) || name == "dyn" {
+                // The type arguments of a struct can decide an associated type in it.
+                if self.dropped.contains(name) || name == "dyn" || is_projection(name) {
                     return true;
                 }
-                if !seen.insert(name) {
+                if !seen.insert(name.to_string()) {
                     continue;
                 }
-                open.extend(self.aliases.get(name).map(|(_, target)| *target));
-                let parts = match self.data.get(name) {
+                let parts: Vec<_> = match self.data.get(name) {
                     Some(DataDef::Struct(def)) => def.fields.iter().map(|it| it.ty).collect(),
                     Some(DataDef::Enum(def)) => {
                         def.variants.iter().filter_map(|it| it.payload).collect()
                     }
                     Some(DataDef::BuiltIn(_)) | None => Vec::new(),
                 };
-                open.extend(parts.iter().filter_map(|ty| self.types.get(ty).copied()));
+                open.extend(parts.into_iter().filter_map(known));
             }
         }
         false

@@ -341,6 +341,57 @@ impl Row { const IS_OPEN: Bool = true; }
     );
 }
 
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn an_associated_type_is_the_type_of_the_impl() {
+    let source = "trait Source[Self] { type Item; fn get(self: Self) -> Self::Item; }
+type Whole = Int;
+struct N { n: Int }
+struct Pair[T] { a: T, b: T }
+struct Text { id: Int }
+struct Log { id: Int }
+impl Source[N] { type Item = Whole; fn get(self: N) -> Int { self.n } }
+impl[T] Source[Pair[T]] { type Item = Option[T]; fn get(self: Pair[T]) -> Option[T] { Some(self.a) } }
+impl Source[Text] { type Item = Log; fn get(self: Text) -> Log { Log { id: self.id } } }
+struct Held[T: Source] { item: T::Item, n: Int }
+fn first[T: Source](x: T) -> T::Item { x.get() }
+";
+    let findings_with = |function: &str| findings(&format!("{source}{function}"));
+    let clause = "'f' is proved by the solver; the check at run time stays";
+    let proved = [
+        "fn f(n: Int) -> N::Item requires n % 2 == 0 ensures result % 2 == 0 { n }",
+        "fn f(n: N::Item) -> Bool ensures result == (n > 3) { !(n <= 3) }",
+        "fn f(p: Pair[Int]) -> Pair[Int]::Item ensures match result { Some(x) => x == p.a, None => false } { Some(p.a) }",
+        "fn f(h: Held[N]) -> Int ensures result == h.item + h.n { h.n + h.item }",
+    ];
+    for function in proved {
+        let findings = findings_with(function);
+        assert!(
+            findings.iter().any(|it| it.contains(clause)),
+            "{function}: {findings:#?}"
+        );
+    }
+    assert_eq!(
+        findings_with("fn f(n: Int) -> N::Item ensures result <= 9 { n }"),
+        ["E4008 'f' can return a value that breaks `result <= 9`: `10` for `n = 10`"]
+    );
+    // A bound does not say what the type is, and a `drop` method can run.
+    let drops = "trait Drop[Self] { fn drop(&mut self) -> (); }
+impl Drop[Log] { fn drop(&mut self) -> () { let _ = 1 / self.id; } }
+";
+    for function in [
+        "fn f[T: Source](x: T, n: Int) -> T::Item requires n < 0 ensures n < 0 { x.get() }",
+        "fn f(log: Text::Item, n: Int) -> Int ensures result <= 9 { n }",
+        "fn f(held: Held[Text], n: Int) -> Int ensures result <= 9 { n }",
+    ] {
+        let findings = findings_with(&format!("{drops}{function}"));
+        assert!(
+            findings.iter().all(|it| !it.starts_with("E4008 ")),
+            "{function}: {findings:#?}"
+        );
+    }
+}
+
 /// A walk that takes one side again for each outcome of the other side doubles its
 /// work with each level, so this test would not end.
 #[test]
