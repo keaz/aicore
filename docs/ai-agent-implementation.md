@@ -377,7 +377,8 @@ fn demo() -> Int {
 
 `src/package_workflow.rs`:
 
-- Parses `aic.toml` package/dependency metadata.
+- `src/package_workflow/manifest.rs` parses `aic.toml` and `aic.workspace.toml`. `lines` is the only reader of their text; it knows strings and comments, and gives the position of each part. Add a new key to `SECTIONS` there: a key that is not in it gets the warning `E2129`.
+- An error that the user has to fix in one of these files or in the lockfile is a `PackageDiagnostic` in the `anyhow::Error`. `load_entry_with_sources` makes a load result of it, so `--json` and the language server have it. `main` prints it for the other commands and ends with exit code 1. Every other error is an `internal error` with exit code 3.
 - Generates deterministic `aic.lock` via `aic lock`.
 - Lockfile entries include dependency name, resolved path, checksum, resolved version (when available), and source provenance (when available).
 - Build/check/run consume lockfile through package loader when present.
@@ -385,6 +386,7 @@ fn demo() -> Int {
 Diagnostics:
 
 - `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
+- `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `aic`.
 
 ### Native dependency bridge (PKG-T3)
 

@@ -2,3 +2,5 @@
 name = "policy_enforced_project"
 version = "0.1.0"
 main = "src/main.aic"
+# The versions of `aic` that this package works with.
+aic = ">=0.1.0"

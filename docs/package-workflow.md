@@ -21,10 +21,25 @@ main = "src/main.aic"
 util = { path = "deps/util" }
 ```
 
-Supported dependency value forms:
+Each value is on one line. These are all sections and keys:
 
-- inline table: `{ path = "..." }`
-- quoted shorthand: `dep = "path/to/dep"`
+| Section | Key | Value |
+|---|---|---|
+| `[package]` | `name` | The name of the package. Without it, the name of the folder. |
+| | `main` | The first file of the program. Without it, `src/main.aic`. |
+| | `version` | The version of the package, `MAJOR.MINOR.PATCH`. `aic pkg publish` needs it. |
+| | `aic` | The versions of `aic` that the package works with, such as `">=0.1.0"`. |
+| `[dependencies]` | the name of a package | `{ path = "deps/util" }`, or only `"deps/util"`. |
+| `[native]` | `libs`, `search_paths`, `objects` | See [Manifest linkage](#manifest-linkage). |
+| `[metrics]` | `max_cyclomatic`, `max_cognitive`, `max_lines`, `max_params`, `max_nesting_depth` | The limits of `aic metrics --check`. |
+
+`aic pkg install` adds `resolved_version` and `source_provenance` to a dependency.
+
+- A key or a section that is not in this table does nothing. It gets the warning `E2129`, with the name that you probably mean.
+- A line that `aic` cannot use is an error (`E2128`). A dependency is always a folder: `aic` gets no package from a git repository or from another address. Get the repository into a folder, for example as a git submodule, and give its `path`.
+- When `aic` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
+
+Examples: `examples/pkg/policy_enforced_project/aic.toml`, and `examples/pkg/invalid_manifest/aic.toml` for the errors.
 
 ## Lockfile
 

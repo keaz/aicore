@@ -1,0 +1,5 @@
+module invalid_manifest.main;
+
+fn main() -> Int {
+    0
+}

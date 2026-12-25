@@ -1,0 +1,489 @@
+//! The text of `aic.toml` and `aic.workspace.toml`.
+//!
+//! Both are TOML with one value on each line. A key or a section that `aic` does
+//! not know is a warning, because `aic` works without it. Each other line that
+//! `aic` cannot use is an error: without its value the program can be another one.
+
+use std::path::Path;
+
+use super::{Manifest, ManifestDependency, NativeLinkConfig, WorkspaceManifest};
+use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::metrics::MetricsThresholds;
+use crate::package_registry::{SemVer, VersionReq};
+use crate::span::Span;
+use crate::suggest::closest_name;
+
+/// The sections of `aic.toml` with their keys. `[dependencies]` has the names of
+/// packages as keys.
+const SECTIONS: [(&str, &[&str]); 4] = [
+    ("package", &["name", "version", "main", "aic"]),
+    ("dependencies", &[]),
+    ("native", &["libs", "search_paths", "objects"]),
+    (
+        "metrics",
+        &[
+            "max_cyclomatic",
+            "max_cognitive",
+            "max_lines",
+            "max_params",
+            "max_nesting_depth",
+        ],
+    ),
+];
+
+const DEPENDENCY_KEYS: [&str; 3] = ["path", "resolved_version", "source_provenance"];
+
+/// The dependency keys with which other package managers name a repository.
+const REPOSITORY_KEYS: [&str; 2] = ["git", "url"];
+
+/// A part of a manifest without the white space around it.
+#[derive(Clone, Copy)]
+pub(crate) struct Text<'a> {
+    pub text: &'a str,
+    pub start: usize,
+}
+
+pub(crate) enum Line<'a> {
+    /// `[name]`
+    Section(Text<'a>),
+    /// `key = value`
+    Value(Text<'a>, Text<'a>),
+    Other(Text<'a>),
+}
+
+impl<'a> Text<'a> {
+    fn new(text: &'a str, start: usize) -> Self {
+        let start = start + text.len() - text.trim_start().len();
+        Self {
+            text: text.trim(),
+            start,
+        }
+    }
+
+    fn end(self) -> usize {
+        self.start + self.text.len()
+    }
+
+    fn span(self) -> Span {
+        Span::new(self.start, self.end())
+    }
+
+    /// The two parts around the first `separator` that is in no string.
+    fn split_once(self, separator: char) -> Option<(Self, Self)> {
+        let mut in_string = false;
+        let (at, _) = self.text.char_indices().find(|&(_, c)| {
+            in_string ^= c == '"';
+            c == separator && !in_string
+        })?;
+        let after = at + separator.len_utf8();
+        Some((
+            Self::new(&self.text[..at], self.start),
+            Self::new(&self.text[after..], self.start + after),
+        ))
+    }
+
+    /// The parts between commas, without the empty ones.
+    fn items(self) -> Vec<Self> {
+        let mut items = Vec::new();
+        let mut rest = Some(self);
+        while let Some(text) = rest {
+            let (item, after) = match text.split_once(',') {
+                Some((item, after)) => (item, Some(after)),
+                None => (text, None),
+            };
+            if !item.text.is_empty() {
+                items.push(item);
+            }
+            rest = after;
+        }
+        items
+    }
+
+    fn between(self, open: char, close: char) -> Option<Self> {
+        let inner = self.text.strip_prefix(open)?.strip_suffix(close)?;
+        Some(Self::new(inner, self.start + open.len_utf8()))
+    }
+
+    /// The name of a key, which can be in quotes.
+    fn key(self) -> &'a str {
+        self.between('"', '"').map_or(self.text, |name| name.text)
+    }
+}
+
+/// The lines of a manifest that are not empty, without their comments.
+pub(crate) fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
+    let mut start = 0;
+    text.split_inclusive('\n').filter_map(move |raw| {
+        let line = Text::new(raw, start);
+        start += raw.len();
+        let line = line.split_once('#').map_or(line, |(code, _)| code);
+        if line.text.is_empty() {
+            None
+        } else if let Some(name) = line.between('[', ']') {
+            Some(Line::Section(name))
+        } else if let Some((key, value)) = line.split_once('=') {
+            Some(Line::Value(key, value))
+        } else {
+            Some(Line::Other(line))
+        }
+    })
+}
+
+/// The first value of `key` in `section`.
+pub(crate) fn value_of<'a>(text: &'a str, section: &str, key: &str) -> Option<Text<'a>> {
+    let mut is_in_section = false;
+    lines(text).find_map(|line| match line {
+        Line::Section(name) => {
+            is_in_section = name.text == section;
+            None
+        }
+        Line::Value(name, value) if is_in_section && name.key() == key => Some(value),
+        _ => None,
+    })
+}
+
+/// If `place` is an address and not a folder.
+pub(crate) fn is_address(place: &str) -> bool {
+    place.contains("://") || place.starts_with("git@")
+}
+
+/// Parses `aic.toml`; diagnostics print `shown` for its path.
+pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Manifest, Diagnostic> {
+    let mut reader = Reader {
+        file: shown,
+        warnings: Vec::new(),
+    };
+    // A manifest for another version can have more that this one cannot read.
+    if let Some(needed) = value_of(text, "package", "aic") {
+        reader.check_version(needed)?;
+    }
+
+    let mut section = "";
+    let mut package_name: Option<String> = None;
+    let mut main: Option<String> = None;
+    let mut dependencies = Vec::new();
+    let mut native = NativeLinkConfig::default();
+    let mut metrics = MetricsThresholds::default();
+
+    for line in lines(text) {
+        let (key, value) =
+            match line {
+                Line::Section(name) => {
+                    section = name.text;
+                    if keys_of(section).is_none() {
+                        reader.unknown_section(name);
+                    }
+                    continue;
+                }
+                // The lines of an unknown section have the one warning of its name.
+                _ if !section.is_empty() && keys_of(section).is_none() => continue,
+                Line::Value(key, value) => (key, value),
+                Line::Other(line) => return Err(reader.error(
+                    line,
+                    format!("`{}` is no line of a manifest", line.text),
+                    "write each value on one line, as `key = value`, and a section as `[package]`",
+                )),
+            };
+        match (section, key.key()) {
+            ("package", "name") => package_name = Some(reader.string(value)?),
+            ("package", "main") => main = Some(reader.string(value)?),
+            ("package", "version") => {
+                reader.string(value)?;
+            }
+            ("package", "aic") => {}
+            ("dependencies", name) => dependencies.push(reader.dependency(name, value)?),
+            ("native", "libs") => native.libs = reader.strings(value)?,
+            ("native", "search" | "search_paths") => native.search_paths = reader.strings(value)?,
+            ("native", "objects") => native.objects = reader.strings(value)?,
+            ("metrics", "max_cyclomatic") => metrics.max_cyclomatic = Some(reader.number(value)?),
+            ("metrics", "max_cognitive") => metrics.max_cognitive = Some(reader.number(value)?),
+            ("metrics", "max_lines") => metrics.max_lines = Some(reader.number(value)?),
+            ("metrics", "max_params") => metrics.max_params = Some(reader.number(value)?),
+            ("metrics", "max_nesting_depth") => {
+                metrics.max_nesting_depth = Some(reader.number(value)?)
+            }
+            _ => reader.unknown_key(section, key),
+        }
+    }
+
+    dependencies.sort();
+    dependencies.dedup();
+    native.libs.sort();
+    native.libs.dedup();
+    native.search_paths.sort();
+    native.search_paths.dedup();
+    native.objects.sort();
+    native.objects.dedup();
+
+    let package_name = package_name.unwrap_or_else(|| {
+        path.parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("package")
+            .to_string()
+    });
+
+    Ok(Manifest {
+        package_name,
+        main: main.unwrap_or_else(|| "src/main.aic".to_string()),
+        dependencies,
+        native,
+        metrics,
+        warnings: reader.warnings,
+    })
+}
+
+/// Parses `aic.workspace.toml`; diagnostics print `shown` for its path.
+pub(super) fn parse_workspace_manifest(
+    text: &str,
+    shown: &str,
+) -> Result<WorkspaceManifest, Diagnostic> {
+    let reader = Reader {
+        file: shown,
+        warnings: Vec::new(),
+    };
+    let mut members = match value_of(text, "workspace", "members") {
+        Some(value) => reader.strings(value)?,
+        None => Vec::new(),
+    };
+    members.sort();
+    members.dedup();
+    Ok(WorkspaceManifest { members })
+}
+
+fn keys_of(section: &str) -> Option<&'static [&'static str]> {
+    SECTIONS
+        .iter()
+        .find(|(name, _)| *name == section)
+        .map(|(_, keys)| *keys)
+}
+
+struct Reader<'f> {
+    file: &'f str,
+    warnings: Vec<Diagnostic>,
+}
+
+impl Reader<'_> {
+    fn error(&self, at: Text, message: impl Into<String>, help: impl Into<String>) -> Diagnostic {
+        Diagnostic::error("E2128", message, self.file, at.span()).with_help(help)
+    }
+
+    fn string(&self, value: Text) -> Result<String, Diagnostic> {
+        let string = value.text.strip_prefix('"');
+        match string.and_then(|string| string.strip_suffix('"')) {
+            Some(string) => Ok(string.to_string()),
+            None => Err(self.error(
+                value,
+                format!("expected a string in quotes, found `{}`", value.text),
+                "write the value as `\"value\"`",
+            )),
+        }
+    }
+
+    fn strings(&self, value: Text) -> Result<Vec<String>, Diagnostic> {
+        let Some(list) = value.between('[', ']') else {
+            return Err(self.error(
+                value,
+                format!("expected a list of strings, found `{}`", value.text),
+                "write the list on one line, such as `[\"foo\", \"bar\"]`",
+            ));
+        };
+        list.items()
+            .into_iter()
+            .map(|item| self.string(item))
+            .collect()
+    }
+
+    fn number(&self, value: Text) -> Result<u32, Diagnostic> {
+        value.text.parse::<u32>().map_err(|_| {
+            self.error(
+                value,
+                format!("expected a number, found `{}`", value.text),
+                format!("write a whole number from 0 to {}", u32::MAX),
+            )
+        })
+    }
+
+    fn check_version(&self, value: Text) -> Result<(), Diagnostic> {
+        let needed = self.string(value)?;
+        let requirement = VersionReq::parse(&needed).map_err(|message| {
+            self.error(
+                value,
+                message,
+                "a version has three numbers: write `aic = \">=0.1.0\"`, or `aic = \">=0.1.0,<0.3.0\"`",
+            )
+        })?;
+        let this = env!("CARGO_PKG_VERSION");
+        let fits = this
+            .split(['-', '+'])
+            .next()
+            .and_then(|version| SemVer::parse(version).ok())
+            .is_some_and(|version| requirement.matches(version));
+        if fits {
+            return Ok(());
+        }
+        Err(Diagnostic::error(
+            "E2130",
+            format!("this package needs `aic` in version `{needed}`, and this is `aic` {this}"),
+            self.file,
+            value.span(),
+        )
+        .with_help(
+            "use an `aic` with this version, or change `aic` in `[package]` when the package works with this one",
+        ))
+    }
+
+    fn dependency(&mut self, name: &str, value: Text) -> Result<ManifestDependency, Diagnostic> {
+        let mut dependency = ManifestDependency {
+            name: name.to_string(),
+            path: String::new(),
+            resolved_version: None,
+            source_provenance: None,
+        };
+        let Some(table) = value.between('{', '}') else {
+            dependency.path = self.dependency_path(name, value)?;
+            return Ok(dependency);
+        };
+        let mut path = None;
+        let mut unknown = Vec::new();
+        for field in table.items() {
+            let Some((key, value)) = field.split_once('=') else {
+                return Err(self.error(
+                    field,
+                    format!("`{}` is no field of a dependency", field.text),
+                    format!("write `{name} = {{ path = \"deps/{name}\" }}`"),
+                ));
+            };
+            match key.key() {
+                "path" => path = Some(self.dependency_path(name, value)?),
+                "resolved_version" => dependency.resolved_version = Some(self.string(value)?),
+                "source_provenance" => dependency.source_provenance = Some(self.string(value)?),
+                _ => unknown.push(key),
+            }
+        }
+        let repository = unknown
+            .iter()
+            .find(|key| REPOSITORY_KEYS.contains(&key.key()));
+        match (path, repository) {
+            (Some(path), _) => {
+                dependency.path = path;
+                for key in unknown {
+                    self.unknown_key_of(key, format!("the dependency `{name}`"), &DEPENDENCY_KEYS);
+                }
+                Ok(dependency)
+            }
+            (None, Some(key)) => Err(self.repository(name, *key)),
+            (None, None) => Err(self.error(
+                value,
+                format!("the dependency `{name}` has no `path`"),
+                format!(
+                    "write `{name} = {{ path = \"deps/{name}\" }}` with its folder, or run `aic pkg install {name}`, which gets it from a registry and writes this line"
+                ),
+            )),
+        }
+    }
+
+    fn dependency_path(&self, name: &str, value: Text) -> Result<String, Diagnostic> {
+        let path = self.string(value)?;
+        if is_address(&path) {
+            Err(self.repository(name, value))
+        } else {
+            Ok(path)
+        }
+    }
+
+    fn repository(&self, name: &str, at: Text) -> Diagnostic {
+        self.error(
+            at,
+            format!("the dependency `{name}` is in a repository, and `aic` gets no package from there"),
+            format!(
+                "get the repository into a folder and write `{name} = {{ path = \"deps/{name}\" }}`; a git submodule keeps its version"
+            ),
+        )
+    }
+
+    fn unknown_section(&mut self, name: Text) {
+        let help = match name.text.split_once('.') {
+            _ if name.text == "workspace" => {
+                "a workspace has its members in `aic.workspace.toml`".to_string()
+            }
+            Some(("dependencies", dependency)) => {
+                format!("write `{dependency} = {{ path = \"...\" }}` in `[dependencies]`")
+            }
+            _ => "the sections are `[package]`, `[dependencies]`, `[native]` and `[metrics]`"
+                .to_string(),
+        };
+        let near = closest_name(name.text, SECTIONS.map(|(section, _)| section));
+        let message = format!("unknown section `[{}]`: its lines do nothing", name.text);
+        self.unknown(name, message, near, help);
+    }
+
+    fn unknown_key(&mut self, section: &str, key: Text) {
+        match keys_of(section) {
+            Some(keys) => self.unknown_key_of(key, format!("`[{section}]`"), keys),
+            None => {
+                let message = format!("the key `{}` is in no section: it does nothing", key.key());
+                let help = "put it below `[package]` or another section".to_string();
+                self.unknown(key, message, None, help);
+            }
+        }
+    }
+
+    fn unknown_key_of(&mut self, key: Text, place: String, keys: &[&str]) {
+        let message = format!("unknown key `{}` in {place}: it does nothing", key.key());
+        let known = keys
+            .iter()
+            .map(|key| format!("`{key}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let near = closest_name(key.key(), keys.iter().copied());
+        self.unknown(key, message, near, format!("the keys are {known}"));
+    }
+
+    fn unknown(&mut self, at: Text, message: String, near: Option<String>, help: String) {
+        let warning = Diagnostic::warning("E2129", message, self.file, at.span());
+        self.warnings.push(match near {
+            Some(near) => warning
+                .with_help(format!("did you mean `{near}`?"))
+                .with_fix(SuggestedFix {
+                    message: format!("write `{near}`"),
+                    replacement: Some(near),
+                    start: Some(at.start),
+                    end: Some(at.end()),
+                }),
+            None => warning.with_help(help),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_string_keeps_the_signs_that_have_a_meaning_outside() {
+        let text = "[package]\r\nname = \"a = #[1], b\" # c\r\n\r\n  \"main\"=\" x \"\n";
+        let name = value_of(text, "package", "name").expect("name");
+        assert_eq!(name.text, "\"a = #[1], b\"");
+        assert_eq!(&text[name.start..name.end()], name.text);
+
+        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        assert_eq!(manifest.package_name, "a = #[1], b");
+        assert_eq!(manifest.main, " x ");
+        assert!(manifest.warnings.is_empty(), "{:?}", manifest.warnings);
+        assert!(value_of(text, "native", "name").is_none());
+    }
+
+    #[test]
+    fn a_list_and_a_dependency_can_have_commas_in_their_strings() {
+        let text = "[native]\nlibs = [\"a,b\", \"c\",]\nobjects = []\n[dependencies]\n\
+                    \"corp/x\" = { path = \"deps/a, b\", resolved_version = \"1.0.0\" }\n";
+        let manifest = parse_manifest(text, Path::new("aic.toml"), "aic.toml").expect("manifest");
+        assert_eq!(manifest.native.libs, ["a,b", "c"]);
+        assert!(manifest.native.objects.is_empty());
+        let dependency = &manifest.dependencies[0];
+        assert_eq!(dependency.name, "corp/x");
+        assert_eq!(dependency.path, "deps/a, b");
+        assert_eq!(dependency.resolved_version.as_deref(), Some("1.0.0"));
+    }
+}

@@ -48,6 +48,7 @@ use aicore::package_registry::{
 use aicore::package_workflow::{
     compute_package_checksum_for_path, generate_and_write_lockfile, metrics_thresholds_for_input,
     native_link_config, workspace_build_plan, workspace_manifest_path, NativeLinkConfig,
+    PackageDiagnostic,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -1044,10 +1045,16 @@ fn main() {
     };
     let exit = match result {
         Ok(code) => code,
-        Err(err) => {
-            eprintln!("internal error: {err:#}");
-            EXIT_INTERNAL_ERROR
-        }
+        Err(err) => match err.downcast_ref::<PackageDiagnostic>() {
+            Some(PackageDiagnostic(diagnostic)) => {
+                eprint!("{}", diagnostics_pretty(std::slice::from_ref(diagnostic)));
+                EXIT_DIAGNOSTIC_ERROR
+            }
+            None => {
+                eprintln!("internal error: {err:#}");
+                EXIT_INTERNAL_ERROR
+            }
+        },
     };
     std::process::exit(exit);
 }
@@ -2282,26 +2289,9 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 resolve_project_root(&path)
             };
-            match generate_and_write_lockfile(&root) {
-                Ok(lock_path) => {
-                    println!("generated {}", lock_path.display());
-                    EXIT_OK
-                }
-                // An invalid workspace (`E2125`) is the user's to fix, not
-                // an internal error.
-                Err(err) => {
-                    match err.downcast_ref::<aicore::package_workflow::LockfileDiagnostic>() {
-                        Some(diagnostic) => {
-                            eprint!(
-                                "{}",
-                                diagnostics_pretty(std::slice::from_ref(&diagnostic.0))
-                            );
-                            EXIT_DIAGNOSTIC_ERROR
-                        }
-                        None => return Err(err),
-                    }
-                }
-            }
+            let lock_path = generate_and_write_lockfile(&root)?;
+            println!("generated {}", lock_path.display());
+            EXIT_OK
         }
         Command::Pkg { command } => match command {
             PkgCommand::Publish {

@@ -23,7 +23,7 @@ use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
 use crate::package_loader::{LoadOptions, Sources, ON_DISK};
-use crate::package_workflow::{native_link_config, NativeLinkConfig};
+use crate::package_workflow::{native_link_config, NativeLinkConfig, PackageDiagnostic};
 use crate::program_tests::{self, Additions};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
@@ -291,7 +291,11 @@ fn run_frontend_passes(
     sources: &Sources,
     tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
-    let entry = package_loader::resolve_entry_path(path)?;
+    let entry = match package_loader::resolve_entry_path(path) {
+        // The load below reports the error of the manifest.
+        Err(err) if err.is::<PackageDiagnostic>() => path.join("aic.toml"),
+        entry => entry?,
+    };
     let file = machine_paths::canonical_machine_path(&entry);
     let mut timings = FrontendTimings::default();
     let load_started = Instant::now();

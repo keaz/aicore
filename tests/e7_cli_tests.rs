@@ -9915,6 +9915,250 @@ fn expect_package_diagnostic(output: &std::process::Output, code: &str) -> Value
         .unwrap_or_else(|| panic!("missing {code} in {diags:#}"))
 }
 
+/// `code line:column message` of each diagnostic that `aic check` gives for a project
+/// with this manifest.
+fn check_manifest(manifest: &str) -> Vec<String> {
+    let project = tempdir().expect("project");
+    let file = project.path().join("aic.toml");
+    fs::create_dir_all(project.path().join("src")).expect("mkdir src");
+    fs::write(&file, manifest).expect("write manifest");
+    fs::write(
+        project.path().join("src/main.aic"),
+        "fn main() -> Int { 0 }\n",
+    )
+    .expect("write main");
+    let root = project.path().to_str().expect("path");
+    let output = run_aic(&["check", root, "--json"]);
+    let diags: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|err| panic!("{manifest}: {err}: {output:?}"));
+    let diags = diags.as_array().expect("diagnostics array");
+    let has_error = diags.iter().any(|diag| diag["severity"] == "error");
+    assert_eq!(
+        output.status.code(),
+        Some(i32::from(has_error)),
+        "{manifest}"
+    );
+    diags
+        .iter()
+        .map(|diag| {
+            let span = &diag["spans"][0];
+            let shown = PathBuf::from(span["file"].as_str().expect("file"));
+            assert_eq!(shown, fs::canonicalize(&file).expect("real path"));
+            format!(
+                "{} {}:{} {}",
+                diag["code"].as_str().expect("code"),
+                span["start_line"],
+                span["start_column"],
+                diag["message"].as_str().expect("message")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
+    // `aic check` said nothing about them (defect 114).
+    let manifest = concat!(
+        "[package] # the package\n",
+        "name = \"app#1\" # `#` can be in a string\n",
+        "\"version\" = \"0.1.0\"\n",
+        "mian = \"src/main.aic\"\n",
+        "[dependecies]\n",
+        "util = \"deps/util\"\n",
+        "[tool.other]\n",
+        "list = [\n",
+        "  \"a\",\n",
+        "]\n",
+        "[dependencies.net]\n",
+        "[[bin]]\n",
+        "[metrics]\n",
+        "max_line = 3\n",
+        "[native]\n",
+        "search = [\"lib,1\", \"lib2\",]\n",
+        "[dependencies]\n",
+        "json = { path = \"deps/a,b\", optional = true }\n",
+    );
+    assert_eq!(
+        check_manifest(manifest),
+        [
+            "E2129 4:1 unknown key `mian` in `[package]`: it does nothing",
+            "E2129 5:2 unknown section `[dependecies]`: its lines do nothing",
+            "E2129 7:2 unknown section `[tool.other]`: its lines do nothing",
+            "E2129 11:2 unknown section `[dependencies.net]`: its lines do nothing",
+            "E2129 12:2 unknown section `[[bin]]`: its lines do nothing",
+            "E2129 14:1 unknown key `max_line` in `[metrics]`: it does nothing",
+            "E2129 18:29 unknown key `optional` in the dependency `json`: it does nothing",
+        ]
+    );
+    assert_eq!(
+        check_manifest("name = \"app\"\n"),
+        ["E2129 1:1 the key `name` is in no section: it does nothing"]
+    );
+
+    // The other commands work, and `aic lock` writes its file.
+    let project = tempdir().expect("project");
+    write_pkg_project(
+        project.path(),
+        "app",
+        "0.1.0",
+        "app",
+        "fn main() -> Int { 0 }",
+    );
+    let file = project.path().join("aic.toml");
+    let text = fs::read_to_string(&file).expect("read manifest") + "\n[targets]\n";
+    fs::write(&file, text).expect("write manifest");
+    let root = project.path().to_str().expect("path");
+    for command in ["check", "run", "lock"] {
+        let output = run_aic(&[command, root]);
+        assert_eq!(output.status.code(), Some(0), "{command}: {output:?}");
+    }
+    let output = run_aic(&["check", root]);
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(shown.contains("warning[E2129]"), "{shown}");
+}
+
+#[test]
+fn a_manifest_line_that_aic_cannot_use_is_an_error() {
+    // Each of them was an internal error, or `aic` said nothing (defects 114, 116).
+    for (manifest, expected) in [
+        (
+            "[package]\nname = app\n",
+            "E2128 2:8 expected a string in quotes, found `app`",
+        ),
+        ("[package\n", "E2128 1:1 `[package` is no line of a manifest"),
+        (
+            "[native]\nlibs = [\n  \"z\",\n]\n",
+            "E2128 2:8 expected a list of strings, found `[`",
+        ),
+        (
+            "[metrics]\nmax_lines = \"3\"\n",
+            "E2128 2:13 expected a number, found `\"3\"`",
+        ),
+        (
+            "[dependencies]\nutil = { version = \"1.0.0\" }\n",
+            "E2128 2:8 the dependency `util` has no `path`",
+        ),
+        (
+            "[dependencies]\nutil = { path }\n",
+            "E2128 2:10 `path` is no field of a dependency",
+        ),
+        (
+            "[dependencies]\nutil = { git = \"https://example.com/util\", tag = \"v1\" }\n",
+            "E2128 2:10 the dependency `util` is in a repository, and `aic` gets no package from there",
+        ),
+        (
+            "[dependencies]\nutil = { path = \"https://example.com/util\" }\n",
+            "E2128 2:17 the dependency `util` is in a repository, and `aic` gets no package from there",
+        ),
+        (
+            "[dependencies]\nutil = \"git@example.com:util\"\n",
+            "E2128 2:8 the dependency `util` is in a repository, and `aic` gets no package from there",
+        ),
+    ] {
+        assert_eq!(check_manifest(manifest), [expected], "{manifest}");
+    }
+
+    let project = tempdir().expect("project");
+    write_pkg_project(
+        project.path(),
+        "app",
+        "0.1.0",
+        "app",
+        "fn main() -> Int { 0 }",
+    );
+    let file = project.path().join("aic.toml");
+    let text = fs::read_to_string(&file).expect("read manifest");
+    let text = text + "\n[dependencies]\nutil = { git = \"https://example.com/util\" }\n";
+    fs::write(&file, text).expect("write manifest");
+    let root = project.path().to_str().expect("path");
+    for command in ["check", "build", "run", "ir", "lock"] {
+        let output = run_aic(&[command, root]);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let shown =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert!(shown.contains("error[E2128]"), "{command}: {shown}");
+        assert!(!shown.contains("internal error"), "{command}: {shown}");
+    }
+}
+
+#[test]
+fn a_package_can_name_the_version_of_aic_that_it_needs() {
+    for fitting in [">=0.1.0", "^0.1.0", "*", ">=0.1.0,<9.0.0"] {
+        let manifest = format!("[package]\naic = \"{fitting}\"\n");
+        assert_eq!(check_manifest(&manifest), [""; 0], "{fitting}");
+    }
+    assert_eq!(
+        check_manifest("[package]\naic = \">=9.0\"\n"),
+        ["E2128 2:7 invalid semantic version '9.0'"]
+    );
+    // It is the first error, because a newer `aic` can know the other line.
+    let version = env!("CARGO_PKG_VERSION");
+    let message = |line: u32| {
+        format!("E2130 {line}:7 this package needs `aic` in version `>=9.0.0`, and this is `aic` {version}")
+    };
+    assert_eq!(
+        check_manifest("[package]\nname = app\naic = \">=9.0.0\"\n"),
+        [message(3)]
+    );
+
+    // A dependency says it too, and a package of a registry and a member of a workspace.
+    let dir = tempdir().expect("dir");
+    let registry = tempdir().expect("registry");
+    let (app, util) = write_dependency_pair(dir.path());
+    let app_arg = app.to_str().expect("app path");
+    let registry_arg = registry.path().to_str().expect("registry path");
+    let publish = |json: &[&str]| {
+        let util = util.to_str().expect("util path");
+        run_aic(&[&["pkg", "publish", util, "--registry", registry_arg], json].concat())
+    };
+    let published = publish(&[]);
+    assert_eq!(published.status.code(), Some(0), "{published:?}");
+
+    let file = util.join("aic.toml");
+    let text = fs::read_to_string(&file).expect("read manifest");
+    let newer = text.replacen("[package]\n", "[package]\naic = \">=9.0.0\"\n", 1);
+    fs::write(&file, &newer).expect("write manifest");
+    expect_package_diagnostic(&publish(&["--json"]), "E2130");
+
+    let stored = registry.path().join("packages/util_pkg/0.1.0");
+    let checksum =
+        || aicore::package_workflow::compute_package_checksum_for_path(&stored).expect("checksum");
+    let old = checksum();
+    fs::write(stored.join("aic.toml"), &newer).expect("write stored manifest");
+    let index = registry.path().join("index/util_pkg.json");
+    let entry = fs::read_to_string(&index).expect("read index");
+    assert!(entry.contains(&old), "{entry}");
+    fs::write(&index, entry.replace(&old, &checksum())).expect("write index");
+    let manifest = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    let install = run_aic(&[
+        "pkg",
+        "install",
+        "util_pkg@^0.1.0",
+        "--path",
+        app_arg,
+        "--registry",
+        registry_arg,
+        "--json",
+    ]);
+    expect_package_diagnostic(&install, "E2130");
+    // Nothing is written.
+    assert!(!app.join("deps").exists());
+    let after = fs::read_to_string(app.join("aic.toml")).expect("read manifest");
+    assert_eq!(after, manifest);
+
+    add_util_dependency(&app);
+    let diag = expect_package_diagnostic(&run_aic(&["check", app_arg, "--json"]), "E2130");
+    let shown = PathBuf::from(diag["spans"][0]["file"].as_str().expect("file"));
+    assert_eq!(shown, fs::canonicalize(&file).expect("real path"));
+
+    let workspace = "[workspace]\nmembers = [\"app\", \"util\"]\n";
+    fs::write(dir.path().join("aic.workspace.toml"), workspace).expect("write workspace");
+    let root = dir.path().to_str().expect("path");
+    expect_package_diagnostic(&run_aic(&["check", root, "--json"]), "E2130");
+    let lock = run_aic(&["lock", root]);
+    assert_eq!(lock.status.code(), Some(1), "{lock:?}");
+}
+
 fn write_dependency_pair(root: &std::path::Path) -> (PathBuf, PathBuf) {
     let app = root.join("app");
     let util = root.join("util");
@@ -10217,16 +10461,16 @@ fn package_diagnostic_e2111_registry_manifest_missing_or_malformed() {
         registry_arg,
         "--json",
     ]);
-    let diag = expect_package_diagnostic(&publish_unquoted, "E2111");
-    let message = diag["message"].as_str().expect("message");
-    assert!(
-        message.starts_with("expected quoted string at ") && message.ends_with("aic.toml:2"),
+    let diag = expect_package_diagnostic(&publish_unquoted, "E2128");
+    assert_eq!(
+        diag["message"], "expected a string in quotes, found `manifest_lib`",
         "{diag:#}"
     );
+    assert_eq!(diag["spans"][0]["start"], 17, "{diag:#}");
     let text = run_aic(&["pkg", "publish", package_arg, "--registry", registry_arg]);
     assert_eq!(text.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&text.stdout).contains("error[E2111]"),
+        String::from_utf8_lossy(&text.stdout).contains("error[E2128]"),
         "stdout={}",
         String::from_utf8_lossy(&text.stdout)
     );
@@ -10733,15 +10977,10 @@ fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
 
     fs::write(app.join("aic.toml"), "[package]\nname = rel_entry\n").expect("break manifest");
     for (cwd, path, shown) in [
-        ("app", "src/main.aic", "aic.toml:2".to_string()),
-        ("app/src", "main.aic", format!("{real}/aic.toml:2")),
+        ("app", "src/main.aic", "aic.toml".to_string()),
+        ("app/src", "main.aic", format!("{real}/aic.toml")),
     ] {
-        let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
-        assert_eq!(out.status.code(), Some(3), "({cwd}) {path}: {out:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stderr).trim(),
-            format!("internal error: expected quoted string at {shown}")
-        );
+        assert_eq!(files_of(cwd, &["check", path, "--json"], "E2128"), [shown]);
     }
 }
 

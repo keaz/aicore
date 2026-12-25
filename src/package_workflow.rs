@@ -14,6 +14,8 @@ use crate::metrics::MetricsThresholds;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
 
+pub(crate) mod manifest;
+
 const LOCKFILE_NAME: &str = "aic.lock";
 const WORKSPACE_MANIFEST_NAME: &str = "aic.workspace.toml";
 const CACHE_DIR_NAME: &str = ".aic-cache";
@@ -39,6 +41,8 @@ pub struct Manifest {
     pub dependencies: Vec<ManifestDependency>,
     pub native: NativeLinkConfig,
     pub metrics: MetricsThresholds,
+    /// The keys and sections that `aic` does not know.
+    pub warnings: Vec<Diagnostic>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +132,10 @@ pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<W
         return Ok(None);
     }
     let text = fs::read_to_string(&path)?;
-    Ok(Some(parse_workspace_manifest(&text, &path)?))
+    let shown = path.to_string_lossy();
+    let manifest =
+        manifest::parse_workspace_manifest(&text, &shown).map_err(PackageDiagnostic::from)?;
+    Ok(Some(manifest))
 }
 
 pub fn workspace_build_plan(
@@ -136,13 +143,15 @@ pub fn workspace_build_plan(
 ) -> Result<Option<WorkspaceBuildPlan>, Diagnostic> {
     let workspace_root = canonical_or_self(workspace_root.to_path_buf());
     let Some(manifest) = read_workspace_manifest(&workspace_root).map_err(|err| {
-        Diagnostic::error(
-            "E2125",
-            format!("failed to read workspace manifest: {err}"),
-            &workspace_manifest_path(&workspace_root).to_string_lossy(),
-            Span::new(0, 0),
-        )
-        .with_help("fix aic.workspace.toml and retry")
+        diagnostic_of(err, |err| {
+            Diagnostic::error(
+                "E2125",
+                format!("failed to read workspace manifest: {err}"),
+                &workspace_manifest_path(&workspace_root).to_string_lossy(),
+                Span::new(0, 0),
+            )
+            .with_help("fix aic.workspace.toml and retry")
+        })
     })?
     else {
         return Ok(None);
@@ -183,16 +192,18 @@ fn build_workspace_plan(
 
         let member_root = canonical_or_self(workspace_root.join(member_path));
         let Some(member_manifest) = read_manifest(&member_root).map_err(|err| {
-            Diagnostic::error(
-                "E2125",
-                format!(
-                    "failed to read workspace member manifest '{}': {err}",
-                    member_root.display()
-                ),
-                &workspace_manifest_path(workspace_root).to_string_lossy(),
-                Span::new(0, 0),
-            )
-            .with_help("each workspace member must contain a valid aic.toml")
+            diagnostic_of(err, |err| {
+                Diagnostic::error(
+                    "E2125",
+                    format!(
+                        "failed to read workspace member manifest '{}': {err}",
+                        member_root.display()
+                    ),
+                    &workspace_manifest_path(workspace_root).to_string_lossy(),
+                    Span::new(0, 0),
+                )
+                .with_help("each workspace member must contain a valid aic.toml")
+            })
         })?
         else {
             return Err(Diagnostic::error(
@@ -458,6 +469,7 @@ pub fn resolve_dependency_context(
             lockfile_used,
         });
     };
+    diagnostics.extend(manifest.warnings.iter().cloned());
 
     let workspace_context = match workspace_context_for_project(&project_root) {
         Ok(context) => context,
@@ -578,6 +590,18 @@ pub fn resolve_dependency_context(
                         )
                         .with_help("run `aic lock` online to refresh the corrupted cache entry"),
                     );
+                    continue;
+                }
+                // `aic lock` read this manifest with the `aic` of that day.
+                if let Err(err) = read_manifest(&cache_root) {
+                    diagnostics.push(diagnostic_of(err, |err| {
+                        Diagnostic::error(
+                            "E2109",
+                            format!("the cached dependency '{}' cannot be read: {err}", dep.name),
+                            &shown(&cache_root),
+                            Span::new(0, 0),
+                        )
+                    }));
                     continue;
                 }
                 roots.insert(cache_root);
@@ -745,25 +769,41 @@ pub fn generate_and_write_lockfile(project_root: &Path) -> anyhow::Result<PathBu
     Ok(lock_path)
 }
 
-/// A workspace diagnostic (such as `E2125`) that stops lockfile generation.
-/// It displays as `error[CODE]: message`; `aic lock` reports it as a
-/// diagnostic (exit 1) instead of an internal error.
+/// An error in a manifest, a lockfile or a workspace. The user has to fix the file, so
+/// a command reports the diagnostic and exits with 1; it is no internal error.
 #[derive(Debug, Clone)]
-pub struct LockfileDiagnostic(pub Diagnostic);
+pub struct PackageDiagnostic(pub Box<Diagnostic>);
 
-impl std::fmt::Display for LockfileDiagnostic {
+impl From<Diagnostic> for PackageDiagnostic {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self(Box::new(diagnostic))
+    }
+}
+
+impl std::fmt::Display for PackageDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "error[{}]: {}", self.0.code, self.0.message)
     }
 }
 
-impl std::error::Error for LockfileDiagnostic {}
+impl std::error::Error for PackageDiagnostic {}
+
+/// The diagnostic in `err`, or the one that `otherwise` makes for another error.
+pub(crate) fn diagnostic_of(
+    err: anyhow::Error,
+    otherwise: impl FnOnce(anyhow::Error) -> Diagnostic,
+) -> Diagnostic {
+    match err.downcast::<PackageDiagnostic>() {
+        Ok(PackageDiagnostic(diagnostic)) => *diagnostic,
+        Err(err) => otherwise(err),
+    }
+}
 
 pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
     let project_root = canonical_or_self(project_root.to_path_buf());
     if let Some(workspace_root) = find_workspace_root(&project_root) {
-        if let Some(plan) = workspace_build_plan(&workspace_root)
-            .map_err(|diag| anyhow::Error::new(LockfileDiagnostic(diag)))?
+        if let Some(plan) =
+            workspace_build_plan(&workspace_root).map_err(PackageDiagnostic::from)?
         {
             if project_root == workspace_root
                 || plan
@@ -771,8 +811,9 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
                     .iter()
                     .any(|member| member.root == project_root)
             {
-                return generate_workspace_lockfile_from_plan(&plan)
-                    .map_err(|diag| anyhow::Error::new(LockfileDiagnostic(diag)));
+                let lock = generate_workspace_lockfile_from_plan(&plan)
+                    .map_err(PackageDiagnostic::from)?;
+                return Ok(lock);
             }
         }
     }
@@ -791,7 +832,9 @@ pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
     }
     let text = fs::read_to_string(&path)?;
     let shown = message_path(written_root, &project_root, &path);
-    Ok(Some(parse_manifest(&text, &path, Path::new(&shown))?))
+    let manifest =
+        manifest::parse_manifest(&text, &path, &shown).map_err(PackageDiagnostic::from)?;
+    Ok(Some(manifest))
 }
 
 pub fn metrics_thresholds_for_input(input: &Path) -> anyhow::Result<MetricsThresholds> {
@@ -873,16 +916,18 @@ fn generate_workspace_lockfile_from_plan(
 
     for member in &plan.members {
         let Some(member_manifest) = read_manifest(&member.root).map_err(|err| {
-            Diagnostic::error(
-                "E2125",
-                format!(
-                    "failed to read workspace member manifest '{}': {err}",
-                    member.root.display()
-                ),
-                &workspace_manifest_path(&plan.root).to_string_lossy(),
-                Span::new(0, 0),
-            )
-            .with_help("workspace members must have valid aic.toml manifests")
+            diagnostic_of(err, |err| {
+                Diagnostic::error(
+                    "E2125",
+                    format!(
+                        "failed to read workspace member manifest '{}': {err}",
+                        member.root.display()
+                    ),
+                    &workspace_manifest_path(&plan.root).to_string_lossy(),
+                    Span::new(0, 0),
+                )
+                .with_help("workspace members must have valid aic.toml manifests")
+            })
         })?
         else {
             return Err(Diagnostic::error(
@@ -900,16 +945,18 @@ fn generate_workspace_lockfile_from_plan(
         let member_lock =
             generate_lockfile_from_manifest(&plan.root, &member.root, &member_manifest).map_err(
                 |err| {
-                    Diagnostic::error(
-                        "E2125",
-                        format!(
-                    "failed to compute lockfile dependencies for workspace member '{}': {err}",
-                    member.name
-                ),
-                        &workspace_manifest_path(&plan.root).to_string_lossy(),
-                        Span::new(0, 0),
-                    )
-                    .with_help("check package dependency paths and manifest syntax")
+                    diagnostic_of(err, |err| {
+                        Diagnostic::error(
+                            "E2125",
+                            format!(
+                        "failed to compute lockfile dependencies for workspace member '{}': {err}",
+                        member.name
+                    ),
+                            &workspace_manifest_path(&plan.root).to_string_lossy(),
+                            Span::new(0, 0),
+                        )
+                        .with_help("check package dependency paths and manifest syntax")
+                    })
                 },
             )?;
 
@@ -1042,230 +1089,6 @@ fn collect_dependency_nodes(
     }
 
     Ok(())
-}
-
-/// Parses `aic.toml`; errors print `shown` for its path.
-fn parse_manifest(text: &str, path: &Path, shown: &Path) -> anyhow::Result<Manifest> {
-    let mut section = String::new();
-    let mut package_name: Option<String> = None;
-    let mut main: Option<String> = None;
-    let mut dependencies = Vec::new();
-    let mut native = NativeLinkConfig::default();
-    let mut metrics = MetricsThresholds::default();
-
-    for (line_no, raw_line) in text.lines().enumerate() {
-        let line = raw_line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-
-        let Some((raw_key, raw_value)) = line.split_once('=') else {
-            continue;
-        };
-
-        let key = raw_key.trim();
-        let value = raw_value.trim();
-
-        if section == "package" {
-            match key {
-                "name" => package_name = Some(parse_string(value, shown, line_no + 1)?),
-                "main" => main = Some(parse_string(value, shown, line_no + 1)?),
-                _ => {}
-            }
-            continue;
-        }
-
-        if section == "dependencies" {
-            let (dep_path, resolved_version, source_provenance) = if value.starts_with('{') {
-                parse_inline_dependency_fields(value, shown, line_no + 1)?
-            } else {
-                (parse_string(value, shown, line_no + 1)?, None, None)
-            };
-            dependencies.push(ManifestDependency {
-                name: key.to_string(),
-                path: dep_path,
-                resolved_version,
-                source_provenance,
-            });
-            continue;
-        }
-
-        if section == "native" {
-            match key {
-                "libs" => native.libs = parse_string_list(value, shown, line_no + 1)?,
-                "search" | "search_paths" => {
-                    native.search_paths = parse_string_list(value, shown, line_no + 1)?
-                }
-                "objects" => native.objects = parse_string_list(value, shown, line_no + 1)?,
-                _ => {}
-            }
-            continue;
-        }
-
-        if section == "metrics" {
-            match key {
-                "max_cyclomatic" => {
-                    metrics.max_cyclomatic = Some(parse_u32(value, shown, line_no + 1)?)
-                }
-                "max_cognitive" => {
-                    metrics.max_cognitive = Some(parse_u32(value, shown, line_no + 1)?)
-                }
-                "max_lines" => metrics.max_lines = Some(parse_u32(value, shown, line_no + 1)?),
-                "max_params" => metrics.max_params = Some(parse_u32(value, shown, line_no + 1)?),
-                "max_nesting_depth" => {
-                    metrics.max_nesting_depth = Some(parse_u32(value, shown, line_no + 1)?)
-                }
-                _ => {}
-            }
-        }
-    }
-
-    dependencies.sort();
-    dependencies.dedup();
-    native.libs.sort();
-    native.libs.dedup();
-    native.search_paths.sort();
-    native.search_paths.dedup();
-    native.objects.sort();
-    native.objects.dedup();
-
-    let package_name = package_name.unwrap_or_else(|| {
-        path.parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("package")
-            .to_string()
-    });
-
-    Ok(Manifest {
-        package_name,
-        main: main.unwrap_or_else(|| "src/main.aic".to_string()),
-        dependencies,
-        native,
-        metrics,
-    })
-}
-
-fn parse_workspace_manifest(text: &str, path: &Path) -> anyhow::Result<WorkspaceManifest> {
-    let mut section = String::new();
-    let mut members: Vec<String> = Vec::new();
-
-    for (line_no, raw_line) in text.lines().enumerate() {
-        let line = raw_line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-
-        if section != "workspace" {
-            continue;
-        }
-
-        let Some((raw_key, raw_value)) = line.split_once('=') else {
-            continue;
-        };
-        let key = raw_key.trim();
-        let value = raw_value.trim();
-        if key == "members" {
-            members = parse_string_list(value, path, line_no + 1)?;
-        }
-    }
-
-    members.sort();
-    members.dedup();
-    Ok(WorkspaceManifest { members })
-}
-
-fn parse_inline_dependency_fields(
-    value: &str,
-    path: &Path,
-    line_no: usize,
-) -> anyhow::Result<(String, Option<String>, Option<String>)> {
-    let inner = value.trim();
-    if !inner.starts_with('{') || !inner.ends_with('}') {
-        anyhow::bail!(
-            "invalid dependency table at {}:{} (expected {{ path = \"...\", ... }})",
-            path.display(),
-            line_no
-        );
-    }
-    let inner = inner[1..inner.len() - 1].trim();
-    let mut dep_path = None;
-    let mut resolved_version = None;
-    let mut source_provenance = None;
-    for part in inner.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        let Some((key, value)) = part.split_once('=') else {
-            continue;
-        };
-        let key = key.trim();
-        let parsed = parse_string(value.trim(), path, line_no)?;
-        match key {
-            "path" => dep_path = Some(parsed),
-            "resolved_version" => resolved_version = Some(parsed),
-            "source_provenance" => source_provenance = Some(parsed),
-            _ => {}
-        }
-    }
-    let Some(dep_path) = dep_path else {
-        anyhow::bail!(
-            "dependency table missing `path` at {}:{}",
-            path.display(),
-            line_no
-        );
-    };
-    Ok((dep_path, resolved_version, source_provenance))
-}
-
-fn parse_string(value: &str, path: &Path, line_no: usize) -> anyhow::Result<String> {
-    let value = value.trim();
-    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        return Ok(value[1..value.len() - 1].to_string());
-    }
-    anyhow::bail!("expected quoted string at {}:{}", path.display(), line_no)
-}
-
-fn parse_u32(value: &str, path: &Path, line_no: usize) -> anyhow::Result<u32> {
-    value.trim().parse::<u32>().map_err(|_| {
-        anyhow::anyhow!(
-            "expected unsigned integer at {}:{}",
-            path.display(),
-            line_no
-        )
-    })
-}
-
-fn parse_string_list(value: &str, path: &Path, line_no: usize) -> anyhow::Result<Vec<String>> {
-    let value = value.trim();
-    if !value.starts_with('[') || !value.ends_with(']') {
-        anyhow::bail!(
-            "expected string array literal at {}:{} (for example [\"foo\", \"bar\"])",
-            path.display(),
-            line_no
-        );
-    }
-    let inner = value[1..value.len() - 1].trim();
-    if inner.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for part in inner.split(',') {
-        let item = parse_string(part.trim(), path, line_no)?;
-        out.push(item);
-    }
-    Ok(out)
 }
 
 fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {

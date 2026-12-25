@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use crate::diagnostics::Diagnostic;
 use crate::machine_paths;
 use crate::package_workflow::{
-    compute_package_checksum_for_path, generate_and_write_lockfile, is_part_of_package,
+    compute_package_checksum_for_path, diagnostic_of, generate_and_write_lockfile,
+    is_part_of_package, manifest, read_manifest,
 };
 use crate::span::Span;
 
@@ -160,7 +161,7 @@ struct PackageMeta {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct SemVer {
+pub(crate) struct SemVer {
     major: u64,
     minor: u64,
     patch: u64,
@@ -173,7 +174,7 @@ impl fmt::Display for SemVer {
 }
 
 impl SemVer {
-    fn parse(input: &str) -> Result<Self, String> {
+    pub(crate) fn parse(input: &str) -> Result<Self, String> {
         let text = input.trim();
         let mut parts = text.split('.');
         let Some(major_raw) = parts.next() else {
@@ -265,13 +266,13 @@ impl Comparator {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct VersionReq {
+pub(crate) struct VersionReq {
     raw: String,
     comparators: Vec<Comparator>,
 }
 
 impl VersionReq {
-    fn parse(input: &str) -> Result<Self, String> {
+    pub(crate) fn parse(input: &str) -> Result<Self, String> {
         let raw = input.trim();
         if raw.is_empty() || raw == "*" {
             return Ok(Self {
@@ -350,7 +351,7 @@ impl VersionReq {
         })
     }
 
-    fn matches(&self, version: SemVer) -> bool {
+    pub(crate) fn matches(&self, version: SemVer) -> bool {
         self.comparators
             .iter()
             .all(|comparator| comparator.matches(version))
@@ -705,25 +706,23 @@ fn ensure_registry_layout(root: &Path) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn parse_manifest_string(
-    value: &str,
-    manifest_path: &Path,
-    line_no: usize,
-) -> Result<String, Diagnostic> {
-    let text = value.trim();
-    if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
-        return Ok(text[1..text.len() - 1].to_string());
-    }
-
-    Err(diag_with_help(
-        "E2111",
-        format!(
-            "expected quoted string at {}:{line_no}",
-            manifest_path.display()
-        ),
-        manifest_path,
-        "use TOML quoted string values in package metadata",
-    ))
+/// Checks the manifest in `project_root` before a command copies or writes files.
+fn check_manifest(project_root: &Path) -> Result<(), Diagnostic> {
+    let manifest_path = project_root.join("aic.toml");
+    read_manifest(project_root).map_err(|err| {
+        diagnostic_of(err, |err| {
+            diag_with_help(
+                "E2111",
+                format!(
+                    "failed to read manifest '{}': {err}",
+                    manifest_path.display()
+                ),
+                &manifest_path,
+                "ensure the project contains a readable aic.toml",
+            )
+        })
+    })?;
+    Ok(())
 }
 
 fn parse_package_meta(project_root: &Path) -> Result<PackageMeta, Diagnostic> {
@@ -740,37 +739,13 @@ fn parse_package_meta(project_root: &Path) -> Result<PackageMeta, Diagnostic> {
         )
     })?;
 
-    let mut section = String::new();
-    let mut name = None;
-    let mut version = None;
-
-    for (index, raw_line) in text.lines().enumerate() {
-        let line = raw_line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line[1..line.len() - 1].trim().to_string();
-            continue;
-        }
-
-        if section != "package" {
-            continue;
-        }
-
-        let Some((raw_key, raw_value)) = line.split_once('=') else {
-            continue;
-        };
-
-        let key = raw_key.trim();
-        let value = raw_value.trim();
-        match key {
-            "name" => name = Some(parse_manifest_string(value, &manifest_path, index + 1)?),
-            "version" => version = Some(parse_manifest_string(value, &manifest_path, index + 1)?),
-            _ => {}
-        }
-    }
+    check_manifest(project_root)?;
+    let value = |key| {
+        let value = manifest::value_of(&text, "package", key)?.text;
+        Some(value.trim_matches('"').to_string())
+    };
+    let name = value("name");
+    let version = value("version");
 
     let name = name.ok_or_else(|| {
         diag_with_help(
@@ -1735,6 +1710,7 @@ pub fn install_with_options(
             "run `aic init <dir>` or create aic.toml before installing packages",
         ));
     }
+    check_manifest(&project_root)?;
 
     let mut parsed = Vec::new();
     for spec in specs {
@@ -1938,6 +1914,8 @@ pub fn install_with_options(
             ));
         }
 
+        check_manifest(&resolved_source)?;
+
         let requirement = requirements
             .iter()
             .map(|r| r.requirement_raw.clone())
@@ -2012,12 +1990,14 @@ pub fn install_with_options(
     rewrite_dependencies_section(&manifest_path, &dep_updates)?;
 
     let lock_path = generate_and_write_lockfile(&project_root).map_err(|err| {
-        diag_with_help(
-            "E2116",
-            format!("failed to update lockfile after install: {err}"),
-            &project_root,
-            "fix manifest/dependency issues then re-run `aic pkg install`",
-        )
+        diagnostic_of(err, |err| {
+            diag_with_help(
+                "E2116",
+                format!("failed to update lockfile after install: {err}"),
+                &project_root,
+                "fix manifest/dependency issues then re-run `aic pkg install`",
+            )
+        })
     })?;
 
     Ok(InstallResult {

@@ -6,7 +6,7 @@ use crate::ast;
 use crate::diagnostics::Diagnostic;
 use crate::impl_heads;
 use crate::machine_paths;
-use crate::package_workflow::{resolve_dependency_context, PackageOptions};
+use crate::package_workflow::{resolve_dependency_context, PackageDiagnostic, PackageOptions};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
@@ -15,7 +15,7 @@ use crate::type_names;
 
 const ROOT_MODULE: &str = "<root>";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PackageLoadResult {
     pub program: Option<ast::Program>,
     pub diagnostics: Vec<Diagnostic>,
@@ -64,7 +64,27 @@ pub fn source_text(open: &Sources, file: &str) -> Option<String> {
 }
 
 /// Like [`load_entry_with_options`], with the text of `sources` for its files.
+///
+/// An error in the manifest or the lockfile gives a result with only this
+/// diagnostic, because the files of the program are not known then.
 pub fn load_entry_with_sources(
+    input: &Path,
+    options: LoadOptions,
+    sources: &Sources,
+) -> anyhow::Result<PackageLoadResult> {
+    match load(input, options, sources) {
+        Err(err) => match err.downcast::<PackageDiagnostic>() {
+            Ok(PackageDiagnostic(diagnostic)) => Ok(PackageLoadResult {
+                diagnostics: vec![*diagnostic],
+                ..PackageLoadResult::default()
+            }),
+            Err(err) => Err(err),
+        },
+        loaded => loaded,
+    }
+}
+
+fn load(
     input: &Path,
     options: LoadOptions,
     sources: &Sources,
