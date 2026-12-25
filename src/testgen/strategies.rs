@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use anyhow::{anyhow, bail};
 
-use super::render::{short, value_text, Home, Test};
+use super::render::{short, value_text, Home, Test, RECEIVER};
 use super::search::{edge, variant_of, Goal, Search, Subject, Tried, MAX_STEPS};
 use super::target::Target;
 use super::TestgenStrategy;
+use crate::ast::StructShape;
 use crate::contracts::calls::each_place;
 use crate::contracts::solver::evaluate::{is_part_of, Answer, End, Event, Value};
 use crate::contracts::solver::program::{Data, Type};
@@ -15,6 +16,7 @@ use crate::contracts::solver::{self, list, Verdict};
 use crate::contracts::text;
 use crate::ir;
 use crate::totality::{for_each_child, Child};
+use crate::type_names::written;
 
 /// The most tests for a target.
 const MAX_TESTS: usize = 32;
@@ -466,7 +468,13 @@ fn unreached_arms(
 fn expr_text(target: &Target, search: &Search, expr: &ir::Expr) -> String {
     match search.is_in_target(expr) {
         true => short(target.text(expr.span)),
-        false => short(&text::expr(expr)),
+        false => {
+            let text = text::expr(expr);
+            short(&match search.type_with_condition(expr) {
+                Some(def) => text::in_type(def, text),
+                None => text,
+            })
+        }
     }
 }
 
@@ -527,7 +535,10 @@ pub(super) fn struct_suite<'t>(
     let invariant = def
         .invariant
         .as_ref()
-        .ok_or_else(|| anyhow!("struct `{}` does not declare an invariant", def.name))?;
+        .ok_or_else(|| match def.shape.is_one_value() {
+            true => anyhow!("`{}` has no condition", def.name),
+            false => anyhow!("struct `{}` does not declare an invariant", def.name),
+        })?;
     let (name, ty) = target.own_type(&def.name);
     if !matches!(ty, Type::Data(_)) {
         bail!("`aic testgen` cannot make a value of the type `{name}`");
@@ -576,6 +587,20 @@ pub(super) fn struct_suite<'t>(
             condition_comment(target, &search, tried, &goal)
         });
         let mut lines = vec![target.binding("value", &name, value, false)];
+        if tried.is_accepted() && def.shape.is_one_value() {
+            // In the condition, `self` is the value inside.
+            let inside = match (def.shape, def.fields.first()) {
+                (StructShape::Refined, Some(field)) => {
+                    let base = target.program.name_with_id(field.ty, &target.type_args);
+                    format!(": {} = value", written(&base))
+                }
+                _ => " = value.0".to_string(),
+            };
+            lines.push(format!("let {RECEIVER}{inside};"));
+            lines.push(format!("assert({});", target.clause(invariant.span, &[])));
+            add("accepts", comment, false, lines);
+            continue;
+        }
         if tried.is_accepted() {
             lines.extend(
                 names
@@ -587,6 +612,10 @@ pub(super) fn struct_suite<'t>(
             continue;
         }
         add("rejects", comment.clone(), true, lines);
+        if def.shape.is_one_value() {
+            // No code can write to the value inside.
+            continue;
+        }
         // The same value after a write to one field.
         let write = search.tried.iter().filter(|it| it.is_accepted());
         let write = write.filter_map(|it| Some((&it.args[0], written_field(&it.args[0], value)?)));

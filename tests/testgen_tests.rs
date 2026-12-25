@@ -425,7 +425,8 @@ fn hidden(content: &str) -> String {
         let mut number = String::new();
         let mut is_in_text = false;
         for next in line.chars().chain(['\n']) {
-            let is_in_name = text.ends_with(|last: char| last.is_alphanumeric() || last == '_');
+            let is_in_name =
+                text.ends_with(|last: char| last.is_alphanumeric() || last == '_' || last == '.');
             is_in_text ^= next == '"' && !text.ends_with('\\');
             if is_value && !is_in_text && !is_in_name && (next.is_ascii_digit() || next == '-') {
                 number.push(next);
@@ -635,6 +636,51 @@ fn each_strategy_writes_files_that_fail_when_somebody_breaks_the_program() {
     );
 }
 
+/// The first and the last value of a condition are arguments of a function, and values for
+/// the tests of the type.
+#[test]
+fn a_condition_of_a_type_gives_edges() {
+    use TestgenStrategy::{Boundary, InvariantViolation};
+    let code = "type Port = Int where 1 <= self && self <= 65535;
+newtype Percent = pub Int where 0 <= self && self <= 100;
+fn next(port: Port) -> Int ensures result > port { port + 1 }
+fn rest(part: Percent) -> Percent { Percent(100 - part.0) }
+";
+    let shop = project(&format!("{code}fn main() -> Int {{ 0 }}\n"));
+    for (strategy, target, values, broken) in [
+        (
+            Boundary,
+            "function next",
+            &["Port(1)", "Port(65535)"][..],
+            ("port + 1 }", "port }"),
+        ),
+        (
+            InvariantViolation,
+            "type Port",
+            &["Port(0)", "Port(1)", "Port(65535)", "Port(65536)"],
+            ("1 <= self", "0 <= self"),
+        ),
+        (
+            InvariantViolation,
+            "newtype Percent",
+            &["Percent(-1)", "Percent(0)", "Percent(100)", "Percent(101)"],
+            ("self <= 100", "self <= 99"),
+        ),
+    ] {
+        let response = generated(shop.path(), strategy, target);
+        let content = &only_artifact(&response).content;
+        for value in values {
+            assert!(content.contains(value), "{value}: {content}");
+        }
+        assert_eq!(failing(code, content), Vec::<String>::new(), "{content}");
+        let changed = code.replacen(broken.0, broken.1, 1);
+        assert!(!failing(&changed, content).is_empty(), "{content}");
+    }
+    let response = generated(shop.path(), Boundary, "function rest");
+    let content = &only_artifact(&response).content;
+    assert!(content.contains("Percent(0)") && content.contains("Percent(100)"));
+}
+
 #[test]
 fn a_test_that_fails_now_says_that_the_function_is_wrong() {
     let project = project(
@@ -774,6 +820,7 @@ fn an_error_says_why_there_are_no_tests() {
         "import std.io;
 struct Plain { n: Int }
 struct Never { n: Int, m: Int } invariant n > m && n < m
+newtype Free = Int;
 fn secret(n: Int) -> Int requires n > 0 { n }
 fn never(n: Int, m: Int) -> Int requires n > m && n < m { n }
 fn call(work: Fn(Int) -> Int) -> Int { work(1) }
@@ -790,7 +837,7 @@ fn main() -> Int { 0 }
             InvariantViolation,
             "function plain",
             None,
-            "requires a struct target",
+            "requires a struct target, or a type with a condition",
         ),
         (
             ExhaustiveMatch,
@@ -814,6 +861,12 @@ fn main() -> Int { 0 }
             "struct Plain",
             None,
             "does not declare an invariant",
+        ),
+        (
+            InvariantViolation,
+            "newtype Free",
+            None,
+            "`Free` has no condition",
         ),
         (Boundary, "function nobody", None, "nobody"),
     ] {

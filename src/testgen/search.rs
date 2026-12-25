@@ -106,6 +106,9 @@ pub(super) struct Search<'p, 'c> {
     body: Parts,
     /// The contract of the subject itself.
     contract: Parts,
+    /// The types of the conditions of newtypes and refinement types, by the expressions
+    /// in them.
+    conditions: BTreeMap<ir::NodeId, &'p ir::StructDef>,
     pub(super) tried: Vec<Tried<'p>>,
     /// The best arguments for each goal.
     pub(super) found: BTreeMap<Goal, usize>,
@@ -137,6 +140,12 @@ impl<'p, 'c> Search<'p, 'c> {
         for clause in clauses.into_iter().flatten() {
             parts_of_expr(clause, &mut contract);
         }
+        let mut conditions = BTreeMap::new();
+        for (def, condition) in program.conditions() {
+            let mut parts = Parts::default();
+            parts_of_expr(condition, &mut parts);
+            conditions.extend(parts.nodes.into_iter().map(|node| (node, def)));
+        }
         Self {
             program,
             subject,
@@ -145,6 +154,7 @@ impl<'p, 'c> Search<'p, 'c> {
             seed,
             body,
             contract,
+            conditions,
             tried: Vec::new(),
             found: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -174,6 +184,11 @@ impl<'p, 'c> Search<'p, 'c> {
     /// Whether the target itself has `expr`, and not a function that it calls.
     pub(super) fn is_in_target(&self, expr: &ir::Expr) -> bool {
         self.body.nodes.contains(&expr.node) || self.contract.nodes.contains(&expr.node)
+    }
+
+    /// The newtype or refinement type whose condition has `expr`.
+    pub(super) fn type_with_condition(&self, expr: &ir::Expr) -> Option<&'p ir::StructDef> {
+        self.conditions.get(&expr.node).copied()
     }
 
     /// `args` with a value for each part that is not known.
@@ -249,6 +264,13 @@ impl<'p, 'c> Search<'p, 'c> {
             return goals;
         }
         goals.insert(Goal::Accepted);
+        if let Subject::Function(_) = self.subject {
+            // The first and the last value that a type allows.
+            let of_types = observed.invariants.iter();
+            let of_types = of_types.filter(|it| self.type_with_condition(it.clause).is_some());
+            let events = of_types.flat_map(|it| &observed.events[it.events.clone()]);
+            goals.extend(events.filter_map(|it| edge(it, true)));
+        }
         let are_different = are_different(&tried.args);
         if are_different {
             goals.insert(Goal::Different);

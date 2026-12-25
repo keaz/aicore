@@ -11,8 +11,8 @@ use crate::ownership::base_of;
 use crate::span::Span;
 use crate::type_names::written;
 
-/// The name of the receiver in a test.
-const RECEIVER: &str = "this";
+/// The name in a test for what a clause calls `self`.
+pub(super) const RECEIVER: &str = "this";
 
 /// A test function without the name of its target.
 #[derive(Clone)]

@@ -70,7 +70,10 @@ impl TestgenStrategy {
             Self::Boundary | Self::EffectCoverage => {
                 (target.kind == SymbolKind::Function, "a function target")
             }
-            Self::InvariantViolation => (target.kind == SymbolKind::Struct, "a struct target"),
+            Self::InvariantViolation => (
+                target.kind == SymbolKind::Struct,
+                "a struct target, or a type with a condition",
+            ),
             Self::ExhaustiveMatch => (
                 matches!(target.kind, SymbolKind::Function | SymbolKind::Enum),
                 "a function or enum target",
@@ -133,7 +136,8 @@ pub struct TestgenResponse {
 
 #[derive(Debug, Clone)]
 struct TargetSelector {
-    kind: Option<SymbolKind>,
+    /// The kinds that the target can have; all of them when there is none.
+    kinds: &'static [SymbolKind],
     name: String,
     module: Option<String>,
 }
@@ -448,13 +452,13 @@ fn parse_target_selector(tokens: &[String]) -> anyhow::Result<TargetSelector> {
         bail!("--for requires a non-empty target selector");
     }
 
-    let (kind, raw_name) = if let Some(kind) = parse_kind_label(&parts[0]) {
+    let (kinds, raw_name) = if let Some(kind) = parse_kind_label(&parts[0]) {
         if parts.len() < 2 {
             bail!("--for requires a symbol name after `{}`", parts[0]);
         }
-        (Some(kind), parts[1..].join(" "))
+        (kind, parts[1..].join(" "))
     } else {
-        (None, parts.join(" "))
+        (&[][..], parts.join(" "))
     };
 
     let raw_name = raw_name.trim();
@@ -463,14 +467,20 @@ fn parse_target_selector(tokens: &[String]) -> anyhow::Result<TargetSelector> {
     }
 
     let (module, name) = split_module_and_name(raw_name);
-    Ok(TargetSelector { kind, name, module })
+    Ok(TargetSelector {
+        kinds,
+        name,
+        module,
+    })
 }
 
-fn parse_kind_label(raw: &str) -> Option<SymbolKind> {
+fn parse_kind_label(raw: &str) -> Option<&'static [SymbolKind]> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "function" | "fn" => Some(SymbolKind::Function),
-        "struct" => Some(SymbolKind::Struct),
-        "enum" => Some(SymbolKind::Enum),
+        "function" | "fn" => Some(&[SymbolKind::Function]),
+        "struct" | "newtype" => Some(&[SymbolKind::Struct]),
+        // A type with a condition or another name of a type.
+        "type" => Some(&[SymbolKind::Struct, SymbolKind::Type]),
+        "enum" => Some(&[SymbolKind::Enum]),
         _ => None,
     }
 }
@@ -491,7 +501,7 @@ fn select_target_symbol<'a>(
     let mut candidates = symbols
         .iter()
         .filter(|symbol| symbol.name == selector.name)
-        .filter(|symbol| selector.kind.is_none_or(|kind| symbol.kind == kind))
+        .filter(|symbol| selector.kinds.is_empty() || selector.kinds.contains(&symbol.kind))
         .filter(|symbol| {
             selector
                 .module
