@@ -333,6 +333,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--project",
             "--emit-dir",
             "--seed",
+            "--solver",
             "--json",
         ],
         output_modes: &["text", "json"],
