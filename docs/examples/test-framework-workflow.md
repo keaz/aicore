@@ -33,16 +33,24 @@ AICore panic: assertion failed: assert_eq
   right: 2
 ```
 
-See `docs/std-api/testing.md`. Files that do not import `std.testing` still
-get the runner's built-in `assert` / `assert_eq` / `assert_ne` (no values in
-the report, and `aic check` reports `E1218` for them).
+See `docs/std-api/testing.md`. The tests of a file that does not import
+`std.testing` get a plain `assert` / `assert_eq` / `assert_ne` (no values in the
+report). `aic check` accepts them in a test, and in no other function.
 
 `aic testgen` writes such tests for a function, a struct or an enum: see
 [output modes](../cli-contract.md#aic-testgen-output-modes) and the project
 `examples/verify/generated_tests`.
 
 A file with a `main` can have tests too: `aic test` puts a `main` of its own in
-the place of it, and a test can call the other one as `main()`.
+the place of it, and a test can call the other one as `main()`. `aic check`
+checks the tests, and `aic build` and `aic run` leave them out, so a test with
+an error does not stop a build. `examples/test/program_with_tests.aic` is such a
+program:
+
+```bash
+cargo run --quiet --bin aic -- run examples/test/program_with_tests.aic
+cargo run --quiet --bin aic -- test examples/test/program_with_tests.aic
+```
 
 `aic test` runs each function of a file that has `#[test]`. The function is not
 `async` and not in an `impl` block, and `#[should_panic]` needs `#[test]` next

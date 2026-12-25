@@ -28,8 +28,9 @@ use aicore::diagnostic_explain::{explain, explain_text};
 use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
-    diagnostics_pretty, has_errors, run_frontend_with_options, run_on_compiler_stack,
-    sort_and_cap_diagnostics, sort_diagnostics, FrontendOptions, FrontendOutput,
+    diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
+    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, FrontendOptions,
+    FrontendOutput,
 };
 use aicore::formatter::{format_program, format_source, FormatError};
 use aicore::intrinsic_verifier::verify_intrinsics;
@@ -2580,7 +2581,7 @@ fn run_cli() -> anyhow::Result<i32> {
 
                             let link = resolve_native_link_options(&member.root)?;
                             let front =
-                                run_frontend_with_options(&entry, FrontendOptions { offline })?;
+                                run_frontend_without_tests(&entry, FrontendOptions { offline })?;
                             if has_errors(&front.diagnostics) {
                                 print!("{}", diagnostics_pretty(&front.diagnostics));
                                 return Ok(EXIT_DIAGNOSTIC_ERROR);
@@ -2646,7 +2647,8 @@ fn run_cli() -> anyhow::Result<i32> {
                     Ok(None) => {
                         let project_root = find_project_root(&input);
                         let link = resolve_native_link_options(&project_root)?;
-                        let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
+                        let front =
+                            run_frontend_without_tests(&input, FrontendOptions { offline })?;
                         let diagnostics = front.build_diagnostics(artifact.to_codegen());
                         if has_errors(&diagnostics) {
                             print!("{}", diagnostics_pretty(&diagnostics));
@@ -2707,7 +2709,7 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 let project_root = find_project_root(&input);
                 let link = resolve_native_link_options(&project_root)?;
-                let front = run_frontend_with_options(&input, FrontendOptions { offline })?;
+                let front = run_frontend_without_tests(&input, FrontendOptions { offline })?;
                 let diagnostics = front.build_diagnostics(artifact.to_codegen());
                 if has_errors(&diagnostics) {
                     print!("{}", diagnostics_pretty(&diagnostics));
@@ -5204,7 +5206,7 @@ fn build_file(
     let offline = options.offline;
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
-    let front = run_frontend_with_options(input, FrontendOptions { offline })?;
+    let front = run_frontend_without_tests(input, FrontendOptions { offline })?;
     let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));

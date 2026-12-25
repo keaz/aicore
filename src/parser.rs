@@ -9,6 +9,7 @@ use crate::lexer::{
     IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
 };
 use crate::ownership::{MUST_END, NO_SHARE};
+use crate::program_tests::is_test;
 use crate::span::Span;
 use crate::suggest;
 
@@ -1556,8 +1557,16 @@ impl<'a> Parser<'a> {
             "expected '(' after function name",
         )?;
         let params = self.parse_params(allow_self_receiver)?;
-        self.expect_return_arrow("expected '->' with function return type")?;
-        let ret_type = self.parse_return_type()?;
+        let ret_type = match is_test(&attrs) && self.at_end_of_signature() {
+            true => TypeExpr {
+                kind: TypeKind::Unit,
+                span: self.previous_span(),
+            },
+            false => {
+                self.expect_return_arrow("expected '->' with function return type")?;
+                self.parse_return_type()?
+            }
+        };
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
@@ -1596,6 +1605,20 @@ impl<'a> Parser<'a> {
             body,
             span,
         })
+    }
+
+    /// The next token goes on after a result type. A test function needs none.
+    fn at_end_of_signature(&self) -> bool {
+        self.at_kind(|k| {
+            matches!(
+                k,
+                TokenKind::LBrace
+                    | TokenKind::KwEffects
+                    | TokenKind::KwCapabilities
+                    | TokenKind::KwRequires
+                    | TokenKind::KwEnsures
+            )
+        }) || self.at_decreases()
     }
 
     /// The `requires`, `ensures` and `decreases` clauses in a head. Repeated clauses are

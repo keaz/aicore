@@ -97,7 +97,7 @@ Command:
 aic scaffold test --for process_user
 ```
 
-Output (the generated test calls `assert` without an import; `aic test` supplies it, see [`std.testing`](../std-api/testing.md) for the form that also passes `aic check`):
+Output (the generated test calls the plain `assert`, which a test has without an import, see [`std.testing`](../std-api/testing.md#with-aic-test)):
 
 ```aic fragment
 #[test]

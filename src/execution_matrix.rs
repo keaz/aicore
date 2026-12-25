@@ -8,7 +8,7 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
-use crate::driver::{has_errors, run_frontend};
+use crate::driver::{has_errors, run_frontend_without_tests, FrontendOptions};
 use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +146,7 @@ fn run_case(
     }
 
     let source_path = resolve_path(root, &case.path);
-    let front = run_frontend(&source_path)?;
+    let front = run_frontend_without_tests(&source_path, FrontendOptions::default())?;
     if has_errors(&front.diagnostics) {
         anyhow::bail!("frontend diagnostics: {:#?}", front.diagnostics);
     }

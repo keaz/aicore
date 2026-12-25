@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
-use crate::driver::{has_errors, run_frontend_with_options};
+use crate::driver::{has_errors, run_frontend_without_tests};
 use crate::effects::every_effect_clause;
 use crate::project_root::package_cache_root;
 use crate::test_functions::TestFile;
@@ -126,7 +126,7 @@ pub(crate) fn build(
         }
     };
     let mut builder = Builder {
-        tests: TestFile::new(&source),
+        tests: TestFile::of_file(&source, options.file, options.settings.frontend_options()),
         cases,
         options,
         broken: BTreeMap::new(),
@@ -219,7 +219,7 @@ impl Builder<'_> {
         let file = work.path().join("test_case.aic");
         fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
         let frontend = options.settings.frontend_options();
-        let front = run_frontend_with_options(&file, frontend);
+        let front = run_frontend_without_tests(&file, frontend);
         let front = front.map_err(|error| other(error.to_string()))?;
         if has_errors(&front.diagnostics) {
             let mut found: BTreeMap<usize, Vec<Diagnostic>> = BTreeMap::new();

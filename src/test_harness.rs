@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{ArtifactKind, OptimizationLevel};
-use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
+use crate::driver::{has_errors, run_frontend, run_frontend_without_tests};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::parser;
@@ -227,7 +227,7 @@ fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> 
     let expected = parse_expect_line(&source, "// expect:")
         .ok_or_else(|| anyhow::anyhow!("missing `// expect:` in {}", path.display()))?;
 
-    let front = run_frontend_with_options(path, settings.frontend_options())?;
+    let front = run_frontend_without_tests(path, settings.frontend_options())?;
     let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
     if has_errors(&diagnostics) {
         anyhow::bail!("expected run-pass but got diagnostics: {diagnostics:#?}")

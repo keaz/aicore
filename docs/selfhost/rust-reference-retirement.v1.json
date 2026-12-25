@@ -168,6 +168,7 @@
         "src/parser/clauses.rs",
         "src/parser/effects.rs",
         "src/parser/newtypes.rs",
+        "src/program_tests.rs",
         "src/projection.rs",
         "src/quantifiers.rs",
         "src/resolver.rs",

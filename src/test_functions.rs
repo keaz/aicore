@@ -5,11 +5,15 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::path::Path;
 
 use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
+use crate::driver::FrontendOptions;
 use crate::lexer::{self, Token, TokenKind};
+use crate::package_loader::LoadOptions;
 use crate::parser;
+use crate::program_tests::imported_assertions;
 
 /// The name of the program's own `main` while its tests run, because the test runner
 /// adds a `main` that calls the test.
@@ -40,6 +44,8 @@ pub(crate) struct TestFile<'a> {
     source: &'a str,
     tokens: Vec<Token>,
     functions: Vec<TestFunction>,
+    /// The assertions that the file has from a module of the user.
+    imported_assertions: BTreeSet<&'static str>,
     /// Removes the attributes of the tests, but for `#[should_panic]`, gives them
     /// their effects, and gives `main` the name [`PROGRAM_MAIN`].
     edits: Vec<Edit>,
@@ -69,6 +75,7 @@ impl<'a> TestFile<'a> {
             source,
             tokens,
             functions: Vec::new(),
+            imported_assertions: BTreeSet::new(),
             edits: Vec::new(),
         };
         let mut depth = 0usize;
@@ -86,6 +93,18 @@ impl<'a> TestFile<'a> {
             index += 1;
         }
         file.rename_main();
+        file
+    }
+
+    /// Like [`Self::new`] for the text of `path`, whose copy has no other assertions than
+    /// the ones that the file imports.
+    pub(crate) fn of_file(source: &'a str, path: &Path, options: FrontendOptions) -> Self {
+        let mut file = Self::new(source);
+        let is_own = |module: &str| !module.starts_with("std.");
+        if !file.imports("std.testing") && file.imported().any(is_own) {
+            let offline = options.offline;
+            file.imported_assertions = imported_assertions(path, LoadOptions { offline });
+        }
         file
     }
 
@@ -332,7 +351,7 @@ impl<'a> TestFile<'a> {
                     }
                     match self.kind(clause) {
                         TokenKind::KwEffects => effects = Some((clause, index)),
-                        _ => capabilities = Some(clause),
+                        _ => capabilities = Some((clause, index)),
                     }
                     if matches!(self.kind(index), TokenKind::Eof) {
                         break;
@@ -359,9 +378,11 @@ impl<'a> TestFile<'a> {
         // Assertions panic, so every test function has `panic`.
         match effects {
             None => insert(
-                end_of(capabilities.unwrap_or(index)),
+                end_of(capabilities.map_or(index, |(start, _)| start)),
                 " effects { io, panic }",
             ),
+            // `effects { }`
+            Some((start, end)) if end == start + 2 => insert(end_of(end), " io, panic"),
             Some((start, end)) => {
                 let is_panic = |token: &Token| matches!(&token.kind, TokenKind::Ident(name) if name == "panic");
                 if end > start + 1 && !self.tokens[start..end].iter().any(is_panic) {
@@ -369,8 +390,10 @@ impl<'a> TestFile<'a> {
                 }
             }
         }
-        if capabilities.is_none() {
-            insert(end_of(index), " capabilities { io }");
+        match capabilities {
+            None => insert(end_of(index), " capabilities { io }"),
+            Some((start, end)) if end == start + 2 => insert(end_of(end), " io"),
+            Some(_) => {}
         }
         let mut signature = String::new();
         for (offset, token) in self.tokens[start..index].iter().enumerate() {
@@ -384,6 +407,12 @@ impl<'a> TestFile<'a> {
 
     /// Whether the file imports `module` (`std.io`).
     fn imports(&self, module: &str) -> bool {
+        self.imported()
+            .any(|path| path == module || path.starts_with(&format!("{module} ")))
+    }
+
+    /// The modules that the file imports, as it writes them.
+    fn imported(&self) -> impl Iterator<Item = &str> {
         self.tokens
             .split(|token| matches!(token.kind, TokenKind::Semi))
             .filter_map(|tokens| {
@@ -393,7 +422,6 @@ impl<'a> TestFile<'a> {
                 let (first, last) = (tokens.get(import + 1)?, tokens.last()?);
                 Some(&self.source[first.span.start..last.span.end])
             })
-            .any(|path| path == module || path.starts_with(&format!("{module} ")))
     }
 
     /// Whether the file has a function `name` that is no method.
@@ -447,7 +475,9 @@ impl<'a> TestFile<'a> {
         let mut program = EditedSource::new(self.source, &edits);
         program.text.push('\n');
         if !self.imports("std.testing") {
-            let missing = |(name, _): &&(&str, &str)| !self.has_function(name);
+            let missing = |(name, _): &&(&str, &str)| {
+                !self.has_function(name) && !self.imported_assertions.contains(name)
+            };
             let missing = ASSERTIONS.iter().filter(missing);
             program.push_helpers(missing.map(|(_, function)| *function));
         }
@@ -472,7 +502,7 @@ fn starts_item(kind: &TokenKind) -> bool {
 }
 
 /// Functions of a file go before the ones of an import, so `std.testing` can be there too.
-const ASSERTIONS: [(&str, &str); 3] = [
+pub(crate) const ASSERTIONS: [(&str, &str); 3] = [
     (
         "assert",
         r#"

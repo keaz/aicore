@@ -73,6 +73,8 @@
      struct invariant, and an empty one, `P {}`, in a struct invariant
      (write it in parentheses);
    - a tuple type or an `Fn` type as the target of an `impl`;
+   - a function with `#[test]` or `#[property]` without a result type, as
+     in `#[test] fn adds() { .. }` (write `-> ()`);
    - a `where` clause after empty generics `[]`, or after generics that start
      with an effect variable.
 

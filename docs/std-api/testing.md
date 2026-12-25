@@ -49,14 +49,13 @@ same text without panicking.
 
 ## With `aic test`
 
-A test file that imports `std.testing` uses these functions. Declare
-`effects { panic }` on the test functions so the file also passes `aic check`:
+A test file that imports `std.testing` uses these functions:
 
 ```aic
 import std.testing;
 
 #[test]
-fn test_addition() -> () effects { panic } {
+fn test_addition() -> () {
     assert_eq(1 + 1, 2);
     assert_ne_msg(1, 2, "different numbers");
 }
@@ -66,10 +65,16 @@ fn test_addition() -> () effects { panic } {
 a report: `{"assertion": "assert_eq", "left": "4", "right": "5", "message":
 "..."}` (`left`, `right` and `message` only when present).
 
-A test file that does not import `std.testing` keeps the older behaviour: the
-runner renames `assert`, `assert_eq` and `assert_ne` calls to built-in helpers
-that report only `assert_eq failed: left != right`, and the file fails a plain
-`aic check` with `E1218`.
+A test file that does not import `std.testing` has a plain `assert`, `assert_eq`
+and `assert_ne`. They take values of every type that `==` compares, and report
+only `assert_eq failed: left != right`. A function of the file, or of a module
+of the project that the file imports, goes before the plain one with its name.
+
+`aic test` gives each test the effect `panic`, and a test without an `effects`
+or a `capabilities` clause `io` too. A test needs no `-> ()`. `aic check` does
+the same, with one difference: there only the tests have the plain assertions. A
+function that a test calls is a part of the program that `aic build` makes, so
+it has none (`E1218`). Import `std.testing` in a file with such a function.
 
 Two limits of positions:
 

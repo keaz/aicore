@@ -56,9 +56,53 @@ pub(super) fn rename_params(
     with_new_names(params, |renaming| renaming.expr(clause))
 }
 
-/// Does the same for the parameters that the body of a function names.
-pub(super) fn rename_in_block(body: &mut ir::Block, params: &[(String, String)]) {
+/// Does the same for the names that the body of a function uses.
+pub(crate) fn rename_in_block(body: &mut ir::Block, params: &[(String, String)]) {
     with_new_names(params, |renaming| renaming.block(body));
+}
+
+/// The names that an item uses and does not bind itself, and the paths that start with
+/// one, such as `util.half`. `scope` has the parameters or the fields.
+pub(crate) fn free_paths<'i>(
+    scope: impl Iterator<Item = &'i str>,
+    exprs: impl Iterator<Item = &'i ir::Expr>,
+    body: Option<&ir::Block>,
+) -> BTreeSet<String> {
+    let scope = scope.chain([RESULT]).map(|name| (name.to_string(), None));
+    let mut renaming = Renaming {
+        locals: &BTreeSet::new(),
+        scope: scope.collect(),
+        moves: None,
+        free: BTreeSet::new(),
+    };
+    let mut exprs: Vec<_> = exprs.cloned().collect();
+    let mut body = body.cloned();
+    exprs.iter_mut().for_each(|expr| renaming.expr(expr));
+    body.iter_mut().for_each(|body| renaming.block(body));
+    let free = renaming.free;
+    let mut paths = BTreeSet::new();
+    let mut add = |expr: &mut ir::Expr| {
+        let path = path_of(expr).filter(|path| free.contains(path[0]));
+        paths.extend(path.map(|path| path.join(".")));
+    };
+    let exprs = exprs.iter_mut();
+    exprs.for_each(|expr| ir::visit_expr_mut(expr, &mut add));
+    let body = body.iter_mut();
+    body.for_each(|body| ir::visit_block_mut(body, &mut add));
+    paths
+}
+
+/// The parts of `util.half`.
+fn path_of(expr: &ir::Expr) -> Option<Vec<&str>> {
+    match &expr.kind {
+        ir::ExprKind::Var(name) => Some(vec![name]),
+        ir::ExprKind::FieldAccess { base, field } => {
+            let mut path = path_of(base)?;
+            path.push(field);
+            Some(path)
+        }
+        _ => None,
+    }
 }
 
 fn with_new_names(

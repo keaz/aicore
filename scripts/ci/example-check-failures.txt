@@ -105,16 +105,8 @@ examples/verify/refinement_values_invalid.aic E4003,E4006 # shows values that al
 examples/verify/trait_contracts_invalid.aic E4002,E4003,E4005,E4006,E4015 # shows an `impl` that breaks the contract of its trait
 examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 
-# Test files: `aic test` rewrites `assert`/`assert_eq` into its harness, so a
-# plain `aic check` reports them as unknown callables (`E1218`).
+# Fixtures of `aic test`. The tests of a file pass a plain `aic check`.
 examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E2009 # `aic test` compile-fail case (expect-error)
-examples/e7/property_framework/properties.aic E1218 # checked by `aic test examples/e7/property_framework`
-examples/e7/scaffold_examples/tests/generated_tests.aic E1218 # checked by `aic test examples/e7/scaffold_examples`
-examples/e7/task_cli_tooling/tests/task_cli_tests.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
-examples/test/endless_loop.aic E1218 # `aic test` time limit demonstration
-examples/test/mock_io.aic E1218 # `aic test` mock I/O demonstration
-examples/test/mock_isolation_violation.aic E1218 # `aic test` mock isolation failure demonstration
-examples/test/replay_failure.aic E1218 # `aic test` replay failure demonstration
 
 # Tool inputs that are not programs.
 examples/e7/spec_first/specs/price_after.aic E1003,E1041 # `spec fn` file for `aic synthesize`

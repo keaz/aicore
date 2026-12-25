@@ -82,7 +82,7 @@ assert_stmt    = "assert" "(" expr ")" ";" ;   (* IR/runtime form; not user surf
   - a parameter is a `RefMut`, a function value, a `dyn` value, or has a type parameter with a bound that is no core trait;
   - a parameter is an object that changes in place, or contains one: `Map`, `Set`, `ByteBuffer`, a lock, a channel. So `map.insert(m, k, v);` is right as it is;
   - the result, or a value made for the call, has one owner, so its end closes a handle or runs a `drop` method.
-- Runtime assertions are represented as `Stmt::Assert` in IR after contract lowering and must type-check as `Bool` (`E1206`). They are not user syntax: `assert(x)` in source is an unknown callable (`E1218`).
+- Runtime assertions are represented as `Stmt::Assert` in IR after contract lowering and must type-check as `Bool` (`E1206`). They are not user syntax: `assert(x)` in source is a call. The function is in [`std.testing`](../std-api/testing.md), and a test has a plain one without an import. Elsewhere the name is unknown (`E1218`).
 - Missing statement semicolons are parser errors with deterministic autofix hints (insert `;`) for `let` (`E1033`), assignment (`E1062`), and `return` (`E1034`).
 - Scope is lexical; nested blocks create nested binding scopes.
 

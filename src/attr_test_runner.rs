@@ -276,7 +276,8 @@ pub(crate) fn check_test_file(
 ) -> anyhow::Result<FrontendOutput> {
     let work = harness_folder(file, "aicore-test-check")?;
     let test_file = work.path().join("test_case.aic");
-    fs::write(&test_file, TestFile::new(source).checkable())?;
+    let tests = TestFile::of_file(source, file, options);
+    fs::write(&test_file, tests.checkable())?;
     run_frontend_with_options(&test_file, options)
 }
 

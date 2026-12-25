@@ -46,7 +46,7 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E1003` | check | A token at module scope does not start an item (`fn`, `async fn`, `unsafe fn`, `extern "C" fn`, `intrinsic fn`, `type`, `const`, `struct`, `newtype`, `enum`, `trait`, `impl`, `effect`). | `let x = 1; fn main() -> Int { 0 }` | `const X: Int = 1; fn main() -> Int { X }` |
 | `E1004` | check | Expected an identifier as the function or method name after `fn` (also for `extern`, `intrinsic` and trait method declarations). | `fn () -> Int { 0 }` | `fn main() -> Int { 0 }` |
 | `E1005` | check | Expected `(` after the function or method name (and its optional generic parameters). | `fn main -> Int { 0 }` | `fn main() -> Int { 0 }` |
-| `E1006` | check | Expected `->` and a return type after a function or method parameter list; the return type is mandatory. | `fn main() Int { 0 }` | `fn main() -> Int { 0 }` |
+| `E1006` | check | Expected `->` and a return type after a function or method parameter list; the return type is mandatory, except for a function with `#[test]` or `#[property]`. | `fn main() Int { 0 }` | `fn main() -> Int { 0 }` |
 | `E1007` | check | Expected `{` after the `effects` keyword in a function signature. | `fn main() -> Int effects io { 0 }` | `fn main() -> Int effects { io } capabilities { io } { 0 }` |
 | `E1008` | check | Expected an effect name (identifier) inside an `effects { ... }` list. | `fn main() -> Int effects { 1 } { 0 }` | `fn main() -> Int effects { io } capabilities { io } { 0 }` |
 | `E1009` | check | Expected `}` to close an `effects { ... }` list (entries must be comma-separated). | `fn main() -> Int effects { io fs } { 0 }` | `fn main() -> Int effects { io, fs } capabilities { io, fs } { 0 }` |

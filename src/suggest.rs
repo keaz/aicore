@@ -44,7 +44,7 @@ pub fn distance_limit(name: &str) -> usize {
 /// The candidate closest to `name`, or `None` when nothing is within
 /// [`distance_limit`]. A case-insensitive exact match wins. Ties go to the
 /// lexicographically smallest candidate, so the result is deterministic.
-/// `name` itself is never suggested.
+/// `name` itself is never suggested, and neither is a name that only the compiler can write.
 pub fn closest_name<'a, I>(name: &str, candidates: I) -> Option<String>
 where
     I: IntoIterator<Item = &'a str>,
@@ -53,7 +53,8 @@ where
     let limit = distance_limit(name);
     let mut best: Option<(usize, &str)> = None;
     for candidate in candidates {
-        if candidate == name || candidate.is_empty() {
+        let is_added = candidate.contains(crate::type_names::is_marker);
+        if candidate == name || candidate.is_empty() || is_added {
             continue;
         }
         let candidate_lowered = candidate.to_lowercase();

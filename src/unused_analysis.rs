@@ -185,8 +185,14 @@ fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
 /// allows them to every `impl`, and with the clause for a declared effect the author says
 /// that the function itself does the work, so both stay.
 fn unused_capabilities(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnostic> {
+    // A test without a clause has the capabilities of `aic test`.
+    let has_clause = |index: usize| match front.ast.items.get(index) {
+        Some(ast::Item::Function(func)) => !func.capabilities.is_empty(),
+        _ => true,
+    };
     let own = front.ir.items.iter().enumerate();
     let own = own.filter(|(index, _)| uses.names.module_of(*index) == uses.names.module());
+    let own = own.filter(|(index, _)| has_clause(*index));
     let functions = own.flat_map(|(_, item)| match item {
         ir::Item::Function(func) => std::slice::from_ref(func),
         ir::Item::Impl(def) => def.methods.as_slice(),

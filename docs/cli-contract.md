@@ -308,6 +308,17 @@ Test programs:
 - A test with an error of the compiler fails with it, and the other tests of the file run. A test that
   calls it fails too. An error outside of the tests is the result of each test in the file.
 
+Tests in the other commands, for the functions with `#[test]` or `#[property]` in all modules:
+
+- `aic check` checks them with what `aic test` gives them: the effects `io` and `panic`, the capability
+  `io`, and the plain `assert`, `assert_eq` and `assert_ne` when the file neither has nor imports a
+  function with that name. A test needs no `-> ()`; `aic fmt` writes it.
+- `aic build` and `aic run`, also with `--profile`, and a `build` of the daemon leave them out. So a
+  program can have tests in the file with `main`, and an error in a test is only for `aic check` and
+  `aic test`. An error of the syntax is for every command.
+- A test that another function of the program names, for example `main`, is a function like the others:
+  each command takes it as it is written, without the plain assertions.
+
 Time limit:
 
 - `--timeout` is the most time for one run of a test program. The time of the compiler does not count.

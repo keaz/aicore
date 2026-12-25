@@ -9,7 +9,7 @@ use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
 };
-use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions};
+use aicore::driver::{diagnostics_pretty, has_errors, run_frontend_without_tests, FrontendOptions};
 use aicore::project_root::find_project_root;
 use aicore::sandbox::{run_with_policy, SandboxPolicy};
 use aicore::telemetry;
@@ -56,7 +56,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     let work = WorkDir::new("run-profile")?;
     let executable = work.path().join("aicore_run_bin");
 
-    let front = run_frontend_with_options(
+    let front = run_frontend_without_tests(
         options.input,
         FrontendOptions {
             offline: options.offline,

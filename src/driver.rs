@@ -24,6 +24,7 @@ use crate::ownership;
 use crate::package_loader;
 use crate::package_loader::{LoadOptions, Sources, ON_DISK};
 use crate::package_workflow::{native_link_config, NativeLinkConfig};
+use crate::program_tests::{self, Additions};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
 use crate::telemetry;
@@ -237,7 +238,31 @@ pub fn run_frontend_with_sources(
     options: FrontendOptions,
     sources: &Sources,
 ) -> anyhow::Result<FrontendOutput> {
-    let mut front = run_frontend_passes(path, options, sources)?;
+    run_frontend_with_tests(path, options, sources, Tests::Checked)
+}
+
+/// Like [`run_frontend_with_options`], for a program that is compiled: it has no test
+/// functions (see [`program_tests`]).
+pub fn run_frontend_without_tests(
+    path: &Path,
+    options: FrontendOptions,
+) -> anyhow::Result<FrontendOutput> {
+    run_frontend_with_tests(path, options, &ON_DISK, Tests::LeftOut)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tests {
+    Checked,
+    LeftOut,
+}
+
+fn run_frontend_with_tests(
+    path: &Path,
+    options: FrontendOptions,
+    sources: &Sources,
+    tests: Tests,
+) -> anyhow::Result<FrontendOutput> {
+    let mut front = run_frontend_passes(path, options, sources, tests)?;
     let spans = front.diagnostics.iter_mut().flat_map(|it| &mut it.spans);
     attach_positions(spans, sources);
     Ok(front)
@@ -247,6 +272,7 @@ fn run_frontend_passes(
     path: &Path,
     options: FrontendOptions,
     sources: &Sources,
+    tests: Tests,
 ) -> anyhow::Result<FrontendOutput> {
     let entry = package_loader::resolve_entry_path(path)?;
     let file = machine_paths::canonical_machine_path(&entry);
@@ -343,6 +369,9 @@ fn run_frontend_passes(
         });
     };
     let mut item_modules = load.item_modules.clone();
+    if tests == Tests::LeftOut {
+        program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports);
+    }
     let annotation_file = web_annotations::entry_module_file(&ast, &load.module_files)
         .unwrap_or_else(|| file.clone());
     diagnostics.extend(web_annotations::augment_program(
@@ -364,9 +393,14 @@ fn run_frontend_passes(
     let program = separated.program.as_mut().unwrap_or(&mut ast);
     let (originals, type_errors) = associated_types::resolve(program, &modules, sources);
     diagnostics.extend(type_errors.iter().cloned());
+    let written_items = program.items.len();
+    let mut additions = Additions::find(program, &item_modules, &load.module_imports);
+    additions.add_to(program, &mut item_modules);
     let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
+    additions.complete(&mut ir);
+    ir_builder::add_modules_of_default_functions(program, &mut item_modules);
+    program.items.truncate(written_items);
     let traits_of_paths = originals.restore(program);
-    ir_builder::add_modules_of_default_functions(&ast, &mut item_modules);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();
     crate::effects::normalize(&mut ir);
@@ -1819,7 +1853,7 @@ pub fn build_with_artifact_options(
 ) -> anyhow::Result<PathBuf> {
     let project_root = find_project_root(path);
     let link = resolve_native_link_options(&project_root)?;
-    let front = run_frontend(path)?;
+    let front = run_frontend_without_tests(path, FrontendOptions::default())?;
     if has_errors(&front.build_diagnostics(artifact.to_codegen())) {
         anyhow::bail!("build failed due to diagnostics")
     }

@@ -15,7 +15,10 @@ use crate::codegen::{
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use crate::diagnostics::Diagnostic;
-use crate::driver::{has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput};
+use crate::driver::{
+    has_errors, run_frontend_with_options, run_frontend_without_tests, FrontendOptions,
+    FrontendOutput,
+};
 use crate::machine_paths;
 use crate::package_workflow::{
     compute_package_checksum_for_path, native_link_config, resolve_dependency_context,
@@ -329,7 +332,7 @@ impl DaemonState {
             .unwrap_or(false);
         let fingerprint = compute_input_fingerprint(&input, offline)?;
 
-        let (front, cache_hit) = self.frontend_output(&input, offline, &fingerprint)?;
+        let (front, cache_hit) = self.frontend_output(&input, offline, &fingerprint, false)?;
         let diagnostics = front.diagnostics.clone();
         let ok = !has_errors(&diagnostics);
 
@@ -402,7 +405,7 @@ impl DaemonState {
         self.stats.build_cache_misses += 1;
 
         let (front, frontend_cache_hit) =
-            self.frontend_output(&input, offline, &output_fingerprint)?;
+            self.frontend_output(&input, offline, &output_fingerprint, true)?;
         let diagnostics = front.build_diagnostics(artifact.to_codegen());
         if has_errors(&diagnostics) {
             return Ok(json!({
@@ -575,9 +578,10 @@ impl DaemonState {
         input: &Path,
         offline: bool,
         fingerprint: &str,
+        is_build: bool,
     ) -> anyhow::Result<(Arc<FrontendOutput>, bool)> {
         let key = format!(
-            "{}|offline={offline}",
+            "{}|offline={offline}|build={is_build}",
             normalize_path(&canonical_or_self(input.to_path_buf()))
         );
         if let Some(existing) = self.frontend_cache.get(&key) {
@@ -588,10 +592,12 @@ impl DaemonState {
         }
 
         self.stats.frontend_cache_misses += 1;
-        let output = Arc::new(run_frontend_with_options(
-            input,
-            FrontendOptions { offline },
-        )?);
+        // A build has no tests.
+        let run = match is_build {
+            true => run_frontend_without_tests,
+            false => run_frontend_with_options,
+        };
+        let output = Arc::new(run(input, FrontendOptions { offline })?);
         self.frontend_cache.insert(
             key,
             FrontendCacheEntry {

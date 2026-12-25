@@ -1,0 +1,37 @@
+module examples.test.program_with_tests;
+
+import std.io;
+
+struct Price {
+    cents: Int,
+}
+
+fn with_discount(price: Price, percent: Int) -> Price requires percent >= 0 && percent <= 100 {
+    Price {cents: price.cents - price.cents * percent / 100}
+}
+
+// `aic check` checks these tests, `aic test` runs them, and `aic build` and `aic run` leave
+// them out. Without `import std.testing;` a test can call the plain `assert`, `assert_eq`
+// and `assert_ne`, and it needs no `effects { panic }`.
+#[test]
+fn test_discount() -> () {
+    assert_eq(with_discount(Price {cents: 200}, 25), Price {cents: 150});
+    assert(with_discount(Price {cents: 1}, 100).cents == 0);
+}
+
+#[test]
+#[should_panic]
+fn test_discount_is_a_percentage() -> () {
+    let _ = with_discount(Price {cents: 200}, 101);
+}
+
+#[property(iterations = 20)]
+fn prop_no_discount(cents: Int16) -> () {
+    let price = with_discount(Price {cents: cents as Int}, 0);
+    assert_eq(price.cents, cents as Int);
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(with_discount(Price {cents: 200}, 25).cents);
+    0
+}

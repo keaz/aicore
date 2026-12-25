@@ -6,7 +6,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{compile_with_clang, emit_llvm_with_resolution_and_options, CodegenOptions};
-use crate::driver::{has_errors, run_frontend};
+use crate::driver::{has_errors, run_frontend, run_frontend_without_tests, FrontendOptions};
 use crate::parser;
 use crate::work_dir::WorkDir;
 
@@ -158,7 +158,7 @@ fn run_diagnostics_case(path: &Path, expected_codes: &[String]) -> anyhow::Resul
 }
 
 fn run_codegen_case(path: &Path, expected_output: Option<&str>) -> anyhow::Result<String> {
-    let out = run_frontend(path)?;
+    let out = run_frontend_without_tests(path, FrontendOptions::default())?;
     if has_errors(&out.diagnostics) {
         anyhow::bail!("codegen frontend diagnostics: {:#?}", out.diagnostics);
     }

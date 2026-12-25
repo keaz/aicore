@@ -12,6 +12,7 @@ use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::loop_clauses::{self, condition, measure};
 use crate::ownership::ParameterMode;
+use crate::program_tests;
 use crate::project_root::project_dir;
 use crate::quantifiers::quantifier;
 use crate::std_policy::find_deprecated_api;
@@ -134,6 +135,10 @@ pub fn generate_docs(
     for (idx, item) in front.ir.items.iter().enumerate() {
         // The trait shows the contracts of its methods, and which have a default body.
         if matches!(item, ir::Item::Function(func) if func.default_method.is_function_of_trait()) {
+            continue;
+        }
+        // Only the tests can call it (see `program_tests`).
+        if matches!(item, ir::Item::Function(func) if program_tests::is_added(&func.name)) {
             continue;
         }
         let module = module_of_item(front, idx);
