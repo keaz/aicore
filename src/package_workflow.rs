@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1386,13 +1387,18 @@ fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
 fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
     let new = scratch.join("new");
     for attempt in 0..8 {
-        match fs::rename(&new, dst) {
-            Err(_) if dst.exists() => {
-                // It can be gone by now, because another process does the same.
-                let _ = fs::rename(dst, scratch.join(format!("old-{attempt}")));
-            }
-            result => return result,
+        let Err(error) = fs::rename(&new, dst) else {
+            return Ok(());
+        };
+        let is_taken = matches!(
+            error.kind(),
+            ErrorKind::DirectoryNotEmpty | ErrorKind::AlreadyExists
+        );
+        if !is_taken && !dst.exists() {
+            return Err(error);
         }
+        // The old entry can be gone by now, because another process does the same.
+        let _ = fs::rename(dst, scratch.join(format!("old-{attempt}")));
     }
     // Each time, another process was faster. Its copy is as new as this one.
     Ok(())
