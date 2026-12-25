@@ -103,6 +103,7 @@ const KNOWN_TYPES: &[&str] = &[
     "RegexMatch",
     "Request",
     "Response",
+    "ResponseBodyWriter",
     "RouteMatch",
     "RouterError",
     "RunOptions",
