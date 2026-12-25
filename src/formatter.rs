@@ -3516,7 +3516,7 @@ fn render_float_literal(value: f64) -> String {
     }
 }
 
-fn escape_aic_string_literal(value: &str) -> String {
+pub(crate) fn escape_aic_string_literal(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {

@@ -27,8 +27,9 @@ pub(super) struct Suite<'t> {
     pub(super) notes: Vec<String>,
 }
 
-/// An `if`, a loop or a `match` in the body of the target.
+/// An `if`, a loop, a comparison or a `match` in the body of the target.
 enum Branch<'p> {
+    /// The condition of an `if`, or a comparison.
     If(&'p ir::Expr),
     Loop(&'p ir::Expr),
     Match(&'p [ir::MatchArm]),
@@ -468,6 +469,9 @@ fn branches_of_expr<'p>(expr: &'p ir::Expr, branches: &mut BTreeMap<ir::NodeId, 
         // The `if` that the compiler makes for a `for` has the span of its condition.
         ir::ExprKind::If { cond, .. } if cond.span != expr.span => {
             branches.insert(expr.node, Branch::If(cond));
+        }
+        ir::ExprKind::Binary { op, .. } if op.is_comparison() => {
+            branches.insert(expr.node, Branch::If(expr));
         }
         ir::ExprKind::While { .. } | ir::ExprKind::Loop { .. } => {
             branches.insert(expr.node, Branch::Loop(expr));

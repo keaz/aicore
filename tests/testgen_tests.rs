@@ -122,6 +122,34 @@ fn room(first: Int, second: Int) -> Int
     },
     Target {
         strategy: TestgenStrategy::Boundary,
+        name: "function label_width",
+        code: "fn label_width(name: String, gap: Int) -> Int
+    requires string.len(name) > 0 && string.len(name) <= 20 && gap >= 0
+    ensures result >= gap && result - 2 * gap == string.len(name) {
+    string.len(name) + 2 * gap
+}",
+        mutants: &[
+            ("{\n    string.len(name) + 2", "{\n    string.len(name) + 3"),
+            ("string.len(name) > 0", "string.len(name) > 1"),
+            ("string.len(name) > 0", "string.len(name) >= 0"),
+            ("string.len(name) <= 20", "string.len(name) < 20"),
+            ("string.len(name) <= 20", "string.len(name) <= 21"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function is_root",
+        code: "fn is_root(name: String) -> Bool ensures result == (name == \"ro\\\"ot\") {
+    let is_equal = name == \"ro\\\"ot\";
+    is_equal
+}",
+        mutants: &[
+            ("let is_equal = name == \"ro\\\"ot\"", "let is_equal = name == \"root\""),
+            ("let is_equal = name ==", "let is_equal = name !="),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
         name: "function count",
         code: "fn count(times: Int) -> Int requires times >= 0 && times <= 50 ensures result == times {
     let mut done = 0;
@@ -145,6 +173,19 @@ fn room(first: Int, second: Int) -> Int
             ("Some(n / 2)", "Some(n)"),
             ("else { None }", "else { Some(n / 2) }"),
             ("if n % 2 == 0 { Some(n / 2) }", "if n % 2 == 0 { None }"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::ExhaustiveMatch,
+        name: "function fare",
+        code: "fn fare(kind: String, days: Int) -> Int requires days > 0
+    ensures (kind != \"child\" || result == 0) && (kind == \"child\" || result >= 5 * days) {
+    match kind { \"child\" => 0, \"adult\" => 5 * days, _ => 9 * days }
+}",
+        mutants: &[
+            ("{ \"child\" => 0", "{ \"child\" => 1"),
+            ("\"adult\" => 5", "\"adult\" => 4"),
+            ("_ => 9", "_ => 2"),
         ],
     },
     Target {
@@ -207,7 +248,8 @@ fn price(ticket: Ticket) -> Int
     },
 ];
 
-const IMPORTS: &str = "import std.concurrent;\nimport std.io;\nimport std.testing;\n";
+const IMPORTS: &str =
+    "import std.concurrent;\nimport std.io;\nimport std.string;\nimport std.testing;\n";
 
 const ATTEMPT: &str = "fn same[T](value: T) -> T { value }
 fn attempt(name: String, work: Fn() -> Int) -> () \
@@ -286,9 +328,11 @@ fn hidden(content: &str) -> String {
         let is_value = line.starts_with("    let ") || line.starts_with("    value.");
         let mut text = String::new();
         let mut number = String::new();
+        let mut is_in_text = false;
         for next in line.chars().chain(['\n']) {
             let is_in_name = text.ends_with(|last: char| last.is_alphanumeric() || last == '_');
-            if is_value && !is_in_name && (next.is_ascii_digit() || next == '-') {
+            is_in_text ^= next == '"' && !text.ends_with('\\');
+            if is_value && !is_in_text && !is_in_name && (next.is_ascii_digit() || next == '-') {
                 number.push(next);
                 continue;
             }
@@ -342,7 +386,7 @@ fn failing(code: &str, content: &str) -> Vec<String> {
 fn the_tests_fail_when_somebody_breaks_the_program() {
     let code = |target: &Target| target.code.to_string();
     let all = TARGETS.iter().map(code).collect::<Vec<_>>();
-    let project = project(&format!("import std.testing;\n{}\n", all.join("\n")));
+    let project = project(&format!("{IMPORTS}{}\n", all.join("\n")));
     let responses = TARGETS
         .iter()
         .map(|target| generated(project.path(), target.strategy, target.name));
@@ -524,6 +568,32 @@ fn divide(a: Int, b: Int) -> Int { a / b }
     )
     .iter()
     .any(|name| notes.contains(name.as_str())));
+}
+
+#[test]
+fn the_length_of_a_text_is_the_one_of_the_program() {
+    let code = "fn width(is_wide: Bool) -> Int ensures result == 13 {
+    string.len(\"h\u{e9}\\n\\\"\") + string.byte_count(if is_wide { \"\u{1f600}abc\" } else { \"seven..\" })
+        + if string.is_empty(\"\") { 1 } else { 0 }
+}
+fn long(name: String) -> Int requires string.len(name) > 300 { string.len(name) }";
+    let project = project(&format!("{IMPORTS}{code}\n"));
+    let response = generated(project.path(), TestgenStrategy::Boundary, "function width");
+    assert_eq!(response.notes, Vec::<String>::new());
+    let content = &only_artifact(&response).content;
+    assert!(content.contains("let is_wide: Bool = true;"), "{content}");
+    assert!(content.contains("let is_wide: Bool = false;"), "{content}");
+    assert_eq!(failing(code, content), Vec::<String>::new());
+
+    // The texts in the tests have at most 300 bytes.
+    let response = generated(project.path(), TestgenStrategy::Boundary, "function long");
+    let content = &only_artifact(&response).content;
+    assert!(!content.contains("_accepts_"), "{content}");
+    let notes = response.notes.join("\n");
+    assert!(
+        notes.contains("found no arguments that all conditions accept"),
+        "{notes}"
+    );
 }
 
 #[test]

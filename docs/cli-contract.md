@@ -635,6 +635,7 @@ Generation behavior:
 - the program must pass `aic check`; with an error in it, the command names the first error and generates nothing
 - the tests call the real function or make the real struct; they hold no copy of the target
 - the compiler runs the target with many arguments and keeps those at the edge of a comparison: where `requires`, `ensures`, an `if` or a loop condition changes its answer. A condition can have several parameters, fields and calls of other functions (`first + 2 * second <= SEATS`)
+- a `String` changes by its length in bytes (at most 300) and to the texts that the target compares it with, in `==`, `!=` or a pattern. The compiler does not run other functions of `std.string`; a condition that needs one gets a note
 - a test with accepted arguments asserts each `ensures` clause. A test with rejected arguments has `#[should_panic]`. The comment above a test names the edge
 - `boundary` (function) emits tests for these edges, for both ways of each `if`, and for loops that make no full pass, one, and more. When it can, a way through the function also gets a case whose numbers all differ, because equal numbers hide mistakes that mix two values up
 - `exhaustive-match` emits for a function one test for each arm of each `match` and for each variant of an enum parameter, and for an enum one test per variant with a `match` that names all variants

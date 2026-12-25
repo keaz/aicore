@@ -22,6 +22,8 @@ const MAX_RUNS: usize = 2_000;
 /// The most expressions in one run and in all of them.
 const MAX_STEPS: u32 = 20_000;
 const MAX_STEPS_IN_ALL: u64 = 20_000_000;
+/// The most bytes in a text.
+const MAX_TEXT: usize = 300;
 /// From here on, a value that holds others of its own type ends.
 const MAX_DEPTH: usize = 4;
 
@@ -84,6 +86,15 @@ fn all_true(answers: &[Answered]) -> bool {
     answers.iter().all(|it| it.answer == Answer::Yes)
 }
 
+/// What the search needs of a piece of the program.
+#[derive(Default)]
+struct Parts {
+    /// The expressions and patterns.
+    nodes: BTreeSet<ir::NodeId>,
+    /// The texts that something is compared with.
+    texts: BTreeSet<String>,
+}
+
 pub(super) struct Search<'p, 'c> {
     program: &'c TypedProgram<'p>,
     subject: Subject<'p>,
@@ -91,10 +102,10 @@ pub(super) struct Search<'p, 'c> {
     /// The names and the types of the arguments.
     params: Vec<(String, Type)>,
     seed: u64,
-    /// The expressions and patterns in the body of the function.
-    body: BTreeSet<ir::NodeId>,
-    /// The expressions in the contract of the subject itself.
-    contract: BTreeSet<ir::NodeId>,
+    /// The body of the function.
+    body: Parts,
+    /// The contract of the subject itself.
+    contract: Parts,
     pub(super) tried: Vec<Tried<'p>>,
     /// The best arguments for each goal.
     pub(super) found: BTreeMap<Goal, usize>,
@@ -114,17 +125,17 @@ impl<'p, 'c> Search<'p, 'c> {
         type_args: &'c TypeArgs,
         seed: u64,
     ) -> Self {
-        let mut body = BTreeSet::new();
-        let mut contract = BTreeSet::new();
+        let mut body = Parts::default();
+        let mut contract = Parts::default();
         let clauses = match subject {
             Subject::Function(func) => {
-                nodes_of_block(&func.body, &mut body);
+                parts_of_block(&func.body, &mut body);
                 [func.requires.as_ref(), func.ensures.as_ref()]
             }
             Subject::Struct(def) => [def.invariant.as_ref(), None],
         };
         for clause in clauses.into_iter().flatten() {
-            nodes_of_expr(clause, &mut contract);
+            parts_of_expr(clause, &mut contract);
         }
         Self {
             program,
@@ -162,7 +173,7 @@ impl<'p, 'c> Search<'p, 'c> {
 
     /// Whether the target itself has `expr`, and not a function that it calls.
     pub(super) fn is_in_target(&self, expr: &ir::Expr) -> bool {
-        self.body.contains(&expr.node) || self.contract.contains(&expr.node)
+        self.body.nodes.contains(&expr.node) || self.contract.nodes.contains(&expr.node)
     }
 
     /// `args` with a value for each part that is not known.
@@ -246,10 +257,10 @@ impl<'p, 'c> Search<'p, 'c> {
         for event in &body[observed.body.min(body.len())..] {
             // Other functions have edges of their own.
             match event {
-                Event::Compared { node, .. } if self.body.contains(node) => {
+                Event::Compared { node, .. } if self.body.nodes.contains(node) => {
                     goals.extend(edge(event, true));
                 }
-                Event::Took { node, way } if self.body.contains(node) => {
+                Event::Took { node, way } if self.body.nodes.contains(node) => {
                     let (node, way) = (*node, *way);
                     goals.insert(Goal::Way { node, way });
                     if are_different {
@@ -278,19 +289,14 @@ impl<'p, 'c> Search<'p, 'c> {
             args
         };
         match part(&args, path) {
-            Value::Int { value, kind } => {
-                let whole = |value| Value::Int { value, kind: *kind };
-                let moved = |by: i128| {
-                    let new = value.checked_op(BinOp::Add, ExactInt::from(by));
-                    new.filter(|new| kind.contains(*new))
-                };
+            value @ (Value::Int { .. } | Value::Text(_)) => {
                 let Some((step, next)) = [1, -1]
                     .into_iter()
-                    .find_map(|step| Some((step, moved(step)?)))
+                    .find_map(|step| Some((step, moved(value, step)?)))
                 else {
                     return;
                 };
-                let next = self.attempt(with(whole(next)), changes);
+                let next = self.attempt(with(next), changes);
                 let after = differences(&self.tried[next].observed);
                 for (place, (op, before)) in differences(&self.tried[index].observed) {
                     let Some(slope) = after.get(&place).and_then(|(_, it)| it.checked_sub(before))
@@ -306,10 +312,17 @@ impl<'p, 'c> Search<'p, 'c> {
                         let is_whole = missing.rem_euclid(slope) == 0;
                         let other = (!is_whole).then_some(by + slope.signum());
                         for by in [Some(by), other] {
-                            if let Some(new) = by.filter(|by| *by != 0).and_then(moved) {
-                                self.attempt(with(whole(new)), changes);
+                            let by = by.filter(|by| *by != 0);
+                            if let Some(new) = by.and_then(|by| moved(value, by)) {
+                                self.attempt(with(new), changes);
                             }
                         }
+                    }
+                }
+                if let Value::Text(_) = value {
+                    let texts = self.body.texts.union(&self.contract.texts);
+                    for text in texts.cloned().collect::<Vec<_>>() {
+                        self.attempt(with(Value::Text(text)), changes);
                     }
                 }
             }
@@ -330,6 +343,27 @@ impl<'p, 'c> Search<'p, 'c> {
             }
             _ => {}
         }
+    }
+}
+
+/// A number that is `by` more than `value`, or a text that is `by` bytes longer.
+fn moved(value: &Value, by: i128) -> Option<Value> {
+    match value {
+        Value::Int { value, kind } => {
+            let new = value.checked_op(BinOp::Add, ExactInt::from(by));
+            let value = new.filter(|new| kind.contains(*new))?;
+            Some(Value::Int { value, kind: *kind })
+        }
+        Value::Text(text) => {
+            let length = i128::try_from(text.len()).ok()?.checked_add(by)?;
+            let length = usize::try_from(length).ok().filter(|it| *it <= MAX_TEXT)?;
+            Some(Value::Text(match text.get(..length) {
+                Some(start) => start.to_string(),
+                None if length < text.len() => return None,
+                None => format!("{text}{}", "a".repeat(length - text.len())),
+            }))
+        }
+        _ => None,
     }
 }
 
@@ -388,7 +422,7 @@ fn differences(observed: &Observed) -> BTreeMap<(ir::NodeId, &'static str), (Bin
     differences
 }
 
-fn nodes_of_block(block: &ir::Block, nodes: &mut BTreeSet<ir::NodeId>) {
+fn parts_of_block(block: &ir::Block, parts: &mut Parts) {
     let statements = block.stmts.iter().filter_map(|stmt| match stmt {
         ir::Stmt::Let { expr, .. }
         | ir::Stmt::Assign { expr, .. }
@@ -397,40 +431,57 @@ fn nodes_of_block(block: &ir::Block, nodes: &mut BTreeSet<ir::NodeId>) {
         ir::Stmt::Return { expr, .. } => expr.as_ref(),
     });
     for expr in statements.chain(block.tail.as_deref()) {
-        nodes_of_expr(expr, nodes);
+        parts_of_expr(expr, parts);
     }
 }
 
-fn nodes_of_expr(expr: &ir::Expr, nodes: &mut BTreeSet<ir::NodeId>) {
-    nodes.insert(expr.node);
-    if let ir::ExprKind::Match { arms, .. } = &expr.kind {
-        for arm in arms {
-            nodes_of_pattern(&arm.pattern, nodes);
+fn parts_of_expr(expr: &ir::Expr, parts: &mut Parts) {
+    parts.nodes.insert(expr.node);
+    match &expr.kind {
+        ir::ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                parts_of_pattern(&arm.pattern, parts);
+            }
         }
+        ir::ExprKind::Binary {
+            op: BinOp::Eq | BinOp::Ne,
+            lhs,
+            rhs,
+        } => {
+            for side in [lhs, rhs] {
+                if let ir::ExprKind::String(text) = &side.kind {
+                    parts.texts.insert(text.clone());
+                }
+            }
+        }
+        _ => {}
     }
     for_each_child(expr, &mut |child| match child {
-        Child::Expr(expr) => nodes_of_expr(expr, nodes),
-        Child::Block(block) => nodes_of_block(block, nodes),
+        Child::Expr(expr) => parts_of_expr(expr, parts),
+        Child::Block(block) => parts_of_block(block, parts),
     });
 }
 
-fn nodes_of_pattern(pattern: &ir::Pattern, nodes: &mut BTreeSet<ir::NodeId>) {
-    nodes.insert(pattern.node);
+fn parts_of_pattern(pattern: &ir::Pattern, parts: &mut Parts) {
+    parts.nodes.insert(pattern.node);
     match &pattern.kind {
-        ir::PatternKind::Binding { pattern, .. } => nodes_of_pattern(pattern, nodes),
+        ir::PatternKind::String(text) => {
+            parts.texts.insert(text.clone());
+        }
+        ir::PatternKind::Binding { pattern, .. } => parts_of_pattern(pattern, parts),
         ir::PatternKind::Or { patterns } => {
             for pattern in patterns {
-                nodes_of_pattern(pattern, nodes);
+                parts_of_pattern(pattern, parts);
             }
         }
         ir::PatternKind::Variant { args, .. } => {
             for arg in args {
-                nodes_of_pattern(arg, nodes);
+                parts_of_pattern(arg, parts);
             }
         }
         ir::PatternKind::Struct { fields, .. } => {
             for field in fields {
-                nodes_of_pattern(&field.pattern, nodes);
+                parts_of_pattern(&field.pattern, parts);
             }
         }
         _ => {}
@@ -452,11 +503,11 @@ fn are_different(args: &[Value]) -> bool {
     !numbers.is_empty() && different.len() == numbers.len()
 }
 
-/// The paths of the numbers, `Bool`s and enums in `args`.
+/// The paths of the numbers, `Bool`s, texts and enums in `args`.
 fn places(args: &[Value]) -> Vec<Vec<usize>> {
     fn add(value: &Value, path: &mut Vec<usize>, places: &mut Vec<Vec<usize>>) {
         match value {
-            Value::Int { .. } | Value::Bool(_) => places.push(path.clone()),
+            Value::Int { .. } | Value::Bool(_) | Value::Text(_) => places.push(path.clone()),
             Value::Struct { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
                     path.push(index);
@@ -576,6 +627,12 @@ pub(super) fn start(
         Type::Bool => Ok(Value::Bool(super::seeded_index(seed, label, 2) == 0)),
         Type::Unit => Ok(Value::Unit),
         Type::Never => Err("!".to_string()),
+        Type::Other(name) if &**name == "String" => {
+            let number = super::seeded_index(seed, label, 97);
+            let name = label.rsplit('.').next().unwrap_or(label);
+            let name = super::sanitize_identifier(name);
+            Ok(Value::Text(format!("{name}-{number}")))
+        }
         Type::Other(name) => written(name, seed, label).ok_or_else(|| name.to_string()),
         Type::Data(name) if depth > 4 * MAX_DEPTH => Err(name.to_string()),
         Type::Data(name) => match program.data(name) {
@@ -628,11 +685,6 @@ pub(super) fn variant_of(
 /// A value of a type that the run does not know.
 fn written(ty: &str, seed: u64, label: &str) -> Option<Value> {
     let text = match ty {
-        "String" => {
-            let number = super::seeded_index(seed, label, 97);
-            let name = label.rsplit('.').next().unwrap_or(label);
-            format!("\"{}-{number}\"", super::sanitize_identifier(name))
-        }
         "Float" | "Float32" | "Float64" => format!("{}.0", super::seeded_small_int(seed, label)),
         "Char" => "'a'".to_string(),
         ty if ty.starts_with("Vec[") => "[]".to_string(),

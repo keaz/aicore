@@ -17,6 +17,7 @@ use crate::ast::{
 };
 use crate::const_eval::{ConstValue, IntKind};
 use crate::contracts::calls::{all_args, conjuncts};
+use crate::formatter::escape_aic_string_literal;
 use crate::ir;
 use crate::ownership::base_of;
 use crate::span::Span;
@@ -26,6 +27,8 @@ const MAX_STEPS: u32 = 200_000;
 const MAX_CALL_DEPTH: usize = 100;
 /// What `panic` in `std.io` calls.
 const PANIC_INTRINSIC: &str = "aic_io_panic_intrinsic";
+/// What `len`, `byte_count` and `is_empty` in `std.string` call.
+const LENGTH_INTRINSIC: &str = "aic_string_len_intrinsic";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
@@ -34,6 +37,7 @@ pub(crate) enum Value {
         kind: IntKind,
     },
     Bool(bool),
+    Text(String),
     Unit,
     /// A struct or a tuple.
     Struct {
@@ -60,6 +64,7 @@ impl Value {
         match self {
             Value::Int { value, .. } => Some(value.to_string()),
             Value::Bool(value) => Some(value.to_string()),
+            Value::Text(text) => Some(format!("\"{}\"", escape_aic_string_literal(text))),
             Value::Unit => Some("()".to_string()),
             Value::Struct { ty, fields } => {
                 let is_known = |(_, field): &(String, Value)| field.text().is_some();
@@ -233,7 +238,8 @@ pub(crate) enum Event<'p> {
         right: ExactInt,
     },
     /// The run took this way: the number of an arm of a `match`, 0 for the first block
-    /// of an `if` and 1 for the second, or 0, 1 or 2 for a loop that ended after no
+    /// of an `if` and 1 for the second, 0 when a comparison of texts is true and 1 when
+    /// it is false, or 0, 1 or 2 for a loop that ended after no
     /// full pass, one or more. (A `for` breaks its last pass.)
     Took { node: ir::NodeId, way: usize },
 }
@@ -755,9 +761,8 @@ impl<'p, 'c> Run<'p, 'c> {
             },
             ir::ExprKind::Bool(value) => Ok(Value::Bool(*value)),
             ir::ExprKind::Unit => Ok(Value::Unit),
-            ir::ExprKind::Float(..) | ir::ExprKind::Char(_) | ir::ExprKind::String(_) => {
-                Ok(Value::Any)
-            }
+            ir::ExprKind::String(text) => Ok(Value::Text(text.clone())),
+            ir::ExprKind::Float(..) | ir::ExprKind::Char(_) => Ok(Value::Any),
             ir::ExprKind::Var(name) => self.name(name),
             ir::ExprKind::Unary { op, expr } => match (op, self.value(expr)?) {
                 (UnaryOp::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
@@ -783,7 +788,15 @@ impl<'p, 'c> Run<'p, 'c> {
                             });
                         }
                     }
-                    self.operation(*op, left, right)
+                    let is_text = matches!(left, Value::Text(_));
+                    let value = self.operation(*op, left, right)?;
+                    if let (true, Value::Bool(is_true)) = (is_text, &value) {
+                        self.happens(|| Event::Took {
+                            node: expr.node,
+                            way: usize::from(!is_true),
+                        });
+                    }
+                    Ok(value)
                 }
             },
             ir::ExprKind::If {
@@ -941,6 +954,7 @@ impl<'p, 'c> Run<'p, 'c> {
             }
             (ir::PatternKind::Unit, Value::Unit) => Ok(true),
             (ir::PatternKind::Bool(expected), Value::Bool(value)) => Ok(expected == value),
+            (ir::PatternKind::String(expected), Value::Text(text)) => Ok(expected == text),
             (ir::PatternKind::Int(expected, _), Value::Int { value, .. }) => {
                 self.meets_pattern(pattern.node, *value, BinOp::Eq, *expected);
                 Ok(expected == value)
@@ -1093,6 +1107,15 @@ impl<'p, 'c> Run<'p, 'c> {
         if func.is_intrinsic && func.name == PANIC_INTRINSIC {
             return Err(Stop::Panic);
         }
+        if let (true, LENGTH_INTRINSIC, [text]) = (func.is_intrinsic, func.name.as_str(), args) {
+            return match (self.value(text)?, self.type_of(expr)) {
+                (Value::Text(text), Type::Int(kind)) => Ok(Value::Int {
+                    value: ExactInt::from(text.len() as u128),
+                    kind,
+                }),
+                _ => Err(Stop::Unknown),
+            };
+        }
         let is_known = !func.is_extern && !func.is_intrinsic;
         let receiver = written_receiver(self.program, expr, name, args);
         if receiver.is_some_and(|receiver| is_written_by(self.program, receiver, args)) {
@@ -1206,6 +1229,7 @@ impl<'p, 'c> Run<'p, 'c> {
         match (a, b) {
             (Value::Int { value: a, .. }, Value::Int { value: b, .. }) => Some(a == b),
             (Value::Bool(a), Value::Bool(b)) => Some(a == b),
+            (Value::Text(a), Value::Text(b)) => Some(a == b),
             (Value::Unit, Value::Unit) => Some(true),
             (
                 Value::Struct { ty, fields },
@@ -1249,7 +1273,7 @@ fn type_of(value: &Value) -> Type {
         Value::Struct { ty, .. } | Value::Enum { ty, .. } => Type::Data(ty.clone()),
         Value::Bool(_) => Type::Bool,
         Value::Unit => Type::Unit,
-        Value::Written(_) | Value::Any => Type::unknown(),
+        Value::Text(_) | Value::Written(_) | Value::Any => Type::unknown(),
     }
 }
 
