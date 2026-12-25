@@ -9,7 +9,9 @@
 //! number from a text would become a second owner of what it names.
 //!
 //! The rules are those of the traits (`Checker::core_gap`), without the need for a
-//! derive.
+//! derive. One module cannot read or make the private parts of a type of another one,
+//! and JSON is no way around that: such a type needs the derive or the `impl`, with
+//! which its module allows it.
 
 use super::core_traits::CoreNeeds;
 use super::*;
@@ -53,6 +55,7 @@ impl Checker<'_> {
         let scope = std::mem::take(&mut self.type_params_in_scope);
         let bounds = std::mem::take(&mut self.type_param_bounds_in_scope);
         let equal = std::mem::take(&mut self.equal_types_in_scope);
+        let module = self.current_module.take();
         loop {
             let mut found = Vec::new();
             for site in &sites {
@@ -61,6 +64,7 @@ impl Checker<'_> {
                     continue;
                 };
                 self.enter_scope_of(site);
+                self.current_module = Some(site.module.clone());
                 for (json_use, param) in params {
                     let Some(bound) = self.binding_at(site, param) else {
                         continue;
@@ -81,6 +85,7 @@ impl Checker<'_> {
         }
         for site in &sites {
             self.enter_scope_of(site);
+            self.current_module = Some(site.module.clone());
             for (json_use, param) in required.get(&site.callee).into_iter().flatten() {
                 if let Some(bound) = self.binding_at(site, param) {
                     self.check_json_binding(site, *json_use, param, &bound);
@@ -90,6 +95,7 @@ impl Checker<'_> {
         self.type_params_in_scope = scope;
         self.type_param_bounds_in_scope = bounds;
         self.equal_types_in_scope = equal;
+        self.current_module = module;
         self.generic_call_sites = sites;
     }
 
@@ -120,6 +126,39 @@ impl Checker<'_> {
                 }
             }
         }
+    }
+
+    /// Why the current module cannot read or make a value of `ty` by its parts: the
+    /// type or one of its fields is private in another module.
+    pub(super) fn hidden_from_json(&self, core: CoreTrait, ty: &str) -> Option<String> {
+        let is_hidden = |module: &str, visibility| {
+            let is_visible = self.field_is_accessible_from_current(module, visibility);
+            (!is_visible).then(|| match visibility {
+                Visibility::Crate => format!("`pub(crate)` in the module '{module}'"),
+                _ => format!("private in the module '{module}'"),
+            })
+        };
+        let of_enum = self
+            .core_enum(ty)
+            .map(|info| (&info.module, info.visibility));
+        let structure = self.core_struct(ty);
+        let of_struct = structure.map(|info| (&info.module, info.visibility));
+        let (module, visibility) = of_struct.or(of_enum)?;
+        let what = is_hidden(module, visibility).map(|how| format!("the type is {how}"));
+        let what = what.or_else(|| {
+            let mut fields = structure?.field_visibility.iter();
+            fields.find_map(|(field, visibility)| {
+                Some(format!(
+                    "its field '{field}' is {}",
+                    is_hidden(module, *visibility)?
+                ))
+            })
+        })?;
+        Some(format!(
+            "{what}, and it has no `{}`: {}",
+            core.name(),
+            self.suggestion(core, ty)
+        ))
     }
 
     fn check_json_binding(

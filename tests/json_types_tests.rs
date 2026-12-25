@@ -14,8 +14,14 @@ use tempfile::tempdir;
 
 /// The messages with `E1319` for `source`, which has no other error.
 fn json_errors(source: &str) -> Vec<String> {
+    json_errors_beside("", source)
+}
+
+/// Like [`json_errors`], for a `source` that can import the module `app.items`.
+fn json_errors_beside(items: &str, source: &str) -> Vec<String> {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
+    std::fs::write(dir.path().join("items.aic"), items).expect("write items");
     std::fs::write(&file, source).expect("write source");
     let front = run_on_compiler_stack("json types", move || run_frontend(&file));
     let found = front
@@ -308,6 +314,78 @@ fn a_handle_is_refused_at_each_place() {
 }
 
 /// A field of a program's own struct is only a number, whatever its name is.
+/// `encode` reads the fields of a value and `decode_with` makes one, so a module can only
+/// do this with a type whose parts it sees, or whose module allows it with a trait.
+#[test]
+fn a_type_with_private_parts_needs_the_traits_in_other_modules() {
+    let items = r#"module app.items;
+import std.json;
+pub struct Grant { root: String }
+pub struct Seal { pub name: String, number: Int }
+struct Hidden { pub name: String }
+enum Secret { A, B(Int) }
+pub struct Code(Int);
+pub struct Open { pub name: String }
+pub enum Choice { Small, Large { size: Int } }
+#[derive(Serialize, Deserialize)]
+pub struct Model { name: String }
+#[derive(Serialize)]
+pub struct Report { name: String }
+pub fn grant() -> Grant { Grant { root: "data" } }
+pub fn hidden() -> Hidden { Hidden { name: "h" } }
+pub fn secret() -> Secret { B(1) }
+pub fn read(text: String) -> Result[Grant, JsonError] { decode_with(parse(text)?, None()) }
+pub fn load[T](text: String) -> Result[T, JsonError] { decode_with(parse(text)?, None()) }
+"#;
+    let errors = |code: &str| {
+        let source = format!(
+            "module app.main;
+import app.items;
+import std.json;
+struct Own {{ name: String }}
+struct Around {{ grant: Grant }}
+fn read_as[T](text: String) -> Result[T, JsonError] {{ decode_with(parse(text)?, None()) }}
+fn use_it(text: String) -> Int {{ let result = {code}; 0 }}
+fn main() -> Int {{ 0 }}
+"
+        );
+        json_errors_beside(items, &source).join("; ")
+    };
+    let refused = |function: &str, found: &str| {
+        format!(
+            "'{function}' needs a JSON-serializable type for type parameter 'T', found '{found}'"
+        )
+    };
+    for (code, expected) in [
+        ("read_as::[Grant](text)", refused("read_as", "Grant")),
+        ("load::[Grant](text)", refused("load", "Grant")),
+        ("read_as::[Seal](text)", refused("read_as", "Seal")),
+        ("read_as::[Code](text)", refused("read_as", "Code")),
+        ("read_as::[Report](text)", refused("read_as", "Report")),
+        (
+            "read_as::[Vec[Grant]](text)",
+            refused("read_as", "Vec[Grant]") + ", which contains 'Grant'",
+        ),
+        (
+            "read_as::[Around](text)",
+            refused("read_as", "Around") + ", which contains 'Grant'",
+        ),
+        ("encode(grant())", refused("encode", "Grant")),
+        ("encode(hidden())", refused("encode", "Hidden")),
+        ("encode(secret())", refused("encode", "Secret")),
+        ("schema(Some(grant()))", refused("schema", "Grant")),
+        ("read(text)", String::new()),
+        ("read_as::[Open](text)", String::new()),
+        ("read_as::[Choice](text)", String::new()),
+        ("read_as::[Model](text)", String::new()),
+        ("read_as::[Own](text)", String::new()),
+        ("load::[Own](text)", String::new()),
+        ("load::[Model](text)", String::new()),
+    ] {
+        assert_eq!(errors(code), expected, "{code}");
+    }
+}
+
 #[test]
 fn a_struct_of_the_program_can_have_a_field_with_the_name_handle() {
     let source = r#"

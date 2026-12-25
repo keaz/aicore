@@ -1,6 +1,13 @@
 module private_items.main_invalid;
 
 import account;
+import std.json;
+
+// The field `total` is private in module `account`, and `Account` has no
+// `Deserialize`: E1319. JSON makes no value that this module cannot make.
+fn forged(text: String) -> Result[Account, JsonError] {
+    json.decode_with(json.parse(text)?, None())
+}
 
 // `Entry` and `Account::add` are private in module `account`, so `aic check`
 // reports E2102 for both.

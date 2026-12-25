@@ -277,6 +277,7 @@ pub struct TypedHole {
 #[derive(Debug, Clone)]
 struct GenericCallSite {
     caller: Option<String>,
+    module: String,
     caller_type_params: BTreeSet<String>,
     caller_bounds: BTreeMap<String, Vec<String>>,
     /// See [`Checker::equal_types_in_scope`].
@@ -9004,6 +9005,7 @@ impl<'a> Checker<'a> {
                             .collect();
                         self.generic_call_sites.push(GenericCallSite {
                             caller: self.current_function.clone(),
+                            module: self.current_module_name(),
                             caller_type_params: self.type_params_in_scope.clone(),
                             caller_bounds: self.type_param_bounds_in_scope.clone(),
                             caller_equal_types: self.equal_types_in_scope.clone(),

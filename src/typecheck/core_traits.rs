@@ -103,7 +103,7 @@ impl Checker<'_> {
     }
 
     /// How to give a type of the program the trait.
-    fn suggestion(&self, core: CoreTrait, ty: &str) -> String {
+    pub(super) fn suggestion(&self, core: CoreTrait, ty: &str) -> String {
         let written = self.suggested_impl(core, ty);
         if self.derive_refusal(core, ty).is_some() {
             return written;
@@ -283,19 +283,20 @@ impl Checker<'_> {
     ) -> Option<String> {
         let base = Self::unqualified_name(base_type_name(ty));
         if module.is_some_and(|module| !is_std_module_name(module)) {
+            if !needs.by_form || self.is_derived(core, ty) {
+                return None;
+            }
             // The two directions belong together.
             let other = core.other_json_direction()?;
-            let is_written = needs.by_form
-                && !self.is_derived(core, ty)
-                && self.written_impl_of(other, base).is_some();
-            return is_written.then(|| {
-                format!(
+            if self.written_impl_of(other, base).is_some() {
+                return Some(format!(
                     "its `impl {}` says how JSON shows it, and there is no `impl {}`: {}",
                     other.name(),
                     core.name(),
                     self.suggested_impl(core, ty)
-                )
-            });
+                ));
+            }
+            return self.hidden_from_json(core, ty);
         }
         let is_kept = |handle: &str| format!("it stands for {handle}, which no text can hold");
         match (base, args) {

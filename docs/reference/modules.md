@@ -55,6 +55,7 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - Private items follow the same rules one level lower: every use of the list above from another module is `E2102`, for example `type 'account.Entry' is private and not accessible from this module`.
   - A method of an `impl Type` block has its own modifier: without `pub` only its module calls it, also when the type is `pub`. The methods of an `impl Trait[Type]` block have none: they are visible where the trait is. The generated `Type::default()` is as visible as the type.
   - A public function can return a value of a private type. Another module can keep the value, pass it on and call its `pub` methods, but it cannot name the type, read or set a field, or match on it (`E2102`).
+  - `std.json` follows the same rules: a type with a private field needs `Serialize` or `Deserialize` before another module can use its [JSON form](./json.md) (`E1319`).
   - `type` aliases and `const` items have no modifier (`E1091`); every module can use them.
   - A public trait with a private [supertrait](./generics.md#supertraits) can be used everywhere, and implemented only in the module of the supertrait.
 - Package boundary: every loaded module belongs to exactly one package.
@@ -130,7 +131,7 @@ fn main() -> Int {
 
 `main` returns `0`. Calling `math.helper(1)` from `src/main.aic` is `E2102`, because `helper` is not `pub`.
 
-`examples/core/private_items/` is a runnable project with a private struct, a private trait and a private method; its `src/main_invalid.aic` shows the `E2102` for a use from another module.
+`examples/core/private_items/` is a runnable project with a private struct, a private trait and a private method; its `src/main_invalid.aic` shows the `E2102` and `E1319` for a use from another module.
 
 Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `src/main_invalid.aic` shows the `E2104` for the short alias:
 
