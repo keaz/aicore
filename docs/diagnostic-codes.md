@@ -216,7 +216,7 @@ Recent core-language additions:
 - `E2103`: module import cycle (including a module importing itself).
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
-- `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`.
+- `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`, or it cannot be read.
 - `E2107`: locked path dependency missing or its checksum differs from `aic.lock`.
 - `E2108`: `--offline` without `aic.lock`, or a locked dependency missing from the offline cache.
 - `E2109`: offline cache checksum mismatch for a locked dependency.

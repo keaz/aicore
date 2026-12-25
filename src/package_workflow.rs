@@ -889,8 +889,12 @@ fn read_lockfile(
         return Ok(None);
     }
     let text = fs::read_to_string(&path)?;
+    let unusable = |message: String| {
+        let diagnostic = Diagnostic::error("E2106", message, &shown(&path), Span::new(0, 0));
+        PackageDiagnostic::from(diagnostic.with_help("run `aic lock` to write the file again"))
+    };
     let mut lock = serde_json::from_str::<Lockfile>(&text)
-        .map_err(|err| anyhow::anyhow!("invalid lockfile '{}': {}", shown(&path), err))?;
+        .map_err(|err| unusable(format!("the lockfile cannot be read: {err}")))?;
     match lock.schema_version {
         1 => {
             // Schema v1 did not include dependency traceability metadata.
@@ -898,11 +902,11 @@ fn read_lockfile(
         }
         LOCKFILE_SCHEMA_VERSION => {}
         _ => {
-            anyhow::bail!(
-                "unsupported lockfile schema version {} in {}",
-                lock.schema_version,
-                shown(&path)
-            );
+            return Err(unusable(format!(
+                "the lockfile has the schema version {}, and this `aic` reads up to {LOCKFILE_SCHEMA_VERSION}",
+                lock.schema_version
+            ))
+            .into());
         }
     }
     Ok(Some(lock))

@@ -10127,6 +10127,41 @@ fn a_manifest_line_that_aic_cannot_use_is_an_error() {
 }
 
 #[test]
+fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
+    let dir = tempdir().expect("dir");
+    let (app, _) = write_dependency_pair(dir.path());
+    add_util_dependency(&app);
+    let root = app.to_str().expect("path");
+    let lock = app.join("aic.lock");
+    let written = || {
+        let output = run_aic(&["lock", root]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        fs::read_to_string(&lock).expect("read lockfile")
+    };
+    let good = written();
+    for (bad, message) in [
+        (
+            format!("<<<<<<< HEAD\n{good}"),
+            "the lockfile cannot be read: ",
+        ),
+        (
+            good.replace("\"schema_version\": 2", "\"schema_version\": 9"),
+            "the lockfile has the schema version 9, ",
+        ),
+    ] {
+        assert_ne!(bad, good);
+        fs::write(&lock, bad).expect("write lockfile");
+        let diag = expect_package_diagnostic(&run_aic(&["check", root, "--json"]), "E2106");
+        let shown = diag["message"].as_str().expect("message");
+        assert!(shown.starts_with(message), "{shown}");
+        // The help says to run `aic lock`, so this command has to work.
+        assert_eq!(written(), good);
+        let check = run_aic(&["check", root]);
+        assert_eq!(check.status.code(), Some(0), "{check:?}");
+    }
+}
+
+#[test]
 fn a_package_can_name_the_version_of_aic_that_it_needs() {
     for fitting in [">=0.1.0", "^0.1.0", "*", ">=0.1.0,<9.0.0"] {
         let manifest = format!("[package]\naic = \"{fitting}\"\n");
