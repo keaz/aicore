@@ -129,7 +129,7 @@ fn a_failure_of_aic_does_not_look_like_an_exit_code_of_the_program() {
         (&["typed.aic"][..], 1),
         (&["typed.aic", "--profile"], 1),
         (&["linked.aic"], 3),
-        (&["missing.aic"], 3),
+        (&["missing.aic"], 1),
         (&["good.aic", "--profile", "--check-leaks"], 2),
         (&["good.aic", "--sandbox-config", "policy.json"], 3),
         (&["good.aic", "--profile", "--profile-output", "."], 3),
