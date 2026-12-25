@@ -425,7 +425,16 @@ JSON payload:
 
 Contract inference scope:
 
-- precondition suggestions come from guard/comparison/assertion-style usage patterns
+- a precondition is a condition that the function itself refuses arguments without. It comes from an `if`
+  whose one branch always panics or returns `Err` or `None`, and from `assert(..)` of `std.testing`. For
+  `if depth > 200 { return Err("too deep"); }` the clause is `depth <= 200`
+- an `if` that selects one of two results suggests nothing, and neither does the condition of a loop or of a
+  `match` guard. A check after an earlier `return` with a result suggests nothing too: the function has a
+  result for some of those arguments
+- so a function with the suggested clauses still accepts each argument for which it had a result other than
+  `Err` or `None`
+- the confidence is `0.95` for an assertion, `0.85` for a panic, and `0.45` for `Err` or `None`, because such
+  a function can report a bad argument itself. A clause with `||` has 0.6 times this value
 - postcondition suggestions come from deterministic return expression patterns where feasible
 - the program has no errors with all the suggested clauses. For example, no clause calls a function with
   effects (`E2002`)

@@ -1,3 +1,5 @@
+mod refusals;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -12,12 +14,12 @@ use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, Fron
 use crate::formatter::ContractPrinter;
 use crate::ir::{self, Block, Expr, ExprKind, Function, Item, Stmt};
 use crate::ir_builder;
-use crate::loop_clauses::condition;
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership::visit_expr;
 use crate::package_loader::Sources;
 use crate::totality::{for_each_child, Child};
 use crate::type_names::shown_in;
+use refusals::Callees;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct SuggestContractsResponse {
@@ -55,6 +57,8 @@ struct FunctionEntry<'a> {
     name: String,
     module: Option<String>,
     function: &'a Function,
+    /// The function as the checker changed it.
+    checked: &'a Function,
 }
 
 /// A value that the function returns.
@@ -111,11 +115,12 @@ pub fn analyze(
     let types = program.types.iter();
     let changeable = types.filter(|it| it.repr.starts_with("RefMut["));
     let changeable: BTreeSet<_> = changeable.map(|it| it.id).collect();
+    let callees = Callees::new(front);
     let mut candidates = Vec::new();
     for (index, entry) in functions.iter().enumerate() {
         let module = entry.module.as_ref();
         let file = module.and_then(|module| front.module_files.get(module));
-        for (kind, clause) in clauses_of(entry.function, &changeable, &mut printer) {
+        for (kind, clause) in clauses_of(entry, &callees, &changeable, &mut printer) {
             candidates.push(Candidate {
                 kind,
                 function: index,
@@ -263,7 +268,7 @@ fn append_clause_lines(lines: &mut Vec<String>, clauses: &[ContractClauseSuggest
 }
 
 fn collect_functions<'a>(
-    front: &FrontendOutput,
+    front: &'a FrontendOutput,
     program: &'a ir::Program,
 ) -> Vec<FunctionEntry<'a>> {
     let mut functions = Vec::new();
@@ -275,10 +280,14 @@ fn collect_functions<'a>(
                 {
                     continue;
                 }
+                let Item::Function(checked) = &front.ir.items[index] else {
+                    continue;
+                };
                 functions.push(FunctionEntry {
                     name: function.name.clone(),
                     module,
                     function,
+                    checked,
                 });
             }
             // The bodies suggest the clauses, and a method of a trait has none.
@@ -293,6 +302,7 @@ fn collect_functions<'a>(
                         name: shown_in(&checked.name, module.as_deref()).into_owned(),
                         module: module.clone(),
                         function: method,
+                        checked,
                     });
                 }
             }
@@ -304,10 +314,12 @@ fn collect_functions<'a>(
 
 /// `changeable` are the types that give access to the value of the caller.
 fn clauses_of(
-    function: &Function,
+    entry: &FunctionEntry,
+    callees: &Callees,
     changeable: &BTreeSet<ir::TypeId>,
     printer: &mut ContractPrinter,
 ) -> Vec<(ClauseKind, ContractClauseSuggestion)> {
+    let function = entry.function;
     let params = function.params.iter();
     let references = params.filter(|it| it.mutable_receiver || changeable.contains(&it.ty));
     let mut analysis = Analysis {
@@ -319,7 +331,11 @@ fn clauses_of(
         ensures: ClauseAccumulator::default(),
     };
     collect_bound_names_in_block(&function.body, &mut analysis.changed);
-    analysis.guards_of_block(&function.body);
+    let needed = refusals::needed(callees, entry.checked, function, &analysis.references);
+    for needed in needed {
+        let failure = needed.failure;
+        analysis.condition(&needed.condition, failure.confidence(), failure.reason());
+    }
     analysis.postcondition(function);
 
     let written = |contract: &Option<Expr>, printer: &mut ContractPrinter| {
@@ -386,53 +402,6 @@ struct Analysis<'a, 'p> {
 }
 
 impl<'a> Analysis<'a, '_> {
-    fn guards_of_block(&mut self, block: &'a Block) {
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Let { expr, .. } | Stmt::Expr { expr, .. } | Stmt::Assign { expr, .. } => {
-                    self.guards(expr)
-                }
-                Stmt::Return { expr, .. } => expr.iter().for_each(|expr| self.guards(expr)),
-                Stmt::Assert { expr, .. } => {
-                    self.condition(expr, 0.96, "assertion checks this condition")
-                }
-            }
-        }
-        if let Some(tail) = &block.tail {
-            self.guards(tail);
-        }
-    }
-
-    fn guards(&mut self, expr: &'a Expr) {
-        match &expr.kind {
-            ExprKind::If { cond, .. } => {
-                self.condition(cond, 0.78, "conditional guard checks this condition")
-            }
-            ExprKind::While { cond, .. } => {
-                let (_, cond) = condition(cond);
-                self.condition(cond, 0.66, "loop guard checks this condition")
-            }
-            ExprKind::Match { arms, .. } => {
-                for guard in arms.iter().filter_map(|arm| arm.guard.as_ref()) {
-                    self.condition(guard, 0.74, "match guard checks this condition");
-                }
-            }
-            ExprKind::Call { callee, args, .. } => {
-                let is_assert = matches!(&callee.kind, ExprKind::Var(name) if name == "assert");
-                if let (true, Some(first)) = (is_assert, args.first()) {
-                    self.condition(first, 0.95, "assertion-style call checks this condition");
-                }
-            }
-            // The body of a closure runs later, or never.
-            ExprKind::Closure { .. } => return,
-            _ => {}
-        }
-        for_each_child(expr, &mut |child| match child {
-            Child::Expr(expr) => self.guards(expr),
-            Child::Block(block) => self.guards_of_block(block),
-        });
-    }
-
     fn condition(&mut self, expr: &Expr, confidence: f64, reason: &str) {
         match &expr.kind {
             ExprKind::Binary {
@@ -657,11 +626,11 @@ mod tests {
             concat!(
                 "module suggest.contracts;\n",
                 "import std.io;\n",
-                "fn bounded(i: Int, n: Int) -> Int {\n",
+                "fn bounded(i: Int, n: Int) -> Option[Int] {\n",
                 "    if i >= 0 && i < n {\n",
-                "        i\n",
+                "        Some(i)\n",
                 "    } else {\n",
-                "        0\n",
+                "        None\n",
                 "    }\n",
                 "}\n",
                 "fn passthrough[T](x: T) -> T effects { io } capabilities { io } {\n",
@@ -718,6 +687,7 @@ mod tests {
         let project = tempdir().expect("temp project");
         let path = project.path().join("main.aic");
         let head = "module app.main;\nimport std.io;\nimport std.vec;\n\
+                    import std.panic;\nimport std.testing;\n\
                     struct P { n: Int }\nfn plus(n: Int) -> Int { n + 1 }\n\
                     fn main() -> Int { 0 }\n";
         fs::write(&path, format!("{head}{source}\n")).expect("write source");
@@ -794,17 +764,85 @@ mod tests {
                 vec![],
             ),
             (
-                "impl P { fn f(self, n: Int) -> Int { assert(n > self.max()); 1 }\n\
-                 fn max(self) -> Int { 5 } }\nfn assert(b: Bool) -> () { () }",
+                "impl P { fn f(self, n: Int) -> Int effects { panic } { assert(n > self.max()); 1 }\n\
+                 fn max(self) -> Int { 5 } }",
                 vec!["requires n > self.max()", "ensures result == 1"],
             ),
             // The function has two of the clauses.
             (
-                "fn f(n: Int) -> Int requires n > 0 && n < 9 { if n > 0 && n < 9 && n != 5 { n } else { 0 } }",
+                "fn f(n: Int) -> Option[Int] requires n > 0 && n < 9 {\n\
+                 if n > 0 && n < 9 && n != 5 { Some(n) } else { None } }",
                 vec!["requires n != 5"],
             ),
         ] {
             assert_eq!(clauses(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_function_needs_what_it_fails_without() {
+        let head = "fn f(n: Int, m: Int, b: Bool, x: Float) -> ";
+        for (rest, expected) in [
+            // A condition that only selects a case is no precondition.
+            ("Int { if n > 0 { 1 } else { m } }", vec![]),
+            ("Int { let mut i = 0; while i < n { i += 1; }; i }", vec![]),
+            ("Int { match n { 1 if m > 2 => 1, _ => m } }", vec![]),
+            ("Result[Int, Int] { match n { k if k > 2 => Err(1), _ => Ok(m) } }", vec![]),
+            // The end of the function, `return`, and each way to write `else`.
+            ("Result[Int, Int] { if n > 2 { return Err(1); }; Ok(n) }", vec!["n <= 2"]),
+            ("Result[Int, Int] { if n > 2 { return Err(1); } Ok(n) }", vec!["n <= 2"]),
+            ("Result[Int, Int] { if n > 2 { Err(1) } else { Ok(n) } }", vec!["n <= 2"]),
+            ("Result[Int, Int] { return if n == 2 { Err(1) } else { Ok(n) }; }", vec!["n != 2"]),
+            ("Option[Int] { if n > 2 { Some(n) } else { let k = n; None } }", vec!["n > 2"]),
+            ("Option[Int] { if n > 2 { None } else if m > 3 { None } else { Some(n) } }", vec!["m <= 3", "n <= 2"]),
+            ("Option[Int] { let k = if n < 0 { return None; } else { n + 1 }; Some(k) }", vec!["n >= 0"]),
+            // Each way in the branch fails.
+            ("Result[Int, Int] { if n > 2 { if b { return Err(1); } else { return Err(2); } }; Ok(n) }", vec!["n <= 2"]),
+            ("Result[Int, Int] { if n > 2 { if b { return Err(1); }; }; Ok(n) }", vec![]),
+            ("Result[Int, Int] { if n > 2 { match m { 1 => Err(1), _ => Err(2) } } else { Ok(n) } }", vec!["n <= 2"]),
+            ("Result[Int, Int] { if n > 2 { match m { 1 => Err(1), _ => Ok(2) } } else { Ok(n) } }", vec![]),
+            ("Result[Int, Int] { if n > 2 { Err(1) } else { Err(2) } }", vec![]),
+            // Panics.
+            ("Int effects { panic } { if n > 2 { panic(\"no\"); }; m }", vec!["n <= 2"]),
+            ("Int effects { panic } { if n > 2 { m } else { unreachable(\"no\") } }", vec!["n > 2"]),
+            ("Int effects { panic } { if n > 2 { let panic = |s: String| -> Int { 1 }; panic(\"no\"); }; m }", vec![]),
+            // The opposite of each condition.
+            ("Option[Int] { if n > 2 || m <= 3 { None } else { Some(1) } }", vec!["m > 3", "n <= 2"]),
+            ("Option[Int] { if b && m < 3 { None } else { Some(1) } }", vec!["!b || m >= 3"]),
+            ("Option[Int] { if !b { None } else { Some(1) } }", vec!["b"]),
+            ("Option[Int] { if b { None } else { Some(1) } }", vec!["!b"]),
+            // A NaN is neither above 2.0 nor below.
+            ("Option[Int] { if x > 2.0 { None } else { Some(1) } }", vec!["!(x > 2.0)"]),
+            // An earlier way out has a result for some of these arguments.
+            ("Option[Int] { if m == 0 { return Some(1); }; if n > 2 { None } else { Some(1) } }", vec![]),
+            ("Option[Int] { if b { if m == 0 { return Some(1); }; }; if n > 2 { None } else { Some(1) } }", vec![]),
+            ("Option[Int] { while b { return Some(1); }; if n > 2 { None } else { Some(1) } }", vec![]),
+            ("Option[Int] { let k = Some(m)?; if n > 2 { None } else { Some(k) } }", vec!["n <= 2"]),
+            // `None` of another place, and of a closure.
+            ("Int { let k: Option[Int] = if n > 2 { None } else { Some(1) }; m }", vec![]),
+            ("Int { let g = || -> Option[Int] { if n > 2 { None } else { Some(1) } }; m }", vec![]),
+        ] {
+            let source = format!("{head}{rest}");
+            let found = clauses(&source).into_iter();
+            let found = found.filter_map(|it| it.strip_prefix("requires ").map(str::to_string));
+            assert_eq!(found.collect::<Vec<_>>(), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_condition_about_a_changed_value_is_no_precondition() {
+        let source = |body: &str| {
+            format!(
+                "impl P {{ fn f(&mut self) -> Int effects {{ panic }} {{ {body}; 1 }}\n\
+                 fn add(&mut self) -> () {{ self.n += 1; }} }}"
+            )
+        };
+        let check = "if self.n > 4 { panic(\"no\"); }";
+        let result = "ensures result == 1";
+        assert_eq!(clauses(&source(check)), ["requires self.n <= 4", result]);
+        for before in ["self.add()", "self.n -= 1", "if self.n > 9 { self.add(); }"] {
+            let source = source(&format!("{before}; {check}"));
+            assert_eq!(clauses(&source), [result], "{source}");
         }
     }
 
@@ -815,11 +853,11 @@ mod tests {
         fs::write(
             &source_path,
             concat!(
-                "fn pick(flag: Bool, x: Int, y: Int) -> Int {\n",
+                "fn pick(flag: Bool, x: Int) -> Result[Int, Int] {\n",
                 "    if flag {\n",
-                "        x\n",
+                "        Ok(x)\n",
                 "    } else {\n",
-                "        y\n",
+                "        Err(x)\n",
                 "    }\n",
                 "}\n",
             ),

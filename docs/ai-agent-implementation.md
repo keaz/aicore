@@ -647,6 +647,9 @@ Diagnostics:
 - Effect suggestion engine:
   - analyzer in `src/suggest_effects.rs`
   - command: `aic suggest-effects <path> [--offline]`
+- Contract suggestion engine:
+  - `src/suggest_contracts.rs` builds the clauses and compiles the program with them; `src/suggest_contracts/refusals.rs` finds the conditions for `requires`
+  - `refusals::needed` walks only over code that runs in each call and stops where the function can return a result. Keep this rule: a clause must never refuse an argument that had a result before. `a_function_with_a_suggested_precondition_accepts_each_good_argument` in `tests/suggest_contracts_cli_tests.rs` adds each clause and runs the program
 - Exit code mapping:
   - `0`: success
   - `1`: diagnostic/runtime failure

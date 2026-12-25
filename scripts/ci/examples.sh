@@ -164,6 +164,7 @@ check_pass=(
   "examples/pkg/workspace_demo"
   "examples/e6/pkg_app"
   "examples/e7/cli_smoke.aic"
+  "examples/e7/suggest_contracts_demo.aic"
   "examples/e7/scaffold_examples"
   "examples/e7/test_harness_sample.aic"
   "examples/e7/lsp_project"
@@ -368,6 +369,7 @@ check_pass=(
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
+  "examples/e7/suggest_contracts_demo.aic"
   "examples/core/formatter_comments.aic"
   "examples/core/extern_effects.aic"
   "examples/core/total_functions.aic"
@@ -709,6 +711,7 @@ run_pass=(
   "examples/e6/deps_checksum.aic"
   "examples/e6/pkg_app"
   "examples/e7/cli_smoke.aic"
+  "examples/e7/suggest_contracts_demo.aic"
   "examples/core/dyn_trait_objects.aic"
   "examples/vscode/snippets_showcase.aic"
   "examples/vscode/inlay_hints_demo.aic"
@@ -1560,6 +1563,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/e6/deps_checksum.aic" "42"
     expect_run_value "examples/e6/pkg_app" "42"
     expect_run_value "examples/e7/cli_smoke.aic" "42"
+    expect_run_value "examples/e7/suggest_contracts_demo.aic" "42"
     expect_run_value "examples/e7/scaffold_examples" "42"
     expect_run_value "examples/e7/agent_commands" "42"
     expect_run_value "examples/e7/patch_protocol" "42"
@@ -1776,6 +1780,22 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     python3 -m json.tool "$ARTIFACT_DIR/query_report.json" >/dev/null
     "${AIC[@]}" symbols --project "examples/e7/symbol_query" --json >"$ARTIFACT_DIR/symbols_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/symbols_report.json" >/dev/null
+    "${AIC[@]}" suggest-contracts "examples/e7/suggest_contracts_demo.aic" --json >"$ARTIFACT_DIR/suggested_contracts.json"
+    python3 - "$ARTIFACT_DIR/suggested_contracts.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as report:
+    suggestions = json.load(report)["suggestions"]
+clauses = {
+    entry["function"]: [clause["expr"] for clause in entry["suggested_requires"]]
+    for entry in suggestions
+}
+found = {name: exprs for name, exprs in clauses.items() if exprs}
+expected = {"bounded_index": ["idx < limit", "idx >= 0"], "guard": ["depth <= 200"]}
+if found != expected:
+    sys.exit(f"unexpected `requires` suggestions: {found}")
+PY
     "${AIC[@]}" test "examples/e7/harness" --json >"$ARTIFACT_DIR/harness_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/harness_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/harness_report.json"

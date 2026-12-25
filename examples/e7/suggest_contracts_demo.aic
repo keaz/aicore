@@ -2,11 +2,29 @@ module examples.e7.suggest_contracts_demo;
 
 import std.io;
 
-fn bounded_index(idx: Int, limit: Int) -> Int {
-    if idx >= 0 && idx < limit {
-        idx
+// `requires depth <= 200`, with a low confidence: the function reports a bad
+// argument itself.
+fn guard(depth: Int) -> Result[Int, String] {
+    if depth > 200 {
+        return Err("too deep");
+    };
+    Ok(depth)
+}
+
+// `requires idx < limit` and `requires idx >= 0`, with a high confidence.
+fn bounded_index(idx: Int, limit: Int) -> Int effects { panic } {
+    if idx < 0 || idx >= limit {
+        panic("no such index");
+    };
+    idx + 1
+}
+
+// No `requires`: the condition selects one of two results.
+fn pick(name: String, x: Int) -> Int {
+    if name == "neg" {
+        0 - x
     } else {
-        0
+        x
     }
 }
 
@@ -30,4 +48,13 @@ fn report(n: Int) -> () effects { io } capabilities { io } {
 fn next(n: Int) -> Int {
     let n = n + 1;
     n
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let code = match guard(200) {
+        Ok(depth) if is_even(passthrough(depth)) => 0,
+        _ => 1,
+    };
+    report(pick("neg", bounded_index(1, 3)) + next(43));
+    code
 }

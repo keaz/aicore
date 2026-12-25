@@ -21,11 +21,11 @@ fn write_fixture_source() -> (TempDir, String) {
         concat!(
             "module tests.suggest.contracts;\n",
             "import std.io;\n",
-            "fn bounded(i: Int, n: Int) -> Int {\n",
+            "fn bounded(i: Int, n: Int) -> Option[Int] {\n",
             "    if i >= 0 && i < n {\n",
-            "        i\n",
+            "        Some(i)\n",
             "    } else {\n",
-            "        0\n",
+            "        None\n",
             "    }\n",
             "}\n",
             "fn passthrough[T](x: T) -> T effects { io } capabilities { io } {\n",
@@ -233,4 +233,137 @@ fn a_program_with_errors_gets_no_suggestions() {
         suggested_functions(&["suggest-contracts", &path, "--json"]),
         []
     );
+}
+
+/// Functions with `HERE(name)` before the body, and calls with many arguments.
+const REFUSING: &str = r#"module app.main;
+import std.io;
+import std.panic;
+import std.string;
+import std.vec;
+struct Level { at: Int }
+fn guard(depth: Int) -> Result[Int, String] HERE(guard) {
+    if depth > 200 { return Err("too deep"); }
+    Ok(depth)
+}
+fn pick(name: String, x: Int) -> Int HERE(pick) { if name == "neg" { 0 - x } else { x } }
+fn chain(a: Int, b: Int) -> Option[Int] HERE(chain) {
+    if a == 0 { None } else if b < a { None } else { Some(b - a) }
+}
+fn either(a: Int, b: Int) -> Result[Int, String] HERE(either) {
+    let k = if a < 0 && b < 0 { return Err("both"); } else { a + b };
+    Ok(k)
+}
+fn inside(v: Vec[Int], i: Int) -> Int effects { panic } HERE(inside) {
+    if i < 0 || i >= v.len() || v[i] > 9 { panic("no such place"); 0 } else { v[i] }
+}
+fn early(a: Int, b: Int) -> Option[Int] HERE(early) {
+    if a == 0 { return Some(0); }
+    if b > 2 { None } else { Some(b) }
+}
+fn real(x: Float) -> Option[Float] HERE(real) { if x > 2.0 { None } else { Some(x) } }
+impl Level {
+    fn up(&mut self, by: Int) -> Int effects { panic } HERE(up) {
+        if by == 3 { panic("no"); }
+        self.at += by;
+        if self.at > 4 { panic("too high"); }
+        self.at
+    }
+}
+fn show(call: Fn() -> Option[String] effects { panic }) -> () effects { io } capabilities { io } {
+    match panic.catch(call) {
+        Ok(Some(text)) => println_str(f"good {text}"),
+        _ => println_str("bad"),
+    }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let numbers = [-300, -1, 0, 1, 2, 3, 4, 5, 200, 201];
+    for a in numbers {
+        show(|| -> Option[String] { guard(a).ok().map(|n| f"guard {n}") });
+        show(|| -> Option[String] { let n = pick("neg", a); let k = pick("", a); Some(f"pick {n} {k}") });
+        show(|| -> Option[String] { let mut l = Level { at: 2 }; Some(f"up {l.up(a)}") });
+        show(|| -> Option[String] { Some(f"inside {inside([4, 11, 6], a)}") });
+        for b in numbers {
+            show(|| -> Option[String] { chain(a, b).map(|n| f"chain {n}") });
+            show(|| -> Option[String] { either(a, b).ok().map(|n| f"either {n}") });
+            show(|| -> Option[String] { early(a, b).map(|n| f"early {n}") });
+        };
+    };
+    for x in [0.0 / 0.0, 1.0, 2.0, 2.5] {
+        show(|| -> Option[String] { real(x).map(|n| f"real {n}") });
+    };
+    0
+}
+"#;
+
+/// The functions still have each result that they had before.
+#[test]
+fn a_function_with_a_suggested_precondition_accepts_each_good_argument() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let file = path.to_string_lossy().to_string();
+    let write = |clauses: &[&(String, String)]| {
+        let mut text = REFUSING.to_string();
+        for (function, clause) in clauses {
+            let place = format!("HERE({function})");
+            text = text.replace(&place, &format!("requires {clause} {place}"));
+        }
+        let parts = text.split("HERE(").enumerate();
+        let parts = parts.map(|(index, part)| match index {
+            0 => part,
+            _ => part.split_once(')').expect("name").1,
+        });
+        fs::write(&path, parts.collect::<String>()).expect("write source");
+    };
+    let run = || {
+        let output = run_aic(&["run", &file]);
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{text}");
+        let lines = text
+            .lines()
+            .filter(|line| *line == "bad" || line.starts_with("good"));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+
+    write(&[]);
+    let before = run();
+    assert_eq!(before.len(), 10 * (4 + 10 * 3) + 4);
+    let output = run_aic(&["suggest-contracts", &file, "--json"]);
+    let payload: Value = serde_json::from_slice(&output.stdout).expect("parse json payload");
+    let mut clauses = Vec::new();
+    for entry in payload["suggestions"].as_array().expect("suggestions") {
+        let function = entry["function"].as_str().expect("name");
+        let function = function.rsplit("::").next().expect("name");
+        for clause in entry["suggested_requires"].as_array().expect("requires") {
+            let clause = clause["expr"].as_str().expect("clause");
+            clauses.push((function.to_string(), clause.to_string()));
+        }
+    }
+    let shown = clauses
+        .iter()
+        .map(|(name, clause)| format!("{name}: {clause}"));
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            "up: by != 3",
+            "chain: a != 0",
+            "chain: b >= a",
+            "either: a >= 0 || b >= 0",
+            "guard: depth <= 200",
+            "inside: i < v.len()",
+            "inside: i >= 0",
+            "inside: v[i] <= 9",
+            "real: !(x > 2.0)",
+        ]
+    );
+
+    let mut choices = clauses
+        .iter()
+        .map(|clause| vec![clause])
+        .collect::<Vec<_>>();
+    choices.push(clauses.iter().collect());
+    for choice in choices {
+        write(&choice);
+        assert_eq!(run(), before, "{choice:?}");
+    }
 }

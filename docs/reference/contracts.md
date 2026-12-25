@@ -256,7 +256,7 @@ Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and
 - `aic fmt`, `aic doc` and the language server know all forms. Completion offers `old`, `forall`, `exists` and `decreases`, and the server marks them as keywords where they are clauses. Hover shows the head of a function without its clauses.
 - `aic diff --semantic` compares `requires` and `ensures` clauses, with old values and quantifiers in them. It does not report a change of a loop `invariant` or a `decreases` clause: they are no promise to a caller.
 - `aic testgen` makes tests for functions with `old` and quantifiers in their `ensures` clauses. It cannot work out a quantifier in a `requires` clause, so it finds no arguments for such a function and says so.
-- `aic suggest-contracts` suggests no `old`, no quantifier and no clause of a loop or of recursion.
+- `aic suggest-contracts` suggests no `old`, no quantifier and no clause of a loop or of recursion. A suggested `requires` is the opposite of a check with which the function panics or returns `Err` or `None` (see the [CLI contract](../cli-contract.md#aic-suggest-contracts-output-modes)).
 
 ## Calls
 
