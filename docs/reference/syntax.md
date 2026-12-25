@@ -62,6 +62,7 @@ module_path    = ident ( "." ident )* ;
 
 item           = attribute* ( visibility? function_item
                             | visibility? struct_decl
+                            | visibility? newtype_decl
                             | visibility? enum_decl
                             | visibility? trait_decl
                             | visibility? impl_decl
@@ -85,6 +86,7 @@ intrinsic_decl = "intrinsic" "fn" ident fn_generics? "(" param_list? ")" "->" re
                  effects_clause? capabilities_clause? ";" ;
 
 struct_decl    = "struct" ident generics? struct_body ;
+newtype_decl   = "newtype" ident generics? "=" visibility? type ";" ;
 enum_decl      = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
 trait_decl     = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
 supertraits    = ":" supertrait ( "+" supertrait )* ;
@@ -134,8 +136,9 @@ highest
 - `import` is explicit. Imports are not transitive: a module that your import imports is not visible (`E1208`).
 - A qualified call names its module by the full path (`a.util.f()`) or by the last segment (`util.f()`). Types, traits and constants can have the same path in front (`a.util.Id`, `util.Id::new(1)`, `util.LIMIT`). When two imports end in the same segment (`import a.util; import b.util;`), use the full paths; the short alias is `E2104` where it is used (see [Modules](./modules.md)).
 - An imported module exposes its `pub` symbols, and its `pub(crate)` symbols to modules of the same package (`E2102`).
-- `pub`, `pub(crate)` and `priv` may come before functions, structs, enums, traits, impls and effects. `pub` on a `type` alias or a `const` is an error (`E1091`).
+- `pub`, `pub(crate)` and `priv` may come before functions, structs, newtypes, enums, traits, impls and effects. `pub` on a `type` alias or a `const` is an error (`E1091`).
 - Struct fields take the same modifiers. In a tuple struct, `pub (` can also start a public field with a tuple type: `struct Span(pub (Int, Int), pub(crate) Int);`. A word other than `crate` before a type, as in `pub(crat) Int`, is a misspelt `pub(crate)` (`E1090`).
+- `newtype UserId = Int;` declares a [type of its own](./types.md#newtypes) around a value of another type. `newtype Meters = pub Int;` makes the value visible to other modules. A missing `=` is `E1076` and a missing `;` is `E1077`. `newtype` is a keyword only before a name where an item starts.
 - `total fn` and `total unsafe fn` declare total functions and methods. `total` before `async`, `extern` or `intrinsic` is an error (`E1371`), and so is `total` on a trait method signature.
 - `#[no_share]` before a function or method with a body makes a second owner of a value in it an error (`E1372`, see [Memory](./memory.md#no_share)). On anything else it is `E1373`.
 - `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value of it. A program that loses such a value is an error (`E2025`, see [Values that must be ended](./memory.md#values-that-must-be-ended)). A wrong list or place is `E2027`.
@@ -164,7 +167,7 @@ highest
 - `return` needs a `;` unless it is the last thing in its block (`E1034`).
 - Assignment is a statement, never an expression. The target is a name with optional projections: `p.x = 1;`, `t.0 = 1;`, `v[i] = 1;`. An index is any expression, also one with braces: `v[{ let last = v.len() - 1; last }] = 1;`. The operators are `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=`.
 - `if`, `match`, `while`, `loop`, `for`, a block and an `unsafe` block are block-like. As a statement, a block-like expression needs no `;`. The parser continues an expression as far as it can, so if the next statement starts with `(`, `[`, `-`, `&` or `|`, end the block-like statement with `;`.
-- `let` takes a name, or a pattern that matches every value: `let (a, b) = pair;`, `let Point { x, y: py, .. } = p;`, `let whole @ (a, b) = pair;`. A pattern that may fail needs `else` with a block that does not finish normally: `let Some(v) = o else { return 0; };`. Without it, the pattern is an error (`E1110`).
+- `let` takes a name, or a pattern that matches every value: `let (a, b) = pair;`, `let Point { x, y: py, .. } = p;`, `let Meters(m) = length;`, `let whole @ (a, b) = pair;`. A pattern that may fail needs `else` with a block that does not finish normally: `let Some(v) = o else { return 0; };`. Without it, the pattern is an error (`E1110`).
 - `let _ = value;` evaluates the value and binds no name, and `for _ in items` runs its body once per item. `_` is not a name: it cannot be read (`E1041`) or made mutable (`let mut _`, `E1031`). See [Statements](./statements.md) for when a discarded value is cleaned up.
 
 ### Expressions

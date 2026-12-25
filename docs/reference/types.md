@@ -25,6 +25,7 @@ struct_decl    = "struct" ident generics? ( "{" fields "}" ("invariant" expr)?
                                           | "(" tuple_fields ")" ("invariant" expr)? ";"
                                           | ";" ) ;           (* a unit struct has no invariant *)
 tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int, Int)` is a public tuple field *)
+newtype_decl   = "newtype" ident generics? "=" visibility? type ";" ;   (* see Newtypes *)
 ```
 
 ## Semantics and Rules
@@ -34,7 +35,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - User-defined nominal types come from `struct` and `enum` declarations.
 - A program can declare a type with the name of a type of `std`, for example its own `Task`, `Box`, `FileHandle` or `Response`, also when it uses the module of `std` that has one. It is a type like any other: it has no handle that closes, and it is copied, compared and released by its own fields. `Option`, `Result`, `String`, `Ref`, `RefMut` and `Async` can be declared too and then hide the built-in type in that module. The names of the primitive types, `Fn` and `Tuple` cannot be declared (`E1100`). For equal names in several modules see [Modules](./modules.md).
 - `Option` and `Result` are always available. The collection and data types `Vec`, `Map`, `Set`, `Deque`, `Bytes`, `ByteBuffer`, `JsonValue`, and `Box` are defined in std modules (`std.vec`, `std.map`, `std.set`, `std.deque`, `std.bytes`, `std.buffer`, `std.json`, `std.box`) and are not prelude types: code generation takes their layout from the module. Using one in a type position while its module is not loaded fails `aic check` with `E1313`, and the help line names the `import` to add. A module loaded through another import (for example `std.vec` through `std.string`) is enough.
-- Tuple structs (`struct Meters(Int);`, `struct Pair[T](T, T);`) have positional fields named `0`, `1`, ...: they are built by calling the name (`Meters(5)`, `E1213` for a wrong number of values), read with `.0` / `.1`, and matched with `Meters(x)` / `Pair(a, b)` patterns (`E1242` for a wrong number of sub-patterns; on a one-field tuple struct, extra sub-patterns are read as one tuple pattern and report `E1245`). Unit structs (`struct Origin;`) have no fields and exactly one value, written `Origin` (as an expression and as a pattern; `Origin()` is `E1213`). Both can have methods and generics, and a tuple struct can have an invariant, which names its fields as `self.0`, `self.1` (`self.field` also works in the invariants of other structs). `aic fmt` writes the declarations back in the same form. Destructure a tuple struct with `match` or `.0`; `let Meters(x) = m;` is not supported (`E1110`, refutable pattern in `let`).
+- Tuple structs (`struct Meters(Int);`, `struct Pair[T](T, T);`) have positional fields named `0`, `1`, ...: they are built by calling the name (`Meters(5)`, `E1213` for a wrong number of values), read with `.0` / `.1`, and matched with `Meters(x)` / `Pair(a, b)` patterns (`E1242` for a wrong number of sub-patterns; on a one-field tuple struct, extra sub-patterns are read as one tuple pattern and report `E1245`). Unit structs (`struct Origin;`) have no fields and exactly one value, written `Origin` (as an expression and as a pattern; `Origin()` is `E1213`). Both can have methods and generics, and a tuple struct can have an invariant, which names its fields as `self.0`, `self.1` (`self.field` also works in the invariants of other structs). `aic fmt` writes the declarations back in the same form. `let Pair(a, b) = p;` gives names to the parts, see [Statements](./statements.md). A [newtype](#newtypes) is the short form of a tuple struct with one field.
 - Every type name in a function signature, `let` or closure annotation, struct field, enum payload, type alias, impl header, or trait method signature must name a built-in type, a generic parameter of the enclosing declaration (`Self` inside traits and impls), or a visible struct, enum, trait, or type alias. Unknown names fail `aic check` with `E1228` and a "did you mean" hint, so typos never reach code generation. Spellings from other languages are mapped in the hint: `i32` -> `Int32`, `u8` -> `UInt8`, `f64` -> `Float64`, `bool` -> `Bool`, `str` -> `String`, `Unit` -> `()`, `HashMap` -> `Map`.
 - `Self` in a method of an `impl` is the type that the `impl` is for, in the signature, the contracts and the whole body: `let s: Self = ..`, `Self { n: 1 }`, `Self(1)`, `Self::make(1)`, `Self::Leaf(n)`, `|s: Self|`, also in patterns and for a type of the language (`impl Show[Option[Int]]`). In an inherent `impl Pair` of a generic type it is `Pair` without type arguments, so a signature needs `Pair[A]`. In `impl[T] Stack[T]` it is `Stack[T]`, so `Self::new()` makes a stack of this `T`; write `Stack::new::[Int]()` for another one. In a trait `Self` is any type that implements the trait, so it has no fields, variants or functions of its own.
 - The checker is strict: there are no implicit casts or coercions between unrelated types. The only implicit conversion is lossless integer widening where a type is expected (`let` annotation, assignment, call argument, return value) or where [paths with different integer types](#integers-of-different-types) meet: an `Int8` value is accepted as `Int`, a `UInt8` as `UInt16` or `Int`. Narrowing, a signed value to an unsigned type, an integer to a float and `Float32` to `Float64` need `as` or a conversion method (`E1204` in a `let`, `E1214` in an argument, `E1202` for a return value).
@@ -62,6 +63,7 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - Type aliases may not expand to themselves, directly or through other aliases or type arguments (`type A = B; type B = A;`, `type A = Option[A];`): `E1318`.
 - A type alias is another name for its type in the module that declares it and in modules that import that module. An `impl` for an alias is one for the type. An alias does not change what the same name means elsewhere: a type parameter or a type of another module keeps its own meaning.
 - `const` initializers and struct field defaults are evaluated at compile time by `aic check`, with the same evaluator code generation uses. Integer results are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: UInt16 = 7 }` are valid; a single literal that does not fit is `E1204` (`const K: UInt8 = 300;`), and a computed result that overflows the declared type, a division or modulo by zero, or a shift by a negative amount or at least the bit width fails with `E1317`. A `Float32` constant is rounded after each operation, as at run time. Constants that depend on each other in a cycle fail with `E1316`, or with `E1347` when one of them belongs to a trait or a type. `String` constants support `==`, `!=`, ordering and `+`.
+- A constant or a field default can be a tuple struct or a [newtype](#newtypes): `const HTTP: Port = Port(80);`, also with constants, operators and other tuple structs in it, `const SPAN: Range = Range(1, HTTP.0 + 9);`. `HTTP.0` is a constant value too. `aic check` computes the invariant of the struct, and a false one is `E1317` (`const ZERO: Port = Port(0);`: `it breaks the invariant of 'Port'`). So is an invariant that the check cannot compute, for example one that calls a function. A struct with named fields is no constant value (`E1287`). Each use of the constant is a new value.
 - `std.json` serialization (`encode`, `decode_with`, `schema`) needs a type with a JSON form (`E1319`). Plain types have one by their parts. A function value, a `dyn` value, an `Async` value, a type of `std` that stands for a resource, a `Set`, a `Deque` and a `Map` with other keys than `String` have none. See [JSON Forms of Types](./json.md).
 - `decode_with` makes no struct that the program could not build: when all fields of a struct are there and its `invariant` is false, the result is `Err(InvalidInput)`, at each level of the value. It is no panic, because the text comes from outside. (An `invariant` that panics itself, such as `10 / n > 1` for `n == 0`, panics here too.) `drop` does not run for a value that the program did not receive.
 - An object with a key that is there twice is `Err(InvalidInput)` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`. JSON does not say which of the values counts, and other programs take the first or the last one.
@@ -69,6 +71,34 @@ tuple_fields   = visibility? type ("," visibility? type)* ","? ;   (* `pub (Int,
 - `_` in a type position is a typed hole: `aic check` infers the type from use and reports it as warning `E6003` (`fn f(x: Int) -> _ { x + 1 }` warns that `_` is `Int`); `aic check --show-holes` lists every hole. Replace holes with the inferred types before you finish.
 - Extern C-ABI signatures accept only C-compatible scalar/value forms for parameters and returns: `Int`, every fixed-width integer type (`Int8` to `Int128`, `UInt8` to `UInt128`, `ISize`, `USize`, `UInt`), `Bool`, `Float32`, `Float64` (`Float`), `Char`, `String`, and `()`. Any other type (a struct, `Option`, a tuple) is `E2123`, and an extern function cannot declare generic parameters (`E1065`). A `()` return is a C `void` result. A `()` parameter carries no data and is not passed to C: `extern "C" fn abs(u: (), x: Int32) -> Int32` declares the C function `int32_t abs(int32_t)`, and `abs((), -7i32)` calls it with one argument.
 - `String` in an extern signature is the current target's `ptr-len-cap` value view (`{ i8*, i64, i64 }` in LLVM); keep native consumers aligned with that layout. The C function borrows a `String` argument: it must not free it or keep the pointer. A `String` that it returns is copied into AICore's own storage before use, so the C side stays responsible for the memory it returned. See [Memory and Mutability](./memory.md).
+
+## Newtypes
+
+`newtype UserId = Int;` declares a type of its own around a value of another type. Nothing converts between the two, or between two newtypes of the same type, so an `OrderId` in the place of a `UserId` is an error of the check:
+
+```aic error=E1214
+newtype UserId = Int;
+newtype OrderId = Int;
+
+fn load(id: UserId) -> Int { id.0 }
+
+fn main() -> Int {
+    load(OrderId(7))
+}
+```
+
+- `UserId(4)` makes a value, `id.0` reads the value in it, and `UserId(n)` is the pattern, also in `let UserId(n) = id;`.
+- Between the names of a module nothing is hidden. **For other modules the value is private**: with `pub newtype UserId = Int;` they can pass a `UserId` on, but `UserId(4)` and `id.0` are `E2102`, and the pattern is `E1245`. The module gives them the functions that they need. `pub newtype Meters = pub Int;` opens the value to all, and `pub(crate) Int` to the package.
+- The type can be any type, and the newtype can have type parameters: `newtype Id[T] = Int;` makes `Id[User]` and `Id[Order]` two types.
+- A newtype has no operators, methods or traits of the type in it. `a + b` is `E1230`; write `a.0 + b.0`. `impl UserId { .. }` adds methods, and `#[derive(Ord, Hash)]` [core traits](./core-traits.md#derive). It has `Eq` when its value has it, as every struct.
+- It costs nothing: a `UserId` has the layout of an `Int`.
+- [JSON](./json.md#the-forms) shows the value alone, `4`.
+- A constant can be a newtype: `const ROOT: UserId = UserId(0);`.
+- `newtype` is a word of the language only before a name where a declaration starts, so it stays usable as a name.
+
+A newtype is a struct with one field without a name. Everything that this reference says about `struct UserId(Int);` holds for it, except the JSON form. `type UserId = Int;` is no new type but another name for `Int`.
+
+[`newtypes.aic`](../../examples/verify/newtypes.aic) is a complete program, and [`newtypes_invalid.aic`](../../examples/verify/newtypes_invalid.aic) shows what the check finds.
 
 ## Number literals
 

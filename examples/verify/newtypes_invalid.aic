@@ -1,0 +1,30 @@
+// What `aic check` finds when values of newtypes are mixed up.
+module examples.verify.newtypes_invalid;
+
+newtype UserId = Int;
+
+newtype OrderId = Int;
+
+struct Port(Int) invariant 1 <= self.0 && self.0 <= 65535;
+
+// E1317: the constant breaks the invariant of `Port`.
+const NO_PORT: Port = Port(0);
+
+fn load_user(id: UserId) -> Int {
+    id.0
+}
+
+fn main() -> Int {
+    let order = OrderId(7);
+    // E1214: an `OrderId` is no `UserId`.
+    let a = load_user(order);
+    // E1214: nor is an `Int`.
+    let b = load_user(7);
+    // E1230: a newtype has no `+` of its own.
+    let next = order + 1;
+    // E1231: two newtypes are never equal.
+    let same = order == UserId(7);
+    // E1204: and no newtype becomes the type in it.
+    let number: Int = order;
+    a + b + number
+}

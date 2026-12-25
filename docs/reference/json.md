@@ -54,6 +54,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 | `()` | `null` |
 | struct | object with all fields, sorted by name |
 | tuple, tuple struct | object with the names `"0"`, `"1"`, .. |
+| [newtype](./types.md#newtypes) | the value in it: `4` for `UserId(4)` |
 | enum, also `Option` and `Result` | `{"tag":"Name","value":..}`, with `null` for a variant without a payload |
 | `Vec[T]` | array |
 | `Map[String, V]` | object in the order of the keys |
@@ -65,7 +66,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 - **Other keys than `String`, `Set` and `Deque` have no form** (`E1319`, `E1359`). Use a `Vec`, for example `Vec[(Int, String)]` for a map with numbers as keys.
 - **Nor do values that stand for something of the running program** (`E1319`, `E1359`): a function, a `dyn` value, an `Async` value, and the types of `std` with a handle, such as `FileHandle`, `TcpStream`, `Task` and `Mutex`. A number from a text would be a second owner of the handle. A field with the name `handle` in a struct of the program is an ordinary field.
 - **Private stays private.** `encode` reads each field and `decode_with` makes a value, as code with field names does. So another module needs `Serialize` and `Deserialize` for a type that is private or has a private field (`E1319`). The module of the type allows it with `#[derive(Serialize, Deserialize)]` or an `impl`. Inside of its own module the type needs neither.
-- **`schema`** returns a JSON text that describes the form. A type that contains itself is a `ref` to its name, a `JsonValue` has the kind `any`, and a type with an `impl` the kind `custom`.
+- **`schema`** returns a JSON text that describes the form. A newtype has the form of its value. A type that contains itself is a `ref` to its name, and a newtype that does has the kind `newtype`, a `JsonValue` has the kind `any`, and a type with an `impl` the kind `custom`.
 
 ## Reading
 

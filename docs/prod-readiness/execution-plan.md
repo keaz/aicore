@@ -634,7 +634,7 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
-Done, the issues are still open: 5.2, 5.3 and 5.6.
+Done, the issues are still open: 5.2, 5.3 and 5.6. Part 1 of 3 is done: 5.4.
 
 Notes:
 
@@ -664,6 +664,10 @@ Notes:
   - *Tools:* `aic doc` shows the clauses in the trait, and `aic impact`, rename and the unused warnings know them.
   - *Limits:* the compiler does not compare clauses that use a constant of a generic `impl` (`Pair[A]::MAX`); they get the note. The frozen self-host compiler still refuses contracts in a trait (`E1089`).
   - Codes `E4015` to `E4017`. Examples `examples/verify/trait_contracts.aic` (prints 14 last) and `examples/verify/trait_contracts_invalid.aic`.
+- **5.4** Part 1, newtypes: `newtype UserId = Int;` is a type of its own, see [Newtypes](../reference/types.md#newtypes). Refinement types (`type Port = Int where ..;`) are part 2, and what the solver and the interval verifier learn from them is part 3.
+  - *Also new:* `let UserId(n) = id;` for each tuple struct, and tuple structs in constants and field defaults with the invariant computed by `aic check` (`const HTTP: Port = Port(80);`, `E1317` when it is false).
+  - *Decisions:* the value is private to the module unless the declaration says `= pub Int`. The JSON of a newtype is its value (`4`); that of `struct UserId(Int);` stays `{"0": 4}`.
+  - Examples `examples/verify/newtypes.aic` and `examples/verify/newtypes_invalid.aic`. Tests `tests/newtype_tests.rs`.
 - **5.5** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
   - *Before:* `aic testgen` wrote `assert(true)`, called a copy of the target, and read only clauses with one parameter and one number. A target that broke its `ensures` clause passed.
   - *Now:* the compiler runs the target with many arguments, one change at a time and a fixed number of steps, and keeps the arguments at the edges: of clauses with several parameters, fields and calls, of each `if` and loop, and of each arm of a `match`. The tests call the real target and assert each `ensures` clause, or expect the panic.

@@ -1,0 +1,97 @@
+// Newtypes: types of their own for numbers and texts that must not be mixed up.
+module examples.verify.newtypes;
+
+import std.io;
+import std.json;
+import std.option;
+import std.result;
+import std.string;
+import std.traits;
+import std.vec;
+
+/// A user. No other `Int` can stand in its place.
+#[derive(Eq, Debug)]
+newtype UserId = Int;
+
+#[derive(Eq, Debug)]
+newtype OrderId = Int;
+
+/// An amount of money in cents.
+#[derive(Eq, Ord)]
+newtype Cents = Int;
+
+impl Cents {
+    const ZERO: Self = Self(0);
+
+    // A newtype has only the operators that it declares as methods.
+    fn plus(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+
+    fn text(self) -> String {
+        let Self(cents) = self;
+        f"{cents / 100}.{cents / 10 % 10}{cents % 10}"
+    }
+}
+
+/// The type parameter says what the key is for, and costs nothing.
+newtype Key[T] = String;
+
+/// A discount in percent. The check computes the invariant of each constant.
+struct Percent(Int) invariant 0 <= self.0 && self.0 <= 100;
+
+const GUEST: UserId = UserId(0);
+
+const SALE: Percent = Percent(20);
+
+const LAST_SALE: Percent = Percent(SALE.0 + 30);
+
+struct Order {
+    id: OrderId,
+    buyer: UserId = GUEST,
+    discount: Percent = Percent(0),
+    price: Cents,
+}
+
+fn to_pay(order: Order) -> Cents {
+    let Percent(percent) = order.discount;
+    let Cents(price) = order.price;
+    Cents(price - price * percent / 100)
+}
+
+fn orders_of(orders: Vec[Order], buyer: UserId) -> Vec[OrderId] {
+    let mut found: Vec[OrderId] = [];
+    for order in orders {
+        if order.buyer == buyer {
+            found = found.push(order.id);
+        };
+    };
+    found
+}
+
+fn order_key(id: OrderId) -> Key[Order] {
+    Key(f"order-{id.0}")
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let ada = UserId(7);
+    let first = Order {id: OrderId(1), buyer: ada, price: Cents(1250)};
+    let second = Order {id: OrderId(2), price: Cents(999), discount: SALE};
+    let third = Order {id: OrderId(3), buyer: ada, price: Cents(8000), discount: LAST_SALE};
+    let orders = [first, second, third];
+    let mut sum = Cents::ZERO;
+    for order in orders {
+        let price = to_pay(order);
+        println_str(f"{order_key(order.id).0} for {order.buyer.debug()}: {price.text()}");
+        sum = sum.plus(price);
+    };
+    println_str(f"sum {sum.text()}, more than 40.00: {sum > Cents(4000)}");
+
+    // In JSON a newtype is the value in it.
+    let of_ada = orders_of(orders, ada);
+    let json = encode(of_ada).and_then(|it: JsonValue| -> Result[String, JsonError] {
+        stringify(it)
+    });
+    println_str(json.unwrap_or("no JSON"));
+    0
+}
