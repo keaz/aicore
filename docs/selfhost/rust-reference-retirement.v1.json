@@ -212,6 +212,7 @@
         "src/typecheck/module_values.rs",
         "src/typecheck/mutability.rs",
         "src/typecheck/number_literals.rs",
+        "src/typecheck/number_types.rs",
         "src/typecheck/old_values.rs",
         "src/typecheck/projections.rs",
         "src/typecheck/quantifiers.rs",

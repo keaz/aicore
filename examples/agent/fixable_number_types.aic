@@ -1,0 +1,28 @@
+module agent.fixable_number_types;
+
+import std.vec;
+
+// Input for `aic diag apply-fixes`: one run converts the narrower operand of an
+// operator (`(port as Int) == wanted`, E1230 and E1231), and gives a variable the
+// type of the parameter when nothing else uses it (`let header: Vec[UInt8]`, E1214).
+// A conversion that could change a value has a help and no fix. The result passes
+// `aic check`.
+fn port_of(line: Int32) -> Int32 {
+    line + 8000
+}
+
+fn send(bytes: Vec[UInt8]) -> Int {
+    bytes.len()
+}
+
+fn main() -> Int {
+    let port = port_of(80);
+    let wanted = 8080;
+    let header = [3, 0, 0, 0];
+    let sent = send(header) + port;
+    if port == wanted && sent > 0 {
+        0
+    } else {
+        1
+    }
+}

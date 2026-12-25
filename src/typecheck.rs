@@ -50,6 +50,7 @@ mod module_values;
 mod must_end;
 mod mutability;
 mod number_literals;
+mod number_types;
 mod old_values;
 mod projections;
 mod quantifiers;
@@ -721,6 +722,7 @@ struct Checker<'a> {
     function_spans: BTreeMap<String, FunctionSpanInfo>,
     /// The effects that the fixes of `E2016` write into a type, by its file and place.
     effects_of_fixes: BTreeMap<(String, usize), Effects>,
+    wrong_arguments: Vec<number_types::WrongArgument>,
     drops: drop_effects::DropsInCheck,
     changes: change_effect::ChangesInCheck,
     capability_uses: BTreeMap<ir::SymbolId, Vec<capabilities::Use>>,
@@ -1611,6 +1613,7 @@ impl<'a> Checker<'a> {
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
+            wrong_arguments: Vec::new(),
             drops: drop_effects::DropsInCheck::default(),
             changes: change_effect::ChangesInCheck::default(),
             capability_uses: BTreeMap::new(),
@@ -3997,6 +4000,7 @@ impl<'a> Checker<'a> {
         }
         self.check_mutability(func);
         self.check_unused_results(func);
+        self.fix_types_of_locals();
 
         if !self.types_compatible(&ret_type, &body_ty) {
             // The value is the tail, when the body has one.
@@ -6151,8 +6155,19 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                         // `place op= expr` stores `place op expr`.
-                        expr_ty =
+                        let known = self.diagnostics.len();
+                        let result =
                             self.check_binary(*op, &target_ty, &expr_ty, contract_mode, *span);
+                        let operands = number_types::Operands {
+                            op: *op,
+                            lhs: None,
+                            lhs_ty: &target_ty,
+                            rhs: expr,
+                            rhs_ty: &expr_ty,
+                            expected: Some(&target_ty),
+                        };
+                        self.help_with_operands(known, &operands);
+                        expr_ty = result;
                         if contains_unresolved_type(&expr_ty) {
                             continue;
                         }
@@ -8933,6 +8948,7 @@ impl<'a> Checker<'a> {
                                 }),
                                 error,
                             );
+                            self.note_wrong_argument(&args[*arg_idx], expected, &observed_ty);
                         }
                         if contains_unresolved_type(expected) {
                             self.observe_fn_param_hole(&resolved_name, param_idx, &observed_ty);
@@ -10405,7 +10421,17 @@ impl<'a> Checker<'a> {
                 if op.is_comparison() {
                     self.record_operand_hints([(lhs, &left_ty), (rhs, &right_ty)]);
                 }
+                let known = self.diagnostics.len();
                 let ty = self.check_binary(*op, &left_ty, &right_ty, contract_mode, expr.span);
+                let operands = number_types::Operands {
+                    op: *op,
+                    lhs: Some(lhs),
+                    lhs_ty: &left_ty,
+                    rhs,
+                    rhs_ty: &right_ty,
+                    expected: expected_ty,
+                };
+                self.help_with_operands(known, &operands);
                 self.check_constant_arithmetic_overflow(expr, *op, lhs, rhs, &ty);
                 if !contract_mode {
                     self.check_total_arithmetic(expr, *op, lhs, rhs, &ty, locals);
@@ -11398,6 +11424,7 @@ impl<'a> Checker<'a> {
                         arg.span,
                     ),
                 );
+                self.note_wrong_argument(arg, expected, &found);
             }
         }
 
@@ -11839,6 +11866,7 @@ impl<'a> Checker<'a> {
                                 arg.span,
                             ),
                         );
+                        self.note_wrong_argument(arg, expected, found);
                     }
                 }
             }
@@ -12414,6 +12442,7 @@ impl<'a> Checker<'a> {
                         arg.span,
                     ),
                 );
+                self.note_wrong_argument(arg, expected, found);
             }
         }
 
@@ -17150,10 +17179,12 @@ impl<'a> Checker<'a> {
         let expected_norm = self.normalize_type(expected);
         let found_norm = self.normalize_type(found);
         let diagnostic = match type_argument_width_mismatch(&expected_norm, &found_norm) {
-            Some((expected_arg, found_arg)) => diagnostic.with_help(format!(
-                "type arguments are invariant: a '{found_arg}' value widens to '{expected_arg}', but '{found}' is not '{expected}'; use the same integer type in both, or build the value from converted elements (`x as {expected_arg}`)"
-            )),
-            None if self.refined_argument_mismatch(&expected_norm, &found_norm).is_some() => {
+            Some((expected_arg, found_arg)) => diagnostic
+                .with_help(self.help_with_elements((expected, found), (&expected_arg, &found_arg))),
+            None if self
+                .refined_argument_mismatch(&expected_norm, &found_norm)
+                .is_some() =>
+            {
                 let mismatch = self.refined_argument_mismatch(&expected_norm, &found_norm);
                 let (expected_arg, found_arg) = mismatch.unwrap_or_default();
                 diagnostic.with_help(format!(
@@ -23674,7 +23705,7 @@ mod fix_tests {
 
     /// Diagnostics for `src`, checked from a temporary file so that fixes
     /// can read the source text.
-    fn diagnostics_for(src: &str) -> Vec<Diagnostic> {
+    pub(super) fn diagnostics_for(src: &str) -> Vec<Diagnostic> {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("main.aic");
         std::fs::write(&path, src).expect("write source");
@@ -23683,7 +23714,7 @@ mod fix_tests {
         out.diagnostics
     }
 
-    fn error_codes(diagnostics: &[Diagnostic]) -> Vec<String> {
+    pub(super) fn error_codes(diagnostics: &[Diagnostic]) -> Vec<String> {
         diagnostics
             .iter()
             .filter(|d| matches!(d.severity, Severity::Error))
@@ -23693,7 +23724,7 @@ mod fix_tests {
 
     /// Applies every safe fix to `src` in one pass and checks the result.
     /// Returns the fixed source.
-    fn fix_and_recheck(src: &str) -> String {
+    pub(super) fn fix_and_recheck(src: &str) -> String {
         let diagnostics = diagnostics_for(src);
         assert!(
             !error_codes(&diagnostics).is_empty(),

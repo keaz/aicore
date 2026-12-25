@@ -69,7 +69,7 @@ struct TypePlace<'p> {
     module: &'p str,
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a> {
     /// Whether the two types are the same but for the effects of function types.
     pub(super) fn only_effects_differ(&self, expected: &str, found: &str) -> bool {
         let (expected, found) = (self.normalize_type(expected), self.normalize_type(found));
@@ -202,9 +202,12 @@ impl Checker<'_> {
                 let diagnostic = diagnostic.with_help(format!(
                     "all functions in '{name}' have the effects of its type: declare it as `{ty}`"
                 ));
-                let Some(span) = self.only_let_of(value) else {
+                let Some((_, ir::Stmt::Let { ty: Some(_), expr, span, .. })) =
+                    self.only_let_of(value)
+                else {
                     return diagnostic;
                 };
+                let span = crate::span::Span::new(span.start, expr.span.start);
                 let module = self.current_module_name();
                 let place = TypePlace {
                     name: &name,
@@ -282,13 +285,14 @@ impl Checker<'_> {
         })
     }
 
-    /// The start of the `let` with a type that declares the variable `value`, up to its
-    /// value. `None` when something else in the function has the name too.
-    fn only_let_of(&self, value: &ir::Expr) -> Option<crate::span::Span> {
+    /// The function that uses the variable `value`, and the `let` that declares it. `None`
+    /// when something else in the function has the name too.
+    pub(super) fn only_let_of(&self, value: &ir::Expr) -> Option<(&'a ir::Function, ir::Stmt)> {
         let ir::ExprKind::Var(name) = &value.kind else {
             return None;
         };
-        let functions = match self.program.items.get(self.current_item_index)? {
+        let program: &'a ir::Program = self.program;
+        let functions = match program.items.get(self.current_item_index)? {
             ir::Item::Function(func) => std::slice::from_ref(func),
             ir::Item::Trait(def) => &def.methods[..],
             ir::Item::Impl(def) => &def.methods[..],
@@ -317,8 +321,8 @@ impl Checker<'_> {
                 _ => {}
             }
         });
-        match found[..] {
-            [found] => found,
+        match found.len() {
+            1 => Some((func, found.pop()??)),
             _ => None,
         }
     }
@@ -378,15 +382,12 @@ impl Checker<'_> {
 }
 
 /// Adds an entry for each variable `name` that a statement of `block` declares: the
-/// place of a `let` with a type.
-fn lets_in(block: &ir::Block, name: &str, found: &mut Vec<Option<crate::span::Span>>) {
+/// `let` when it has no pattern.
+fn lets_in(block: &ir::Block, name: &str, found: &mut Vec<Option<ir::Stmt>>) {
     for stmt in &block.stmts {
         let ir::Stmt::Let {
             name: declared,
-            ty,
             pattern,
-            expr,
-            span,
             ..
         } = stmt
         else {
@@ -395,8 +396,7 @@ fn lets_in(block: &ir::Block, name: &str, found: &mut Vec<Option<crate::span::Sp
         if pattern.as_ref().is_some_and(|pattern| binds(pattern, name)) {
             found.push(None);
         } else if declared == name {
-            let place = crate::span::Span::new(span.start, expr.span.start);
-            found.push(ty.map(|_| place));
+            found.push(Some(stmt.clone()));
         }
     }
 }
