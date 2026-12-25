@@ -6,11 +6,17 @@
 //! and the clauses as ordinary code, for all pairs of some values. Each call runs
 //! in a task, so a panic is an outcome too. The same goes for random calls: one
 //! that the compiler refuses must break the clause in each run that reaches it.
+//!
+//! The same functions go to the solver (`aic check --solver`) in a test that needs
+//! `z3`. Its proofs must be right too, and each of its examples must break the
+//! clause in a run.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::process::Command;
 
+use aicore::contracts::check_with_solver;
+use aicore::diagnostics::Diagnostic;
 use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
@@ -361,10 +367,9 @@ impl Random {
     }
 }
 
-/// The verdict about each clause, by the name of the function: the code, or
-/// `ALWAYS_FALSE` for an `ensures` that no result can fulfill. `caller` has one
-/// only when its call is an error.
-fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
+/// The functions of `cases` with their contracts, and `caller`. A function whose
+/// name `is_left_out` has no contract, and an empty body when it is a caller.
+fn functions(cases: &[Case], is_left_out: &dyn Fn(&str) -> bool) -> String {
     let mut source = helpers();
     for (index, case) in cases.iter().enumerate() {
         let (signature, ret) = (case.signature(), case.ret.name());
@@ -378,44 +383,67 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
         let assumes = case.assumes.iter();
         let assumes = assumes.map(|clause| format!("requires {clause} "));
         let assumes = assumes.collect::<String>();
-        writeln!(
-            source,
-            "fn requires{index}({signature}) -> Int requires {requires} {{ 0 }}"
-        )
-        .unwrap();
-        writeln!(
-            source,
-            "fn reached{index}({signature}) -> Int ensures result > 0 {{ if {reached} {{ -1 }} else {{ 1 }} }}"
-        )
-        .unwrap();
-        writeln!(
-            source,
-            "fn ensures{index}({signature}) -> {ret} {assumes} ensures {ensures} {{ {body} }}"
-        )
-        .unwrap();
         let caller = case.caller.replace("CALLEE", &format!("requires{index}"));
-        writeln!(
-            source,
-            "fn caller{index}({signature}) -> Int {{ {caller} }}"
-        )
-        .unwrap();
+        let mut add = |name: &str, ret: &str, contract: String, body: String| {
+            let name = format!("{name}{index}");
+            let (contract, body) = match is_left_out(&name) {
+                true if name.starts_with("caller") => (String::new(), "0".to_string()),
+                true => (String::new(), body),
+                false => (contract, body),
+            };
+            writeln!(
+                source,
+                "fn {name}({signature}) -> {ret} {contract} {{ {body} }}"
+            )
+            .unwrap();
+        };
+        add(
+            "requires",
+            "Int",
+            format!("requires {requires}"),
+            "0".to_string(),
+        );
+        let body_of_reached = format!("if {reached} {{ -1 }} else {{ 1 }}");
+        add(
+            "reached",
+            "Int",
+            "ensures result > 0".to_string(),
+            body_of_reached,
+        );
+        add(
+            "ensures",
+            ret,
+            format!("{assumes} ensures {ensures}"),
+            body.clone(),
+        );
+        add("caller", "Int", String::new(), caller);
     }
     source.push_str("fn main() -> Int { 0 }\n");
+    source
+}
 
+/// The name of the function whose text has `diagnostic`. Each function of
+/// [`functions`] is one line.
+fn function_with(source: &str, diagnostic: &Diagnostic) -> String {
+    let line = source[..diagnostic.spans[0].start].lines().last();
+    let name = line.and_then(|line| line.strip_prefix("fn ")?.split('(').next());
+    name.expect("function name").to_string()
+}
+
+/// The verdict about each clause, by the name of the function: the code, or
+/// `ALWAYS_FALSE` for an `ensures` that no result can fulfill. `caller` has one
+/// only when its call is an error.
+fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
+    let source = functions(cases, &|_| false);
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("contracts.aic");
     std::fs::write(&file, &source).expect("write source");
     let front = run_frontend(&file).expect("frontend");
     let mut verdicts = BTreeMap::new();
     for diagnostic in &front.diagnostics {
-        let line = source[..diagnostic.spans[0].start].lines().last();
-        assert!(
-            diagnostic.code.starts_with("E400"),
-            "{diagnostic:#?}\n{line:?}"
-        );
+        assert!(diagnostic.code.starts_with("E400"), "{diagnostic:#?}");
         if diagnostic.code == "E4006" {
-            let name = line.and_then(|line| line.strip_prefix("fn ")?.split('(').next());
-            let name = name.expect("function name").to_string();
+            let name = function_with(&source, diagnostic);
             assert!(name.starts_with("caller"), "{diagnostic:#?}");
             verdicts.insert(name, diagnostic.code.clone());
             continue;
@@ -446,8 +474,80 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
     verdicts
 }
 
-/// What each clause did in the runs, by the name of the function.
-fn outcomes(cases: &[Case]) -> BTreeMap<String, u32> {
+/// Arguments with which the solver breaks a clause.
+struct Example {
+    /// `reached`, `ensures` or `caller`, with the number of the case.
+    function: String,
+    a: String,
+    b: String,
+}
+
+impl Example {
+    /// Reads "... for `a = 1` and `b = true`". A parameter that is not there can
+    /// have any value.
+    fn new(cases: &[Case], function: String, message: &str) -> Self {
+        let index = index_of(&function);
+        let [a, b] = [("a", 0), ("b", 1)].map(|(name, position)| {
+            let ty = cases[index].params[position];
+            let start = format!("`{name} = ");
+            match message.rsplit_once(&start) {
+                Some((_, value)) => {
+                    format!("{}{}", value.split('`').next().unwrap(), ty.suffix())
+                }
+                None => {
+                    assert!(ty == Type::Float, "{function}: {message}");
+                    "1.5".to_string()
+                }
+            }
+        });
+        Self { function, a, b }
+    }
+}
+
+fn index_of(function: &str) -> usize {
+    let index = function.trim_start_matches(char::is_alphabetic);
+    index.parse().expect("the number of a case")
+}
+
+/// What the solver says about the clauses and calls without an error in `known`.
+fn solver_verdicts(
+    cases: &[Case],
+    known: &BTreeMap<String, String>,
+) -> (BTreeMap<String, String>, Vec<Example>) {
+    let is_error = |name: &str| {
+        let code = known.get(name).map(String::as_str);
+        matches!(code, Some("E4001" | "E4002" | "E4006" | ALWAYS_FALSE))
+    };
+    let is_left_out = |name: &str| is_error(name) || is_error(&name.replace("ensures", "assumes"));
+    let source = functions(cases, &is_left_out);
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("contracts.aic");
+    std::fs::write(&file, &source).expect("write source");
+    let mut front = run_frontend(&file).expect("frontend");
+    check_with_solver(&mut front);
+    let mut verdicts = BTreeMap::new();
+    let mut examples = Vec::new();
+    for diagnostic in &front.diagnostics {
+        let Diagnostic { code, message, .. } = diagnostic;
+        let function = function_with(&source, diagnostic);
+        match code.as_str() {
+            "E4003" if message.contains("the solver") => {}
+            "E4005" if message.contains("the solver") => {}
+            "E4007" | "E4008" => {
+                examples.push(Example::new(cases, function.clone(), message));
+            }
+            "E4003" | "E4005" => continue,
+            _ => panic!("{diagnostic:#?}"),
+        }
+        let before = verdicts.insert(function, code.clone());
+        assert_eq!(before, None, "{diagnostic:#?}");
+    }
+    (verdicts, examples)
+}
+
+/// What each clause did in the runs, by the name of the function. The key of an
+/// example is its function with ` example`.
+fn outcomes(cases: &[Case], examples: &[Example]) -> BTreeMap<String, u32> {
     let mut source = [PRELUDE, &helpers()].concat();
     for ty in INTEGERS.into_iter().chain([Type::Bool, Type::Float]) {
         let (name, values) = (ty.name(), ty.values());
@@ -512,6 +612,21 @@ fn run{index}() -> () {effects} {{
     for index in 0..cases.len() {
         writeln!(source, "    run{index}();").unwrap();
     }
+    for Example { function, a, b } in examples {
+        let index = index_of(function);
+        let clause = |clause| format!("seen(attempt(|| -> Bool {{ {clause} }}))");
+        let run = if function.starts_with("caller") {
+            format!("match attempt(|| -> Int {{ {function}({a}, {b}) }}) {{ Some(value) => value, None => 4 }}")
+        } else if function.starts_with("reached") {
+            clause(format!("{function}({a}, {b})"))
+        } else {
+            let result = format!("body{index}({a}, {b})");
+            clause(format!(
+                "!assumes{index}({a}, {b}) || {function}({a}, {b}, {result})"
+            ))
+        };
+        writeln!(source, "    println_str(f\"{function}example {{{run}}}\");").unwrap();
+    }
     source.push_str("    0\n}\n");
 
     let dir = tempdir().expect("tempdir");
@@ -532,22 +647,27 @@ fn run{index}() -> () {effects} {{
         .collect()
 }
 
-#[test]
-fn verdicts_agree_with_real_runs() {
+fn random_cases() -> Vec<Case> {
     let mut random = Random(0x489);
-    let cases = (0..FUNCTIONS)
-        .map(|_| Case::random(&mut random))
-        .collect::<Vec<_>>();
-    let verdicts = verdicts(&cases);
-    let outcomes = outcomes(&cases);
+    let cases = (0..FUNCTIONS).map(|_| Case::random(&mut random));
+    cases.collect()
+}
 
+/// Asserts that no code in `verdicts` contradicts a run, and that each of the
+/// `codes` is there often enough to say something.
+fn assert_agrees(
+    cases: &[Case],
+    verdicts: &BTreeMap<String, String>,
+    outcomes: &BTreeMap<String, u32>,
+    codes: &[&str],
+) {
     let mut counts = BTreeMap::new();
     let mut wrong = Vec::new();
-    for (name, code) in &verdicts {
+    for (name, code) in verdicts {
         *counts.entry(code.as_str()).or_insert(0) += 1;
         let seen = outcomes[name];
         // A condition that panics ends the call before it returns something.
-        let is_path = name.starts_with("reached");
+        let is_path = name.starts_with("reached") || name.starts_with("caller");
         let fails = if is_path { FALSE } else { FALSE | PANIC };
         let agrees = match code.as_str() {
             // Proved: true each time, and the clause cannot panic.
@@ -559,13 +679,12 @@ fn verdicts_agree_with_real_runs() {
             "E4002" => seen & fails != 0,
             // `ensures` is false for each call that returns.
             ALWAYS_FALSE => seen & TRUE == 0,
+            // The example breaks the clause.
+            "E4007" | "E4008" => outcomes[&format!("{name}example")] == FALSE,
             _ => true,
         };
         if !agrees {
-            let case = &cases[name
-                .trim_start_matches(char::is_alphabetic)
-                .parse::<usize>()
-                .unwrap()];
+            let case = &cases[index_of(name)];
             wrong.push(format!(
                 "{name} is {code}, outcomes {seen:03b}: fn({}) -> {} requires {} reached {} assumes {:?} ensures {} {{ {} }} caller {{ {} }}",
                 case.signature(),
@@ -580,9 +699,28 @@ fn verdicts_agree_with_real_runs() {
         }
     }
     assert!(wrong.is_empty(), "{counts:?}\n{}", wrong.join("\n"));
-    let excluded = verdicts.keys().filter(|name| name.starts_with("assumes"));
-    assert!(excluded.count() >= 10, "{counts:?}");
-    for code in ["E4001", "E4002", "E4003", "E4005", "E4006"] {
+    for code in codes {
         assert!(counts.get(code) >= Some(&10), "too few {code}: {counts:?}");
     }
+    println!("{counts:?}");
+}
+
+#[test]
+fn verdicts_agree_with_real_runs() {
+    let cases = random_cases();
+    let verdicts = verdicts(&cases);
+    let excluded = verdicts.keys().filter(|name| name.starts_with("assumes"));
+    assert!(excluded.count() >= 10);
+    let codes = ["E4001", "E4002", "E4003", "E4005", "E4006"];
+    assert_agrees(&cases, &verdicts, &outcomes(&cases, &[]), &codes);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn solver_verdicts_agree_with_real_runs() {
+    let cases = random_cases();
+    let (verdicts, examples) = solver_verdicts(&cases, &verdicts(&cases));
+    let outcomes = outcomes(&cases, &examples);
+    let codes = ["E4005", "E4007", "E4008"];
+    assert_agrees(&cases, &verdicts, &outcomes, &codes);
 }

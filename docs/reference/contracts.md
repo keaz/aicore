@@ -106,6 +106,33 @@ error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for ex
 
 Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`.
 
+## The solver
+
+`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, and about each call of a function with `requires` clauses.
+
+```aic
+fn largest(a: Int, b: Int) -> Int ensures result >= a && result >= b {
+    if a > b { a } else { b }
+}
+
+fn take(count: Int) -> Int requires count >= 0 { count }
+
+fn after(n: Int) -> Int { take(n - 3) }
+
+fn main() -> Int { largest(1, 2) + after(5) }
+```
+
+```text
+note[E4005]: ensures contract for 'largest' is proved by the solver; the check at run time stays
+error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1`
+```
+
+- **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `aic build` does not use the solver: the same source gives the same program with and without `z3`.
+- **Broken** (`E4007` for a call, `E4008` for an `ensures` clause): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
+- **Open** (`E4003`): the clause stays a check at run time, and the note says what the solver does not know, for example "the value of `k`".
+
+A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
+
 ## Diagnostic mapping
 
 - `E2002`: a contract with an effect, or one that changes a value
@@ -115,3 +142,6 @@ Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls
 - `E4004`: statically false struct invariant
 - `E4005`: statically discharged obligation (note)
 - `E4006`: a call that always breaks a `requires` clause
+- `E4007`: a call that can break a `requires` clause, with an example (`--solver`)
+- `E4008`: an `ensures` clause that can be false, with an example (`--solver`)
+- `E4009`: `--solver` without `z3` 5.5.0

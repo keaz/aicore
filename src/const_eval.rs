@@ -84,8 +84,15 @@ impl IntKind {
         }
     }
 
+    /// The smallest and the largest value, exact for each kind.
+    pub fn limits(self) -> (ExactInt, ExactInt) {
+        let max = ExactInt::from(self.max_unsigned());
+        (ExactInt::from(self.min()), max)
+    }
+
     pub fn contains(self, value: ExactInt) -> bool {
-        value >= ExactInt::from(self.min()) && value <= ExactInt::from(self.max_unsigned())
+        let (min, max) = self.limits();
+        min <= value && value <= max
     }
 
     pub fn type_name(self) -> String {

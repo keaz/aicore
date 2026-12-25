@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
+use crate::driver::{sort_diagnostics, FrontendOutput};
 use crate::ir;
+use crate::span::Span;
 
 mod calls;
 mod intervals;
+mod solver;
 mod text;
 mod values;
 
@@ -13,6 +16,8 @@ use intervals::{
     contradicting_requires, prove_ensures, prove_invariant, prove_requires, EnsuresProof,
     ProofState,
 };
+
+use solver::{Finding, Place, Verdict};
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -98,9 +103,11 @@ pub fn check_calls(
     let Some(callees) = calls::Callees::of_program(program) else {
         return Vec::new();
     };
-    let file_of = |index: usize| {
-        let module_name = module_for_item(program, item_modules, index);
-        file_for_module(module_files, &module_name, file)
+    let files = SourceFiles {
+        program,
+        file,
+        item_modules,
+        module_files,
     };
     let mut diagnostics = Vec::new();
     for (index, item) in program.items.iter().enumerate() {
@@ -116,20 +123,184 @@ pub fn check_calls(
             ir::Item::Enum(_) | ir::Item::Trait(_) => Vec::new(),
         };
         for call in broken {
-            let declares = |item: &ir::Item| match item {
-                ir::Item::Function(func) => func.symbol == call.callee.symbol,
-                ir::Item::Impl(def) => {
-                    let mut methods = def.methods.iter();
-                    methods.any(|method| method.symbol == call.callee.symbol)
-                }
-                _ => false,
-            };
-            let callee = program.items.iter().position(declares);
-            let callee_file = callee.map_or(file, file_of);
-            diagnostics.push(broken_call_error(&call, file_of(index), callee_file));
+            let callee_file = files.of_function(call.callee.symbol);
+            diagnostics.push(broken_call_error(&call, files.of_item(index), callee_file));
         }
     }
     diagnostics
+}
+
+/// The files of the items of a program.
+#[derive(Clone, Copy)]
+struct SourceFiles<'a> {
+    program: &'a ir::Program,
+    file: &'a str,
+    item_modules: Option<&'a [Option<Vec<String>>]>,
+    module_files: Option<&'a BTreeMap<String, String>>,
+}
+
+impl<'a> SourceFiles<'a> {
+    fn of_item(self, index: usize) -> &'a str {
+        let module_name = module_for_item(self.program, self.item_modules, index);
+        file_for_module(self.module_files, &module_name, self.file)
+    }
+
+    /// The file of the function or method `symbol`.
+    fn of_function(self, symbol: ir::SymbolId) -> &'a str {
+        let declares = |item: &ir::Item| match item {
+            ir::Item::Function(func) => func.symbol == symbol,
+            ir::Item::Impl(def) => def.methods.iter().any(|method| method.symbol == symbol),
+            _ => false,
+        };
+        let item = self.program.items.iter().position(declares);
+        item.map_or(self.file, |index| self.of_item(index))
+    }
+}
+
+/// Asks the solver about the clauses that [`verify_static`] left open and about the
+/// calls in the package of the entry file (`aic check --solver`). `front` has no
+/// errors.
+pub fn check_with_solver(front: &mut FrontendOutput) {
+    let files = SourceFiles {
+        program: &front.ir,
+        file: &front.file,
+        item_modules: Some(&front.item_modules),
+        module_files: Some(&front.module_files),
+    };
+    let mut functions = Vec::new();
+    for (index, _) in front.package_items() {
+        match front.ir.items.get(index) {
+            Some(ir::Item::Function(func)) => functions.push(func),
+            Some(ir::Item::Impl(def)) => functions.extend(&def.methods),
+            _ => {}
+        }
+    }
+    let findings = solver::check(&front.ir, &front.typecheck, &functions);
+    let mut diagnostics = Vec::new();
+    match findings {
+        Ok(findings) => {
+            let findings = findings.iter();
+            diagnostics.extend(findings.map(|finding| finding_diagnostic(finding, files)));
+        }
+        Err(message) => {
+            let message = format!("`aic check --solver` cannot use the solver: {message}");
+            diagnostics.push(
+                Diagnostic::error("E4009", message, &front.file, Span::new(0, 0)).with_help(
+                    "put the right version in `PATH`, or run `aic check` without `--solver`",
+                ),
+            );
+        }
+    }
+    // The solver says more about a clause that the interval verifier left open.
+    let place = |it: &Diagnostic| {
+        it.spans
+            .first()
+            .map(|at| (at.file.clone(), at.start, at.end))
+    };
+    let answered = diagnostics.iter().map(place).collect::<Vec<_>>();
+    front
+        .diagnostics
+        .retain(|it| it.code != "E4003" || !answered.contains(&place(it)));
+    front.diagnostics.extend(diagnostics);
+    sort_diagnostics(&mut front.diagnostics);
+}
+
+fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
+    let Finding {
+        func,
+        place,
+        clause,
+        verdict,
+    } = finding;
+    let file = files.of_function(func.symbol);
+    let (span, callee) = match place {
+        Place::Return => (clause.span, None),
+        Place::Call { span, callee, .. } => (*span, Some(callee)),
+    };
+    let text = text::expr(clause);
+    let (example, other) = match (verdict, callee) {
+        (Verdict::Proved, None) => {
+            let name = &func.name;
+            let message = format!(
+                "ensures contract for '{name}' is proved by the solver; the check at run time stays"
+            );
+            return discharge_note(file, span, message);
+        }
+        (Verdict::Proved, Some(callee)) => {
+            let name = &callee.name;
+            let message = format!(
+                "this call always fulfills `{text}`, which '{name}' requires; the solver proved it, \
+                 and the check at run time stays"
+            );
+            return discharge_note(file, span, message);
+        }
+        (Verdict::Open(reason), None) => {
+            let name = &func.name;
+            let message = format!(
+                "ensures contract for '{name}' kept as residual runtime obligation; {reason}"
+            );
+            return residual_note(file, span, message);
+        }
+        (Verdict::Open(reason), Some(callee)) => {
+            let name = &callee.name;
+            let message = format!(
+                "'{name}' requires `{text}`, which stays a runtime check for this call; {reason}"
+            );
+            return residual_note(file, span, message);
+        }
+        (Verdict::Broken(example), callee) => (example, callee),
+    };
+    let args = match example.args.as_slice() {
+        [] => String::new(),
+        args => format!(" for {}", solver::list(args)),
+    };
+    let (mut diagnostic, related) = match other {
+        None => {
+            let result = example.values.iter().find(|(name, _)| name == "result");
+            let result = result.map_or(String::new(), |(_, value)| format!(" `{value}`"));
+            let found = match format!("{result}{args}") {
+                found if found.is_empty() => found,
+                found => format!(":{found}"),
+            };
+            let message = format!(
+                "'{}' can return a value that breaks `{text}`{found}",
+                func.name
+            );
+            let help = "return another value on this path, exclude the arguments that lead to it \
+                        with `requires`, or change the clause";
+            let label = "this result breaks the clause";
+            let related = example.result.map(|span| (file, span, label));
+            let diagnostic = Diagnostic::error("E4008", message, file, span).with_help(help);
+            (diagnostic, related)
+        }
+        Some(callee) => {
+            let values = match example.values.as_slice() {
+                [] => "which is false here".to_string(),
+                values => {
+                    let values = values.iter();
+                    let values = values.map(|(name, value)| format!("`{name}` is `{value}`"));
+                    format!("but {} here", values.collect::<Vec<_>>().join(" and "))
+                }
+            };
+            let message = format!("'{}' requires `{text}`, {values}{args}", callee.name);
+            let help = "call it only when the arguments fit, or exclude the arguments that lead \
+                        here with a `requires` clause";
+            let label = "the call can break this clause";
+            let related = Some((files.of_function(callee.symbol), clause.span, label));
+            let diagnostic = Diagnostic::error("E4007", message, file, span).with_help(help);
+            (diagnostic, related)
+        }
+    };
+    diagnostic
+        .spans
+        .extend(related.map(|(file, span, label)| DiagnosticSpan {
+            file: file.to_string(),
+            start: span.start,
+            end: span.end,
+            label: Some(label.to_string()),
+            ..DiagnosticSpan::default()
+        }));
+    diagnostic
 }
 
 fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) -> Diagnostic {

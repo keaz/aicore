@@ -132,6 +132,15 @@ Use this checklist to gate closure of epic `#62`. Keep epic status as In Progres
 - `#[should_panic]` functions can break contracts. `TestFile::runnable` keeps the attribute for them, so that the test runner compiles them too.
 - `tests/contract_proof_tests.rs` compares each verdict about random functions and calls with real runs. Extend its generator when the verifier learns a new kind of expression. `tests/contract_call_tests.rs` has the calls with and without an error. Examples: `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic`.
 
+### Contract Solver (VERIFY-T3, #489)
+
+- `contracts::check_with_solver` runs only for `aic check --solver`, on a program without errors and only for the items of its own package. It never changes `lower_runtime_asserts`: a proof by the solver is a note.
+- Files under `src/contracts/solver/`: `walk.rs` follows a function once and writes, for each open clause at each place, the condition under which the clause is not true (`Obligation`). `terms.rs` builds these conditions, writes them as SMT-LIB text and reads the answers. `z3.rs` runs `z3 -smt2 -in`, one process for each question. `evaluate.rs` runs the function with the arguments of an example. `program.rs` answers what the type checker knows.
+- Integers are mathematical integers with the limits of their type. Each operation adds the condition that its result fits, because the program panics otherwise and does not go on. `/` and `%` round to zero, unlike `div` and `mod` in SMT-LIB (`Terms::arithmetic`).
+- What the walk does not know is a new free name with a text (`Terms::unknown`). That is right for a proof: the solver tries each value. An example counts only when no unknown value decides it (`Terms::is_known`) and `evaluate::first_broken` confirms it. So a mistake in the walk cannot make a correct program an error.
+- The answers are the same everywhere: fixed seeds, a limit on steps instead of time (`rlimit`), and one accepted version of `z3`. No question depends on another one.
+- When the walk learns a new kind of expression, `evaluate.rs` must learn it too, and the generator in `tests/contract_proof_tests.rs`. Tests that start `z3` are ignored: `cargo test --test contract_solver_tests --test contract_proof_tests -- --ignored`, or `make solver-check`.
+
 ### Repeated Contract Clauses (CORR-T14, #504)
 
 - `parse_function` (`src/parser.rs`) folds repeated `requires` (and `ensures`) clauses into one left-nested `&&` chain in source order (`conjoin_contract_clause`): `requires a requires b requires c` is stored as `(a && b) && c`. Every pass that reads `Function::requires` / `ensures` as one expression therefore sees all clauses, including facts extraction (`overflow_facts`, `divisor_facts`), effect and purity checks, and the agent tools.

@@ -1,0 +1,291 @@
+//! Contracts with the solver: `aic check --solver` (VERIFY-T3, #489).
+//!
+//! The tests that need `z3` are ignored; `make solver-check` runs them.
+
+use std::process::Command;
+
+use aicore::contracts::check_with_solver;
+use aicore::diagnostics::Severity;
+use aicore::driver::run_frontend;
+use tempfile::tempdir;
+
+const FUNCTIONS: &str = r#"
+import std.io;
+struct Acct { bal: Int }
+impl Acct {
+    fn look(&self, amt: Int) -> Int requires amt >= 0 { amt }
+    fn add(&mut self, amt: Int) -> () requires amt >= 0 { self.bal = self.bal + amt; }
+}
+const LIMIT: Int = 100;
+fn pos(x: Int) -> Int requires x >= 0 { x }
+fn small(x: Int) -> Int requires x < LIMIT { x }
+fn div(a: Int, b: Int) -> Int requires b != 0 { a / b }
+fn second[T](first: T, n: Int) -> T requires n > 0 { first }
+fn by_ref(r: Ref[Int]) -> Int requires *r > 0 { *r }
+async fn later(x: Int) -> Int requires x >= 0 { x }
+"#;
+
+/// What the solver says about the clauses of `function` and about its calls, with
+/// the code. The other functions of the program have the text above.
+fn findings(function: &str) -> Vec<String> {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("solver.aic");
+    let source = format!("{FUNCTIONS}{function}\nfn main() -> Int {{ 0 }}\n");
+    std::fs::write(&file, &source).expect("write source");
+    let mut front = run_frontend(&file).expect("frontend");
+    let errors = front.diagnostics.iter();
+    let errors = errors.filter(|it| it.severity == Severity::Error);
+    assert_eq!(errors.count(), 0, "{function}: {:#?}", front.diagnostics);
+    check_with_solver(&mut front);
+    let is_from_solver = |message: &str| message.contains("solver");
+    let findings = front.diagnostics.iter().filter(|it| {
+        assert!(!(it.code == "E4009"), "{}", it.message);
+        it.severity == Severity::Error || is_from_solver(&it.message)
+    });
+    let findings = findings.map(|it| format!("{} {}", it.code, it.message));
+    findings.collect()
+}
+
+/// Checks that the solver proves all that `function` has to fulfill.
+fn assert_proved(functions: &[&str]) {
+    for function in functions {
+        let findings = findings(function);
+        assert!(!findings.is_empty(), "{function}");
+        let is_proof = |it: &String| it.starts_with("E4005 ");
+        assert!(findings.iter().all(is_proof), "{function}: {findings:#?}");
+    }
+}
+
+/// Checks that the only answer of the solver about a function is this one.
+fn assert_findings(cases: &[(&str, &str)]) {
+    for (function, expected) in cases {
+        let findings = findings(function);
+        let findings = findings.iter().filter(|it| !it.starts_with("E4005 "));
+        assert_eq!(findings.collect::<Vec<_>>(), [expected], "{function}");
+    }
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn clauses_that_need_more_than_intervals_are_proved() {
+    assert_proved(&[
+        "fn f(x: Int) -> Int ensures result >= 0 { x * x }",
+        "fn f(a: Int, b: Int) -> Int ensures result >= a && result >= b { if a > b { a } else { b } }",
+        "fn f(x: Int) -> Int ensures result >= 0 { let y = if x < 0 { -x } else { x }; y }",
+        "fn f(a: Int, b: Int) -> Bool ensures result == (b != 0 && a / b > 1) { b != 0 && a / b > 1 }",
+        "fn f(a: Int) -> Int ensures result * 2 + a % 2 == a { a / 2 }",
+        "fn f(a: Int) -> Int requires a < 0 && a > -1000 ensures result <= 0 && result * 7 > a - 7 { a / 7 }",
+        "fn f(a: Int, b: Int) -> Int requires b > 0 requires a >= 0 ensures result < b { a % b }",
+        // A name can have more than one value, and more than one place.
+        "fn f(x: Int) -> Int ensures result == x { let y = x; let x = 5; if x > 6 { x } else { y } }",
+        "fn f(n: Int) -> Int requires n > 1 { let mut k = n; k -= 1; k = k - 1; pos(k) }",
+        "fn f(n: Int) -> Int ensures result > 0 { if n == 7 { return 1; } if n > 0 { return n; } 1 - n }",
+        "fn f(n: Int) -> Int ensures result > 0 { match n { 0 => 1, 1..=9 => n, k if k > 9 => k, _ => 3 } }",
+        "fn f(n: Int) -> Int requires n > 0 ensures result == n { let mut k = 0; loop { k += 1; if k == n { break k } } }",
+        // The calls.
+        "fn f(n: Int) -> Int requires n > 3 { pos(n - 3) }",
+        "fn f(n: Int) -> Int { pos(n * n) }",
+        "fn f(n: Int) -> Int { if n < 0 { return 0; } pos(n) }",
+        "fn f(n: Int) -> Int { if n != 0 && div(8, n) > 1 { 1 } else { 0 } }",
+        "fn f(n: Int) -> Int requires n >= 0 { let mut s = 0; for i in 0..n { s += pos(i); } s }",
+        "fn f(n: Int) -> Int requires n >= 0 { let mut s = 0; for i in 0..=n { s += pos(i) + div(s, i + 1); } s }",
+        "fn f(n: Int) -> Int requires n >= 0 { let mut i = n; while i > 0 { pos(i - 1); i -= 1; } 0 }",
+        "fn f(n: Int) -> Int requires n >= 0 ensures result >= 0 { if n == 0 { 0 } else { f(n - 1) + 1 } }",
+        "fn f(n: Int) -> Int requires n < LIMIT { small(n) }",
+        "fn f(n: Int) -> Int { second(n, n * n + 1) }",
+        "async fn f(n: Int) -> Int effects { concurrency } capabilities { concurrency } { await later(n * n) }",
+        // The program does not get to the call.
+        "fn f(n: Int) -> Int { if n > 5 && n < n - 3 { pos(n - n - 1) } else { 0 } }",
+        "fn f(n: Int) -> Int effects { panic } { if n < 0 { unreachable(\"no\"); } pos(n) }",
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn the_limits_of_each_type_are_facts() {
+    let types = [
+        ("Int8", "i8", "127"),
+        ("UInt8", "u8", "255"),
+        ("Int16", "i16", "32767"),
+        ("UInt16", "u16", "65535"),
+        ("Int32", "i32", "2147483647"),
+        ("UInt32", "u32", "4294967295"),
+        ("Int64", "i64", "9223372036854775807"),
+        ("UInt64", "u64", "18446744073709551615"),
+        ("Int128", "i128", "170141183460469231731687303715884105727"),
+        ("UInt128", "u128", "340282366920938463463374607431768211455"),
+    ];
+    for (name, suffix, max) in types {
+        // Without a panic for a result that does not fit, both would be wrong.
+        let wraps = format!("fn f(a: {name}, b: {name}) -> {name} requires b > 0{suffix} ensures result > a {{ a + b }}");
+        assert_proved(&[&wraps]);
+        let half = format!("fn f(a: {name}) -> {name} ensures a - result * 2{suffix} < 2{suffix} {{ a / 2{suffix} }}");
+        assert_proved(&[&half]);
+        let max = format!("fn f(a: {name}, b: {name}) -> {name} ensures result != {max}{suffix} {{ if a > b {{ a }} else {{ b }} }}");
+        let [error] = findings(&max).try_into().expect("one finding");
+        assert!(error.starts_with("E4008 "), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn a_wrong_clause_has_an_example() {
+    assert_findings(&[
+        (
+            "fn f(a: Int, b: Int) -> Int ensures result >= a { if a > b { b } else { b } }",
+            "E4008 'f' can return a value that breaks `result >= a`: `0` for `a = 1` and `b = 0`",
+        ),
+        (
+            "fn f(x: Int) -> Int ensures result * 2 <= x { x / 2 }",
+            "E4008 'f' can return a value that breaks `(result * 2) <= x`: `0` for `x = -1`",
+        ),
+        (
+            "fn f(x: Int) -> Int ensures result != 1000000 { x * 10 }",
+            "E4008 'f' can return a value that breaks `result != 1000000`: `1000000` for `x = 100000`",
+        ),
+        // A value of the other type has no part in it.
+        (
+            "fn f(s: String, on: Bool) -> Bool ensures result { on }",
+            "E4008 'f' can return a value that breaks `result`: `false` for `on = false`",
+        ),
+        (
+            "fn f(n: Int) -> Int { pos(n - 3) }",
+            "E4007 'pos' requires `x >= 0`, but `x` is `-4` here for `n = -1`",
+        ),
+        (
+            "fn f(n: Int) -> Int { small(n + 1) }",
+            "E4007 'small' requires `x < LIMIT`, but `x` is `100` here for `n = 99`",
+        ),
+        (
+            "fn f(a: Acct, n: Int) -> Int { a.look(n) }",
+            "E4007 'Acct::look' requires `amt >= 0`, but `amt` is `-1` here for `n = -1`",
+        ),
+        (
+            "fn f(n: Int) -> Int { second(n, n) }",
+            "E4007 'second' requires `n > 0`, but `n` is `-1` here for `n = -1`",
+        ),
+        (
+            "async fn f(n: Int) -> Int effects { concurrency } capabilities { concurrency } { await later(n) }",
+            "E4007 'later' requires `x >= 0`, but `x` is `-1` here for `n = -1`",
+        ),
+    ]);
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn an_unknown_value_leaves_the_check_and_is_named() {
+    let call = "E4003 'pos' requires `x >= 0`, which stays a runtime check for this call; the solver does not know";
+    let clause = "E4003 ensures contract for 'f' kept as residual runtime obligation;";
+    let cases = [
+        (
+            "fn f(n: Int) -> Int requires n > 0 { let mut k = n; let r = &mut k; *r = -5; pos(k) }",
+            format!("{call} the value of `k`"),
+        ),
+        (
+            "fn f(r: Ref[Int]) -> Int requires *r > 0 { pos(*r) }",
+            format!("{call} the value of `*r`"),
+        ),
+        (
+            "fn f(n: Int) -> Int requires n >= 0 { let mut i = n; while i > 0 { i -= 2; } pos(i) }",
+            format!("{call} the value of `i`"),
+        ),
+        (
+            "fn f(n: Int) -> Int effects { io } capabilities { io } { print_int(n); pos(n) }",
+            format!("{call} what `print_int(n)` does"),
+        ),
+        (
+            "fn f(a: Int) -> Int ensures result >= 0 { a & 7 }",
+            format!("{clause} the solver does not know what `a & 7` does"),
+        ),
+        (
+            "fn f(a: Int) -> Int ensures result + 1 > a { a }",
+            format!("{clause} the solver found that the clause itself can panic"),
+        ),
+    ];
+    let cases = cases
+        .each_ref()
+        .map(|(function, text)| (*function, text.as_str()));
+    assert_findings(&cases);
+}
+
+/// A call in a closure may never run, so it is not an error.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn a_closure_has_no_error_for_its_calls() {
+    let function = "fn f(n: Int) -> Int { let g = |k: Int| -> Int { pos(k) + pos(n) }; if n > 0 { g(n) } else { 0 } }";
+    let findings = findings(function);
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+    assert!(
+        findings.iter().all(|it| it.starts_with("E4003 ")),
+        "{findings:#?}"
+    );
+}
+
+/// Runs `aic check --solver` with a `PATH` that has only `z3` with this text, or
+/// nothing.
+fn check_with_z3(z3: Option<&str>) -> (String, Option<i32>) {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("bin");
+    std::fs::create_dir(&path).expect("bin");
+    if let Some(text) = z3 {
+        let program = path.join("z3");
+        std::fs::write(&program, format!("#!/bin/sh\n{text}\n")).expect("write z3");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&program, mode).expect("mode");
+        }
+    }
+    let file = dir.path().join("solver.aic");
+    let source = "fn f(x: Int) -> Int ensures result > 0 { x }\nfn main() -> Int { 0 }\n";
+    std::fs::write(&file, source).expect("write source");
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .args(["check", "--solver"])
+        .arg(&file)
+        .env("PATH", &path)
+        .output()
+        .expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    (stdout, output.status.code())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_or_different_solver_is_an_error() {
+    let version = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi"#;
+    let broken = format!("{version}\nwhile read -r line; do :; done\necho '(error \"no\")'");
+    for (z3, expected) in [
+        (None, "no program `z3` in `PATH`; it must be z3 5.5.0"),
+        (
+            Some("echo 'Z3 version 4.8.12 - 64 bit'"),
+            "`z3` has the version 4.8.12; it must be 5.5.0",
+        ),
+        (
+            Some(broken.as_str()),
+            "`z3` gave no answer, but `(error \"no\")`",
+        ),
+    ] {
+        let (stdout, code) = check_with_z3(z3);
+        let expected =
+            format!("error[E4009]: `aic check --solver` cannot use the solver: {expected}");
+        assert!(stdout.contains(&expected), "{stdout}");
+        assert_eq!(code, Some(1), "{stdout}");
+    }
+}
+
+/// An example from the solver that a run does not confirm is no error.
+#[cfg(unix)]
+#[test]
+fn a_wrong_example_is_not_an_error() {
+    let z3 = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi
+while read -r line; do :; done
+echo sat
+echo '((v0 5))'"#;
+    let (stdout, code) = check_with_z3(Some(z3));
+    assert!(
+        stdout.contains("a run with `x = 5` did not confirm the solver"),
+        "{stdout}"
+    );
+    assert_eq!(code, Some(0), "{stdout}");
+}

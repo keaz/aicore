@@ -120,6 +120,9 @@ enum Command {
         /// Report where a value gets a second owner, and why
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
+        /// Prove contracts with the program z3, and show arguments that break them
+        #[arg(long)]
+        solver: bool,
         #[arg(long)]
         offline: bool,
         #[arg(long)]
@@ -1475,6 +1478,7 @@ fn run_cli() -> anyhow::Result<i32> {
             sarif,
             show_holes,
             report_shares,
+            solver,
             offline,
             warn_unused,
             max_errors,
@@ -1484,6 +1488,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 offline,
                 warn_unused,
                 report_shares,
+                solver,
             };
             let CheckData {
                 diagnostics,
@@ -5090,6 +5095,7 @@ struct CheckOptions {
     offline: bool,
     warn_unused: bool,
     report_shares: bool,
+    solver: bool,
 }
 
 #[derive(Default)]
@@ -5169,6 +5175,9 @@ fn finalize_frontend_output(
             sort_diagnostics(&mut front.diagnostics);
         }
     }
+    if options.solver && !has_errors(&front.diagnostics) {
+        aicore::contracts::check_with_solver(&mut front);
+    }
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
     CheckData {
@@ -5186,7 +5195,7 @@ fn collect_diagnostics(
     let options = CheckOptions {
         offline,
         warn_unused,
-        report_shares: false,
+        ..CheckOptions::default()
     };
     Ok(collect_check_data(input, options)?.diagnostics)
 }

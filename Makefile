@@ -18,7 +18,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -93,7 +93,8 @@ hooks-uninstall:
 	@rm -f .git/hooks/pre-commit .git/hooks/pre-push
 	@echo "removed local git hooks"
 
-ci: fmt-check lint check
+# `solver-check` is last: without `z3`, its last line says what did not run.
+ci: fmt-check lint check solver-check
 
 ci-fast: fmt-check build test-unit test-golden
 
@@ -138,6 +139,7 @@ test-exec:
 STD_AND_CLI_TESTS := \
 	contract_proof_tests \
 	contract_call_tests \
+	contract_solver_tests \
 	default_method_tests \
 	e7_build_hermetic_tests \
 	ffi_string_return_interop_tests \
@@ -179,6 +181,9 @@ test-e8-rest-runtime-soak:
 
 test-e8-concurrency-stress:
 	$(CARGO) test --locked --test e8_concurrency_stress_tests
+
+solver-check:
+	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh
 
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored

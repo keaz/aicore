@@ -28,7 +28,7 @@ impl ExactInt {
 
     /// `self op rhs` for `+`, `-`, `*`, `/` and `%`. `None` when no integer type
     /// holds the result, or when `rhs` is zero in a division.
-    pub(super) fn checked_op(self, op: BinOp, rhs: Self) -> Option<Self> {
+    pub(crate) fn checked_op(self, op: BinOp, rhs: Self) -> Option<Self> {
         let has_other_sign = self.is_negative() != rhs.is_negative();
         let (a, b) = (self.magnitude(), rhs.magnitude());
         Some(match op {

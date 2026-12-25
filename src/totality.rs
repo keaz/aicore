@@ -191,6 +191,8 @@ pub fn for_each_child<'a>(expr: &'a ir::Expr, f: &mut dyn FnMut(Child<'a>)) {
 /// The step runs only while `cur < end`, so it never passes the counter
 /// type's maximum.
 pub struct RangeForLoop {
+    /// The hidden name of the counter.
+    pub counter: String,
     /// `true` when the body never assigns the hidden counter, end or done
     /// binding, so the counter strictly grows toward the fixed end and the
     /// loop terminates.
@@ -262,14 +264,17 @@ pub fn range_for_loop(body: &ir::Block) -> Option<RangeForLoop> {
         }
         _ => return None,
     }
-    let mut hidden = BTreeSet::from([cur, end]);
+    let mut hidden = BTreeSet::from([cur.clone(), end]);
     hidden.extend(done);
     let tail_assigns = then_block
         .tail
         .as_deref()
         .is_some_and(|tail| expr_assigns_any(tail, &hidden));
     let terminates = !user_body.iter().any(|stmt| stmt_assigns_any(stmt, &hidden)) && !tail_assigns;
-    Some(RangeForLoop { terminates })
+    Some(RangeForLoop {
+        counter: cur,
+        terminates,
+    })
 }
 
 /// `cur < end`, `cur <= end`, or `!done && cur <= end`, with the hidden

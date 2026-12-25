@@ -56,6 +56,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--offline",
             "--warn-unused",
             "--report-shares",
+            "--solver",
         ],
         output_modes: &["text", "json", "sarif"],
     },

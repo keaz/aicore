@@ -8,6 +8,7 @@ Options:
       --sarif
       --show-holes
       --report-shares   Report where a value gets a second owner, and why
+      --solver          Prove contracts with the program z3, and show arguments that break them
       --offline
       --warn-unused
       --max-errors <N>  [default: 20]

@@ -546,20 +546,26 @@ fn integers_of(pattern: &ir::Pattern) -> Option<IntRange> {
 /// Collects a text for each name and field in `clause` that `entry` knows more
 /// about than its type tells.
 fn describe_values(clause: &ir::Expr, entry: &Env, values: &mut Vec<(String, String)>) {
+    each_place(clause, &mut |place| {
+        let name = super::text::expr(place);
+        let known = describe(&entry.value_of_place(place));
+        if let Some(known) = known.filter(|_| values.iter().all(|(other, _)| *other != name)) {
+            values.push((name, known));
+        }
+    });
+}
+
+/// Calls `f` for each name in `clause`, and for each field instead of its name.
+pub(super) fn each_place<'e>(clause: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
     if matches!(
         clause.kind,
         ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. }
     ) {
-        let name = super::text::expr(clause);
-        let known = describe(&entry.value_of_place(clause));
-        if let Some(known) = known.filter(|_| values.iter().all(|(other, _)| *other != name)) {
-            values.push((name, known));
-        }
-        return;
+        return f(clause);
     }
     for_each_child(clause, &mut |child| {
         if let Child::Expr(expr) = child {
-            describe_values(expr, entry, values);
+            each_place(expr, f);
         }
     });
 }
