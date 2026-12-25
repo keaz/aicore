@@ -8348,14 +8348,20 @@ fn prop_replay_failure(x: Int) -> () {
 }
 
 #[test]
-fn test_command_mock_isolation_blocks_real_net_and_proc_side_effects() {
+fn test_command_mock_isolation_blocks_real_fs_net_and_proc_side_effects() {
     let dir = tempdir().expect("tempdir");
     let test_file = dir.path().join("mock_isolation_violation.aic");
     fs::write(
         &test_file,
         r#"
+import std.fs;
 import std.net;
 import std.proc;
+
+#[test]
+fn test_exists_does_not_see_the_real_disk() -> () effects { fs } capabilities { fs } {
+    assert(exists("."));
+}
 
 #[test]
 fn test_real_net_side_effect_is_blocked() -> () effects { io, net } capabilities { io, net } {
@@ -8388,8 +8394,8 @@ fn test_real_proc_side_effect_is_blocked() -> () effects { io, env, proc } capab
         String::from_utf8_lossy(&result.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&result.stdout).expect("json report");
-    assert_eq!(report["total"], 2, "report={report:#}");
-    assert_eq!(report["failed"], 2, "report={report:#}");
+    assert_eq!(report["total"], 3, "report={report:#}");
+    assert_eq!(report["failed"], 3, "report={report:#}");
     let cases = report["cases"].as_array().expect("cases array");
     let details = cases
         .iter()
@@ -8399,6 +8405,10 @@ fn test_real_proc_side_effect_is_blocked() -> () effects { io, env, proc } capab
     assert!(
         details.contains("sandbox_policy_violation"),
         "expected structured isolation diagnostic in details:\n{details}"
+    );
+    assert!(
+        details.contains("\"domain\":\"fs\""),
+        "expected fs-domain isolation marker in details:\n{details}"
     );
     assert!(
         details.contains("\"domain\":\"net\""),

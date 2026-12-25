@@ -67,6 +67,7 @@ fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs }
 Notes:
 
 - `Bool` results for write/copy/move/delete are success flags (`true` on success).
+- `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `aic test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
 - `read_bytes`, `write_bytes`, and `append_bytes` are the binary-oriented path helpers.
 - Always pair `open_*` with `file_close` in long-lived flows.
 - `walk_dir` returns a `Vec[String]` snapshot shape; `vec_len` is currently the primary utility in MVP.

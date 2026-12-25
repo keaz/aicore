@@ -9431,7 +9431,8 @@ static int64_t aic_rt_fs_push_string_item(
 
 int64_t aic_rt_fs_exists(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
-    if (!aic_rt_sandbox_allow_fs()) {
+    /* As AIC_RT_SANDBOX_BLOCK_FS, but the result is no error code. */
+    if (aic_rt_mock_no_real_io() || !aic_rt_sandbox_allow_fs()) {
         (void)aic_rt_sandbox_violation("fs", "exists", 2);
         return 0;
     }
