@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail};
 
 use super::render::{short, value_text, Home, Test};
-use super::search::{edge, variant_of, Goal, Search, Subject, Tried};
+use super::search::{edge, variant_of, Goal, Search, Subject, Tried, MAX_STEPS};
 use super::target::Target;
 use super::TestgenStrategy;
 use crate::contracts::calls::each_place;
@@ -157,12 +157,16 @@ pub(super) fn accepted_call<'t>(
         bail!("there is no test for `{}`: {}", func.name, notes.join("; "));
     };
     let tried = &search.tried[*index];
-    if let Some(End::Panicked | End::Broken(_)) = tried.observed.end {
-        notes.push(format!(
+    match tried.observed.end {
+        Some(End::Panicked | End::Broken(_)) => notes.push(format!(
             "the `run-pass` fixture fails now, because `{}` panics for {}",
             func.name,
             arguments(func, tried)
-        ));
+        )),
+        Some(End::TooLong) => {
+            notes.push(long_note("the `run-pass` fixture", func, tried));
+        }
+        _ => {}
     }
     Ok((tried.args.clone(), notes))
 }
@@ -394,8 +398,19 @@ fn end_note(
              call it so, exclude the arguments with a `requires` clause",
             func.name,
         )),
+        Some(End::TooLong) => Some(long_note(&format!("`{test}`"), func, tried)),
         _ => None,
     }
+}
+
+/// What a reader should know when nobody saw the end of `func`.
+fn long_note(test: &str, func: &ir::Function, tried: &Tried) -> String {
+    format!(
+        "{test} may run for ever: `{}` did not end after {MAX_STEPS} steps for {}. When it never \
+         ends for them, change the function, or exclude them with a `requires` clause",
+        func.name,
+        arguments(func, tried)
+    )
 }
 
 /// "`n = 1` and `m = 2`".

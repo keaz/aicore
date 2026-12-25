@@ -269,6 +269,8 @@ pub(crate) enum End<'p> {
     Panicked,
     /// A contract is broken, here or in a function that this one calls.
     Broken(Broken<'p>),
+    /// The run stopped after the most steps that it may have.
+    TooLong,
     Unknown,
 }
 
@@ -318,6 +320,7 @@ pub(crate) fn observe_call<'p>(
             Ok(_) => End::Returned,
             Err(Stop::Panic) => End::Panicked,
             Err(Stop::Broken(broken)) => End::Broken(broken),
+            Err(_) if run.steps > run.max_steps => End::TooLong,
             Err(_) => End::Unknown,
         }
     });

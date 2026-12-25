@@ -122,6 +122,53 @@ fn room(first: Int, second: Int) -> Int
     },
     Target {
         strategy: TestgenStrategy::Boundary,
+        name: "function debt",
+        code: "fn debt(balance: Int) -> Int requires balance <= 0
+    ensures result == 0 - balance { 0 - balance }",
+        mutants: &[
+            ("{ 0 - balance }", "{ balance }"),
+            ("{ 0 - balance }", "{ 0 }"),
+            ("balance <= 0", "balance < 0"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function top",
+        code: "fn top(a: Int128) -> Int128
+    requires a >= 0i128 && 170141183460469231731687303715884105727i128 - a >= 0i128 && a != 5i128
+    ensures result == a { a }",
+        mutants: &[
+            ("a >= 0i128 && 17", "a > 0i128 && 17"),
+            ("- a >= 0i128", "- a > 0i128"),
+            ("a != 5i128", "a != 6i128"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function low",
+        code: "fn low(a: Int128) -> Int128
+    requires a <= 0i128 && a - 170141183460469231731687303715884105727i128 <= 0i128
+    ensures result == a { a }",
+        mutants: &[
+            ("a <= 0i128 &&", "a < 0i128 &&"),
+            ("a <= 0i128 &&", "a <= 1i128 &&"),
+            ("{ a }", "{ 0i128 - a }"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function huge",
+        code: "fn huge(a: UInt128, b: UInt128) -> UInt128
+    requires a >= 340282366920938463463374607431768211455u128 || b >= 3u128
+    ensures result == a { a }",
+        mutants: &[
+            ("a >= 340282366920938463463374607431768211455u128", "a >= 340282366920938463463374607431768211454u128"),
+            ("b >= 3u128", "b >= 2u128"),
+            ("b >= 3u128", "b > 3u128"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
         name: "function label_width",
         code: "fn label_width(name: String, gap: Int) -> Int
     requires string.len(name) > 0 && string.len(name) <= 20 && gap >= 0
@@ -568,6 +615,59 @@ fn divide(a: Int, b: Int) -> Int { a / b }
     )
     .iter()
     .any(|name| notes.contains(name.as_str())));
+}
+
+#[test]
+fn a_note_names_a_test_that_may_run_for_ever() {
+    let project = project(
+        "module app.main;
+import std.io;
+pub fn spin(n: Int) -> Int requires n > 3 {
+    let mut k = n;
+    while k > 0 {
+        if n > 5 { continue; }
+        k -= 1;
+    }
+    k
+}
+pub fn wait(n: Int) -> () effects { io } capabilities { io } {
+    while n == n { }
+    print_int(n);
+}
+fn main() -> Int { 0 }
+",
+    );
+    let response = generated(project.path(), TestgenStrategy::Boundary, "function spin");
+    let content = &only_artifact(&response).content;
+    let long = response.notes.iter().filter(|it| it.contains("for ever"));
+    let long = long.collect::<Vec<_>>();
+    assert!(!long.is_empty(), "{:?}", response.notes);
+    for note in long {
+        let name = note.split('`').nth(1).expect("name of the test");
+        let test = content.split(&format!("fn {name}(")).nth(1).expect(name);
+        let n = test.split("let n: Int = ").nth(1).expect("argument");
+        let n = n.split(';').next().expect("argument");
+        assert!(n.parse::<i64>().expect("number") > 5, "{note}");
+        assert!(
+            note.contains(&format!(
+                "`spin` did not end after 20000 steps for `n = {n}`"
+            )),
+            "{note}"
+        );
+    }
+    let notes = response.notes.join("\n");
+    assert!(!notes.contains("cannot run all"), "{notes}");
+
+    let response = generated(
+        project.path(),
+        TestgenStrategy::EffectCoverage,
+        "function wait",
+    );
+    let notes = response.notes.join("\n");
+    assert!(
+        notes.contains("the `run-pass` fixture may run for ever: `wait` did not end"),
+        "{notes}"
+    );
 }
 
 #[test]

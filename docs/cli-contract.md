@@ -634,7 +634,7 @@ Generation behavior:
 
 - the program must pass `aic check`; with an error in it, the command names the first error and generates nothing
 - the tests call the real function or make the real struct; they hold no copy of the target
-- the compiler runs the target with many arguments and keeps those at the edge of a comparison: where `requires`, `ensures`, an `if` or a loop condition changes its answer. A condition can have several parameters, fields and calls of other functions (`first + 2 * second <= SEATS`)
+- the compiler runs the target with many arguments and keeps those at the edge of a comparison: where `requires`, `ensures`, an `if` or a loop condition changes its answer. A condition can have several parameters, fields and calls of other functions (`first + 2 * second <= SEATS`). The tests show where each comparison changes its answer; they do not show that each side of an `||` can accept arguments alone
 - a `String` changes by its length in bytes (at most 300) and to the texts that the target compares it with, in `==`, `!=` or a pattern. The compiler does not run other functions of `std.string`; a condition that needs one gets a note
 - a test with accepted arguments asserts each `ensures` clause. A test with rejected arguments has `#[should_panic]`. The comment above a test names the edge
 - `boundary` (function) emits tests for these edges, for both ways of each `if`, and for loops that make no full pass, one, and more. When it can, a way through the function also gets a case whose numbers all differ, because equal numbers hide mistakes that mix two values up
@@ -643,6 +643,7 @@ Generation behavior:
 - `effect-coverage` (function) emits a `run-pass` fixture that calls the function with its effects and, for a target with effects, a `compile-fail` fixture without them
 - tests of a private target cannot be in a module of their own. Without `--emit-dir` the artifact has the kind `module-tests`: test functions to add to the file in `path_hint`. With `--emit-dir` the command fails and names `pub(crate)`
 - when a test fails now, because the function breaks its own `ensures` clause, a note names the test, the clause and the arguments: change the function and not the test
+- when a target does not end after 20,000 steps of the compiler for the arguments of a test, a note names the test and the arguments: the test may run for ever
 - a note names each condition that has no test, each arm that the search did not reach, and code that the compiler cannot run itself
 - `--solver` (with `boundary`) asks `z3` for arguments with which the function breaks a contract, and adds a test for each. Without `z3` the command fails with the text of `E4009`
 - a type parameter is `Int`. The command fails for a parameter that is a function, a reference that can write, or a type with a `drop` method, and for functions that are `async`, `unsafe` or `extern`

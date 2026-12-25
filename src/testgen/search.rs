@@ -20,7 +20,7 @@ use crate::totality::{for_each_child, Child};
 
 const MAX_RUNS: usize = 2_000;
 /// The most expressions in one run and in all of them.
-const MAX_STEPS: u32 = 20_000;
+pub(super) const MAX_STEPS: u32 = 20_000;
 const MAX_STEPS_IN_ALL: u64 = 20_000_000;
 /// The most bytes in a text.
 const MAX_TEXT: usize = 300;
@@ -290,30 +290,29 @@ impl<'p, 'c> Search<'p, 'c> {
         };
         match part(&args, path) {
             value @ (Value::Int { .. } | Value::Text(_)) => {
-                let Some((step, next)) = [1, -1]
-                    .into_iter()
-                    .find_map(|step| Some((step, moved(value, step)?)))
-                else {
+                let mut next = None;
+                for step in [1i128, -1].map(ExactInt::from) {
+                    if let Some(new) = moved(value, step) {
+                        let index = self.attempt(with(new), changes);
+                        next = next.or(Some((step, index)));
+                    }
+                }
+                let Some((step, next)) = next else {
                     return;
                 };
-                let next = self.attempt(with(next), changes);
                 let after = differences(&self.tried[next].observed);
                 for (place, (op, before)) in differences(&self.tried[index].observed) {
-                    let Some(slope) = after.get(&place).and_then(|(_, it)| it.checked_sub(before))
+                    let after = after.get(&place);
+                    let Some(slope) = after.and_then(|(_, after)| difference(*after, before))
                     else {
                         continue;
                     };
                     for wanted in edges(op) {
-                        let missing = wanted.checked_sub(before).filter(|_| slope != 0);
-                        let Some(missing) = missing.and_then(|it| it.checked_mul(step)) else {
-                            continue;
-                        };
-                        let by = missing.div_euclid(slope);
-                        let is_whole = missing.rem_euclid(slope) == 0;
-                        let other = (!is_whole).then_some(by + slope.signum());
-                        for by in [Some(by), other] {
-                            let by = by.filter(|by| *by != 0);
-                            if let Some(new) = by.and_then(|by| moved(value, by)) {
+                        let missing = difference(ExactInt::from(*wanted), before);
+                        let missing = missing.and_then(|it| it.checked_op(BinOp::Mul, step));
+                        let ways = missing.map(|missing| quotients(missing, slope));
+                        for by in ways.into_iter().flatten().flatten() {
+                            if let Some(new) = moved(value, by) {
                                 self.attempt(with(new), changes);
                             }
                         }
@@ -347,15 +346,17 @@ impl<'p, 'c> Search<'p, 'c> {
 }
 
 /// A number that is `by` more than `value`, or a text that is `by` bytes longer.
-fn moved(value: &Value, by: i128) -> Option<Value> {
+fn moved(value: &Value, by: ExactInt) -> Option<Value> {
     match value {
         Value::Int { value, kind } => {
-            let new = value.checked_op(BinOp::Add, ExactInt::from(by));
+            let new = value.checked_op(BinOp::Add, by);
             let value = new.filter(|new| kind.contains(*new))?;
             Some(Value::Int { value, kind: *kind })
         }
         Value::Text(text) => {
-            let length = i128::try_from(text.len()).ok()?.checked_add(by)?;
+            let length = i128::try_from(text.len())
+                .ok()?
+                .checked_add(by.to_i128()?)?;
             let length = usize::try_from(length).ok().filter(|it| *it <= MAX_TEXT)?;
             Some(Value::Text(match text.get(..length) {
                 Some(start) => start.to_string(),
@@ -376,8 +377,19 @@ fn edges(op: BinOp) -> &'static [i128] {
     }
 }
 
-fn difference(left: ExactInt, right: ExactInt) -> Option<i128> {
-    left.to_i128()?.checked_sub(right.to_i128()?)
+fn difference(left: ExactInt, right: ExactInt) -> Option<ExactInt> {
+    left.checked_op(BinOp::Sub, right)
+}
+
+/// `a / b` when it is whole, else the whole numbers on both sides of it. Without 0.
+fn quotients(a: ExactInt, b: ExactInt) -> [Option<ExactInt>; 2] {
+    let near = a.checked_op(BinOp::Div, b);
+    let rest = a.checked_op(BinOp::Mod, b);
+    let away = ExactInt::new(a.is_negative() != b.is_negative(), 1);
+    let is_whole = rest.is_none_or(|rest| rest.magnitude() == 0);
+    let far = near.filter(|_| !is_whole);
+    let far = far.and_then(|near| near.checked_op(BinOp::Add, away));
+    [near.filter(|near| near.magnitude() != 0), far]
 }
 
 /// The goal of a comparison whose sides are at the edge.
@@ -392,7 +404,7 @@ pub(super) fn edge(event: &Event, is_accepted: bool) -> Option<Goal> {
     else {
         return None;
     };
-    let difference = difference(*left, *right)?;
+    let difference = difference(*left, *right)?.to_i128()?;
     edges(*op).contains(&difference).then_some(Goal::Edge {
         node: *node,
         op: binary_op_symbol(*op),
@@ -402,7 +414,7 @@ pub(super) fn edge(event: &Event, is_accepted: bool) -> Option<Goal> {
 }
 
 /// How far apart the sides of each comparison are, when the run gets there first.
-fn differences(observed: &Observed) -> BTreeMap<(ir::NodeId, &'static str), (BinOp, i128)> {
+fn differences(observed: &Observed) -> BTreeMap<(ir::NodeId, &'static str), (BinOp, ExactInt)> {
     let mut differences = BTreeMap::new();
     for event in &observed.events {
         if let Event::Compared {
@@ -492,13 +504,13 @@ fn parts_of_pattern(pattern: &ir::Pattern, parts: &mut Parts) {
 fn are_different(args: &[Value]) -> bool {
     let places = places(args);
     let numbers = places.iter().filter_map(|path| match part(args, path) {
-        Value::Int { value, .. } => value.to_i128(),
+        Value::Int { value, .. } => Some(*value),
         _ => None,
     });
     let numbers = numbers.collect::<Vec<_>>();
     let different = numbers
         .iter()
-        .filter(|it| **it != 0)
+        .filter(|it| it.magnitude() != 0)
         .collect::<BTreeSet<_>>();
     !numbers.is_empty() && different.len() == numbers.len()
 }
