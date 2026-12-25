@@ -580,26 +580,27 @@ impl DaemonState {
         fingerprint: &str,
         is_build: bool,
     ) -> anyhow::Result<(Arc<FrontendOutput>, bool)> {
-        let key = format!(
-            "{}|offline={offline}|build={is_build}",
-            normalize_path(&canonical_or_self(input.to_path_buf()))
-        );
-        if let Some(existing) = self.frontend_cache.get(&key) {
-            if existing.fingerprint == fingerprint {
-                self.stats.frontend_cache_hits += 1;
-                return Ok((Arc::clone(&existing.output), true));
-            }
+        let path = normalize_path(&canonical_or_self(input.to_path_buf()));
+        let key = |is_build| format!("{path}|offline={offline}|build={is_build}");
+        // A build leaves the tests out. Without tests both have the same result.
+        let found = [is_build, !is_build].into_iter().find_map(|of_build| {
+            let entry = self.frontend_cache.get(&key(of_build))?;
+            let is_right = of_build == is_build || !entry.output.has_tests;
+            (entry.fingerprint == fingerprint && is_right).then(|| Arc::clone(&entry.output))
+        });
+        if let Some(output) = found {
+            self.stats.frontend_cache_hits += 1;
+            return Ok((output, true));
         }
 
         self.stats.frontend_cache_misses += 1;
-        // A build has no tests.
         let run = match is_build {
             true => run_frontend_without_tests,
             false => run_frontend_with_options,
         };
         let output = Arc::new(run(input, FrontendOptions { offline })?);
         self.frontend_cache.insert(
-            key,
+            key(is_build),
             FrontendCacheEntry {
                 fingerprint: fingerprint.to_string(),
                 output: Arc::clone(&output),

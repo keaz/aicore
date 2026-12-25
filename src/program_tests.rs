@@ -31,12 +31,12 @@ pub(crate) fn is_test(attrs: &[ast::Attribute]) -> bool {
     names.any(|name| matches!(name, "test" | "property"))
 }
 
-/// Takes the tests out of `program`.
+/// Takes the tests out of `program`. The result says whether it had some.
 pub(crate) fn leave_out(
     program: &mut ast::Program,
     item_modules: &mut ItemModules,
     imports: &Imports,
-) {
+) -> bool {
     let tests = tests(program, item_modules, imports);
     let mut index = 0;
     program.items.retain(|_| {
@@ -48,6 +48,7 @@ pub(crate) fn leave_out(
         index += 1;
         !tests.contains_key(&(index - 1))
     });
+    !tests.is_empty()
 }
 
 /// The indices of the tests that no other function names, each with the names that the
@@ -217,6 +218,10 @@ impl Additions {
             found.tests.insert(index, names.collect());
         }
         found
+    }
+
+    pub(crate) fn has_tests(&self) -> bool {
+        !self.tests.is_empty()
     }
 
     /// Adds the functions behind the items of the program.

@@ -40,6 +40,8 @@ pub struct FrontendOutput {
     pub typecheck: TypecheckOutput,
     pub diagnostics: Vec<Diagnostic>,
     pub item_modules: Vec<Option<Vec<String>>>,
+    /// Whether the program has tests, which a build leaves out (see [`program_tests`]).
+    pub has_tests: bool,
     /// The source file of each module.
     pub module_files: BTreeMap<String, String>,
     /// The traits of the associated types that the program names.
@@ -362,6 +364,7 @@ fn run_frontend_passes(
             typecheck: TypecheckOutput::default(),
             diagnostics,
             item_modules: Vec::new(),
+            has_tests: false,
             module_files: load.module_files,
             traits_of_paths: Default::default(),
             file,
@@ -369,9 +372,8 @@ fn run_frontend_passes(
         });
     };
     let mut item_modules = load.item_modules.clone();
-    if tests == Tests::LeftOut {
-        program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports);
-    }
+    let had_tests = tests == Tests::LeftOut
+        && program_tests::leave_out(&mut ast, &mut item_modules, &load.module_imports);
     let annotation_file = web_annotations::entry_module_file(&ast, &load.module_files)
         .unwrap_or_else(|| file.clone());
     diagnostics.extend(web_annotations::augment_program(
@@ -398,6 +400,7 @@ fn run_frontend_passes(
     additions.add_to(program, &mut item_modules);
     let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
     additions.complete(&mut ir);
+    let has_tests = had_tests || additions.has_tests();
     ir_builder::add_modules_of_default_functions(program, &mut item_modules);
     program.items.truncate(written_items);
     let traits_of_paths = originals.restore(program);
@@ -582,6 +585,7 @@ fn run_frontend_passes(
         typecheck,
         diagnostics,
         item_modules,
+        has_tests,
         module_files: load.module_files,
         traits_of_paths,
         file,
