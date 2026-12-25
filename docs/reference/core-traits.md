@@ -86,7 +86,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - **Only these eight names** (`E1358`). They always mean the traits of `std.traits` and `std.json`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
 - **Each part needs the trait** (`E1359`). The error is at the name in the derive and shows all fields and payloads without the trait.
-- **Type parameters are no error.** `#[derive(Ord)] struct Pair[T] { a: T, b: T }` gives `Pair[Int]` an order, and `Pair[Float]` none. A bound on `T` is not needed. The use of the trait is checked with the type arguments, and the help names the part (`field 'Pair.a': 'Float64' has no `Ord``).
+- **Type parameters are no error.** `#[derive(Ord)] struct Pair[T] { a: T, b: T }` gives `Pair[Int]` an order, and `Pair[Float]` none. A bound on `T` is not needed. The use of the trait is checked with the type arguments, and the help names the part (`field 'Pair.a': 'Float64' has no `Ord``). The same holds for a part with an [associated type](./generics.md#associated-types), such as `item: S::Item`: a generic function needs `where S::Item: Ord` to use the order.
 - **An `impl` of a part decides** inside the derived type too, for example an `impl Debug` that hides a password.
 - **Derive or `impl`, not both** (`E1351`), also when the `impl` is for one instance such as `Pair[Int]`.
 - **`Hash` and `Ord` next to an `impl Eq`** are `E1360`: equal values need the same hash, and `cmp` must be `Equal` exactly for them. The derive cannot know which parts the `impl Eq` reads. Write all of them.

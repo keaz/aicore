@@ -606,6 +606,136 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_derive_works_for_a_part_of_an_associated_type() {
+    assert_lines(
+        r##"
+import std.io;
+import std.traits;
+import std.map;
+trait Source[S] { type Item; fn pull(self: S) -> Self::Item; }
+struct A { n: Int }
+struct N { x: Float64 }
+impl Source[A] { type Item = Int; fn pull(self: A) -> Int { self.n } }
+#[derive(Debug, Clone, Eq, Ord, Hash)]
+struct Held[S: Source] { item: S::Item, twice: Option[S::Item], own: Int }
+#[derive(Debug, Clone)]
+enum Slot[S: Source] { Full(S::Item), Named { item: S::Item, n: Int }, Empty }
+#[derive(Display)]
+struct Label[S: Source] { item: S::Item }
+fn hold[S: Source](s: S) -> Held[S] { Held { item: s.pull(), twice: Some(s.pull()), own: 1 } }
+fn text[S: Source](s: S) -> String where S::Item: Debug { let h: Held[S] = hold(s); h.debug() }
+fn copy[S: Source](s: S) -> Held[S] where S::Item: Clone { let h: Held[S] = hold(s); h.clone() }
+fn same[S: Source](s: S, t: S) -> Bool where S::Item: Eq { let h: Held[S] = hold(s); h == hold(t) }
+fn less[S: Source](s: S, t: S) -> Bool where S::Item: Ord { let h: Held[S] = hold(s); h < hold(t) }
+fn main() -> Int effects { io } capabilities { io } {
+  println_str(text(A { n: 3 }));
+  println_str(copy(A { n: 4 }).debug());
+  let h: Held[A] = hold(A { n: 5 });
+  println_str(h.clone().debug());
+  println_bool(same(A { n: 1 }, A { n: 1 }));
+  println_bool(less(A { n: 1 }, A { n: 2 }));
+  let f: Slot[A] = Slot::Full(7);
+  println_str(f.clone().debug());
+  let g: Slot[A] = Slot::Named { item: 7, n: 2 };
+  println_str(g.clone().debug());
+  let l: Label[A] = Label { item: 9 };
+  println_str(f"{l}");
+  let m: Map[Held[A], Int] = map.insert(map.new_map(), h, 42);
+  match map.get(m, hold(A { n: 5 })) { Some(x) => println_int(x), None => println_int(0) };
+  0
+}
+"##,
+        &[
+            "Held { item: 3, twice: Some(3), own: 1 }",
+            "Held { item: 4, twice: Some(4), own: 1 }",
+            "Held { item: 5, twice: Some(5), own: 1 }",
+            "true",
+            "true",
+            "Full(7)",
+            "Named { item: 7, n: 2 }",
+            "9",
+            "42",
+        ],
+    );
+    assert_errors(
+        r##"
+import std.traits;
+trait Source[S] { type Item; fn pull(self: S) -> Self::Item; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+struct Conn { n: Int }
+impl Drop[Conn] { fn drop(self: Conn) -> () effects { io } capabilities { io } { () } }
+struct A { n: Int }
+struct Plain { n: Int }
+impl Source[A] { type Item = Plain; fn pull(self: A) -> Plain { Plain { n: self.n } } }
+impl Source[Plain] { type Item = Conn; fn pull(self: Plain) -> Conn { Conn { n: self.n } } }
+#[derive(Debug, Clone, Eq)]
+struct Held[S: Source] { item: S::Item }
+fn open[S: Source](h: Held[S]) -> String { h.debug() }
+fn main() -> Int {
+  let h: Held[A] = Held { item: Plain { n: 1 } };
+  let t = h.debug();
+  let k: Held[Plain] = Held { item: Conn { n: 1 } };
+  let c = k.clone();
+  let l = h.clone();
+  0
+}
+"##,
+        &[
+            (
+                "E1228",
+                "h.debug() }",
+                "needs the bound `where S::Item: Debug`",
+            ),
+            (
+                "E1228",
+                "h.debug();",
+                "field 'Held.item': 'Plain' has no `Debug`",
+            ),
+            (
+                "E1228",
+                "k.clone();",
+                "field 'Held.item': 'Conn' has no `Clone`",
+            ),
+            (
+                "E1228",
+                "h.clone();",
+                "write `#[derive(Clone)]` before the declaration of 'Plain'",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_early_exit_takes_an_error_of_an_associated_type() {
+    assert_lines(
+        r##"
+import std.io;
+import std.traits;
+trait Source[S] { type Item; type Fail; fn pull(self: S) -> Result[Self::Item, Self::Fail]; }
+struct A { n: Int }
+struct Inner { code: Int }
+struct Outer { text: String }
+impl IntoError[Inner, Outer] { fn into_error(self: Inner) -> Outer { Outer { text: f"code {self.code}" } } }
+impl Source[A] { type Item = Int; type Fail = Inner; fn pull(self: A) -> Result[Int, Inner] { if self.n > 0 { Ok(self.n) } else { Err(Inner { code: self.n }) } } }
+fn known(a: A) -> Result[Int, Outer] { let x = a.pull()?; Ok(x + 1) }
+fn open[S: Source](s: S) -> Result[S::Item, Outer] where S::Fail: IntoOuter { match s.pull() { Ok(x) => Ok(x), Err(e) => Err(e.outer()) } }
+trait IntoOuter[E]: IntoError[E, Outer] { fn outer(self: E) -> Outer; }
+impl IntoOuter[Inner] { fn outer(self: Inner) -> Outer { self.into_error() } }
+fn asks[S: Source](s: S) -> Result[S::Item, S::Fail] { let x = s.pull()?; Ok(x) }
+fn conv[S: Source](s: S) -> Result[S::Item, Outer] where S::Fail: IntoOuter { let x = s.pull()?; Ok(x) }
+fn main() -> Int effects { io } capabilities { io } {
+  match known(A { n: 0 - 4 }) { Ok(x) => println_int(x), Err(e) => println_str(e.text) };
+  match open(A { n: 0 - 5 }) { Ok(x) => println_int(x), Err(e) => println_str(e.text) };
+  match asks(A { n: 5 }) { Ok(x) => println_int(x), Err(e) => println_int(e.code) };
+  match conv(A { n: 0 - 6 }) { Ok(x) => println_int(x), Err(e) => println_str(e.text) };
+  0
+}
+"##,
+        &["code -4", "code -5", "5", "code -6"],
+    );
+}
+
+#[test]
 fn modules_can_have_equal_names_for_traits_and_types() {
     let one = r##"
 pub trait Source[S] { type Item; fn pull(self: S) -> Self::Item; }
