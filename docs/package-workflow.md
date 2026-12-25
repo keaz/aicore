@@ -36,6 +36,7 @@ Each value is on one line. These are all sections and keys:
 `aic pkg install` adds `resolved_version` and `source_provenance` to a dependency.
 
 - A key or a section that is not in this table does nothing. It gets the warning `E2129`, with the name that you probably mean.
+- A dependency whose folder does not exist is an error (`E2107`), also when no `import` needs it. For a package from a registry the help has the `aic pkg install` command that gets it again.
 - A line that `aic` cannot use is an error (`E2128`). A dependency is always a folder: `aic` gets no package from a git repository or from another address. Get the repository into a folder, for example as a git submodule, and give its `path`.
 - When `aic` does not have a version that `aic = "..."` names, the package gets the error `E2130`. This also holds for each package that it uses. The value has the forms of a [version requirement](#registry-cli-pkg-t1), with all three numbers: `">=0.1.0"`, `"^0.1.0"` or `">=0.1.0,<0.3.0"`.
 
@@ -274,7 +275,7 @@ Drift diagnostic:
 
 Checksum diagnostic:
 
-- `E2107`: dependency source/checksum mismatch
+- `E2107`: the folder of a dependency is missing, or its checksum is another one
 
 ## Offline Mode
 

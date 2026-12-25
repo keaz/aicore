@@ -10187,6 +10187,7 @@ fn a_manifest_key_or_section_that_aic_does_not_know_is_a_warning() {
             "E2129 11:2 unknown section `[dependencies.net]`: its lines do nothing",
             "E2129 12:2 unknown section `[[bin]]`: its lines do nothing",
             "E2129 14:1 unknown key `max_line` in `[metrics]`: it does nothing",
+            "E2107 18:17 the folder `deps/a,b` of the dependency `json` does not exist",
             "E2129 18:29 unknown key `optional` in the dependency `json`: it does nothing",
         ]
     );
@@ -10314,6 +10315,135 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
         let check = run_aic(&["check", root]);
         assert_eq!(check.status.code(), Some(0), "{check:?}");
     }
+}
+
+#[test]
+fn a_path_that_is_not_there_is_an_error_with_its_name() {
+    // `aic test missing` ran 0 tests with success, and `aic symbols --project missing`
+    // had the symbols of the project around it.
+    let dir = tempdir().expect("dir");
+    write_pkg_project(dir.path(), "app", "0.1.0", "app", "fn main() -> Int { 0 }");
+    for command in [
+        "check",
+        "build",
+        "run",
+        "ir",
+        "doc",
+        "impact main",
+        "metrics",
+        "migrate",
+        "ir-migrate",
+        "lock",
+        "test",
+        "verify-intrinsics",
+        "suggest-contracts",
+        "suggest-effects",
+        "symbols --project",
+        "query --project",
+        "suggest --partial ma --project",
+        "validate-type Int --project",
+        "testgen --strategy boundary --for main --project",
+    ] {
+        let args: Vec<_> = command.split(' ').chain(["missing"]).collect();
+        let output = run_aic_in_dir(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+        let text = [&output.stdout[..], &output.stderr[..]].concat();
+        let text = String::from_utf8_lossy(&text);
+        assert!(
+            text.contains("error[E2131]: there is no file or folder `missing`\n"),
+            "{command}: {text}"
+        );
+    }
+
+    // A folder is there, but its program is not.
+    let message = |path: &str| {
+        let output = run_aic_in_dir(dir.path(), &["check", path, "--json"]);
+        let diagnostic = expect_package_diagnostic(&output, "E2131");
+        diagnostic["message"].as_str().expect("message").to_string()
+    };
+    fs::rename(
+        dir.path().join("src/main.aic"),
+        dir.path().join("src/app.aic"),
+    )
+    .expect("rename main");
+    assert_eq!(message("."), "the package has no file `src/main.aic`");
+    assert_eq!(
+        message("src"),
+        "there is no program in `src`: it has no `aic.toml` and no `src/main.aic`"
+    );
+    let lock = run_aic_in_dir(tempdir().expect("empty").path(), &["lock"]);
+    assert_eq!(lock.status.code(), Some(1), "{lock:?}");
+    assert!(String::from_utf8_lossy(&lock.stderr).contains("error[E2131]: there is no `aic.toml`"));
+}
+
+#[test]
+fn a_dependency_without_a_folder_is_an_error_at_its_line() {
+    // The program does not use the packages, so no `import` fails.
+    assert_eq!(
+        check_manifest(
+            "[dependencies]\nutil = \"deps/nothing\"\nfile = { path = \"src/main.aic\" }\nold = { path = \"deps/old\", resolved_version = \"1.2.0\" }\n"
+        ),
+        [
+            "E2107 2:8 the folder `deps/nothing` of the dependency `util` does not exist",
+            "E2107 3:17 the dependency `file` has to be a folder, and `src/main.aic` is a file",
+            "E2107 4:16 the folder `deps/old` of the dependency `old` does not exist",
+        ]
+    );
+
+    let dir = tempdir().expect("dir");
+    let (app, util) = write_dependency_pair(dir.path());
+    let root = app.to_str().expect("path");
+    let errors = |args: &[&str]| -> Vec<String> {
+        let output = run_aic(args);
+        let diagnostics: Vec<Value> = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(output.status.code(), Some(!diagnostics.is_empty() as i32));
+        let shown = diagnostics.iter().map(|it| {
+            let file = it["spans"][0]["file"].as_str().expect("file");
+            let file = Path::new(file).strip_prefix(fs::canonicalize(dir.path()).expect("path"));
+            format!("{} {}", it["code"], file.expect("in dir").display()).replace('"', "")
+        });
+        shown.collect()
+    };
+    add_util_dependency(&app);
+    let lock = run_aic(&["lock", root]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    let written = fs::read_to_string(app.join("aic.lock")).expect("read lockfile");
+
+    // With a lockfile there is one error too, and `aic lock` does not forget the package.
+    let moved = dir.path().join("moved");
+    fs::rename(&util, &moved).expect("move package");
+    assert_eq!(errors(&["check", root, "--json"]), ["E2107 app/aic.toml"]);
+    let lock = run_aic(&["lock", root]);
+    assert_eq!(lock.status.code(), Some(1), "{lock:?}");
+    assert!(String::from_utf8_lossy(&lock.stderr).starts_with("error[E2107]"));
+    assert_eq!(
+        fs::read_to_string(app.join("aic.lock")).expect("read lockfile"),
+        written
+    );
+    // The cache has the package.
+    assert_eq!(errors(&["check", root, "--json", "--offline"]), [""; 0]);
+    fs::rename(&moved, &util).expect("move package back");
+    assert_eq!(errors(&["check", root, "--json"]), [""; 0]);
+
+    // A dependency of the dependency, and a member of a workspace that is not checked.
+    let mut manifest = fs::read_to_string(util.join("aic.toml")).expect("read manifest");
+    manifest.push_str("\n[dependencies]\ndeep = \"../deep\"\n");
+    fs::write(util.join("aic.toml"), manifest).expect("write manifest");
+    fs::remove_file(app.join("aic.lock")).expect("remove lockfile");
+    assert_eq!(errors(&["check", root, "--json"]), ["E2107 util/aic.toml"]);
+    write_pkg_project(
+        &dir.path().join("other"),
+        "other",
+        "0.1.0",
+        "other",
+        "fn main() -> Int { 0 }",
+    );
+    let workspace = "[workspace]\nmembers = [\"app\", \"other\", \"util\"]\n";
+    fs::write(dir.path().join("aic.workspace.toml"), workspace).expect("write workspace");
+    let other = dir.path().join("other");
+    let other = other.to_str().expect("path");
+    assert_eq!(errors(&["check", other, "--json"]), [""; 0]);
+    assert_eq!(errors(&["check", root, "--json"]), ["E2107 util/aic.toml"]);
 }
 
 #[test]
@@ -11260,9 +11390,10 @@ fn entry_paths_outside_a_project_and_missing_entries_are_unchanged() {
         ("loose", "src/main.aic"),
     ] {
         let out = run_aic_in_dir(&dir.path().join(cwd), &["check", path]);
-        assert_eq!(out.status.code(), Some(3), "({cwd}) {path}: {out:?}");
+        assert_eq!(out.status.code(), Some(1), "({cwd}) {path}: {out:?}");
+        let error = format!("error[E2131]: there is no file or folder `{path}`\n");
         assert!(
-            String::from_utf8_lossy(&out.stderr).starts_with("internal error: "),
+            String::from_utf8_lossy(&out.stdout).starts_with(&error),
             "({cwd}) {path}: {out:?}"
         );
     }

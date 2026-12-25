@@ -84,12 +84,58 @@ pub fn load_entry_with_sources(
     }
 }
 
+/// Checks that the file or the folder that a command got is there.
+pub fn check_input(input: &Path) -> Result<(), DiagnosticError> {
+    if input.exists() {
+        return Ok(());
+    }
+    let shown = input.to_string_lossy();
+    let message = format!("there is no file or folder `{shown}`");
+    let error = Diagnostic::error("E2131", message, &shown, Span::new(0, 0));
+    let help = "the path is relative to the folder in which `aic` runs";
+    Err(match input.is_relative() {
+        true => error.with_help(help).into(),
+        false => error.into(),
+    })
+}
+
+/// The error for an `input` without the file `entry` of its program.
+fn missing_program(input: &Path, entry: &Path) -> DiagnosticError {
+    if let Err(error) = check_input(input) {
+        return error;
+    }
+    let manifest = input.join("aic.toml");
+    let main = entry.strip_prefix(input).unwrap_or(entry).display();
+    let (file, message, help) = if manifest.exists() {
+        (
+            manifest.as_path(),
+            format!("the package has no file `{main}`"),
+            "`main` in `[package]` names the file of the program; `src/main.aic` is the default",
+        )
+    } else {
+        (
+            input,
+            format!(
+                "there is no program in `{}`: it has no `aic.toml` and no `{main}`",
+                input.display()
+            ),
+            "name a file with the ending `.aic`, or start a project with `aic init`",
+        )
+    };
+    Diagnostic::error("E2131", message, &file.to_string_lossy(), Span::new(0, 0))
+        .with_help(help)
+        .into()
+}
+
 fn load(
     input: &Path,
     options: LoadOptions,
     sources: &Sources,
 ) -> anyhow::Result<PackageLoadResult> {
     let entry = resolve_entry_path(input)?;
+    if !entry.is_file() && !sources.contains_key(&canonical_or_self(entry.clone())) {
+        return Err(missing_program(input, &entry).into());
+    }
     let project_root = find_project_root(&entry);
     let dependency_context = resolve_dependency_context(
         &project_root,

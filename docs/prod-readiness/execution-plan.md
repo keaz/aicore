@@ -798,7 +798,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E5040` | a program with TLS and no OpenSSL at build time |
 | `E6008` | [#550] (2.10): an unused result of a call that does nothing else |
 | `E6009` | [#550] (2.10): an ignored `Result` |
-| `E0011`+, `E1112`-`E1199`, `E2131`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0011`+, `E1112`-`E1199`, `E2132`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 

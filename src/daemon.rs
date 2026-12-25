@@ -575,6 +575,9 @@ impl DaemonState {
         fingerprint: &str,
         is_build: bool,
     ) -> anyhow::Result<(Arc<FrontendOutput>, bool)> {
+        // The protocol has the error `file_not_found` for this, and no diagnostic.
+        fs::metadata(input)
+            .with_context(|| format!("failed to read input '{}'", input.display()))?;
         let path = normalize_path(&canonical_or_self(input.to_path_buf()));
         let key = |is_build| format!("{path}|offline={offline}|build={is_build}");
         // A build leaves the tests out. Without tests both have the same result.

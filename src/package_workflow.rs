@@ -70,6 +70,8 @@ pub struct ManifestDependency {
     pub path: String,
     pub resolved_version: Option<String>,
     pub source_provenance: Option<String>,
+    /// The place of `path` in the manifest.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -497,7 +499,7 @@ pub fn resolve_dependency_context(
         None
     } else if let Some(context) = &workspace_context {
         match generate_workspace_lockfile_from_plan(&context.plan) {
-            Ok(lock) => Some(lock),
+            Ok(locked) => Some(locked),
             Err(diag) => {
                 diagnostics.push(diag);
                 return Ok(DependencyContext {
@@ -515,11 +517,25 @@ pub fn resolve_dependency_context(
             &manifest,
         )?)
     };
+    let missing = |locked: &LockedPackages| -> Vec<Diagnostic> {
+        let of_project = locked
+            .missing
+            .iter()
+            .filter(|it| it.package == project_root);
+        let mut errors: Vec<_> = of_project.map(|it| it.error.clone()).collect();
+        for span in errors.iter_mut().flat_map(|error| &mut error.spans) {
+            span.file = shown(Path::new(&span.file));
+        }
+        errors
+    };
+    // Without all folders, nobody knows what the lockfile has to be.
+    let has_all_folders = expected.as_ref().is_none_or(|it| it.missing.is_empty());
+    diagnostics.extend(expected.iter().flat_map(missing));
 
     if let Some(lock) = read_lockfile(&lock_root, shown)? {
         lockfile_used = true;
-        if let Some(expected_lock) = &expected {
-            if &lock != expected_lock {
+        if let Some(expected) = expected.as_ref().filter(|_| has_all_folders) {
+            if lock != expected.lock {
                 diagnostics.push(
                     Diagnostic::error(
                         "E2106",
@@ -606,6 +622,9 @@ pub fn resolve_dependency_context(
                 }
                 roots.insert(cache_root);
             } else {
+                if !source_root.exists() && !has_all_folders {
+                    continue;
+                }
                 if !source_root.exists() {
                     diagnostics.push(
                         Diagnostic::error(
@@ -654,10 +673,14 @@ pub fn resolve_dependency_context(
                 .with_help("run `aic lock` online first"),
             );
         }
-        let expected = if let Some(expected) = expected {
-            expected
-        } else {
-            generate_lockfile_from_manifest(&project_root, &project_root, &manifest)?
+        let expected = match expected {
+            Some(expected) => expected.lock,
+            None => {
+                let locked =
+                    generate_lockfile_from_manifest(&project_root, &project_root, &manifest)?;
+                diagnostics.extend(missing(&locked));
+                locked.lock
+            }
         };
         let allowed_paths =
             workspace_dependency_paths_for_member(&expected, workspace_member_name.as_deref());
@@ -672,9 +695,7 @@ pub fn resolve_dependency_context(
                 continue;
             }
             source_roots.insert(root.clone());
-            if root.exists() {
-                roots.insert(root);
-            }
+            roots.insert(root);
         }
     }
 
@@ -790,16 +811,44 @@ pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
                     .iter()
                     .any(|member| member.root == project_root)
             {
-                let lock =
+                let locked =
                     generate_workspace_lockfile_from_plan(&plan).map_err(DiagnosticError::from)?;
-                return Ok(lock);
+                return Ok(locked.complete()?);
             }
         }
     }
 
-    let manifest = read_manifest(&project_root)?
-        .ok_or_else(|| anyhow::anyhow!("missing aic.toml in {}", project_root.display()))?;
-    generate_lockfile_from_manifest(&project_root, &project_root, &manifest)
+    let manifest = read_manifest(&project_root)?.ok_or_else(|| {
+        let shown = project_root.to_string_lossy();
+        let message = format!("there is no `aic.toml` in `{shown}`");
+        DiagnosticError::from(
+            Diagnostic::error("E2131", message, &shown, Span::new(0, 0))
+                .with_help("only a package has a lockfile; `aic init` starts one"),
+        )
+    })?;
+    let locked = generate_lockfile_from_manifest(&project_root, &project_root, &manifest)?;
+    Ok(locked.complete()?)
+}
+
+/// The lockfile for the folders that are there.
+struct LockedPackages {
+    lock: Lockfile,
+    missing: Vec<MissingDependency>,
+}
+
+struct MissingDependency {
+    /// The package that needs it, itself or through its dependencies.
+    package: PathBuf,
+    error: Diagnostic,
+}
+
+impl LockedPackages {
+    fn complete(self) -> Result<Lockfile, DiagnosticError> {
+        match self.missing.into_iter().next() {
+            Some(missing) => Err(missing.error.into()),
+            None => Ok(self.lock),
+        }
+    }
 }
 
 pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
@@ -892,8 +941,9 @@ fn read_lockfile(
 
 fn generate_workspace_lockfile_from_plan(
     plan: &WorkspaceBuildPlan,
-) -> Result<Lockfile, Diagnostic> {
+) -> Result<LockedPackages, Diagnostic> {
     let mut dependency_map = BTreeMap::<String, LockedDependency>::new();
+    let mut missing = Vec::new();
     let mut members = Vec::new();
 
     for member in &plan.members {
@@ -924,7 +974,7 @@ fn generate_workspace_lockfile_from_plan(
             .with_help("add aic.toml to the package directory or remove it from workspace"));
         };
 
-        let member_lock =
+        let member_packages =
             generate_lockfile_from_manifest(&plan.root, &member.root, &member_manifest).map_err(
                 |err| {
                     diagnostic_of(err, |err| {
@@ -942,6 +992,8 @@ fn generate_workspace_lockfile_from_plan(
                 },
             )?;
 
+        missing.extend(member_packages.missing);
+        let member_lock = member_packages.lock;
         let mut dependency_paths = member_lock
             .dependencies
             .iter()
@@ -980,97 +1032,105 @@ fn generate_workspace_lockfile_from_plan(
         .unwrap_or("workspace")
         .to_string();
 
-    Ok(Lockfile {
+    let lock = Lockfile {
         schema_version: LOCKFILE_SCHEMA_VERSION,
         package,
         dependencies,
         workspace: Some(WorkspaceLockMetadata { members }),
-    })
+    };
+    Ok(LockedPackages { lock, missing })
 }
 
+/// Finds the packages for the manifest in `package_root`. The lockfile is in `lock_root`.
 fn generate_lockfile_from_manifest(
-    project_root: &Path,
-    manifest_root: &Path,
+    lock_root: &Path,
+    package_root: &Path,
     manifest: &Manifest,
-) -> anyhow::Result<Lockfile> {
-    let mut visited = BTreeSet::new();
-    let mut dependencies = Vec::new();
+) -> anyhow::Result<LockedPackages> {
+    let mut walk = DependencyWalk {
+        lock_root,
+        visited: BTreeSet::new(),
+        found: Vec::new(),
+        missing: Vec::new(),
+    };
+    walk.add(package_root, manifest.dependencies.clone())?;
 
-    let mut deps = manifest.dependencies.clone();
-    deps.sort();
-    for dep in deps {
-        let dep_root = canonical_or_self(manifest_root.join(&dep.path));
-        collect_dependency_nodes(
-            project_root,
-            dep_root,
-            dep.name,
-            dep.resolved_version,
-            dep.source_provenance,
-            &mut visited,
-            &mut dependencies,
-        )?;
-    }
-
+    let mut dependencies = walk.found;
     dependencies.sort();
     dependencies.dedup();
-
-    Ok(Lockfile {
-        schema_version: LOCKFILE_SCHEMA_VERSION,
-        package: manifest.package_name.clone(),
-        dependencies,
-        workspace: None,
+    let missing = walk.missing.into_iter().map(|error| MissingDependency {
+        package: package_root.to_path_buf(),
+        error,
+    });
+    Ok(LockedPackages {
+        missing: missing.collect(),
+        lock: Lockfile {
+            schema_version: LOCKFILE_SCHEMA_VERSION,
+            package: manifest.package_name.clone(),
+            dependencies,
+            workspace: None,
+        },
     })
 }
 
-fn collect_dependency_nodes(
-    project_root: &Path,
-    dep_root: PathBuf,
-    fallback_name: String,
-    resolved_version: Option<String>,
-    source_provenance: Option<String>,
-    visited: &mut BTreeSet<PathBuf>,
-    dependencies: &mut Vec<LockedDependency>,
-) -> anyhow::Result<()> {
-    let dep_root = canonical_or_self(dep_root);
-    if !visited.insert(dep_root.clone()) {
-        return Ok(());
-    }
+/// The dependencies of a package, and those of the dependencies.
+struct DependencyWalk<'a> {
+    lock_root: &'a Path,
+    visited: BTreeSet<PathBuf>,
+    found: Vec<LockedDependency>,
+    missing: Vec<Diagnostic>,
+}
 
-    let dep_manifest = read_manifest(&dep_root)?;
-    let dep_package_name = dep_manifest
-        .as_ref()
-        .map(|m| m.package_name.clone())
-        .unwrap_or(fallback_name);
-
-    let checksum = compute_package_checksum(&dep_root)?;
-    let rel_path = display_lock_path(project_root, &dep_root);
-
-    dependencies.push(LockedDependency {
-        name: dep_package_name,
-        path: rel_path,
-        checksum,
-        resolved_version,
-        source_provenance,
-    });
-
-    if let Some(manifest) = dep_manifest {
-        let mut children = manifest.dependencies;
-        children.sort();
-        for child in children {
-            let child_root = canonical_or_self(dep_root.join(&child.path));
-            collect_dependency_nodes(
-                project_root,
-                child_root,
-                child.name,
-                child.resolved_version,
-                child.source_provenance,
-                visited,
-                dependencies,
-            )?;
+impl DependencyWalk<'_> {
+    fn add(
+        &mut self,
+        package_root: &Path,
+        mut dependencies: Vec<ManifestDependency>,
+    ) -> anyhow::Result<()> {
+        dependencies.sort();
+        for dependency in dependencies {
+            let root = canonical_or_self(package_root.join(&dependency.path));
+            if !root.is_dir() {
+                self.missing.push(missing_folder(package_root, &dependency));
+                continue;
+            }
+            if !self.visited.insert(root.clone()) {
+                continue;
+            }
+            let (name, children) = match read_manifest(&root)? {
+                Some(manifest) => (manifest.package_name, manifest.dependencies),
+                None => (dependency.name, Vec::new()),
+            };
+            self.found.push(LockedDependency {
+                name,
+                path: display_lock_path(self.lock_root, &root),
+                checksum: compute_package_checksum(&root)?,
+                resolved_version: dependency.resolved_version,
+                source_provenance: dependency.source_provenance,
+            });
+            self.add(&root, children)?;
         }
+        Ok(())
     }
+}
 
-    Ok(())
+/// The error for a dependency of the package in `package_root` that has no folder.
+fn missing_folder(package_root: &Path, dependency: &ManifestDependency) -> Diagnostic {
+    let ManifestDependency { name, path, .. } = dependency;
+    let message = if package_root.join(path).exists() {
+        format!("the dependency `{name}` has to be a folder, and `{path}` is a file")
+    } else {
+        format!("the folder `{path}` of the dependency `{name}` does not exist")
+    };
+    let help = match &dependency.resolved_version {
+        Some(version) => {
+            format!("`aic pkg install {name}@{version}` gets it from the registry again")
+        }
+        None => "correct the path, or put the package into this folder".to_string(),
+    };
+    let manifest = package_root.join("aic.toml");
+    let file = manifest.to_string_lossy();
+    Diagnostic::error("E2107", message, &file, dependency.span).with_help(help)
 }
 
 fn compute_package_checksum(root: &Path) -> anyhow::Result<String> {

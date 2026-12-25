@@ -62,6 +62,8 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `2`: command-line usage error (argument parsing/conflicting flags)
 - `3`: internal/tooling failure (unexpected IO/process/runtime error)
 
+A file or folder that is not there is the diagnostic `E2131` and exit code `1`. No command falls back to the project around it.
+
 `aic run` returns `1` for every program that does not end with exit code 0, whatever its own exit code or signal was. With `--propagate-exit-code` it returns the exit code of the program:
 
 | What happened | Exit code | Text on the standard error |

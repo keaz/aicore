@@ -207,7 +207,6 @@ pub(super) fn parse_manifest(text: &str, path: &Path, shown: &str) -> Result<Man
     }
 
     dependencies.sort();
-    dependencies.dedup();
     native.libs.sort();
     native.libs.dedup();
     native.search_paths.sort();
@@ -339,6 +338,7 @@ impl Reader<'_> {
             path: String::new(),
             resolved_version: None,
             source_provenance: None,
+            span: value.span(),
         };
         let Some(table) = value.between('{', '}') else {
             dependency.path = self.dependency_path(name, value)?;
@@ -355,7 +355,10 @@ impl Reader<'_> {
                 ));
             };
             match key.key() {
-                "path" => path = Some(self.dependency_path(name, value)?),
+                "path" => {
+                    path = Some(self.dependency_path(name, value)?);
+                    dependency.span = value.span();
+                }
                 "resolved_version" => dependency.resolved_version = Some(self.string(value)?),
                 "source_provenance" => dependency.source_provenance = Some(self.string(value)?),
                 _ => unknown.push(key),

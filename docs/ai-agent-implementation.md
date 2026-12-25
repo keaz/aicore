@@ -393,6 +393,8 @@ Diagnostics:
 
 - `E2106`: lockfile drift (`aic.toml` vs `aic.lock`).
 - `E2128`: a line of `aic.toml` that cannot be used; `E2129`: a warning for an unknown key or section; `E2130`: `aic = "..."` in `[package]` does not have this version of `aic`.
+- `E2107`: a dependency without its folder. `DependencyWalk` in `src/package_workflow.rs` collects them in `LockedPackages::missing`; `aic lock` stops at the first one, and the other commands go on with the packages that are there.
+- `E2131`: the input of a command is not there. `load` in `src/package_loader.rs` reports it for a program; `input_of` in `src/main.rs` names the commands that check their path with `check_input` first. The daemon has `file_not_found` for it.
 
 ### Native dependency bridge (PKG-T3)
 

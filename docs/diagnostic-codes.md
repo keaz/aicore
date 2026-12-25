@@ -217,7 +217,7 @@ Recent core-language additions:
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
 - `E2106`: `aic.lock` does not match the lockfile computed from `aic.toml`, or it cannot be read.
-- `E2107`: locked path dependency missing or its checksum differs from `aic.lock`.
+- `E2107`: the folder of a dependency is missing, or its checksum differs from `aic.lock`.
 - `E2108`: `--offline` without `aic.lock`, or a locked dependency missing from the offline cache.
 - `E2109`: offline cache checksum mismatch for a locked dependency.
 - `E2110`: invalid package install spec or version requirement.
@@ -241,6 +241,7 @@ Recent core-language additions:
 - `E2128`: a line of `aic.toml` cannot be used: a value of another form, or a dependency without a `path`, such as one from a git repository.
 - `E2129`: warning: `aic.toml` has a key or a section that `aic` does not know; it does nothing.
 - `E2130`: the package needs another version of `aic` (`aic = "..."` in `[package]`).
+- `E2131`: the file or the folder on the command line is not there, or it has no program.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.

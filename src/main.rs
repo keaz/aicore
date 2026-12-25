@@ -41,6 +41,7 @@ use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
+use aicore::package_loader::check_input;
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
     publish_with_options as pkg_publish_with_options,
@@ -1499,8 +1500,34 @@ fn print_symbol_list(symbols: &[symbol_query::SymbolRecord]) {
     }
 }
 
+/// The file or the folder of a command that does not show the diagnostics of a program.
+/// The other commands report a missing one with these.
+fn input_of(command: &Command) -> Option<&Path> {
+    match command {
+        Command::Metrics { input, .. }
+        | Command::SuggestContracts { input, .. }
+        | Command::SuggestEffects { input, .. }
+        | Command::IrMigrate { input }
+        | Command::VerifyIntrinsics { input, .. } => Some(input),
+        Command::ValidateCall { project, .. }
+        | Command::ValidateType { project, .. }
+        | Command::Suggest { project, .. }
+        | Command::Query { project, .. }
+        | Command::Symbols { project, .. }
+        | Command::Synthesize { project, .. }
+        | Command::Testgen { project, .. } => Some(project),
+        Command::Migrate { path, .. } | Command::Lock { path } => Some(path),
+        // `--replay` names the tests.
+        Command::Test { path, replay, .. } => replay.is_none().then_some(path),
+        _ => None,
+    }
+}
+
 fn run_cli() -> anyhow::Result<i32> {
     let cli = Cli::parse();
+    if let Some(input) = input_of(&cli.command) {
+        check_input(input)?;
+    }
 
     let exit = match cli.command {
         Command::Init { path } => {
