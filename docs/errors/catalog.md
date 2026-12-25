@@ -75,7 +75,7 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E1032` | check | Expected `=` after the binding name (and optional type) in a `let` statement. | `fn main() -> Int { let x 2; 0 }` | `fn main() -> Int { let x = 2; x }` |
 | `E1033` | check | Expected `;` after a `let` binding's initializer expression. | `fn main() -> Int { let x = 2 x }` | `fn main() -> Int { let x = 2; x }` |
 | `E1034` | check | Expected `;` (or the closing `}` of the block) after a `return` statement. | `fn main() -> Int { return 1 2 }` | `fn main() -> Int { return 1; }` |
-| `E1035` | check | Expected `)` to close a call's argument list. | `fn f(a: Int) -> Int { a } fn main() -> () { f(1 }` | `fn f(a: Int) -> Int { a } fn main() -> () { f(1); }` |
+| `E1035` | check | Expected `)` to close a call's argument list. | `fn f(a: Int) -> Int { a } fn main() -> Int { f(1 }` | `fn f(a: Int) -> Int { a } fn main() -> Int { f(1) }` |
 | `E1036` | check | Expected a field name or tuple index after `.`, or `]` after an index expression, in a field/index access or assignment target. | `struct P { x: Int } fn main() -> () { let p = P { x: 1 }; p.+ }` | `struct P { x: Int } fn main() -> () { let p = P { x: 1 }; let y = p.x; }` |
 | `E1037` | check | Expected `)` to close a parenthesized or tuple expression. | `fn main() -> () { (1 + 2 }` | `fn main() -> () { let y = (1 + 2); }` |
 | `E1038` | check | Expected an identifier as a field name inside a struct literal. | `struct P { x: Int, y: Int } fn main() -> () { let p = P { x: 1, 2: 3 }; }` | `struct P { x: Int, y: Int } fn main() -> () { let p = P { x: 1, y: 3 }; }` |
@@ -453,7 +453,8 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E6005` | warn-unused | With `--warn-unused`, a function that is not reachable from `main` (and is not extern or intrinsic) is reported as a warning. | `fn dead() -> Int { 1 } fn main() -> Int { 0 }` | `fn main() -> Int { 0 }` |
 | `E6006` | check | Nothing reads or assigns a variable, a parameter or a name in a pattern; reported as a warning whose fix writes `_` before the name. | `fn main() -> Int { let value = 1; 0 }` | `fn main() -> Int { let _value = 1; 0 }` |
 | `E6007` | retired | Historical Windows build-target net/TLS strategy guard, no longer emitted since Windows parity landed. | Not emitted by the current compiler: no emit site exists in `src/` or `compiler/`; the code stays registered for compatibility. | If it appears, rebuild with current tooling; it comes from a stale compiler or stale generated artifacts. |
-| `E6008` | check | A statement throws away the result of a call whose function has no effects and cannot change anything of the caller; reported as a warning. | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x); x }` | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x) }` |
+| `E6008` | check | A statement throws away the result of a call whose function has no effects and cannot change anything of the caller, such as `v.push(x);`. The fix writes `v = v.push(x);`, where `v` can change. | `import std.vec; fn main() -> Int { let mut v = [1]; v.push(2); v.len() }` | `import std.vec; fn main() -> Int { let mut v = [1]; v = v.push(2); v.len() }` |
+| `E6009` | check | A statement throws away a `Result`, so an error of the call is lost. Return the error with `?`, handle it with `match`, or write `let _ = ..;` to ignore it on purpose. | `import std.fs; fn save() -> () effects { fs } capabilities { fs } { fs.write_text("a.txt", "a"); } fn main() -> Int { 0 }` | `import std.fs; fn save() -> Result[Bool, FsError] effects { fs } capabilities { fs } { fs.write_text("a.txt", "a")?; Ok(true) } fn main() -> Int { 0 }` |
 
 ## Self-host meanings of shared codes
 

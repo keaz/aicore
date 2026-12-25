@@ -4455,12 +4455,12 @@ fn test_values() -> () {
 #[should_panic]
 fn test_panic() -> () {
     lib.fails();
-    lib.after_panic();
+    let _ = lib.after_panic();
 }
 #[test]
 #[should_panic]
 fn test_requires() -> () {
-    lib.small(lib.count(0) + 20);
+    let _ = lib.small(lib.count(0) + 20);
 }
 ",
     );

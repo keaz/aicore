@@ -31,10 +31,10 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(_) => 0,
     };
 
-    let ignored_cancel1 = async_cancel_accept(op1);
-    let ignored_cancel2 = async_cancel_accept(op2);
-    let ignored_wait1 = async_wait_accept(op1, 100);
-    let ignored_wait2 = async_wait_accept(op2, 100);
+    let _ = async_cancel_accept(op1);
+    let _ = async_cancel_accept(op2);
+    let _ = async_wait_accept(op1, 100);
+    let _ = async_wait_accept(op2, 100);
 
     let recv_listener = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let recv_addr = match tcp_local_addr(recv_listener) { Ok(v) => v, Err(_) => "" };
@@ -64,10 +64,10 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(_) => 0,
     };
 
-    let ignored_cancel_recv1 = async_cancel_string(recv_op1);
-    let ignored_cancel_recv3 = async_cancel_string(recv_op3);
-    let ignored_wait_recv1 = async_wait_string(recv_op1, 100);
-    let ignored_wait_recv3 = async_wait_string(recv_op3, 100);
+    let _ = async_cancel_string(recv_op1);
+    let _ = async_cancel_string(recv_op3);
+    let _ = async_wait_string(recv_op1, 100);
+    let _ = async_wait_string(recv_op3, 100);
 
     let close_count =
         (match tcp_close(client_int) { Ok(v) => bool_to_int(v), Err(_) => 0 }) +

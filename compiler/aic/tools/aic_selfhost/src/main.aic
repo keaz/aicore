@@ -365,8 +365,8 @@ fn materialize_native(result: DriverCommandResult, output_path: String, emit_bui
                 Ok(runtime_path) => match write_text(llvm_path, result.artifact_text) {
                     Ok(_) => match proc.run(clang_command(llvm_path, runtime_path, output_path)) {
                         Ok(out) => if out.status == 0 {
-                            delete(llvm_path);
-                            delete(runtime_path);
+                            let _ = delete(llvm_path);
+                            let _ = delete(runtime_path);
                             if emit_built {
                                 write_stdout(concat3("built ", output_path, "\n"))
                             } else {
@@ -374,22 +374,22 @@ fn materialize_native(result: DriverCommandResult, output_path: String, emit_bui
                             };
                             0
                         } else {
-                            delete(llvm_path);
-                            delete(runtime_path);
+                            let _ = delete(llvm_path);
+                            let _ = delete(runtime_path);
                             write_stderr(out.stderr);
                             native_materialization_error("clang returned a nonzero exit status")
                         },
                         Err(_) => if true {
-                            delete(llvm_path);
-                            delete(runtime_path);
+                            let _ = delete(llvm_path);
+                            let _ = delete(runtime_path);
                             native_materialization_error("failed to launch clang")
                         } else {
                             1
                         },
                     },
                     Err(_) => if true {
-                        delete(llvm_path);
-                        delete(runtime_path);
+                        let _ = delete(llvm_path);
+                        let _ = delete(runtime_path);
                         write_stderr("error[E5203]: self-host driver could not write temporary LLVM artifact\n");
                         1
                     } else {
@@ -397,7 +397,7 @@ fn materialize_native(result: DriverCommandResult, output_path: String, emit_bui
                     },
                 },
                 Err(_) => if true {
-                    delete(llvm_path);
+                    let _ = delete(llvm_path);
                     native_materialization_error("failed to allocate a temporary runtime source path")
                 } else {
                     1
@@ -462,7 +462,7 @@ fn run_run(input_path: String) -> Int effects { io, fs, proc, env } capabilities
             Ok(exe_path) => if materialize_native(driver_build_sources_with_imported_units(sources, exe_path, 120), exe_path, false) == 0 {
                 match proc.run(shell_quote(exe_path)) {
                     Ok(out) => if true {
-                        delete(exe_path);
+                        let _ = delete(exe_path);
                         write_stdout(out.stdout);
                         write_stderr(out.stderr);
                         proc_status_to_int(out.status)
@@ -470,14 +470,14 @@ fn run_run(input_path: String) -> Int effects { io, fs, proc, env } capabilities
                         1
                     },
                     Err(_) => if true {
-                        delete(exe_path);
+                        let _ = delete(exe_path);
                         native_materialization_error("failed to launch generated executable")
                     } else {
                         1
                     },
                 }
             } else {
-                delete(exe_path);
+                let _ = delete(exe_path);
                 1
             },
             Err(_) => native_materialization_error("failed to allocate a temporary executable path"),

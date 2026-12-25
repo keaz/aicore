@@ -453,7 +453,7 @@ fn prop_of_total(n: Int32) -> () { assert_eq(total(Shop { main: n as Int }), 2 *
         // A call that always breaks a contract is an error (`E4006`) elsewhere.
         let dir = tempdir().expect("tempdir");
         let source = |test: &str| {
-            format!("fn pos(x: Int) -> Int requires x >= 0 {{ x }}\n{test}\nfn breaks() -> () {{ pos(-1); }}\n")
+            format!("fn pos(x: Int) -> Int requires x >= 0 {{ x }}\n{test}\nfn breaks() -> () {{ let _ = pos(-1); }}\n")
         };
         let file = dir.path().join("a.aic");
         fs::write(&file, source("#[test]\n#[should_panic]")).expect("write source");

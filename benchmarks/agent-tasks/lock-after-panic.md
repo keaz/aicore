@@ -139,7 +139,7 @@ fn sell_all(stock: Mutex[Stock], counts: Vec[Int]) -> Int effects { concurrency,
         match result {
             Ok(done) => if done { good = good + 1; },
             Err(_) => {
-                clear_panic(stock);
+                let _ = clear_panic(stock);
                 match lock(stock) {
                     Ok(found) => { let mut guard = found; guard.value = before; },
                     Err(_) => (),
@@ -234,7 +234,7 @@ fn sell_all(stock: Mutex[Stock], counts: Vec[Int]) -> Int effects { concurrency,
         match result {
             Ok(done) => if done { good = good + 1; },
             Err(_) => {
-                clear_panic(stock);
+                let _ = clear_panic(stock);
             },
         };
     };

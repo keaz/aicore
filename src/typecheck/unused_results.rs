@@ -1,7 +1,12 @@
-//! `E6008`: a statement throws away the result of a call that does nothing else.
+//! A statement that throws a value away.
 //!
-//! A value of `Vec`, `Deque` or `String` does not change: `vec.push(v, x)` returns
-//! the new vector. `v.push(x);` as a statement therefore has no effect at all.
+//! `E6008`: the call does nothing else. A value of `Vec`, `Deque` or `String` does not
+//! change: `vec.push(v, x)` returns the new vector, so `v.push(x);` has no effect at all.
+//!
+//! `E6009`: the value is a `Result`. The program goes on after a failure, and nobody
+//! sees it. This counts for each expression, whatever its effects are.
+//!
+//! `let _ = ..` ignores a value on purpose. `E2027` reports a value that must be ended.
 //!
 //! The declaration of a function says that its calls do nothing else: it has no
 //! effects, and no parameter lets it change or run something of the caller. That
@@ -30,90 +35,218 @@ pub(super) fn functions_without_effects(
         .collect()
 }
 
-impl Checker<'_> {
-    /// Runs after the body has its types.
-    pub(super) fn check_unused_results(&mut self, func: &ir::Function) {
-        // An inherited default method is a copy of the one in its trait.
-        if self.inherited_from.is_some() {
-            return;
-        }
-        let mut found = Vec::new();
-        self.unused_in_block(&func.body, false, &mut found);
-        for call in found {
-            self.report_unused_result(call);
-        }
-    }
+/// An expression whose value nothing uses.
+pub(super) struct Unused<'e> {
+    expr: &'e ir::Expr,
+    /// `E6008`, and `E6009` otherwise.
+    does_nothing: bool,
+    /// Without its value, the code around it still has the right type.
+    is_statement: bool,
+    /// What the function or closure around it returns.
+    returns: String,
+}
 
-    /// Collects the calls in `block` whose result nothing uses. `is_unused` says
-    /// this of the value of the block.
-    fn unused_in_block<'e>(
-        &self,
-        block: &'e ir::Block,
-        is_unused: bool,
-        found: &mut Vec<&'e ir::Expr>,
-    ) {
+/// The value that a call of `E6008` does not change, and how the program could.
+#[derive(Debug, Clone)]
+pub(super) struct UnchangedValue {
+    /// The variable that has the value or a part of it.
+    pub(super) root: String,
+    pub(super) change: Change,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Change {
+    Unknown,
+    /// An assignment does it.
+    Assign,
+    /// Another declaration of the variable comes first.
+    Declare(String),
+    /// The code is in a closure, and the variable is not.
+    Captured,
+}
+
+/// What happens to the value of an expression.
+#[derive(Clone, Copy, PartialEq)]
+enum Fate {
+    Used,
+    Unused,
+    /// Nothing uses it, and `()` fits in its place.
+    Statement,
+}
+
+/// Collects the expressions of a function whose value nothing uses.
+struct Finder<'c, 'p, 'e> {
+    checker: &'c Checker<'p>,
+    returns: String,
+    found: Vec<Unused<'e>>,
+}
+
+impl<'e> Finder<'_, '_, 'e> {
+    fn visit_block(&mut self, block: &'e ir::Block, fate: Fate) {
         for stmt in &block.stmts {
             match stmt {
-                ir::Stmt::Expr { expr, .. } => self.unused_in_expr(expr, true, found),
+                ir::Stmt::Expr { expr, .. } => self.visit_expr(expr, Fate::Statement),
                 ir::Stmt::Let { expr, .. }
                 | ir::Stmt::Assign { expr, .. }
-                | ir::Stmt::Assert { expr, .. } => self.unused_in_expr(expr, false, found),
+                | ir::Stmt::Assert { expr, .. } => self.visit_expr(expr, Fate::Used),
                 ir::Stmt::Return { expr, .. } => {
                     if let Some(expr) = expr {
-                        self.unused_in_expr(expr, false, found);
+                        self.visit_expr(expr, Fate::Used);
                     }
                 }
             }
         }
         if let Some(tail) = &block.tail {
-            self.unused_in_expr(tail, is_unused, found);
+            self.visit_expr(tail, fate);
         }
     }
 
-    fn unused_in_expr<'e>(
-        &self,
-        expr: &'e ir::Expr,
-        is_unused: bool,
-        found: &mut Vec<&'e ir::Expr>,
-    ) {
+    fn visit_expr(&mut self, expr: &'e ir::Expr, fate: Fate) {
         match &expr.kind {
             ir::ExprKind::If {
                 cond,
                 then_block,
                 else_block,
             } => {
-                self.unused_in_expr(cond, false, found);
-                self.unused_in_block(then_block, is_unused, found);
-                self.unused_in_block(else_block, is_unused, found);
+                self.visit_expr(cond, Fate::Used);
+                for (block, other) in [(then_block, else_block), (else_block, then_block)] {
+                    let fate = match fate {
+                        Fate::Statement if !self.gives_nothing(other) => Fate::Unused,
+                        fate => fate,
+                    };
+                    self.visit_block(block, fate);
+                }
             }
             ir::ExprKind::Match { expr: value, arms } => {
-                self.unused_in_expr(value, false, found);
+                self.visit_expr(value, Fate::Used);
+                let fate = match fate {
+                    Fate::Used => Fate::Used,
+                    _ => Fate::Unused,
+                };
                 for arm in arms {
                     if let Some(guard) = &arm.guard {
-                        self.unused_in_expr(guard, false, found);
+                        self.visit_expr(guard, Fate::Used);
                     }
-                    self.unused_in_expr(&arm.body, is_unused, found);
+                    self.visit_expr(&arm.body, fate);
                 }
             }
             ir::ExprKind::Block { block } | ir::ExprKind::UnsafeBlock { block } => {
-                self.unused_in_block(block, is_unused, found);
+                self.visit_block(block, fate);
             }
             // A loop goes on with the next turn whatever its body gives.
             ir::ExprKind::While { cond, body, .. } => {
-                self.unused_in_expr(cond, false, found);
-                self.unused_in_block(body, true, found);
+                self.visit_expr(cond, Fate::Used);
+                self.visit_block(body, Fate::Statement);
             }
-            ir::ExprKind::Loop { body, .. } => self.unused_in_block(body, true, found),
+            ir::ExprKind::Loop { body, .. } => {
+                self.visit_value(expr, fate);
+                self.visit_block(body, Fate::Statement);
+            }
+            ir::ExprKind::Closure { ret_type, body, .. } => {
+                let ty = self.checker.types.get(ret_type);
+                let ty = ty.map(|ty| self.checker.normalize_type(ty));
+                let outer = std::mem::replace(&mut self.returns, ty.unwrap_or_default());
+                self.visit_block(body, Fate::Used);
+                self.returns = outer;
+            }
             _ => {
-                if is_unused && self.only_gives_a_result(expr) {
-                    found.push(expr);
-                }
+                self.visit_value(expr, fate);
                 for_each_child(expr, &mut |child| match child {
-                    Child::Expr(expr) => self.unused_in_expr(expr, false, found),
-                    Child::Block(block) => self.unused_in_block(block, false, found),
+                    Child::Expr(expr) => self.visit_expr(expr, Fate::Used),
+                    Child::Block(block) => self.visit_block(block, Fate::Used),
                 });
             }
         }
+    }
+
+    fn gives_nothing(&self, block: &ir::Block) -> bool {
+        let tail = block.tail.as_ref();
+        tail.is_none_or(|tail| self.checker.checked_type(tail) == "()")
+    }
+
+    fn visit_value(&mut self, expr: &'e ir::Expr, fate: Fate) {
+        if fate == Fate::Used {
+            return;
+        }
+        let does_nothing = self.checker.only_gives_a_result(expr);
+        if does_nothing || self.checker.loses_an_error(expr) {
+            self.found.push(Unused {
+                expr,
+                does_nothing,
+                is_statement: fate == Fate::Statement,
+                returns: self.returns.clone(),
+            });
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// The values of `func` that nothing uses. It runs after the body has its types and
+    /// before the check of the changes, which says what [`UnchangedValue`] needs.
+    pub(super) fn find_unused_results<'e>(&mut self, func: &'e ir::Function) -> Vec<Unused<'e>> {
+        // An inherited default method is a copy of the one in its trait.
+        if self.inherited_from.is_some() {
+            return Vec::new();
+        }
+        let returns = self.types.get(&func.ret_type);
+        let returns = returns.map(|ty| self.normalize_type(ty));
+        let mut finder = Finder {
+            checker: self,
+            returns: returns.unwrap_or_default(),
+            found: Vec::new(),
+        };
+        finder.visit_block(&func.body, Fate::Used);
+        let found = finder.found;
+        for unused in found.iter().filter(|unused| unused.does_nothing) {
+            let value = self.unchanged_value(unused.expr);
+            if let Some((root, _)) = value.and_then(|value| self.borrowed_path(value)) {
+                let value = UnchangedValue {
+                    root: root.to_string(),
+                    change: Change::Unknown,
+                };
+                self.unchanged_values.insert(unused.expr.node, value);
+            }
+        }
+        found
+    }
+
+    pub(super) fn report_unused_results(&mut self, found: Vec<Unused>) {
+        for unused in found {
+            let diagnostic = match unused.does_nothing {
+                true => self.call_that_does_nothing(&unused),
+                false => self.lost_error(&unused),
+            };
+            self.diagnostics.push(diagnostic);
+        }
+    }
+
+    /// Whether the value of `expr` is a `Result`, also one that `await` gives.
+    fn loses_an_error(&self, expr: &ir::Expr) -> bool {
+        let ty = self.normalize_type(&self.checked_type(expr));
+        let result = self.awaited_type(&ty).unwrap_or(ty);
+        base_type_name(&result) == "Result" && !self.must_be_ended(&result, &mut BTreeSet::new())
+    }
+
+    fn awaited_type(&self, ty: &str) -> Option<String> {
+        if base_type_name(ty) != "Async" {
+            return None;
+        }
+        let args = extract_generic_args(ty)?;
+        args.first().map(|ty| self.normalize_type(ty))
+    }
+
+    /// Whether a value of `ty` or a part of it has `#[must_end(..)]`.
+    fn must_be_ended(&self, ty: &str, seen: &mut BTreeSet<String>) -> bool {
+        let ty = self.normalize_type(ty);
+        if self.has_must_end_target(&ty) {
+            return true;
+        }
+        if !seen.insert(ty.clone()) {
+            return false;
+        }
+        let args = extract_generic_args(&ty).unwrap_or_default();
+        let mut parts = args.into_iter().chain(self.member_types(&ty));
+        parts.any(|part| self.must_be_ended(&part, seen))
     }
 
     fn only_gives_a_result(&self, expr: &ir::Expr) -> bool {
@@ -192,44 +325,173 @@ impl Checker<'_> {
         parts.any(|part| self.can_act(&part, func, seen))
     }
 
-    fn report_unused_result(&mut self, call: &ir::Expr) {
+    /// The value that `call` could seem to change: `v` in `v.push(x)` and
+    /// `vec.push(v, x)`. The result has its type.
+    fn unchanged_value<'e>(&self, call: &'e ir::Expr) -> Option<&'e ir::Expr> {
         let ir::ExprKind::Call { callee, args, .. } = &call.kind else {
-            return;
+            return None;
         };
-        let (name, receiver) = match &callee.kind {
-            ir::ExprKind::Var(name) => (name, None),
-            ir::ExprKind::FieldAccess { base, field } => (field, Some(base.as_ref())),
-            _ => return,
+        let receiver = match &callee.kind {
+            ir::ExprKind::FieldAccess { base, .. } => Some(base.as_ref()),
+            _ => None,
         };
-        let text = match (self.span_text(call.span), self.span_text(callee.span)) {
-            (Some(text), _) if text.len() <= 60 && !text.contains('\n') => text.to_string(),
-            (_, Some(callee)) => format!("{callee}(..)"),
-            _ => format!("{name}(..)"),
-        };
-        // `v.push(x)` or `vec.push(v, x)`: the first value with a type.
         let receiver = receiver.filter(|base| self.checked_type(base) != "<?>");
         let result = self.checked_type(call);
         // A new number is not a changed one: `max(a, b)`.
-        let has_parts = result == "String" || self.expr_types.contains_key(&call.node);
-        let place = receiver
-            .or(args.first())
-            .filter(|value| has_parts && self.checked_type(value) == result)
-            .filter(|value| self.borrowed_path(value).is_some())
-            .and_then(|value| self.span_text(value.span));
-        let help = match place {
-            Some(place) => format!(
-                "`{name}` does not change `{place}`, it returns the new value: write `{place} = {text};`"
-            ),
-            None => format!("use the result, or write `let _ = {text};` when it is not needed"),
+        if result != "String" && !self.expr_types.contains_key(&call.node) {
+            return None;
+        }
+        receiver.or(args.first()).filter(|value| {
+            let ty = self.normalize_type(&self.checked_type(value));
+            self.reference_target(&ty).unwrap_or(ty) == self.normalize_type(&result)
+        })
+    }
+
+    /// The source of `expr` when it has up to `limit` bytes, or a short form of it.
+    fn short_text(&self, expr: &ir::Expr, limit: usize) -> String {
+        let text = |span| {
+            let text = self.span_text(span)?;
+            (text.len() <= limit && !text.contains('\n')).then_some(text)
         };
-        self.diagnostics.push(
-            Diagnostic::warning(
-                "E6008",
-                format!("the result of '{name}' is not used, and the call does nothing else"),
-                self.file,
-                call.span,
-            )
-            .with_help(help),
-        );
+        let callee = match &expr.kind {
+            ir::ExprKind::Call { callee, .. } => text(callee.span),
+            _ => None,
+        };
+        match (text(expr.span), callee) {
+            (Some(text), _) => text.to_string(),
+            (None, Some(callee)) => format!("{callee}(..)"),
+            (None, None) => "..".to_string(),
+        }
+    }
+
+    fn call_that_does_nothing(&self, unused: &Unused) -> Diagnostic {
+        let call = unused.expr;
+        let text = self.short_text(call, 60);
+        let name = called_name(call).unwrap_or(&text);
+        let message = format!("the result of '{name}' is not used, and the call does nothing else");
+        let error = Diagnostic::error("E6008", message, self.file, call.span);
+        let value = self.unchanged_value(call);
+        let known = self.unchanged_values.get(&call.node);
+        let place = value.and_then(|value| self.place_behind(value));
+        let (Some(place), Some(known)) = (place, known) else {
+            return match base_type_name(&self.normalize_type(&self.checked_type(call))) {
+                "Result" => self.with_ways_to_handle(error, unused),
+                _ => error.with_help(format!(
+                    "use the result, or write `let _ = {text};` when it is not needed"
+                )),
+            };
+        };
+        let returns = format!("`{name}` does not change `{place}`, it returns the new value");
+        let write = format!("{returns}: write `{place} = {text};`");
+        match &known.change {
+            Change::Assign => {
+                let fix = self.assignment(unused, value, &place);
+                let error = error.with_help(write);
+                fix.into_iter().fold(error, Diagnostic::with_fix)
+            }
+            Change::Declare(how) => error.with_help(write).with_help(how.clone()),
+            Change::Captured => error.with_help(format!(
+                "{returns}: return it from the closure, which cannot change '{}' outside of it",
+                known.root
+            )),
+            Change::Unknown => error.with_help(returns),
+        }
+    }
+
+    /// How to write the place of `value` in an assignment.
+    fn place_behind(&self, value: &ir::Expr) -> Option<String> {
+        self.borrowed_path(value)?;
+        let text = self.span_text(value.span)?;
+        let ty = self.normalize_type(&self.checked_type(value));
+        Some(match self.reference_target(&ty) {
+            Some(_) => format!("*{text}"),
+            None => text.to_string(),
+        })
+    }
+
+    /// The edit that keeps the new value in `place`. An index runs once more there, so
+    /// only a variable and its fields get one.
+    fn assignment(
+        &self,
+        unused: &Unused,
+        value: Option<&ir::Expr>,
+        place: &str,
+    ) -> Option<SuggestedFix> {
+        let span = unused.expr.span;
+        if !unused.is_statement || !value.is_some_and(is_field_path) {
+            return None;
+        }
+        let text = self.span_text(span)?;
+        let after = self.source.as_deref()?.get(span.end..)?.trim_start();
+        let (end, replacement) = match after.chars().next() {
+            Some(';') => (span.start, format!("{place} = ")),
+            // The last expression of a block.
+            Some('}') => (span.end, format!("{place} = {text};")),
+            _ => return None,
+        };
+        Some(SuggestedFix {
+            message: format!("keep the new value in `{place}`"),
+            replacement: Some(replacement),
+            start: Some(span.start),
+            end: Some(end),
+        })
+    }
+
+    fn lost_error(&self, unused: &Unused) -> Diagnostic {
+        let expr = unused.expr;
+        let of = called_name(expr).map_or(String::new(), |name| format!(" of '{name}'"));
+        let message = format!("the `Result`{of} is not used, so an error is lost");
+        let error = Diagnostic::error("E6009", message, self.file, expr.span);
+        self.with_ways_to_handle(error, unused)
+    }
+
+    /// Says how to handle the `Result` that `unused` has.
+    fn with_ways_to_handle(&self, diagnostic: Diagnostic, unused: &Unused) -> Diagnostic {
+        let text = self.short_text(unused.expr, 30);
+        let ty = self.normalize_type(&self.checked_type(unused.expr));
+        let (value, ty) = match self.awaited_type(&ty) {
+            Some(result) => (format!("await {text}"), result),
+            None => (text.clone(), ty),
+        };
+        // `await f()?` applies the `?` first.
+        let tried = match unused.expr.kind {
+            ir::ExprKind::Call { .. } | ir::ExprKind::Var(_) if value == text => value.clone(),
+            _ => format!("({value})"),
+        };
+        let error = |ty: &str| extract_generic_args(ty).and_then(|args| args.into_iter().nth(1));
+        let error_ty = error(&ty).filter(|ty| !contains_unresolved_type(ty));
+        let is_result = base_type_name(&unused.returns) == "Result";
+        let place = match error_ty {
+            Some(ty) if is_result && error(&unused.returns).as_ref() == Some(&ty) => String::new(),
+            Some(ty) => format!(", in a function that returns `Result[.., {ty}]`"),
+            None => ", in a function that returns a `Result`".to_string(),
+        };
+        diagnostic
+            .with_help(format!(
+                "`{tried}?;` returns the error to the caller{place}"
+            ))
+            .with_help(format!(
+                "`match {value} {{ Ok(value) => .., Err(err) => .. }}` handles it here"
+            ))
+            .with_help(format!("`let _ = {text};` ignores it on purpose"))
+    }
+}
+
+fn called_name(expr: &ir::Expr) -> Option<&str> {
+    let ir::ExprKind::Call { callee, .. } = &expr.kind else {
+        return None;
+    };
+    match &callee.kind {
+        ir::ExprKind::Var(name) | ir::ExprKind::FieldAccess { field: name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a variable or a field of one, with any number of steps.
+fn is_field_path(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Var(_) => true,
+        ir::ExprKind::FieldAccess { base, .. } => is_field_path(base),
+        _ => false,
     }
 }

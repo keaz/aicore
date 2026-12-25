@@ -1,0 +1,52 @@
+module examples.core.unused_result;
+
+import std.fs;
+import std.io;
+import std.vec;
+
+// A new value goes back into its variable, and each `Result` is handled.
+
+struct Log {
+    lines: Vec[String],
+}
+
+impl Log {
+    fn add(&mut self, line: String) -> () {
+        self.lines = self.lines.push(line);
+    }
+}
+
+fn add_twice(out: RefMut[Vec[Int]], n: Int) -> () {
+    *out = vec.push(*out, n);
+    *out = out.push(n);
+}
+
+// `?` returns the error to the caller.
+fn save_all(log: Log, path: String) -> Result[Int, FsError] effects { fs } capabilities { fs } {
+    fs.write_text(path, "")?;
+    for line in log.lines {
+        fs.append_text(path, f"{line}\n")?;
+    };
+    Ok(log.lines.len())
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let mut numbers: Vec[Int] = [];
+    for n in [1, 2, 3] {
+        add_twice(&mut numbers, n);
+    };
+
+    let mut log = Log {lines: []};
+    log.add(f"{numbers.len()} numbers");
+    log.add("done");
+
+    let path = "unused_result.log";
+    match save_all(log, path) {
+        Ok(count) => println_str(f"{numbers.len()} numbers, {count} lines"),
+        Err(_) => println_str("the log was not written"),
+    };
+
+    // A file that stays behind is no failure, so the program ignores this error.
+    let _ = fs.delete(path);
+    0
+}

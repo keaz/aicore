@@ -50,7 +50,7 @@ fn share_one_channel() -> Result[Int, ConcurrencyError] effects { concurrency } 
     let mut producers: Vec[Task[Int]] = [];
     {
         let (out, input) = try_buffered_channel::[String](8)?;
-        for i in 0..2 {
+        for _ in 0..2 {
             consumers = vec.push(consumers, try_spawn(|| -> Int { consumer(input, seen) })?);
         };
         for i in 0..4 {
@@ -73,9 +73,12 @@ fn share_one_channel() -> Result[Int, ConcurrencyError] effects { concurrency } 
 // the sender hears about it.
 fn receiver_leaves() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let out = {
-        let (out, input) = try_buffered_channel::[String](8)?;
+        let (out, _input) = try_buffered_channel::[String](8)?;
         for i in 0..3 {
-            send(out, f"unread {i}");
+            match send(out, f"unread {i}") {
+                Ok(_) => (),
+                Err(_) => return Ok(0),
+            };
         };
         out
     };

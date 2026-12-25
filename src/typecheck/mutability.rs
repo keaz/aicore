@@ -11,6 +11,7 @@
 //! follows them through the program (`ownership/loans.rs`).
 
 use super::references::is_reference_type;
+use super::unused_results::Change;
 use super::*;
 use crate::ast::{render_field_access, ELEMENT_STEP};
 use crate::parser::{STRUCT_LET_TMP_PREFIX, TUPLE_LET_TMP_PREFIX};
@@ -21,6 +22,8 @@ struct Binding {
     mutable: bool,
     origin: Origin,
     ty: String,
+    /// The code is in a closure, and the binding is outside of it.
+    is_captured: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,6 +87,7 @@ impl Checker<'_> {
                 mutable: param.mutable_receiver,
                 origin: Origin::Parameter,
                 ty: self.types.get(&param.ty).cloned().unwrap_or_default(),
+                is_captured: false,
             };
             (param.name.clone(), binding)
         });
@@ -109,6 +113,7 @@ impl Checker<'_> {
                 mutable: false,
                 origin: Origin::OutsideContract,
                 ty: ty.clone(),
+                is_captured: false,
             };
             (name.clone(), binding)
         });
@@ -178,6 +183,7 @@ impl Checker<'_> {
                             false => Origin::Let,
                         },
                         ty: ty.cloned().unwrap_or_default(),
+                        is_captured: false,
                     };
                     bindings.insert(name.clone(), binding);
                 }
@@ -243,6 +249,12 @@ impl Checker<'_> {
                     self.check_mutability_in_expr(arg, bindings);
                 }
                 self.check_mutable_receiver_call(expr, callee, args, bindings);
+                if let Some(value) = self.unchanged_values.get(&expr.node) {
+                    let change = self.change_of(&value.root, bindings);
+                    if let Some(value) = self.unchanged_values.get_mut(&expr.node) {
+                        value.change = change;
+                    }
+                }
             }
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 for arg in args {
@@ -254,12 +266,16 @@ impl Checker<'_> {
                 let found = self.expr_types.get(&expr.node);
                 let found = found.and_then(|ty| parse_fn_type(ty)).unwrap_or_default().0;
                 let mut inner = bindings.clone();
+                for binding in inner.values_mut() {
+                    binding.is_captured = true;
+                }
                 for (index, param) in params.iter().enumerate() {
                     let declared = param.ty.and_then(|id| self.types.get(&id));
                     let binding = Binding {
                         mutable: false,
                         origin: Origin::Parameter,
                         ty: found.get(index).or(declared).cloned().unwrap_or_default(),
+                        is_captured: false,
                     };
                     inner.insert(param.name.clone(), binding);
                 }
@@ -301,6 +317,7 @@ impl Checker<'_> {
                             mutable: false,
                             origin: Origin::Pattern,
                             ty: String::new(),
+                            is_captured: false,
                         };
                         (name, binding)
                     }));
@@ -338,6 +355,27 @@ impl Checker<'_> {
             | ir::ExprKind::String(_)
             | ir::ExprKind::Unit
             | ir::ExprKind::Continue { .. } => {}
+        }
+    }
+
+    /// How the program can change the value of the variable `name`, or a part of it.
+    fn change_of(&self, name: &str, bindings: &Bindings) -> Change {
+        let Some(binding) = bindings.get(name) else {
+            return Change::Unknown;
+        };
+        if binding.is_captured {
+            return Change::Captured;
+        }
+        match self.reference_kind(binding).as_deref() {
+            Some("RefMut") => Change::Assign,
+            Some(_) => Change::Declare(format!(
+                "a `Ref` only reads the value: declare `{name}` as a `RefMut`"
+            )),
+            None if binding.mutable => Change::Assign,
+            None if name == "self" => {
+                Change::Declare("declare the method receiver as `&mut self`".to_string())
+            }
+            None => Change::Declare(make_mutable(name, Some(binding))),
         }
     }
 

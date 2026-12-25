@@ -1,6 +1,6 @@
 module tests.selfhost.closure_signature;
 
-fn apply(f: Fn() -> Int) -> Int {
+fn apply(_f: Fn() -> Int) -> Int {
     1
 }
 

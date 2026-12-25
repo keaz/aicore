@@ -473,19 +473,19 @@ mod tests {
     fn the_help_says_whether_the_elements_fit() {
         for (statements, expected) in [
             (
-                "let v: Vec[UInt8] = vec.new_vec(); let v = vec.push(v, 1); numbers(v);",
+                "let v: Vec[UInt8] = vec.new_vec(); let v = vec.push(v, 1); let _ = numbers(v);",
                 "a 'UInt8' value widens to 'Int', but 'Vec[UInt8]' is not 'Vec[Int]'",
             ),
             (
-                "let v = vec.push(vec.new_vec(), a() as Int); bytes(v);",
+                "let v = vec.push(vec.new_vec(), a() as Int); let _ = bytes(v);",
                 "not each 'Int' value fits into 'UInt8'; use the same integer type in both, or build the value from converted elements (`x.checked_to_u8()` gives an `Option`)",
             ),
             (
-                "let v = vec.push(vec.new_vec(), a()); unsigned(v);",
+                "let v = vec.push(vec.new_vec(), a()); let _ = unsigned(v);",
                 "not each 'Int32' value fits into 'UInt32'",
             ),
             (
-                "let v = vec.push(vec.new_vec(), 5u32); signed(v);",
+                "let v = vec.push(vec.new_vec(), 5u32); let _ = signed(v);",
                 "`x.checked_to_i32()`",
             ),
         ] {
@@ -498,23 +498,29 @@ mod tests {
     #[test]
     fn a_local_with_a_literal_gets_the_type_of_its_only_uses() {
         for (statements, fixed) in [
-            ("let n = 5; small(n);", "let n: UInt8 = 5;"),
-            ("let n: Int = 5; small(n); small(n);", "let n: UInt8 = 5;"),
+            ("let n = 5; let _ = small(n);", "let n: UInt8 = 5;"),
             (
-                "let v = [1, 255]; bytes(v);",
+                "let n: Int = 5; let _ = small(n); let _ = small(n);",
+                "let n: UInt8 = 5;",
+            ),
+            (
+                "let v = [1, 255]; let _ = bytes(v);",
                 "let v: Vec[UInt8] = [1, 255];",
             ),
             (
-                "let v: Vec[Int] = [1, 2]; bytes(v);",
+                "let v: Vec[Int] = [1, 2]; let _ = bytes(v);",
                 "let v: Vec[UInt8] = [1, 2];",
             ),
             (
-                "let v: Vec[Int] = vec.new_vec(); bytes(v);",
+                "let v: Vec[Int] = vec.new_vec(); let _ = bytes(v);",
                 "let v: Vec[UInt8] = vec.new_vec();",
             ),
-            ("let v = [-1]; signed(v);", "let v: Vec[Int32] = [-1];"),
             (
-                "let o: Option[Int] = Some(3); some(o);",
+                "let v = [-1]; let _ = signed(v);",
+                "let v: Vec[Int32] = [-1];",
+            ),
+            (
+                "let o: Option[Int] = Some(3); let _ = some(o);",
                 "let o: Option[UInt8] = Some(3);",
             ),
         ] {
@@ -523,20 +529,20 @@ mod tests {
         }
         for statements in [
             // The value does not fit.
-            "let n = 256; small(n);",
-            "let v = [1, -1]; bytes(v);",
+            "let n = 256; let _ = small(n);",
+            "let v = [1, -1]; let _ = bytes(v);",
             // Something else needs the old type.
-            "let n = 5; small(n); let m: Int = n + 1000;",
-            "let v = [1]; bytes(v); numbers(v);",
-            "let v = [1]; bytes(v); signed(v);",
-            "let n = 5; small(n); let f = |x: Int| -> Int { x + n };",
+            "let n = 5; let _ = small(n); let m: Int = n + 1000;",
+            "let v = [1]; let _ = bytes(v); let _ = numbers(v);",
+            "let v = [1]; let _ = bytes(v); let _ = signed(v);",
+            "let n = 5; let _ = small(n); let f = |x: Int| -> Int { x + n };",
             // Another value than a literal.
-            "let k = 5; let n = k; small(n); let m = k + 1000;",
-            "let n = 5i64; small(n);",
-            "let n = ~5; small(n);",
-            "let mut n = 5; small(n); n = 300;",
+            "let k = 5; let n = k; let _ = small(n); let m = k + 1000;",
+            "let n = 5i64; let _ = small(n);",
+            "let n = ~5; let _ = small(n);",
+            "let mut n = 5; let _ = small(n); n = 300;",
             // Two variables with one name.
-            "let n = 5; let n = 6; small(n);",
+            "let n = 5; let n = 6; let _ = small(n);",
         ] {
             let found = diagnostics_for(&program(statements));
             assert!(!error_codes(&found).is_empty(), "{statements}");

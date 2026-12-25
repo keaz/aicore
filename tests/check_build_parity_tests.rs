@@ -432,7 +432,7 @@ fn calls_that_nothing_types_fail_check_once() {
         .to_vec();
     let effects = "effects { concurrency } capabilities { concurrency }";
     sources.push((
-        format!("fn main() -> Int {effects} {{ close_sender(channel().0); 0 }}\n"),
+        format!("fn main() -> Int {effects} {{ let _ = close_sender(channel().0); 0 }}\n"),
         "`channel::[Int]()`",
     ));
     sources.push((format!("fn go() -> Result[Int, ConcurrencyError] {effects} {{ try_buffered_channel(8)?; Ok(1) }}\nfn main() -> Int {{ 0 }}\n"), "`try_buffered_channel::[Int](..)`"));
@@ -631,7 +631,7 @@ fn float_literals_take_the_type_of_their_suffix_and_sign() {
         "let x = 1.5f32; let y: Float32 = x;",
         "let x: Float32 = -0.5; let y: Float32 = -0.5f32; let z: Float32 = -(0.5 + 0.25); let w: Float32 = - -0.5;",
         "let a: Float32 = 0.5; let same = -a == -0.5 && a > -0.5f32;",
-        "single(-0.5); single(-1.5f32); double(-0.5); double(1.5f64);",
+        "let n = single(-0.5) + single(-1.5f32) + double(-0.5) + double(1.5f64);",
         "let p = Point { x: -0.5 }; let t: (Float32, Int) = (-0.5, 1); let o: Option[Float32] = Some(-0.5);",
         "let v = [1.5f32, 0.5, -0.5]; let first: Option[Float32] = vec.get(v, 0);",
         "let r: Float32 = last(1.5f32, -2.5);",
@@ -655,7 +655,7 @@ fn float_literals_take_the_type_of_their_suffix_and_sign() {
         ("let x = 1.5f32; let y: Float64 = x;", "E1204"),
         ("let y: Float64 = 1.5f32;", "E1204"),
         ("let y: Float32 = 1.5f64;", "E1204"),
-        ("double(-0.5f32);", "E1214"),
+        ("let _ = double(-0.5f32);", "E1214"),
         ("let x = 0.5f32 + 0.5f64;", "E1230"),
     ];
     for (body, code) in refused {
@@ -2116,7 +2116,7 @@ fn recursive_types_and_boxes_check_and_build() {
 
 #[test]
 fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
-    const PRELUDE: &str = "import std.concurrent;\nfn add(x: RefMut[Int]) -> Bool { true }\nfn see(x: Ref[Int]) -> Bool { true }\nfn done(tx: Sender[Int]) -> Bool effects { concurrency } capabilities { concurrency } { close_sender(tx); true }\n";
+    const PRELUDE: &str = "import std.concurrent;\nfn add(x: RefMut[Int]) -> Bool { true }\nfn see(x: Ref[Int]) -> Bool { true }\nfn done(tx: Sender[Int]) -> Bool effects { concurrency } capabilities { concurrency } { let _ = close_sender(tx); true }\n";
     let valid = [
         // the borrow of the left side has ended
         "fn main() -> Int { let mut n = 1; let r = add(&mut n) && add(&mut n) || see(&n); if r { 0 } else { 1 } }\n",
@@ -2124,7 +2124,7 @@ fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
         "fn f(x: Bool, n: Int) -> Int { x || return 1; x && loop { if n > 3 { return 2 } else { return 3 }; }; 4 }\nfn main() -> Int { f(true, 1) }\n",
         "fn main() -> Int { let mut i = 0; while true { i = i + 1; i < 5 || break; i > 2 && continue; }; i }\n",
         // a sender that only one path closes, and nobody uses later
-        "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; 0 }\n",
+        "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { let _ = close_sender(tx); true }; 0 }\n",
     ];
     for source in valid {
         let source = format!("{PRELUDE}{source}");
@@ -2153,12 +2153,12 @@ fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
             "E1208",
         ),
         (
-            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; true && { close_sender(tx); let again = send(tx, 2); true }; 0 }\n",
+            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; true && { let _ = close_sender(tx); let again = send(tx, 2); true }; 0 }\n",
             "E1277",
         ),
         // a sender that one path closed
         (
-            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; let again = send(tx, 2); 0 }\n",
+            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { let _ = close_sender(tx); true }; let again = send(tx, 2); 0 }\n",
             "E1277",
         ),
     ];
@@ -2201,7 +2201,7 @@ fn an_arm_for_many_variants_is_generated_once() {
     ];
     for body in bodies {
         let source = format!(
-            "enum Big {{ {variants} }}\nfn mark(b: Big) -> String {{ \"\" }}\nfn probe(v: Big, n: Int) -> String {{ {body} }}\nfn main() -> Int {{ probe(V0(\"\"), 1); 0 }}\n"
+            "enum Big {{ {variants} }}\nfn mark(b: Big) -> String {{ \"\" }}\nfn probe(v: Big, n: Int) -> String {{ {body} }}\nfn main() -> Int {{ let _ = probe(V0(\"\"), 1); 0 }}\n"
         );
         let (front, path, _dir) = frontend_for_source(&source);
         assert!(

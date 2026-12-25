@@ -137,8 +137,8 @@ fn a_call_is_found_at_each_place_of_a_program() {
     let breaks = "'pos' requires `x >= 0`, but `x` is `-1` here";
     for function in [
         "fn f() -> Int { let g = || -> Int { pos(-1) }; g() }",
-        "fn f() -> Int { for i in 0..3 { pos(-1); } 0 }",
-        "fn f(on: Bool) -> Int { while on { pos(-1); } 0 }",
+        "fn f() -> Int { for i in 0..3 { let _ = pos(-1); } 0 }",
+        "fn f(on: Bool) -> Int { while on { let _ = pos(-1); } 0 }",
         "fn f(o: Option[Int]) -> Int { match o { Some(n) if pos(-1) > n => 1, _ => 2 } }",
         "fn f(o: Option[Int]) -> Int { match o { Some(n) => pos(-1), None => 2 } }",
         "fn f() -> Int { 1 + pos(pos(-1)) }",
@@ -255,7 +255,7 @@ fn a_call_that_can_be_right_is_no_error() {
         "fn d(n: Int) -> Int { if n < 0 { return 0; } pos(n) }",
         "fn e() -> Int { if false { pos(-1) } else { 0 } }",
         "fn f() -> Int { return 1; pos(-1) }",
-        "fn g() -> Int effects { diverge } { loop { any(); } pos(-1) }",
+        "fn g() -> Int effects { diverge } { loop { let _ = any(); } pos(-1) }",
         "fn h(n: UInt8) -> Int { match n { 0 => 1, _ => div(10, n as Int) } }",
         "fn i(on: Bool) -> Int { match on { true => only(on), false => 0 } }",
         "fn x(on: Bool) -> Int { match on { false => 0, _ => only(on) } }",
@@ -278,7 +278,7 @@ fn a_call_that_can_be_right_is_no_error() {
         "fn w(n: UInt8) -> UInt8 { if n > 5u8 { byte(n - n) } else { byte(n) } }",
         // A function value has no clause that the compiler sees.
         "fn y() -> Int { let g = pos; g(-1) }",
-        "fn z(n: Int) -> Int { for i in 0..n { pos(i); } 0 }",
+        "fn z(n: Int) -> Int { for i in 0..n { let _ = pos(i); } 0 }",
     ]);
 }
 
@@ -293,9 +293,9 @@ fn an_async_function_runs_when_something_waits_for_it() {
 
 #[test]
 fn a_function_that_should_panic_can_break_contracts() {
-    assert_no_errors(&["#[test]\n#[should_panic]\nfn f() -> () { pos(-1); }"]);
+    assert_no_errors(&["#[test]\n#[should_panic]\nfn f() -> () { let _ = pos(-1); }"]);
     assert_errors(&[(
-        "#[test]\nfn f() -> () { pos(-1); }",
+        "#[test]\nfn f() -> () { let _ = pos(-1); }",
         "'pos' requires `x >= 0`, but `x` is `-1` here",
     )]);
 }

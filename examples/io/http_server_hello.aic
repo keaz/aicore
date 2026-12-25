@@ -46,14 +46,21 @@ fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("GET /hello?name=AIC HTTP/1.1\nHost: localhost\n\n"));
+    let request = bytes.from_string("GET /hello?name=AIC HTTP/1.1\nHost: localhost\n\n");
+    match tcp_send(client, request) {
+        Ok(_) => (),
+        Err(_) => return 1,
+    };
     let parsed_ok = match read_request(server, 4096, 1000) {
         Ok(req) => request_ok(req),
         Err(_) => 0,
     };
 
     let response = text_response(200, "hello");
-    write_response(server, response);
+    match write_response(server, response) {
+        Ok(_) => (),
+        Err(_) => return 1,
+    };
     let wire = match tcp_recv(client, 512, 1000) {
         Ok(text) => text,
         Err(_) => bytes.empty(),
@@ -65,9 +72,10 @@ fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
         0
     };
 
-    tcp_close(client);
-    close(server);
-    close(listener);
+    // The answer is here. An error of a close changes nothing in it.
+    let _ = tcp_close(client);
+    let _ = close(server);
+    let _ = close(listener);
 
     if parsed_ok == 1 && wire_ok == 1 {
         print_int(42);

@@ -887,6 +887,8 @@ struct Checker<'a> {
     total_fns: BTreeMap<ir::SymbolId, TotalFnFacts<'a>>,
     /// The functions that only give a result, for `unused_results`.
     functions_without_effects: BTreeMap<ir::SymbolId, &'a ir::Function>,
+    /// The values that calls without a use do not change, by the node of the call.
+    unchanged_values: BTreeMap<ir::NodeId, unused_results::UnchangedValue>,
     /// Names of functions and methods by symbol, for recursion messages.
     function_names_by_symbol: BTreeMap<ir::SymbolId, String>,
     /// Structs whose `invariant` is checked at run time on construction.
@@ -1712,6 +1714,7 @@ impl<'a> Checker<'a> {
             open_calls: BTreeMap::new(),
             total_fns: collect_total_fn_facts(program),
             functions_without_effects: unused_results::functions_without_effects(program),
+            unchanged_values: BTreeMap::new(),
             function_names_by_symbol: collect_function_names(program),
             invariant_structs: program
                 .items
@@ -4003,8 +4006,9 @@ impl<'a> Checker<'a> {
         if contains_unresolved_type(&ret_type) {
             self.observe_fn_return_hole(&func.name, &body_ty);
         }
+        let unused = self.find_unused_results(func);
         self.check_mutability(func);
-        self.check_unused_results(func);
+        self.report_unused_results(unused);
         self.fix_types_of_locals();
 
         if !self.types_compatible(&ret_type, &body_ty) {
@@ -9938,7 +9942,7 @@ impl<'a> Checker<'a> {
                             expr.span,
                         )
                         .with_help(
-                            "add an `else` branch, or end the branch with `;` to discard its value",
+                            "add an `else` branch, or use the value in the branch and end it with `;`",
                         )
                     } else {
                         Diagnostic::error(
@@ -10367,7 +10371,7 @@ impl<'a> Checker<'a> {
                                     self.file,
                                     expr.span,
                                 )
-                                .with_help("add an `else` branch, or end the branch with `;` to discard its value")
+                                .with_help("add an `else` branch, or use the value in the branch and end it with `;`")
                             } else {
                                 Diagnostic::error(
                                     "E1221",
@@ -19930,8 +19934,8 @@ fn main() -> Int {{
             "let n = -bad;",
             "let n = ~bad;",
             "let b = !bad;",
-            "if bad { show(1); };",
-            "while bad { show(1); };",
+            "if bad { let _ = show(1); };",
+            "while bad { let _ = show(1); };",
             "let n = match user { u if bad => 1, _ => 2 };",
         ] {
             assert_eq!(
@@ -19955,7 +19959,7 @@ fn main() -> Int {{
             ("let d = Both(bad, None);", "E1212"),
             ("let o = make();", "E1204"),
             ("let n = -\"a\";", "E1222"),
-            ("if 1 { show(1); };", "E1219"),
+            ("if 1 { let _ = show(1); };", "E1219"),
         ] {
             assert_eq!(
                 error_codes_after_a_failed_let(body),

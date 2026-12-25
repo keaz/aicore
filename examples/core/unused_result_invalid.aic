@@ -1,0 +1,23 @@
+module examples.core.unused_result_invalid;
+
+import std.fs;
+import std.io;
+import std.vec;
+
+// Two values get lost here. `push` returns the new vector, so `found.push(n);` does
+// nothing (E6008); `aic diag apply-fixes` writes `found = found.push(n);`. The write
+// fails, and nobody sees it (E6009).
+
+fn save(text: String) -> () effects { fs } capabilities { fs } {
+    fs.write_text("no-such-folder/out.txt", text);
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let mut found: Vec[Int] = vec.new_vec();
+    for n in [1, 2, 3] {
+        found.push(n);
+    };
+    println_int(found.len());
+    save("text");
+    0
+}

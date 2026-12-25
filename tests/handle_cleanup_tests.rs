@@ -1101,10 +1101,10 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     let three = receive(server);
     let four = receive(server);
     sleep_ms(80);
-    send(client, "a");
-    send(client, "b");
-    send(client, "c");
-    send(client, "d");
+    let _ = send(client, "a");
+    let _ = send(client, "b");
+    let _ = send(client, "c");
+    let _ = send(client, "d");
     println_str(text(one));
     println_str(text(two));
     println_str(text(three));
@@ -1267,7 +1267,7 @@ fn main() -> Int effects { io, net, concurrency, time, panic } capabilities { io
     // The small sends are over by then, and this one has started.
     sleep_ms(100);
     print_int(active());
-    tcp_close(client);
+    let _ = tcp_close(client);
     let _end = async_shutdown();
     print_int(active());
     0
@@ -2396,7 +2396,7 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
     println_str(gone(first()));
     // The scope still learns that one of its tasks was cancelled.
     scoped(|scope: Scope| -> Int {
-        { let slow = scope_spawn(scope, || -> Int { sleep_ms(20); 1 }); cancel_value_task(slow); };
+        { let slow = scope_spawn(scope, || -> Int { sleep_ms(20); 1 }); let _ = cancel_value_task(slow); };
         report(scope_join_all(scope));
         report(scope_join_all(scope));
         match try_scope_spawn(scope, || -> Int { 1 }) { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) };

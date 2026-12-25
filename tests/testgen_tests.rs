@@ -882,11 +882,11 @@ fn constant(n: Int) -> Int ensures BIG + n.to_f64() > BIG { n }";
         "grows(1e300 + zero)",
         "back(1.0 + zero, 1e300)",
         "tenths(0.1 + zero)",
-        "narrow(same(1e-30f32))",
-        "constant(same(1))",
+        "narrow(1e-30)",
+        "constant(1)",
     ];
     let tests = calls.iter().enumerate().map(|(number, call)| {
-        let lines = format!("    let zero = same(0.0);\n    {call};");
+        let lines = format!("    let zero = 0.0;\n    let _ = {call};");
         format!("#[test]\n#[should_panic]\nfn test_{number}() -> () {{\n{lines}\n}}\n")
     });
     let tests = tests.collect::<String>();

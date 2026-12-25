@@ -480,14 +480,14 @@ fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } capa
 }
 
 /// The value text of flag `name`, checking that the flag is declared
-/// with the type `kind_name`.
-fn flag_text(a: ParsedArgs, name: String, kind_name: String) -> Result[String, ArgsError] {
+/// with the type `kind` (named `kind_name` in the error).
+fn flag_text(a: ParsedArgs, name: String, kind: FlagKind, kind_name: String) -> Result[String, ArgsError] {
     let spec = match find_long(a.flags, name) {
         Some(spec) => spec,
         None => return Err(args_error(UndeclaredName, name, "", f"no flag named --{name} was declared")),
     };
     let actual = type_name(spec.kind);
-    if actual != kind_name {
+    if actual != type_name(kind) {
         return Err(args_error(WrongKind, name, "", f"--{name} is a {actual} flag, not {kind_name}"));
     }
     match map.get(a.values, name) {
@@ -498,7 +498,7 @@ fn flag_text(a: ParsedArgs, name: String, kind_name: String) -> Result[String, A
 
 /// The value of a `Bool` flag.
 fn get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError] {
-    match flag_text(a, name, "Bool") {
+    match flag_text(a, name, BoolFlag, "Bool") {
         Ok(text) => Ok(text == "true"),
         Err(err) => Err(err),
     }
@@ -506,7 +506,7 @@ fn get_bool(a: ParsedArgs, name: String) -> Result[Bool, ArgsError] {
 
 /// The value of an `Int` flag.
 fn get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError] {
-    match flag_text(a, name, "Int") {
+    match flag_text(a, name, IntFlag, "Int") {
         Ok(text) => match string.parse_int(text) {
             Ok(value) => Ok(value),
             Err(_) => Err(args_error(InvalidValue, name, text, f"--{name} expects an integer, found '{text}'")),
@@ -517,7 +517,7 @@ fn get_int(a: ParsedArgs, name: String) -> Result[Int, ArgsError] {
 
 /// The value of a `String` flag.
 fn get_string(a: ParsedArgs, name: String) -> Result[String, ArgsError] {
-    flag_text(a, name, "String")
+    flag_text(a, name, StringFlag, "String")
 }
 
 /// Whether the flag was given on the command line (rather than defaulted).

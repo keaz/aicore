@@ -280,7 +280,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
+    let _ = tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -435,7 +435,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("POST /json HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n{\"x\":"));
+    let _ = tcp_send(client, bytes.from_string("POST /json HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\n{\"x\":"));
     let code = match read_request(server, 4096, 1000) {
         Ok(req) => match json.parse(req.body) {
             Ok(_) => 0,
@@ -583,7 +583,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("BREW /typed HTTP/1.1\nHost: localhost\n\n"));
+    let _ = tcp_send(client, bytes.from_string("BREW /typed HTTP/1.1\nHost: localhost\n\n"));
     let http_code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => server_err_code(err),

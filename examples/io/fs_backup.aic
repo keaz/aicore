@@ -44,9 +44,10 @@ fn main() -> Int effects { io, fs } capabilities { io, fs  } {
     };
     let temp_ok = if exists(temp) { 1 } else { 0 };
 
-    delete(temp);
-    delete("backup_source.txt");
-    delete("backup_copy.txt");
+    // The backup is done. A file that stays behind does not make it wrong.
+    let _ = delete(temp);
+    let _ = delete("backup_source.txt");
+    let _ = delete("backup_copy.txt");
 
     if wrote == 1 && copied == 1 && copied_len == 2 && walked >= 0 && temp_ok == 1 {
         print_int(42);

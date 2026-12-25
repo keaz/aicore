@@ -1173,7 +1173,7 @@ fn main() -> Int effects { io, net, concurrency, env } capabilities { io, net, c
             // The queue is full: wait for the oldest operation.
             Err(_) => {
                 if pending.len == 0 { return 1; };
-                async_wait_accept(pending[0], 1000);
+                let _ = async_wait_accept(pending[0], 1000);
                 pending = vec.remove_at(pending, 0);
                 resolved = resolved + 1;
             },
@@ -1181,7 +1181,7 @@ fn main() -> Int effects { io, net, concurrency, env } capabilities { io, net, c
     };
 
     while pending.len > 0 {
-        async_wait_accept(pending[0], 1000);
+        let _ = async_wait_accept(pending[0], 1000);
         pending = vec.remove_at(pending, 0);
         resolved = resolved + 1;
     };
@@ -4722,8 +4722,8 @@ fn main() -> Int effects { io, fs, env } capabilities { io, fs, env  } {
         Ok(entries) => if vec_len(entries) >= 0 { 1 } else { 0 },
         Err(_) => 0,
     };
-    delete(tmp_file);
-    delete(tmp_dir);
+    let _ = delete(tmp_file);
+    let _ = delete(tmp_dir);
     print_int(is_file + dir_exists + walked);
     0
 }
@@ -11905,7 +11905,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
-    tcp_close(listener);
+    let _ = tcp_close(listener);
     print_int(timeout * 10 + invalid);
     0
 }
@@ -11960,7 +11960,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(err) => err_code(err),
     };
 
-    tcp_close(client);
+    let _ = tcp_close(client);
 
     let close_code = match tcp_recv(server, 16, 1000) {
         Ok(_) => 0,
@@ -12024,7 +12024,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(err) => err_code(err),
     };
 
-    tcp_close(listener);
+    let _ = tcp_close(listener);
 
     let refused = match tcp_connect(addr, 200) {
         Ok(_) => 0,
@@ -12560,7 +12560,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
+    let _ = tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13050,7 +13050,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("POST /bad HTTP/1.1\nHost: localhost\nContent-Length: nope\n\n"));
+    let _ = tcp_send(client, bytes.from_string("POST /bad HTTP/1.1\nHost: localhost\nContent-Length: nope\n\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13123,7 +13123,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("POST /short HTTP/1.1\nHost: localhost\nContent-Length: 5\n\nhe"));
+    let _ = tcp_send(client, bytes.from_string("POST /short HTTP/1.1\nHost: localhost\nContent-Length: 5\n\nhe"));
     let closed_client = match tcp_close(client) {
         Ok(_) => 1,
         Err(_) => 0,
@@ -13272,7 +13272,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("POST /bad-chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n"));
+    let _ = tcp_send(client, bytes.from_string("POST /bad-chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13345,7 +13345,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("POST /conflict HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
+    let _ = tcp_send(client, bytes.from_string("POST /conflict HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13418,7 +13418,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(_) => return 1,
     };
 
-    tcp_send(client, bytes.from_string("GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+    let _ = tcp_send(client, bytes.from_string("GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: localhost\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13473,7 +13473,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
     let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
-    tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-Long: 12345678901234567890\r\n\r\n"));
+    let _ = tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-Long: 12345678901234567890\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13528,7 +13528,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
     let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
-    tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-A: 1\r\n\r\n"));
+    let _ = tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-A: 1\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -13583,7 +13583,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
     let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
-    tcp_send(client, bytes.from_string("POST /b HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello"));
+    let _ = tcp_send(client, bytes.from_string("POST /b HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello"));
     let code = match read_request(server, 4096, 1000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -19165,7 +19165,7 @@ fn score(sig: Signal) -> Int {
 }
 
 fn main() -> Int effects { io, proc } capabilities { io, proc  } {
-    register_shutdown_handlers();
+    let _ = register_shutdown_handlers();
     println_str("ready");
     flush_stdout();
     let out = match wait_for_signal() {
@@ -25796,7 +25796,7 @@ fn exec_a_requires_clause_does_not_use_its_right_side_early() {
     // `n != 0` holds in the body. It does not hold yet when `10 / n` runs.
     let program = |clause: &str, argument: &str| {
         let source = format!(
-            "fn f(n: Int) -> Int requires {clause} {{ 100 / n }}\nfn g(n: Int) -> Int {{ f(n) }}\nfn main() -> Int {{ g({argument}); 0 }}\n"
+            "fn f(n: Int) -> Int requires {clause} {{ 100 / n }}\nfn g(n: Int) -> Int {{ f(n) }}\nfn main() -> Int {{ g({argument}) }}\n"
         );
         let (code, _, stderr) = compile_and_run(&source);
         (code, stderr)

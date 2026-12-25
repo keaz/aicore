@@ -441,11 +441,11 @@ fn main() -> Int effects {{ fs, io, env }} capabilities {{ fs, io, env }} {{
 #[test]
 fn a_directory_stays_the_same_when_paths_change() {
     assert_steps(
-        r#"env.set_cwd(base).is_ok();
+        r#"let _ = env.set_cwd(base);
     let dir = fs.open_dir("inner")?;
     let sub = dir.subdir("sub")?;
     println_str(text(dir.read_text("a.txt")));
-    env.set_cwd("/").is_ok();
+    let _ = env.set_cwd("/");
     println_str(text(dir.read_text("a.txt")));
     fs.move(f"{base}/inner", f"{base}/renamed")?;
     println_str(text(dir.read_text("a.txt")));
@@ -596,7 +596,7 @@ fn run() -> Result[Dir, FsError] effects { fs, env, io } capabilities { fs, env,
     let part = first.subdir("in")?;
     let view = first.read_only()?;
     let file = first.open_read("b.txt")?;
-    env.set_cwd("/").is_ok();
+    let _ = env.set_cwd("/");
     left();
     if true { let gone = first; } else { };
     left();

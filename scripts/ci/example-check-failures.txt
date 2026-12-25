@@ -68,6 +68,7 @@ examples/core/trait_default_methods_invalid.aic E1107,E1229,E1342 # shows errors
 examples/core/try_error_type_widening_invalid.aic E1262 # shows `?` on an error type that differs from the function's (widening, `dyn`)
 examples/core/unknown_attributes_invalid.aic E1376 # shows attributes that would do nothing: a misspelt `#[test]`, a test in an `impl` block
 examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
+examples/core/unused_result_invalid.aic E6008,E6009 # shows a new value and an error that get lost
 examples/core/user_effects/src/main_invalid.aic E2001,E2003,E2009,E2022,E2023,E2102 # shows the errors about declared effects
 examples/data/generic_map_keys_invalid.aic E1361,E1362 # shows types that cannot be keys or values of a map
 examples/data/json_derive_invalid.aic E1228,E1359,E1360 # shows `#[derive(Serialize, Deserialize)]` for types whose parts give no JSON form

@@ -38,23 +38,32 @@ fn u32_or(v: Result[UInt32, BufferError]) -> Int {
     }
 }
 
-fn main() -> Int effects { io } capabilities { io } {
-    let buf = buffer.new_buffer(32);
-
-    // A frame header: version byte, signed delta, a length placeholder.
-    let version = buffer.buf_write_u8(buf, 1);
-    let delta = buffer.buf_write_i16_be(buf, -2);
-    let length = buffer.buf_write_u32_be(buf, 0);
+// A frame header: version byte, signed delta, a length placeholder, flags. Returns
+// its length, and `buf` is at the start again.
+fn write_header(buf: ByteBuffer) -> Result[Int, BufferError] {
+    buffer.buf_write_u8(buf, 1)?;
+    buffer.buf_write_i16_be(buf, -2)?;
+    buffer.buf_write_u32_be(buf, 0)?;
 
     // A narrower value widens into the `UInt16` parameter.
     let flags: UInt8 = 7;
-    let flag_word = buffer.buf_write_u16_le(buf, flags);
+    buffer.buf_write_u16_le(buf, flags)?;
 
     // Back-patch the length at offset 3 once the frame is complete.
     let frame_len = buffer.buf_position(buf);
-    let patch = buffer.buf_patch_u32_be(buf, 3, 9);
+    buffer.buf_patch_u32_be(buf, 3, 9)?;
+    buffer.buf_seek(buf, 0)?;
+    Ok(frame_len)
+}
 
-    let seek = buffer.buf_seek(buf, 0);
+fn main() -> Int effects { io } capabilities { io } {
+    let buf = buffer.new_buffer(32);
+
+    let frame_len = match write_header(buf) {
+        Ok(length) => length,
+        Err(_) => return 1,
+    };
+
     let read_version = u8_or(buffer.buf_read_u8(buf));
     let read_delta = i16_or(buffer.buf_read_i16_be(buf));
     let read_length = u32_or(buffer.buf_read_u32_be(buf));

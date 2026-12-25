@@ -8570,7 +8570,7 @@ fn unit_std_io_effect_is_enforced() {
 import std.io;
 
 fn main() -> Int {
-    read_line();
+    let _ = read_line();
     0
 }
 "#,
@@ -8615,7 +8615,7 @@ fn unit_std_fs_read_effect_is_enforced() {
 import std.fs;
 
 fn main() -> Int {
-    read_text("foo.txt");
+    let _ = read_text("foo.txt");
     0
 }
 "#,
@@ -8638,7 +8638,7 @@ fn unit_std_env_effect_is_enforced() {
 import std.env;
 
 fn main() -> Int {
-    get("HOME");
+    let _ = get("HOME");
     0
 }
 "#,
@@ -8661,7 +8661,7 @@ fn unit_std_proc_effect_is_enforced() {
 import std.proc;
 
 fn main() -> Int {
-    run("echo hi");
+    let _ = run("echo hi");
     0
 }
 "#,
@@ -9025,7 +9025,7 @@ fn unit_std_env_cwd_requires_fs_effect() {
 import std.env;
 
 fn main() -> Int effects { env } {
-    cwd();
+    let _ = cwd();
     0
 }
 "#,

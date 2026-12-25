@@ -728,7 +728,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     println_str(f"{sum}");
 
     let (tx, rx): (Sender[Job], Receiver[Job]) = buffered_channel(8);
-    for i in 0..5 { send(tx, Job { id: i, words: [f"job{i}"] }); }
+    for i in 0..5 { let _ = send(tx, Job { id: i, words: [f"job{i}"] }); }
     for _ in 0..3 {
         match recv(rx) { Ok(job) => println_str(f"{job.id} {job.words[0]}"), Err(_) => () };
     }
@@ -775,7 +775,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     }
     let (tx, rx): (Sender[Crate], Receiver[Crate]) = buffered_channel(2);
     let sent = Crate { item: make("sent"), more: [] };
-    send(tx, sent);
+    let _ = send(tx, sent);
     println_str("sent");
     match recv(rx) { Ok(got) => println_str(f"got {got.item.name}"), Err(_) => () };
     let _closed = close_receiver(rx);
@@ -829,7 +829,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 
 #[test]
 fn sending_a_value_with_one_owner_allocates_nothing() {
-    let source = SEND_LOOP.replace("BODY", "send(tx, words);");
+    let source = SEND_LOOP.replace("BODY", "let _ = send(tx, words);");
     let (none, allocations_for_none, _) = memory_usage(&source, "0");
     let (text, allocations, _) = memory_usage(&source, "10000");
     assert_eq!((none.as_str(), text.as_str()), ("14", "14"));
@@ -842,7 +842,7 @@ fn sending_copies_only_the_blocks_with_several_owners() {
     // static data need a copy for the other thread.
     let source = SEND_LOOP.replace(
         "BODY",
-        "let kept = words; send(tx, words); n = n + kept.len;",
+        "let kept = words; let _ = send(tx, words); n = n + kept.len;",
     );
     let source = source.replace("let mut words", "let mut n = 0; let mut words");
     let source = source.replace("{total(words)}", "{total(words)} {n}");
@@ -854,7 +854,7 @@ fn sending_copies_only_the_blocks_with_several_owners() {
     // Only the text has another owner, so only the text is copied.
     let source = SEND_LOOP.replace(
         "BODY",
-        "let first = words[0]; let mut own: Vec[String] = []; own = vec.push(own, first); send(tx, own); n = n + len(first);",
+        "let first = words[0]; let mut own: Vec[String] = []; own = vec.push(own, first); let _ = send(tx, own); n = n + len(first);",
     );
     let source = source.replace("let mut words", "let mut n = 0; let mut words");
     let source = source.replace("{total(words)}", "{total(words)} {n}");
@@ -1032,7 +1032,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
     let steps = Many([[name, "still"], [f"deep {name}"]]);
     let Ok(steps_channel) = try_buffered_channel::[Vec[Step]](2) else { return 1; };
-    send(steps_channel.0, [steps, Stop(), Say(name)]);
+    let _ = send(steps_channel.0, [steps, Stop(), Say(name)]);
     let Ok(second) = try_spawn(|| -> String {
         match recv(steps_channel.1) {
             Ok(got) => {
@@ -1059,7 +1059,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let mut chain = Link(name, box.new_box(Link(f"b{4}", box.new_box(End()))));
     let Ok(shared_chain) = try_arc_new(chain) else { return 1; };
     let Ok(chains) = try_buffered_channel::[Vec[Chain]](1) else { return 1; };
-    send(chains.0, [chain, chain, Link("new", box.new_box(chain))]);
+    let _ = send(chains.0, [chain, chain, Link("new", box.new_box(chain))]);
     let Ok(fourth) = try_spawn(|| -> String {
         let mut out = match arc_get(shared_chain) { Ok(c) => text(c), Err(_) => "gone" };
         match recv(chains.1) {
@@ -1076,7 +1076,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let mut notes: Map[String, Vec[String]] = map.new_map();
     notes = map.insert(notes, name, wide.e);
     let Ok(maps) = try_buffered_channel::[Map[String, Vec[String]]](1) else { return 1; };
-    send(maps.0, notes);
+    let _ = send(maps.0, notes);
     let Ok(fifth) = try_spawn(|| -> String {
         let Ok(got) = recv(maps.1) else { return "gone"; };
         map.insert(got, "new", [f"new{5}"]);
@@ -1233,7 +1233,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Ok(task) => match task { Ok(_) => "third task", Err(err) => code(err) },
         Err(_) => "no scope",
     });
-    send(open.0, 5);
+    let _ = send(open.0, 5);
     println_str(match join_value(waiting) { Ok(n) => f"joined {n}", Err(_) => "failed" });
     let _closed = close_receiver(rx);
 
@@ -1392,7 +1392,7 @@ struct Message { text: String, number: Arc[Int], back: Receiver[Message] }
 
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
     let (tx, rx): (Sender[Message], Receiver[Message]) = buffered_channel(2);
-    send(tx, Message { text: f"left behind {1}", number: arc_new(5), back: rx });
+    let _ = send(tx, Message { text: f"left behind {1}", number: arc_new(5), back: rx });
     0
 }
 "#,
@@ -1652,7 +1652,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let mut made = 0;
     for i in 0..100000 {
         let Ok(ends) = try_buffered_channel::[String](2) else { break; };
-        send(ends.0, "unread");
+        let _ = send(ends.0, "unread");
         let Ok(number) = try_new_mutex(i) else { break; };
         let copy = number;
         made = match lock(copy) { Ok(guard) => made + guard.value - i + 1, Err(_) => made };
@@ -1854,7 +1854,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let mut tables: Vec[RwLock[String]] = [];
     for i in 0..5000 {
         let Ok(pair) = try_buffered_channel::[String](1) else { return 1; };
-        send(pair.0, f"m{i}");
+        let _ = send(pair.0, f"m{i}");
         ends = vec.push(ends, pair);
         let Ok(m) = try_new_mutex(f"l{i}") else { return 2; };
         locks = vec.push(locks, m);
@@ -1905,7 +1905,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let Ok(waiting) = try_spawn(|| -> Int { match recv(rx) { Ok(n) => n, Err(_) => 0 } }) else { return 1; };
     println_str(match numbers() { Ok(_) => "a second task", Err(_) => "no pool" });
     println_str(f"{the_mutex_is_free()}");
-    send(ends.0, 7);
+    let _ = send(ends.0, 7);
     print_int(match join_value(waiting) { Ok(n) => n, Err(_) => 0 });
     let _closed = close_receiver(rx);
     0

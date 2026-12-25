@@ -206,7 +206,7 @@ println_int(share(9, 2));"
     let wrong = format!("{shelf} s.wrong(); s.wrong(); s.wrong();");
     assert_panics(items, &[(&wrong, "ensures", "Shelf::wrong")]);
     // The value is worked out when the call starts, before the rest of the clause.
-    let (_, panic) = run(items, "share(1, 0);");
+    let (_, panic) = run(items, "let _ = share(1, 0);");
     assert!(panic.is_some_and(|it| it.contains("division by zero")));
 }
 
@@ -562,8 +562,8 @@ match forall i in 0..3 { i < 9 } { true => println_int(1), false => println_int(
     assert_panics(
         items,
         &[
-            ("positive([4, 0]);", "requires", "positive"),
-            ("same([1, 2, 4]);", "ensures", "same"),
+            ("let _ = positive([4, 0]);", "requires", "positive"),
+            ("let _ = same([1, 2, 4]);", "ensures", "same"),
         ],
     );
 }
@@ -851,13 +851,13 @@ fn a_wrong_clause_of_a_loop_panics() {
     assert_panics(
         LOOPS,
         &[
-            ("late(8);", "loop_invariant", "late"),
+            ("let _ = late(8);", "loop_invariant", "late"),
             // The loop looks at the invariant before its condition.
-            ("first(0);", "loop_invariant", "first"),
-            ("small(-1i8);", "loop_invariant", "small"),
-            ("stuck(5);", "decreases", "stuck"),
-            ("negative(-2);", "decreases", "negative"),
-            ("collatz(27);", "decreases", "collatz"),
+            ("let _ = first(0);", "loop_invariant", "first"),
+            ("let _ = small(-1i8);", "loop_invariant", "small"),
+            ("let _ = stuck(5);", "decreases", "stuck"),
+            ("let _ = negative(-2);", "decreases", "negative"),
+            ("let _ = collatz(27);", "decreases", "collatz"),
         ],
     );
 }
@@ -976,10 +976,10 @@ fn a_call_whose_measure_is_not_smaller_panics() {
     assert_panics(
         RECURSION,
         &[
-            ("walk(1, 5);", "decreases", "walk"),
+            ("let _ = walk(1, 5);", "decreases", "walk"),
             (odd, "decreases", "Counter::odd"),
             // The measure of the caller is negative.
-            ("below(0);", "decreases", "below"),
+            ("let _ = below(0);", "decreases", "below"),
         ],
     );
 }
@@ -1269,7 +1269,7 @@ fn a_struct_in_a_match_guard_keeps_its_invariant() {
     let items = "struct Pos { n: Int } invariant n > 0
 fn pick(x: Int, k: Int) -> Int { match x { 1 if (Pos { n: k }).n < 5 => 1, _ => 2 } }";
     assert_prints(items, "println_int(pick(1, 3));", &["1"]);
-    assert_panics(items, &[("pick(1, -3);", "invariant", "Pos")]);
+    assert_panics(items, &[("let _ = pick(1, -3);", "invariant", "Pos")]);
 }
 
 #[test]

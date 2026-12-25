@@ -12,6 +12,19 @@ import std.option;
 import std.result;
 import std.bytes;
 
+fn fs_round() -> Result[Bool, FsError] effects { fs } capabilities { fs } {
+    write_text("out.txt", "ok")?;
+    append_text("out.txt", "!")?;
+    copy("out.txt", "out-copy.txt")?;
+    move("out-copy.txt", "out-moved.txt")?;
+    let _meta = metadata("out.txt")?;
+    let _entries = walk_dir(".")?;
+    delete(temp_file("std_smoke_")?)?;
+    rmdir(fs.temp_dir("std_smoke_")?)?;
+    delete("out-moved.txt")?;
+    delete("out.txt")
+}
+
 fn tcp_round() -> Result[Bool, NetError] effects { net } capabilities { net } {
     let listener = tcp_listen("127.0.0.1:0")?;
     let client = tcp_connect(tcp_local_addr(listener)?, 1000)?;
@@ -44,16 +57,10 @@ fn concurrent_round() -> Result[Bool, ConcurrencyError] effects { concurrency } 
 fn main() -> Int effects { io, fs, net, time, rand, env, concurrency } capabilities { io, fs, net, time, rand, env, concurrency  } {
     let _a = exists("data.txt");
     let _b = read_text("data.txt");
-    write_text("out.txt", "ok");
-    append_text("out.txt", "!");
-    copy("out.txt", "out-copy.txt");
-    move("out-copy.txt", "out-moved.txt");
-    let _meta = metadata("out.txt");
-    let _entries = walk_dir(".");
-    let _tmp_file = temp_file("std_smoke_");
-    let _tmp_dir = fs.temp_dir("std_smoke_");
-    delete("out-moved.txt");
-    delete("out.txt");
+    let files = match fs_round() {
+        Ok(_) => 1,
+        Err(_) => 0,
+    };
     let _tcp = tcp_round();
     let _udp = udp_round();
     let _dns = dns_lookup("localhost");
@@ -71,6 +78,6 @@ fn main() -> Int effects { io, fs, net, time, rand, env, concurrency } capabilit
     let _rb = random_bool();
     let _concurrent = concurrent_round();
     let _s = len("abc");
-    print_int(1);
+    print_int(files);
     0
 }

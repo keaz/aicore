@@ -86,7 +86,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let ignored_wait = async_wait_accept(any_op1, 50);
+    let _ = async_wait_accept(any_op1, 50);
 
     let close_any_client = match tcp_close(any_client) {
         Ok(v) => bool_to_int(v),

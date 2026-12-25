@@ -186,7 +186,7 @@ fn no_other_way_leads_to_a_handle() {
         ),
         (
             "a value behind an `Arc`, which keeps it",
-            "import std.concurrent;\nimport std.net;\nfn f(shared: Arc[TcpStream]) -> () effects { net, concurrency } capabilities { net, concurrency } { let Ok(own) = arc_get(shared) else { return (); }; tcp_close(own); }\nfn main() -> Int { 0 }",
+            "import std.concurrent;\nimport std.net;\nfn f(shared: Arc[TcpStream]) -> () effects { net, concurrency } capabilities { net, concurrency } { let Ok(own) = arc_get(shared) else { return (); }; let _ = tcp_close(own); }\nfn main() -> Int { 0 }",
             &["E1327 "],
         ),
     ]);

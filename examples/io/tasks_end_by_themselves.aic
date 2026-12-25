@@ -13,8 +13,10 @@ fn start(count: Int, handled: AtomicInt) -> Result[Receiver[Int], ConcurrencyErr
     for i in 1..count + 1 {
         try_spawn(|| -> String {
             atomic_add(handled, 1);
-            send(out, i);
-            f"nobody reads the report of task {i}"
+            match send(out, i) {
+                Ok(_) => f"nobody reads the report of task {i}",
+                Err(_) => f"nobody waits for the number of task {i}",
+            }
         })?;
     };
     Ok(results)
@@ -36,7 +38,7 @@ fn sum(results: Receiver[Int]) -> Int effects { concurrency } capabilities { con
 fn background_work() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let handled = try_atomic_int(0)?;
     let mut total = 0;
-    for round in 0..10 {
+    for _ in 0..10 {
         total = total + sum(start(50, handled)?);
     };
     Ok(if atomic_load(handled) == 500 { total } else { 0 })
@@ -46,7 +48,7 @@ fn background_work() -> Result[Int, ConcurrencyError] effects { concurrency } ca
 fn in_a_scope() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let done = try_atomic_int(0)?;
     try_scoped(|scope: Scope| -> Int {
-        for i in 0..20 {
+        for _ in 0..20 {
             let _task = try_scope_spawn(scope, || -> Int { atomic_add(done, 1) });
         };
         0
@@ -69,8 +71,9 @@ fn use_a_pool(destroyed: Sender[Int]) -> Int effects { concurrency } capabilitie
     let opened: Result[Pool[Int], PoolError] = new_pool(
         config,
         || -> Result[Int, PoolError] { Ok(7) },
-        |conn: Int| -> Bool { true },
-        |conn: Int| -> () { send(destroyed, 1); },
+        |_conn: Int| -> Bool { true },
+        // The pool destroys the connection, also when nobody counts it any more.
+        |_conn: Int| -> () { let _ = send(destroyed, 1); },
     );
     let Ok(pool) = opened else {
         return 0;

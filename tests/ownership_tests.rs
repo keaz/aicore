@@ -1822,12 +1822,12 @@ fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_l
     let cases: &[(&str, &str, &[&str])] = &[
         (
             "a new name after a move",
-            "fn f(l: TcpListener) -> Int effects { net } capabilities { net } { let other = l; match tcp_local_addr(l) { Ok(_) => 1, Err(_) => { tcp_local_addr(other); 2 } } }\nfn main() -> Int { 0 }",
+            "fn f(l: TcpListener) -> Int effects { net } capabilities { net } { let other = l; match tcp_local_addr(l) { Ok(_) => 1, Err(_) => { let _ = tcp_local_addr(other); 2 } } }\nfn main() -> Int { 0 }",
             &["E1277 use of moved value 'l' [l: value moved here]"],
         ),
         (
             "a close takes, everything else uses",
-            "fn f(s: TcpStream, u: UdpSocket) -> Int effects { net } capabilities { net } { tcp_set_nodelay(s, true); tcp_shutdown(s); tcp_local_addr(s); udp_local_addr(u); let n = talk(s) + talk(s); tcp_close(s); udp_close(u); n + talk(s) + heard(u) }\nfn main() -> Int { 0 }",
+            "fn f(s: TcpStream, u: UdpSocket) -> Int effects { net } capabilities { net } { let _ = tcp_set_nodelay(s, true); let _ = tcp_shutdown(s); let _ = tcp_local_addr(s); let _ = udp_local_addr(u); let n = talk(s) + talk(s); let _ = tcp_close(s); let _ = udp_close(u); n + talk(s) + heard(u) }\nfn main() -> Int { 0 }",
             &[
                 "E1277 use of moved value 's' [s: value moved here, into 'tcp_close']",
                 "E1277 use of moved value 'u' [u: value moved here, into 'udp_close']",
@@ -1840,7 +1840,7 @@ fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_l
         ),
         (
             "a process after `wait`, and a router after `add`",
-            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { is_running(p); proc.wait(p); add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); add_route(r, \"GET\", \"/b\", 3); is_running(p); 0 }\nfn main() -> Int { 0 }",
+            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { let _ = is_running(p); let _ = proc.wait(p); let _ = add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); let _ = add_route(r, \"GET\", \"/b\", 3); let _ = is_running(p); 0 }\nfn main() -> Int { 0 }",
             &[
                 "E1277 use of moved value 'p' [p: value moved here, into 'wait']",
                 "E1277 use of moved value 'r' [r: value moved here, into 'add']",
@@ -1848,12 +1848,12 @@ fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_l
         ),
         (
             "a task owns the stream, and an `Arc` lets both sides use the listener",
-            "fn port(l: Arc[TcpListener]) -> Int effects { net, concurrency } capabilities { net, concurrency } { match arc_get(l) { Ok(own) => { tcp_local_addr(own); 1 }, Err(_) => 0 } }\nfn f(s: TcpStream, l: TcpListener) -> Result[Int, ConcurrencyError] effects { net, concurrency } capabilities { net, concurrency } { let shared = try_arc_new(l)?; let mine = try_arc_clone(shared)?; let a = try_spawn(|| -> Int { port(mine) }); let b = try_spawn(|| -> Int { talk(s) }); Ok(port(shared) + talk(s)) }\nfn main() -> Int { 0 }",
+            "fn port(l: Arc[TcpListener]) -> Int effects { net, concurrency } capabilities { net, concurrency } { match arc_get(l) { Ok(own) => { let _ = tcp_local_addr(own); 1 }, Err(_) => 0 } }\nfn f(s: TcpStream, l: TcpListener) -> Result[Int, ConcurrencyError] effects { net, concurrency } capabilities { net, concurrency } { let shared = try_arc_new(l)?; let mine = try_arc_clone(shared)?; let a = try_spawn(|| -> Int { port(mine) }); let b = try_spawn(|| -> Int { talk(s) }); Ok(port(shared) + talk(s)) }\nfn main() -> Int { 0 }",
             &["E1277 use of moved value 's' [|| -> Int { talk(s) }: value moved here, into the closure]"],
         ),
         (
             "a vector gives its streams to a loop",
-            "fn f(streams: Vec[TcpStream]) -> Int effects { net } capabilities { net } { for s in streams { tcp_close(s); }; streams.len }\nfn main() -> Int { 0 }",
+            "fn f(streams: Vec[TcpStream]) -> Int effects { net } capabilities { net } { for s in streams { let _ = tcp_close(s); }; streams.len }\nfn main() -> Int { 0 }",
             &["E1277 use of moved value 'streams"],
         ),
     ];
