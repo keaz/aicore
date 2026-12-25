@@ -57,7 +57,7 @@ Treat error enums as control-flow boundaries, not exceptions.
   - UDP, DNS, socket-tuning, peer-address, and shutdown-tuning helpers share the runtime backend but are not yet covered by Windows CI smoke; keep typed `NetError` branches in libraries that target those paths on Windows.
   - Unsupported socket-option paths return `NetError::Io`; invalid-handle/type misuse remains `NetError::InvalidInput`.
   - `std.proc` operations can still surface `ProcError::Io` and `ProcError::UnknownProcess`.
-  - `std.tls` is supported on builds that compile the OpenSSL-backed TLS runtime; builds without TLS backend support return typed `TlsError::ProtocolError`.
+  - `std.tls` uses OpenSSL: a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. Other programs, also those that only import `std.tls`, load no OpenSSL.
   - Supported OpenSSL versions are 3.x and 4.x. Host name checks use `subjectAltName` DNS entries only, so a CN-only certificate fails with `TlsError::HostnameMismatch`; generate test certificates with `-addext subjectAltName=DNS:<host>` (see `docs/std-api/tls.md`).
   - On supported TLS builds, async TLS APIs are fully surfaced, and `tls_async_runtime_pressure` reports occupied-slot depth and configured slot limit rather than a reactor queue.
   - `std.signal` remains unsupported and returns `SignalError::UnsupportedPlatform`.

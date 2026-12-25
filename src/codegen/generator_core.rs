@@ -1325,6 +1325,9 @@ impl<'a> Generator<'a> {
             return;
         };
         let llvm_name = self.llvm_name_for_function(func);
+        if self.program.ownership.exported.contains(&func.symbol) {
+            self.out.push(super::reach::EXPORTED.to_string());
+        }
         self.with_file_of(func.symbol, |gen| {
             gen.gen_function_with_signature(func, &sig, &llvm_name, None);
         });

@@ -6278,10 +6278,8 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         .expect("read docs/prod-readiness/service-and-p2p-capability-boundary.md");
 
     assert!(
-        readme.contains(
-            "builds compiled without TLS backend support return typed `TlsError::ProtocolError`"
-        ),
-        "README must document the explicit no-backend TLS fallback contract"
+        readme.contains("without it `aic build` stops with `E5040`"),
+        "README must say what a program with TLS needs"
     );
     assert!(
         async_runtime.contains("OpenSSL-backed builds report slot-backed TLS async pressure")
@@ -6295,12 +6293,12 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
     );
     assert!(
         !io_agent.contains("async TLS APIs stay partial")
-            && io_agent.contains("builds without TLS backend support return typed `TlsError::ProtocolError`"),
+            && io_agent.contains("without it `aic build` stops with `E5040`"),
         "io agent guide must not describe TLS async support as partial once the support contract is explicit"
     );
     assert!(
-        tls_api.contains("On builds without TLS backend support, async and sync `std.tls` APIs return `TlsError::ProtocolError`."),
-        "std TLS API docs must document the typed no-backend fallback contract"
+        tls_api.contains("Only a program that can open a TLS connection needs OpenSSL."),
+        "std TLS API docs must say which programs need OpenSSL"
     );
     assert!(
         example.contains("tls_async_cancel_string(")

@@ -260,7 +260,7 @@ Reference: `examples/io/http_server_panic.aic`, `examples/io/http_router.aic` an
 
 ## 11. TLS Client Handshake + Typed Fallback
 
-Use `std.tls` for encrypted transport and branch on `TlsError` for deterministic behavior in environments that do not provide TLS backend support.
+Use `std.tls` for encrypted transport and branch on `TlsError`. A program with it needs OpenSSL when `aic` compiles it.
 
 ```aic
 import std.tls;

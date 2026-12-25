@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::codegen::EditedSource;
 use crate::contracts::is_about_weak_checks;
-use crate::diagnostics::{attach_positions, Diagnostic};
-use crate::driver::{has_errors, run_frontend_on_text, FrontendOutput, Tests};
+use crate::diagnostics::{attach_positions, Diagnostic, DiagnosticError};
+use crate::driver::{diagnostics_pretty, has_errors, run_frontend_on_text, FrontendOutput, Tests};
 use crate::effects::every_effect_clause;
 use crate::package_loader::Sources;
 use crate::program_tests::named_tests;
@@ -251,7 +251,14 @@ impl Builder<'_> {
             options.settings,
         );
         Ok(Suite {
-            program: compiled.map_err(|error| other(error.to_string()))?,
+            program: compiled.map_err(|error| {
+                other(match error.downcast_ref::<DiagnosticError>() {
+                    Some(DiagnosticError(diagnostic)) => {
+                        diagnostics_pretty(std::slice::from_ref(diagnostic))
+                    }
+                    None => error.to_string(),
+                })
+            })?,
             text: program.text,
             _work: work,
         })

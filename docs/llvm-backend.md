@@ -184,6 +184,7 @@ Artifact behavior:
 - `obj`: emits module object only (no runtime object linked in).
 - `lib`: archives module object + runtime object into static library.
 - `obj` and `lib`: a module that can panic (integer overflow, division and bounds checks) gets a weak fallback `aic_rt_panic` that prints the panic line and exits with status 1, so a C program links the artifact without the runtime; a linked runtime's strong definition takes precedence. A module that copies or releases shared values (strings, closures, types with `Drop`) gets weak fallbacks of `aic_rt_retain`, `aic_rt_release`, `aic_rt_is_unique`, `aic_rt_heap_alloc`, `aic_rt_string_clone`, `aic_rt_box_release` and the other functions that a `Box` needs in the same way. They release a long list in a loop too. See `docs/reference/integer-arithmetic.md`.
+- `exe` and `lib`: the runtime C has OpenSSL in it only when the module can open a TLS connection. `src/codegen/reach.rs` follows the names in the finished module, from `main` or from the functions after a line `; exported`.
 - `exe` + `--target wasm32`: emits standalone `.wasm` with host-import runtime bindings (no runtime C object linked).
 
 ## Optimization Levels (`[PERF-T1]`)

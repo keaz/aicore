@@ -14,7 +14,7 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::driver::{
     has_errors, run_frontend_with_options, run_frontend_without_tests, FrontendOptions,
     FrontendOutput,
@@ -406,12 +406,12 @@ impl DaemonState {
 
         let (front, frontend_cache_hit) =
             self.frontend_output(&input, offline, &output_fingerprint, true)?;
-        let diagnostics = front.build_diagnostics(artifact.to_codegen());
-        if has_errors(&diagnostics) {
-            return Ok(json!({
+        let input_path = normalize_path(&canonical_or_self(input.clone()));
+        let failed = |diagnostics: &[Diagnostic]| {
+            json!({
                 "protocol_version": DAEMON_PROTOCOL_VERSION,
                 "phase": "build",
-                "input": normalize_path(&canonical_or_self(input)),
+                "input": input_path,
                 "output": normalize_path(&output),
                 "artifact": artifact.as_str(),
                 "ok": false,
@@ -422,7 +422,11 @@ impl DaemonState {
                 "diagnostics": diagnostics,
                 "output_sha256": Value::Null,
                 "duration_ms": started.elapsed().as_millis(),
-            }));
+            })
+        };
+        let diagnostics = front.build_diagnostics(artifact.to_codegen());
+        if has_errors(&diagnostics) {
+            return Ok(failed(&diagnostics));
         }
 
         let lowered = front.lowered_for(artifact.to_codegen());
@@ -433,23 +437,7 @@ impl DaemonState {
             CodegenOptions { debug_info },
         ) {
             Ok(v) => v,
-            Err(diags) => {
-                return Ok(json!({
-                    "protocol_version": DAEMON_PROTOCOL_VERSION,
-                    "phase": "build",
-                    "input": normalize_path(&canonical_or_self(input)),
-                    "output": normalize_path(&output),
-                    "artifact": artifact.as_str(),
-                    "ok": false,
-                    "cache_hit": false,
-                    "frontend_cache_hit": frontend_cache_hit,
-                    "fingerprint": fingerprint,
-                    "has_errors": true,
-                    "diagnostics": diags,
-                    "output_sha256": Value::Null,
-                    "duration_ms": started.elapsed().as_millis(),
-                }));
-            }
+            Err(diags) => return Ok(failed(&diags)),
         };
 
         if let Some(parent) = output.parent() {
@@ -464,7 +452,7 @@ impl DaemonState {
         let project_root = find_project_root(&input);
         let link = resolve_native_link_options(&project_root)?;
         let work = WorkDir::new("daemon-build")?;
-        compile_with_clang_artifact_with_options(
+        let compiled = compile_with_clang_artifact_with_options(
             &llvm.llvm_ir,
             &output,
             work.path(),
@@ -476,7 +464,11 @@ impl DaemonState {
                 static_link: false,
                 link,
             },
-        )?;
+        );
+        if let Err(error) = compiled {
+            let DiagnosticError(diagnostic) = error.downcast()?;
+            return Ok(failed(&[*diagnostic]));
+        }
 
         let output_sha256 = sha256_file(&output)?;
         self.build_cache.insert(

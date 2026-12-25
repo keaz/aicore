@@ -157,6 +157,26 @@ pub struct Diagnostic {
     pub reasoning: Option<Box<DiagnosticReasoning>>,
 }
 
+/// An error that the user has to fix, in a manifest, a lockfile, a workspace or on the
+/// computer that builds the program. A command reports the diagnostic and exits with 1; it
+/// is no internal error.
+#[derive(Debug, Clone)]
+pub struct DiagnosticError(pub Box<Diagnostic>);
+
+impl From<Diagnostic> for DiagnosticError {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self(Box::new(diagnostic))
+    }
+}
+
+impl std::fmt::Display for DiagnosticError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "error[{}]: {}", self.0.code, self.0.message)
+    }
+}
+
+impl std::error::Error for DiagnosticError {}
+
 /// A text for the reader, with the types and the names of the program as it writes them.
 fn shown_text(text: String) -> String {
     crate::fn_effects::in_source_form(shown_string(text))

@@ -3332,17 +3332,8 @@ int main(void) {
         let exe = dir.path().join("harness_fmt");
         let mut link = Command::new("clang");
         link.arg(&harness).arg(&obj).arg(&lib).arg("-o").arg(&exe);
-        // The runtime member needs what an `aic build` executable links: the
-        // OpenSSL flags the compiler found with `pkg-config` (the runtime is
-        // built without TLS when it found none) and the platform libraries.
-        if let Ok(output) = Command::new("pkg-config")
-            .args(["--libs", "openssl"])
-            .output()
-        {
-            if output.status.success() {
-                link.args(String::from_utf8_lossy(&output.stdout).split_whitespace());
-            }
-        }
+        // The runtime member needs the libraries of the system. It needs no
+        // OpenSSL, because the module does not use TLS.
         if cfg!(target_os = "windows") {
             link.arg("-lws2_32").arg("-lbcrypt");
         } else {
@@ -20290,9 +20281,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 #[test]
 fn exec_tls_local_server_handshake_and_certificate_paths() {
-    let backend_enabled = tls_backend_enabled_for_tests();
-    let openssl_cli_available = openssl_cli_available_for_tests();
-    if backend_enabled && !openssl_cli_available {
+    if !(tls_backend_enabled_for_tests() && openssl_cli_available_for_tests()) {
         return;
     }
 
@@ -20331,13 +20320,6 @@ fn cert_failure(err: TlsError) -> Bool {
         CertificateExpired => true,
         HostnameMismatch => true,
         HandshakeFailed => true,
-        _ => false,
-    }
-}
-
-fn protocol_error(err: TlsError) -> Bool {
-    match err {
-        ProtocolError => true,
         _ => false,
     }
 }
@@ -20502,7 +20484,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     };
 
     let result = match tls_connect_addr(addr, insecure, 5000) {
-        Err(err) => if protocol_error(err) { 43 } else { 0 },
+        Err(_) => 0,
         Ok(stream) => score_connected(stream, addr, secure),
     };
     print_int(result);
@@ -20522,21 +20504,13 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     ];
     let (code, stdout, stderr) =
         compile_and_run_with_server_setup_and_args_and_input_and_env(src, &[], "", &envs, |root| {
-            if !(backend_enabled && openssl_cli_available) {
-                return None;
-            }
-
             generate_local_tls_cert(root);
             let mut server = spawn_local_tls_server(root, port, true);
             wait_for_local_tls_server(port, &mut server);
             Some(server)
         });
     assert_eq!(code, 0, "stderr={stderr}");
-    if backend_enabled && openssl_cli_available {
-        assert_eq!(stdout, "42\n", "stderr={stderr}");
-    } else {
-        assert_eq!(stdout, "43\n", "stderr={stderr}");
-    }
+    assert_eq!(stdout, "42\n", "stderr={stderr}");
 }
 
 /// Both ends show a certificate of an intermediate authority and trust only the root, so
@@ -20649,51 +20623,6 @@ fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs
         stdout,
         "server: connected\nclient: connected\ninvalid certificate\ninvalid certificate\n\
          protocol error\nprotocol error\nprotocol error\n",
-        "stderr={stderr}"
-    );
-}
-
-/// A build without OpenSSL reports `ProtocolError` before it uses the network, so a
-/// refused connection or a missing client does not hide the cause.
-#[test]
-fn exec_tls_without_openssl_is_a_protocol_error() {
-    let dir = tempdir().expect("tempdir");
-    let source = dir.path().join("main.aic");
-    let program = r#"
-import std.io;
-import std.net;
-import std.tls;
-
-fn show(result: Result[TlsStream, TlsError]) -> () effects { io } capabilities { io } {
-    match result {
-        Err(ProtocolError) => println_str("protocol error"),
-        Err(_) => println_str("another error"),
-        Ok(_) => println_str("connected"),
-    }
-}
-
-fn main() -> Int effects { io, net } capabilities { io, net } {
-    show(tls_connect_addr("127.0.0.1:1", default_tls_config(), 1000));
-    match tcp_listen("127.0.0.1:0") {
-        Ok(listener) => show(tls_accept_timeout(listener, default_tls_config(), 50)),
-        Err(_) => println_str("no listener"),
-    };
-    0
-}
-"#;
-    fs::write(&source, program).expect("write program");
-    // `pkg-config` finds no package in an empty folder.
-    let output = Command::new(support::aic())
-        .arg("run")
-        .arg(&source)
-        .env("PKG_CONFIG_LIBDIR", dir.path())
-        .env_remove("PKG_CONFIG_PATH")
-        .output()
-        .expect("run aic");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(
-        stdout, "protocol error\nprotocol error\n",
         "stderr={stderr}"
     );
 }
@@ -21399,6 +21328,9 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
 
 #[test]
 fn exec_tls_invalid_handle_paths_are_typed() {
+    if !tls_backend_enabled_for_tests() {
+        return;
+    }
     let src = r#"
 import std.io;
 import std.tls;
@@ -21736,6 +21668,9 @@ fn exec_postgres_tls_scram_replay_scenarios_are_deterministic() {
 
 #[test]
 fn exec_tls_httpbin_https_handshake_or_deterministic_fallback() {
+    if !tls_backend_enabled_for_tests() {
+        return;
+    }
     let src = r#"
 import std.io;
 import std.tls;

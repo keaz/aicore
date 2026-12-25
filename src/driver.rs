@@ -15,7 +15,7 @@ use crate::codegen::{
 };
 use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
 use crate::diagnostics::{
-    attach_line_columns, attach_positions, Diagnostic, Severity, SuggestedFix,
+    attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
 };
 use crate::ir;
 use crate::ir_builder;
@@ -23,7 +23,7 @@ use crate::machine_paths;
 use crate::ownership;
 use crate::package_loader;
 use crate::package_loader::{LoadOptions, Sources, ON_DISK};
-use crate::package_workflow::{native_link_config, NativeLinkConfig, PackageDiagnostic};
+use crate::package_workflow::{native_link_config, NativeLinkConfig};
 use crate::program_tests::{self, Additions};
 use crate::project_root::find_project_root;
 use crate::resolver::{self, Resolution};
@@ -157,6 +157,7 @@ impl FrontendOutput {
         let mut lowered = lower_runtime_asserts(&self.ir);
         (lowered.ownership.calls, lowered.ownership.borrows) =
             ownership::call_plan(&self.ir, &self.typecheck, &exported);
+        lowered.ownership.exported = exported;
         lowered
     }
 }
@@ -293,7 +294,7 @@ fn run_frontend_passes(
 ) -> anyhow::Result<FrontendOutput> {
     let entry = match package_loader::resolve_entry_path(path) {
         // The load below reports the error of the manifest.
-        Err(err) if err.is::<PackageDiagnostic>() => path.join("aic.toml"),
+        Err(err) if err.is::<DiagnosticError>() => path.join("aic.toml"),
         entry => entry?,
     };
     let file = machine_paths::canonical_machine_path(&entry);

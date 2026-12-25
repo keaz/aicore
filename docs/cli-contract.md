@@ -260,7 +260,7 @@ Stable `pkg` flags include:
 
 Stable `build` flags include:
 
-- `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`)
+- `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`; `exe` and `lib` need OpenSSL and `pkg-config` when the program opens TLS connections, else `E5040`)
 - `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`)
 - `--debug-info`
 - `--release` (defaults optimization level to `O2`)

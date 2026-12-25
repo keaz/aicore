@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 
 use sha2::{Digest, Sha256};
@@ -3422,6 +3423,38 @@ fn main() -> Int {
     assert!(main.contains("call i64 @aic_take(i8 0)"), "{main}");
     assert!(!main.contains("void %"), "{main}");
     assert!(!main.contains("alloca void"), "{main}");
+}
+
+/// `TLS_STREAM_MAKERS` decides if a program needs OpenSSL, so it has to name each function of the
+/// runtime that a module can call for a stream.
+#[test]
+fn the_functions_that_make_a_tls_stream_are_all_known() {
+    let runtime = runtime_c_source();
+    let mut makers = BTreeSet::from(["aic_rt_tls_adopt"]);
+    loop {
+        let before = makers.len();
+        for body in runtime.split("\n}\n") {
+            // The last line without an indent starts the function.
+            let head = body.rmatch_indices("\n").find_map(|(at, _)| {
+                let line = body[at + 1..].lines().next()?;
+                let start = line.strip_prefix("static ").unwrap_or(line);
+                start.strip_prefix("int64_t ")?.split_once('(')
+            });
+            let Some((name, _)) = head else { continue };
+            let calls = |maker: &&str| body.matches(&format!(" {maker}(")).count();
+            if makers
+                .iter()
+                .any(|maker| *maker != name && calls(maker) > 0)
+            {
+                makers.insert(name);
+            }
+        }
+        if makers.len() == before {
+            break;
+        }
+    }
+    makers.retain(|name| runtime.contains(&format!("\nint64_t {name}(")));
+    assert_eq!(makers, BTreeSet::from(super::TLS_STREAM_MAKERS));
 }
 
 /// Builds the program `harness` from `source`, which includes `runtime.c`.

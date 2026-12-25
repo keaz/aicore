@@ -10,7 +10,7 @@ This guide defines the implementation workflow for contributors working in this 
 - `clang` in `PATH`
 - `make`
 - `python3`
-- OpenSSL 3 or 4 and `pkg-config`; without them, the TLS tests check nothing
+- OpenSSL 3 or 4 and `pkg-config`; without them, the TLS tests are left out, and the examples with TLS do not build
 - `z3` 5.5.0 for `make solver-check` (optional)
 
 [Local machine setup](./local-machine-setup.md#1-prerequisites) has the commands to install them.

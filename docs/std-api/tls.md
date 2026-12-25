@@ -319,7 +319,11 @@ fn main() -> Int effects { net, fs } capabilities { net, fs } {
 
 ## OpenSSL Versions and Host Name Verification
 
-The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `aic` compiles a program. Without it, `std.tls` APIs return `TlsError::ProtocolError`.
+The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `aic` compiles a program. Without it, `aic build`, `aic run` and `aic test` stop with the error `E5040`.
+
+Only a program that can open a TLS connection needs OpenSSL. `aic` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout` or `tls_accept_stream`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
+
+A program that opens TLS connections loads the shared libraries of OpenSSL (`libssl` and `libcrypto`) when it starts. A computer that runs the program needs the same major version of OpenSSL at the place where the program looks for it. `otool -L <program>` on macOS and `readelf -d <program>` on Linux show the names.
 
 | OpenSSL | Status | Evidence |
 |---|---|---|
@@ -370,7 +374,6 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `tls_async_cancel_*` causes subsequent waits on the cancelled op to resolve as `TlsError::Cancelled`.
 - Re-waiting a consumed TLS async op returns `TlsError::ProtocolError`.
 - The last copy of an operation ends it. Data that a receive got already goes back into the stream: [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves).
-- On builds without TLS backend support, async and sync `std.tls` APIs return `TlsError::ProtocolError`.
 - Runnable async submit/wait usage example: `examples/io/tls_async_submit_wait.aic`.
 - Certificate metadata APIs (`tls_peer_subject`, `tls_peer_issuer`, `tls_peer_fingerprint_sha256`, `tls_peer_san_entries`) provide generic primitives for external pinning/policy libraries.
 - `tls_peer_san_entries` returns an empty vector when SAN is absent; unsupported runtime metadata paths map to `TlsError::ProtocolError`.

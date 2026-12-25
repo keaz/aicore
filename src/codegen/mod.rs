@@ -13,7 +13,7 @@ use crate::ast::{
     decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, UnaryOp, DEREF_FIELD,
     DISCARD_BINDING, REFERENCE_FIELD,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::ir;
 use crate::ownership::ParamMode;
 use crate::projection;
@@ -66,6 +66,7 @@ mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_traits;
+mod reach;
 mod unwind;
 
 #[cfg(test)]
@@ -2656,7 +2657,6 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_obj_path = work_dir.join("runtime.o");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
     let runtime_flags = runtime_compile_flags(runtime, can_unwind);
-    let tls_flags = runtime_tls_compile_flags();
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
     if wasm_target || runtime.check_leaks || runtime.asan {
@@ -2685,6 +2685,15 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         unwind::without_cleanup(&llvm_to_compile)
     };
 
+    let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
+    let tls_user = match has_runtime {
+        true => reach::first_user_of(&llvm_to_compile, &TLS_STREAM_MAKERS),
+        false => None,
+    };
+    let tls_flags = match tls_user {
+        Some(user) => openssl_flags(user)?,
+        None => RuntimeTlsCompileFlags::without_openssl(),
+    };
     fs::write(&ll_path, llvm_to_compile)?;
     if !wasm_target {
         fs::write(&runtime_path, runtime_c_source())?;
@@ -2948,47 +2957,69 @@ struct RuntimeTlsCompileFlags {
     link_flags: Vec<String>,
 }
 
-fn runtime_tls_compile_flags() -> RuntimeTlsCompileFlags {
-    match probe_pkg_config_flags("openssl") {
-        Some((cflags, link_flags)) => RuntimeTlsCompileFlags {
-            define_flag: "-DAIC_RT_TLS_OPENSSL=1".to_string(),
-            cflags,
-            link_flags,
-        },
-        None => RuntimeTlsCompileFlags {
+impl RuntimeTlsCompileFlags {
+    fn without_openssl() -> Self {
+        Self {
             define_flag: "-DAIC_RT_TLS_OPENSSL=0".to_string(),
             cflags: Vec::new(),
             link_flags: Vec::new(),
-        },
+        }
     }
 }
 
-fn probe_pkg_config_flags(package: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let cflags_output = Command::new("pkg-config")
-        .arg("--cflags")
-        .arg(package)
-        .output()
-        .ok()?;
-    if !cflags_output.status.success() {
-        return None;
+/// The functions of the runtime that make a TLS stream. A program that reaches
+/// none of them has no stream, so its runtime needs no OpenSSL: the other
+/// functions only find out that there is no stream.
+const TLS_STREAM_MAKERS: [&str; 5] = [
+    "aic_rt_tls_accept",
+    "aic_rt_tls_accept_stream",
+    "aic_rt_tls_connect",
+    "aic_rt_tls_connect_addr",
+    "aic_rt_tls_connect_timeout",
+];
+
+/// The flags for a runtime with OpenSSL. `user` is the function of the module
+/// that needs it.
+fn openssl_flags(user: &str) -> anyhow::Result<RuntimeTlsCompileFlags> {
+    let flags = pkg_config_flags("--cflags", "openssl")
+        .and_then(|cflags| Ok((cflags, pkg_config_flags("--libs", "openssl")?)));
+    match flags {
+        Ok((cflags, link_flags)) => Ok(RuntimeTlsCompileFlags {
+            define_flag: "-DAIC_RT_TLS_OPENSSL=1".to_string(),
+            cflags,
+            link_flags,
+        }),
+        Err(reason) => {
+            let user = user.strip_prefix("aic_").unwrap_or(user);
+            let message = format!("the program uses `{user}`, which needs OpenSSL: {reason}");
+            let install = "install OpenSSL and `pkg-config`: `brew install openssl pkgconf` on \
+                           macOS, `apt-get install libssl-dev pkg-config` on Debian and Ubuntu";
+            let search = "when OpenSSL is installed, add the folder of its `openssl.pc` to \
+                          `PKG_CONFIG_PATH`; `pkg-config --modversion openssl` has to print a version";
+            let mut diagnostic =
+                Diagnostic::error("E5040", message, "", crate::span::Span::new(0, 0))
+                    .with_help(install)
+                    .with_help(search);
+            // It is about the whole program and this computer.
+            diagnostic.spans.clear();
+            Err(DiagnosticError::from(diagnostic).into())
+        }
     }
-    let link_output = Command::new("pkg-config")
-        .arg("--libs")
-        .arg(package)
-        .output()
-        .ok()?;
-    if !link_output.status.success() {
-        return None;
+}
+
+fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
+    let output = Command::new("pkg-config").arg(kind).arg(package).output();
+    match output {
+        Ok(output) if output.status.success() => Ok(String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()),
+        Ok(_) => Err(format!("`pkg-config` finds no package `{package}`")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err("`pkg-config` is not in `PATH`".to_string())
+        }
+        Err(error) => Err(format!("`pkg-config` does not start: {error}")),
     }
-    let cflags = String::from_utf8_lossy(&cflags_output.stdout)
-        .split_whitespace()
-        .map(|part| part.to_string())
-        .collect::<Vec<_>>();
-    let link_flags = String::from_utf8_lossy(&link_output.stdout)
-        .split_whitespace()
-        .map(|part| part.to_string())
-        .collect::<Vec<_>>();
-    Some((cflags, link_flags))
 }
 
 /// Gives an `obj` or `lib` artifact its own weak `aic_rt_panic` when the

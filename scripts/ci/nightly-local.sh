@@ -9,7 +9,7 @@ logs=$PWD/target/nightly-logs; mkdir -p "$logs"
 echo "RUN $(uname -s) $(uname -m) commit $(git rev-parse --short HEAD) (asked: $commit) seeds $first+$count start $(date '+%F %T')"
 [ "$(git rev-parse HEAD)" = "$(git rev-parse "$commit^{commit}")" ] || { echo "RED wrong commit"; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "RED changed files"; exit 1; }
-# Without OpenSSL, `aic` builds programs without TLS, and the TLS tests check nothing.
+# Without OpenSSL, programs with TLS do not build, and the TLS tests are left out.
 pkg-config --exists openssl || { echo "RED pkg-config finds no openssl"; exit 1; }
 failed=
 step() {

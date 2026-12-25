@@ -790,9 +790,10 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4021`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
+| `E5040` | a program with TLS and no OpenSSL at build time |
 | `E6008` | warning for an unused result (no issue); an error with [#550] (2.10) |
 | `E6009` | [#550] (2.10): an unused `Result` of a call with effects |
-| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5040`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 

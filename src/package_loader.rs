@@ -3,10 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::ast;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::impl_heads;
 use crate::machine_paths;
-use crate::package_workflow::{resolve_dependency_context, PackageDiagnostic, PackageOptions};
+use crate::package_workflow::{resolve_dependency_context, PackageOptions};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
@@ -73,8 +73,8 @@ pub fn load_entry_with_sources(
     sources: &Sources,
 ) -> anyhow::Result<PackageLoadResult> {
     match load(input, options, sources) {
-        Err(err) => match err.downcast::<PackageDiagnostic>() {
-            Ok(PackageDiagnostic(diagnostic)) => Ok(PackageLoadResult {
+        Err(err) => match err.downcast::<DiagnosticError>() {
+            Ok(DiagnosticError(diagnostic)) => Ok(PackageLoadResult {
                 diagnostics: vec![*diagnostic],
                 ..PackageLoadResult::default()
             }),

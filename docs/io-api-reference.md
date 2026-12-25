@@ -858,7 +858,7 @@ Notes:
 - `tls_accept_stream` makes the handshake as a server on a connection of `tcp_accept`. A server for more than one client calls it in a task of the connection, so a client that sends nothing holds only its own task: [server example](std-api/tls.md#server-example-many-clients).
 - `tls_connect_timeout` makes the handshake as a client on an open connection, with a limit. `tls_connect`, `tls_upgrade` and `tls_connect_with_config` have none.
 - A handshake that the other side ends gives `TlsError::ConnectionClosed`.
-- A stream or listener that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is only for a wrong argument or configuration, and for a build without TLS.
+- A stream or listener that the program closed gives `TlsError::ConnectionClosed`. `TlsError::ProtocolError` is only for a wrong argument or configuration.
 - `tls_recv_exact*` and `tls_recv_framed*` take everything or nothing, as in `std.net`, and return `TlsError::Timeout` when the time is over. The functions of `ByteStream` do the same for both kinds of streams.
 - `tls_send_bytes` / `tls_recv_bytes` are the stable binary payload APIs for protocol clients.
 - `tls_send_timeout` / `tls_send_bytes_timeout` provide timeout-bounded TLS write APIs.
@@ -887,7 +887,7 @@ Notes:
 - `tls_peer_cn` extracts the peer certificate common name from the subject string.
 - Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
-- On platforms without TLS backend support, APIs return `TlsError::ProtocolError`.
+- A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
 - Scalar taxonomy artifact for prior wave baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/numeric-api-adoption-wave5.md` and `docs/numeric-api-adoption-wave5.json`.
 

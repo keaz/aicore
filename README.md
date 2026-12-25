@@ -592,7 +592,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | `std.net` async submit/wait/cancel/poll/wait-many/shutdown/pressure | Supported | Event-loop runtime is covered by execution tests and runnable examples (`examples/io/async_*`). |
 | `std.fs` async submit/wait/cancel/poll/wait-many/shutdown/pressure | Supported | Task-backed async filesystem handles are covered by execution tests and runnable examples (`examples/io/fs_async_*`). |
 | `await` submit bridge (`await Result[Async*Op, NetError|TlsError|FsError]`) | Supported | Lowered to reactor poll helpers for net/tls and task-join helpers for fs; covered by tests/examples. |
-| `std.tls` async submit/wait lifecycle | Supported | OpenSSL-backed builds report slot-backed active/occupied pressure snapshots, and execution tests cover timeout/cancel/poll/wait-many/shutdown paths; builds compiled without TLS backend support return typed `TlsError::ProtocolError`. |
+| `std.tls` async submit/wait lifecycle | Supported | OpenSSL-backed builds report slot-backed active/occupied pressure snapshots, and execution tests cover timeout/cancel/poll/wait-many/shutdown paths; a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. |
 | Windows `std.net` substrate | Partial | Windows CI smoke validates TCP loopback plus async accept/recv wait/cancel/shutdown client-transport paths; UDP/DNS/socket-tuning share the backend but are not yet covered by Windows smoke, and unsupported socket-option paths return typed `NetError::Io`. |
 | REST + async runtime on Windows | Partial | Shared net/async runtime backend and Windows smoke coverage exist for client-runtime paths, but REST/server-oriented async execution coverage remains primarily non-Windows. |
 
@@ -612,7 +612,7 @@ For full local installation and verification steps, see:
 - **clang** in `PATH` — used to compile emitted LLVM IR + runtime C shim
 - **make** — for local CI orchestration
 - **python3** — used by docs/schema checks
-- **OpenSSL** 3 or 4 and **pkg-config** — only for programs that use `std.tls`
+- **OpenSSL** 3 or 4 and **pkg-config** — only to compile programs that open TLS connections (`std.tls`)
 - **z3** 5.5.0 — optional, only for `aic check --solver`
 
 Install commands for macOS and Linux are in the [setup guide](docs/local-machine-setup.md#1-prerequisites).

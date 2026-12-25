@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::metrics::MetricsThresholds;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
@@ -134,7 +134,7 @@ pub fn read_workspace_manifest(workspace_root: &Path) -> anyhow::Result<Option<W
     let text = fs::read_to_string(&path)?;
     let shown = path.to_string_lossy();
     let manifest =
-        manifest::parse_workspace_manifest(&text, &shown).map_err(PackageDiagnostic::from)?;
+        manifest::parse_workspace_manifest(&text, &shown).map_err(DiagnosticError::from)?;
     Ok(Some(manifest))
 }
 
@@ -769,32 +769,13 @@ pub fn generate_and_write_lockfile(project_root: &Path) -> anyhow::Result<PathBu
     Ok(lock_path)
 }
 
-/// An error in a manifest, a lockfile or a workspace. The user has to fix the file, so
-/// a command reports the diagnostic and exits with 1; it is no internal error.
-#[derive(Debug, Clone)]
-pub struct PackageDiagnostic(pub Box<Diagnostic>);
-
-impl From<Diagnostic> for PackageDiagnostic {
-    fn from(diagnostic: Diagnostic) -> Self {
-        Self(Box::new(diagnostic))
-    }
-}
-
-impl std::fmt::Display for PackageDiagnostic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "error[{}]: {}", self.0.code, self.0.message)
-    }
-}
-
-impl std::error::Error for PackageDiagnostic {}
-
 /// The diagnostic in `err`, or the one that `otherwise` makes for another error.
 pub(crate) fn diagnostic_of(
     err: anyhow::Error,
     otherwise: impl FnOnce(anyhow::Error) -> Diagnostic,
 ) -> Diagnostic {
-    match err.downcast::<PackageDiagnostic>() {
-        Ok(PackageDiagnostic(diagnostic)) => *diagnostic,
+    match err.downcast::<DiagnosticError>() {
+        Ok(DiagnosticError(diagnostic)) => *diagnostic,
         Err(err) => otherwise(err),
     }
 }
@@ -802,17 +783,15 @@ pub(crate) fn diagnostic_of(
 pub fn generate_lockfile(project_root: &Path) -> anyhow::Result<Lockfile> {
     let project_root = canonical_or_self(project_root.to_path_buf());
     if let Some(workspace_root) = find_workspace_root(&project_root) {
-        if let Some(plan) =
-            workspace_build_plan(&workspace_root).map_err(PackageDiagnostic::from)?
-        {
+        if let Some(plan) = workspace_build_plan(&workspace_root).map_err(DiagnosticError::from)? {
             if project_root == workspace_root
                 || plan
                     .members
                     .iter()
                     .any(|member| member.root == project_root)
             {
-                let lock = generate_workspace_lockfile_from_plan(&plan)
-                    .map_err(PackageDiagnostic::from)?;
+                let lock =
+                    generate_workspace_lockfile_from_plan(&plan).map_err(DiagnosticError::from)?;
                 return Ok(lock);
             }
         }
@@ -832,8 +811,7 @@ pub fn read_manifest(project_root: &Path) -> anyhow::Result<Option<Manifest>> {
     }
     let text = fs::read_to_string(&path)?;
     let shown = message_path(written_root, &project_root, &path);
-    let manifest =
-        manifest::parse_manifest(&text, &path, &shown).map_err(PackageDiagnostic::from)?;
+    let manifest = manifest::parse_manifest(&text, &path, &shown).map_err(DiagnosticError::from)?;
     Ok(Some(manifest))
 }
 
@@ -891,7 +869,7 @@ fn read_lockfile(
     let text = fs::read_to_string(&path)?;
     let unusable = |message: String| {
         let diagnostic = Diagnostic::error("E2106", message, &shown(&path), Span::new(0, 0));
-        PackageDiagnostic::from(diagnostic.with_help("run `aic lock` to write the file again"))
+        DiagnosticError::from(diagnostic.with_help("run `aic lock` to write the file again"))
     };
     let mut lock = serde_json::from_str::<Lockfile>(&text)
         .map_err(|err| unusable(format!("the lockfile cannot be read: {err}")))?;

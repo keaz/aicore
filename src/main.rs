@@ -25,7 +25,7 @@ use aicore::context_query;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
-use aicore::diagnostics::{Diagnostic, Severity};
+use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
     diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
@@ -48,7 +48,6 @@ use aicore::package_registry::{
 use aicore::package_workflow::{
     compute_package_checksum_for_path, generate_and_write_lockfile, metrics_thresholds_for_input,
     native_link_config, workspace_build_plan, workspace_manifest_path, NativeLinkConfig,
-    PackageDiagnostic,
 };
 use aicore::parser;
 use aicore::patch_protocol::{self, PatchMode};
@@ -1045,8 +1044,8 @@ fn main() {
     };
     let exit = match result {
         Ok(code) => code,
-        Err(err) => match err.downcast_ref::<PackageDiagnostic>() {
-            Some(PackageDiagnostic(diagnostic)) => {
+        Err(err) => match err.downcast_ref::<DiagnosticError>() {
+            Some(DiagnosticError(diagnostic)) => {
                 eprint!("{}", diagnostics_pretty(std::slice::from_ref(diagnostic)));
                 EXIT_DIAGNOSTIC_ERROR
             }

@@ -10,7 +10,7 @@ Install these tools first:
 - `clang` available in `PATH`
 - `make`
 - `python3`
-- OpenSSL 3 or 4 with its headers, and `pkg-config`, for programs that use `std.tls`
+- OpenSSL 3 or 4 with its headers, and `pkg-config`, to compile programs that open TLS connections (`std.tls`)
 
 Install Rust with [rustup](https://rustup.rs). The commands for the other tools depend on the system.
 
@@ -39,7 +39,7 @@ python3 --version
 pkg-config --modversion openssl
 ```
 
-Without the last one, `aic` still builds and runs programs, but the functions of `std.tls` return `TlsError::ProtocolError`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
+Without the last one, `aic` still builds and runs programs that open no TLS connections. For the others, `aic build` stops with the error `E5040`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
 
 ### Optional: `z3`
 
@@ -155,9 +155,9 @@ export AIC_HOME="$HOME/.aic"
 export AIC_STD_ROOT="$HOME/.aic/toolchains/manual/std"
 ```
 
-### `std.tls` functions return `TlsError::ProtocolError`
+### `error[E5040]`: the program uses a function that needs OpenSSL
 
-`aic` found no OpenSSL when it compiled the program. If `pkg-config --modversion openssl` prints no version, install the packages from section 1. If OpenSSL is installed with Homebrew and `pkg-config` still does not find it, name its folder, and compile the program again:
+`aic` found no OpenSSL for a program that opens TLS connections. The message says if `pkg-config` or the package `openssl` is missing. If `pkg-config --modversion openssl` prints no version, install the packages from section 1. If OpenSSL is installed with Homebrew and `pkg-config` still does not find it, name its folder:
 
 ```bash
 export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"

@@ -194,6 +194,8 @@ pub struct Ownership {
     pub calls: CallModes,
     /// Where generated code borrows, from [`call_plan`] too.
     pub borrows: Borrows,
+    /// The functions that C code can call. An executable has none.
+    pub exported: BTreeSet<ir::SymbolId>,
     /// Set by [`Ownership::count_every_copy`].
     pub counts_every_copy: bool,
     /// A closure captured a reference, see [`check_captured_references`].
@@ -409,6 +411,7 @@ pub fn check(
         borrows: Borrows::default(),
         counts_every_copy: false,
         captures_references,
+        exported: BTreeSet::new(),
     };
     diagnostics
 }

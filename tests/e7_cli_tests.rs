@@ -704,9 +704,14 @@ struct DaemonHarness {
 
 impl DaemonHarness {
     fn spawn(cwd: &std::path::Path) -> Self {
+        Self::spawn_with_env(cwd, &[])
+    }
+
+    fn spawn_with_env(cwd: &std::path::Path, envs: &[(&str, &str)]) -> Self {
         let mut child = Command::new(support::aic())
             .arg("daemon")
             .current_dir(cwd)
+            .envs(envs.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -7001,6 +7006,155 @@ fn an_executable_needs_a_main_in_its_entry_file() {
     let codes = &answer["result"]["diagnostics"];
     assert_eq!(codes[0]["code"], "E5039", "{answer:#}");
     daemon.shutdown();
+}
+
+/// Two programs with `std.tls`. Only one of them can make a connection.
+fn write_programs_with_and_without_tls(folder: &std::path::Path) {
+    let connect = "import std.io;\nimport std.net;\nimport std.testing;\nimport std.tls;\n\
+         pub fn connects() -> Bool effects { net } capabilities { net } {\n\
+         \x20   match tls_connect_addr(\"127.0.0.1:1\", default_tls_config(), 100) {\n\
+         \x20       Ok(_) => true,\n        Err(_) => false,\n    }\n}\n";
+    let main = "fn main() -> Int effects { io, net } capabilities { io, net } {\n\
+                \x20   println_str(if connects() { \"connected\" } else { \"refused\" });\n    0\n}\n\
+                #[test]\nfn test_connects() -> () effects { net } capabilities { net } {\n\
+                \x20   assert_eq(connects(), false);\n}\n";
+    fs::write(folder.join("tls.aic"), format!("{connect}{main}")).expect("write tls.aic");
+    let main = "fn main() -> Int effects { io, net } capabilities { io, net } {\n\
+                \x20   let none: Option[TlsStream] = None();\n    match none {\n\
+                \x20       Some(stream) => match tls_version(stream) {\n\
+                \x20           Ok(_) => println_str(\"a version\"),\n\
+                \x20           Err(_) => println_str(\"an error\"),\n        },\n\
+                \x20       None => println_str(\"no stream\"),\n    };\n    0\n}\n";
+    let without = connect.replace("pub fn", "fn") + main;
+    fs::write(folder.join("plain.aic"), without).expect("write plain.aic");
+}
+
+/// The shared libraries that the system loads for a program.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn shared_libraries(program: &std::path::Path) -> String {
+    let (tool, option) = match cfg!(target_os = "macos") {
+        true => ("otool", "-L"),
+        false => ("readelf", "-d"),
+    };
+    let output = Command::new(tool).arg(option).arg(program).output();
+    let output = output.expect("list the libraries of a program");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn only_a_program_that_makes_tls_connections_loads_openssl() {
+    let folder = tempdir().expect("tempdir");
+    write_programs_with_and_without_tls(folder.path());
+    let libraries = |source: &str, envs: &[(&str, &str)]| {
+        let program = folder.path().join("program");
+        let args = ["build", source, "-o", "program"];
+        let output = run_aic_in_dir_with_env(folder.path(), &args, envs);
+        assert_eq!(output.status.code(), Some(0), "{source}: {output:?}");
+        let run = Command::new(&program).output().expect("run program");
+        let text = String::from_utf8_lossy(&run.stdout).into_owned();
+        (text, shared_libraries(&program))
+    };
+    let empty = folder.path().to_str().expect("folder");
+    let no_openssl = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
+    for envs in [&[][..], &no_openssl] {
+        let (text, libraries) = libraries("plain.aic", envs);
+        assert_eq!(text, "no stream\n");
+        assert!(!libraries.contains("libssl"), "{libraries}");
+        assert!(!libraries.contains("libcrypto"), "{libraries}");
+    }
+    let mut probe = Command::new("pkg-config");
+    let found = probe.args(["--exists", "openssl"]).status();
+    if found.is_ok_and(|status| status.success()) {
+        let (text, libraries) = libraries("tls.aic", &[]);
+        assert_eq!(text, "refused\n");
+        assert!(libraries.contains("libssl"), "{libraries}");
+        assert!(libraries.contains("libcrypto"), "{libraries}");
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_program_with_tls_does_not_build_without_openssl() {
+    let folder = tempdir().expect("tempdir");
+    write_programs_with_and_without_tls(folder.path());
+    let empty = folder.path().to_str().expect("folder");
+    let no_package = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
+    let aic = |args: &[&str], envs: &[(&str, &str)]| {
+        let output = run_aic_in_dir_with_env(folder.path(), args, envs);
+        // `aic test` has the error in its report, the others write it to stderr.
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text).into_owned();
+        (output.status.code(), text)
+    };
+
+    for args in [
+        &["build", "tls.aic", "-o", "tls"][..],
+        &["build", "tls.aic", "--artifact", "lib", "-o", "libtls.a"],
+        &["run", "tls.aic"],
+        &["run", "--profile", "tls.aic"],
+        &["test", "tls.aic"],
+    ] {
+        let (code, text) = aic(args, &no_package);
+        assert_eq!(code, Some(1), "{args:?} {text}");
+        for part in [
+            "error[E5040]: the program uses `tls_connect_addr`, which needs OpenSSL",
+            "`pkg-config` finds no package `openssl`",
+            "libssl-dev",
+        ] {
+            assert!(text.contains(part), "{args:?} {text}");
+        }
+    }
+    assert!(!folder.path().join("tls").exists());
+    // These need no runtime with TLS.
+    for args in [
+        &["check", "tls.aic"][..],
+        &["build", "tls.aic", "--artifact", "obj", "-o", "tls.o"],
+        &["build", "plain.aic", "--artifact", "obj", "-o", "plain.o"],
+    ] {
+        let (code, text) = aic(args, &no_package);
+        assert_eq!(code, Some(0), "{args:?} {text}");
+    }
+
+    let mut daemon = DaemonHarness::spawn_with_env(folder.path(), &no_package);
+    let answer = daemon.request(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "build",
+        "params": { "input": "tls.aic", "output": "tls" }
+    }));
+    assert_eq!(answer["result"]["has_errors"], true, "{answer:#}");
+    let found = &answer["result"]["diagnostics"];
+    assert_eq!(found[0]["code"], "E5040", "{answer:#}");
+    daemon.shutdown();
+
+    // Without `pkg-config` too. The compiler gets the place of `clang`.
+    let path = std::env::var_os("PATH").expect("PATH");
+    let mut folders = std::env::split_paths(&path).map(|folder| folder.join("clang"));
+    let clang = folders.find(|clang| clang.is_file()).expect("clang");
+    let clang = clang.to_str().expect("path of clang");
+    let (code, text) = aic(
+        &["build", "tls.aic"],
+        &[("PATH", empty), ("AIC_CLANG", clang)],
+    );
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("`pkg-config` is not in `PATH`"), "{text}");
+}
+
+/// A library starts at the functions that C code can call.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_library_needs_openssl_only_for_an_exported_function_that_uses_it() {
+    let folder = tempdir().expect("tempdir");
+    let library = "module m;\nimport std.net;\nimport std.tls;\n\
+                   pub fn twice(x: Int) -> Int { x * 2 }\n";
+    fs::write(folder.path().join("m.aic"), library).expect("write m.aic");
+    let empty = folder.path().to_str().expect("folder");
+    let args = ["build", "m.aic", "--artifact", "lib", "-o", "libm.a"];
+    let no_openssl = [("PKG_CONFIG_LIBDIR", empty), ("PKG_CONFIG_PATH", "")];
+    let output = run_aic_in_dir_with_env(folder.path(), &args, &no_openssl);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 
 #[test]
