@@ -1,8 +1,11 @@
-/// The `std.math` module provides standard-library `math` APIs.
+/// Functions for `Int` and `Float`: powers, roots, logarithms, angles, and rounding. No
+/// function of this module panics; outside of its domain a function gives a NaN.
 ///
 /// ## Example
 /// ```aic
 /// import std.math;
+///
+/// assert_eq(math.sqrt(9.0), 3.0);
 /// ```
 module std.math;
 
@@ -11,546 +14,131 @@ const PI: Float = 3.141592653589793;
 /// The nearest `Float` to the base of the natural logarithm.
 const E: Float = 2.718281828459045;
 
-/// `aic_math_abs_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_abs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `abs`.
 intrinsic fn aic_math_abs_intrinsic(x: Int) -> Int;
-
-/// `aic_math_abs_float_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_abs_float_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `abs_float`.
 intrinsic fn aic_math_abs_float_intrinsic(x: Float) -> Float;
-
-/// `aic_math_min_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_min_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `min`.
 intrinsic fn aic_math_min_intrinsic(a: Int, b: Int) -> Int;
-
-/// `aic_math_max_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_max_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `max`.
 intrinsic fn aic_math_max_intrinsic(a: Int, b: Int) -> Int;
-
-/// `aic_math_pow_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_pow_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `pow`.
 intrinsic fn aic_math_pow_intrinsic(base: Float, exp: Float) -> Float;
-
-/// `aic_math_sqrt_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_sqrt_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `sqrt`.
 intrinsic fn aic_math_sqrt_intrinsic(x: Float) -> Float;
-
-/// `aic_math_floor_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_floor_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `floor`.
 intrinsic fn aic_math_floor_intrinsic(x: Float) -> Int;
-
-/// `aic_math_ceil_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_ceil_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `ceil`.
 intrinsic fn aic_math_ceil_intrinsic(x: Float) -> Int;
-
-/// `aic_math_round_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_round_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `round`.
 intrinsic fn aic_math_round_intrinsic(x: Float) -> Int;
-
-/// `aic_math_log_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_log_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `log`.
 intrinsic fn aic_math_log_intrinsic(x: Float) -> Float;
-
-/// `aic_math_sin_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_sin_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `sin`.
 intrinsic fn aic_math_sin_intrinsic(x: Float) -> Float;
-
-/// `aic_math_cos_intrinsic` in `std.math`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.math` and call `aic_math_cos_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `cos`.
 intrinsic fn aic_math_cos_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `tan`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.tan(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_tan_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `asin`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.asin(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_asin_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `acos`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.acos(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_acos_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `atan`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.atan(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_atan_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `sinh`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.sinh(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_sinh_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `cosh`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.cosh(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_cosh_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `tanh`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.tanh(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_tanh_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `exp`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.exp(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_exp_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `log10`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.log10(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_log10_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `log2`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.log2(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_log2_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `cbrt`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.cbrt(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_cbrt_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `trunc`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.trunc(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_trunc_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `floor_float`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.floor_float(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_floor_float_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `ceil_float`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.ceil_float(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_ceil_float_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `round_float`.
-///
-/// ## Example
-/// ```aic
-/// let y = math.round_float(0.5);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_round_float_intrinsic(x: Float) -> Float;
-
 /// The runtime part of `atan2`.
-///
-/// ## Example
-/// ```aic
-/// let z = math.atan2(1.5, 2.0);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_atan2_intrinsic(y: Float, x: Float) -> Float;
-
 /// The runtime part of `hypot`.
-///
-/// ## Example
-/// ```aic
-/// let z = math.hypot(1.5, 2.0);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_hypot_intrinsic(x: Float, y: Float) -> Float;
-
 /// The runtime part of `rem`.
-///
-/// ## Example
-/// ```aic
-/// let z = math.rem(1.5, 2.0);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_rem_intrinsic(x: Float, y: Float) -> Float;
-
 /// The runtime part of `min_float`.
-///
-/// ## Example
-/// ```aic
-/// let z = math.min_float(1.5, 2.0);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_min_float_intrinsic(a: Float, b: Float) -> Float;
-
 /// The runtime part of `max_float`.
-///
-/// ## Example
-/// ```aic
-/// let z = math.max_float(1.5, 2.0);
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 intrinsic fn aic_math_max_float_intrinsic(a: Float, b: Float) -> Float;
 
-/// `abs` in `std.math`.
+/// The number without its sign. The smallest `Int` stays negative, because its positive number
+/// does not fit into an `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `abs` with module-specific arguments.
+/// assert_eq(math.abs(-3), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn abs(x: Int) -> Int {
     aic_math_abs_intrinsic(x)
 }
 
-/// `abs_float` in `std.math`.
+/// The number without its sign: `0.0` for `-0.0`, and infinity for both infinities.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `abs_float` with module-specific arguments.
+/// assert_eq(math.abs_float(-2.5), 2.5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn abs_float(x: Float) -> Float {
     aic_math_abs_float_intrinsic(x)
 }
 
-/// `min` in `std.math`.
+/// The smaller of two numbers. `min_float` is for `Float`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `min` with module-specific arguments.
+/// assert_eq(math.min(3, -7), -7);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn min(a: Int, b: Int) -> Int {
     aic_math_min_intrinsic(a, b)
 }
 
-/// `max` in `std.math`.
+/// The larger of two numbers. `max_float` is for `Float`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `max` with module-specific arguments.
+/// assert_eq(math.max(3, -7), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn max(a: Int, b: Int) -> Int {
     aic_math_max_intrinsic(a, b)
 }
 
-/// `pow` in `std.math`.
+/// `base` to the power of `exp`. It is `1.0` for the exponent `0.0`, infinity when the result
+/// is too large, and a NaN for a negative `base` with an `exp` that is not a whole number.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `pow` with module-specific arguments.
+/// assert_eq(math.pow(2.0, 10.0), 1024.0);
+/// assert(math.is_nan(math.pow(-8.0, 0.5)));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pow(base: Float, exp: Float) -> Float {
     aic_math_pow_intrinsic(base, exp)
 }
 
-/// `sqrt` in `std.math`.
+/// The square root, rounded to the nearest `Float`. It is a NaN for a negative number.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `sqrt` with module-specific arguments.
+/// assert_eq(math.sqrt(9.0), 3.0);
+/// assert(math.is_nan(math.sqrt(-1.0)));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn sqrt(x: Float) -> Float {
     aic_math_sqrt_intrinsic(x)
 }
@@ -560,14 +148,8 @@ fn sqrt(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.floor(-3.1) == -4;
+/// assert_eq(math.floor(-3.1), -4);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn floor(x: Float) -> Int {
     aic_math_floor_intrinsic(x)
 }
@@ -577,14 +159,8 @@ fn floor(x: Float) -> Int {
 ///
 /// ## Example
 /// ```aic
-/// math.ceil(3.1) == 4;
+/// assert_eq(math.ceil(3.1), 4);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn ceil(x: Float) -> Int {
     aic_math_ceil_intrinsic(x)
 }
@@ -594,63 +170,41 @@ fn ceil(x: Float) -> Int {
 ///
 /// ## Example
 /// ```aic
-/// math.round(-2.5) == -3;
+/// assert_eq(math.round(-2.5), -3);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn round(x: Float) -> Int {
     aic_math_round_intrinsic(x)
 }
 
-/// The natural logarithm, with the base `E`. It is negative infinity for `0.0`, and a NaN for
-/// a negative number. `log10` and `log2` have other bases.
+/// The natural logarithm, with the base `E`. It is negative infinity for `0.0`, and a NaN for a
+/// negative number. `log10` and `log2` have other bases.
 ///
 /// ## Example
 /// ```aic
-/// math.log(1.0) == 0.0;
+/// assert_eq(math.log(1.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn log(x: Float) -> Float {
     aic_math_log_intrinsic(x)
 }
 
-/// `sin` in `std.math`.
+/// The sine of an angle in radians. It is a NaN for an infinity.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `sin` with module-specific arguments.
+/// assert_eq(math.sin(0.0), 0.0);
+/// assert(math.abs_float(math.sin(math.PI / 2.0) - 1.0) < 1.0e-15);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn sin(x: Float) -> Float {
     aic_math_sin_intrinsic(x)
 }
 
-/// `cos` in `std.math`.
+/// The cosine of an angle in radians. It is a NaN for an infinity.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.math` and call `cos` with module-specific arguments.
+/// assert_eq(math.cos(0.0), 1.0);
+/// assert(math.abs_float(math.cos(math.PI) + 1.0) < 1.0e-15);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn cos(x: Float) -> Float {
     aic_math_cos_intrinsic(x)
 }
@@ -659,31 +213,19 @@ fn cos(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.tan(0.0) == 0.0;
+/// assert_eq(math.tan(0.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn tan(x: Float) -> Float {
     aic_math_tan_intrinsic(x)
 }
 
-/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose sine is `x`. A NaN when `x` is not
-/// from `-1.0` to `1.0`.
+/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose sine is `x`. A NaN when `x` is
+/// not from `-1.0` to `1.0`.
 ///
 /// ## Example
 /// ```aic
-/// math.asin(0.0) == 0.0;
+/// assert_eq(math.asin(0.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn asin(x: Float) -> Float {
     aic_math_asin_intrinsic(x)
 }
@@ -693,31 +235,19 @@ fn asin(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.acos(1.0) == 0.0;
+/// assert_eq(math.acos(1.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn acos(x: Float) -> Float {
     aic_math_acos_intrinsic(x)
 }
 
-/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose tangent is `x`. `atan2` knows the
-/// quadrant of a point too.
+/// The angle in radians, from `-PI / 2.0` to `PI / 2.0`, whose tangent is `x`. `atan2` knows
+/// the quadrant of a point too.
 ///
 /// ## Example
 /// ```aic
-/// math.atan(0.0) == 0.0;
+/// assert_eq(math.atan(0.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn atan(x: Float) -> Float {
     aic_math_atan_intrinsic(x)
 }
@@ -726,14 +256,8 @@ fn atan(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.sinh(0.0) == 0.0;
+/// assert_eq(math.sinh(0.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn sinh(x: Float) -> Float {
     aic_math_sinh_intrinsic(x)
 }
@@ -742,14 +266,8 @@ fn sinh(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.cosh(0.0) == 1.0;
+/// assert_eq(math.cosh(0.0), 1.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn cosh(x: Float) -> Float {
     aic_math_cosh_intrinsic(x)
 }
@@ -758,14 +276,8 @@ fn cosh(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.tanh(0.0) == 0.0;
+/// assert_eq(math.tanh(0.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn tanh(x: Float) -> Float {
     aic_math_tanh_intrinsic(x)
 }
@@ -775,30 +287,19 @@ fn tanh(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.exp(0.0) == 1.0;
+/// assert_eq(math.exp(0.0), 1.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn exp(x: Float) -> Float {
     aic_math_exp_intrinsic(x)
 }
 
-/// The logarithm with the base 10. Negative infinity for `0.0`, and a NaN for a negative number.
+/// The logarithm with the base 10. Negative infinity for `0.0`, and a NaN for a negative
+/// number.
 ///
 /// ## Example
 /// ```aic
-/// math.log10(1000.0) == 3.0;
+/// assert_eq(math.log10(1000.0), 3.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn log10(x: Float) -> Float {
     aic_math_log10_intrinsic(x)
 }
@@ -807,14 +308,8 @@ fn log10(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.log2(8.0) == 3.0;
+/// assert_eq(math.log2(8.0), 3.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn log2(x: Float) -> Float {
     aic_math_log2_intrinsic(x)
 }
@@ -823,14 +318,8 @@ fn log2(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.cbrt(-27.0) == -3.0;
+/// assert(math.abs_float(math.cbrt(-27.0) + 3.0) < 1.0e-15);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn cbrt(x: Float) -> Float {
     aic_math_cbrt_intrinsic(x)
 }
@@ -839,14 +328,8 @@ fn cbrt(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.trunc(-3.9) == -3.0;
+/// assert_eq(math.trunc(-3.9), -3.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn trunc(x: Float) -> Float {
     aic_math_trunc_intrinsic(x)
 }
@@ -855,14 +338,8 @@ fn trunc(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.floor_float(1e30) == 1e30;
+/// assert_eq(math.floor_float(1e30), 1e30);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn floor_float(x: Float) -> Float {
     aic_math_floor_float_intrinsic(x)
 }
@@ -871,14 +348,8 @@ fn floor_float(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.ceil_float(3.1) == 4.0;
+/// assert_eq(math.ceil_float(3.1), 4.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn ceil_float(x: Float) -> Float {
     aic_math_ceil_float_intrinsic(x)
 }
@@ -888,14 +359,8 @@ fn ceil_float(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.round_float(1e30) == 1e30;
+/// assert_eq(math.round_float(1e30), 1e30);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn round_float(x: Float) -> Float {
     aic_math_round_float_intrinsic(x)
 }
@@ -905,14 +370,8 @@ fn round_float(x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.atan2(0.0, 1.0) == 0.0;
+/// assert_eq(math.atan2(0.0, 1.0), 0.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn atan2(y: Float, x: Float) -> Float {
     aic_math_atan2_intrinsic(y, x)
 }
@@ -922,31 +381,19 @@ fn atan2(y: Float, x: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.hypot(3.0, 4.0) == 5.0;
+/// assert_eq(math.hypot(3.0, 4.0), 5.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn hypot(x: Float, y: Float) -> Float {
     aic_math_hypot_intrinsic(x, y)
 }
 
-/// The remainder of `x / y`, with the sign of `x`, as `%` has it for integers. The result is exact.
-/// A NaN when `y` is `0.0` or `x` is infinite.
+/// The remainder of `x / y`, with the sign of `x`, as `%` has it for integers. The result is
+/// exact. A NaN when `y` is `0.0` or `x` is infinite.
 ///
 /// ## Example
 /// ```aic
-/// math.rem(-17.0, 5.0) == -2.0;
+/// assert_eq(math.rem(-17.0, 5.0), -2.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn rem(x: Float, y: Float) -> Float {
     aic_math_rem_intrinsic(x, y)
 }
@@ -956,14 +403,8 @@ fn rem(x: Float, y: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.min_float(1.5, -2.0) == -2.0;
+/// assert_eq(math.min_float(1.5, -2.0), -2.0);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn min_float(a: Float, b: Float) -> Float {
     aic_math_min_float_intrinsic(a, b)
 }
@@ -973,47 +414,30 @@ fn min_float(a: Float, b: Float) -> Float {
 ///
 /// ## Example
 /// ```aic
-/// math.max_float(1.5, -2.0) == 1.5;
+/// assert_eq(math.max_float(1.5, -2.0), 1.5);
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn max_float(a: Float, b: Float) -> Float {
     aic_math_max_float_intrinsic(a, b)
 }
 
-/// Whether `x` is a NaN ("not a number"), such as the result of `sqrt(-1.0)`. A NaN is not equal
-/// to itself, so `==` cannot find it.
+/// Whether `x` is a NaN ("not a number"), such as the result of `sqrt(-1.0)`. A NaN is not
+/// equal to itself, so `==` cannot find it.
 ///
 /// ## Example
 /// ```aic
-/// math.is_nan(math.sqrt(-1.0));
+/// assert(math.is_nan(math.sqrt(-1.0)));
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn is_nan(x: Float) -> Bool {
     x != x
 }
 
-/// Whether `x` is positive or negative infinity, such as the result of `1.0 / 0.0`. A NaN is not.
+/// Whether `x` is positive or negative infinity, such as the result of `1.0 / 0.0`. A NaN is
+/// not.
 ///
 /// ## Example
 /// ```aic
-/// math.is_infinite(math.exp(1000.0));
+/// assert(math.is_infinite(math.exp(1000.0)));
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// Returns no error.
 fn is_infinite(x: Float) -> Bool {
     x == x && x - x != 0.0
 }

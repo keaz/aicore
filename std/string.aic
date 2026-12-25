@@ -1,8 +1,17 @@
-/// The `std.string` module provides standard-library `string` APIs.
+/// Functions for `String`, which holds UTF-8 text, and the conversions between text, numbers
+/// and bytes.
+///
+/// `substring`, `char_at` and `s[i]` count characters. `len`, `index_of` and `last_index_of`
+/// count bytes; `byte_substring` of `std.bytes` takes such an index.
+///
+/// A function that cannot make its result panics with
+/// `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`: `repeat` for a negative count.
 ///
 /// ## Example
 /// ```aic
 /// import std.string;
+///
+/// assert_eq(string.trim("  tea "), "tea");
 /// ```
 module std.string;
 
@@ -11,108 +20,72 @@ import std.option;
 import std.result;
 import std.vec;
 
-/// `Bytes` is a `struct` in `std.string`.
+/// Bytes that do not have to be UTF-8 text. `bytes_to_string` checks them.
 ///
 /// ## Example
 /// ```aic
-/// // Use `Bytes` through `std.string` APIs.
+/// let bytes = string.string_to_bytes("tea");
+/// assert(string.is_valid_utf8(bytes));
 /// ```
 struct Bytes {
     data: String,
 }
 
-/// `EncodingError` is a `enum` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Use `EncodingError` through `std.string` APIs.
-/// ```
+/// Why bytes are no text.
 enum EncodingError {
-    /// `InvalidSequence` enum variant.
+    /// The bytes are not valid UTF-8.
     InvalidSequence,
-    /// `UnsupportedEncoding` enum variant.
+    /// The encoding is not known. No function of `std` returns it.
     UnsupportedEncoding,
-    /// `BufferTooSmall` enum variant.
+    /// The result does not fit into the given space. No function of `std` returns it.
     BufferTooSmall,
 }
 
-/// Runtime failure model for string-producing intrinsics:
-///
-/// - `substring`, `byte_substring`, `trim`, `trim_start`, `trim_end`, `to_upper`,
-///   `to_lower`, `replace`, `repeat`, `bytes_to_string_lossy`, `join`, and `format`
-///   panic for invalid runtime input and allocation/overflow failures.
-/// - Panic diagnostics are deterministic and machine-consumable:
-///   `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`.
-/// - Valid empty results (for example `substring("abc", 2, 2)` or `repeat("x", 0)`)
-///   still return `""`.
+/// The runtime part of `len`.
+intrinsic fn aic_string_len_intrinsic(s: String) -> Int;
 
-/// `aic_string_len_intrinsic` in `std.string`.
+/// The number of bytes of the UTF-8 text, as in `byte_count`. Use `char_count` for the number
+/// of characters, which is the limit for the indexes of `substring`, `char_at` and `s[i]`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `aic_string_len_intrinsic` with module-specific arguments.
+/// assert_eq(string.len("tea"), 3);
+/// assert_eq(string.len("é"), 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_string_len_intrinsic(s: String) -> Int;
-
-/// Return string length in bytes (the size of the UTF-8 encoding); the
-/// same as `byte_count`. Indexes of `substring`, `char_at` and `s[i]`
-/// count characters: use `char_count` for their bound.
 fn len(s: String) -> Int {
     aic_string_len_intrinsic(s)
 }
 
-/// `byte_count` returns the number of bytes of the UTF-8 encoding.
+/// The number of bytes of the UTF-8 text.
 ///
 /// ## Example
 /// ```aic
-/// // `string.byte_count("héllo")` is 6.
+/// assert_eq(string.byte_count("héllo"), 6);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_count(s: String) -> Int {
     aic_string_len_intrinsic(s)
 }
 
-/// `char_count` returns the number of characters (Unicode scalar values),
-/// the bound of the character indexes `substring` and `char_at` use.
+/// The number of characters (Unicode scalar values), which is the limit for the indexes of
+/// `substring` and `char_at`. A letter with a combining accent counts as two.
 ///
 /// ## Example
 /// ```aic
-/// // `string.char_count("héllo")` is 5.
+/// assert_eq(string.char_count("héllo"), 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn char_count(s: String) -> Int {
     vec_len(chars(s))
 }
 
-/// `compare` orders two strings byte-wise (the order of `<` on strings,
-/// which keeps Unicode code point order): negative, 0 or positive.
+/// The order of two strings by their bytes, as with `<`: -1, 0 or 1. It is the order of the
+/// Unicode code points, so `"Z"` is before `"a"`.
 ///
 /// ## Example
 /// ```aic
-/// // `string.compare("apple", "banana")` is negative.
+/// assert_eq(string.compare("apple", "banana"), -1);
+/// assert_eq(string.compare("a", "Z"), 1);
+/// assert_eq(string.compare("tea", "tea"), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn compare(a: String, b: String) -> Int {
     if a < b {
         -1
@@ -123,403 +96,89 @@ fn compare(a: String, b: String) -> Int {
     }
 }
 
-/// Return true when the string is empty.
+/// `true` for a string without a character. A space is a character.
+///
+/// ## Example
+/// ```aic
+/// assert(string.is_empty(""));
+/// assert(!string.is_empty(" "));
+/// ```
 fn is_empty(s: String) -> Bool {
     aic_string_len_intrinsic(s) == 0
 }
 
-/// `aic_string_contains_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_contains_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `contains`.
 intrinsic fn aic_string_contains_intrinsic(haystack: String, needle: String) -> Bool;
-
-/// `aic_string_starts_with_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_starts_with_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `starts_with`.
 intrinsic fn aic_string_starts_with_intrinsic(s: String, prefix: String) -> Bool;
-
-/// `aic_string_ends_with_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_ends_with_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `ends_with`.
 intrinsic fn aic_string_ends_with_intrinsic(s: String, suffix: String) -> Bool;
-
-/// `aic_string_index_of_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_index_of_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `index_of`.
 intrinsic fn aic_string_index_of_intrinsic(s: String, needle: String) -> Option[Int];
-
-/// `aic_string_last_index_of_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_last_index_of_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `last_index_of`.
 intrinsic fn aic_string_last_index_of_intrinsic(s: String, needle: String) -> Option[Int];
-
-/// `aic_string_substring_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_substring_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `substring`.
 intrinsic fn aic_string_substring_intrinsic(s: String, start: Int, end: Int) -> String;
-
-/// `aic_string_char_at_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_char_at_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `char_at`.
 intrinsic fn aic_string_char_at_intrinsic(s: String, index: Int) -> Option[String];
-
-/// `aic_string_split_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_split_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `split`.
 intrinsic fn aic_string_split_intrinsic(s: String, delimiter: String) -> Vec[String];
-
-/// `aic_string_split_first_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_split_first_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `split_first`.
 intrinsic fn aic_string_split_first_intrinsic(s: String, delimiter: String) -> Option[Vec[String]];
-
-/// `aic_string_trim_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_trim_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `trim`.
 intrinsic fn aic_string_trim_intrinsic(s: String) -> String;
-
-/// `aic_string_trim_start_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_trim_start_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `trim_start`.
 intrinsic fn aic_string_trim_start_intrinsic(s: String) -> String;
-
-/// `aic_string_trim_end_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_trim_end_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `trim_end`.
 intrinsic fn aic_string_trim_end_intrinsic(s: String) -> String;
-
-/// `aic_string_to_upper_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_to_upper_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `to_upper`.
 intrinsic fn aic_string_to_upper_intrinsic(s: String) -> String;
-
-/// `aic_string_to_lower_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_to_lower_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `to_lower`.
 intrinsic fn aic_string_to_lower_intrinsic(s: String) -> String;
-
-/// `aic_string_replace_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_replace_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `replace`.
 intrinsic fn aic_string_replace_intrinsic(s: String, from: String, to: String) -> String;
-
-/// `aic_string_repeat_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_repeat_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `repeat`.
 intrinsic fn aic_string_repeat_intrinsic(s: String, count: Int) -> String;
-
-/// `aic_string_parse_int_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_parse_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `parse_int`.
 intrinsic fn aic_string_parse_int_intrinsic(s: String) -> Result[Int, String];
-
-/// `aic_string_parse_float_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_parse_float_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `parse_float`.
 intrinsic fn aic_string_parse_float_intrinsic(s: String) -> Result[Float, String];
-
-/// `aic_string_int_to_string_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_int_to_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `int_to_string`.
 intrinsic fn aic_string_int_to_string_intrinsic(n: Int) -> String;
-
-/// `aic_string_float_to_string_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_float_to_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `float_to_string`.
 intrinsic fn aic_string_float_to_string_intrinsic(v: Float) -> String;
-
-/// `aic_string_bool_to_string_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_bool_to_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `bool_to_string`.
 intrinsic fn aic_string_bool_to_string_intrinsic(b: Bool) -> String;
-
-/// `aic_string_is_valid_utf8_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_is_valid_utf8_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_valid_utf8`.
 intrinsic fn aic_string_is_valid_utf8_intrinsic(data: String) -> Bool;
-
-/// `aic_string_is_ascii_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_is_ascii_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_ascii`.
 intrinsic fn aic_string_is_ascii_intrinsic(s: String) -> Bool;
-
-/// `aic_string_bytes_to_string_lossy_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_bytes_to_string_lossy_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `bytes_to_string_lossy`.
 intrinsic fn aic_string_bytes_to_string_lossy_intrinsic(data: String) -> String;
-
-/// `aic_string_join_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_join_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `join`.
 intrinsic fn aic_string_join_intrinsic(parts: Vec[String], separator: String) -> String;
-
-/// `aic_string_format_intrinsic` in `std.string`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.string` and call `aic_string_format_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `format`.
 intrinsic fn aic_string_format_intrinsic(template: String, args: Vec[String]) -> String;
 
-/// `string_to_bytes` in `std.string`.
+/// The bytes of the UTF-8 text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `string_to_bytes` with module-specific arguments.
+/// let bytes = string.string_to_bytes("é");
+/// assert_eq(string.len(bytes.data), 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn string_to_bytes(s: String) -> Bytes {
     Bytes { data: s }
 }
 
-/// `bytes_to_string` in `std.string`.
+/// The text of bytes in UTF-8. Bytes that are not valid UTF-8 are the error `InvalidSequence`;
+/// `bytes_to_string_lossy` replaces them.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `bytes_to_string` with module-specific arguments.
+/// let text = string.bytes_to_string(string.string_to_bytes("tea"));
+/// assert(match text { Ok(value) => value == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn bytes_to_string(data: Bytes) -> Result[String, EncodingError] {
     if aic_string_is_valid_utf8_intrinsic(data.data) {
         let out: Result[String, EncodingError] = Ok(data.data);
@@ -530,457 +189,332 @@ fn bytes_to_string(data: Bytes) -> Result[String, EncodingError] {
     }
 }
 
-/// `bytes_to_string_lossy` in `std.string`.
+/// The text of bytes in UTF-8. The character U+FFFD replaces each part that is not valid.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `bytes_to_string_lossy` with module-specific arguments.
+/// import std.bytes;
+///
+/// let cut = Bytes { data: bytes.byte_substring("é!", 1, 3) };
+/// assert_eq(string.bytes_to_string_lossy(cut), "\u{fffd}!");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn bytes_to_string_lossy(data: Bytes) -> String {
     aic_string_bytes_to_string_lossy_intrinsic(data.data)
 }
 
-/// `is_valid_utf8` in `std.string`.
+/// Tells whether the bytes are valid UTF-8. No bytes are valid too.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `is_valid_utf8` with module-specific arguments.
+/// import std.bytes;
+///
+/// assert(string.is_valid_utf8(string.string_to_bytes("é")));
+/// let half = Bytes { data: bytes.byte_substring("é", 0, 1) };
+/// assert(!string.is_valid_utf8(half));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_valid_utf8(data: Bytes) -> Bool {
     aic_string_is_valid_utf8_intrinsic(data.data)
 }
 
-/// `byte_length` in `std.string`.
+/// The number of bytes of the UTF-8 text, as in `byte_count`. `std.bytes` has functions that
+/// take a byte index: `byte_substring`, `byte_slice` and `byte_at`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `byte_length` with module-specific arguments.
+/// assert_eq(string.byte_length("€"), 3);
 /// ```
-///
-/// Returns the UTF-8 byte length. For explicit byte-offset slicing/indexing,
-/// use `std.bytes.from_string(...)` with `std.bytes.byte_slice(...)` and
-/// `std.bytes.byte_at(...)`.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_length(s: String) -> Int {
     aic_string_len_intrinsic(s)
 }
 
-/// `is_ascii` in `std.string`.
+/// Tells whether each character is one of the 128 ASCII characters. The empty string is ASCII.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `is_ascii` with module-specific arguments.
+/// assert(string.is_ascii("tea"));
+/// assert(!string.is_ascii("café"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_ascii(s: String) -> Bool {
     aic_string_is_ascii_intrinsic(s)
 }
 
-/// `contains` in `std.string`.
+/// Tells whether `needle` is a part of `haystack`. The empty string is a part of each string.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `contains` with module-specific arguments.
+/// assert(string.contains("green tea", "tea"));
+/// assert(!string.contains("green tea", "Tea"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn contains(haystack: String, needle: String) -> Bool {
     aic_string_contains_intrinsic(haystack, needle)
 }
 
-/// `starts_with` in `std.string`.
+/// Tells whether `s` begins with `prefix`. Each string begins with the empty string.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `starts_with` with module-specific arguments.
+/// assert(string.starts_with("green tea", "green"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn starts_with(s: String, prefix: String) -> Bool {
     aic_string_starts_with_intrinsic(s, prefix)
 }
 
-/// `ends_with` in `std.string`.
+/// Tells whether `s` ends with `suffix`. Each string ends with the empty string.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `ends_with` with module-specific arguments.
+/// assert(string.ends_with("notes.txt", ".txt"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn ends_with(s: String, suffix: String) -> Bool {
     aic_string_ends_with_intrinsic(s, suffix)
 }
 
-/// `index_of` in `std.string`.
+/// The byte index of the first `needle` in `s`, or `None`. It is `Some(0)` for an empty
+/// `needle`. `substring` counts characters, so use the index with `byte_substring` of
+/// `std.bytes`; to cut a string at a word, `split_first` is simpler.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `index_of` with module-specific arguments.
+/// import std.bytes;
+///
+/// let text = "né: 5";
+/// let Some(at) = string.index_of(text, ":") else { return };
+/// assert_eq(at, 3);
+/// assert_eq(bytes.byte_substring(text, 0, at), "né");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn index_of(s: String, needle: String) -> Option[Int] {
     aic_string_index_of_intrinsic(s, needle)
 }
 
-/// `last_index_of` in `std.string`.
+/// The byte index of the last `needle` in `s`, or `None`. It is the number of bytes of `s` for
+/// an empty `needle`. See `index_of` for the use of a byte index.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `last_index_of` with module-specific arguments.
+/// assert(string.last_index_of("a/b/c", "/") == Some(3));
+/// assert(string.last_index_of("abc", "/") == None());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn last_index_of(s: String, needle: String) -> Option[Int] {
     aic_string_last_index_of_intrinsic(s, needle)
 }
 
-/// `substring` in `std.string`.
+/// The characters from `start` up to, but without, `end`. The indexes count characters. An
+/// index outside of the string becomes the nearest end, and the result is empty when `start` is
+/// not below `end`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `substring` with module-specific arguments.
+/// assert_eq(string.substring("héllo", 1, 3), "él");
+/// assert_eq(string.substring("héllo", 3, 99), "lo");
+/// assert_eq(string.substring("héllo", 3, 1), "");
 /// ```
-///
-/// `start` and `end` are Unicode scalar indexes (not byte offsets). Bounds are
-/// clamped to the string scalar length.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn substring(s: String, start: Int, end: Int) -> String {
     aic_string_substring_intrinsic(s, start, end)
 }
 
-/// `char_at` in `std.string`.
+/// The character at `index` as a string, or `None` when there is none. The index counts
+/// characters.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `char_at` with module-specific arguments.
+/// assert(string.char_at("héllo", 1) == Some("é"));
+/// assert(string.char_at("héllo", 5) == None());
 /// ```
-///
-/// `index` is a Unicode scalar index (not a byte offset). Returns `None` when
-/// the scalar index is out of range.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn char_at(s: String, index: Int) -> Option[String] {
     aic_string_char_at_intrinsic(s, index)
 }
 
-/// `split` in `std.string`.
+/// The parts of `s` between the delimiters. Two delimiters in a row, and one at an end, give an
+/// empty part. The result is the whole string when the delimiter is not in it or is empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `split` with module-specific arguments.
+/// import std.vec;
+///
+/// assert_eq(string.join(string.split("a,b,,c", ","), "|"), "a|b||c");
+/// assert(string.split("", ",") == [""]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn split(s: String, delimiter: String) -> Vec[String] {
     aic_string_split_intrinsic(s, delimiter)
 }
 
-/// `split_first` in `std.string`.
+/// The part before the first delimiter and the rest after it, as a vector with two elements. It
+/// is `None` when the delimiter is not in `s` or is empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `split_first` with module-specific arguments.
+/// import std.vec;
+///
+/// assert(string.split_first("key=a=b", "=") == Some(["key", "a=b"]));
+/// assert(string.split_first("key", "=") == None());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn split_first(s: String, delimiter: String) -> Option[Vec[String]] {
     aic_string_split_first_intrinsic(s, delimiter)
 }
 
-/// `trim` in `std.string`.
+/// The string without the whitespace at both ends. Whitespace is each such character of
+/// Unicode, for example a tab, a line end and a no-break space.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `trim` with module-specific arguments.
+/// assert_eq(string.trim("\t green tea \r\n"), "green tea");
 /// ```
-///
-/// Trims Unicode whitespace (for example: ASCII space, NBSP, U+2000..U+200A,
-/// U+2028/U+2029, U+202F, U+205F, U+3000) using locale-independent rules.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn trim(s: String) -> String {
     aic_string_trim_intrinsic(s)
 }
 
-/// `trim_start` in `std.string`.
+/// The string without the Unicode whitespace at its start.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `trim_start` with module-specific arguments.
+/// assert_eq(string.trim_start("  tea "), "tea ");
 /// ```
-///
-/// Trims leading Unicode whitespace using locale-independent rules.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn trim_start(s: String) -> String {
     aic_string_trim_start_intrinsic(s)
 }
 
-/// `trim_end` in `std.string`.
+/// The string without the Unicode whitespace at its end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `trim_end` with module-specific arguments.
+/// assert_eq(string.trim_end(" tea  "), " tea");
 /// ```
-///
-/// Trims trailing Unicode whitespace using locale-independent rules.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn trim_end(s: String) -> String {
     aic_string_trim_end_intrinsic(s)
 }
 
-/// `to_upper` in `std.string`.
+/// The string in capital letters, for ASCII, Latin-1, basic Greek and basic Cyrillic. Each
+/// other character stays, and so does a letter that becomes two, such as `ß`. The language of
+/// the system has no influence.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `to_upper` with module-specific arguments.
+/// assert_eq(string.to_upper("café ß"), "CAFÉ ß");
 /// ```
-///
-/// Applies locale-independent simple Unicode case mapping for ASCII,
-/// Latin-1 Supplement letters, basic Greek, and basic Cyrillic ranges.
-/// Unmapped scalars are left unchanged; no multi-scalar expansions are applied.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn to_upper(s: String) -> String {
     aic_string_to_upper_intrinsic(s)
 }
 
-/// `to_lower` in `std.string`.
+/// The string in small letters, for ASCII, Latin-1, basic Greek and basic Cyrillic. Each other
+/// character stays. The language of the system has no influence.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `to_lower` with module-specific arguments.
+/// assert_eq(string.to_lower("CAFÉ"), "café");
 /// ```
-///
-/// Applies locale-independent simple Unicode case mapping for ASCII,
-/// Latin-1 Supplement letters, basic Greek, and basic Cyrillic ranges.
-/// Unmapped scalars are left unchanged; no multi-scalar expansions are applied.
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn to_lower(s: String) -> String {
     aic_string_to_lower_intrinsic(s)
 }
 
-/// `replace` in `std.string`.
+/// The string with `to` in place of each `from`, from left to right. An empty `from` changes
+/// nothing.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `replace` with module-specific arguments.
+/// assert_eq(string.replace("a.b.c", ".", "-"), "a-b-c");
+/// assert_eq(string.replace("aaa", "aa", "b"), "ba");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn replace(s: String, from: String, to: String) -> String {
     aic_string_replace_intrinsic(s, from, to)
 }
 
-/// `repeat` in `std.string`.
+/// `s`, `count` times in a row. It is empty for the count 0, and a negative count panics.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `repeat` with module-specific arguments.
+/// assert_eq(string.repeat("ab", 3), "ababab");
+/// assert_eq(string.repeat("ab", 0), "");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn repeat(s: String, count: Int) -> String {
     aic_string_repeat_intrinsic(s, count)
 }
 
-/// `parse_int` in `std.string`.
+/// The decimal number in a string, with `+` or `-` if you like, and with whitespace around it.
+/// All else is an `Err` with the reason: an empty string, `"4.2"`, `"0x10"`, `"1_000"`, and a
+/// number that does not fit into an `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `parse_int` with module-specific arguments.
+/// assert(string.parse_int(" -42 ") == Ok(-42));
+/// assert(string.parse_int("4.2").is_err());
+/// assert(string.parse_int("9223372036854775808") == Err("invalid integer: overflow"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn parse_int(s: String) -> Result[Int, String] {
     aic_string_parse_int_intrinsic(s)
 }
 
-/// Reads a decimal number: `12`, `-0.5`, `.5`, `1.`, `2.5e-3`. Spaces, tabs and line ends
-/// around it do not count.
-///
-/// The result is the closest `Float`. So `1e-400` is `0.0`, because no number above zero is
-/// closer. `parse_float(float_to_string(x))` gives `x` for each finite `x`.
+/// The decimal number in a string, for example `12`, `-0.5`, `.5` or `2.5e-3`, with whitespace
+/// around it if you like. The result is the closest `Float`, so `1e-400` is `0.0`, and
+/// `parse_float(float_to_string(x))` gives `x` for each finite `x`. All else is an `Err` with
+/// the reason: an empty string, a comma or an underscore in the number, a zero byte, `0x10`,
+/// `inf`, `nan`, and a number that is too large for a `Float`.
 ///
 /// ## Example
 /// ```aic
-/// let price = parse_float("0.3"); // Ok(0.3)
+/// assert(string.parse_float(" 2.5e3 ") == Ok(2500.0));
+/// assert(string.parse_float("1,5").is_err());
+/// assert(string.parse_float("1e999") == Err("invalid float: out of range"));
 /// ```
-///
-/// ## Errors
-/// The reason as a text, which begins with `invalid float: `. `1e999` is out of range. Hexadecimal
-/// numbers such as `0x10`, `inf` and `nan` are not taken, and neither is a text around the number.
 fn parse_float(s: String) -> Result[Float, String] {
     aic_string_parse_float_intrinsic(s)
 }
 
-/// `int_to_string` in `std.string`.
+/// The decimal digits of a number, with `-` for a negative one.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `int_to_string` with module-specific arguments.
+/// assert_eq(string.int_to_string(-5), "-5");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn int_to_string(n: Int) -> String {
     aic_string_int_to_string_intrinsic(n)
 }
 
-/// The shortest text that reads back as `v`: `0.3`, `2.0`, `1e-07`. It is the same as in an
-/// f-string. An exponent shows below 0.0001 and from 1e16 on. The text of a number has a point or
-/// an exponent; the other values are `NaN`, `inf` and `-inf`.
+/// The shortest text that reads back as the same number, as in an f-string. A whole number ends
+/// with `.0`. A number below 0.0001 and one from 1e16 on have an exponent, and the special
+/// values are `NaN`, `inf` and `-inf`.
 ///
 /// ## Example
 /// ```aic
-/// let text = float_to_string(0.3); // "0.3"
+/// assert_eq(string.float_to_string(0.3), "0.3");
+/// assert_eq(string.float_to_string(2.0), "2.0");
+/// assert_eq(string.float_to_string(1.0e21), "1e+21");
 /// ```
 fn float_to_string(v: Float) -> String {
     aic_string_float_to_string_intrinsic(v)
 }
 
-/// `bool_to_string` in `std.string`.
+/// `"true"` or `"false"`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `bool_to_string` with module-specific arguments.
+/// assert_eq(string.bool_to_string(1 < 2), "true");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn bool_to_string(b: Bool) -> String {
     aic_string_bool_to_string_intrinsic(b)
 }
 
-/// `join` in `std.string`.
+/// All parts in one string, with `separator` between them. It is empty for no parts.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `join` with module-specific arguments.
+/// import std.vec;
+///
+/// assert_eq(string.join(["a", "b", "c"], ", "), "a, b, c");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn join(parts: Vec[String], separator: String) -> String {
     aic_string_join_intrinsic(parts, separator)
 }
 
-/// `format` in `std.string`.
+/// The template with the argument number `n` in place of `{n}`; the first number is 0. A
+/// placeholder without an argument, and all other text in braces, stay as they are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `format` with module-specific arguments.
+/// import std.vec;
+///
+/// assert_eq(string.format("{1} {0}", ["tea", "green"]), "green tea");
+/// assert_eq(string.format("{0} {7}", ["tea"]), "tea {7}");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn format(template: String, args: Vec[String]) -> String {
     aic_string_format_intrinsic(template, args)
 }

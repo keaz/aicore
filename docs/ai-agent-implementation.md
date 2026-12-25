@@ -2494,6 +2494,13 @@ uses `if` and `exit 1`.
 - README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.
 - `AICore_Analysis.md` and `REST_Microservice_Issues.md` moved to `docs/archive/` with an "out of date" banner; their code blocks are `aic fragment`.
 
+## Comments and Examples of Std (#534)
+
+- `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.aic` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` has the number of placeholder lines for each unfinished module; a module that is not in it must have none. `--update` writes smaller numbers and refuses larger ones.
+- When you add a function to `std`, write a real comment with its edge cases and an example. Do not copy the comment of a neighbour that still has placeholder text: the gate counts it.
+- `tests/std_doc_examples_tests.rs` runs each `## Example` of `std.env`, `std.io`, `std.math` and `std.string`. It puts the examples with the same imports into one program, and each of them prints when it begins and ends. So an example that panics, or that leaves early through `else { return }`, fails with its name. It also tests the gate.
+- The rules for the text are in `docs/std-api/index.md` ("Comments in std").
+
 ## `if` / `match` Branch Types for Codegen (E5016 / E5007)
 
 - Codegen lowers the branches of an `if` or `match` one at a time and stores each into a result slot. A branch such as `None`, `Err(e)` or `Ok("x")` gets its full type only from a sibling branch, so without an expected type it lowered to an incomplete type (`Option[<?>]`) and codegen reported `E5016` (match) or `E5007` (if) on programs `aic check` accepts.

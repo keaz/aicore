@@ -127,6 +127,8 @@ fn io_error(context: IoErrorContext) -> IoError
 
 Notes:
 
+- `print_int` and `print_float` end the line, as `println_int` does. `print_str`, `print_bool`, `eprint_str` and `eprint_int` do not.
+- `print_float` writes the text of `string.float_to_string`, with `NaN`, `inf` and `-inf` for the special values.
 - `prompt` writes the message, flushes stdout, then reads one line.
 - `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `aic test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
 - `read_char` expects a single UTF-8 scalar value from one input line.

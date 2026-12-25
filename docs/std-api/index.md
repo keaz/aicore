@@ -31,7 +31,7 @@ The check treats removed/changed symbols as breaking and additive symbols as com
 
 `aic std-compat` reads the std that a program without an own `std/` uses: `AIC_STD_ROOT`, else the shared one of an installed compiler (`$AIC_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `AIC_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
 
-## Std doc coverage gate
+## Std doc gate
 
 `make std-doc-check` enforces `///` documentation in `std/*.aic` for:
 
@@ -40,11 +40,24 @@ The check treats removed/changed symbols as breaking and additive symbols as com
 - enum variants
 - `fn` and `intrinsic fn` declarations (including methods inside `impl`)
 
-Autofix helper:
+It also refuses placeholder text, which an old version of the gate wrote for a declaration without a comment, such as "`x` in `std.y`." or "Returns module-defined error variants when the operation fails."
+
+`scripts/ci/std_doc_placeholders.json` has the number of such lines for each module that is not finished. The number must be exact, so it can only get smaller. After you replace placeholder text, write the new numbers:
 
 ```bash
-python3 scripts/ci/std_doc_coverage.py --fix
+python3 scripts/ci/std_doc_coverage.py --update
 ```
+
+The command refuses a larger number. A module that is not in the file, and each new module, must have no placeholder text.
+
+## Comments in std
+
+- The first sentences say what the result is. Then name the edge cases that a caller can meet: an empty value, an index out of range, a missing file, a number that does not fit, and which error or value comes then.
+- `## Example` has statements that check the result with `assert_eq` or `assert`. Leave out the import of the module itself, of `std.io` and of `std.testing`, and begin with each other import.
+- Do not repeat what the signature shows, such as the effects.
+- An `intrinsic fn` needs one line, for example "The runtime part of `abs`."
+
+`tests/std_doc_examples_tests.rs` runs the examples of the finished modules `std.env`, `std.io`, `std.math` and `std.string`, and fails for a function without an example. To finish a module, replace all of its placeholder text, run `--update`, and add the module to this test.
 
 ## `aic doc` generation contract
 

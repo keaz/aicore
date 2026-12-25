@@ -63,7 +63,7 @@ help:
 	@echo "  make intrinsic-placeholder-guard Enforce AGX1 intrinsic declaration policy"
 	@echo "  make test-command-style-guard Enforce canonical cargo test snippet style"
 	@echo "  make verify-intrinsics Validate runtime intrinsic bindings"
-	@echo "  make std-doc-check Verify std modules have required doc comments"
+	@echo "  make std-doc-check Verify std doc comments, and that no placeholder text is added"
 	@echo "  make examples-check Validate example compile/check behavior"
 	@echo "  make examples-run  Run executable example validations"
 	@echo "  make examples-leak-check Run every example with leak and use-after-free detection"
@@ -168,6 +168,7 @@ STD_AND_CLI_TESTS := \
 	map_backend_expansion_tests \
 	metrics_tests \
 	semantic_diff_cli_tests \
+	std_doc_examples_tests \
 	std_essentials_tests \
 	suggest_contracts_cli_tests \
 	supertrait_tests \

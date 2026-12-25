@@ -1,8 +1,14 @@
-/// The `std.io` module provides standard-library `io` APIs.
+/// Input and output: the terminal, and one interface for standard streams, files and TCP
+/// connections (`Reader` and `Writer`).
+///
+/// Errors of `std.fs`, `std.net`, `std.proc` and `std.env` become an `IoError` with
+/// `from_fs_error` and its siblings. An `IoErrorContext` keeps the cause as text.
 ///
 /// ## Example
 /// ```aic
 /// import std.io;
+///
+/// io.println_str("Hello");
 /// ```
 module std.io;
 
@@ -15,26 +21,24 @@ import std.env;
 import std.string;
 import std.vec;
 
-/// `IoError` is a `enum` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Use `IoError` through `std.io` APIs.
-/// ```
+/// Why an operation failed.
 enum IoError {
-    /// `EndOfInput` enum variant.
+    /// There is no more input. A file that does not exist, a closed connection and a timeout of
+    /// a connection become this error too.
     EndOfInput,
-    /// `InvalidInput` enum variant.
+    /// The input does not have the expected form, or an argument is not usable.
     InvalidInput,
-    /// `Io` enum variant.
+    /// Each other error.
     Io,
 }
 
-/// `IoErrorContext` is a `struct` in `std.io`.
+/// An `IoError`, the step that failed (`context`), and all steps with the cause (`chain`).
 ///
 /// ## Example
 /// ```aic
-/// // Use `IoErrorContext` through `std.io` APIs.
+/// let failed = io.from_fs_error_with_context(PermissionDenied(), "open the config");
+/// assert_eq(failed.context, "open the config");
+/// assert_eq(failed.chain, "open the config -> fs.PermissionDenied -> io.Io");
 /// ```
 struct IoErrorContext {
     error: IoError,
@@ -42,357 +46,257 @@ struct IoErrorContext {
     chain: String,
 }
 
-/// `TcpReader` is a `struct` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TcpReader` through `std.io` APIs.
-/// ```
+/// A TCP connection to read from: at most `max_bytes` for each read, and at most `timeout_ms`
+/// to wait for them. `tcp_reader` makes a `Reader` with it.
 struct TcpReader {
     stream: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
 }
 
-/// `Reader` is a `enum` in `std.io`.
+/// A place to read from. `stdin_reader`, `file_reader` and `tcp_reader` make one.
 ///
 /// ## Example
 /// ```aic
-/// // Use `Reader` through `std.io` APIs.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
+/// assert(match io.read_stream(io.stdin_reader()) { Ok(line) => line == "tea", Err(_) => false });
 /// ```
 enum Reader {
-    /// `ReadStdin` enum variant.
+    /// The standard input.
     ReadStdin,
-    /// `ReadFile` enum variant.
+    /// An open file.
     ReadFile(FileHandle),
-    /// `ReadTcp` enum variant.
+    /// A TCP connection.
     ReadTcp(TcpReader),
 }
 
-/// `Writer` is a `enum` in `std.io`.
+/// A place to write to. `stdout_writer`, `stderr_writer`, `file_writer`, `file_appender` and
+/// `tcp_writer` make one.
 ///
 /// ## Example
 /// ```aic
-/// // Use `Writer` through `std.io` APIs.
+/// assert(match io.write_stream(io.stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
 enum Writer {
-    /// `WriteStdout` enum variant.
+    /// The standard output.
     WriteStdout,
-    /// `WriteStderr` enum variant.
+    /// The standard error stream.
     WriteStderr,
-    /// `WriteFile` enum variant.
+    /// An open file.
     WriteFile(FileHandle),
-    /// `WriteTcp` enum variant.
+    /// A TCP connection.
     WriteTcp(TcpStream),
 }
 
-/// `MockReader` is a `struct` in `std.io`.
+/// Lines that a test gives to the program as its standard input.
 ///
 /// ## Example
 /// ```aic
-/// // Use `MockReader` through `std.io` APIs.
+/// import std.vec;
+///
+/// assert_eq(io.mock_reader_from_lines(["green", "tea"]).lines, "green\ntea\n");
 /// ```
 struct MockReader {
     lines: String,
 }
 
-/// `MockWriter` is a `enum` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Use `MockWriter` through `std.io` APIs.
-/// ```
+/// An output stream that a test reads back with `mock_writer_take`.
 enum MockWriter {
-    /// `MockStdout` enum variant.
+    /// The standard output.
     MockStdout,
-    /// `MockStderr` enum variant.
+    /// The standard error stream.
     MockStderr,
 }
 
-/// `io_end_of_input` in `std.io`.
+/// The error `EndOfInput`. The name is not ambiguous when other modules have a variant with the
+/// same name.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_end_of_input` with module-specific arguments.
+/// assert_eq(io.io_error_name(io.io_end_of_input()), "io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_end_of_input() -> IoError {
     let out: IoError = EndOfInput();
     out
 }
 
-/// `io_invalid_input` in `std.io`.
+/// The error `InvalidInput` of this module. `std.fs`, `std.net`, `std.proc` and `std.env` have
+/// a variant with the same name.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_invalid_input` with module-specific arguments.
+/// assert_eq(io.io_error_name(io.io_invalid_input()), "io.InvalidInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_invalid_input() -> IoError {
     let out: IoError = InvalidInput();
     out
 }
 
-/// `io_other` in `std.io`.
+/// The error `Io` of this module. `std.fs`, `std.net`, `std.proc` and `std.env` have a variant
+/// with the same name.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_other` with module-specific arguments.
+/// assert_eq(io.io_error_name(io.io_other()), "io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_other() -> IoError {
     let out: IoError = Io();
     out
 }
 
-/// `io_err_string_result` in `std.io`.
+/// `Err(Io)` for a function that returns a `String`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_string_result` with module-specific arguments.
+/// assert(match io.io_err_string_result() { Err(Io) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_string_result() -> Result[String, IoError] {
     let out: Result[String, IoError] = Err(io_other());
     out
 }
 
-/// `io_err_reader_result` in `std.io`.
+/// `Err(Io)` for a function that returns a `Reader`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_reader_result` with module-specific arguments.
+/// assert(match io.io_err_reader_result() { Err(Io) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_reader_result() -> Result[Reader, IoError] {
     let out: Result[Reader, IoError] = Err(io_other());
     out
 }
 
-/// `io_err_writer_result` in `std.io`.
+/// `Err(Io)` for a function that returns a `Writer`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_writer_result` with module-specific arguments.
+/// assert(match io.io_err_writer_result() { Err(Io) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_writer_result() -> Result[Writer, IoError] {
     let out: Result[Writer, IoError] = Err(io_other());
     out
 }
 
-/// `io_err_int_result` in `std.io`.
+/// `Err(Io)` for a function that returns an `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_int_result` with module-specific arguments.
+/// assert(match io.io_err_int_result() { Err(Io) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_int_result() -> Result[Int, IoError] {
     let out: Result[Int, IoError] = Err(io_other());
     out
 }
 
-/// `io_err_int_result_with` in `std.io`.
+/// `Err(err)` for a function that returns an `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_int_result_with` with module-specific arguments.
+/// assert(match io.io_err_int_result_with(io.io_end_of_input()) { Err(EndOfInput) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_int_result_with(err: IoError) -> Result[Int, IoError] {
     let out: Result[Int, IoError] = Err(err);
     out
 }
 
-/// `io_ok_int_zero` in `std.io`.
+/// `Ok(0)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_int_zero` with module-specific arguments.
+/// assert(match io.io_ok_int_zero() { Ok(count) => count == 0, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_int_zero() -> Result[Int, IoError] {
     let out: Result[Int, IoError] = Ok(0);
     out
 }
 
-/// `io_ok_int_one` in `std.io`.
+/// `Ok(1)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_int_one` with module-specific arguments.
+/// assert(match io.io_ok_int_one() { Ok(count) => count == 1, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_int_one() -> Result[Int, IoError] {
     let out: Result[Int, IoError] = Ok(1);
     out
 }
 
-/// `io_ok_int` in `std.io`.
+/// `Ok(value)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_int` with module-specific arguments.
+/// assert(match io.io_ok_int(7) { Ok(count) => count == 7, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_int(value: Int) -> Result[Int, IoError] {
     let out: Result[Int, IoError] = Ok(value);
     out
 }
 
-/// `io_ok_bool_true` in `std.io`.
+/// `Ok(true)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_bool_true` with module-specific arguments.
+/// assert(match io.io_ok_bool_true() { Ok(done) => done, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_bool_true() -> Result[Bool, IoError] {
     let out: Result[Bool, IoError] = Ok(true);
     out
 }
 
-/// `io_ok_bool_false` in `std.io`.
+/// `Ok(false)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_bool_false` with module-specific arguments.
+/// assert(match io.io_ok_bool_false() { Ok(done) => !done, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_bool_false() -> Result[Bool, IoError] {
     let out: Result[Bool, IoError] = Ok(false);
     out
 }
 
-/// `io_ok_none_string` in `std.io`.
+/// `Ok(None)`: there is no more text, and that is no error.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_none_string` with module-specific arguments.
+/// assert(match io.io_ok_none_string() { Ok(text) => text == None(), Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_none_string() -> Result[Option[String], IoError] {
     let out: Result[Option[String], IoError] = Ok(None());
     out
 }
 
-/// `io_ok_some_string` in `std.io`.
+/// `Ok(Some(value))`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_ok_some_string` with module-specific arguments.
+/// assert(match io.io_ok_some_string("tea") { Ok(text) => text == Some("tea"), Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_ok_some_string(value: String) -> Result[Option[String], IoError] {
     let out: Result[Option[String], IoError] = Ok(Some(value));
     out
 }
 
-/// `io_err_option_string` in `std.io`.
+/// `Err(err)` for a function that returns an `Option[String]`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_err_option_string` with module-specific arguments.
+/// assert(match io.io_err_option_string(io.io_other()) { Err(Io) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_err_option_string(err: IoError) -> Result[Option[String], IoError] {
     let out: Result[Option[String], IoError] = Err(err);
     out
 }
 
-/// `io_is_end_of_input` in `std.io`.
+/// Tells whether the error is `EndOfInput`, so that a loop over the input can stop without an
+/// error.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_is_end_of_input` with module-specific arguments.
+/// assert(io.io_is_end_of_input(io.io_end_of_input()));
+/// assert(!io.io_is_end_of_input(io.io_other()));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_is_end_of_input(err: IoError) -> Bool {
     match err {
         EndOfInput => true,
@@ -400,415 +304,76 @@ fn io_is_end_of_input(err: IoError) -> Bool {
     }
 }
 
-
-/// `aic_io_print_int_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_print_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `print_int`.
 intrinsic fn aic_io_print_int_intrinsic(x: Int) -> () effects { io };
-
-/// `aic_io_print_str_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_print_str_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `print_str`.
 intrinsic fn aic_io_print_str_intrinsic(x: String) -> () effects { io };
-
-/// `aic_io_print_float_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_print_float_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `print_float`.
 intrinsic fn aic_io_print_float_intrinsic(x: Float) -> () effects { io };
-
-/// `aic_io_panic_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_panic_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `panic`.
 intrinsic fn aic_io_panic_intrinsic(message: String) -> () effects { panic };
-
-/// `aic_io_read_line_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_read_line_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_line`.
 intrinsic fn aic_io_read_line_intrinsic() -> Result[String, IoError] effects { io };
-
-/// `aic_io_read_int_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_read_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_int`.
 intrinsic fn aic_io_read_int_intrinsic() -> Result[Int, IoError] effects { io };
-
-/// `aic_io_read_char_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_read_char_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_char`.
 intrinsic fn aic_io_read_char_intrinsic() -> Result[String, IoError] effects { io };
-
-/// `aic_io_prompt_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_prompt_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `prompt`.
 intrinsic fn aic_io_prompt_intrinsic(message: String) -> Result[String, IoError] effects { io };
-
-/// `aic_io_eprint_str_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_eprint_str_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `eprint_str`.
 intrinsic fn aic_io_eprint_str_intrinsic(x: String) -> () effects { io };
-
-/// `aic_io_eprint_int_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_eprint_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `eprint_int`.
 intrinsic fn aic_io_eprint_int_intrinsic(x: Int) -> () effects { io };
-
-/// `aic_io_println_str_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_println_str_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `println_str`.
 intrinsic fn aic_io_println_str_intrinsic(x: String) -> () effects { io };
-
-/// `aic_io_println_int_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_println_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `println_int`.
 intrinsic fn aic_io_println_int_intrinsic(x: Int) -> () effects { io };
-
-/// `aic_io_print_bool_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_print_bool_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `print_bool`.
 intrinsic fn aic_io_print_bool_intrinsic(x: Bool) -> () effects { io };
-
-/// `aic_io_println_bool_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_println_bool_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `println_bool`.
 intrinsic fn aic_io_println_bool_intrinsic(x: Bool) -> () effects { io };
 
-/// Tells whether a stream is a terminal: 0 is standard input, 1 the output and
-/// 2 the error output.
-///
-/// ## Example
-/// ```aic
-/// // Use `stdin_is_terminal`, `stdout_is_terminal` or `stderr_is_terminal`.
-/// ```
-///
-/// ## Effects
-/// `io`.
-///
-/// ## Errors
-/// None. The answer for another number is `false`.
+/// Tells whether the stream 0 (input), 1 (output) or 2 (errors) is a terminal.
 intrinsic fn aic_io_is_terminal_intrinsic(stream: Int) -> Bool effects { io };
 
 /// The next bytes of an open file, or of the standard input when `file` is negative.
 intrinsic fn aic_io_read_chunk_intrinsic(file: Int) -> Result[String, IoError] effects { io };
-
-/// `aic_io_flush_stdout_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_flush_stdout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `flush_stdout`.
 intrinsic fn aic_io_flush_stdout_intrinsic() -> () effects { io };
-
-/// `aic_io_flush_stderr_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_flush_stderr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `flush_stderr`.
 intrinsic fn aic_io_flush_stderr_intrinsic() -> () effects { io };
-
-/// `aic_io_write_stdout_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_write_stdout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_stdout_stream`.
 intrinsic fn aic_io_write_stdout_intrinsic(content: String) -> Result[Int, IoError] effects { io };
-
-/// `aic_io_write_stderr_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_write_stderr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_stderr_stream`.
 intrinsic fn aic_io_write_stderr_intrinsic(content: String) -> Result[Int, IoError] effects { io };
-
-/// `aic_io_file_read_line_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_file_read_line_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_stream`.
 intrinsic fn aic_io_file_read_line_intrinsic(file: FileHandle) -> Result[Option[String], IoError] effects { io };
-
-/// `aic_io_file_write_str_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_file_write_str_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_file_stream`.
 intrinsic fn aic_io_file_write_str_intrinsic(file: FileHandle, content: String) -> Result[Int, IoError] effects { io };
-
-/// `aic_io_file_close_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_file_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `close_writer`.
 intrinsic fn aic_io_file_close_intrinsic(file: FileHandle) -> Result[Bool, IoError] effects { io };
-
-/// `aic_io_tcp_send_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_tcp_send_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `write_tcp_stream`.
 intrinsic fn aic_io_tcp_send_intrinsic(handle: Int, content: String) -> Result[Int, IoError] effects { io };
-
-/// `aic_io_tcp_recv_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_tcp_recv_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `read_stream`.
 intrinsic fn aic_io_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, IoError] effects { io };
-
-/// `aic_io_tcp_close_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_tcp_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `close_writer`.
 intrinsic fn aic_io_tcp_close_intrinsic(handle: Int) -> Result[Bool, IoError] effects { io };
-
-/// `aic_io_mock_reader_install_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_mock_reader_install_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `install_mock_reader`.
 intrinsic fn aic_io_mock_reader_install_intrinsic(serialized_lines: String) -> Result[Bool, IoError] effects { io };
-
-/// `aic_io_mock_writer_take_stdout_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_mock_writer_take_stdout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `mock_writer_take`.
 intrinsic fn aic_io_mock_writer_take_stdout_intrinsic() -> Result[String, IoError] effects { io };
-
-/// `aic_io_mock_writer_take_stderr_intrinsic` in `std.io`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.io` and call `aic_io_mock_writer_take_stderr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `mock_writer_take`.
 intrinsic fn aic_io_mock_writer_take_stderr_intrinsic() -> Result[String, IoError] effects { io };
 
-/// `from_fs_error` in `std.io`.
+/// The `IoError` for an error of `std.fs`: `NotFound` becomes `EndOfInput`, `InvalidInput`
+/// stays, and each other one becomes `Io`. `from_fs_error_with_context` keeps the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_fs_error` with module-specific arguments.
+/// import std.fs;
+///
+/// assert_eq(io.io_error_name(io.from_fs_error(AlreadyExists())), "io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_fs_error(err: FsError) -> IoError {
     match err {
         NotFound => io_end_of_input(),
@@ -819,18 +384,16 @@ fn from_fs_error(err: FsError) -> IoError {
     }
 }
 
-/// `from_net_error` in `std.io`.
+/// The `IoError` for an error of `std.net`: `Timeout` and `ConnectionClosed` become
+/// `EndOfInput`, `InvalidInput` stays, and each other one becomes `Io`.
+/// `from_net_error_with_context` keeps the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_net_error` with module-specific arguments.
+/// import std.net;
+///
+/// assert_eq(io.io_error_name(io.from_net_error(ConnectionClosed())), "io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_net_error(err: NetError) -> IoError {
     match err {
         Timeout => io_end_of_input(),
@@ -841,18 +404,16 @@ fn from_net_error(err: NetError) -> IoError {
     }
 }
 
-/// `from_proc_error` in `std.io`.
+/// The `IoError` for an error of `std.proc`: `UnknownProcess` becomes `EndOfInput`,
+/// `InvalidInput` stays, and each other one becomes `Io`. `from_proc_error_with_context` keeps
+/// the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_proc_error` with module-specific arguments.
+/// import std.proc;
+///
+/// assert_eq(io.io_error_name(io.from_proc_error(UnknownProcess())), "io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_proc_error(err: ProcError) -> IoError {
     match err {
         UnknownProcess => io_end_of_input(),
@@ -861,18 +422,16 @@ fn from_proc_error(err: ProcError) -> IoError {
     }
 }
 
-/// `from_env_error` in `std.io`.
+/// The `IoError` for an error of `std.env`: `NotFound` becomes `EndOfInput`, `InvalidInput`
+/// stays, and each other one becomes `Io`. `from_env_error_with_context` keeps the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_env_error` with module-specific arguments.
+/// import std.env;
+///
+/// let error: EnvError = NotFound();
+/// assert_eq(io.io_error_name(io.from_env_error(error)), "io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_env_error(err: EnvError) -> IoError {
     match err {
         NotFound => io_end_of_input(),
@@ -881,18 +440,13 @@ fn from_env_error(err: EnvError) -> IoError {
     }
 }
 
-/// `io_error_name` in `std.io`.
+/// The name of the error as it is in an error chain: `io.EndOfInput`, `io.InvalidInput` or
+/// `io.Io`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_error_name` with module-specific arguments.
+/// assert_eq(io.io_error_name(io.io_other()), "io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_error_name(err: IoError) -> String {
     match err {
         EndOfInput => "io.EndOfInput",
@@ -901,18 +455,13 @@ fn io_error_name(err: IoError) -> String {
     }
 }
 
-/// `io_error_context` in `std.io`.
+/// An error with the step that failed. The chain begins with this step.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_error_context` with module-specific arguments.
+/// let failed = io.io_error_context(io.io_other(), "save the notes");
+/// assert_eq(io.error_chain(failed), "save the notes");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_error_context(error: IoError, context: String) -> IoErrorContext {
     IoErrorContext {
         error: error,
@@ -921,18 +470,14 @@ fn io_error_context(error: IoError, context: String) -> IoErrorContext {
     }
 }
 
-/// `with_context` in `std.io`.
+/// The same error, with one more step at the end of its chain. The new step also becomes the
+/// `context`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `with_context` with module-specific arguments.
+/// let failed = io.io_error_context(io.io_other(), "save the notes");
+/// assert_eq(io.error_chain(io.with_context(failed, "stop")), "save the notes -> stop");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn with_context(context: IoErrorContext, next_context: String) -> IoErrorContext {
     let chain = f"{context.chain} -> {next_context}";
     IoErrorContext {
@@ -942,34 +487,27 @@ fn with_context(context: IoErrorContext, next_context: String) -> IoErrorContext
     }
 }
 
-/// `error_chain` in `std.io`.
+/// All steps and the cause as one text, with ` -> ` between them.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `error_chain` with module-specific arguments.
+/// import std.fs;
+///
+/// let failed = io.from_fs_error_with_context(PermissionDenied(), "open the config");
+/// assert_eq(io.error_chain(failed), "open the config -> fs.PermissionDenied -> io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn error_chain(context: IoErrorContext) -> String {
     context.chain
 }
 
-/// `fs_error_name` in `std.io`.
+/// The name of an error of `std.fs` as it is in an error chain, for example `fs.NotFound`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `fs_error_name` with module-specific arguments.
+/// import std.fs;
+///
+/// assert_eq(io.fs_error_name(AlreadyExists()), "fs.AlreadyExists");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn fs_error_name(err: FsError) -> String {
     match err {
         NotFound => "fs.NotFound",
@@ -982,18 +520,14 @@ fn fs_error_name(err: FsError) -> String {
     }
 }
 
-/// `net_error_name` in `std.io`.
+/// The name of an error of `std.net` as it is in an error chain, for example `net.Timeout`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `net_error_name` with module-specific arguments.
+/// import std.net;
+///
+/// assert_eq(io.net_error_name(Refused()), "net.Refused");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn net_error_name(err: NetError) -> String {
     match err {
         NotFound => "net.NotFound",
@@ -1008,18 +542,15 @@ fn net_error_name(err: NetError) -> String {
     }
 }
 
-/// `proc_error_name` in `std.io`.
+/// The name of an error of `std.proc` as it is in an error chain, for example
+/// `proc.UnknownProcess`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `proc_error_name` with module-specific arguments.
+/// import std.proc;
+///
+/// assert_eq(io.proc_error_name(UnknownProcess()), "proc.UnknownProcess");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn proc_error_name(err: ProcError) -> String {
     match err {
         NotFound => "proc.NotFound",
@@ -1030,18 +561,15 @@ fn proc_error_name(err: ProcError) -> String {
     }
 }
 
-/// `env_error_name` in `std.io`.
+/// The name of an error of `std.env` as it is in an error chain, for example `env.NotFound`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `env_error_name` with module-specific arguments.
+/// import std.env;
+///
+/// let error: EnvError = NotFound();
+/// assert_eq(io.env_error_name(error), "env.NotFound");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn env_error_name(err: EnvError) -> String {
     match err {
         NotFound => "env.NotFound",
@@ -1051,34 +579,25 @@ fn env_error_name(err: EnvError) -> String {
     }
 }
 
-/// `io_error` in `std.io`.
+/// The error without its steps, for a `match`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `io_error` with module-specific arguments.
+/// let failed = io.io_error_context(io.io_end_of_input(), "read the notes");
+/// assert(io.io_is_end_of_input(io.io_error(failed)));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn io_error(context: IoErrorContext) -> IoError {
     context.error
 }
 
-/// `mapped_error_with_context` in `std.io`.
+/// An error with the step that failed and the name of its cause. It is for an error of your own
+/// module; `from_fs_error_with_context` and its siblings do the same for `std`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `mapped_error_with_context` with module-specific arguments.
+/// let failed = io.mapped_error_with_context(io.io_other(), "load the page", "cache.Full");
+/// assert_eq(io.error_chain(failed), "load the page -> cache.Full -> io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn mapped_error_with_context(mapped: IoError, context: String, source: String) -> IoErrorContext {
     let chain = f"{context} -> {source} -> {io_error_name(mapped)}";
     IoErrorContext {
@@ -1088,18 +607,15 @@ fn mapped_error_with_context(mapped: IoError, context: String, source: String) -
     }
 }
 
-/// `from_fs_error_with_context` in `std.io`.
+/// The same as `from_fs_error`, with the step that failed and the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_fs_error_with_context` with module-specific arguments.
+/// import std.fs;
+///
+/// let failed = io.from_fs_error_with_context(AlreadyExists(), "make the folder");
+/// assert_eq(io.error_chain(failed), "make the folder -> fs.AlreadyExists -> io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_fs_error_with_context(err: FsError, context: String) -> IoErrorContext {
     match err {
         NotFound => mapped_error_with_context(io_end_of_input(), context, "fs.NotFound"),
@@ -1112,18 +628,15 @@ fn from_fs_error_with_context(err: FsError, context: String) -> IoErrorContext {
     }
 }
 
-/// `from_net_error_with_context` in `std.io`.
+/// The same as `from_net_error`, with the step that failed and the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_net_error_with_context` with module-specific arguments.
+/// import std.net;
+///
+/// let failed = io.from_net_error_with_context(Refused(), "call the server");
+/// assert_eq(io.error_chain(failed), "call the server -> net.Refused -> io.Io");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_net_error_with_context(err: NetError, context: String) -> IoErrorContext {
     match err {
         NotFound => mapped_error_with_context(io_other(), context, "net.NotFound"),
@@ -1138,18 +651,15 @@ fn from_net_error_with_context(err: NetError, context: String) -> IoErrorContext
     }
 }
 
-/// `from_proc_error_with_context` in `std.io`.
+/// The same as `from_proc_error`, with the step that failed and the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_proc_error_with_context` with module-specific arguments.
+/// import std.proc;
+///
+/// let failed = io.from_proc_error_with_context(UnknownProcess(), "wait for git");
+/// assert_eq(io.error_chain(failed), "wait for git -> proc.UnknownProcess -> io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_proc_error_with_context(err: ProcError, context: String) -> IoErrorContext {
     match err {
         NotFound => mapped_error_with_context(io_other(), context, "proc.NotFound"),
@@ -1160,18 +670,16 @@ fn from_proc_error_with_context(err: ProcError, context: String) -> IoErrorConte
     }
 }
 
-/// `from_env_error_with_context` in `std.io`.
+/// The same as `from_env_error`, with the step that failed and the cause.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `from_env_error_with_context` with module-specific arguments.
+/// import std.env;
+///
+/// let error: EnvError = NotFound();
+/// let failed = io.from_env_error_with_context(error, "read HOME");
+/// assert_eq(io.error_chain(failed), "read HOME -> env.NotFound -> io.EndOfInput");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_env_error_with_context(err: EnvError, context: String) -> IoErrorContext {
     match err {
         NotFound => mapped_error_with_context(io_end_of_input(), context, "env.NotFound"),
@@ -1181,66 +689,53 @@ fn from_env_error_with_context(err: EnvError, context: String) -> IoErrorContext
     }
 }
 
-/// `stdin_reader` in `std.io`.
+/// The standard input as a `Reader`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `stdin_reader` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
+/// assert(match io.read_stream(io.stdin_reader()) { Ok(line) => line == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn stdin_reader() -> Reader {
     ReadStdin()
 }
 
-/// `stdout_writer` in `std.io`.
+/// The standard output as a `Writer`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `stdout_writer` with module-specific arguments.
+/// assert(io.write_stream(io.stdout_writer(), "tea\n").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn stdout_writer() -> Writer {
     WriteStdout()
 }
 
-/// `stderr_writer` in `std.io`.
+/// The standard error stream as a `Writer`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `stderr_writer` with module-specific arguments.
+/// assert(io.write_stream(io.stderr_writer(), "no tea\n").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn stderr_writer() -> Writer {
     WriteStderr()
 }
 
-/// `tcp_reader` in `std.io`.
+/// A TCP connection as a `Reader`. One read gives what has arrived, at most `max_bytes`, and
+/// waits at most `timeout_ms` for it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `tcp_reader` with module-specific arguments.
+/// import std.net;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { return };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { return };
+/// assert(io.write_stream(io.tcp_writer(client), "tea").is_ok());
+/// assert(match io.read_stream(io.tcp_reader(server, 64, 1000)) { Ok(text) => text == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_reader(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Reader {
     ReadTcp(TcpReader {
         stream: stream,
@@ -1249,34 +744,34 @@ fn tcp_reader(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Reader {
     })
 }
 
-/// `tcp_writer` in `std.io`.
+/// A TCP connection as a `Writer`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `tcp_writer` with module-specific arguments.
+/// import std.net;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { return };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { return };
+/// assert(io.write_stream(io.tcp_writer(client), "tea").is_ok());
+/// assert(match io.read_stream(io.tcp_reader(server, 64, 1000)) { Ok(text) => text == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_writer(stream: TcpStream) -> Writer {
     WriteTcp(stream)
 }
 
-/// `file_reader` in `std.io`.
+/// Opens a file as a `Reader`. A file that does not exist is the error `EndOfInput`, and an
+/// empty path is `InvalidInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `file_reader` with module-specific arguments.
+/// import std.fs;
+///
+/// let _ = fs.write_text("tea.txt", "green\nblack\n");
+/// let Ok(reader) = io.file_reader("tea.txt") else { return };
+/// assert(match io.read_stream(reader) { Ok(line) => line == "green", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilities { fs } {
     match open_read(path) {
         Ok(file) => Ok(ReadFile(file)),
@@ -1284,18 +779,17 @@ fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilit
     }
 }
 
-/// `file_writer` in `std.io`.
+/// Opens a file as a `Writer`. An old content is deleted; `file_appender` keeps it. A folder
+/// that does not exist is the error `EndOfInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `file_writer` with module-specific arguments.
+/// import std.fs;
+///
+/// let Ok(writer) = io.file_writer("tea.txt") else { return };
+/// assert(io.write_stream(writer, "white\n").is_ok());
+/// assert(match fs.read_text("tea.txt") { Ok(text) => text == "white\n", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
     match open_write(path) {
         Ok(file) => Ok(WriteFile(file)),
@@ -1303,18 +797,18 @@ fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilit
     }
 }
 
-/// `file_appender` in `std.io`.
+/// Opens a file as a `Writer` that writes behind the old content. A file that does not exist is
+/// created.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `file_appender` with module-specific arguments.
+/// import std.fs;
+///
+/// let _ = fs.write_text("tea.txt", "green\nblack\n");
+/// let Ok(writer) = io.file_appender("tea.txt") else { return };
+/// assert(io.write_stream(writer, "white\n").is_ok());
+/// assert(match fs.read_text("tea.txt") { Ok(text) => text == "green\nblack\nwhite\n", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
     match open_append(path) {
         Ok(file) => Ok(WriteFile(file)),
@@ -1322,18 +816,21 @@ fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabil
     }
 }
 
-/// `tcp_connect_reader` in `std.io`.
+/// Connects to an address such as `"example.org:80"` and gives the connection as a `Reader`.
+/// `timeout_ms` is the limit for the connection and for each read. A timeout is the error
+/// `EndOfInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `tcp_connect_reader` with module-specific arguments.
+/// import std.net;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(reader) = io.tcp_connect_reader(address, 1000, 64) else { return };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { return };
+/// assert(io.write_stream(io.tcp_writer(server), "tea").is_ok());
+/// assert(match io.read_stream(reader) { Ok(text) => text == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } capabilities { net } {
     match tcp_connect(addr, timeout_ms) {
         Ok(stream) => Ok(tcp_reader(stream, max_bytes, timeout_ms)),
@@ -1341,18 +838,18 @@ fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[R
     }
 }
 
-/// `tcp_connect_writer` in `std.io`.
+/// Connects to an address such as `"example.org:80"` and gives the connection as a `Writer`. A
+/// timeout is the error `EndOfInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `tcp_connect_writer` with module-specific arguments.
+/// import std.net;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(writer) = io.tcp_connect_writer(address, 1000) else { return };
+/// assert(io.write_stream(writer, "tea").is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net } capabilities { net } {
     match tcp_connect(addr, timeout_ms) {
         Ok(stream) => Ok(WriteTcp(stream)),
@@ -1360,18 +857,19 @@ fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] 
     }
 }
 
-/// `read_stream` in `std.io`.
+/// The next part of the input. For the standard input and a file it is one line, without its
+/// line end; for a TCP connection it is what has arrived. The end of the input is the error
+/// `EndOfInput`, and so is a timeout of a connection.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `read_stream` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["green", "tea"]));
+/// let reader = io.stdin_reader();
+/// assert(match io.read_stream(reader) { Ok(line) => line == "green", Err(_) => false });
+/// assert(match io.read_stream(reader) { Ok(line) => line == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } capabilities { io } {
     match reader {
         ReadStdin => read_line(),
@@ -1386,18 +884,18 @@ fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } capabil
     }
 }
 
-/// `read_stream_optional` in `std.io`.
+/// The same as `read_stream`, but the end of the input is `Ok(None)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `read_stream_optional` with module-specific arguments.
+/// import std.fs;
+///
+/// let _ = fs.write_text("tea.txt", "green\nblack\n");
+/// let Ok(reader) = io.file_reader("tea.txt") else { return };
+/// let mut lines = 0;
+/// while match io.read_stream_optional(reader) { Ok(line) => line != None(), Err(_) => false } { lines = lines + 1; }
+/// assert_eq(lines, 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io } capabilities { io } {
     match read_stream(reader) {
         Ok(text) => io_ok_some_string(text),
@@ -1409,82 +907,65 @@ fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effec
     }
 }
 
-/// `write_stdout_stream` in `std.io`.
+/// Writes a text to the standard output, without a line end, and returns the number of its
+/// bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `write_stdout_stream` with module-specific arguments.
+/// assert(match io.write_stdout_stream("tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_write_stdout_intrinsic(content)
 }
 
-/// `write_stderr_stream` in `std.io`.
+/// Writes a text to the standard error stream, without a line end, and returns the number of
+/// its bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `write_stderr_stream` with module-specific arguments.
+/// assert(match io.write_stderr_stream("no tea\n") { Ok(count) => count == 7, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_write_stderr_intrinsic(content)
 }
 
-/// `write_file_stream` in `std.io`.
+/// Writes a text to an open file and returns the number of its bytes. A file that is closed is
+/// the error `InvalidInput`, and one that is open for reading only is `Io`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `write_file_stream` with module-specific arguments.
+/// import std.fs;
+///
+/// let Ok(file) = fs.open_write("tea.txt") else { return };
+/// assert(match io.write_file_stream(file, "green\n") { Ok(count) => count == 6, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_file_stream(file: FileHandle, content: String) -> Result[Int, IoError] effects { io } {
     aic_io_file_write_str_intrinsic(file, content)
 }
 
-/// `write_tcp_stream` in `std.io`.
+/// Sends a text over a TCP connection and returns the number of its bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `write_tcp_stream` with module-specific arguments.
+/// import std.net;
+///
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
+/// let Ok(address) = net.tcp_local_addr(listener) else { return };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { return };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { return };
+/// assert(match io.write_tcp_stream(client, "tea") { Ok(count) => count == 3, Err(_) => false });
+/// assert(net.tcp_close(server).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] effects { io } {
     aic_io_tcp_send_intrinsic(stream.handle, content)
 }
 
-/// `write_stream` in `std.io`.
+/// Writes a text, without a line end, and returns the number of its bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `write_stream` with module-specific arguments.
+/// assert(match io.write_stream(io.stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => write_stdout_stream(content),
@@ -1494,52 +975,37 @@ fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects
     }
 }
 
-/// `flush_stdout_stream` in `std.io`.
+/// Writes out what the program has printed so far. The result is always `Ok(true)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `flush_stdout_stream` with module-specific arguments.
+/// io.print_str("50 %");
+/// assert(io.flush_stdout_stream().is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn flush_stdout_stream() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic();
     io_ok_bool_true()
 }
 
-/// `flush_stderr_stream` in `std.io`.
+/// Writes out what the program has written to the standard error stream so far. The result is
+/// always `Ok(true)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `flush_stderr_stream` with module-specific arguments.
+/// assert(io.flush_stderr_stream().is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic();
     io_ok_bool_true()
 }
 
-/// `flush_stream` in `std.io`.
+/// Writes out what waits in the memory of the program. Only the standard streams keep text
+/// there: a file and a connection get each text at once. The result is always `Ok(true)`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `flush_stream` with module-specific arguments.
+/// assert(io.flush_stream(io.stdout_writer()).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => flush_stdout_stream(),
@@ -1548,18 +1014,17 @@ fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
     }
 }
 
-/// `close_reader` in `std.io`.
+/// Closes a file or a connection, and takes the reader over. It does nothing for the standard
+/// input.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `close_reader` with module-specific arguments.
+/// import std.fs;
+///
+/// let _ = fs.write_text("tea.txt", "green\nblack\n");
+/// let Ok(reader) = io.file_reader("tea.txt") else { return };
+/// assert(io.close_reader(reader).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match reader {
         ReadStdin => io_ok_bool_true(),
@@ -1568,52 +1033,39 @@ fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } capabili
     }
 }
 
-/// `close_stdout_writer` in `std.io`.
+/// Writes out what the program has printed so far. The standard output stays open.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `close_stdout_writer` with module-specific arguments.
+/// assert(io.close_stdout_writer().is_ok());
+/// io.println_str("tea");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn close_stdout_writer() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic();
     io_ok_bool_true()
 }
 
-/// `close_stderr_writer` in `std.io`.
+/// Writes out what the program has written to the standard error stream so far. The stream
+/// stays open.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `close_stderr_writer` with module-specific arguments.
+/// assert(io.close_stderr_writer().is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn close_stderr_writer() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic();
     io_ok_bool_true()
 }
 
-/// `close_writer` in `std.io`.
+/// Closes a file or a connection, and takes the writer over. A standard stream stays open; its
+/// text is written out.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `close_writer` with module-specific arguments.
+/// let Ok(writer) = io.file_writer("tea.txt") else { return };
+/// assert(io.write_stream(writer, "green\n").is_ok());
+/// assert(io.close_writer(writer).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => close_stdout_writer(),
@@ -1623,18 +1075,20 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabili
     }
 }
 
-/// `stream_copy` in `std.io`.
+/// Copies the whole input and returns the number of bytes. The bytes stay as they are, with
+/// their line ends. For a TCP connection the input ends when the other side closes it, or sends
+/// nothing for `timeout_ms`. After an error a part can be written already.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `stream_copy` with module-specific arguments.
+/// import std.fs;
+///
+/// let _ = fs.write_text("tea.txt", "green\nblack\n");
+/// let Ok(reader) = io.file_reader("tea.txt") else { return };
+/// let Ok(writer) = io.file_writer("copy.txt") else { return };
+/// assert(match io.stream_copy(reader, writer) { Ok(count) => count == 12, Err(_) => false });
+/// assert(match fs.read_text("copy.txt") { Ok(text) => text == "green\nblack\n", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } capabilities { io } {
     let mut copied = 0;
     loop {
@@ -1656,7 +1110,16 @@ fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects {
     }
 }
 
-/// Build a deterministic mocked stdin reader from lines consumed by `read_line` in tests.
+/// Lines for `install_mock_reader`. Each of them can be empty, and a line end within one of
+/// them makes two lines.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["7", "tea"]));
+/// assert(match io.read_int() { Ok(number) => number == 7, Err(_) => false });
+/// ```
 fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
     if lines.len == 0 {
         MockReader { lines: "" }
@@ -1667,22 +1130,47 @@ fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
     }
 }
 
-/// Install mocked stdin lines for subsequent IO reads in the current process.
+/// Makes the lines the standard input of the program. They replace the lines of an earlier
+/// call. After the last line the program reads its real input, but in `aic test` the input ends
+/// there.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
+/// assert(match io.read_line() { Ok(line) => line == "tea", Err(_) => false });
+/// ```
 fn install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_mock_reader_install_intrinsic(reader.lines)
 }
 
-/// Create a mocked stdout writer view for capturing emitted output.
+/// The standard output for `mock_write` and `mock_writer_take`.
+///
+/// ## Example
+/// ```aic
+/// assert(io.mock_write(io.mock_stdout_writer(), "tea\n").is_ok());
+/// ```
 fn mock_stdout_writer() -> MockWriter {
     MockStdout()
 }
 
-/// Create a mocked stderr writer view for capturing emitted output.
+/// The standard error stream for `mock_write` and `mock_writer_take`.
+///
+/// ## Example
+/// ```aic
+/// assert(io.mock_write(io.mock_stderr_writer(), "no tea\n").is_ok());
+/// ```
 fn mock_stderr_writer() -> MockWriter {
     MockStderr()
 }
 
-/// Write through the mock writer channel using the same effect path as normal writers.
+/// Writes a text to the stream, without a line end, and returns the number of its bytes.
+///
+/// ## Example
+/// ```aic
+/// assert(match io.mock_write(io.mock_stdout_writer(), "tea\n") { Ok(count) => count == 4, Err(_) => false });
+/// ```
 fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     match writer {
         MockStdout => write_stdout_stream(content),
@@ -1690,7 +1178,14 @@ fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effec
     }
 }
 
-/// Drain captured output from the selected mock writer channel.
+/// The text that the program wrote to the stream since the last call. Only `aic test` records
+/// it; in a normal run the text is empty.
+///
+/// ## Example
+/// ```aic
+/// io.println_str("tea");
+/// assert(match io.mock_writer_take(io.mock_stdout_writer()) { Ok(text) => text == "tea\n" || text == "", Err(_) => false });
+/// ```
 fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io } capabilities { io } {
     match writer {
         MockStdout => aic_io_mock_writer_take_stdout_intrinsic(),
@@ -1698,281 +1193,226 @@ fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io 
     }
 }
 
-/// Print integer value to stdout.
+/// Prints a number and a line end, the same as `println_int`.
+///
+/// ## Example
+/// ```aic
+/// io.print_int(42);
+/// ```
 fn print_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_print_int_intrinsic(x)
 }
 
-/// Print string value to stdout.
+/// Prints a text without a line end. `println_str` adds one.
+///
+/// ## Example
+/// ```aic
+/// io.print_str("green ");
+/// io.print_str("tea\n");
+/// ```
 fn print_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_print_str_intrinsic(x)
 }
 
-/// Print floating point value to stdout.
+/// Prints a number and a line end. The text is the one of `string.float_to_string`: `2.0`,
+/// `NaN`, `inf`.
+///
+/// ## Example
+/// ```aic
+/// io.print_float(2.5);
+/// ```
 fn print_float(x: Float) -> () effects { io } capabilities { io } {
     aic_io_print_float_intrinsic(x)
 }
 
-/// `read_line` in `std.io`.
+/// The next line of the standard input, without its line end. An empty line is `Ok("")`, and
+/// the end of the input is the error `EndOfInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `read_line` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["tea"]));
+/// assert(match io.read_line() { Ok(line) => line == "tea", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_line() -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_read_line_intrinsic()
 }
 
-/// `read_int` in `std.io`.
+/// The next line of the standard input as an `Int`, with whitespace around the number if you
+/// like. A line that is no number, or one that does not fit, is the error `InvalidInput`, and
+/// the end of the input is `EndOfInput`. The line is used up in each case.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `read_int` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines([" 42 ", "tea"]));
+/// assert(match io.read_int() { Ok(number) => number == 42, Err(_) => false });
+/// assert(match io.read_int() { Err(InvalidInput) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_int() -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_read_int_intrinsic()
 }
 
-/// `read_char` in `std.io`.
+/// The next line of the standard input, when it is exactly one character. Each other line is
+/// the error `InvalidInput`, and the end of the input is `EndOfInput`. The line is used up in
+/// each case.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `read_char` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["é", "yes"]));
+/// assert(match io.read_char() { Ok(letter) => letter == "é", Err(_) => false });
+/// assert(match io.read_char() { Err(InvalidInput) => true, _ => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn read_char() -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_read_char_intrinsic()
 }
 
-/// `prompt` in `std.io`.
+/// Prints a message without a line end, and reads one line as `read_line` does.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `prompt` with module-specific arguments.
+/// import std.vec;
+///
+/// let _ = io.install_mock_reader(io.mock_reader_from_lines(["Ada"]));
+/// assert(match io.prompt("Name: ") { Ok(name) => name == "Ada", Err(_) => false });
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn prompt(message: String) -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_prompt_intrinsic(message)
 }
 
-/// `eprint_str` in `std.io`.
+/// Writes a text to the standard error stream, without a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `eprint_str` with module-specific arguments.
+/// io.eprint_str("no tea\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn eprint_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_eprint_str_intrinsic(x)
 }
 
-/// `eprint_int` in `std.io`.
+/// Writes a number to the standard error stream, without a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `eprint_int` with module-specific arguments.
+/// io.eprint_int(42);
+/// io.eprint_str("\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn eprint_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_eprint_int_intrinsic(x)
 }
 
-/// `println_str` in `std.io`.
+/// Prints a text and a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `println_str` with module-specific arguments.
+/// io.println_str("tea");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn println_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_println_str_intrinsic(x)
 }
 
-/// `println_int` in `std.io`.
+/// Prints a number and a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `println_int` with module-specific arguments.
+/// io.println_int(42);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn println_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_println_int_intrinsic(x)
 }
 
-/// `print_bool` in `std.io`.
+/// Prints `true` or `false` without a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `print_bool` with module-specific arguments.
+/// io.print_bool(true);
+/// io.print_str("\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn print_bool(x: Bool) -> () effects { io } capabilities { io } {
     aic_io_print_bool_intrinsic(x)
 }
 
-/// `println_bool` in `std.io`.
+/// Prints `true` or `false` and a line end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `println_bool` with module-specific arguments.
+/// io.println_bool(false);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn println_bool(x: Bool) -> () effects { io } capabilities { io } {
     aic_io_println_bool_intrinsic(x)
 }
 
-/// `flush_stdout` in `std.io`.
+/// Writes out what the program has printed so far, for example a text without a line end. The
+/// end of the program does it too.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `flush_stdout` with module-specific arguments.
+/// io.print_str("50 %");
+/// io.flush_stdout();
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn flush_stdout() -> () effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic()
 }
 
-/// `flush_stderr` in `std.io`.
+/// Writes out what the program has written to the standard error stream so far.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.io` and call `flush_stderr` with module-specific arguments.
+/// io.eprint_str("no tea\n");
+/// io.flush_stderr();
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn flush_stderr() -> () effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic()
 }
 
-/// Tells whether standard input is a terminal, so that a person can type an
-/// answer. It is `false` for a pipe, a file, an empty device and a closed stream, in
-/// `aic test`, and after `install_mock_reader`.
+/// Tells whether the standard input is a terminal, so that a person can type an answer. It is
+/// `false` for a pipe, a file, an empty device and a closed stream, in `aic test`, and after
+/// `install_mock_reader`.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     if io.stdin_is_terminal() { io.println_str("Type a sum:"); };
-///     0
-/// }
+/// if io.stdin_is_terminal() { io.println_str("Type a sum:"); };
 /// ```
-///
-/// ## Effects
-/// `io`, with the capability `io`.
-///
-/// ## Errors
-/// None.
 fn stdin_is_terminal() -> Bool effects { io } capabilities { io } {
     aic_io_is_terminal_intrinsic(0)
 }
 
-/// Tells whether standard output is a terminal, for example to print colors only
-/// for a person. It is `false` for a pipe, a file, an empty device and a closed
-/// stream, and in `aic test`.
+/// Tells whether the standard output is a terminal, for example to print colors for a person
+/// only. It is `false` for a pipe, a file, an empty device and a closed stream, and in
+/// `aic test`.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-///
-/// fn heading(text: String) -> String effects { io } capabilities { io } {
-///     if io.stdout_is_terminal() { f"== {text} ==" } else { text }
-/// }
+/// io.println_str(if io.stdout_is_terminal() { "a person reads this" } else { "a program reads this" });
 /// ```
-///
-/// ## Effects
-/// `io`, with the capability `io`.
-///
-/// ## Errors
-/// None.
 fn stdout_is_terminal() -> Bool effects { io } capabilities { io } {
     aic_io_is_terminal_intrinsic(1)
 }
 
-/// Tells whether the error output is a terminal, for example to show progress
-/// only to a person. It is `false` for a pipe, a file, an empty device and a closed
-/// stream, and in `aic test`.
+/// Tells whether the standard error stream is a terminal, for example to show progress to a
+/// person only. It is `false` for a pipe, a file, an empty device and a closed stream, and in
+/// `aic test`.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-///
-/// fn progress(done: Int) -> () effects { io } capabilities { io } {
-///     if io.stderr_is_terminal() { io.eprint_str(f"{done} files"); };
-/// }
+/// if io.stderr_is_terminal() { io.eprint_str("50 %"); };
 /// ```
-///
-/// ## Effects
-/// `io`, with the capability `io`.
-///
-/// ## Errors
-/// None.
 fn stderr_is_terminal() -> Bool effects { io } capabilities { io } {
     aic_io_is_terminal_intrinsic(2)
 }
 
-/// Abort execution with panic message.
+/// Stops the program with a message on the standard error stream and an exit code that is not
+/// 0. It is for a mistake in the program; return a `Result` for an error that the caller can
+/// handle.
+///
+/// ## Example
+/// ```aic
+/// if 1 + 1 != 2 { io.panic("the numbers are broken"); };
+/// ```
 fn panic(message: String) -> () effects { panic } {
     aic_io_panic_intrinsic(message)
 }
