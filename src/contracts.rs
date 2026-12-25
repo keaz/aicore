@@ -1105,7 +1105,9 @@ fn rewrite_struct_inits_in_expr(
         ir::ExprKind::Match { expr, arms } => {
             rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
             for arm in arms {
-                rewrite_struct_inits_in_expr(&mut arm.body, helper_names, field_orders, alloc);
+                for expr in arm.guard.iter_mut().chain([&mut arm.body]) {
+                    rewrite_struct_inits_in_expr(expr, helper_names, field_orders, alloc);
+                }
             }
         }
         ir::ExprKind::Binary { lhs, rhs, .. } => {
