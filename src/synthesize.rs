@@ -21,6 +21,10 @@ use crate::span::Span;
 use crate::type_names;
 use crate::typecheck::foreign_primitive_type_name;
 
+mod clauses;
+
+use clauses::{Bodies, Facts, KeptClause};
+
 const SYNTHESIZE_PROTOCOL_VERSION: &str = "1.0";
 const SYNTHESIZE_PHASE: &str = "synthesize";
 const SOURCE_KIND_SPEC: &str = "spec";
@@ -106,6 +110,9 @@ struct BoundaryCase {
     positive_value: String,
     negative_value: String,
     label: String,
+    /// `path op literal`.
+    op: BinOp,
+    literal: String,
 }
 
 #[derive(Debug, Clone)]
@@ -281,36 +288,41 @@ pub fn synthesize_from_spec(
     let spec = load_spec(project_root, target)?;
     let type_index = build_type_index(project_root)?;
     validate_signature_types(&spec, &type_index)?;
-    let body_expr = synthesize_body_expression(&spec, &type_index)?;
-    let materialized_ensures = materialized_ensures(&spec);
-    let function_of = |spec: &ParsedSpec| {
-        let options = synthesize_fn_options(spec, materialized_ensures.clone());
-        let function = scaffold::scaffold_function_with_body(&options, &body_expr);
+    let bodies = Bodies::of(&spec, &type_index)?;
+    let function_of = |spec: &ParsedSpec, body: &str| {
+        let function = scaffold::scaffold_function_with_body(&synthesize_fn_options(spec), body);
         format_artifact_source(&function.content)
     };
     let dependencies = collect_type_dependencies(&spec.function, &type_index)?;
     let signature = std_modules_of_signature(&spec.function, &type_index);
-    let function_content = import_lines(&signature) + &function_of(&spec)?;
-    let (own_spec, effects) = with_own_effects(&spec);
-    let own_function = function_of(&own_spec)?;
-    let fixture = build_self_contained_fixture(
-        &own_spec,
-        &type_index,
-        &dependencies,
-        &effects,
-        &own_function,
-    )?;
+
+    let boundaries = match &spec.function.requires {
+        Some(requires) => boundary_cases(&spec.function, requires, &type_index),
+        None => Vec::new(),
+    };
+    let positive = positive_overrides(&boundaries);
+    let first = build_param_bindings(&spec.function, &type_index, &positive)?;
+    let mut facts = Facts::new(&dependencies.types, &type_index, &first)?;
+    let ensures = spec.function.ensures.as_ref();
+    let body = bodies.best(ensures, &mut facts, false);
+    let function_content = import_lines(&signature) + &function_of(&spec, &body)?;
+
+    let (mut own_spec, effects) = with_own_effects(&spec);
+    let own_body = bodies.best(ensures, &mut facts, true);
+    let requires = spec.function.requires.as_ref();
+    let requires = clauses::keep(requires, spec.raw_requires.as_ref(), &facts);
+    let ensures = clauses::keep(ensures, spec.raw_ensures.as_ref(), &facts);
+    let mut notes = notes_of_clauses(&requires, &ensures, &own_body);
+    own_spec.function.requires = requires.clause;
+    own_spec.raw_requires = requires.text;
+    own_spec.function.ensures = ensures.clause;
+    own_spec.raw_ensures = ensures.text;
+    let own_function = function_of(&own_spec, &own_body)?;
+    let tests = build_generated_tests(&own_spec, &type_index, &dependencies, &positive)?;
+    let fixture =
+        build_self_contained_fixture(&type_index, &dependencies, &effects, &own_function, tests)?;
 
     let base_name = sanitize_identifier(&spec.function.name);
-    let mut notes = Vec::new();
-    if spec.raw_ensures.is_some() && materialized_ensures.is_none() {
-        if let Some(ensures) = &spec.raw_ensures {
-            notes.push(format!(
-                "omitted non-lowerable ensures clause from runnable artifacts: {}",
-                ensures.trim()
-            ));
-        }
-    }
     if fixture.1 {
         notes.push(
             "no supported requires boundary was found; generated the failing test from a result-only ensures clause instead"
@@ -1377,10 +1389,15 @@ impl TypeIndex {
         }
     }
 
-    /// The kind of the integer that `path` names, for example `user.age`.
+    /// The kind of the integer that `path` names, for example `user.age` or `result`.
     fn integer_at(&self, function: &ast::Function, path: &[String]) -> Option<IntKind> {
         let (root, mut fields) = path.split_first()?;
-        let mut ty = &function.params.iter().find(|it| &it.name == root)?.ty;
+        let param = function.params.iter().find(|it| &it.name == root);
+        let mut ty = match param {
+            Some(param) => &param.ty,
+            None if root == "result" => &function.ret_type,
+            None => return None,
+        };
         // Each step takes a field or an alias; a circle of aliases has no end.
         for _ in 0..64 {
             let TypeKind::Named { name, args } = &ty.kind else {
@@ -1429,10 +1446,7 @@ impl TypeIndex {
     }
 }
 
-fn synthesize_fn_options(
-    spec: &ParsedSpec,
-    materialized_ensures: Option<String>,
-) -> FnScaffoldOptions {
+fn synthesize_fn_options(spec: &ParsedSpec) -> FnScaffoldOptions {
     FnScaffoldOptions {
         name: spec.function.name.clone(),
         params: spec
@@ -1448,28 +1462,28 @@ fn synthesize_fn_options(
         effects: spec.function.effects.clone(),
         capabilities: spec.function.capabilities.clone(),
         requires: spec.raw_requires.clone(),
-        ensures: materialized_ensures,
+        ensures: spec.raw_ensures.clone(),
     }
 }
 
-fn synthesize_body_expression(spec: &ParsedSpec, type_index: &TypeIndex) -> anyhow::Result<String> {
-    if let Some(ensures) = spec.function.ensures.as_ref() {
-        if let ExprKind::Binary {
-            op: BinOp::Eq,
-            lhs,
-            rhs,
-        } = &ensures.kind
-        {
-            if is_var_named(lhs, "result") {
-                return render_expr(rhs);
-            }
-            if is_var_named(rhs, "result") {
-                return render_expr(lhs);
-            }
+/// Says which parts of the clauses the tests do not have. The function has all of them.
+fn notes_of_clauses(requires: &KeptClause, ensures: &KeptClause, body: &str) -> Vec<String> {
+    let mut notes = Vec::new();
+    let clauses = [("requires", requires), ("ensures", ensures)];
+    for (keyword, clause) in clauses {
+        for (text, is_broken) in &clause.left_out {
+            let reason = match (is_broken, keyword) {
+                (true, "requires") => "found no values that fulfill it".to_string(),
+                (true, _) => format!("the generated body `{body}` breaks it"),
+                (false, _) => "it uses more than the parameters, `result`, literals, constructors and operators".to_string(),
+            };
+            notes.push(format!(
+                "left `{}` out of the `{keyword}` clause in the tests: {reason}",
+                text.trim()
+            ));
         }
     }
-
-    default_value_for_type(&spec.function.ret_type, type_index, &OverrideMap::new())
+    notes
 }
 
 /// `spec` with the short names of its effects, and the names among them that the
@@ -1494,11 +1508,11 @@ fn with_own_effects(spec: &ParsedSpec) -> (ParsedSpec, BTreeSet<String>) {
 }
 
 fn build_self_contained_fixture(
-    spec: &ParsedSpec,
     type_index: &TypeIndex,
     dependencies: &Dependencies,
     effects: &BTreeSet<String>,
     function_content: &str,
+    (tests, used_ensures_fallback): (Vec<String>, bool),
 ) -> anyhow::Result<(String, bool)> {
     let mut sections = Vec::new();
     if !dependencies.modules.is_empty() {
@@ -1515,7 +1529,6 @@ fn build_self_contained_fixture(
     sections.push(function_content.to_string());
     sections.push(String::new());
 
-    let (tests, used_ensures_fallback) = build_generated_tests(spec, type_index)?;
     for test in tests {
         sections.push(test);
         sections.push(String::new());
@@ -1735,77 +1748,63 @@ fn render_enum_definition(enm: &EnumShape) -> String {
     lines.join("\n")
 }
 
+/// The comparisons in `clause` that give a parameter or a part of it a bound. `x >= 0` holds
+/// for each `UInt8`, so there is none for it.
+fn boundary_cases(
+    function: &ast::Function,
+    clause: &Expr,
+    type_index: &TypeIndex,
+) -> Vec<BoundaryCase> {
+    let mut cases = derive_boundary_cases(clause);
+    cases.retain(|case| match type_index.integer_at(function, &case.path) {
+        Some(kind) => {
+            let is_inside = |value: &String| {
+                let value = value.parse::<i128>();
+                value.is_ok_and(|it| kind.contains(ExactInt::from(it)))
+            };
+            is_inside(&case.positive_value) && is_inside(&case.negative_value)
+        }
+        None => true,
+    });
+    cases
+}
+
+/// The tests for `spec`, whose clauses are the kept ones. `positive` gives the values that
+/// fulfill them. The flag says that the failing test comes from the `ensures` clause.
 fn build_generated_tests(
     spec: &ParsedSpec,
     type_index: &TypeIndex,
+    dependencies: &Dependencies,
+    positive: &OverrideMap,
 ) -> anyhow::Result<(Vec<String>, bool)> {
-    let boundaries = spec
-        .function
-        .requires
-        .as_ref()
-        .map(derive_boundary_cases)
-        .unwrap_or_default();
-    // `x >= 0` holds for each `UInt8`, so no value of the type breaks it.
-    let boundaries = boundaries
-        .into_iter()
-        .filter(
-            |case| match type_index.integer_at(&spec.function, &case.path) {
-                Some(kind) => [&case.positive_value, &case.negative_value]
-                    .iter()
-                    .all(|value| {
-                        value
-                            .parse::<i128>()
-                            .is_ok_and(|it| kind.contains(ExactInt::from(it)))
-                    }),
-                None => true,
-            },
-        )
-        .collect::<Vec<_>>();
-    let positive_overrides = positive_overrides(&boundaries);
-    let positive_bindings = build_param_bindings(&spec.function, type_index, &positive_overrides)?;
-    let can_assert = spec
-        .function
-        .ensures
-        .as_ref()
-        .map(can_assert_ensures)
-        .unwrap_or(false);
-
-    let mut tests = Vec::new();
-    tests.push(render_positive_test(
-        spec,
-        &positive_bindings,
-        boundaries.is_empty() && can_assert,
-    ));
-
-    if !boundaries.is_empty() {
-        for boundary in &boundaries {
-            let negative_overrides = negative_overrides(&boundaries, boundary);
-            let negative_bindings =
-                build_param_bindings(&spec.function, type_index, &negative_overrides)?;
-            tests.push(render_negative_boundary_test(
-                spec,
-                &negative_bindings,
-                &boundary.label,
-            ));
+    let mut failing = Vec::new();
+    if let Some(requires) = &spec.function.requires {
+        for case in boundary_cases(&spec.function, requires, type_index) {
+            let mut overrides = positive.clone();
+            overrides.insert(case.path.clone(), case.negative_value.clone());
+            let bindings = build_param_bindings(&spec.function, type_index, &overrides)?;
+            let facts = Facts::new(&dependencies.types, type_index, &bindings)?;
+            if facts.holds(requires) == Some(false) {
+                failing.push((case.label, bindings));
+            }
         }
+    }
+    let bindings = build_param_bindings(&spec.function, type_index, positive)?;
+    let mut tests = vec![render_positive_test(spec, &bindings, failing.is_empty())];
+    for (label, bindings) in &failing {
+        tests.push(render_negative_boundary_test(spec, bindings, label));
+    }
+    if !failing.is_empty() {
         return Ok((tests, false));
     }
 
     if let (Some(ensures), Some(raw_ensures)) =
         (spec.function.ensures.as_ref(), spec.raw_ensures.as_ref())
     {
-        let param_names = spec
-            .function
-            .params
-            .iter()
-            .map(|param| param.name.clone())
-            .collect::<BTreeSet<_>>();
-        if !expr_mentions_params(ensures, &param_names) && can_assert {
-            tests.push(render_negative_ensures_test(
-                spec,
-                &positive_bindings,
-                raw_ensures.trim(),
-            ));
+        let names = spec.function.params.iter().map(|it| it.name.clone());
+        if !expr_mentions_params(ensures, &names.collect()) {
+            let test = render_negative_ensures_test(spec, &bindings, raw_ensures.trim());
+            tests.push(test);
             return Ok((tests, true));
         }
     }
@@ -1813,17 +1812,19 @@ fn build_generated_tests(
     Ok((tests, false))
 }
 
+/// The values that fulfill the `boundaries`: for each path the last one that fulfills all of
+/// its boundaries.
 fn positive_overrides(boundaries: &[BoundaryCase]) -> OverrideMap {
     let mut overrides = OverrideMap::new();
     for boundary in boundaries {
-        overrides.insert(boundary.path.clone(), boundary.positive_value.clone());
+        let of_path = || boundaries.iter().filter(|it| it.path == boundary.path);
+        let fulfills_all =
+            |value: &str| of_path().all(|it| clauses::literals_hold(it.op, value, &it.literal));
+        let value = &boundary.positive_value;
+        if !overrides.contains_key(&boundary.path) || fulfills_all(value) {
+            overrides.insert(boundary.path.clone(), value.clone());
+        }
     }
-    overrides
-}
-
-fn negative_overrides(boundaries: &[BoundaryCase], failing: &BoundaryCase) -> OverrideMap {
-    let mut overrides = positive_overrides(boundaries);
-    overrides.insert(failing.path.clone(), failing.negative_value.clone());
     overrides
 }
 
@@ -1879,8 +1880,10 @@ fn render_positive_test(spec: &ParsedSpec, bindings: &[Binding], assert_ensures:
     let call = call_expression(&spec.function, bindings);
     if assert_ensures {
         if let Some(ensures) = &spec.raw_ensures {
+            let (old, ensures) = clauses::after_call(ensures.trim(), &spec.function.params);
+            lines.extend(old);
             lines.push(format!("    let result = {call};"));
-            lines.push(format!("    assert({});", ensures.trim()));
+            lines.push(format!("    assert({ensures});"));
             lines.push("}".to_string());
             return lines.join("\n");
         }
@@ -1979,6 +1982,8 @@ fn boundary_case(expr: &Expr) -> Option<BoundaryCase> {
             positive_value: "true".to_string(),
             negative_value: "false".to_string(),
             label: format!("{name}_is_true"),
+            op: BinOp::Eq,
+            literal: "true".to_string(),
         }),
         ExprKind::Unary {
             op: UnaryOp::Not,
@@ -1988,6 +1993,8 @@ fn boundary_case(expr: &Expr) -> Option<BoundaryCase> {
             path,
             positive_value: "false".to_string(),
             negative_value: "true".to_string(),
+            op: BinOp::Eq,
+            literal: "false".to_string(),
         }),
         ExprKind::Binary { op, lhs, rhs } => {
             if let (Some(path), Some(literal)) = (access_path(lhs), literal_value(rhs)) {
@@ -2024,6 +2031,8 @@ fn boundary_case_from_comparison(
                 positive_value: positive.to_string(),
                 negative_value: negative.to_string(),
                 label,
+                op,
+                literal: value.to_string(),
             })
         }
         LiteralValue::Float(value) => {
@@ -2042,6 +2051,8 @@ fn boundary_case_from_comparison(
                 positive_value: trim_float(positive),
                 negative_value: trim_float(negative),
                 label,
+                op,
+                literal: trim_float(value),
             })
         }
         LiteralValue::Bool(value) => {
@@ -2055,6 +2066,8 @@ fn boundary_case_from_comparison(
                 positive_value: positive.to_string(),
                 negative_value: negative.to_string(),
                 label,
+                op,
+                literal: value.to_string(),
             })
         }
         LiteralValue::Char(value) => {
@@ -2073,6 +2086,8 @@ fn boundary_case_from_comparison(
                 positive_value: render_char(positive),
                 negative_value: render_char(negative),
                 label,
+                op,
+                literal: render_char(value),
             })
         }
         LiteralValue::String(value) => {
@@ -2082,15 +2097,17 @@ fn boundary_case_from_comparison(
                 format!("{value}_alt")
             };
             let (positive, negative) = match op {
-                BinOp::Eq => (value, alternative),
-                BinOp::Ne => (alternative, value),
+                BinOp::Eq => (&value, &alternative),
+                BinOp::Ne => (&alternative, &value),
                 _ => return None,
             };
             Some(BoundaryCase {
                 path,
-                positive_value: render_string_literal(&positive),
-                negative_value: render_string_literal(&negative),
+                positive_value: render_string_literal(positive),
+                negative_value: render_string_literal(negative),
                 label,
+                op,
+                literal: render_string_literal(&value),
             })
         }
     }
@@ -2226,20 +2243,21 @@ fn render_enum_literal(
 }
 
 fn invariant_positive_overrides(strukt: &StructShape) -> OverrideMap {
-    let mut overrides = OverrideMap::new();
-    if let Some(expr) = &strukt.invariant {
-        for boundary in derive_boundary_cases(expr) {
-            // `self.age` and `age` name the same field, and `self` alone is the one
-            // value of a newtype or of a refinement type.
-            let path = match boundary.path.split_first() {
-                Some((first, [])) if first == "self" => vec!["0".to_string()],
-                Some((first, rest)) if first == "self" => rest.to_vec(),
-                _ => boundary.path,
-            };
-            overrides.insert(path, boundary.positive_value);
+    let Some(invariant) = &strukt.invariant else {
+        return OverrideMap::new();
+    };
+    let mut boundaries = derive_boundary_cases(invariant);
+    for boundary in &mut boundaries {
+        // `self.age` and `age` name the same field, and `self` alone is the one value of a
+        // newtype or of a refinement type.
+        if boundary.path[0] == "self" {
+            boundary.path.remove(0);
+            if boundary.path.is_empty() {
+                boundary.path.push("0".to_string());
+            }
         }
     }
-    overrides
+    positive_overrides(&boundaries)
 }
 
 fn child_overrides(overrides: &OverrideMap, root: &str) -> OverrideMap {
@@ -2271,6 +2289,14 @@ fn literal_value(expr: &Expr) -> Option<LiteralValue> {
         ExprKind::Bool(value) => Some(LiteralValue::Bool(*value)),
         ExprKind::Char(value) => Some(LiteralValue::Char(*value)),
         ExprKind::String(value) => Some(LiteralValue::String(value.clone())),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => match literal_value(expr)? {
+            LiteralValue::Int(value) => Some(LiteralValue::Int(-value)),
+            LiteralValue::Float(value) => Some(LiteralValue::Float(-value)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2306,39 +2332,6 @@ fn operator_name(op: BinOp) -> &'static str {
         BinOp::Shl => "shl",
         BinOp::Shr => "shr",
         BinOp::Ushr => "ushr",
-    }
-}
-
-fn is_var_named(expr: &Expr, name: &str) -> bool {
-    matches!(&expr.kind, ExprKind::Var(value) if value == name)
-}
-
-fn materialized_ensures(spec: &ParsedSpec) -> Option<String> {
-    let ensures = spec.function.ensures.as_ref()?;
-    if can_assert_ensures(ensures) {
-        spec.raw_ensures.clone()
-    } else {
-        None
-    }
-}
-
-fn can_assert_ensures(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Bool(_) => true,
-        ExprKind::Var(name) => name == "result",
-        ExprKind::Unary {
-            op: UnaryOp::Not,
-            expr,
-        } => can_assert_ensures(expr),
-        ExprKind::Binary { op, lhs, rhs } => match op {
-            BinOp::And | BinOp::Or => can_assert_ensures(lhs) && can_assert_ensures(rhs),
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                (is_var_named(lhs, "result") && literal_value(rhs).is_some())
-                    || (is_var_named(rhs, "result") && literal_value(lhs).is_some())
-            }
-            _ => false,
-        },
-        _ => false,
     }
 }
 
@@ -2450,6 +2443,9 @@ fn visit_block(block: &ast::Block, visit: &mut dyn FnMut(&Expr)) {
 }
 
 fn render_expr(expr: &Expr) -> anyhow::Result<String> {
+    if let Some(value) = ast::old_value(expr) {
+        return Ok(format!("old({})", render_expr(value)?));
+    }
     match &expr.kind {
         ExprKind::Int(value, ..) => Ok(value.to_string()),
         ExprKind::Float(value, ..) => Ok(trim_float(*value)),
@@ -2458,28 +2454,46 @@ fn render_expr(expr: &Expr) -> anyhow::Result<String> {
         ExprKind::String(value) => Ok(render_string_literal(value)),
         ExprKind::Unit => Ok("()".to_string()),
         ExprKind::Var(name) => Ok(name.clone()),
-        ExprKind::Call { callee, args, .. } => {
-            let callee = render_expr(callee)?;
-            let args = args
-                .iter()
-                .map(render_expr)
-                .collect::<anyhow::Result<Vec<_>>>()?
-                .join(", ");
-            Ok(format!("{callee}({args})"))
+        ExprKind::Call {
+            callee,
+            args,
+            arg_names,
+            type_args,
+            is_path: false,
+        } if type_args.is_empty() => {
+            let args = args.iter().enumerate().map(|(index, arg)| {
+                let arg = render_expr(arg)?;
+                Ok(match arg_names.get(index) {
+                    Some(Some(name)) => format!("{name}: {arg}"),
+                    _ => arg,
+                })
+            });
+            let args = args.collect::<anyhow::Result<Vec<_>>>()?;
+            Ok(format!("{}({})", render_operand(callee)?, args.join(", ")))
         }
         ExprKind::Binary { op, lhs, rhs } => Ok(format!(
             "{} {} {}",
-            render_expr(lhs)?,
+            render_operand(lhs)?,
             render_bin_op(*op),
-            render_expr(rhs)?
+            render_operand(rhs)?
         )),
         ExprKind::Unary { op, expr } => {
-            Ok(format!("{}{}", render_unary_op(*op), render_expr(expr)?))
+            Ok(format!("{}{}", render_unary_op(*op), render_operand(expr)?))
         }
         ExprKind::FieldAccess { base, field } => {
             let deref = matches!(&base.kind, ExprKind::FieldAccess { field, .. }
                 if ast::is_dereference(field));
-            Ok(ast::render_field_access(&render_expr(base)?, deref, field))
+            Ok(ast::render_field_access(
+                &render_operand(base)?,
+                deref,
+                field,
+            ))
+        }
+        ExprKind::StructInit { name, fields } if name == "Tuple" => {
+            let parts = fields.iter().map(|(_, value, _)| render_expr(value));
+            let parts = parts.collect::<anyhow::Result<Vec<_>>>()?;
+            let comma = if parts.len() == 1 { "," } else { "" };
+            Ok(format!("({}{comma})", parts.join(", ")))
         }
         ExprKind::StructInit { name, fields } => {
             let fields = fields
@@ -2491,6 +2505,16 @@ fn render_expr(expr: &Expr) -> anyhow::Result<String> {
         }
         _ => bail!("unsupported expression form for synthesized body"),
     }
+}
+
+/// `expr` as a part of another expression. The formatter removes the parentheses that the
+/// artifact does not need.
+fn render_operand(expr: &Expr) -> anyhow::Result<String> {
+    let text = render_expr(expr)?;
+    Ok(match &expr.kind {
+        ExprKind::Binary { .. } | ExprKind::Unary { .. } => format!("({text})"),
+        _ => text,
+    })
 }
 
 fn render_type_expr(ty: &TypeExpr) -> String {

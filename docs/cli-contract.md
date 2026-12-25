@@ -633,7 +633,8 @@ Synthesis behavior:
 - formats the synthesized function artifact into the compiler's canonical source shape before returning it
 - writes a `capabilities` clause only when the spec has one
 - emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
-- reports non-lowerable clauses in `notes[]` instead of forcing them into runnable artifacts
+- keeps the whole `requires` and `ensures` clause of the spec in the function. The body is a first value that fulfills as much of `ensures` as possible: `result == x` and `result >= x` give `x`, and `result > -5` gives `-4`
+- keeps in the self-contained tests only the parts of the clauses (between `&&`) that are true for the values of the first test, and that use nothing but the parameters, `result`, literals, operators and the constructors of the types in the signature. `notes[]` has each other part with the reason: a call of a project function, for example, has no meaning in a file of its own
 - gives each parameter in the tests its type (`let x: UInt8 = 0;`) and a value that fits: a primitive type, a tuple, `Option`, `Result`, a struct, enum, newtype, refinement type or type alias of the project, or one of `Bytes`, `ByteBuffer`, `Vec`, `Map`, `Set`, `Deque`, `Box`, `JsonValue`, `BigInt` and `Decimal` of `std`. For a type of `std` both artifacts start with its `import`
 - writes no failing test for a bound that every value of the type keeps, such as `x >= 0` for a `UInt8`
 - refuses a function type, a `dyn` type, a type hole and a type of `std` without a simple value (`FileHandle`) in the signature, because the fixture needs a value of each type

@@ -335,6 +335,7 @@
         "src/suggest_effects.rs",
         "src/symbol_query.rs",
         "src/synthesize.rs",
+        "src/synthesize/clauses.rs",
         "src/test_harness.rs",
         "src/test_program.rs",
         "src/test_program/run.rs",

@@ -186,3 +186,69 @@ fn a_type_without_a_value_has_a_clear_error() {
         assert!(!is_ok && stderr.contains(expected), "{name}: {stderr}");
     }
 }
+
+/// A project whose specs use a function, an enum, a struct and a refinement type of it.
+fn project_with_contracts() -> TempDir {
+    let source = "module app.main;\nenum Mode { Fast, Slow }\nstruct User { age: Int, mode: Mode }\ntype Port = Int where 1 <= self;\nfn is_even(x: Int) -> Bool { x % 2 == 0 }\nfn main() -> Int { 0 }\n";
+    let specs = "spec fn above(x: Int) -> Int {\n    ensures result > -5\n}\nspec fn at_least(x: Int) -> Int {\n    requires x > 3 && x != 4\n    ensures result >= x\n}\nspec fn twice(x: Int) -> (Int, Bool) {\n    requires x >= -2\n    ensures result == ((x + 1) * 2, !false)\n}\nspec fn older(user: User) -> User {\n    requires user.age >= -2\n    ensures result.age > user.age && result.age != -1 && result.mode == Fast\n}\nspec fn open(port: Port) -> Port {\n    ensures old(port) <= result && result >= 80\n}\nspec fn even(x: Int) -> Int {\n    requires is_even(x) && x > 10\n    ensures is_even(result) && (result == x || result == 0)\n}\nspec fn big(x: Int) -> Int {\n    ensures result * 2 > 10\n}\n";
+    project(source, specs)
+}
+
+#[test]
+fn the_function_keeps_its_contract_and_the_tests_what_they_can_check() {
+    let project = project_with_contracts();
+    let names = ["above", "at_least", "twice", "older", "open", "even", "big"];
+    let responses = names.map(|name| synthesize(project.path(), name));
+    let of = |name: &str| {
+        let index = names.iter().position(|it| *it == name).expect("name");
+        let text = |kind| content(&responses[index], kind).to_string();
+        let notes = responses[index]["notes"].to_string();
+        (text("function"), text("attribute-test-fixture"), notes)
+    };
+    for (name, clause, body) in [
+        ("above", "ensures result > -5 {", "    -4\n}"),
+        ("at_least", "ensures result >= x {", "    x\n}"),
+        (
+            "twice",
+            "ensures result == ((x + 1) * 2, !false) {",
+            "    ((x + 1) * 2, !false)\n}",
+        ),
+        (
+            "open",
+            "ensures old(port) <= result && result >= 80 {",
+            "    Port(80)\n}",
+        ),
+    ] {
+        let (function, tests, notes) = of(name);
+        for text in [&function, &tests] {
+            assert!(text.contains(clause) && text.contains(body), "{text}");
+        }
+        assert!(!notes.contains("left `"), "{notes}");
+    }
+
+    let (function, tests, notes) = of("even");
+    assert!(function.contains("requires is_even(x) && x > 10 ensures is_even(result) && (result"));
+    assert!(!tests.contains("is_even"), "{tests}");
+    assert!(
+        tests.contains("requires x > 10 ensures result == x"),
+        "{tests}"
+    );
+    assert!(
+        notes.contains("left `is_even(x)` out of the `requires` clause"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("left `is_even(result)` out of the `ensures` clause"),
+        "{notes}"
+    );
+
+    let (function, tests, notes) = of("big");
+    assert!(function.contains("ensures result * 2 > 10"), "{function}");
+    assert!(!tests.contains("ensures"), "{tests}");
+    assert!(
+        notes.contains("the generated body `0` breaks it"),
+        "{notes}"
+    );
+
+    run_fixtures(&responses);
+}

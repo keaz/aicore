@@ -2176,6 +2176,14 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - `foreign_primitive_type_name` gives the name for `I32` or `U8`: the old table accepted these, although the compiler does not know them.
 - Tests: `tests/skeleton_tests.rs` reads the primitive types from `docs/reference/types.md`, so a type that is added there is tested too. Example: `examples/e7/spec_first`.
 
+### Contracts in `aic synthesize` (CALC-T7, #529)
+
+- The function artifact always has both clauses of the spec as they are written. Only the self-contained tests can lose a part of them.
+- `src/synthesize/clauses.rs` decides what the tests keep. `Facts` evaluates an expression with the first values of the parameters and gives `None` for each name and form that a file with only the function and its types does not have. `keep` splits a clause at `&&` and leaves out what is not `Some(true)`.
+- `Bodies` has the possible bodies: the other side of `result == e`, the bound of `result >= e`, a value from the literals that `result` and its fields are compared with, and the first value of the type. `best` takes the one that fulfills the most parts.
+- `positive_overrides` takes a value that fulfills all bounds of one parameter (`x > 3 && x != 4` gives 5), also for the `invariant` of a struct.
+- Tests: `the_function_keeps_its_contract_and_the_tests_what_they_can_check` in `tests/skeleton_tests.rs`.
+
 ### Functions of `std.math` (CALC-T5, #527)
 
 - `math.name(x)` in `std/math.aic` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, and `docs/std-api-baseline.json`.
