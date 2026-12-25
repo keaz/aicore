@@ -285,12 +285,6 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
 
 fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<String> {
     let tests = TestFile::new(source);
-    if tests.defines_main() {
-        anyhow::bail!(
-            "attribute tests must not define `main`; test runner injects its own entrypoint"
-        );
-    }
-
     let test = tests.functions().iter().find(|it| it.name == test_name);
     let signature = test.map_or("", |it| it.signature.as_str());
     Ok(format!(
@@ -407,6 +401,37 @@ fn test_division_by_zero() -> () {
         let filtered = run_attribute_tests(dir.path(), Some("addition"), 0).expect("run filtered");
         assert_eq!(filtered.total, 1, "report={filtered:#?}");
         assert_eq!(filtered.failed, 0, "report={filtered:#?}");
+    }
+
+    #[test]
+    fn a_program_with_main_can_have_tests() {
+        let dir = tempdir().expect("tempdir");
+        let source = r#"import std.io;
+struct Shop { main: Int }
+impl Shop { fn main(self) -> Int { self.main } }
+fn total(shop: Shop) -> Int { shop.main() + shop.main }
+fn again(n: Int) -> Int effects { io } capabilities { io } { if n > 0 { main() } else { n } }
+#[test]
+fn before_main() -> () { assert_eq(total(Shop { main: 2 }), 4); }
+fn main() -> Int effects { io } capabilities { io } { print_int(total(Shop { main: 1 })); 7 }
+#[test]
+fn after_main() -> () { assert_eq(again(1), 7); }
+#[property(iterations = 3)]
+fn prop_of_total(n: Int) -> () { assert_eq(total(Shop { main: n }), 2 * n); }
+"#;
+        let file = dir.path().join("main.aic");
+        fs::write(&file, source).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        assert_eq!((report.total, report.failed), (2, 0), "{report:#?}");
+        let report = crate::property_test_runner::run_property_tests(dir.path(), None, 0);
+        let report = report.expect("run");
+        assert_eq!((report.total, report.failed), (1, 0), "{report:#?}");
+
+        // A program without `main` gets no other name for a local one.
+        let local = "fn f(main: Fn(Int) -> Int) -> Int { main(1) }\n#[test] fn t() -> () { assert_eq(f(|n: Int| -> Int { n }), 1); }\n";
+        fs::write(&file, local).expect("write source");
+        let report = run_attribute_tests(dir.path(), None, 0).expect("run");
+        assert_eq!((report.total, report.failed), (1, 0), "{report:#?}");
     }
 
     #[test]

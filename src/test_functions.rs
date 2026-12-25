@@ -7,6 +7,10 @@ use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Token, TokenKind};
 use crate::parser;
 
+/// The name of the program's own `main` while its tests run, because the test runner
+/// adds a `main` that calls the test.
+pub(crate) const PROGRAM_MAIN: &str = "main_of_program_under_test";
+
 pub(crate) struct TestFunction {
     pub(crate) name: String,
     pub(crate) kind: TestKind,
@@ -30,8 +34,8 @@ pub(crate) struct TestFile<'a> {
     source: &'a str,
     tokens: Vec<Token>,
     functions: Vec<TestFunction>,
-    /// Removes the attributes of the tests, but for `#[should_panic]`, and gives
-    /// them their effects.
+    /// Removes the attributes of the tests, but for `#[should_panic]`, gives them
+    /// their effects, and gives `main` the name [`PROGRAM_MAIN`].
     edits: Vec<Edit>,
 }
 
@@ -75,6 +79,7 @@ impl<'a> TestFile<'a> {
             }
             index += 1;
         }
+        file.rename_main();
         file
     }
 
@@ -82,16 +87,46 @@ impl<'a> TestFile<'a> {
         &self.functions
     }
 
-    pub(crate) fn defines_main(&self) -> bool {
-        self.tokens.windows(2).any(|pair| {
-            matches!(pair[0].kind, TokenKind::KwFn)
-                && matches!(&pair[1].kind, TokenKind::Ident(name) if name == "main")
-        })
+    /// Renames the function `main` and its calls. A method can keep the name.
+    fn rename_main(&mut self) {
+        let mut depth = 0usize;
+        let mut is_defined = false;
+        let mut names = Vec::new();
+        for index in 0..self.tokens.len() {
+            let is_name = match self.kind(index) {
+                TokenKind::LBrace => {
+                    depth += 1;
+                    false
+                }
+                TokenKind::RBrace => {
+                    depth = depth.saturating_sub(1);
+                    false
+                }
+                TokenKind::Ident(name) => name == "main",
+                _ => false,
+            };
+            if !is_name || index == 0 || !matches!(self.kind(index + 1), TokenKind::LParen) {
+                continue;
+            }
+            match self.kind(index - 1) {
+                TokenKind::KwFn if depth == 0 => is_defined = true,
+                TokenKind::KwFn | TokenKind::Dot | TokenKind::ColonColon => continue,
+                _ => {}
+            }
+            names.push(self.tokens[index].span);
+        }
+        if is_defined {
+            self.edits.extend(names.into_iter().map(|span| Edit {
+                start: span.start,
+                end: span.end,
+                text: PROGRAM_MAIN.to_string(),
+            }));
+        }
     }
 
-    /// The file with functions that `main` can call: without the attributes of
-    /// the tests, except those that can panic, and with the effects of the
-    /// assertions.
+    /// The file with functions that a new `main` can call: without the attributes of
+    /// the tests, except those that can panic, with the effects of the assertions,
+    /// and with another name for its own `main`.
     pub(crate) fn runnable(&self, imports: &[&str]) -> String {
         self.with_assertions(imports, self.edits.iter())
     }

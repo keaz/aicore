@@ -750,11 +750,6 @@ fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
 
 fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> anyhow::Result<String> {
     let tests = TestFile::new(source);
-    if tests.defines_main() {
-        anyhow::bail!(
-            "property tests must not define `main`; test runner injects its own entrypoint"
-        );
-    }
     let runnable = tests.runnable(&["std.io", "std.env", "std.json"]);
     let stem = sanitize_identifier(&case.name);
     let struct_name = format!("PropertyArgs{stem}");

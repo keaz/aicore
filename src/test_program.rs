@@ -16,6 +16,7 @@ use crate::codegen::{
 use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::span::Span;
+use crate::test_functions::PROGRAM_MAIN;
 
 /// The C function that a function of a test program calls first.
 const CALL_MARK: &str = "aic_test_called";
@@ -216,8 +217,12 @@ fn mark_functions(
         let file = file.filter(|file| !same_file(file, &front.file));
         let file = file.map_or(source, Path::new);
         for (name, function) in declared_functions(std::slice::from_ref(item)) {
+            let name = match &*name {
+                PROGRAM_MAIN => "main",
+                name => name,
+            };
             marks.insert(function.symbol, functions.len());
-            functions.push(ids.next(file, &name));
+            functions.push(ids.next(file, name));
         }
     }
 

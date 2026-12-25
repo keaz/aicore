@@ -37,6 +37,9 @@ See `docs/std-api/testing.md`. Files that do not import `std.testing` still
 get the runner's built-in `assert` / `assert_eq` / `assert_ne` (no values in
 the report, and `aic check` reports `E1218` for them).
 
+A file with a `main` can have tests too: `aic test` puts a `main` of its own in
+the place of it, and a test can call the other one as `main()`.
+
 `aic test` runs each function of a file that has `#[test]`. The function is not
 `async` and not in an `impl` block, and `#[should_panic]` needs `#[test]` next
 to it. Line breaks, comments and other attributes between them do not matter.
