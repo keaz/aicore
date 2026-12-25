@@ -812,3 +812,82 @@ fn lsp_finds_a_field_behind_a_converting_try() {
     child.kill().expect("stop the server");
     child.wait().expect("the server ends");
 }
+
+/// Hover shows what a declared effect means, the definition is its declaration,
+/// and between the braces of a clause the completion has effects only.
+#[test]
+fn lsp_knows_declared_effects() {
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("src");
+    let storage = "module app.storage;\n\n/// Reads the order database.\npub effect db;\n\
+                   pub fn orders() -> Int effects { db } capabilities { db } { 40 }\n";
+    let main = "module app.main;\nimport app.storage;\n\
+                fn total() -> Int effects { db } capabilities { db } { orders() }\n\
+                fn main() -> Int { 0 }\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n";
+    fs::create_dir_all(source.join("app")).expect("folder");
+    fs::write(dir.path().join("aic.toml"), manifest).expect("manifest");
+    fs::write(source.join("app/storage.aic"), storage).expect("storage");
+    fs::write(source.join("main.aic"), main).expect("main");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let uri = file_uri(&source.join("main.aic"));
+    let mut id = 0;
+    let mut ask = |method: &str, params: Value| {
+        id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        // The diagnostics of the file can come first.
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer["result"].clone();
+            }
+        }
+    };
+    let root = file_uri(dir.path());
+    ask("initialize", json!({"rootUri": root, "capabilities": {}}));
+    let at = |line: usize, text: &str| {
+        let row = main.lines().nth(line).expect("line");
+        let character = row.find(text).expect("text") + text.len();
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character - 1}})
+    };
+
+    let hover = ask("textDocument/hover", at(2, "fn total"));
+    let hover = hover["contents"]["value"].as_str().unwrap_or_default();
+    assert!(hover.contains("Reads the order database."), "{hover}");
+    let hover = ask("textDocument/hover", at(2, "effects { db"));
+    let hover = hover["contents"]["value"].as_str().unwrap_or_default();
+    assert!(hover.contains("effect db"), "{hover}");
+    assert!(hover.contains("Reads the order database."), "{hover}");
+
+    let definition = ask("textDocument/definition", at(2, "capabilities { db"));
+    let file = definition["uri"].as_str().unwrap_or_default();
+    assert!(file.ends_with("app/storage.aic"), "{definition:#}");
+    assert_eq!(definition["range"]["start"]["line"], 3, "{definition:#}");
+
+    let completion = ask("textDocument/completion", at(2, "effects { db"));
+    let items = completion["items"].as_array().or(completion.as_array());
+    let labels: Vec<_> = (items.expect("items").iter())
+        .filter_map(|it| it["label"].as_str())
+        .collect();
+    assert!(
+        labels.contains(&"db") && labels.contains(&"io"),
+        "{labels:?}"
+    );
+    assert!(!labels.contains(&"total"), "{labels:?}");
+
+    ask("shutdown", Value::Null);
+    drop(stdin);
+    let status = child.wait().expect("wait lsp");
+    assert!(status.success(), "status={status:?}");
+}
