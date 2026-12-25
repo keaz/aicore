@@ -26,7 +26,7 @@ fn points[T](text: String, count: Int) -> Int {
 
 // Each type of `T` has its own `points[T]`. The call below names the type
 // parameter of `both`, and `String` stays `String` for every `T`.
-fn both[T](first: T, text: String) -> Int {
+fn both[T](_first: T, text: String) -> Int {
     points::[T](text, 10) + points::[String](text, 1)
 }
 

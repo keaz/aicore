@@ -73,7 +73,7 @@ fn main() -> Int effects { io, payment } capabilities { io, payment } {
     // Pure closures, and a function with effects as a value.
     print_int(price_of(7, |order| order * 3));
     let handlers = [
-        Handler { name: "free", run: |order| 0 },
+        Handler { name: "free", run: |_order| 0 },
         Handler { name: "paid", run: charge },
         Handler { name: "loud", run: |order| { print_int(order); charge(order) } },
     ];

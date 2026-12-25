@@ -70,7 +70,7 @@ struct Held[P: Pool] {
 
 fn with_two[P: Pool](pool: P) -> () effects { io } capabilities { io } {
     let first: Held[P] = Held {item: pool.open(1)};
-    let second = pool.open(2);
+    let _second = pool.open(2);
     println_str(f"use {P::number(first.item)}");
 }
 
@@ -86,9 +86,9 @@ fn find[P: Pool](pool: P, wanted: Int) -> Option[P::Item] effects { io } capabil
 }
 
 fn main() -> Int effects { io } capabilities { io } {
-    let total = Total {sum: 42};
+    let _total = Total {sum: 42};
     let pool = Leases {base: 0};
     with_two(pool);
-    let found = find(pool, 4);
+    let _found = find(pool, 4);
     0
 }

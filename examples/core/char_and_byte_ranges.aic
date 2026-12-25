@@ -31,7 +31,7 @@ fn main() -> Int effects { io } capabilities { io } {
     print_str(f"{spell(digits)}{spell('q'..'q')}\n");
 
     let mut gap = 0;
-    for c in '\u{D7FE}'..='\u{E001}' {
+    for _ in '\u{D7FE}'..='\u{E001}' {
         gap += 1;
     };
     let mut last = 0;
@@ -44,12 +44,12 @@ fn main() -> Int effects { io } capabilities { io } {
         byte_sum += b as Int;
     };
     let mut high = 0;
-    for b in high_bytes() {
+    for _ in high_bytes() {
         high += 1;
     };
     let small: Range[Int8] = 126i8..=127i8;
     let mut small_count = 0;
-    for v in small {
+    for _ in small {
         small_count += 1;
     };
 

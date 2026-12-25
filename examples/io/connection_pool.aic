@@ -62,7 +62,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         })
     };
     let check_cb: Fn(FakeConn) -> Bool = |conn: FakeConn| -> Bool { conn.healthy };
-    let destroy_cb: Fn(FakeConn) -> () = |conn: FakeConn| -> () { () };
+    let destroy_cb: Fn(FakeConn) -> () = |_conn: FakeConn| -> () { () };
 
     let pool_result: Result[Pool[FakeConn], PoolError] = new_pool(
         PoolConfig {

@@ -1,5 +1,5 @@
-//! Warnings for imports, functions, effects, capabilities and variables that nothing uses
-//! (`--warn-unused`).
+//! Warnings for imports, functions, effects, capabilities and variables that nothing uses.
+//! The variables are reported always, and the others with `--warn-unused`.
 //!
 //! The rule of the compiler (`crate::type_names`) says what a name stands for,
 //! and the type checker says which function a call reaches. In doubt, a name
@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::ast::{self, decode_internal_const, decode_internal_type_alias};
-use crate::diagnostics::{Diagnostic, SuggestedFix};
+use crate::diagnostics::{attach_line_columns_with_source, Diagnostic, SuggestedFix};
 use crate::driver::{has_errors, run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
@@ -18,7 +18,7 @@ use crate::lsp_names::{item_with_code_of, struct_let, written_functions, Functio
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
 use crate::package_loader::Sources;
-use crate::parser;
+use crate::parser::{self, STRUCT_LET_TMP_PREFIX};
 use crate::span::Span;
 use crate::type_names::{dotted_path, Group, Modules, Names};
 
@@ -40,36 +40,72 @@ pub fn analyze_unused_warnings(
     let Some(written) = written.filter(|_| !has_errors(&front.diagnostics)) else {
         return Vec::new();
     };
-    let modules = Modules {
-        of_items: &front.item_modules,
-        imports: &front.resolution.module_imports,
-        packages: &front.resolution.module_packages,
-        files: &front.module_files,
-        entry_file: &front.file,
-    };
+    let modules = modules_of(front);
     let uses = Uses::collect(front, &modules);
     let mut diagnostics = unused_imports(front, options, &written, &uses, source);
     diagnostics.extend(unused_functions(front, &uses));
     diagnostics.extend(unused_effects(front, &uses));
     diagnostics.extend(unused_capabilities(front, &uses, source));
+    diagnostics.extend(variables(front, &uses, source));
+    diagnostics
+}
+
+/// The warnings for the variables of the entry file of a program without errors. They
+/// have the position of each variable.
+pub fn unused_variables(front: &FrontendOutput) -> Vec<Diagnostic> {
+    if has_errors(&front.diagnostics) {
+        return Vec::new();
+    }
+    let Ok(source) = std::fs::read_to_string(&front.file) else {
+        return Vec::new();
+    };
+    let modules = modules_of(front);
+    let mut diagnostics = variables(front, &Uses::collect(front, &modules), &source);
+    attach_line_columns_with_source(&mut diagnostics, &front.file, &source);
+    diagnostics
+}
+
+fn modules_of(front: &FrontendOutput) -> Modules<'_> {
+    Modules {
+        of_items: &front.item_modules,
+        imports: &front.resolution.module_imports,
+        packages: &front.resolution.module_packages,
+        files: &front.module_files,
+        entry_file: &front.file,
+    }
+}
+
+fn variables(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnostic> {
     let labels = labels_of_arguments(front, &uses.functions);
+    let holes = &front.typecheck.holes;
+    let mut diagnostics = Vec::new();
     for (index, item) in front.ast.items.iter().enumerate() {
         if uses.names.module_of(index) != uses.names.module() {
             continue;
         }
-        let functions = match item {
-            ast::Item::Function(func) if !is_internal_function(func) => std::slice::from_ref(func),
-            ast::Item::Impl(def) => &def.methods,
-            ast::Item::Trait(def) => &def.methods,
-            _ => &[],
+        // The trait says which parameters a method has.
+        let (functions, needs_params) = match item {
+            ast::Item::Function(func) if !is_internal_function(func) => {
+                (std::slice::from_ref(func), true)
+            }
+            ast::Item::Impl(def) => (def.methods.as_slice(), def.is_inherent),
+            ast::Item::Trait(def) => (def.methods.as_slice(), false),
+            _ => continue,
         };
-        // Without a body there is nothing that could use a parameter.
         let is_trait = matches!(item, ast::Item::Trait(_));
         for func in functions.iter().filter(|it| !is_trait || it.is_default) {
-            if !func.is_extern && !func.is_intrinsic {
-                let found = collect_unused_variable_warnings(func, &labels, &front.file, source);
-                diagnostics.extend(found);
+            // The code that goes in the place of a `_` can use them.
+            let has_hole = holes.iter().any(|hole| {
+                hole.file == front.file
+                    && func.span.start <= hole.span.start
+                    && hole.span.end <= func.span.end
+            });
+            if func.is_extern || func.is_intrinsic || has_hole {
+                continue;
             }
+            let params = needs_params.then_some(&labels);
+            let found = collect_unused_variable_warnings(func, params, &front.file, source);
+            diagnostics.extend(found);
         }
     }
     diagnostics
@@ -748,20 +784,27 @@ fn is_internal_function(func: &ast::Function) -> bool {
     decode_internal_const(&func.name).is_some() || decode_internal_type_alias(&func.name).is_some()
 }
 
+/// Without `labels`, the parameters are no part of the check. A parameter with one of
+/// these names gets no fix.
 fn collect_unused_variable_warnings(
     func: &ast::Function,
-    labels: &BTreeSet<String>,
+    labels: Option<&BTreeSet<String>>,
     file: &str,
     source: &str,
 ) -> Vec<Diagnostic> {
     let mut analyzer = VariableAnalyzer::new(file, source);
     analyzer.enter_scope();
     for param in func.params.iter().filter(|param| param.name != "self") {
-        let fix = match labels.contains(&param.name) {
-            true => None,
-            false => prefix_fix(source, param.span, &param.name),
+        let fix = match labels {
+            Some(labels) if !labels.contains(&param.name) => {
+                prefix_fix(source, param.span, &param.name)
+            }
+            _ => None,
         };
         analyzer.declare_binding(param.name.clone(), param.span, fix);
+        if labels.is_none() {
+            analyzer.mark_used(&param.name);
+        }
     }
     if let Some(requires) = &func.requires {
         analyzer.visit_expr(requires);
@@ -824,11 +867,15 @@ impl<'a> VariableAnalyzer<'a> {
             if binding.used || binding.name.starts_with('_') {
                 continue;
             }
+            let place = binding
+                .fix
+                .as_ref()
+                .map_or(binding.span, |(place, _)| *place);
             let mut diagnostic = Diagnostic::warning(
                 UNUSED_VARIABLE_CODE,
                 format!("unused variable '{}'", binding.name),
                 self.file,
-                binding.span,
+                place,
             )
             .with_help("prefix with '_' to mark intentionally unused");
 
@@ -904,8 +951,12 @@ impl<'a> VariableAnalyzer<'a> {
                         return self.declare_binding(name, span, fix);
                     }
                 }
-                let place = find_let_binding_name_span(self.source, *span, name);
-                let fix = place.map(|place| (place, format!("_{name}")));
+                let place = find_binding_name(self.source, *span, name);
+                let text = match place.is_some_and(|at| is_short_field(self.source, expr, at)) {
+                    true => format!("{name}: _{name}"),
+                    false => format!("_{name}"),
+                };
+                let fix = place.map(|place| (place, text));
                 self.declare_binding(name.clone(), *span, fix);
             }
             ast::Stmt::Assign {
@@ -1020,6 +1071,18 @@ impl<'a> VariableAnalyzer<'a> {
     }
 }
 
+/// Whether the binding at `name` is the field `x` in `let Point { x } = value;`, whose
+/// value the parser writes as `expr`.
+fn is_short_field(source: &str, expr: &ast::Expr, name: Span) -> bool {
+    let ast::ExprKind::FieldAccess { base, .. } = &expr.kind else {
+        return false;
+    };
+    let is_struct =
+        matches!(&base.kind, ast::ExprKind::Var(of) if of.starts_with(STRUCT_LET_TMP_PREFIX));
+    let before = source.get(..name.start).unwrap_or_default();
+    is_struct && !before.trim_end().ends_with(':')
+}
+
 /// What another name for the variable of a pattern takes.
 #[derive(Clone, Copy)]
 enum Rewrite {
@@ -1044,13 +1107,16 @@ fn collect_pattern_vars(
     };
     match &pattern.kind {
         ast::PatternKind::Var(name) => {
-            let is_name = span_text(source, pattern.span) == Some(name.as_str());
+            let place = match rewrite {
+                Rewrite::Name => find_binding_name(source, pattern.span, name),
+                _ => find_first_identifier_span(source, pattern.span, name),
+            };
             let text = match rewrite {
                 Rewrite::Name => Some(format!("_{name}")),
                 Rewrite::Field => Some(format!("{name}: _{name}")),
                 Rewrite::Nothing => None,
             };
-            let fix = text.filter(|_| is_name).map(|text| (pattern.span, text));
+            let fix = place.zip(text);
             out.push((name.clone(), pattern.span, fix));
         }
         ast::PatternKind::Or { patterns } => {
@@ -1128,38 +1194,18 @@ fn unused_import_fix_span(source: &str, import_span: Span) -> Option<Span> {
     Some(Span::new(import_span.start, end))
 }
 
-fn find_let_binding_name_span(source: &str, stmt_span: Span, expected: &str) -> Option<Span> {
-    let len = source.len();
-    if stmt_span.start > stmt_span.end || stmt_span.end > len {
-        return None;
-    }
-    let bytes = source.as_bytes();
-    let mut idx = stmt_span.start;
-    skip_whitespace(bytes, &mut idx, stmt_span.end);
-
-    if idx + 3 > stmt_span.end || &bytes[idx..idx + 3] != b"let" {
-        return None;
-    }
-    idx += 3;
-    if idx < stmt_span.end && is_ident_continue(bytes[idx]) {
-        return None;
-    }
-    skip_whitespace(bytes, &mut idx, stmt_span.end);
-
-    if idx + 3 <= stmt_span.end && &bytes[idx..idx + 3] == b"mut" {
-        let after_mut = idx + 3;
-        if after_mut == stmt_span.end || !is_ident_continue(bytes[after_mut]) {
-            idx = after_mut;
-            skip_whitespace(bytes, &mut idx, stmt_span.end);
+/// The name in `let name`, `let mut name`, `for name in ..` or `name) = ..`, which is
+/// how a tuple goes on after the start of the binding.
+fn find_binding_name(source: &str, binding: Span, expected: &str) -> Option<Span> {
+    let mut start = binding.start;
+    for _ in 0..3 {
+        let word = find_identifier_span(source, start, binding.end)?;
+        match span_text(source, word)? {
+            "let" | "mut" | "for" => start = word.end,
+            name => return (name == expected).then_some(word),
         }
     }
-
-    let ident_span = find_identifier_span(source, idx, stmt_span.end)?;
-    if span_text(source, ident_span) == Some(expected) {
-        Some(ident_span)
-    } else {
-        None
-    }
+    None
 }
 
 fn find_first_identifier_span(source: &str, span: Span, expected: &str) -> Option<Span> {
@@ -1309,7 +1355,7 @@ mod tests {
     }
 
     #[test]
-    fn a_trait_method_uses_its_parameters_only_in_a_default_body() {
+    fn a_trait_decides_the_parameters_of_its_methods() {
         let source = "module demo.main;\n\
                       trait Shape[T] {\n\
                       fn scaled(self: T, by: Int) -> Int;\n\
@@ -1319,10 +1365,7 @@ mod tests {
         let messages = analyze_files(&[("main.aic", source)]).into_iter();
         let mut messages: Vec<_> = messages.map(|it| it.message).collect();
         messages.sort();
-        assert_eq!(
-            messages,
-            ["unused variable 'gone'", "unused variable 'unused'"]
-        );
+        assert_eq!(messages, ["unused variable 'gone'"]);
     }
 
     #[test]
@@ -1388,8 +1431,8 @@ mod tests {
                  pub fn first() -> Id { util.make(1) }\n\
                  pub fn mode() -> Mode { On }\n";
         for (used, body) in [
-            (true, "fn main() -> Int { util.make(1); 0 }"),
-            (true, "fn main() -> Int { a.util.make(1); 0 }"),
+            (true, "fn main() -> Int { util.make(1).n }"),
+            (true, "fn main() -> Int { a.util.make(1).n }"),
             (true, "fn main() -> Int { wide(1) }"),
             (true, "fn main() -> Int { let f: Fn(Int) -> Int = wide; f(1) }"),
             (true, "fn main() -> Int { util.LIMIT }"),
@@ -1490,7 +1533,7 @@ mod tests {
              impl Id { fn get(self) -> Int { self.n + from_method() } }\n\
              fn twice(n: Int) -> Int { n * 2 }\n\
              fn apply(f: Fn(Int) -> Int, n: Int) -> Int { f(n) }\n\
-             #[test]\nfn checks() -> () { helper(); }\n\
+             #[test]\nfn checks() -> () { let _ = helper(); }\n\
              fn helper() -> Int { 1 }\n\
              fn dead() -> Int { also_dead() }\n\
              fn also_dead() -> Int { dead_loop() }\n\
@@ -1536,14 +1579,15 @@ mod tests {
              fn inner(e: E) -> Int { match e { A(n) | B(n) => 1, C(P { x, y }) => x } }\n\
              fn main() -> Int {\n\
              \x20   let f = |a: Int, b: Int| -> Int { a };\n\
-             \x20   for i in 0..2 { f(1, 2); };\n\
+             \x20   for i in 0..2 { let _ = f(1, 2); };\n\
              \x20   let p = P { x: 1, y: 2 };\n\
              \x20   labelled(count: 1, plain: field(p)) + inner(A(1)) + p.area(2)\n\
              \x20       + parts(Two(Id(1), p), A(1))\n\
              }\n";
         let new = fixed(source);
         for (line, expected) in [
-            ("impl Area[P]", "area(self: P, _scale: Int)"),
+            ("impl Area[P]", "area(self: P, scale: Int)"),
+            ("    for", "for _i in 0..2"),
             ("fn labelled", "(count: Int, plain: Int)"),
             ("fn field", "P { x: _x, y: _high }"),
             ("fn inner", "A(n) | B(n) => 1, C(P { x, y: _y }) => x"),

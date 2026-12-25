@@ -65,7 +65,7 @@ fn pool_cycles(cycles: Int) -> Bool effects { concurrency } capabilities { concu
         Ok(FakeConn { id: prior + 1 })
     };
     let check_cb: Fn(FakeConn) -> Bool = |conn: FakeConn| -> Bool { conn.id > 0 };
-    let destroy_cb: Fn(FakeConn) -> () = |conn: FakeConn| -> () { () };
+    let destroy_cb: Fn(FakeConn) -> () = |_conn: FakeConn| -> () { () };
     let pool: Pool[FakeConn] = match new_pool(
         PoolConfig {
             min_size: 0,

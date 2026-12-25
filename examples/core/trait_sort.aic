@@ -3,7 +3,7 @@ import std.io;
 trait Sortable[T];
 impl Sortable[Int];
 
-fn stable_sort2[T: Sortable](a: T, b: T) -> T {
+fn stable_sort2[T: Sortable](a: T, _b: T) -> T {
     a
 }
 

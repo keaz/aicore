@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::ast;
-use crate::driver::run_frontend;
+use crate::driver::{run_frontend, FrontendOutput};
 use crate::formatter::format_source;
 use crate::loop_clauses::{is_measure, DECREASES};
 use crate::lsp_names::{Kind, Meaning, Names};
@@ -22,6 +22,7 @@ use crate::project_root::{find_project_root, project_dir};
 use crate::quantifiers::{EXISTS, FORALL};
 use crate::span::Span;
 use crate::std_policy;
+use crate::unused_analysis::unused_variables;
 
 /// `RequestFailed` of the protocol: the request is right, but has no result.
 const REQUEST_FAILED: i32 = -32803;
@@ -1277,7 +1278,7 @@ impl LspServer {
         let Some(path) = uri_to_path(&uri) else {
             return Ok(json!([]));
         };
-        let front = run_frontend(&path)?;
+        let front = checked_program(&path)?;
         let canonical_target = fs::canonicalize(&path).unwrap_or(path.clone());
         let source = self.document_text(&uri)?;
 
@@ -1658,7 +1659,7 @@ impl LspServer {
             return Ok(None);
         };
 
-        let front = run_frontend(&path)?;
+        let front = checked_program(&path)?;
         let canonical_target = fs::canonicalize(&path).unwrap_or(path.clone());
         let diagnostics = front
             .diagnostics
@@ -1683,6 +1684,14 @@ impl LspServer {
         let path = uri_to_path(uri).ok_or_else(|| anyhow::anyhow!("unsupported URI: {uri}"))?;
         Ok(fs::read_to_string(path)?)
     }
+}
+
+/// The program of `path` with the diagnostics that `aic check` shows for it.
+fn checked_program(path: &Path) -> anyhow::Result<FrontendOutput> {
+    let mut front = run_frontend(path)?;
+    let warnings = unused_variables(&front);
+    front.diagnostics.extend(warnings);
+    Ok(front)
 }
 
 fn collect_effectful_function_names(program: &ast::Program) -> Vec<String> {

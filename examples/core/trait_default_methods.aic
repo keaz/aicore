@@ -156,7 +156,7 @@ fn main() -> Int effects { io } capabilities { io } {
         println_str(plugin.label());
     };
 
-    let gone = Lease {key: 1}.keep_if(false);
+    let _gone = Lease {key: 1}.keep_if(false);
     let kept = Lease {key: 2}.keep_if(true);
     match kept {
         Some(lease) => println_str(f"kept lease {lease.key()}"),

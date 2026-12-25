@@ -5,7 +5,7 @@ import std.vec;
 
 fn main() -> Int effects { io } capabilities { io } {
     let mut total = 0;
-    for round in 0..30 {
+    for _ in 0..30 {
         let mut items: Vec[Int] = vec.new_vec();
         for i in 0..300000 {
             items = vec.push(items, i);

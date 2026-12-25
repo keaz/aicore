@@ -79,7 +79,7 @@ enum Failure {
     Unavailable,
 }
 
-fn bad_json(err: JsonError) -> Failure {
+fn bad_json(_err: JsonError) -> Failure {
     BadRequest("not a valid order")
 }
 
@@ -329,7 +329,7 @@ fn run(listener: TcpListener) -> Result[Map[String, Int], ConcurrencyError] effe
             stop: stop,
         };
         let (out, connections) = try_buffered_channel::[TcpStream](16)?;
-        for i in 0..WORKERS {
+        for _ in 0..WORKERS {
             workers = vec.push(workers, try_spawn(|| -> Int { work(shop, connections) })?);
         };
         accept_until_stopped(listener, out, stopped);

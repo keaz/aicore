@@ -942,6 +942,25 @@ fn daemon_check_paths_are_stable_for_relative_and_absolute_inputs() {
     }
 }
 
+/// The daemon reports what `aic check` reports, also the variables that nothing reads.
+#[test]
+fn daemon_check_reports_unused_variables() {
+    let responses = run_daemon_requests(&[
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "check",
+            "params": { "input": "examples/e7/unused_warnings.aic" }
+        }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {} }),
+    ]);
+    let found = responses[0]["result"]["diagnostics"].as_array();
+    let codes: Vec<_> = (found.expect("diagnostics array").iter())
+        .map(|it| &it["code"])
+        .collect();
+    assert_eq!(codes, ["E6006"], "{responses:#?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn daemon_check_paths_resolve_symlinked_entrypoints_to_canonical_targets() {

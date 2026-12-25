@@ -4334,21 +4334,14 @@ fn check_warn_unused_reads_the_main_file_of_the_project() {
 }
 
 #[test]
-fn check_without_warn_unused_preserves_existing_behavior() {
+fn check_without_warn_unused_reports_only_the_variables() {
     let out = run_aic(&["check", "examples/e7/unused_warnings.aic", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let diagnostics: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("diagnostics json");
     let items = diagnostics.as_array().expect("diagnostics array");
-    assert!(
-        !items.iter().any(|diag| {
-            matches!(
-                diag["code"].as_str(),
-                Some("E6004") | Some("E6005") | Some("E6006")
-            )
-        }),
-        "unused warnings should be opt-in only; diagnostics={diagnostics:#}"
-    );
+    let codes: Vec<_> = items.iter().map(|diag| &diag["code"]).collect();
+    assert_eq!(codes, ["E6006"], "{diagnostics:#}");
 }
 
 #[test]

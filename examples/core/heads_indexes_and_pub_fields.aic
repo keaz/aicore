@@ -29,8 +29,8 @@ fn empty_blocks(ready: Bool, items: Vec[Int]) -> Int {
     while stop {}
     for _ in items {}
     let missing: Option[Int] = None;
-    if let Some(n) = missing {}
-    while let Some(n) = missing {}
+    if let Some(_n) = missing {}
+    while let Some(_n) = missing {}
     if (Flags {}).on {
         4
     } else {

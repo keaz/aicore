@@ -46,7 +46,7 @@ fn sum(values: Vec[Int]) -> Int {
     total
 }
 
-fn larger[T](a: T, b: T) -> T {
+fn larger[T](a: T, _b: T) -> T {
     a
 }
 

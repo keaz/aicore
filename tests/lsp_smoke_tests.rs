@@ -397,9 +397,6 @@ fn lsp_formatting_keeps_comments_and_typed_holes() {
 #[test]
 fn lsp_diagnostics_codes_match_cli_check() {
     let repo = repo_root();
-    let file = repo.join("examples/e7/diag_errors.aic");
-    let uri = file_uri(&file);
-    let text = fs::read_to_string(&file).expect("read source");
 
     let mut child = Command::new(support::aic())
         .arg("lsp")
@@ -424,52 +421,45 @@ fn lsp_diagnostics_codes_match_cli_check() {
     );
     let _ = read_message(&mut stdout);
 
-    send_message(
-        &mut stdin,
-        &json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/didOpen",
-            "params": {
-                "textDocument": {
-                    "uri": uri,
-                    "languageId": "aic",
-                    "version": 1,
-                    "text": text
+    let codes = |found: &Value| {
+        let found = found.as_array().expect("diagnostics array").iter();
+        let codes = found.filter_map(|it| it.get("code").and_then(Value::as_str));
+        codes.map(ToString::to_string).collect::<BTreeSet<_>>()
+    };
+    // The second file has no errors, but a variable that nothing reads.
+    for (name, status) in [("diag_errors.aic", 1), ("unused_warnings.aic", 0)] {
+        let file = repo.join("examples/e7").join(name);
+        let text = fs::read_to_string(&file).expect("read source");
+        send_message(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": file_uri(&file),
+                        "languageId": "aic",
+                        "version": 1,
+                        "text": text
+                    }
                 }
-            }
-        }),
-    );
-    let publish = read_message(&mut stdout);
-    let lsp_codes = publish["params"]["diagnostics"]
-        .as_array()
-        .expect("diagnostics")
-        .iter()
-        .filter_map(|d| {
-            d.get("code")
-                .and_then(Value::as_str)
-                .map(ToString::to_string)
-        })
-        .collect::<BTreeSet<_>>();
+            }),
+        );
+        let publish = read_message(&mut stdout);
+        let lsp_codes = codes(&publish["params"]["diagnostics"]);
 
-    let cli = Command::new(support::aic())
-        .args(["check", "examples/e7/diag_errors.aic", "--json"])
-        .current_dir(&repo)
-        .output()
-        .expect("run cli check");
-    assert_eq!(cli.status.code(), Some(1));
-    let cli_json: Value = serde_json::from_slice(&cli.stdout).expect("cli json");
-    let cli_codes = cli_json
-        .as_array()
-        .expect("cli diagnostics array")
-        .iter()
-        .filter_map(|d| {
-            d.get("code")
-                .and_then(Value::as_str)
-                .map(ToString::to_string)
-        })
-        .collect::<BTreeSet<_>>();
-
-    assert_eq!(lsp_codes, cli_codes);
+        let cli = Command::new(support::aic())
+            .arg("check")
+            .arg(&file)
+            .arg("--json")
+            .current_dir(&repo)
+            .output()
+            .expect("run cli check");
+        assert_eq!(cli.status.code(), Some(status));
+        let cli_json: Value = serde_json::from_slice(&cli.stdout).expect("cli json");
+        assert_eq!(lsp_codes, codes(&cli_json), "{name}");
+        assert!(status == 1 || lsp_codes.contains("E6006"), "{lsp_codes:?}");
+    }
 
     send_message(
         &mut stdin,

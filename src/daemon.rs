@@ -16,8 +16,8 @@ use crate::codegen::{
 };
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::driver::{
-    has_errors, run_frontend_with_options, run_frontend_without_tests, FrontendOptions,
-    FrontendOutput,
+    has_errors, run_frontend_with_options, run_frontend_without_tests, sort_diagnostics,
+    FrontendOptions, FrontendOutput,
 };
 use crate::machine_paths;
 use crate::package_workflow::{
@@ -27,6 +27,7 @@ use crate::package_workflow::{
 use crate::parser;
 use crate::project_root::find_project_root;
 use crate::session;
+use crate::unused_analysis::unused_variables;
 use crate::work_dir::WorkDir;
 
 pub const DAEMON_PROTOCOL_VERSION: &str = "1.0";
@@ -333,7 +334,9 @@ impl DaemonState {
         let fingerprint = compute_input_fingerprint(&input, offline)?;
 
         let (front, cache_hit) = self.frontend_output(&input, offline, &fingerprint, false)?;
-        let diagnostics = front.diagnostics.clone();
+        let mut diagnostics = front.diagnostics.clone();
+        diagnostics.extend(unused_variables(&front));
+        sort_diagnostics(&mut diagnostics);
         let ok = !has_errors(&diagnostics);
 
         Ok(json!({

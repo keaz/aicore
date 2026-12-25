@@ -27,7 +27,7 @@ fn main() -> Int effects { io } capabilities { io } {
         users = vec.push(users, User { name: f"user {i}", tags: [f"t{i}", f"u{i}"] });
     };
     let mut total = 0;
-    for round in 0..6000 {
+    for _ in 0..6000 {
         total = total + count(users);
     };
     print_int(total);

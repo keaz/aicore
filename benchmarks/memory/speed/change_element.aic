@@ -8,7 +8,7 @@ fn main() -> Int effects { io } capabilities { io } {
     for i in 0..3000 {
         items = vec.push(items, i);
     };
-    for round in 0..3000 {
+    for _ in 0..3000 {
         for i in 0..3000 {
             items[i] = items[i] + 1;
         };

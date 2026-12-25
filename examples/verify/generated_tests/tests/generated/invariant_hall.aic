@@ -7,7 +7,7 @@ import std.testing;
 #[test]
 #[should_panic]
 fn test_hall_invariant_rejects_1() -> () {
-    let value: Hall = Hall {size: 3, sold: -1};
+    let _value: Hall = Hall {size: 3, sold: -1};
 }
 
 // The edge of `sold >= 0`: -1 and 0.
@@ -40,7 +40,7 @@ fn test_hall_invariant_accepts_2() -> () effects { panic } {
 #[test]
 #[should_panic]
 fn test_hall_invariant_rejects_2() -> () {
-    let value: Hall = Hall {size: 4, sold: 5};
+    let _value: Hall = Hall {size: 4, sold: 5};
 }
 
 // The edge of `sold <= size`: 5 and 4.

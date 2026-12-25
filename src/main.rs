@@ -5360,9 +5360,12 @@ fn finalize_frontend_output(
             let warnings =
                 aicore::unused_analysis::analyze_unused_warnings(&front, frontend, &source);
             front.diagnostics.extend(warnings);
-            sort_diagnostics(&mut front.diagnostics);
         }
+    } else {
+        let warnings = aicore::unused_analysis::unused_variables(&front);
+        front.diagnostics.extend(warnings);
     }
+    sort_diagnostics(&mut front.diagnostics);
     if options.solver && !has_errors(&front.diagnostics) {
         aicore::contracts::check_with_solver(&mut front);
     }

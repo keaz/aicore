@@ -38,7 +38,7 @@ fn defaults() -> Vec[dyn Handler] {
 }
 
 // The parameter gives the type of the list in a generic function too.
-fn sum_for[T](owner: T, handlers: Vec[dyn Handler]) -> Int {
+fn sum_for[T](_owner: T, handlers: Vec[dyn Handler]) -> Int {
     let mut sum = 0;
     for h in handlers {
         sum = sum + h.value();

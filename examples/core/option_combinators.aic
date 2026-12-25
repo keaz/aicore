@@ -42,7 +42,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let chain = manager_of(users, 3).and_then(|m: Int| -> Option[Int] { manager_of(users, m) });
     let top = chain.unwrap_or(0);
     let missing = manager_of(users, 9).is_none();
-    let level = parse_level(-5).or_else(|e: String| -> Result[Int, String] { parse_level(40) });
+    let level = parse_level(-5).or_else(|_e: String| -> Result[Int, String] { parse_level(40) });
     let bonus = if missing { 1 } else { 0 };
     // top (1) + level (40) + bonus (1) = 42
     print_int(top + level.unwrap_or(0) + bonus);

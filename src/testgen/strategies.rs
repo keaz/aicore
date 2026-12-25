@@ -631,7 +631,12 @@ pub(super) fn struct_suite<'t>(
         let comment = goal.map_or_else(String::new, |goal| {
             condition_comment(target, &search, tried, &goal)
         });
-        let mut lines = vec![target.binding("value", &name, value, false)];
+        let binding = if tried.is_accepted() {
+            "value"
+        } else {
+            "_value"
+        };
+        let mut lines = vec![target.binding(binding, &name, value, false)];
         if tried.is_accepted() && def.shape.is_one_value() {
             // In the condition, `self` is the value inside.
             let inside = match (def.shape, def.fields.first()) {

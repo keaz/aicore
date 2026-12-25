@@ -9,7 +9,8 @@
 //! For the runnable modes the trigger and fix columns are single-file AIC
 //! programs, and this test runs them:
 //!
-//! - `check`: the frontend (`aic check`) must report the code for the trigger.
+//! - `check`: the frontend, or the unused variables that `aic check` adds, must
+//!   report the code for the trigger.
 //! - `warn-unused`: as `check`, plus the unused-analysis warnings that
 //!   `aic check --warn-unused` adds.
 //! - `build`: the trigger passes the frontend, and the build of an
@@ -37,7 +38,7 @@ use aicore::diagnostic_codes::REGISTERED_DIAGNOSTIC_CODES;
 use aicore::diagnostic_explain::explain;
 use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::driver::{has_errors, run_frontend, FrontendOptions};
-use aicore::unused_analysis::analyze_unused_warnings;
+use aicore::unused_analysis::{analyze_unused_warnings, unused_variables};
 
 fn catalog_text() -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/errors/catalog.md");
@@ -202,12 +203,14 @@ fn run_program(source: &str, mode: &str) -> Report {
         "build" => front.build_diagnostics(ArtifactKind::Exe),
         _ => front.diagnostics.clone(),
     };
-    if mode == "warn-unused" {
-        diagnostics.extend(analyze_unused_warnings(
+    match mode {
+        "check" => diagnostics.extend(unused_variables(&front)),
+        "warn-unused" => diagnostics.extend(analyze_unused_warnings(
             &front,
             FrontendOptions::default(),
             source,
-        ));
+        )),
+        _ => (),
     }
     if mode == "build" && !has_errors(&diagnostics) {
         let lowered = front.lowered();
@@ -355,11 +358,12 @@ fn run_program_reports_codes_for_each_mode() {
     assert!(clean.codes.is_empty(), "{:?}", clean.codes);
     assert!(clean.errors.is_empty(), "{:?}", clean.errors);
 
-    let unused = run_program("fn main() -> Int { let value = 1; 0 }", "warn-unused");
-    assert!(unused.codes.contains(&"E6006".to_string()));
+    let source = "fn dead() -> Int { 1 } fn main() -> Int { let value = 1; 0 }";
+    let unused = run_program(source, "warn-unused");
+    assert_eq!(unused.codes, ["E6005", "E6006"]);
     assert!(unused.errors.is_empty(), "{:?}", unused.errors);
-    let plain = run_program("fn main() -> Int { let value = 1; 0 }", "check");
-    assert!(!plain.codes.contains(&"E6006".to_string()));
+    let plain = run_program(source, "check");
+    assert_eq!(plain.codes, ["E6006"]);
 }
 
 /// The self-host meanings table lists only registered codes that also have

@@ -29,7 +29,7 @@ fn serve(listener: TcpListener) -> Result[Int, NetError] effects { concurrency, 
 
     // Only 512 operations can exist at the same time, so each turn needs the
     // places of the turns before.
-    for i in 0..1000 {
+    for _ in 0..1000 {
         let _sent = tcp_send(client, bytes.from_string("ping"))?;
         size = size + bytes.byte_len(first_answer(quiet, server)?);
     };

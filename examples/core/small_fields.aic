@@ -13,7 +13,7 @@ fn describe(endpoint: Endpoint, security: Security, version: Version) -> String 
     f"{endpoint.host}: {flags}, version {version.major}.{version.minor}.{version.patch}"
 }
 
-fn number(endpoint: Endpoint, version: Version) -> Int {
+fn number(_endpoint: Endpoint, version: Version) -> Int {
     (version.major as Int) * 10 + (version.minor as Int) + (version.patch as Int)
 }
 

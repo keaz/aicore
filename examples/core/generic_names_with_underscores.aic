@@ -18,11 +18,11 @@ struct Pair[T, U] {
     second: U,
 }
 
-fn f[T, U](x: T, y: U) -> Int {
+fn f[T, U](_x: T, _y: U) -> Int {
     40
 }
 
-fn f_B[T](x: T) -> Int {
+fn f_B[T](_x: T) -> Int {
     2
 }
 

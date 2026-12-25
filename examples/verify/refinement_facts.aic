@@ -35,7 +35,7 @@ total fn rest(part: Percent) -> Percent {
 /// Each value of `port` in the loop is a `Port` too.
 total fn after(port: Port, steps: Int) -> Port {
     let mut now = port;
-    for i in 0..steps {
+    for _ in 0..steps {
         now = next(now);
     };
     now

@@ -16,7 +16,7 @@ The **Mode** column says how the code is produced:
 | Mode | Trigger / Fix columns | Checked by the test |
 |---|---|---|
 | `check` | Single-file programs. `aic check` reports the code for the trigger. | Trigger reports the code; fix reports neither the code nor any error. |
-| `warn-unused` | Single-file programs. `aic check --warn-unused` reports the warning. | Same as `check`, with unused-analysis warnings enabled. |
+| `warn-unused` | Single-file programs. `aic check` reports the warning only with `--warn-unused`. | Same as `check`, with unused-analysis warnings enabled. |
 | `build` | Single-file programs. The trigger passes `aic check`; `aic build` of an executable reports the code. | Trigger passes the check and the build reports the code; fix builds cleanly. |
 | `cli` | How a CLI command produces the code. | Row must exist. |
 | `package` | The manifest, lockfile, registry or workspace setup that produces the code, and the test that covers it. | Row must exist. |
@@ -451,7 +451,7 @@ Programs are written on one line; `\|` in a program stands for `|`.
 | `E6003` | check | A typed hole `_` in a function signature was accepted and its type inferred from use; reported as a warning naming the inferred type. | `fn id(x: _) -> _ { x } fn main() -> Int { id(1) }` | `fn id(x: Int) -> Int { x } fn main() -> Int { id(1) }` |
 | `E6004` | warn-unused | With `--warn-unused`, an `import` whose module is never referenced is reported as a warning with a remove-import fix. | `module app.main; import std.io; fn main() -> Int { 0 }` | `module app.main; fn main() -> Int { 0 }` |
 | `E6005` | warn-unused | With `--warn-unused`, a function that is not reachable from `main` (and is not extern or intrinsic) is reported as a warning. | `fn dead() -> Int { 1 } fn main() -> Int { 0 }` | `fn main() -> Int { 0 }` |
-| `E6006` | warn-unused | With `--warn-unused`, a local binding that is never read is reported as a warning with an underscore-prefix fix. | `fn main() -> Int { let value = 1; 0 }` | `fn main() -> Int { let _value = 1; 0 }` |
+| `E6006` | check | Nothing reads or assigns a variable, a parameter or a name in a pattern; reported as a warning whose fix writes `_` before the name. | `fn main() -> Int { let value = 1; 0 }` | `fn main() -> Int { let _value = 1; 0 }` |
 | `E6007` | retired | Historical Windows build-target net/TLS strategy guard, no longer emitted since Windows parity landed. | Not emitted by the current compiler: no emit site exists in `src/` or `compiler/`; the code stays registered for compatibility. | If it appears, rebuild with current tooling; it comes from a stale compiler or stale generated artifacts. |
 | `E6008` | check | A statement throws away the result of a call whose function has no effects and cannot change anything of the caller; reported as a warning. | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x); x }` | `fn next(x: Int) -> Int { x + 1 } fn main() -> Int { let x = 1; next(x) }` |
 

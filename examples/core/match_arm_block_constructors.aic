@@ -30,7 +30,7 @@ fn double_even(n: Int) -> Option[Int] {
             Some(twice)
         },
         _ => {
-            let ignored = n;
+            let _ignored = n;
             None
         },
     };
