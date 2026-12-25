@@ -503,6 +503,48 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
     assert_eq!(allocations, allocations_for_none);
 }
 
+/// The scope has the finished arguments until the call, also when a function value is
+/// called.
+#[test]
+fn an_early_exit_ends_the_finished_arguments_of_a_function_value() {
+    assert_drop_order(
+        r#"
+struct Pair { n: Noisy, count: Int }
+
+fn number(ok: Bool) -> Result[Int, String] { if ok { Ok(1) } else { Err("no number") } }
+
+fn call(f: Fn(Noisy, Int) -> Pair, name: String, ok: Bool) -> Result[Pair, String] effects { io } capabilities { io } {
+    Ok(f(make(name), number(ok)?))
+}
+
+fn give(f: Fn(Noisy, Int) -> Pair, n: Noisy, ok: Bool) -> Result[Pair, String] effects { io } capabilities { io } {
+    Ok(f(n, number(ok)?))
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let pair = |n: Noisy, count: Int| -> Pair { Pair { n: n, count: count } };
+    let a = call(pair, "a", false);
+    println_str("a ended");
+    let b = call(pair, "b", true);
+    let c = give(pair, make("c"), false);
+    println_str("c ended");
+    let mut text = f"first {1}";
+    let both = |x: String, y: String| -> String { f"{x}, {y}" };
+    println_str(both(text, { text = f"second {2}"; text }));
+    0
+}
+"#,
+        &[
+            "drop a",
+            "a ended",
+            "drop c",
+            "c ended",
+            "first 1, second 2",
+            "drop b",
+        ],
+    );
+}
+
 #[test]
 fn closures_keep_their_captures_until_the_last_copy() {
     assert_drop_order(

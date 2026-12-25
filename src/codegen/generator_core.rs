@@ -8694,16 +8694,13 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            let value = self.own_value(value, fctx);
-            rendered.push(slot_operand(&value, expected));
-            if let Some(repr) = &value.repr {
-                // The other arguments can panic.
-                self.note_owned_value(&value.ty, repr, fctx);
-            }
             values.push(value);
         }
-        for value in &values {
-            self.note_disowned_value(value, fctx);
+        // Until here the scope has them, so that a panic or an early exit in another
+        // argument releases them.
+        for (value, expected) in values.iter_mut().zip(&layout.params) {
+            *value = self.own_operand(value.clone(), fctx);
+            rendered.push(slot_operand(value, expected));
         }
         self.finish_borrows(&values, fctx);
 
