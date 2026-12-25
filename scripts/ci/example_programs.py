@@ -100,6 +100,18 @@ def build_compiler() -> str:
     raise SystemExit("cargo did not report the path of `aic`")
 
 
+def copy_compiler(target: Path) -> str:
+    """Builds the compiler and copies it to `target`."""
+    built = build_compiler()
+    for _ in range(50):
+        try:
+            return str(shutil.copy2(built, target))
+        except FileNotFoundError:
+            # Another `cargo` command replaces the file now.
+            time.sleep(0.1)
+    raise SystemExit(f"{built} is gone")
+
+
 def add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--aic", help="use this compiler instead of building one")
     # Several gates can run at the same time, as in `make -j ci`.
@@ -115,7 +127,7 @@ def compiler(options: argparse.Namespace) -> str:
     """
     if options.aic:
         return str(Path(options.aic).resolve())
-    return shutil.copy2(build_compiler(), compiler_copy.name)
+    return copy_compiler(Path(compiler_copy.name) / "aic")
 
 
 def prepare_native_package(program: str, scratch: Path) -> Path | None:
@@ -228,3 +240,8 @@ def report(
     if failures and hint:
         print(f"{gate}: {hint}", file=sys.stderr)
     return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    # For shell scripts: copies the compiler to the path and prints the path.
+    print(copy_compiler(Path(sys.argv[1])))

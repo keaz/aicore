@@ -4,9 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-AIC=(cargo run --quiet --bin aic --)
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-smoke.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+# All steps use a copy of the compiler. A `cargo run` for each step would put a
+# new file in the place of `target/debug/aic` each time, and a gate that starts
+# the compiler in that moment, as in `make -j ci`, does not find it.
+AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/aic")")
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   SANDBOX_PROFILE="ci"

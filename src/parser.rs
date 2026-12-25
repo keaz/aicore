@@ -1157,12 +1157,12 @@ impl<'a> Parser<'a> {
                         let Some((arg_name, arg_name_span)) =
                             self.expect_ident("E1095", "expected attribute argument name")
                         else {
-                            self.recover_to_attribute_delimiter();
+                            self.recover_to_next_attribute_argument();
                             continue;
                         };
                         self.bump(); // =
                         let Some(value) = self.parse_attribute_value() else {
-                            self.recover_to_attribute_delimiter();
+                            self.recover_to_next_attribute_argument();
                             continue;
                         };
                         args.push(AttributeArg::Named {
@@ -1174,7 +1174,7 @@ impl<'a> Parser<'a> {
                         let _ = arg_start;
                         args.push(AttributeArg::Positional(value));
                     } else {
-                        self.recover_to_attribute_delimiter();
+                        self.recover_to_next_attribute_argument();
                         continue;
                     }
 
@@ -1331,9 +1331,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn recover_to_attribute_delimiter(&mut self) {
+    /// Goes to the next argument of an attribute, or to its `)`.
+    fn recover_to_next_attribute_argument(&mut self) {
         while !self.at_kind(|k| matches!(k, TokenKind::Comma | TokenKind::RParen | TokenKind::Eof))
         {
+            self.bump();
+        }
+        if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
             self.bump();
         }
     }
@@ -8859,6 +8863,21 @@ fn create_user(
         let src = "#[derive(Eq, Ord, Hash)] #[derive(Display, Debug, Clone)] struct A(Int);";
         let (_, diagnostics) = parse(src, "test.aic");
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    }
+
+    #[test]
+    fn a_wrong_attribute_argument_does_not_hide_the_next_one() {
+        let cases = [
+            "#[derive(+, Debg)] struct A { n: Int }",
+            "#[derive(Eq, }, Debg)] struct A { n: Int }",
+            "#[derive(only = +, Debg)] struct A { n: Int }",
+            "#[derive(-, Debg)] struct A { n: Int }",
+        ];
+        for src in cases {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
+            assert_eq!(codes, ["E1095", "E1358"], "{src}: {diagnostics:#?}");
+        }
     }
 
     #[test]
