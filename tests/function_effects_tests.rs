@@ -339,6 +339,40 @@ fn the_trait_decides_which_effects_the_functions_of_its_methods_have() {
     assert_eq!(found, [expected]);
 }
 
+/// The methods that an `impl` inherits are generated calls, where all arguments have one
+/// place in the file.
+#[test]
+fn a_default_body_can_take_functions_with_effects() {
+    let (_dir, file) = write_program(
+        "import std.io;
+import std.vec;
+trait Both[T] {
+    fn one(self: T) -> Int;
+    fn both[U, effect E, effect F](self: T, more: U, fs: Vec[Fn(Int) -> Int effects { E }], g: Fn(U) -> Int effects { F }) -> Int effects { E, F } {
+        let mut sum = g(more) + self.one();
+        for f in fs { sum += f(self.one()); };
+        sum
+    }
+}
+struct A { k: Int }
+impl Both[A] { fn one(self: A) -> Int { self.k } }
+fn quiet(a: A) -> Int { a.both(3, [|x: Int| -> Int { x }], |b: Int| -> Int { b }) }
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(A { k: 4 }.both(true, [|x: Int| -> Int { x + 1 }], |b: Bool| -> Int { print_int(9); 1 }));
+    print_int(A { k: 4 }.both(3, [|x: Int| -> Int { print_int(x); x + 1 }], |b: Int| -> Int { b }));
+    print_int(quiet(A { k: 5 }));
+    0
+}
+",
+    );
+    let output = aic(&["run"], &file);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "9\n10\n4\n12\n13\n"
+    );
+}
+
 #[test]
 fn a_function_with_effects_has_no_json_form() {
     let json = |code: &str| {

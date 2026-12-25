@@ -87,8 +87,8 @@ impl Checker<'_> {
                 self.infer_from_argument(param, &found, call, bindings);
             }
             if let (Some(param), Some(effects)) = (param, effects.as_mut()) {
-                self.learn_effects(effects, param, &found, arg.span);
-                self.learn_from_items(effects, &items, call.names, bindings, call_expr.span);
+                self.learn_effects(effects, param, &found, arg.node);
+                self.learn_from_items(effects, &items, call.names, bindings, call_expr.node);
             }
             types.push(found);
         }
@@ -117,7 +117,7 @@ impl Checker<'_> {
                 continue;
             }
             if let Some(effects) = effects.as_mut() {
-                effects.forget(arg.span);
+                effects.forget(arg.node);
                 expected = effects.fill(&expected);
             }
             let ((first, _, failed_before), (last, _, failed_after)) = findings[index];
@@ -133,8 +133,8 @@ impl Checker<'_> {
             );
             self.infer_from_argument(param, &found, call, bindings);
             if let Some(effects) = effects.as_mut() {
-                self.learn_effects(effects, param, &found, arg.span);
-                self.learn_from_items(effects, &items, call.names, bindings, call_expr.span);
+                self.learn_effects(effects, param, &found, arg.node);
+                self.learn_from_items(effects, &items, call.names, bindings, call_expr.node);
             }
             types[index] = found;
         }

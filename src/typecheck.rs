@@ -2924,14 +2924,13 @@ impl<'a> Checker<'a> {
         }
         self.infer_from_items(&sig.item_bounds, &generic_set, &mut generic_bindings);
         if let Some(mut variables) = EffectVariables::of(&sig.params, &sig.item_bounds) {
-            // Each argument gets a place of its own.
-            for (index, (param, found)) in sig.params.iter().zip(&arg_types).enumerate() {
-                let span = crate::span::Span::new(index + 1, index + 1);
-                self.learn_effects(&mut variables, param, found, span);
+            // No program has these arguments, so a number stands for each node.
+            for (node, (param, found)) in (1..).zip(sig.params.iter().zip(&arg_types)) {
+                self.learn_effects(&mut variables, param, found, ir::NodeId(node));
             }
+            let (call, items) = (ir::NodeId(0), &sig.item_bounds);
+            self.learn_from_items(&mut variables, items, &generic_set, &generic_bindings, call);
             let span = crate::span::Span::new(0, 0);
-            let items = &sig.item_bounds;
-            self.learn_from_items(&mut variables, items, &generic_set, &generic_bindings, span);
             let (params, ret) = (&mut sig.params, &mut sig.ret);
             variables.fill_signature(params, ret, &mut sig.effects);
             self.report_contradiction(&variables, &name, span);
@@ -8550,13 +8549,13 @@ impl<'a> Checker<'a> {
                                 );
                             }
                             if let Some(variables) = effect_variables.as_mut() {
-                                self.learn_effects(variables, param, &arg_ty, arg.span);
+                                self.learn_effects(variables, param, &arg_ty, arg.node);
                                 self.learn_from_items(
                                     variables,
                                     &sig.item_bounds,
                                     &generic_set,
                                     &generic_bindings,
-                                    expr.span,
+                                    expr.node,
                                 );
                             }
                         }
@@ -8602,7 +8601,7 @@ impl<'a> Checker<'a> {
                                 continue;
                             }
                             if let Some(variables) = effect_variables.as_mut() {
-                                variables.forget(args[arg_idx].span);
+                                variables.forget(args[arg_idx].node);
                                 refined = variables.fill(&refined);
                             }
                             let (start, end) = arg_diag_ranges[arg_idx];
@@ -8632,13 +8631,13 @@ impl<'a> Checker<'a> {
                                 &mut generic_bindings,
                             );
                             if let Some(variables) = effect_variables.as_mut() {
-                                variables.learn(&expected_norm, &arg_norm, args[arg_idx].span);
+                                variables.learn(&expected_norm, &arg_norm, args[arg_idx].node);
                                 self.learn_from_items(
                                     variables,
                                     &sig.item_bounds,
                                     &generic_set,
                                     &generic_bindings,
-                                    expr.span,
+                                    expr.node,
                                 );
                             }
                             if !contains_unresolved_type(&arg_norm) {
@@ -12260,7 +12259,7 @@ impl<'a> Checker<'a> {
                 expected.as_deref(),
             );
             if let (Some(param), Some(variables)) = (param, effect_variables.as_mut()) {
-                self.learn_effects(variables, param, &found, arg.span);
+                self.learn_effects(variables, param, &found, arg.node);
             }
             arg_types.push(found);
         }

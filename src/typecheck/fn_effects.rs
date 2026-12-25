@@ -186,7 +186,8 @@ struct Demand {
     place: Place,
     /// The type of the whole argument, for a message.
     argument: String,
-    span: crate::span::Span,
+    /// The argument, or the call for a bound. A generated call has one place for all.
+    source: ir::NodeId,
 }
 
 impl Demand {
@@ -267,13 +268,13 @@ impl EffectVariables {
     }
 
     /// Notes what `found`, the type of the argument for `param`, needs.
-    pub(super) fn learn(&mut self, param: &str, found: &str, span: crate::span::Span) {
-        self.learn_at(param, found, Place::Value, found, span);
+    pub(super) fn learn(&mut self, param: &str, found: &str, source: ir::NodeId) {
+        self.learn_at(param, found, Place::Value, found, source);
     }
 
-    /// Forgets what the argument at `span` needs, because it is checked again.
-    pub(super) fn forget(&mut self, span: crate::span::Span) {
-        self.demands.retain(|demand| demand.span != span);
+    /// Forgets what the argument `source` needs, because it is checked again.
+    pub(super) fn forget(&mut self, source: ir::NodeId) {
+        self.demands.retain(|demand| demand.source != source);
     }
 
     fn learn_at(
@@ -282,7 +283,7 @@ impl EffectVariables {
         found: &str,
         place: Place,
         argument: &str,
-        span: crate::span::Span,
+        source: ir::NodeId,
     ) {
         if !has_effects(param) || base_type_name(param) != base_type_name(found) {
             return;
@@ -293,7 +294,7 @@ impl EffectVariables {
             }
             let inside = (param_fn.0.iter().zip(&found_fn.0)).chain([(&param_fn.1, &found_fn.1)]);
             for (param, found) in inside {
-                self.learn_at(param, found, Place::Inside, argument, span);
+                self.learn_at(param, found, Place::Inside, argument, source);
             }
             let (wanted, found) = (effects_of(param), effects_of(found));
             let variables: Vec<_> = wanted.intersection(&self.variables).cloned().collect();
@@ -304,7 +305,7 @@ impl EffectVariables {
                     effects: &found - &fixed,
                     place,
                     argument: argument.to_string(),
-                    span,
+                    source,
                 });
             }
             return;
@@ -317,7 +318,7 @@ impl EffectVariables {
             _ => Place::Inside,
         };
         for (param, found) in params.iter().zip(&args) {
-            self.learn_at(param, found, place, argument, span);
+            self.learn_at(param, found, place, argument, source);
         }
     }
 
@@ -488,13 +489,13 @@ impl Checker<'_> {
         variables: &mut EffectVariables,
         param: &str,
         found: &str,
-        span: crate::span::Span,
+        source: ir::NodeId,
     ) {
         let (param, found) = (self.normalize_type(param), self.normalize_type(found));
-        variables.learn(&param, &found, span);
+        variables.learn(&param, &found, source);
     }
 
-    /// Notes what the associated types in the bounds `items` of the call at `span` need,
+    /// Notes what the associated types in the bounds `items` of the call `source` need,
     /// as far as the types in `bindings` are known: in `S: Source[Item = Fn() -> Int
     /// effects { E }]`, the type `S` says what `E` is.
     pub(super) fn learn_from_items(
@@ -503,14 +504,14 @@ impl Checker<'_> {
         items: &[ItemBound<String>],
         params: &BTreeSet<String>,
         bindings: &BTreeMap<String, String>,
-        span: crate::span::Span,
+        source: ir::NodeId,
     ) {
-        variables.forget(span);
+        variables.forget(source);
         let equal = items.iter().flat_map(|it| &it.equal);
         for equal in equal.filter(|it| has_effects(&it.ty)) {
             let found = self.applied_type(&equal.item, bindings, params);
             let ty = self.normalize_declared(&equal.ty);
-            variables.learn_at(&ty, &found, Place::Inside, &found, span);
+            variables.learn_at(&ty, &found, Place::Inside, &found, source);
         }
     }
 
