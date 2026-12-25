@@ -856,7 +856,12 @@ fn cli_help_snapshots_are_stable() {
     let synthesize_help = run_aic(&["synthesize", "--help"]);
     assert!(synthesize_help.status.success());
     let synthesize_help_text = String::from_utf8_lossy(&synthesize_help.stdout);
-    for flag in ["--from <FROM>", "--project <PROJECT>", "--json"] {
+    for flag in [
+        "--from <FROM>",
+        "--project <PROJECT>",
+        "--emit-dir <EMIT_DIR>",
+        "--json",
+    ] {
         assert!(
             synthesize_help_text.contains(flag),
             "missing `{flag}` in synthesize help:\n{synthesize_help_text}"

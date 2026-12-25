@@ -8,14 +8,14 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context};
 use serde::Serialize;
 
 use self::render::Home;
 use self::strategies::{accepted_call, enum_suite, function_suite, struct_suite, Suite};
-use self::target::{error_text, Item, Target};
+use self::target::{Item, Target};
 use crate::attr_test_runner::check_test_file;
 use crate::diagnostics::Diagnostic;
 use crate::driver::FrontendOptions;
@@ -28,6 +28,9 @@ mod render;
 mod search;
 mod strategies;
 mod target;
+
+pub(crate) use self::strategies::{contract_arguments, ContractArguments};
+pub(crate) use self::target::error_text;
 
 const TESTGEN_PROTOCOL_VERSION: &str = "1.0";
 const TESTGEN_PHASE: &str = "testgen";
@@ -547,42 +550,52 @@ fn materialize_artifacts(
     project_root: &Path,
     emit_dir: &Path,
 ) -> anyhow::Result<()> {
+    for artifact in artifacts {
+        let (path, content) = (&artifact.path_hint, &artifact.content);
+        artifact.written_path = Some(emit(project_root, emit_dir, path, content)?);
+    }
+    Ok(())
+}
+
+/// Where `--emit-dir` puts the file `path_hint`. `tests/generated/a.aic` with the folder
+/// `tests` stays that path.
+pub(crate) fn emitted_path(project_root: &Path, emit_dir: &Path, path_hint: &str) -> PathBuf {
     let emit_dir_rel = emit_dir
         .strip_prefix(project_root)
         .ok()
         .filter(|path| !path.as_os_str().is_empty());
-    for artifact in artifacts {
-        let artifact_hint = Path::new(&artifact.path_hint);
-        let artifact_tail = emit_dir_rel
-            .and_then(|prefix| artifact_hint.strip_prefix(prefix).ok())
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or(artifact_hint);
-        let destination = emit_dir.join(artifact_tail);
-        let parent = destination.parent().ok_or_else(|| {
-            anyhow!(
-                "cannot materialize artifact `{}` without a parent directory",
-                artifact.path_hint
-            )
-        })?;
-        fs::create_dir_all(parent).with_context(|| {
-            format!(
-                "failed to create testgen output directory {}",
-                parent.display()
-            )
-        })?;
-        fs::write(&destination, &artifact.content).with_context(|| {
-            format!(
-                "failed to write generated artifact {}",
-                destination.display()
-            )
-        })?;
-        artifact.written_path = Some(normalize_separators_path(
-            destination
-                .strip_prefix(project_root)
-                .unwrap_or(&destination),
-        ));
-    }
-    Ok(())
+    let hint = Path::new(path_hint);
+    let tail = emit_dir_rel
+        .and_then(|prefix| hint.strip_prefix(prefix).ok())
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(hint);
+    emit_dir.join(tail)
+}
+
+/// Writes a generated file, and gives its path below the project.
+pub(crate) fn emit(
+    project_root: &Path,
+    emit_dir: &Path,
+    path_hint: &str,
+    content: &str,
+) -> anyhow::Result<String> {
+    let destination = emitted_path(project_root, emit_dir, path_hint);
+    let parent = destination
+        .parent()
+        .ok_or_else(|| anyhow!("cannot write `{path_hint}` without a parent directory"))?;
+    fs::create_dir_all(parent)
+        .with_context(|| format!("failed to create output directory {}", parent.display()))?;
+    fs::write(&destination, content).with_context(|| {
+        format!(
+            "failed to write generated artifact {}",
+            destination.display()
+        )
+    })?;
+    Ok(normalize_separators_path(
+        destination
+            .strip_prefix(project_root)
+            .unwrap_or(&destination),
+    ))
 }
 
 fn seeded_index(seed: u64, label: &str, len: usize) -> usize {

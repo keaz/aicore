@@ -2184,6 +2184,15 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - `positive_overrides` takes a value that fulfills all bounds of one parameter (`x > 3 && x != 4` gives 5), also for the `invariant` of a struct.
 - Tests: `the_function_keeps_its_contract_and_the_tests_what_they_can_check` in `tests/skeleton_tests.rs`.
 
+### Spec Tests That Call the Project (CALC-T8, #530)
+
+- `src/synthesize/project.rs` writes the tests that import the function of the project. `function_of` finds the function by its name, and by its signature when several files have the name. `tests` gives the file or the reason why there is none. `attr_test_runner::check_test_file` checks each file before it is used, so an import or a private name that does not work gives the self-contained form and not a broken file.
+- The file has imports for the modules of the function and of the types in the signature. When the front end reports an error, `tests` tries again with the imports of the file of the function, because a clause can use them.
+- The values are those of the self-contained tests when they fulfill all of `requires` (`cases_of_bounds`). For other clauses `searched_cases` checks a function with the same `requires` clause and gives it to `testgen::contract_arguments`, the search of `aic testgen`.
+- `testgen::emit` writes a file for `--emit-dir` of both commands.
+- Generated files have the modules `generated.testgen.*` and `generated.synthesize.*`. `is_generated_module` leaves them out of the type index.
+- Tests: `the_tests_of_a_spec_call_the_function_of_the_project` and `a_written_function_is_not_replaced` in `tests/skeleton_tests.rs`. Example: `examples/e7/spec_first`.
+
 ### Functions of `std.math` (CALC-T5, #527)
 
 - `math.name(x)` in `std/math.aic` calls the intrinsic `aic_math_name_intrinsic`, and this one calls `aic_rt_math_name` in `src/codegen/runtime/part02.c`. The functions that take and return only floats need no arm of their own: `gen_math_float_call` (`src/codegen/generator_string_math.rs`) makes the name for the runtime. A new one needs its name there, a declaration in `src/codegen/generator_core.rs`, two entries in `src/codegen/mod.rs`, the C function, and `docs/std-api-baseline.json`.

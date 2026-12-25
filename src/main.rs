@@ -260,6 +260,9 @@ enum Command {
         target: String,
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// Also write the artifacts to files below this folder.
+        #[arg(long)]
+        emit_dir: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -1897,11 +1900,14 @@ fn run_cli() -> anyhow::Result<i32> {
             from,
             target,
             project,
+            emit_dir,
             json,
         } => {
             let project_root = resolve_project_root(&project);
             let response = match from {
-                SynthesizeFromArg::Spec => synthesize::synthesize_from_spec(&project_root, &target),
+                SynthesizeFromArg::Spec => {
+                    synthesize::synthesize_from_spec(&project_root, &target, emit_dir.as_deref())
+                }
             };
             let response = match response {
                 Ok(response) => response,

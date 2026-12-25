@@ -11,9 +11,10 @@ use super::TestgenStrategy;
 use crate::ast::StructShape;
 use crate::contracts::calls::each_place;
 use crate::contracts::solver::evaluate::{is_part_of, Answer, End, Event, Value};
-use crate::contracts::solver::program::{Data, Type};
+use crate::contracts::solver::program::{Data, Type, TypeArgs, TypedProgram};
 use crate::contracts::solver::{self, list, Verdict};
 use crate::contracts::text;
+use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::totality::{for_each_child, Child};
 use crate::type_names::written;
@@ -197,6 +198,46 @@ fn search<'t>(target: &'t Target<'t>, func: &'t ir::Function) -> anyhow::Result<
     searched(target, Subject::Function(func), params.collect())
 }
 
+/// The arguments of a function as a program writes them.
+pub(crate) struct ContractArguments {
+    /// Arguments that fulfill the `requires` clause.
+    pub(crate) accepted: Option<Vec<String>>,
+    /// For the parts of the clause with these numbers, arguments that break them.
+    pub(crate) refused: Vec<(usize, Vec<String>)>,
+}
+
+/// Arguments for the `requires` clause of the function `name` in a checked program.
+pub(crate) fn contract_arguments(
+    front: &FrontendOutput,
+    name: &str,
+) -> anyhow::Result<ContractArguments> {
+    let mut functions = front.ir.items.iter().filter_map(|item| match item {
+        ir::Item::Function(func) => Some(func),
+        _ => None,
+    });
+    let func = functions.find(|func| written(&func.name) == name);
+    let func = func.ok_or_else(|| anyhow!("cannot find `{name}` in the checked program"))?;
+    let program = TypedProgram::new(&front.ir, &front.typecheck);
+    let type_args = TypeArgs::new();
+    let params = func.params.iter().map(|param| {
+        let ty = program.type_with_id(param.ty, &type_args);
+        (param.name.clone(), ty)
+    });
+    let params = params.collect();
+    let mut search = Search::new(&program, Subject::Function(func), params, &type_args, 0);
+    run(&mut search)?;
+    let texts = |index: &usize| search.tried[*index].args.iter().map(value_text).collect();
+    Ok(ContractArguments {
+        accepted: search.found.get(&Goal::Accepted).map(texts),
+        refused: (search.found.iter())
+            .filter_map(|(goal, index)| match goal {
+                Goal::Refused(part) => Some((*part, texts(index))),
+                _ => None,
+            })
+            .collect(),
+    })
+}
+
 /// `ty` has the form that the compiler uses, such as `Fn[Int, Int]`.
 fn no_value_of(ty: &str) -> anyhow::Error {
     let ty = crate::formatter::format_type_repr(ty);
@@ -210,11 +251,15 @@ fn searched<'t>(
 ) -> anyhow::Result<Search<'t, 't>> {
     let program = &target.program;
     let mut search = Search::new(program, subject, params, &target.type_args, target.seed);
+    run(&mut search)?;
+    Ok(search)
+}
+
+fn run(search: &mut Search) -> anyhow::Result<()> {
     search.run().map_err(|ty| match ty.as_str() {
         "" => anyhow!("`aic testgen` does not know the type of an argument"),
         ty => no_value_of(ty),
-    })?;
-    Ok(search)
+    })
 }
 
 /// The arguments with which `func` breaks a contract, from `z3`.

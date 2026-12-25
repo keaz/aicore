@@ -176,6 +176,7 @@ check_pass=(
   "examples/e7/symbol_query"
   "examples/e7/agent_commands"
   "examples/e7/patch_protocol"
+  "examples/e7/spec_first"
   "examples/vscode/snippets_showcase.aic"
   "examples/vscode/inlay_hints_demo.aic"
   "examples/vscode/semantic_highlighting_showcase.aic"
@@ -1585,6 +1586,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/e7/scaffold_examples" "42"
     expect_run_value "examples/e7/agent_commands" "42"
     expect_run_value "examples/e7/patch_protocol" "42"
+    expect_run_value "examples/e7/spec_first" "60"
     expect_run_value "examples/vscode/snippets_showcase.aic" "42"
     expect_run_value "examples/vscode/inlay_hints_demo.aic" "42"
     expect_run_value "examples/vscode/semantic_highlighting_showcase.aic" "42"
@@ -1853,6 +1855,14 @@ PY
     fi
     python3 -m json.tool "$ARTIFACT_DIR/patch_overlap.json" >/dev/null
     grep -q '"kind": "overlap"' "$ARTIFACT_DIR/patch_overlap.json"
+    # The tests for a spec call the function of the project.
+    spec_project="$ARTIFACT_DIR/spec_first_project"
+    cp -R "examples/e7/spec_first" "$spec_project"
+    "${AIC[@]}" synthesize --from spec price_after --project "$spec_project" --emit-dir . --json >"$ARTIFACT_DIR/synthesize_report.json"
+    grep -q '"form": "imports-project"' "$ARTIFACT_DIR/synthesize_report.json"
+    "${AIC[@]}" test "$spec_project" --json >"$ARTIFACT_DIR/spec_first_test_report.json"
+    grep -q '"passed": 2' "$ARTIFACT_DIR/spec_first_test_report.json"
+
     "${AIC[@]}" test "examples/e7/test_framework" --json >"$ARTIFACT_DIR/test_framework_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/test_framework_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/test_framework_report.json"

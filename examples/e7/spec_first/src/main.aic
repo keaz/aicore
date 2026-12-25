@@ -1,5 +1,7 @@
 module demo.spec_first;
 
+import std.io;
+
 struct User {
     age: Int,
     name: String,
@@ -12,6 +14,13 @@ enum ValidationError {
 
 type Percent = Int where 0 <= self && self <= 100;
 
-fn main() -> Int {
+/// The price in cents. `specs/price_after.aic` is the spec of this function, and the tests
+/// for the spec call it: `aic synthesize --from spec price_after --emit-dir .`
+pub fn price_after(price: Int, off: Percent) -> Int requires price > 0 ensures 0 <= result && result <= price {
+    price - price * off / 100
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(price_after(80, Percent(25)));
     0
 }

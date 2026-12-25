@@ -1,4 +1,4 @@
-spec fn price_after(price: Float, off: Percent) -> Float {
-    requires price > 0.0
-    ensures result >= 0.0
+spec fn price_after(price: Int, off: Percent) -> Int {
+    requires price > 0
+    ensures 0 <= result && result <= price
 }

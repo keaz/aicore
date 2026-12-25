@@ -18,12 +18,15 @@ use crate::machine_paths::normalize_separators_path;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
 use crate::span::Span;
+use crate::testgen::{emit, emitted_path};
 use crate::type_names;
 use crate::typecheck::foreign_primitive_type_name;
 
 mod clauses;
+mod project;
 
 use clauses::{Bodies, Facts, KeptClause};
+use project::ProjectFunction;
 
 const SYNTHESIZE_PROTOCOL_VERSION: &str = "1.0";
 const SYNTHESIZE_PHASE: &str = "synthesize";
@@ -47,6 +50,13 @@ pub struct SynthesizeArtifact {
     pub name: String,
     pub path_hint: String,
     pub content: String,
+    /// What the tests call: `imports-project` is the function of the project, and
+    /// `self-contained` a copy of the function in the file of the tests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<&'static str>,
+    /// The file that `--emit-dir` wrote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -75,6 +85,10 @@ struct TypeIndex {
     enums: BTreeMap<String, Vec<EnumShape>>,
     /// `type UserId = Int;`: the types that such a name stands for.
     aliases: BTreeMap<String, Vec<TypeExpr>>,
+    /// The module of each of these types.
+    modules: BTreeMap<String, String>,
+    /// The functions of the project outside of its tests, without methods.
+    functions: BTreeMap<String, Vec<ProjectFunction>>,
 }
 
 #[derive(Debug, Clone)]
@@ -281,9 +295,12 @@ impl fmt::Display for SynthesizeFailure {
 
 impl std::error::Error for SynthesizeFailure {}
 
+/// The function and the tests for the spec `target`. With `emit_dir`, a folder below the
+/// project or an absolute one, it also writes them to files there.
 pub fn synthesize_from_spec(
     project_root: &Path,
     target: &str,
+    emit_dir: Option<&Path>,
 ) -> anyhow::Result<SynthesizeResponse> {
     let spec = load_spec(project_root, target)?;
     let type_index = build_type_index(project_root)?;
@@ -312,22 +329,106 @@ pub fn synthesize_from_spec(
     let requires = spec.function.requires.as_ref();
     let requires = clauses::keep(requires, spec.raw_requires.as_ref(), &facts);
     let ensures = clauses::keep(ensures, spec.raw_ensures.as_ref(), &facts);
-    let mut notes = notes_of_clauses(&requires, &ensures, &own_body);
-    own_spec.function.requires = requires.clause;
-    own_spec.raw_requires = requires.text;
-    own_spec.function.ensures = ensures.clause;
-    own_spec.raw_ensures = ensures.text;
-    let own_function = function_of(&own_spec, &own_body)?;
-    let tests = build_generated_tests(&own_spec, &type_index, &dependencies, &positive)?;
-    let fixture =
-        build_self_contained_fixture(&type_index, &dependencies, &effects, &own_function, tests)?;
+    let known = project::Known {
+        dependencies: &dependencies,
+        positive: &positive,
+        fulfills_requires: requires.left_out.is_empty(),
+        body: &own_body,
+    };
+    let (of_project, tests) = match project::function_of(&spec.function, &type_index) {
+        Ok(None) => (None, Err(anyhow!("the project has no function `{target}`"))),
+        Ok(Some(found)) => {
+            let tests = project::tests(&spec, &type_index, found, &known, project_root);
+            let place = format!("{} has `{target}`", found.file.display());
+            (Some(place), tests)
+        }
+        Err(error) => (Some(error.to_string()), Err(error)),
+    };
+    let mut notes = Vec::new();
+    let (content, form, reason) = match tests {
+        Ok(content) => (
+            content,
+            "imports-project",
+            "tests that call the function of the project and check the clauses of the spec"
+                .to_string(),
+        ),
+        Err(error) => {
+            if of_project.is_some() {
+                notes.push(format!(
+                    "the tests call a copy of `{target}` and not the function of the project: {error}"
+                ));
+            }
+            notes.extend(notes_of_clauses(&requires, &ensures, &own_body));
+            own_spec.function.requires = requires.clause;
+            own_spec.raw_requires = requires.text;
+            own_spec.function.ensures = ensures.clause;
+            own_spec.raw_ensures = ensures.text;
+            let own_function = function_of(&own_spec, &own_body)?;
+            let tests = build_generated_tests(&own_spec, &type_index, &dependencies, &positive)?;
+            let (content, is_from_ensures) = build_self_contained_fixture(
+                &own_spec,
+                &type_index,
+                &dependencies,
+                &effects,
+                &own_function,
+                tests,
+            )?;
+            if is_from_ensures {
+                notes.push(
+                    "no supported requires boundary was found; generated the failing test from a result-only ensures clause instead"
+                        .to_string(),
+                );
+            }
+            let reason = format!("self-contained tests of a copy of the function: {error}");
+            (content, "self-contained", reason)
+        }
+    };
 
     let base_name = sanitize_identifier(&spec.function.name);
-    if fixture.1 {
-        notes.push(
-            "no supported requires boundary was found; generated the failing test from a result-only ensures clause instead"
-                .to_string(),
-        );
+    let mut artifacts = vec![
+        SynthesizeArtifact {
+            kind: "function".to_string(),
+            name: spec.function.name.clone(),
+            path_hint: format!("src/generated/{base_name}.aic"),
+            content: function_content,
+            form: None,
+            written_path: None,
+            reason: Some(
+                "materialize this into project source once the synthesized body is ready for iterative refinement"
+                    .to_string(),
+            ),
+        },
+        SynthesizeArtifact {
+            kind: "attribute-test-fixture".to_string(),
+            name: format!("{}_spec_tests", spec.function.name),
+            path_hint: format!("tests/generated/{base_name}_spec_tests.aic"),
+            content,
+            form: Some(form),
+            written_path: None,
+            reason: Some(reason),
+        },
+    ];
+    if let Some(dir) = emit_dir {
+        let dir = project_root.join(dir);
+        for artifact in &mut artifacts {
+            // The function can have a real body by now.
+            if artifact.kind == "function" {
+                let path = &artifact.path_hint;
+                let reason = match &of_project {
+                    Some(reason) => Some(reason.clone()),
+                    None if emitted_path(project_root, &dir, path).exists() => {
+                        Some("the file is there already".to_string())
+                    }
+                    None => None,
+                };
+                if let Some(reason) = reason {
+                    notes.push(format!("did not write `{path}`: {reason}"));
+                    continue;
+                }
+            }
+            let (path, content) = (&artifact.path_hint, &artifact.content);
+            artifact.written_path = Some(emit(project_root, &dir, path, content)?);
+        }
     }
 
     Ok(SynthesizeResponse {
@@ -336,28 +437,7 @@ pub fn synthesize_from_spec(
         source_kind: SOURCE_KIND_SPEC,
         target: spec.function.name.clone(),
         spec_file: normalize_separators_path(&spec.file),
-        artifacts: vec![
-            SynthesizeArtifact {
-                kind: "function".to_string(),
-                name: spec.function.name.clone(),
-                path_hint: format!("src/generated/{base_name}.aic"),
-                content: function_content,
-                reason: Some(
-                    "materialize this into project source once the synthesized body is ready for iterative refinement"
-                        .to_string(),
-                ),
-            },
-            SynthesizeArtifact {
-                kind: "attribute-test-fixture".to_string(),
-                name: format!("{}_spec_tests", spec.function.name),
-                path_hint: format!("tests/generated/{}_spec_tests.aic", base_name),
-                content: fixture.0,
-                reason: Some(
-                    "self-contained happy-path and failing contract-boundary tests for `aic test`"
-                        .to_string(),
-                ),
-            },
-        ],
+        artifacts,
         notes,
     })
 }
@@ -382,6 +462,12 @@ pub fn format_text(response: &SynthesizeResponse) -> String {
             "artifact {} -> {}",
             artifact.kind, artifact.path_hint
         ));
+        if let Some(form) = artifact.form {
+            lines.push(format!("form: {form}"));
+        }
+        if let Some(path) = &artifact.written_path {
+            lines.push(format!("written: {path}"));
+        }
         if let Some(reason) = &artifact.reason {
             lines.push(format!("reason: {reason}"));
         }
@@ -1241,7 +1327,8 @@ fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
 
     let mut index = TypeIndex::default();
     for file in files {
-        if path_has_component(&file, "specs") {
+        let below = file.strip_prefix(project_root).unwrap_or(&file);
+        if path_has_component(below, "specs") {
             continue;
         }
         let source = match fs::read_to_string(&file) {
@@ -1259,10 +1346,26 @@ fn build_type_index(project_root: &Path) -> anyhow::Result<TypeIndex> {
             continue;
         };
         let module_name = program.module.as_ref().map(|module| module.path.join("."));
-        if is_generated_testgen_module(module_name.as_deref()) {
+        if is_generated_module(module_name.as_deref()) {
             continue;
         }
 
+        if !path_has_component(below, "tests") {
+            index.add_functions(&program, &source, below);
+        }
+        if let Some(module) = module_name {
+            for item in &program.items {
+                let name = match item {
+                    Item::Struct(it) => Some(it.name.as_str()),
+                    Item::Enum(it) => Some(it.name.as_str()),
+                    Item::Function(it) => ast::decode_internal_type_alias(&it.name),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    index.modules.insert(name.to_string(), module.clone());
+                }
+            }
+        }
         index.extend_from_program(&program, &source);
     }
 
@@ -1316,11 +1419,39 @@ fn path_has_component(path: &Path, needle: &str) -> bool {
         .any(|component| component.as_os_str().to_string_lossy() == needle)
 }
 
-fn is_generated_testgen_module(module: Option<&str>) -> bool {
-    module.is_some_and(|name| name == "generated.testgen" || name.starts_with("generated.testgen."))
+/// Whether the module is a file of `aic testgen` or `aic synthesize`.
+fn is_generated_module(module: Option<&str>) -> bool {
+    let mut parts = module.unwrap_or_default().split('.');
+    parts.next() == Some("generated") && matches!(parts.next(), Some("testgen" | "synthesize"))
 }
 
 impl TypeIndex {
+    /// The functions of a file that tests can call by their names.
+    fn add_functions(&mut self, program: &ast::Program, source: &str, file: &Path) {
+        let imports = program.imports.iter();
+        let imports = imports.filter_map(|it| source.get(it.span.start..it.span.end));
+        let imports = imports.map(|it| format!("{};", it.trim_end_matches(';')));
+        let imports: Vec<_> = imports.collect();
+        for item in &program.items {
+            let Item::Function(function) = item else {
+                continue;
+            };
+            let name = &function.name;
+            if ast::decode_internal_type_alias(name).is_some()
+                || ast::decode_internal_const(name).is_some()
+            {
+                continue;
+            }
+            let functions = self.functions.entry(name.clone()).or_default();
+            functions.push(ProjectFunction {
+                file: file.to_path_buf(),
+                module: program.module.as_ref().map(|it| it.path.join(".")),
+                imports: imports.clone(),
+                function: function.clone(),
+            });
+        }
+    }
+
     fn extend_from_program(&mut self, program: &ast::Program, source: &str) {
         for item in &program.items {
             match item {
@@ -1508,13 +1639,14 @@ fn with_own_effects(spec: &ParsedSpec) -> (ParsedSpec, BTreeSet<String>) {
 }
 
 fn build_self_contained_fixture(
+    spec: &ParsedSpec,
     type_index: &TypeIndex,
     dependencies: &Dependencies,
     effects: &BTreeSet<String>,
     function_content: &str,
     (tests, used_ensures_fallback): (Vec<String>, bool),
 ) -> anyhow::Result<(String, bool)> {
-    let mut sections = Vec::new();
+    let mut sections = vec![project::module_line(&spec.function.name)];
     if !dependencies.modules.is_empty() {
         sections.push(import_lines(&dependencies.modules).trim_end().to_string());
         sections.push(String::new());
@@ -1769,6 +1901,33 @@ fn boundary_cases(
     cases
 }
 
+/// The values for the first test, and those for each test that expects a panic, with its label.
+type Cases = (Vec<Binding>, Vec<(String, Vec<Binding>)>);
+
+/// The values at the bounds in the `requires` clause of `spec`. `positive` fulfills it.
+fn cases_of_bounds(
+    spec: &ParsedSpec,
+    type_index: &TypeIndex,
+    dependencies: &Dependencies,
+    positive: &OverrideMap,
+) -> anyhow::Result<Cases> {
+    let function = &spec.function;
+    let accepted = build_param_bindings(function, type_index, positive)?;
+    let mut refused = Vec::new();
+    if let Some(requires) = &function.requires {
+        for case in boundary_cases(function, requires, type_index) {
+            let mut overrides = positive.clone();
+            overrides.insert(case.path, case.negative_value);
+            let bindings = build_param_bindings(function, type_index, &overrides)?;
+            let facts = Facts::new(&dependencies.types, type_index, &bindings)?;
+            if facts.holds(requires) == Some(false) {
+                refused.push((case.label, bindings));
+            }
+        }
+    }
+    Ok((accepted, refused))
+}
+
 /// The tests for `spec`, whose clauses are the kept ones. `positive` gives the values that
 /// fulfill them. The flag says that the failing test comes from the `ensures` clause.
 fn build_generated_tests(
@@ -1777,22 +1936,16 @@ fn build_generated_tests(
     dependencies: &Dependencies,
     positive: &OverrideMap,
 ) -> anyhow::Result<(Vec<String>, bool)> {
-    let mut failing = Vec::new();
-    if let Some(requires) = &spec.function.requires {
-        for case in boundary_cases(&spec.function, requires, type_index) {
-            let mut overrides = positive.clone();
-            overrides.insert(case.path.clone(), case.negative_value.clone());
-            let bindings = build_param_bindings(&spec.function, type_index, &overrides)?;
-            let facts = Facts::new(&dependencies.types, type_index, &bindings)?;
-            if facts.holds(requires) == Some(false) {
-                failing.push((case.label, bindings));
-            }
-        }
-    }
-    let bindings = build_param_bindings(&spec.function, type_index, positive)?;
-    let mut tests = vec![render_positive_test(spec, &bindings, failing.is_empty())];
+    let (bindings, failing) = cases_of_bounds(spec, type_index, dependencies, positive)?;
+    let name = &spec.function.name;
+    let mut tests = vec![render_positive_test(
+        spec,
+        name,
+        &bindings,
+        failing.is_empty(),
+    )];
     for (label, bindings) in &failing {
-        tests.push(render_negative_boundary_test(spec, bindings, label));
+        tests.push(render_negative_boundary_test(spec, name, bindings, label));
     }
     if !failing.is_empty() {
         return Ok((tests, false));
@@ -1868,7 +2021,13 @@ fn overrides_for_root(overrides: &OverrideMap, root: &str) -> OverrideMap {
     relative
 }
 
-fn render_positive_test(spec: &ParsedSpec, bindings: &[Binding], assert_ensures: bool) -> String {
+/// A test that calls `callee`, which is the function of `spec` or the one of the project.
+fn render_positive_test(
+    spec: &ParsedSpec,
+    callee: &str,
+    bindings: &[Binding],
+    assert_ensures: bool,
+) -> String {
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push(format!(
@@ -1877,7 +2036,7 @@ fn render_positive_test(spec: &ParsedSpec, bindings: &[Binding], assert_ensures:
         effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
-    let call = call_expression(&spec.function, bindings);
+    let call = call_expression(callee, bindings);
     if assert_ensures {
         if let Some(ensures) = &spec.raw_ensures {
             let (old, ensures) = clauses::after_call(ensures.trim(), &spec.function.params);
@@ -1893,7 +2052,12 @@ fn render_positive_test(spec: &ParsedSpec, bindings: &[Binding], assert_ensures:
     lines.join("\n")
 }
 
-fn render_negative_boundary_test(spec: &ParsedSpec, bindings: &[Binding], label: &str) -> String {
+fn render_negative_boundary_test(
+    spec: &ParsedSpec,
+    callee: &str,
+    bindings: &[Binding],
+    label: &str,
+) -> String {
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push("#[should_panic]".to_string());
@@ -1904,7 +2068,7 @@ fn render_negative_boundary_test(spec: &ParsedSpec, bindings: &[Binding], label:
         effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
-    let call = call_expression(&spec.function, bindings);
+    let call = call_expression(callee, bindings);
     lines.push(format!("    {call};"));
     lines.push("}".to_string());
     lines.join("\n")
@@ -1920,7 +2084,7 @@ fn render_negative_ensures_test(spec: &ParsedSpec, bindings: &[Binding], ensures
         effect_clauses(&spec.function)
     ));
     append_bindings(&mut lines, bindings);
-    let call = call_expression(&spec.function, bindings);
+    let call = call_expression(&spec.function.name, bindings);
     lines.push(format!("    let result = {call};"));
     lines.push(format!("    assert(!({ensures}));"));
     lines.push("}".to_string());
@@ -1942,13 +2106,13 @@ fn append_bindings(lines: &mut Vec<String>, bindings: &[Binding]) {
     }
 }
 
-fn call_expression(function: &ast::Function, bindings: &[Binding]) -> String {
+fn call_expression(callee: &str, bindings: &[Binding]) -> String {
     let args = bindings
         .iter()
         .map(|binding| binding.name.clone())
         .collect::<Vec<_>>()
         .join(", ");
-    format!("{}({args})", function.name)
+    format!("{callee}({args})")
 }
 
 fn derive_boundary_cases(expr: &Expr) -> Vec<BoundaryCase> {
@@ -2695,8 +2859,8 @@ mod tests {
             ),
         );
 
-        let response =
-            synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+        let response = synthesize_from_spec(project.path(), "validate_user", None)
+            .expect("synthesize response");
         assert_eq!(response.phase, "synthesize");
         assert_eq!(response.source_kind, "spec");
         assert_eq!(response.artifacts.len(), 2);
@@ -2738,8 +2902,8 @@ mod tests {
                     clauses.replace(" capabilities", "\n    capabilities")
                 ),
             );
-            let response =
-                synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+            let response = synthesize_from_spec(project.path(), "validate_user", None)
+                .expect("synthesize response");
             let function = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "function")
                 .expect("function artifact");
@@ -2772,8 +2936,8 @@ mod tests {
             ),
         );
 
-        let response =
-            synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+        let response = synthesize_from_spec(project.path(), "validate_user", None)
+            .expect("synthesize response");
         let function = response
             .artifacts
             .iter()
@@ -2818,8 +2982,8 @@ mod tests {
         )
         .expect("write generated testgen fixture");
 
-        let response =
-            synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+        let response = synthesize_from_spec(project.path(), "validate_user", None)
+            .expect("synthesize response");
         assert_eq!(response.phase, "synthesize");
         assert_eq!(response.artifacts.len(), 2);
     }
@@ -2836,7 +3000,7 @@ mod tests {
             ),
         );
 
-        let parse_error = synthesize_from_spec(project.path(), "validate_user")
+        let parse_error = synthesize_from_spec(project.path(), "validate_user", None)
             .expect_err("expected parse error");
         let parse_message = parse_error.to_string();
         assert!(parse_message.contains("failed to parse synthesized runtime function from spec"));
@@ -2852,8 +3016,8 @@ mod tests {
             ),
         );
 
-        let type_error =
-            synthesize_from_spec(project.path(), "validate_user").expect_err("expected type error");
+        let type_error = synthesize_from_spec(project.path(), "validate_user", None)
+            .expect_err("expected type error");
         let type_message = type_error.to_string();
         assert!(type_message.contains("invalid spec type"));
         assert!(type_message.contains("unknown type `MissingUser` in parameter `user`"));
@@ -2875,8 +3039,8 @@ mod tests {
             ),
         );
 
-        let response =
-            synthesize_from_spec(project.path(), "validate_user").expect("synthesize response");
+        let response = synthesize_from_spec(project.path(), "validate_user", None)
+            .expect("synthesize response");
         let function = response
             .artifacts
             .iter()

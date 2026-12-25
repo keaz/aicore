@@ -153,8 +153,147 @@ spec fn half(x: Float) -> Float {
 #[test]
 fn the_specs_of_the_example_have_tests_that_run() {
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/e7/spec_first");
-    let responses = ["price_after", "validate_user"].map(|name| synthesize(&example, name));
-    run_fixtures(&responses);
+    let read = |name: &str| fs::read_to_string(example.join(name)).expect("read");
+    let project = project(&read("src/main.aic"), &read("specs/price_after.aic"));
+    let path = "specs/validate_user.aic";
+    fs::write(project.path().join(path), read(path)).expect("write");
+    let responses = ["price_after", "validate_user"].map(|name| emit(project.path(), name));
+    let forms = responses.each_ref().map(form);
+    assert_eq!(forms, ["imports-project", "self-contained"]);
+    assert_eq!(failed_tests(project.path()), [""; 0]);
+}
+
+fn emit(dir: &Path, name: &str) -> Value {
+    let args = [
+        "synthesize",
+        "--from",
+        "spec",
+        name,
+        "--emit-dir",
+        ".",
+        "--json",
+    ];
+    let (is_ok, stdout, stderr) = run_aic(&args, dir);
+    assert!(is_ok, "{name}: {stderr}");
+    serde_json::from_str(&stdout).expect("json")
+}
+
+fn form(response: &Value) -> &str {
+    let form = response["artifacts"][1]["form"].as_str();
+    form.expect("the form of the tests")
+}
+
+/// Runs the tests of a project, and gives the names of those that fail.
+fn failed_tests(dir: &Path) -> Vec<String> {
+    let (_, stdout, stderr) = run_aic(&["test", ".", "--json"], dir);
+    let report: Value = serde_json::from_str(&stdout).expect(&stderr);
+    assert!(report["total"].as_u64() > Some(0), "{stdout}");
+    let cases = report["cases"].as_array().expect("cases").iter();
+    let failed = cases.filter(|it| it["passed"] != true);
+    let names = failed.map(|it| it["file"].as_str().expect("file").rsplit("::").next());
+    names.map(|it| it.expect("name").to_string()).collect()
+}
+
+const SHOP: &str = "module app.shop;
+import std.map;
+import std.string;
+pub enum Mode { Fast, Slow }
+pub struct User { pub age: Int, pub mode: Mode }
+pub effect db;
+pub fn is_even(x: Int) -> Bool { x % 2 == 0 }
+pub fn half(x: Int) -> Int requires is_even(x) && x > 10 { x / 2 }
+pub fn older(user: User) -> User requires user.mode == Slow { User { age: user.age + 1, mode: Fast } }
+pub fn stored(names: Vec[String]) -> Int effects { db } capabilities { db } { 1 }
+pub(crate) fn named(name: String) -> String requires string.len(name) > 0 { name }
+fn hidden(x: Int) -> Int { x }
+";
+
+const SHOP_SPECS: &str = "spec fn half(x: Int) -> Int {
+    requires is_even(x) && x > 10
+    ensures result * 2 == x
+}
+spec fn older(user: User) -> User {
+    requires user.mode == Slow
+    ensures result.age == old(user.age) + 1 && result.mode == Fast
+}
+spec fn stored(names: Vec[String]) -> Int {
+    ensures result >= 0
+}
+spec fn named(name: String) -> String {
+    requires string.len(name) > 0
+    ensures string.len(result) > 0
+}
+spec fn hidden(x: Int) -> Int {
+    ensures result == x
+}
+spec fn missing(x: Int) -> Int {
+    requires x > 4
+    ensures result == x
+}
+";
+
+#[test]
+fn the_tests_of_a_spec_call_the_function_of_the_project() {
+    let project = project("module app.main;\nfn main() -> Int { 0 }\n", SHOP_SPECS);
+    let shop = project.path().join("src/shop.aic");
+    fs::write(&shop, SHOP).expect("write");
+    let names = ["half", "older", "stored", "named", "hidden", "missing"];
+    // The second round has the files of the first one.
+    for _ in 0..2 {
+        let responses = names.map(|name| emit(project.path(), name));
+        let forms = responses.each_ref().map(form);
+        let (real, own) = ("imports-project", "self-contained");
+        assert_eq!(forms, [real, real, real, real, own, own]);
+        let notes = responses[4]["notes"].to_string();
+        assert!(
+            notes.contains("private") && notes.contains("Make it `pub(crate)`"),
+            "{notes}"
+        );
+        assert_eq!(failed_tests(project.path()), [""; 0]);
+    }
+    let written = |name: &str| project.path().join("src/generated").join(name).exists();
+    assert!(written("missing.aic") && !written("half.aic"));
+
+    // A function that breaks its contract has a test that fails.
+    let wrong = [
+        ("{ x / 2 }", "{ x / 2 + 1 }"),
+        ("age: user.age + 1", "age: user.age"),
+        ("{ 1 }", "{ -1 }"),
+        (" requires string.len(name) > 0", ""),
+    ];
+    let wrong = wrong.iter().fold(SHOP.to_string(), |shop, (old, new)| {
+        assert_eq!(shop.matches(old).count(), 1, "{old}");
+        shop.replace(old, new)
+    });
+    fs::write(&shop, wrong).expect("write");
+    let mut failed = failed_tests(project.path());
+    failed.sort();
+    assert_eq!(
+        failed,
+        [
+            "test_half_happy_path",
+            "test_named_requires_part_1",
+            "test_older_happy_path",
+            "test_stored_happy_path"
+        ]
+    );
+}
+
+#[test]
+fn a_written_function_is_not_replaced() {
+    let project = project("module app.main;\nfn main() -> Int { 0 }\n", SHOP_SPECS);
+    emit(project.path(), "missing");
+    let path = project.path().join("src/generated/missing.aic");
+    let real =
+        "module app.generated.missing;\npub fn missing(x: Int) -> Int requires x > 4 { x + 1 }\n";
+    fs::write(&path, real).expect("write");
+    let response = emit(project.path(), "missing");
+    assert_eq!(fs::read_to_string(&path).expect("read"), real);
+    let notes = response["notes"].to_string();
+    assert!(
+        notes.contains("did not write `src/generated/missing.aic`"),
+        "{notes}"
+    );
 }
 
 #[test]

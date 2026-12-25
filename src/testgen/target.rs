@@ -48,7 +48,7 @@ pub(super) fn load(symbol: &SymbolRecord) -> anyhow::Result<FrontendOutput> {
 }
 
 /// The first error, with its place.
-pub(super) fn error_text(diagnostics: &[Diagnostic]) -> String {
+pub(crate) fn error_text(diagnostics: &[Diagnostic]) -> String {
     let error = diagnostics.iter().find(|it| it.is_error());
     error.map_or_else(String::new, |error| {
         format!("{}: {}", error.code, error.message)

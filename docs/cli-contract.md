@@ -158,7 +158,8 @@ Stable `scaffold` flags include:
 Stable `synthesize` flags include:
 
 - `--from <kind>` (`spec` in the current implementation)
-- `--project <path>` (project root used to discover `spec fn` files and dependent types)
+- `--project <path>` (project root used to discover `spec fn` files, dependent types and the function to test)
+- `--emit-dir <path>` (also write the artifacts to files below this folder, each one at its `path_hint`)
 - `--json` (machine-readable synthesis response)
 
 Stable `testgen` flags include:
@@ -600,6 +601,7 @@ Usage:
 
 ```bash
 aic synthesize --from spec validate_user --project . --json
+aic synthesize --from spec validate_user --project . --emit-dir .
 ```
 
 Spec discovery and current scope:
@@ -610,7 +612,8 @@ Spec discovery and current scope:
   - `ensures <expr>`
   - `effects { ... }`
   - `capabilities { ... }`
-- does not write files in this wave; it emits deterministic artifact previews with `path_hint`
+- prints deterministic artifacts with `path_hint`, and writes them only with `--emit-dir`
+- `--emit-dir` never replaces a function: it leaves out the function artifact when the project has the function, or when the file is there. `notes[]` says so. It writes the tests again
 
 JSON payload:
 
@@ -624,22 +627,27 @@ JSON payload:
   - `name`
   - `path_hint`
   - `content`
+  - `form` of an `attribute-test-fixture`: `imports-project` or `self-contained`
+  - optional `written_path` when `--emit-dir` materializes the artifact
   - optional `reason`
 - `notes[]`
 
 Synthesis behavior:
 
+- when the project has the function of the spec, the tests call it (`form: imports-project`). The file is the module `generated.synthesize.<name>_spec_tests` and imports the module of the function. The happy-path test asserts the whole `ensures` clause of the spec, with a name for each `old(e)`. Each failing test breaks a part of the `requires` clause. So a test fails when the function breaks the contract of the spec, or does not check `requires`
+- finds arguments for a `requires` clause that calls functions of the project (`is_even(x) && x > 10`) as `aic testgen` does: it runs the clause with different values
+- gives `self-contained` tests of a copy of the function when the project does not have the function, or when a file of its own cannot call it: it is private (use `pub(crate)`), its file has no `module` line, it is generic, `async` or `unsafe`, or its signature does not fit the spec. `reason` and `notes[]` say why
 - emits an executable function skeleton carrying the declared signature/contracts/effects
 - formats the synthesized function artifact into the compiler's canonical source shape before returning it
 - writes a `capabilities` clause only when the spec has one
-- emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
+- emits an attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
 - keeps the whole `requires` and `ensures` clause of the spec in the function. The body is a first value that fulfills as much of `ensures` as possible: `result == x` and `result >= x` give `x`, and `result > -5` gives `-4`
 - keeps in the self-contained tests only the parts of the clauses (between `&&`) that are true for the values of the first test, and that use nothing but the parameters, `result`, literals, operators and the constructors of the types in the signature. `notes[]` has each other part with the reason: a call of a project function, for example, has no meaning in a file of its own
 - gives each parameter in the tests its type (`let x: UInt8 = 0;`) and a value that fits: a primitive type, a tuple, `Option`, `Result`, a struct, enum, newtype, refinement type or type alias of the project, or one of `Bytes`, `ByteBuffer`, `Vec`, `Map`, `Set`, `Deque`, `Box`, `JsonValue`, `BigInt` and `Decimal` of `std`. For a type of `std` both artifacts start with its `import`
 - writes no failing test for a bound that every value of the type keeps, such as `x >= 0` for a `UInt8`
 - refuses a function type, a `dyn` type, a type hole and a type of `std` without a simple value (`FileHandle`) in the signature, because the fixture needs a value of each type
 - reports spec parse/signature-type failures against the original spec file path with line/column spans and remediation hints on stderr
-- ignores previously materialized `generated.testgen.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs
+- ignores previously materialized `generated.testgen.*` and `generated.synthesize.*` fixtures when resolving project type dependencies, so generated tests do not create duplicate type definitions for later synthesis runs
 
 ## `aic testgen` output modes
 

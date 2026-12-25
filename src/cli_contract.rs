@@ -160,7 +160,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "synthesize",
         description: "Synthesize function/test artifacts from restricted spec-first declarations",
-        stable_flags: &["--from", "--project", "--json"],
+        stable_flags: &["--from", "--project", "--emit-dir", "--json"],
         output_modes: &["text", "json"],
     },
     CommandContract {
