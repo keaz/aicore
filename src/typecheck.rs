@@ -42,6 +42,7 @@ mod json_types;
 mod loop_clauses;
 mod map_elements;
 mod module_values;
+mod must_end;
 mod mutability;
 mod number_literals;
 mod old_values;
@@ -374,7 +375,7 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
         &output.open_operations,
         &mut output.diagnostics,
     );
-    let mut found = crate::ownership::check(&mut checked, &output, file, None, None);
+    let mut found = crate::ownership::check(&mut checked, &output, file, None, None, &ON_DISK);
     if crate::ownership::has_drop_with_effects(program) {
         let around = drop_effects::Surroundings {
             resolution,
@@ -786,6 +787,8 @@ struct Checker<'a> {
     params_of_impl: usize,
     /// The types with an `impl Drop`, as `impl_type_key` writes them.
     drop_targets: Vec<(String, Vec<ir::GenericParam>)>,
+    /// The types whose values must be ended, see `must_end.rs`.
+    must_end_targets: Vec<(String, Vec<ir::GenericParam>)>,
     generic_call_sites: Vec<GenericCallSite>,
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
@@ -1599,6 +1602,7 @@ impl<'a> Checker<'a> {
             overlaps: Vec::new(),
             params_of_impl: 0,
             drop_targets: Vec::new(),
+            must_end_targets: Vec::new(),
             generic_call_sites: Vec::new(),
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
@@ -1655,6 +1659,7 @@ impl<'a> Checker<'a> {
         self.resolve_declared_types();
         self.impl_methods = self.collect_impl_methods();
         self.drop_targets = self.collect_drop_targets();
+        self.must_end_targets = self.collect_must_end_targets();
         for (index, item) in self.program.items.iter().enumerate() {
             self.activate_item_file(index);
             self.current_item_index = index;
@@ -1683,6 +1688,7 @@ impl<'a> Checker<'a> {
                     self.check_declared_item_bounds(&strukt.generics);
                     self.report_recursive_type(&strukt.name, strukt.span);
                     self.check_struct_invariant(strukt);
+                    self.check_must_end(&strukt.name, &strukt.attrs);
                     if self.diagnostics.len() == before {
                         self.check_struct_derives(strukt);
                     }
@@ -1694,6 +1700,7 @@ impl<'a> Checker<'a> {
                     self.check_declared_item_bounds(&enm.generics);
                     self.report_recursive_type(&enm.name, enm.span);
                     self.check_enum_definition(enm);
+                    self.check_must_end(&enm.name, &enm.attrs);
                     if self.diagnostics.len() == before {
                         self.check_enum_derives(index, enm);
                     }

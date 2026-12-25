@@ -410,6 +410,7 @@ fn run_frontend_passes(
         &file,
         Some(&item_modules),
         Some(&load.module_files),
+        sources,
     );
     if let Some(unapplied) = unapplied {
         let around = typecheck::drop_effects::Surroundings {

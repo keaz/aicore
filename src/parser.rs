@@ -7,7 +7,7 @@ use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::lexer::{
     lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
 };
-use crate::ownership::NO_SHARE;
+use crate::ownership::{MUST_END, NO_SHARE};
 use crate::span::Span;
 use crate::suggest;
 
@@ -874,7 +874,7 @@ impl<'a> Parser<'a> {
         let known = || {
             TEST_ATTRIBUTES
                 .iter()
-                .chain([&NO_SHARE, &DERIVE])
+                .chain([&NO_SHARE, &MUST_END, &DERIVE])
                 .chain(WEB_ATTRIBUTES)
         };
         let near = suggest::closest_name(name, known().copied());
@@ -1003,6 +1003,60 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Reports `E2027` for a `#[must_end(..)]` that is not a list of names before a
+    /// struct or an enum. The type checker looks for the methods.
+    fn validate_must_end(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let mut seen = BTreeSet::new();
+        let marked = attrs.iter().filter(|attr| attr.name == MUST_END);
+        for (index, attr) in marked.enumerate() {
+            let example = "write `#[must_end(commit, rollback)]` with the methods that end a value";
+            if !matches!(target, AttributeTarget::Struct | AttributeTarget::Enum) {
+                let label = self.attribute_target_label(target);
+                self.report_must_end(
+                    attr.span,
+                    format!("`#[must_end(..)]` is not supported on {label}"),
+                    "write `#[must_end(..)]` before a struct or an enum",
+                );
+                continue;
+            }
+            if index > 0 {
+                self.report_must_end(
+                    attr.span,
+                    "`#[must_end(..)]` is there twice".to_string(),
+                    "write one list with all methods",
+                );
+                continue;
+            }
+            if attr.args.is_empty() {
+                let message = "`#[must_end(..)]` names no method".to_string();
+                self.report_must_end(attr.span, message, example);
+            }
+            for arg in &attr.args {
+                let (name, span) = match arg {
+                    AttributeArg::Positional(value) => match &value.kind {
+                        AttributeValueKind::Ident(name) => (Some(name.as_str()), value.span),
+                        _ => (None, value.span),
+                    },
+                    AttributeArg::Named { span, .. } => (None, *span),
+                };
+                let Some(name) = name else {
+                    let message = "`#[must_end(..)]` takes names of methods".to_string();
+                    self.report_must_end(span, message, example);
+                    continue;
+                };
+                if !seen.insert(name) {
+                    let message = format!("`{name}` is in the list twice");
+                    self.report_must_end(span, message, "remove one of the two");
+                }
+            }
+        }
+    }
+
+    fn report_must_end(&mut self, span: Span, message: String, help: &str) {
+        self.diagnostics
+            .push(Diagnostic::error("E2027", message, self.file, span).with_help(help));
+    }
+
     fn report_derive(&mut self, span: Span, message: String, help: String) {
         self.diagnostics
             .push(Diagnostic::error("E1358", message, self.file, span).with_help(help));
@@ -1051,10 +1105,12 @@ impl<'a> Parser<'a> {
         }
         self.validate_test_attributes(attrs, target);
         self.validate_derives(attrs, target);
+        self.validate_must_end(attrs, target);
         for (index, attr) in attrs.iter().enumerate() {
             if !WEB_ATTRIBUTES.contains(&attr.name.as_str()) {
                 let name = attr.name.as_str();
-                if ![NO_SHARE, DERIVE].contains(&name) && !TEST_ATTRIBUTES.contains(&name) {
+                if ![NO_SHARE, MUST_END, DERIVE].contains(&name) && !TEST_ATTRIBUTES.contains(&name)
+                {
                     self.report_unknown_attribute(attr);
                 }
                 continue;

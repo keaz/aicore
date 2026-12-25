@@ -88,6 +88,8 @@ examples/verify/net_proc_protocol_invalid.aic E1277 # shows a net/proc protocol 
 examples/verify/used_up_values_invalid.aic E1277 # shows uses of a channel or a task after the call that ended it
 examples/verify/loops_and_recursion_invalid.aic E4012,E4013 # shows clauses of loops and recursive functions that are always wrong
 examples/verify/old_and_quantifiers_invalid.aic E4003,E4010,E4014 # shows wrong uses of `old` and of quantifiers
+examples/verify/must_end_invalid.aic E1277,E2025,E2026 # shows the ways to lose a value with `#[must_end(..)]`
+examples/verify/must_end_list_invalid.aic E1360,E2027 # shows wrong `#[must_end(..)]` attributes
 examples/verify/qv_contract_proof_fail.aic E4002 # shows a contract the verifier disproves
 examples/verify/generated_tests/tests/generated/compile-fail/effect_print_free_missing_effect.aic E2001,E2009,E4003 # generated `compile-fail` case of `aic testgen` (a call without its effect)
 examples/verify/trait_contracts_invalid.aic E4002,E4003,E4005,E4006,E4015 # shows an `impl` that breaks the contract of its trait

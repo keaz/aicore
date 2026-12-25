@@ -1,0 +1,149 @@
+// A transaction that the program has to end. `#[must_end(commit, rollback)]` names the
+// methods that end it, and the compiler follows each value: a way out of a function that
+// forgets a transaction is an error (VERIFY-T10, #495).
+module verify.must_end;
+
+import std.io;
+import std.vec;
+
+#[must_end(commit, rollback)]
+struct Transaction {
+    account: String,
+    balance: Int,
+    changes: Vec[Int],
+}
+
+impl Transaction {
+    /// Ends the transaction and returns the new balance.
+    fn commit(self) -> Int {
+        let mut balance = self.balance;
+        for change in self.changes {
+            balance += change;
+        };
+        balance
+    }
+
+    /// Ends the transaction without its changes.
+    fn rollback(self) -> () {
+        ()
+    }
+
+    /// Changes the transaction in place, so the caller still has to end it.
+    fn add(&mut self, amount: Int) -> () {
+        self.changes = vec.push(self.changes, amount);
+    }
+
+    /// Only reads.
+    fn count(self) -> Int {
+        vec.vec_len(self.changes)
+    }
+}
+
+fn begin(account: String, balance: Int) -> Result[Transaction, String] {
+    if balance < 0 {
+        Err(f"{account} is locked")
+    } else {
+        Ok(Transaction {account: account, balance: balance, changes: []})
+    }
+}
+
+fn limit(amount: Int) -> Result[Int, String] {
+    if amount > 100 {
+        Err(f"{amount} is over the limit")
+    } else {
+        Ok(amount)
+    }
+}
+
+/// Every way out ends the transaction, also the one of an error.
+fn withdraw(balance: Int, amount: Int) -> Result[Int, String] {
+    // Nothing to end when `begin` fails.
+    let mut t = begin("savings", balance)?;
+    // `limit(amount)?` is E2025 here: the way out would lose `t`.
+    let allowed = match limit(amount) {
+        Ok(value) => value,
+        Err(error) => {
+            t.rollback();
+            return Err(error);
+        },
+    };
+    t.add(-allowed);
+    if t.count() > 1 {
+        t.rollback();
+        return Err("too many changes");
+    };
+    Ok(t.commit())
+}
+
+/// The struct holds a transaction, so a value of it has to be used up too.
+struct Transfer {
+    from: Transaction,
+    to: Transaction,
+}
+
+fn open(amount: Int) -> Result[Transfer, String] {
+    let mut from = begin("savings", 80)?;
+    let mut to = match begin("travel", 5) {
+        Ok(value) => value,
+        Err(error) => {
+            from.rollback();
+            return Err(error);
+        },
+    };
+    from.add(-amount);
+    to.add(amount);
+    Ok(Transfer {from: from, to: to})
+}
+
+fn finish(transfer: Transfer) -> String {
+    f"{transfer.from.commit()} and {transfer.to.commit()}"
+}
+
+/// A `for` loop takes every item out of the `Vec`.
+fn commit_all(open: Vec[Transaction]) -> Int {
+    let mut total = 0;
+    for t in open {
+        total += t.commit();
+    };
+    total
+}
+
+/// To stop earlier, take the items out one by one and end the rest.
+fn commit_first(open: Vec[Transaction]) -> Int {
+    let (first, rest) = vec.take_at(open, 0);
+    for t in rest {
+        t.rollback();
+    };
+    match first {
+        Some(t) => t.commit(),
+        None => 0,
+    }
+}
+
+fn three() -> Vec[Transaction] {
+    let mut open: Vec[Transaction] = [];
+    for balance in [10, 20, 30] {
+        open = vec.push(open, Transaction {account: "x", balance: balance, changes: [1]});
+    };
+    open
+}
+
+fn show(result: Result[Int, String]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(balance) => println_int(balance),
+        Err(error) => println_str(error),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show(withdraw(50, 20));
+    show(withdraw(50, 200));
+    show(withdraw(-1, 20));
+    match open(15) {
+        Ok(transfer) => println_str(finish(transfer)),
+        Err(error) => println_str(error),
+    };
+    println_int(commit_all(three()));
+    println_int(commit_first(three()));
+    0
+}

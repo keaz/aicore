@@ -37,12 +37,15 @@ use crate::ast::{
 };
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
+use crate::package_loader::Sources;
+use crate::parser::is_destructured_temporary;
 use crate::projection;
 use crate::span::Span;
 use crate::type_names::shown_string;
 use crate::typecheck::TypecheckOutput;
 
 use loans::{join_loans, Access, Broken, Loans};
+use must_end::{duties_in, Duties, Exit, InFlight, Owed, OwnedParam, Protocol};
 
 mod calls;
 mod data;
@@ -50,6 +53,7 @@ mod drop_effects;
 mod intrinsics;
 mod loans;
 mod modes;
+mod must_end;
 mod no_share;
 mod report;
 mod used_up;
@@ -61,6 +65,7 @@ pub use data::{
 pub use drop_effects::{drop_effects, has_drop_with_effects, DropEffects, DropPoint, Ending};
 pub use intrinsics::known_summary;
 pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
+pub use must_end::{ending_methods, MUST_END};
 pub use no_share::{check_no_share, NO_SHARE};
 pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
 
@@ -354,15 +359,19 @@ struct CopyReason {
 
 /// Analyzes every function of `program`, stores what each one does with its
 /// handles and where they move in `program.ownership`, and returns the errors.
+/// `sources` has the text of the files, for the code in a help text.
 pub fn check(
     program: &mut ir::Program,
     checked: &TypecheckOutput,
     file: &str,
     item_modules: Option<&[Option<Vec<String>>]>,
     module_files: Option<&BTreeMap<String, String>>,
+    sources: &Sources,
 ) -> Vec<Diagnostic> {
     let mut analysis = Analysis::new(program, checked, file, item_modules, module_files);
+    analysis.sources = Some(sources);
     analysis.solve_summaries();
+    analysis.solve_duties();
     let (mut diagnostics, moves) = analysis.report();
     let captures_references = analysis.captures_references.get();
     diagnostics.extend(analysis.check_core_impls());
@@ -615,6 +624,8 @@ enum KeptHow {
     Returned,
     /// The future of an `async fn` owns all parameters.
     Future,
+    /// The method ends the value, see `must_end.rs`.
+    Ends,
 }
 
 /// The owner of a value that the current code only refers to.
@@ -647,6 +658,8 @@ struct Flow {
     /// What the value refers to, when it is a reference or a closure that
     /// captured one.
     borrows: Loans,
+    /// The parts of the new value that the program has to end, see `must_end.rs`.
+    owes: Duties,
 }
 
 impl Flow {
@@ -665,6 +678,7 @@ impl Flow {
         join_views(&mut self.views, other.views);
         self.carried.extend(other.carried);
         join_loans(&mut self.borrows, other.borrows);
+        self.owes.extend(other.owes);
     }
 }
 
@@ -683,6 +697,8 @@ struct State {
     broken: BTreeMap<RootId, Broken>,
     /// The parts of `&mut self` that the method has given a new value.
     filled: BTreeSet<Place>,
+    /// The values that the program has to end, see `must_end.rs`.
+    owed: BTreeMap<Place, Owed>,
 }
 
 impl State {
@@ -713,6 +729,9 @@ impl State {
             self.broken.entry(root).or_insert(broken);
         }
         self.filled.retain(|place| other.filled.contains(place));
+        for (place, owed) in other.owed {
+            self.owed.entry(place).or_insert(owed);
+        }
     }
 
     fn forget_root(&mut self, root: RootId) {
@@ -722,6 +741,7 @@ impl State {
         self.carried.remove(&root);
         self.loans.remove(&root);
         self.broken.remove(&root);
+        self.owed.retain(|place, _| place.root != root);
     }
 }
 
@@ -740,6 +760,8 @@ struct LoopFrame {
     breaks: State,
     continues: State,
     result: Flow,
+    /// Number of values in `Walker::in_flight` outside the loop.
+    in_flight: usize,
 }
 
 struct FnInfo<'a> {
@@ -795,6 +817,15 @@ struct Analysis<'a> {
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
     /// Answers of `can_be_used_up`.
     known_used_up: RefCell<HashMap<String, bool>>,
+    sources: Option<&'a Sources>,
+    /// The types with `#[must_end(..)]`, by name.
+    protocols: BTreeMap<String, Protocol>,
+    /// Whether the walk looks for values that nobody ends, see `solve_duties`.
+    follows_duties: bool,
+    /// Answers of `duty`, as in `known_holds`.
+    known_duties: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
+    /// The type parameters whose values a function loses.
+    lost_type_params: BTreeMap<ir::SymbolId, BTreeMap<String, CopyReason>>,
 }
 
 /// The functions of a program in call order: a function comes after the ones
@@ -856,6 +887,11 @@ impl<'a> Analysis<'a> {
             moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),
             known_used_up: RefCell::default(),
+            sources: None,
+            protocols: BTreeMap::new(),
+            follows_duties: false,
+            known_duties: RefCell::default(),
+            lost_type_params: BTreeMap::new(),
         };
         let open = analysis.types.iter();
         let open = open.filter(|(_, ty)| projection::has_projection(ty));
@@ -958,6 +994,7 @@ impl<'a> Analysis<'a> {
                 analysis.trait_methods.insert(method.symbol, found);
             }
         }
+        analysis.collect_protocols(program);
         analysis
     }
 
@@ -1166,14 +1203,21 @@ impl<'a> Analysis<'a> {
             return holds.clone();
         }
         drop(known);
-        let holds = self.holds_at(ty, generics, &mut Vec::new());
+        let holds = self.holds_at(ty, generics, true, &mut Vec::new());
         let mut known = self.known_holds.borrow_mut();
         let types = known.entry(generics.clone()).or_default();
         types.insert(ty.to_string(), holds.clone());
         holds
     }
 
-    fn holds_at(&self, ty: &str, generics: &BTreeSet<String>, open: &mut Vec<String>) -> Holds {
+    /// `must_end`: whether a value that must be ended counts, too.
+    fn holds_at(
+        &self,
+        ty: &str,
+        generics: &BTreeSet<String>,
+        must_end: bool,
+        open: &mut Vec<String>,
+    ) -> Holds {
         let ty = ty.trim();
         if projection::is_projection(ty) {
             return Holds::Generic(BTreeSet::from([ty.to_string()]));
@@ -1188,13 +1232,13 @@ impl<'a> Analysis<'a> {
             Some(_) => return Holds::No,
             None => {}
         }
-        if self.has_drop(ty, generics) {
+        if self.has_drop(ty, generics) || (must_end && self.must_be_ended(ty, generics)) {
             return Holds::Yes;
         }
         let args = type_args(ty);
         if matches!(short, "Vec" | "Tuple" | "Option" | "Result") {
             return args.iter().fold(Holds::No, |found, arg| {
-                found.join(self.holds_at(arg, generics, open))
+                found.join(self.holds_at(arg, generics, must_end, open))
             });
         }
         if open.iter().any(|seen| seen == ty) || open.len() > 24 {
@@ -1203,7 +1247,7 @@ impl<'a> Analysis<'a> {
         open.push(ty.to_string());
         let parts = self.declared_parts(short, &args);
         let found = parts.iter().fold(Holds::No, |found, part| {
-            found.join(self.holds_at(part, generics, open))
+            found.join(self.holds_at(part, generics, must_end, open))
         });
         open.pop();
         found
@@ -1431,12 +1475,15 @@ impl<'a> Analysis<'a> {
             })
     }
 
-    /// Why a value of `ty` has one owner, when the reason is a `drop` method
-    /// of the type or of a part, and not a resource handle that comes first.
+    /// Why a value of `ty` has one owner, when the reason is a `drop` method or
+    /// `#[must_end(..)]` of the type or of a part, and not a resource handle that
+    /// comes first.
     fn drop_reason(&self, ty: &str, generics: &BTreeSet<String>) -> Option<String> {
         let mut path = Vec::new();
-        let UniquePart::Drop(part_ty) = self.unique_part(ty, generics, &mut path)? else {
-            return None;
+        let (part_ty, which) = match self.unique_part(ty, generics, &mut path)? {
+            UniquePart::Handle => return None,
+            UniquePart::Drop(part_ty) => (part_ty, "has a `drop` method"),
+            UniquePart::MustEnd(part_ty) => (part_ty, "must be ended"),
         };
         let elements = path.last().is_some_and(|step| step == ELEMENT_STEP);
         if elements {
@@ -1467,7 +1514,7 @@ impl<'a> Analysis<'a> {
             (false, true) if in_box => "contents have".to_string(),
             (false, true) => {
                 return Some(format!(
-                    "'{part_ty}' has a `drop` method, so a value of it has one owner"
+                    "'{part_ty}' {which}, so a value of it has one owner"
                 ));
             }
             (false, false) => format!("part '{place}' has"),
@@ -1475,7 +1522,7 @@ impl<'a> Analysis<'a> {
             (true, false) => format!("part '{place}' has elements of"),
         };
         Some(format!(
-            "'{ty}' has one owner: its {part} type '{part_ty}', which has a `drop` method"
+            "'{ty}' has one owner: its {part} type '{part_ty}', which {which}"
         ))
     }
 
@@ -1492,6 +1539,9 @@ impl<'a> Analysis<'a> {
         let ty = self.expand(ty);
         if self.has_drop(&ty, generics) {
             return Some(UniquePart::Drop(ty));
+        }
+        if self.must_be_ended(&ty, generics) {
+            return Some(UniquePart::MustEnd(ty));
         }
         let short = short_name(&ty);
         if self.category_of_name(short) == Some(ValueCategory::Unique) {
@@ -1599,6 +1649,7 @@ impl<'a> Analysis<'a> {
             KeptHow::Future => {
                 format!("'{function}' is an `async fn`: its future owns '{param}'")
             }
+            KeptHow::Ends => format!("'{function}' ends '{param}'"),
             KeptHow::Moved(MovedHow::Call(next)) => {
                 let is_next_last = next.param.is_none_or(|next| next == last);
                 let end = if next.param.is_some_and(|next| next.returned) {
@@ -1692,6 +1743,19 @@ enum UniquePart {
     Handle,
     /// A value of this type, which has a `drop` method.
     Drop(String),
+    /// A value of this type, which has `#[must_end(..)]`.
+    MustEnd(String),
+}
+
+impl UniquePart {
+    /// What has one owner, in a sentence about any value of the kind.
+    fn describe(&self) -> &'static str {
+        match self {
+            UniquePart::Handle => "a value with a resource handle",
+            UniquePart::Drop(_) => "a value with a `drop` method",
+            UniquePart::MustEnd(_) => "a value that must be ended",
+        }
+    }
 }
 
 /// The parts a call site needs from its callee.
@@ -1767,6 +1831,18 @@ struct Walker<'w, 'a> {
     refilled: Vec<(Place, usize)>,
     /// Captured references through which their closure changes the place.
     changes_behind: BTreeSet<RootId>,
+    /// How the function owns its parameters, for the values that must be ended.
+    owned_params: Vec<OwnedParam>,
+    /// The operands that the expressions around the current code have taken.
+    in_flight: Vec<InFlight>,
+    /// The values that the last move took out of their places.
+    handed: Vec<(Place, Owed)>,
+    /// The operand of the last `await`.
+    awaited: Option<ir::NodeId>,
+    /// The type parameters whose values the body loses.
+    lost_type_params: BTreeMap<String, CopyReason>,
+    /// The variables whose capture by a closure is an error of `must_end.rs`.
+    refused_captures: BTreeSet<String>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
@@ -1813,6 +1889,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             passed_on: BTreeMap::new(),
             refilled: Vec::new(),
             changes_behind: BTreeSet::new(),
+            owned_params: Vec::new(),
+            in_flight: Vec::new(),
+            handed: Vec::new(),
+            awaited: None,
+            lost_type_params: BTreeMap::new(),
+            refused_captures: BTreeSet::new(),
         }
     }
 
@@ -1827,6 +1909,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             let ty = self.type_of_id(param.ty);
             self.bind((0, param.symbol.0), &param.name, ty, kind);
         }
+        self.begin_duties();
         let body = &self.info.func.body;
         self.open_scope();
         self.eval_stmts(body);
@@ -1838,6 +1921,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         } else {
             self.check_function_exit();
         }
+        self.lose_scopes(0, Exit::End(end_of(body.span)), &[]);
     }
 
     // ---- types ----
@@ -2234,16 +2318,19 @@ impl<'w, 'a> Walker<'w, 'a> {
             _ => format!("use of moved value '{name}'"),
         };
         let ty = self.place_type(moved).unwrap_or_default();
-        let unique = match self.drop_reason(&ty) {
-            Some(_) => "a value with a `drop` method",
-            None => "a value with a resource handle",
-        };
+        let part = (self.analysis).unique_part(&ty, &self.generics, &mut Vec::new());
+        let unique = part.as_ref().unwrap_or(&UniquePart::Handle).describe();
         let help = match &why.how {
             MovedHow::Call(Taker { name, .. })
                 if self.analysis.can_be_used_up(&ty) && self.holds(&ty) == Holds::No =>
             format!(
                 "'{name}' uses up '{moved_name}'; use the value before the call, or assign a new value to '{moved_name}' first"
             ),
+            MovedHow::Call(Taker { name, param })
+                if param.is_some_and(|kept| self.analysis.ends_param(kept)) =>
+            {
+                format!("'{name}' ends '{moved_name}': use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first")
+            }
             MovedHow::Call(Taker { name, param }) => {
                 let help = format!(
                     "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
@@ -2343,33 +2430,34 @@ impl<'w, 'a> Walker<'w, 'a> {
         })
     }
 
-    /// Moves the value that `sources` read out of `place`.
+    /// Moves the value that `sources` read out of `place`. Returns the parts of it
+    /// that must be ended.
     fn move_place(
         &mut self,
         place: &Place,
         sources: &BTreeSet<Source>,
         span: Span,
         how: &MovedHow,
-    ) {
+    ) -> Duties {
         if self.state.unreachable {
-            return;
+            return Duties::new();
         }
-        let holds = match self.place_type(place) {
-            Some(ty) => self.holds(&ty),
-            None => Holds::Yes,
-        };
+        let ty = self.place_type(place);
+        let holds = ty.as_ref().map_or(Holds::Yes, |ty| self.holds(ty));
         let Some(only_if) = holds.only_if() else {
-            return;
+            return Duties::new();
         };
         let mut places = self.with_origins(place);
         // What is behind a reference stays there, or the statement fills the place.
         places.retain(|place| !place.is_behind_reference() || self.is_refilled(place));
         if places.is_empty() {
-            return;
+            return Duties::new();
         }
+        let owed = places.iter().map(|alias| self.hand_over(alias));
+        let owed: Vec<Duties> = owed.collect();
         for alias in &places {
             if !self.check_can_move(place, alias, span, &only_if) {
-                return;
+                return Duties::new();
             }
         }
         self.access(place, Access::Move(only_if.clone()), span);
@@ -2396,11 +2484,13 @@ impl<'w, 'a> Walker<'w, 'a> {
                 },
             );
         }
+        // The generated code does not know that a value must be ended.
+        let is_in_code = ty.is_none_or(|ty| self.analysis.holds_handle(&ty, &self.generics).any());
         for source in sources.iter().chain(&self.argument_sources(place)) {
-            self.moves
-                .entry(source.node)
-                .or_default()
-                .insert(source.part.clone());
+            if is_in_code {
+                let moves = self.moves.entry(source.node).or_default();
+                moves.insert(source.part.clone());
+            }
             if source.is_argument {
                 self.kept_arguments
                     .entry(source.node)
@@ -2408,6 +2498,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     .insert(source.part.clone());
             }
         }
+        owed.into_iter().flatten().collect()
     }
 
     fn check_can_move(
@@ -2418,33 +2509,51 @@ impl<'w, 'a> Walker<'w, 'a> {
         only_if: &OnlyIf,
     ) -> bool {
         if self.roots[alias.root].kind == RootKind::Captured && !alias.is_behind_reference() {
+            if self.refused_captures.contains(&self.roots[alias.root].name) {
+                return false;
+            }
             let owner = Owner::Other("the closure".to_string());
             let ty = self.place_type(alias).unwrap_or_default();
             self.report_kept(&self.describe(place), &ty, &owner, span, only_if);
             return false;
         }
-        // `drop` needs the whole value, so nothing may leave it before.
-        if !self.info.drops {
+        // `drop` and the methods that end a value need the whole value, so nothing
+        // may leave it before.
+        if !self.info.drops && !self.is_ending_self(alias) {
             let mut ty = self.roots[alias.root].ty.clone();
             for (depth, step) in alias.path.iter().enumerate() {
-                if self.has_drop(&ty) {
+                let has_drop = self.has_drop(&ty);
+                if has_drop || self.must_be_ended(&ty) {
                     let whole = Place {
                         root: alias.root,
                         path: alias.path[..depth].to_vec(),
                     };
-                    let message = format!(
-                        "cannot move '{}' out of '{}': type '{}' has a `drop` method, which needs the whole value",
-                        self.describe(place),
-                        self.describe(&whole),
-                        ty
-                    );
+                    let whole = self.describe(&whole);
+                    let (why, inside) = match has_drop {
+                        true => (
+                            "has a `drop` method, which needs the whole value".to_string(),
+                            "`drop`".to_string(),
+                        ),
+                        false => self.needs_whole(&ty),
+                    };
+                    // `let Order { payment, note } = order;` binds a hidden name.
+                    let is_pattern = is_destructured_temporary(&self.roots[alias.root].name);
+                    let (message, help) = match is_pattern {
+                        true => (
+                            format!("cannot take a value of type '{ty}' apart: it {why}"),
+                            format!("read the fields that you need, or write the pattern inside {inside}"),
+                        ),
+                        false => (
+                            format!(
+                                "cannot move '{}' out of '{whole}': type '{ty}' {why}",
+                                self.describe(place)
+                            ),
+                            format!("move '{whole}' as a whole, or move the field inside {inside}"),
+                        ),
+                    };
                     if let Some(params) = only_if {
                         self.copies_type_params(params, span);
                     } else {
-                        let help = format!(
-                            "move '{}' as a whole, or move the field inside `drop`",
-                            self.describe(&whole)
-                        );
                         self.error("E1327", message, span, help);
                     }
                     return false;
@@ -2567,11 +2676,16 @@ impl<'w, 'a> Walker<'w, 'a> {
             carried: flow.carried,
             borrows: flow.borrows,
             places: Places::new(),
+            owes: flow.owes,
         };
         for (place, sources) in &flow.places {
             taken.carried.extend(self.carried_by(place));
             join_views(&mut taken.views, self.views_of(place));
-            self.move_place(place, sources, span, how);
+            let owed = self.move_place(place, sources, span, how);
+            // The result of a call has the duties of its type already.
+            if !sources.iter().any(|source| source.is_argument) {
+                taken.owes.extend(owed);
+            }
             taken.owned = true;
         }
         taken
@@ -2579,20 +2693,22 @@ impl<'w, 'a> Walker<'w, 'a> {
 
     /// Takes the value, of type `ty`, for something that keeps it: a call that
     /// takes it over, a container, a closure. The value cannot belong to anyone else.
-    fn absorb(&mut self, flow: Flow, ty: &str, span: Span, how: &MovedHow) {
+    /// Returns the parts of the value that must be ended.
+    fn absorb(&mut self, flow: Flow, ty: &str, span: Span, how: &MovedHow) -> Duties {
         let name = match flow.places.keys().next() {
             Some(place) if flow.places.len() == 1 => self.describe(place),
             _ => String::new(),
         };
         let taken = self.take(flow, span, how);
         if self.state.unreachable {
-            return;
+            return Duties::new();
         }
         self.refuse_views(&name, ty, &taken.views, span, |_| true);
         for carried in taken.carried {
             self.summary.take(carried.param);
             self.keep_param(carried.param, span, KeptHow::Moved(how.clone()));
         }
+        taken.owes
     }
 
     // ---- statements ----
@@ -2600,6 +2716,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     fn eval_stmts(&mut self, block: &ir::Block) {
         for stmt in &block.stmts {
             self.eval_stmt(stmt);
+            self.lose_temporaries();
         }
     }
 
@@ -2614,7 +2731,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                 ..
             } => {
                 if name == DISCARD_BINDING {
-                    self.eval(expr, Want::Nothing);
+                    let flow = self.eval(expr, Want::Nothing);
+                    self.discard(&flow, expr);
                     return;
                 }
                 let declared = ty.map(|id| self.type_of_id(id));
@@ -2635,6 +2753,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let flow = self.keep(flow, &expr_ty, &binding_ty, from, &how);
                 self.refuse_lost_views(&flow, &expr_ty, *span);
                 let root = self.bind((1, symbol.0), name, binding_ty, RootKind::Local);
+                self.owe(&Place::root(root), &flow.owes, *span);
                 self.store_flow(root, flow);
             }
             ir::Stmt::Assign {
@@ -2650,7 +2769,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                 }
             }
             ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => {
-                self.eval(expr, Want::Nothing);
+                let flow = self.eval(expr, Want::Nothing);
+                self.discard(&flow, expr);
             }
             ir::Stmt::Return { expr, span } => self.eval_return(expr.as_ref(), *span),
         }
@@ -2713,7 +2833,8 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// a `dyn` value boxes it, and the box keeps the handle.
     fn keep(&mut self, flow: Flow, from: &str, to: &str, span: Span, how: &MovedHow) -> Flow {
         if self.boxes_handle(from, to) {
-            self.absorb(flow, from, span, how);
+            let owes = self.absorb(flow, from, span, how);
+            self.refuse_boxed(from, to, &owes, span);
             return Flow::default();
         }
         if !self.holds(to).any() && !self.holds(from).any() {
@@ -2742,13 +2863,16 @@ impl<'w, 'a> Walker<'w, 'a> {
             .map(|root| Place::assigned(root, path))
             .filter(|place| !compound && place.is_behind_reference())
             .filter(|place| place.vector_around().is_none());
-        let is_refilled = assigned.is_some();
-        self.refilled
-            .extend(assigned.map(|place| (place, self.loops.len())));
+        let Some(assigned) = assigned else {
+            self.assign(target, path, compound, expr, span);
+            return;
+        };
+        let ty = self.place_type(&assigned).unwrap_or_default();
+        self.owe(&assigned, &self.duties_of(&ty), span);
+        self.refilled.push((assigned.clone(), self.loops.len()));
         self.assign(target, path, compound, expr, span);
-        if is_refilled {
-            self.refilled.pop();
-        }
+        self.refilled.pop();
+        self.state.owed.retain(|unit, _| !unit.is_within(&assigned));
     }
 
     /// Whether the statement around the current code fills `place` again.
@@ -2862,17 +2986,28 @@ impl<'w, 'a> Walker<'w, 'a> {
             RootKind::Captured => true,
             RootKind::Local | RootKind::Temporary => false,
         };
-        let taken = if into_element || caller_owns || self.boxes_handle(&expr_ty, &place_ty) {
-            self.absorb(flow, &expr_ty, expr.span, &MovedHow::Value);
-            Flow::owned()
+        let is_boxed = self.boxes_handle(&expr_ty, &place_ty);
+        let mut taken = if into_element || caller_owns || is_boxed {
+            let owes = self.absorb(flow, &expr_ty, expr.span, &MovedHow::Value);
+            Flow {
+                owes,
+                ..Flow::owned()
+            }
         } else {
             self.take(flow, expr.span, &MovedHow::Value)
         };
+        if is_boxed {
+            let owes = std::mem::take(&mut taken.owes);
+            self.refuse_boxed(&expr_ty, &place_ty, &owes, expr.span);
+        }
         self.refuse_lost_views(&taken, &expr_ty, expr.span);
         if self.state.unreachable {
             return;
         }
+        self.lose_old_value(&assigned, span);
+        self.refuse_stored(&assigned, &expr_ty, &taken.owes, expr.span);
         if into_element {
+            self.owe(&place, &self.duties_of(&place_ty), span);
             self.use_place(&place, span);
             self.lose_names(&place, span);
             return;
@@ -2892,6 +3027,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.replaced.push((place.clone(), span));
         self.lose_names(&place, span);
         self.state.moved.retain(|moved, _| !moved.is_within(&place));
+        self.owe(&place, &taken.owes, span);
         if self.roots[root].kind == RootKind::MutableSelf {
             self.state.filled.insert(place.clone());
         }
@@ -2959,6 +3095,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             None => self.check_function_exit(),
         }
         self.check_refilled(None, span);
+        self.lose_scopes(0, Exit::Return(span), &[]);
         self.state.unreachable = true;
     }
 
@@ -2973,8 +3110,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.absorb(flow, ty, span, &MovedHow::Value);
             return;
         }
-        if self.info.func.is_async || self.boxes_handle(ty, ret) {
-            self.absorb(flow, ty, span, &MovedHow::Value);
+        let is_boxed = self.boxes_handle(ty, ret);
+        if self.info.func.is_async || is_boxed {
+            let owes = self.absorb(flow, ty, span, &MovedHow::Value);
+            if is_boxed {
+                self.refuse_boxed(ty, ret, &owes, span);
+            }
             self.check_function_exit();
             return;
         }
@@ -2988,6 +3129,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             paths.insert(carried.path.clone());
             self.keep_param(carried.param, span, KeptHow::Returned);
         }
+        self.refuse_unclear_result(&taken.owes, ty, span);
         self.refuse_lost_views(&taken, ty, span);
         for (owner, only_if) in &taken.views {
             if matches!(owner, Owner::Place(place) if self.is_moved(place)) {
@@ -3071,13 +3213,17 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.leave_scope_of(&ending, &mut result, tail.span);
             }
         }
-        self.here = Span::new(block.span.end.saturating_sub(1), block.span.end);
+        self.here = end_of(block.span);
+        self.lose_scopes(self.scopes.len() - 1, Exit::End(self.here), &[]);
         self.close_scope();
         result
     }
 
     /// The value of a branch or block moves to the expression around it.
     fn finish_branch(&mut self, flow: Flow, value: &ir::Expr, want: Want) -> Flow {
+        if want == Want::Nothing {
+            self.discard(&flow, value);
+        }
         if want == Want::Nothing || !self.holds(&self.expr_type(value)).any() {
             return Flow {
                 borrows: flow.borrows,
@@ -3118,12 +3264,18 @@ impl<'w, 'a> Walker<'w, 'a> {
             | ir::ExprKind::Char(_)
             | ir::ExprKind::String(_)
             | ir::ExprKind::Unit => Flow::default(),
-            ir::ExprKind::Var(_) => self.eval_place(expr),
+            ir::ExprKind::Var(name) => {
+                if self.lookup(name).is_none() {
+                    self.refuse_function_value(expr, name);
+                }
+                self.eval_place(expr)
+            }
             ir::ExprKind::FieldAccess { base, field } => {
                 if self.place_of(expr).is_some() {
                     return self.eval_place(expr);
                 }
-                let flow = self.eval(base, Want::Value);
+                let mut flow = self.eval(base, Want::Value);
+                self.lose_other_parts(&mut flow, field, base);
                 if !self.holds(&self.expr_type(expr)).any() {
                     return Flow::default();
                 }
@@ -3131,7 +3283,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             }
             ir::ExprKind::TemplateLiteral { args, .. } => {
                 for arg in args {
-                    self.eval(arg, Want::Value);
+                    self.eval_and_discard(arg);
                 }
                 Flow::default()
             }
@@ -3173,6 +3325,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 }
                 if let Some(index) = self.loop_index(label.as_deref()) {
                     self.check_refilled(Some(index), expr.span);
+                    self.lose_scopes(self.loops[index].depth, Exit::Break(expr.span, index), &[]);
                     let ended = self.scope_roots[self.loops[index].depth..].concat();
                     self.leave_scope_of(&ended, &mut flow, expr.span);
                     let state = self.state_outside(self.loops[index].depth);
@@ -3185,6 +3338,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             ir::ExprKind::Continue { label } => {
                 if let Some(index) = self.loop_index(label.as_deref()) {
                     self.check_refilled(Some(index), expr.span);
+                    let exit = Exit::Continue(expr.span, index);
+                    self.lose_scopes(self.loops[index].depth, exit, &[]);
                     let state = self.state_outside(self.loops[index].depth);
                     self.loops[index].continues.join(state);
                 }
@@ -3200,18 +3355,18 @@ impl<'w, 'a> Walker<'w, 'a> {
                 arms,
             } => self.eval_match(expr, scrutinee, arms, want),
             ir::ExprKind::Binary { op, lhs, rhs } => {
-                self.eval(lhs, Want::Value);
+                self.eval_and_discard(lhs);
                 if matches!(op, crate::ast::BinOp::And | crate::ast::BinOp::Or) {
                     let short = self.state.clone();
-                    self.eval(rhs, Want::Value);
+                    self.eval_and_discard(rhs);
                     self.state.join(short);
                 } else {
-                    self.eval(rhs, Want::Value);
+                    self.eval_and_discard(rhs);
                 }
                 Flow::default()
             }
             ir::ExprKind::Unary { expr: inner, .. } => {
-                self.eval(inner, Want::Value);
+                self.eval_and_discard(inner);
                 Flow::default()
             }
             ir::ExprKind::Borrow {
@@ -3219,6 +3374,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 mutable,
             } => self.eval_borrow(inner, *mutable, expr.span),
             ir::ExprKind::Await { expr: inner } => {
+                self.awaited = Some(inner.node);
                 let flow = self.eval(inner, Want::Value);
                 let ty = self.expr_type(inner);
                 if self.holds(&ty).any() {
@@ -3236,6 +3392,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let flow = self.eval(inner, Want::Value);
                 self.check_refilled(None, expr.span);
                 self.check_function_exit();
+                // The operand leaves with the error.
+                let kept: Vec<Place> = flow.places.keys().cloned().collect();
+                self.lose_scopes(0, Exit::Try(expr), &kept);
                 if !self.holds(&self.expr_type(expr)).any() {
                     return Flow::default();
                 }
@@ -3264,8 +3423,12 @@ impl<'w, 'a> Walker<'w, 'a> {
     }
 
     fn owned_if_handle(&self, expr: &ir::Expr) -> Flow {
-        if self.holds(&self.expr_type(expr)).any() {
-            Flow::owned()
+        let ty = self.expr_type(expr);
+        if self.holds(&ty).any() {
+            Flow {
+                owes: self.duties_of(&ty),
+                ..Flow::owned()
+            }
         } else {
             Flow::default()
         }
@@ -3342,6 +3505,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         Flow {
             places,
             views,
+            owes: self.duties_of_part(&flow.owes, step, part_ty),
             ..flow
         }
     }
@@ -3354,15 +3518,21 @@ impl<'w, 'a> Walker<'w, 'a> {
     ) -> Flow {
         let ty = self.expr_type(expr);
         let mut result = Flow::default();
+        let in_flight = self.in_flight.len();
         for (field, value, _) in fields {
             let flow = self.eval(value, Want::Value);
             let value_ty = self.expr_type(value);
+            let new = self.begin_flight(&flow);
             let field_ty = self
                 .analysis
                 .field_type(&ty, field)
                 .unwrap_or_else(|| value_ty.clone());
-            result.join(self.keep(flow, &value_ty, &field_ty, value.span, &MovedHow::Value));
+            let mut kept = self.keep(flow, &value_ty, &field_ty, value.span, &MovedHow::Value);
+            self.put_in_flight(new, &value_ty, value.span);
+            kept.owes = duties_in(field, &kept.owes);
+            result.join(kept);
         }
+        self.in_flight.truncate(in_flight);
         self.finish_new_value(result, &ty, name, expr.span)
     }
 
@@ -3379,6 +3549,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         Flow {
             owned: true,
+            owes: self.duties_of_new(&flow.owes, ty),
             ..flow
         }
     }
@@ -3417,7 +3588,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                     places: Places::from([(place, BTreeSet::from([source]))]),
                     ..Flow::default()
                 };
-                self.absorb(flow, &ty, expr.span, &MovedHow::Closure);
+                let owes = self.absorb(flow, &ty, expr.span, &MovedHow::Closure);
+                self.refuse_captured(&name, &ty, &owes, expr.span);
             } else {
                 self.refuse_used_up(&place, &place, &[], expr.span);
             }
@@ -3429,6 +3601,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let scope_roots = std::mem::take(&mut self.scope_roots);
         let loops = std::mem::take(&mut self.loops);
         let refilled = std::mem::take(&mut self.refilled);
+        let in_flight = std::mem::take(&mut self.in_flight);
         self.closures += 1;
         self.open_scope();
         let inside: Vec<RootId> = captured
@@ -3440,7 +3613,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 .ty
                 .map(|id| self.type_of_id(id))
                 .unwrap_or_else(|| "<?>".to_string());
-            self.bind((3, expr.node.0), &param.name, ty, RootKind::Local);
+            let duties = self.duties_of(&ty);
+            let root = self.bind((3, expr.node.0), &param.name, ty, RootKind::Local);
+            self.owe(&Place::root(root), &duties, expr.span);
         }
         self.open_scope();
         self.eval_stmts(body);
@@ -3449,9 +3624,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             let ty = self.expr_type(tail);
             self.return_value(flow, &ty, &ty, tail.span);
         }
+        self.lose_scopes(0, Exit::End(end_of(body.span)), &[]);
         self.closures -= 1;
         self.loops = loops;
         self.refilled = refilled;
+        self.in_flight = in_flight;
         self.scope_roots = scope_roots;
         self.scopes = scopes;
         self.state = outer;
@@ -3516,6 +3693,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             breaks: unreachable.clone(),
             continues: unreachable.clone(),
             result: Flow::default(),
+            in_flight: self.in_flight.len(),
         });
         let mut exit = unreachable;
         if let Some(cond) = cond {
@@ -3542,7 +3720,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.open_scope();
         let flow = self.eval(scrutinee, Want::Value);
         let ty = self.expr_type(scrutinee);
-        let flow = self.settle(flow, &ty, (4, expr.node.0));
+        let flow = self.settle(flow, &ty, (4, expr.node.0), scrutinee.span);
         let matched = flow.places.keys().map(|place| self.with_origins(place));
         let matched: Vec<Vec<Place>> = matched.collect();
         let mut pending = std::mem::take(&mut self.state);
@@ -3551,10 +3729,15 @@ impl<'w, 'a> Walker<'w, 'a> {
             ..State::default()
         };
         let mut result = Flow::default();
+        let mut earlier = Vec::new();
         for arm in arms {
             self.state = pending.clone();
             self.open_scope();
             self.bind_pattern(&arm.pattern, &flow, &ty);
+            self.narrow_duties(&flow, &arm.pattern, &earlier, &ty);
+            if arm.guard.is_none() {
+                earlier.push(&arm.pattern);
+            }
             if let Some(guard) = &arm.guard {
                 let since = (self.replaced.len(), self.changed.len());
                 self.eval(guard, Want::Value);
@@ -3571,6 +3754,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 self.leave_scope_of(&ending, &mut value, arm.body.span);
             }
             result.join(value);
+            self.lose_arm(&flow, arm.body.span);
             self.close_scope();
             after.join(std::mem::take(&mut self.state));
         }
@@ -3633,10 +3817,11 @@ impl<'w, 'a> Walker<'w, 'a> {
 
     /// Gives a value that belongs to the expression a place of its own, so
     /// that patterns can name its parts.
-    fn settle(&mut self, flow: Flow, ty: &str, key: (u8, u32)) -> Flow {
+    fn settle(&mut self, flow: Flow, ty: &str, key: (u8, u32), span: Span) -> Flow {
         if !flow.owned || !self.holds(ty).any() {
             return flow;
         }
+        let owes = self.unmet_duties(&flow);
         let root = self.new_root(
             key,
             "<temporary>",
@@ -3644,6 +3829,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             RootKind::Temporary,
             Places::new(),
         );
+        self.owe(&Place::root(root), &owes, span);
         if !flow.carried.is_empty() {
             self.state.carried.insert(root, flow.carried);
         }
@@ -3658,6 +3844,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             views: flow.views,
             carried: BTreeSet::new(),
             borrows: flow.borrows,
+            owes: Duties::new(),
         }
     }
 
@@ -3759,15 +3946,19 @@ impl<'w, 'a> Walker<'w, 'a> {
                 // call runs, after the arguments have their values.
                 let flow = self.eval(callee, Want::Value);
                 let mut held = Vec::from_iter(self.hold_loans(&flow, callee));
+                let in_flight = self.in_flight.len();
                 for arg in args {
                     let flow = self.eval(arg, Want::Value);
                     held.extend(self.hold_loans(&flow, arg));
                     let ty = self.expr_type(arg);
                     if self.holds(&ty).any() {
                         let how = MovedHow::Call(Taker::unknown(&name));
+                        let new = self.begin_flight(&flow);
                         self.absorb(flow, &ty, arg.span, &how);
+                        self.put_in_flight(new, &ty, arg.span);
                     }
                 }
+                self.in_flight.truncate(in_flight);
                 self.use_held(held, expr.span);
                 return self.owned_if_handle(expr);
             }
@@ -3803,8 +3994,10 @@ impl<'w, 'a> Walker<'w, 'a> {
         let ty = self.expr_type(expr);
         let payload = self.analysis.payload_type(&ty, name);
         let mut result = Flow::default();
+        let in_flight = self.in_flight.len();
         for (index, arg) in args.iter().enumerate() {
             let flow = self.eval(arg, Want::Value);
+            let new = self.begin_flight(&flow);
             let arg_ty = self.expr_type(arg);
             let slot_ty = match &payload {
                 Some(payload) if args.len() == 1 => payload.clone(),
@@ -3815,7 +4008,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 None => arg_ty.clone(),
             };
             result.join(self.keep(flow, &arg_ty, &slot_ty, arg.span, &MovedHow::Value));
+            self.put_in_flight(new, &arg_ty, arg.span);
         }
+        self.in_flight.truncate(in_flight);
         if args.is_empty() {
             return result;
         }
@@ -3894,6 +4089,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         let mut held = Vec::new();
         let mut moved = vec![false; operands.len()];
         let mut replaced = Vec::with_capacity(operands.len());
+        let mut duties = vec![Duties::new(); operands.len()];
+        let result_ty = self.expr_type(expr);
+        let in_flight = self.in_flight.len();
         for (index, operand) in operands.iter().enumerate() {
             let parts = callee.parts_read(index);
             let operand = match (callee.summary.takes(index), handle_owner(operand)) {
@@ -3911,27 +4109,37 @@ impl<'w, 'a> Walker<'w, 'a> {
                 .signature
                 .as_ref()
                 .and_then(|sig| sig.params.get(index))
-                .is_some_and(|param| self.boxes_handle(&ty, param));
+                .filter(|param| self.boxes_handle(&ty, param));
+            let new = self.begin_flight(&flow);
             let flow = if !self.holds(&ty).any() {
                 Flow {
                     borrows: flow.borrows,
                     ..Flow::default()
                 }
-            } else if callee.summary.takes(index) || boxed {
+            } else if callee.summary.takes(index) || boxed.is_some() {
                 let how = self.moved_into(callee, index, false);
-                self.absorb(flow, &ty, operand.span, &how);
+                duties[index] = self.absorb(flow, &ty, operand.span, &how);
+                self.put_in_flight(new, &ty, operand.span);
+                if let Some(param) = boxed {
+                    self.refuse_boxed(&ty, param, &duties[index], operand.span);
+                }
                 Flow::owned()
             } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
                 moved[index] = true;
                 let how = self.moved_into(callee, index, true);
-                self.move_with_result(flow, &kept, operand, &how)
+                let left = self.move_with_result(flow, &kept, operand, &how);
+                self.lose_parts_not_kept(&new, &kept, &ty, operand.span);
+                self.put_in_flight(new, &ty, operand.span);
+                left
             } else {
-                self.settle(flow, &ty, (7, operand.node.0))
+                self.settle(flow, &ty, (7, operand.node.0), operand.span)
             };
+            self.refuse_intrinsic(callee, index, &ty, &duties[index], &result_ty, operand.span);
             flows.push(flow);
             types.push(ty);
             replaced.push(self.replaced.len());
         }
+        self.in_flight.truncate(in_flight);
         // A later operand can move or replace what an earlier one still refers
         // to.
         for (index, operand) in operands.iter().enumerate() {
@@ -3960,15 +4168,18 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.refuse_overlap(&held, operands);
         self.use_held(held, expr.span);
         self.check_copied_type_params(expr, callee, &types);
+        if self.refuse_lost_arguments(expr, callee, &types, &duties) {
+            self.forget_duties(&flows);
+        }
         self.use_up_arguments(callee, operands);
-        if is_never(&self.expr_type(expr)) {
+        if is_never(&result_ty) {
             self.state.unreachable = true;
             return Flow::default();
         }
-        if !self.holds(&self.expr_type(expr)).any() {
+        if !self.holds(&result_ty).any() {
             return Flow::default();
         }
-        self.call_result(callee, operands, flows, &self.expr_type(expr))
+        self.call_result(callee, operands, flows, &result_ty)
     }
 
     /// An argument in `place` whose value a later argument closed, by putting
@@ -4101,6 +4312,9 @@ impl<'w, 'a> Walker<'w, 'a> {
             let owner = Owner::Other("the shared value".to_string());
             join_views(&mut result.views, [(owner, only_if)]);
         }
+        if result.views.is_empty() && !self.makes_no_value(callee) {
+            result.owes = self.duties_of(ty);
+        }
         result
     }
 
@@ -4135,9 +4349,11 @@ impl<'w, 'a> Walker<'w, 'a> {
                         "'{}' copies values of its type parameter '{param}', but a value of type '{bound}' has a single owner",
                         callee.name
                     );
-                    let what = match self.drop_reason(bound) {
-                        Some(_) => "value with the `drop` method",
-                        None => "handle",
+                    let part = (self.analysis).unique_part(bound, &self.generics, &mut Vec::new());
+                    let what = match part {
+                        Some(UniquePart::Drop(_)) => "value with the `drop` method",
+                        Some(UniquePart::MustEnd(_)) => "value that must be ended",
+                        Some(UniquePart::Handle) | None => "handle",
                     };
                     let help = format!("call a function that moves the value, or keep the {what} outside and pass a value that can be shared");
                     let diagnostic = self.unique_error("E1328", message, expr.span, help, bound);
@@ -4175,6 +4391,11 @@ fn handle_owner(expr: &ir::Expr) -> Option<&ir::Expr> {
         ir::ExprKind::FieldAccess { base, field } if field == "handle" => Some(base),
         _ => None,
     }
+}
+
+/// The closing brace of a block.
+fn end_of(block: Span) -> Span {
+    Span::new(block.end.saturating_sub(1), block.end)
 }
 
 /// Why a place behind a reference would stay empty.

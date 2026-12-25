@@ -130,10 +130,10 @@ fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
         )
     } else {
         if d.back.len > 0 {
-            let empty_back: Vec[T] = vec.new_vec();
+            // `d.front` is empty, so it is the new back.
             let rebalanced = Deque {
                 front: aic_vec_reverse_intrinsic(d.back),
-                back: empty_back,
+                back: d.front,
             };
             pop_front(rebalanced)
         } else {
@@ -167,9 +167,9 @@ fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
         )
     } else {
         if d.front.len > 0 {
-            let empty_front: Vec[T] = vec.new_vec();
+            // `d.back` is empty, so it is the new front.
             let rebalanced = Deque {
-                front: empty_front,
+                front: d.back,
                 back: aic_vec_reverse_intrinsic(d.front),
             };
             pop_back(rebalanced)

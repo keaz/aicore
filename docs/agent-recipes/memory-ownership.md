@@ -250,6 +250,59 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
+## Values That The Program Has To End
+
+Use `#[must_end(..)]` for a value that needs a decision at its end, such as a transaction, and a `drop` method for one that always ends in the same way. The compiler then reports every path that forgets the value:
+
+```aic error=E2025
+#[must_end(commit, rollback)]
+struct Txn { id: Int }
+
+impl Txn {
+    fn commit(self) -> Int { self.id }
+    fn rollback(self) -> () { () }
+}
+
+fn check(id: Int) -> Result[Int, String] { if id > 0 { Ok(id) } else { Err("no") } }
+
+fn pay(id: Int) -> Result[Int, String] {
+    let t = Txn { id: id };
+    let n = check(id)?;             // E2025: the error leaves 'pay' without an end of 't'
+    Ok(t.commit() + n)
+}
+
+fn main() -> Int { 0 }
+```
+
+Write the code of the help in the place of the `?`:
+
+```aic
+#[must_end(commit, rollback)]
+struct Txn { id: Int }
+
+impl Txn {
+    fn commit(self) -> Int { self.id }
+    fn rollback(self) -> () { () }
+}
+
+fn check(id: Int) -> Result[Int, String] { if id > 0 { Ok(id) } else { Err("no") } }
+
+fn pay(id: Int) -> Result[Int, String] {
+    let t = Txn { id: id };
+    let n = match check(id) { Ok(value) => value, Err(error) => { t.rollback(); return Err(error); } };
+    Ok(t.commit() + n)
+}
+
+fn main() -> Int { 0 }
+```
+
+- Do what can fail first, and begin the transaction after it. Then there is no path to repair.
+- `for t in open { t.rollback(); }` ends all values of a `Vec`. To stop earlier, take them out with `vec.take_at` and end the rest.
+- `E2026` means that nobody can check the end there: in a closure that captures the value, a `dyn` value, a task, or a function such as `vec.pop` that drops a value. End the value before, and pass on data.
+- A method that returns a changed value has to be in the list too, because it ends the old one.
+
+All rules: [Values that must be ended](../reference/memory.md#values-that-must-be-ended).
+
 ## Lists And Trees With `Box`
 
 A type that contains itself needs a `Box` (or a `Vec`) at that place. The error `E1294` shows the field to change.

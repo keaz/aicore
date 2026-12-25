@@ -1,0 +1,66 @@
+// Wrong `#[must_end(..)]` attributes (E2027), and a `derive` that would make a second
+// value to end (E1360) (VERIFY-T10, #495).
+module verify.must_end_list_invalid;
+
+// The method is `commit`.
+#[must_end(comit)]
+struct Misspelt {
+    id: Int,
+}
+
+impl Misspelt {
+    fn commit(self) -> Int {
+        self.id
+    }
+}
+
+// The caller of a method with `&mut self` keeps the value.
+#[must_end(reset)]
+struct Kept {
+    id: Int,
+}
+
+impl Kept {
+    fn reset(&mut self) -> () {
+        self.id = 0;
+    }
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+// `drop` ends a value by itself, and `#[must_end(..)]` asks the program to do it.
+#[must_end(close)]
+struct Both {
+    id: Int,
+}
+
+impl Both {
+    fn close(self) -> () {
+        ()
+    }
+}
+
+impl Drop[Both] {
+    fn drop(self: Both) -> () {
+        ()
+    }
+}
+
+// Nobody would know which of the two copies to end.
+#[must_end(close)]
+#[derive(Clone)]
+struct Copied {
+    id: Int,
+}
+
+impl Copied {
+    fn close(self) -> () {
+        ()
+    }
+}
+
+fn main() -> Int {
+    0
+}

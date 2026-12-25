@@ -203,6 +203,24 @@ impl Checker<'_> {
                     ),
                 ))
             }
+            CoreTrait::Clone if self.is_marked_must_end(base) => Some((
+                "it has `#[must_end(..)]`, and a copy would be a second value to end".to_string(),
+                "remove `Clone`: a function takes the value over, or reads it where it is"
+                    .to_string(),
+            )),
+            CoreTrait::Deserialize | CoreTrait::Arbitrary if self.is_marked_must_end(base) => {
+                let why = match core {
+                    CoreTrait::Arbitrary => "the test runner makes values and ends none",
+                    _ => "an error in the JSON after the value would lose it",
+                };
+                Some((
+                    format!("it has `#[must_end(..)]`, and {why}"),
+                    format!(
+                        "remove `{}`, and make the value from its data in a function of the program",
+                        core.name()
+                    ),
+                ))
+            }
             CoreTrait::Clone => {
                 let mut dropped = self.drop_targets.iter();
                 dropped

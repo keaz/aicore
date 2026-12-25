@@ -124,7 +124,7 @@ impl Checker<'_> {
     }
 
     /// The first part of `ty` that has one owner (a handle, a future, a type with
-    /// a `drop` method), or that is a reference.
+    /// a `drop` method or with `#[must_end(..)]`), or that is a reference.
     fn single_owner_part(
         &self,
         ty: &str,
@@ -145,6 +145,7 @@ impl Checker<'_> {
         if matches!(base, "Ref" | "RefMut")
             || crate::ownership::HANDLE_TYPES.contains(&base)
             || self.has_drop_target(&impl_type_key(ty))
+            || self.has_must_end_target(&impl_type_key(ty))
         {
             return Some(ty.to_string());
         }

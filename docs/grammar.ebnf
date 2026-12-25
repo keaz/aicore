@@ -52,10 +52,10 @@
    L3 Each predicate of a `where` clause must start with a generic
       parameter of the same declaration (E1259).
    L4 The name of an attribute is `test`, `should_panic`, `property`
-      (E1376), `no_share` (E1373), or a framework attribute: `get`,
-      `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`,
-      `path`, `query` or `validate` (E1096, E1097). Each has fixed
-      targets and argument shapes. Another name is E1376.
+      (E1376), `no_share` (E1373), `must_end` (E2027), or a framework
+      attribute: `get`, `post`, `put`, `patch`, `delete`, `filter`,
+      `body`, `header`, `path`, `query` or `validate` (E1096, E1097).
+      Each has fixed targets and argument shapes. Another name is E1376.
    L5 A parameter list, a list of generic parameters and a pattern do not
       name the same thing twice (E1111, E1252), and a struct pattern has
       each field once (E1245).

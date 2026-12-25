@@ -92,6 +92,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **Derive or `impl`, not both** (`E1351`), also when the `impl` is for one instance such as `Pair[Int]`.
 - **`Hash` and `Ord` next to an `impl Eq`** are `E1360`: equal values need the same hash, and `cmp` must be `Equal` exactly for them. The derive cannot know which parts the `impl Eq` reads. Write all of them.
 - **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it or make a new value.
+- **`Clone`, `Deserialize` and `Arbitrary` for a type with `#[must_end(..)]`** are `E1360`: they would make a value that nobody ends (see [Values that must be ended](memory.md#values-that-must-be-ended)).
 - **`Serialize` next to an `impl Deserialize`**, or the other way round, is `E1360`: one reads what the other writes. Write both.
 - **`Arbitrary` for a struct with an `invariant`** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
 - **Total functions.** A derived trait is total when the methods of its parts are.

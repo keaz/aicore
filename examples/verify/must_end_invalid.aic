@@ -1,0 +1,107 @@
+// Each way to lose a value that must be ended (E2025), places where nobody can check the
+// end (E2026), and a use after the end (E1277) (VERIFY-T10, #495).
+module verify.must_end_invalid;
+
+import std.vec;
+
+#[must_end(commit, rollback)]
+struct Transaction {
+    id: Int,
+}
+
+impl Transaction {
+    fn commit(self) -> Int {
+        self.id
+    }
+
+    fn rollback(self) -> () {
+        ()
+    }
+}
+
+struct Order {
+    payment: Transaction,
+    note: String,
+}
+
+fn begin(id: Int) -> Result[Transaction, String] {
+    if id > 0 {
+        Ok(Transaction {id: id})
+    } else {
+        Err("no id")
+    }
+}
+
+fn check(amount: Int) -> Result[Int, String] {
+    if amount > 0 {
+        Ok(amount)
+    } else {
+        Err("no amount")
+    }
+}
+
+// E2025: the `?` leaves the function, and `t` is still open.
+fn lost_by_an_error(id: Int, amount: Int) -> Result[Int, String] {
+    let t = begin(id)?;
+    let checked = check(amount)?;
+    Ok(t.commit() + checked)
+}
+
+// E2025: one branch forgets it.
+fn lost_in_a_branch(t: Transaction, ok: Bool) -> () {
+    if ok {
+        let _ = t.commit();
+    };
+}
+
+// E2025: the first transaction is still open.
+fn lost_by_a_new_value() -> () {
+    let mut t = Transaction {id: 1};
+    t = Transaction {id: 2};
+    t.rollback();
+}
+
+// E2025: the `break` drops the rest of the `Vec`.
+fn lost_by_a_break(open: Vec[Transaction]) -> () {
+    for t in open {
+        t.rollback();
+        break;
+    };
+}
+
+// E2025: the values are inside of other values.
+fn lost_in_other_values() -> () {
+    let open = [Transaction {id: 1}, Transaction {id: 2}];
+    let order = Order {payment: Transaction {id: 3}, note: "first"};
+}
+
+// E2025: nothing takes the result.
+fn lost_as_a_statement() -> () {
+    let _ = begin(1);
+}
+
+// E2026: a closure can run never, or two times.
+fn kept_by_a_closure() -> Int {
+    let t = Transaction {id: 1};
+    let end = || -> Int {
+        t.commit()
+    };
+    end()
+}
+
+// E2026: `vec.pop` drops the last element.
+fn dropped_by_a_function(open: Vec[Transaction]) -> Vec[Transaction] {
+    vec.pop(open)
+}
+
+// E1277: `commit` ended it.
+fn used_after_the_end() -> Int {
+    let t = Transaction {id: 1};
+    let id = t.commit();
+    t.rollback();
+    id
+}
+
+fn main() -> Int {
+    0
+}

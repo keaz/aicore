@@ -218,6 +218,82 @@ To use a value in two places, pass it to functions that only read it, or read wh
 
 `Map` and `Set` cannot store a value with one owner (`E1362`): keep such values in a `Vec` and store their indexes.
 
+## Values that must be ended
+
+A `drop` method ends a value by itself, and always in the same way. Some values need a decision of the program: a transaction is committed or rolled back. `#[must_end(..)]` before a struct or enum names the methods that end a value of it. A way out of a function that forgets such a value is an error:
+
+```aic
+#[must_end(commit, rollback)]
+struct Transaction { id: Int, amount: Int }
+
+impl Transaction {
+    fn commit(self) -> Int { self.amount }
+    fn rollback(self) -> () { () }
+    fn add(&mut self, amount: Int) -> () { self.amount += amount; }
+}
+
+fn begin(id: Int) -> Result[Transaction, String] {
+    if id > 0 { Ok(Transaction { id: id, amount: 0 }) } else { Err("no id") }
+}
+
+fn limit(amount: Int) -> Result[Int, String] {
+    if amount > 100 { Err("over the limit") } else { Ok(amount) }
+}
+
+fn pay(id: Int, amount: Int) -> Result[Int, String] {
+    let mut t = begin(id)?;     // nothing to end when `begin` fails
+    let allowed = match limit(amount) {
+        Ok(value) => value,
+        Err(error) => { t.rollback(); return Err(error); }
+    };
+    t.add(allowed);             // `&mut self`: the value is still open
+    Ok(t.commit())
+}
+
+fn main() -> Int { if let Ok(paid) = pay(1, 20) { paid - 20 } else { 1 } }
+```
+
+With `let allowed = limit(amount)?;` the way out for the error would lose `t`. The help is the code to write:
+
+```text
+error[E2025]: 't' is lost here: a 'Transaction' must be ended with `commit` or `rollback`
+  --> src/main.aic:20:19
+      = this `?` leaves 'pay' when there is an error
+  --> src/main.aic:19:5
+      = 't' gets its value here
+      help: end 't' on this path too: `match limit(amount) { Ok(value) => value, Err(error) => { t.rollback(); return Err(error); } }`
+```
+
+**The list.** Each name is a method of the type that takes `self`; anything else in the list is `E2027`. The call takes the value over, so a use afterwards is `E1277`, and the value has [one owner](#ownership-of-resource-handles) everywhere. A method with `&mut self`, and one with `self` that is not in the list, leaves the value open. So a method that returns a changed value (`fn note(self, text: String) -> Transaction`) has to be in the list too: it ends the old value, and the caller gets the duty for the new one. The help shows the last method of the list, so write the one that gives up there.
+
+**What passes the duty on.** Returning a value, storing it in a field, a `Vec` or an enum, and passing it to a function that [takes it over](#ownership-of-resource-handles). That function then has to end it on all of its paths. A function that only reads its parameter leaves the duty to its caller.
+
+**What loses a value (`E2025`).** The end of a scope, `return`, `?`, `break` and `continue`; a new value in the place of the old one; a statement or `let _ =` that throws a result away; a `match` arm whose pattern gives the value no name, such as `Ok(_)` or `_`; and one path of a function that does not end the value when the others do. A path that panics is no error.
+
+**Values inside of other values.** A tuple, a `Box`, and each struct, enum, `Option`, `Result`, `Vec` or `Deque` with such a value has the duty too, until its parts are ended. `None`, a variant without such a value, `[]` and `vec.new_vec()` have none. A `for` loop over a `Vec` or a `Deque` takes every item, and the body ends it. Leaving the loop early would lose the other items: take them out with `vec.take_at`, which returns the rest, and end the rest after the loop.
+
+**Inside of a listed method**, `self` counts as ended. Its fields do not: a method that ends a value with a transaction in it has to end this transaction. Only a listed method can take the value apart (`E1327`).
+
+**Where nobody can check the end (`E2026`).** The compiler does not guess. It reports a value that goes to one of these places:
+
+| Place | Instead |
+|---|---|
+| a closure that captures the value, because it can run never or two times | Give the value to the closure as an argument, or make it inside. |
+| a `dyn` value | Use the type itself, or a type parameter with the trait as a bound. |
+| a `Task`, a channel, an `Arc`, a lock or a thread-local | End the value in its thread, and send data. |
+| a call of an `async fn` that is not awaited at once | Write `await later(t)`. |
+| a generic function that drops a value of its type parameter, such as `vec.pop`, `vec.clear` or `unwrap_or` | Use `vec.take_at`, a `for` loop or a `match`. |
+
+A `Map` and a `Set` cannot store such a value (`E1362`), and functions that copy their argument, such as `vec.map_vec` and `vec.sort`, cannot take it (`E1328`).
+
+**No second value.** `#[derive(Clone)]` is `E1360`, because a copy would be a second value to end. So are `Deserialize`, where an error later in the JSON would lose the value, and `Arbitrary`, where nobody ends the values of a property test. A type with a `drop` method cannot have the attribute (`E2027`).
+
+**Panics.** A panic between `begin` and `commit` calls none of the listed methods, and neither does `exit`. The parts of the value are released as always: a handle in it closes, and `drop` methods of its parts run. So a transaction that holds its connection is safe, because the server rolls back when the connection closes. A value without such a part gets no end at all. When an open end would do harm, put a part with a `drop` method into the value.
+
+**States.** The attribute counts for the types that have a listed method. With `struct Conn[S]` and `impl Conn[Open] { fn close(self) .. }`, a `Conn[Open]` must be ended, and a `Conn[Closed]` without such a method needs nothing.
+
+The attribute changes no generated code. See [`examples/verify/must_end.aic`](../../examples/verify/must_end.aic); [`must_end_invalid.aic`](../../examples/verify/must_end_invalid.aic) and [`must_end_list_invalid.aic`](../../examples/verify/must_end_list_invalid.aic) show the errors.
+
 ## Ownership of data
 
 *Data* is every value that lives in heap blocks and has no handle and no `drop` method in any part: `String`, `Bytes`, `Vec`, `Box`, closures, `dyn` values, and structs, enums and tuples that contain them. Data is shared: using it twice is never an error. The compiler still knows which uses only read a value and which keep it, and it can show where a value gets a second owner. A second owner costs a count now, and it is the reason why a later change of the value may have to copy it.
@@ -877,6 +953,7 @@ These limits belong to the model. No later version is planned to remove them.
 | A `Map` or `Set` cannot store a value with one owner (`E1362`). | Keep the values in a `Vec`, and store their indexes in the map. |
 | A `for` loop over a `Vec` of values with one owner takes the vector. | Use an index to keep it: `for i in 0..vec.vec_len(maps) { map.size(maps[i]); }`. |
 | A value with a `drop` method keeps its parts, and so do a closure and an `Arc` (`E1327`). | Use the part in place, or build a second one. |
+| A panic and `exit` call no method of `#[must_end(..)]`. | Put a part with a `drop` method or a handle into the value, see [Values that must be ended](#values-that-must-be-ended). |
 | `Drop` works for a struct or enum of your program, generic or not, and for a handle type such as `Map[String, Int]`. For `String`, `Vec`, a tuple and other types it is `E1375`. | Put the value into a struct. |
 | The signature does not show whether a function takes a parameter, so a change of the body can break its callers. | Look at the mode, see [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter). |
 | A copy that nobody meant is no error. It costs time and memory when the value changes later. | `aic check --report-shares`, and [`#[no_share]`](#no_share) where a copy would be too slow. |
@@ -923,3 +1000,6 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1373`: `#[no_share]` on something that is not a function with a body
 - `E1374`: a call of the `drop` method of a `Drop` implementation
 - `E1375`: a `Drop` implementation for a type that cannot have one
+- `E2025`: a value of a type with `#[must_end(..)]` is lost before a method of the list ended it
+- `E2026`: such a value goes to a place where nobody can check its end
+- `E2027`: `#[must_end(..)]` at a wrong place, with a name that is no method that ends a value, or on a type with a `drop` method

@@ -179,6 +179,8 @@ impl Checker<'_> {
             || HANDLE_TYPES.contains(&base)
             || COUNTED_TYPES.contains(&base)
             || parse_dyn_trait_name(&ty).is_some()
+            // The function can end the value, as `commit` of a transaction does.
+            || self.has_must_end_target(&ty)
         {
             return true;
         }

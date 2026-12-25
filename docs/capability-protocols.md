@@ -56,6 +56,8 @@ A handle that a call closed, joined or consumed is gone. Using its variable afte
 
 See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
 
+A type of your program can have a protocol of its own: `#[must_end(commit, rollback)]` before a struct or enum names the methods that end a value. A use afterwards is `E1277`, and a value that a path forgets is `E2025`. See [Values that must be ended](reference/memory.md#values-that-must-be-ended).
+
 Diagnostic catalog references:
 
 - `docs/diagnostic-codes.md`
@@ -69,6 +71,8 @@ Diagnostic catalog references:
 - `examples/verify/fs_protocol_invalid.aic`
 - `examples/verify/net_proc_protocol_ok.aic`
 - `examples/verify/net_proc_protocol_invalid.aic`
+- `examples/verify/must_end.aic`
+- `examples/verify/must_end_invalid.aic`
 
 ## One-Pass Agent Remediation
 

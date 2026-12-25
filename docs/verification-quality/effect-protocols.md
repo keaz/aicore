@@ -41,6 +41,19 @@ Control flow:
 - For a value in a struct (`close_sender(w.tx)`) only this part is gone.
 - An element of a `Vec` (`join(tasks[i])`) is not checked, because the check does not know the index.
 
+## Protocols Of A Program
+
+`#[must_end(commit, rollback)]` before a struct or enum gives a type of the program such a protocol, and one rule more: the program *has to* call one of the methods. `src/typecheck/must_end.rs` checks the list, and `src/ownership/must_end.rs` follows the values.
+
+| Error | Meaning |
+|---|---|
+| `E1277` | a use after one of the listed methods ended the value |
+| `E2025` | a path that loses the value: the end of a scope, `return`, `?`, `break`, `continue`, a new value in its place |
+| `E2026` | the value goes to a place where nobody can check its end |
+| `E2027` | the list or its place is wrong |
+
+A handle of `std` has no such duty, because its owner closes it at the end of the scope. A panic calls none of the listed methods. [Values that must be ended](../reference/memory.md#values-that-must-be-ended) has all rules.
+
 ## Valid and Invalid Examples
 
 Valid transitions:
@@ -49,16 +62,19 @@ Valid transitions:
 aic check examples/verify/file_protocol.aic --json
 aic check examples/verify/generic_channel_protocol_ok.aic --json
 aic check examples/verify/used_up_values.aic --json
+aic check examples/verify/must_end.aic --json
 aic check examples/verify/capability_protocol_ok.aic --json
 ```
 
-Invalid transitions (`E1277`, `E2009`):
+Invalid transitions (`E1277`, `E2009`, `E2025`-`E2027`):
 
 ```bash
 aic check examples/verify/file_protocol_invalid.aic --json
 aic check examples/verify/generic_channel_protocol_invalid.aic --json
 aic check examples/verify/net_proc_protocol_invalid.aic --json
 aic check examples/verify/used_up_values_invalid.aic --json
+aic check examples/verify/must_end_invalid.aic --json
+aic check examples/verify/must_end_list_invalid.aic --json
 aic check examples/verify/capability_missing_invalid.aic --json
 ```
 

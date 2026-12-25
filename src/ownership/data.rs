@@ -524,7 +524,7 @@ impl<'a> DataAnalysis<'a> {
             return *category;
         }
         drop(known);
-        let category = match self.analysis.holds(ty, generics) {
+        let category = match self.analysis.holds_handle(ty, generics) {
             Holds::Yes => ValueCategory::Unique,
             Holds::Generic(_) => ValueCategory::Data,
             Holds::No if self.analysis.is_plain(ty, &mut Vec::new()) => ValueCategory::Plain,
