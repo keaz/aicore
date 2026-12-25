@@ -147,7 +147,7 @@ impl Checker<'_> {
 
     /// The first `impl` of the trait for the struct or enum `base`, with any type
     /// arguments.
-    fn written_impl_of(&self, core: CoreTrait, base: &str) -> Option<usize> {
+    pub(super) fn written_impl_of(&self, core: CoreTrait, base: &str) -> Option<usize> {
         // A program can have a trait `Eq` of its own.
         if self.core_trait_of(core.name()) != Some(core) {
             return None;
@@ -208,6 +208,23 @@ impl Checker<'_> {
                         .to_string(),
                     format!(
                         "give the copy what it needs for a `drop` of its own: {}",
+                        written()
+                    ),
+                ))
+            }
+            CoreTrait::Serialize | CoreTrait::Deserialize => {
+                let other = core.other_json_direction()?;
+                self.written_impl_of(other, base)?;
+                if self.is_derived(other, ty) {
+                    return None;
+                }
+                let (name, other) = (core.name(), other.name());
+                Some((
+                    format!(
+                        "it has an `impl {other}`, and a derived `{name}` does not know its form"
+                    ),
+                    format!(
+                        "write both, because `from_json` reads what `to_json` writes: {}",
                         written()
                     ),
                 ))

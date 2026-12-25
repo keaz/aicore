@@ -41,9 +41,11 @@ mod generator_derives;
 mod generator_dyn;
 mod generator_fs_env;
 mod generator_io;
-mod generator_json_box;
 mod generator_json_objects;
+mod generator_json_read;
 mod generator_json_regex;
+mod generator_json_schema;
+mod generator_json_write;
 mod generator_map;
 mod generator_match;
 mod generator_memory;
@@ -2232,13 +2234,6 @@ struct ValueWithErr {
 }
 
 #[derive(Debug, Clone)]
-struct JsonObjectGetValue {
-    value: Value,
-    found: String,
-    err_code: String,
-}
-
-#[derive(Debug, Clone)]
 struct Local {
     ty: LType,
     ptr: String,
@@ -4302,6 +4297,8 @@ struct Generator<'a> {
     drop_methods: DropMethods,
     /// Whether `==` on a type compares a type that contains itself.
     recursive_core_types: BTreeMap<String, bool>,
+    /// Whether the JSON of a type can contain the JSON of another value of it.
+    recursive_json_types: BTreeMap<String, bool>,
     /// Whether any type of the program names a trait object.
     uses_dyn: bool,
     generic_fn_instances: BTreeMap<String, Vec<GenericFnInstance>>,

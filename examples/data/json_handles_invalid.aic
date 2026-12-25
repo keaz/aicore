@@ -1,6 +1,7 @@
-// Some types have no JSON form (`E1319`). A `Map` or a `FileHandle` is a number
-// that names something of the running program. Another program cannot use the
-// number, and a number from a text would close what somebody else has open.
+// Some types have no JSON form (`E1319`). A `FileHandle` is a number that names
+// something of the running program. Another program cannot use the number, and a
+// number from a text would close what somebody else has open. The names in a JSON
+// object are texts, so a `Map` has a form with `String` keys only.
 import std.fs;
 import std.json;
 import std.map;
@@ -28,7 +29,7 @@ fn restore(text: JsonValue) -> Bool {
 
 fn main() -> Int {
     // E1319: `save` passes the map on to `encode`.
-    let ages: Map[String, Int] = map.new_map();
-    let text = save(ages);
+    let names: Map[Int, String] = map.new_map();
+    let text = save(names);
     0
 }

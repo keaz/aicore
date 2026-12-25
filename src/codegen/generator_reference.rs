@@ -233,15 +233,4 @@ impl<'a> Generator<'a> {
                         || !fctx.mem.aliases.contains_key(&local.ptr))
             })
     }
-
-    /// The checker refuses a reference as a type argument (`E1332`).
-    pub(super) fn report_reference_in_json<T>(&mut self, span: crate::span::Span) -> Option<T> {
-        self.diagnostics.push(Diagnostic::error(
-            "E5036",
-            "JSON of a reference is not supported",
-            self.file,
-            span,
-        ));
-        None
-    }
 }

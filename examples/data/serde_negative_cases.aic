@@ -21,6 +21,7 @@ fn code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 
@@ -36,7 +37,7 @@ fn main() -> Int effects { io } capabilities { io  } {
     };
 
     let future_enum_base = object_empty();
-    let future_enum_with_tag = match object_set(future_enum_base, "tag", encode_int(9)) {
+    let future_enum_with_tag = match object_set(future_enum_base, "tag", encode_string("Pong")) {
         Ok(value) => value,
         Err(_) => object_empty(),
     };
@@ -50,7 +51,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         Err(err) => code(err),
     };
 
-    if missing_field == 3 && unknown_tag == 2 {
+    if missing_field == 3 && unknown_tag == 8 {
         print_int(42);
     } else {
         print_int(0);

@@ -13742,6 +13742,7 @@ fn err_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 
@@ -13793,6 +13794,7 @@ fn err_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 
@@ -14554,6 +14556,7 @@ fn err_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 
@@ -14626,7 +14629,7 @@ fn main() -> Int effects { io } capabilities { io  } {
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    let expected = "{\"kind\":\"struct\",\"name\":\"Model\",\"fields\":[{\"name\":\"status\",\"type\":{\"kind\":\"enum\",\"name\":\"Status\",\"tag_encoding\":\"indexed\",\"variants\":[{\"name\":\"Active\",\"tag\":0,\"payload\":null},{\"name\":\"Suspended\",\"tag\":1,\"payload\":null}]}},{\"name\":\"user\",\"type\":{\"kind\":\"struct\",\"name\":\"User\",\"fields\":[{\"name\":\"id\",\"type\":{\"kind\":\"int\"}},{\"name\":\"name\",\"type\":{\"kind\":\"string\"}}]}}]}";
+    let expected = "{\"kind\":\"struct\",\"name\":\"Model\",\"fields\":[{\"name\":\"status\",\"type\":{\"kind\":\"enum\",\"name\":\"Status\",\"tag_encoding\":\"name\",\"variants\":[{\"name\":\"Active\",\"payload\":null},{\"name\":\"Suspended\",\"payload\":null}]}},{\"name\":\"user\",\"type\":{\"kind\":\"struct\",\"name\":\"User\",\"fields\":[{\"name\":\"id\",\"type\":{\"kind\":\"int\"}},{\"name\":\"name\",\"type\":{\"kind\":\"string\"}}]}}]}";
     let expected_stdout = format!("{expected}{expected}");
     assert_eq!(stdout, expected_stdout);
 }

@@ -26,6 +26,7 @@ fn json_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 

@@ -152,8 +152,8 @@ pub(crate) fn is_language_type(name: &str) -> bool {
 }
 
 /// Whether each trait with this name is the one that the compiler knows. A program
-/// can declare it in more than one module. The traits of `std.traits` are not
-/// among them: an `Eq` of the program is a trait of its own.
+/// can declare it in more than one module. The core traits are not among them: an `Eq`
+/// of the program is a trait of its own.
 pub fn is_known_trait(name: &str) -> bool {
     matches!(name, "Drop" | "Send" | "Sync")
 }

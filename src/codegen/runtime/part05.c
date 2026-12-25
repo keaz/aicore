@@ -5,6 +5,8 @@
 #define AIC_RT_JSON_ERR_INVALID_STRING 5L
 #define AIC_RT_JSON_ERR_INVALID_INPUT 6L
 #define AIC_RT_JSON_ERR_INTERNAL 7L
+/* Only from the functions for the types of a program, next to a text. */
+#define AIC_RT_JSON_ERR_UNKNOWN_VARIANT 8L
 
 #define AIC_RT_JSON_DEPTH_DEFAULT 128L
 #define AIC_RT_JSON_DEPTH_MAX 4096L
@@ -39,13 +41,15 @@ static void aic_rt_json_limits_ensure(void) {
 }
 
 /* The generated functions for JSON of recursive types call each other as deep as
- * the value goes. Each call adds at least one level to the JSON text. */
+ * the value goes, and an `impl Serialize` of the program can call `encode` again.
+ * The JSON text has its own limit, which is exact. This one only keeps the calls
+ * within the stack: a call for an `impl` does not add a level to the text. */
 static _Thread_local int64_t aic_rt_json_calls = 0;
 
 /* Returns the error code when the next call goes too deep. */
 int64_t aic_rt_json_enter(void) {
     aic_rt_json_limits_ensure();
-    if (aic_rt_json_calls > aic_rt_json_depth_limit) {
+    if (aic_rt_json_calls > 2 * aic_rt_json_depth_limit) {
         return AIC_RT_JSON_ERR_INVALID_INPUT;
     }
     aic_rt_json_calls += 1;
@@ -1116,13 +1120,13 @@ int64_t aic_rt_json_decode_float(
         return 4;
     }
     char* number = aic_rt_copy_bytes(raw_ptr + start, end - start);
-    errno = 0;
     char* tail = NULL;
     double parsed = strtod(number, &tail);
-    if (errno == ERANGE || tail == number || (tail != NULL && *tail != '\0')) {
+    if (tail == number || (tail != NULL && *tail != '\0')) {
         free(number);
         return 4;
     }
+    /* A number that is too small for a normal one is still a number. */
     if (!isfinite(parsed)) {
         free(number);
         return 4;
@@ -1530,6 +1534,385 @@ int64_t aic_rt_json_object_value_texts(
 ) {
     (void)object_cap;
     return aic_rt_json_object_parts(object_ptr, object_len, 1, out_items, out_count);
+}
+
+/*
+ * JSON of the types of a program. The generated code knows the parts of a type. To
+ * write a value, it adds them to one text (`AicRtText`). To read one, it has the
+ * whole text checked first, and then asks for the parts, which point into it.
+ */
+
+typedef struct {
+    const char* ptr;
+    int64_t len;
+} AicJsonSlice;
+
+/* After the last item of an array or the last entry of an object. */
+#define AIC_RT_JSON_END (-1L)
+
+int64_t aic_rt_json_text_float(void* text, double value) {
+    char* ptr = NULL;
+    int64_t len = 0;
+    int64_t rc = aic_rt_json_encode_float(value, &ptr, &len);
+    if (rc == 0) {
+        aic_rt_text_add_owned(text, ptr, len);
+    }
+    return rc;
+}
+
+void aic_rt_json_text_string(void* text, const char* ptr, int64_t len) {
+    size_t n = aic_rt_string_slice_valid(ptr, len) ? (size_t)len : 0;
+    char* quoted = NULL;
+    int64_t quoted_len = 0;
+    aic_rt_json_escape_string(ptr, n, &quoted, &quoted_len);
+    aic_rt_text_add_owned(text, quoted, quoted_len);
+}
+
+/* Adds the text of a `JsonValue`. A program can put any text into one. */
+int64_t aic_rt_json_text_value(void* text, const char* ptr, int64_t len) {
+    if (!aic_rt_string_slice_valid(ptr, len)) {
+        return AIC_RT_JSON_ERR_INVALID_INPUT;
+    }
+    int64_t kind = AIC_RT_JSON_KIND_NULL;
+    int64_t rc = aic_rt_json_validate_document(ptr, (size_t)len, &kind);
+    if (rc == 0) {
+        aic_rt_text_add(text, ptr, len);
+    }
+    return rc;
+}
+
+/* Leaves the text as a `String`, if it is within the limits for JSON. */
+int64_t aic_rt_json_text_finish(void* raw, int64_t* out_kind) {
+    AicRtText* text = (AicRtText*)raw;
+    int64_t rc = aic_rt_json_validate_document(text->data, (size_t)text->len, out_kind);
+    if (rc == 0) {
+        aic_rt_text_finish(raw);
+    }
+    return rc;
+}
+
+/* Checks a whole text. The other functions below expect a part of such a text. */
+int64_t aic_rt_json_document(
+    const char* text,
+    int64_t len,
+    const char** out_ptr,
+    int64_t* out_len
+) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    if (!aic_rt_string_slice_valid(text, len)) {
+        return AIC_RT_JSON_ERR_INVALID_INPUT;
+    }
+    int64_t rc = aic_rt_json_validate_document(text, (size_t)len, NULL);
+    if (rc != 0) {
+        return rc;
+    }
+    size_t start = 0;
+    size_t end = 0;
+    if (!aic_rt_json_trim_bounds(text, (size_t)len, &start, &end)) {
+        return AIC_RT_JSON_ERR_INVALID_JSON;
+    }
+    *out_ptr = text + start;
+    *out_len = (int64_t)(end - start);
+    return 0;
+}
+
+/* Finds the values for `names` in an object. A name that is not there gets NULL. */
+int64_t aic_rt_json_fields(
+    const char* text,
+    int64_t len,
+    const AicJsonSlice* names,
+    int64_t count,
+    AicJsonSlice* out_values
+) {
+    for (int64_t i = 0; i < count; ++i) {
+        out_values[i].ptr = NULL;
+        out_values[i].len = 0;
+    }
+    if (len <= 0 || text[0] != '{') {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    AicJsonObjectEntry* entries = NULL;
+    size_t entry_count = 0;
+    int64_t rc = aic_rt_json_collect_object_entries(text, (size_t)len, &entries, &entry_count);
+    if (rc != 0) {
+        return rc;
+    }
+    for (int64_t i = 0; i < count; ++i) {
+        const AicJsonObjectEntry* entry =
+            aic_rt_json_find_entry(entries, entry_count, names[i].ptr, (size_t)names[i].len);
+        if (entry != NULL) {
+            out_values[i].ptr = entry->value_ptr;
+            out_values[i].len = (int64_t)entry->value_len;
+        }
+    }
+    aic_rt_json_free_entries(entries, entry_count);
+    return 0;
+}
+
+/* Moves from the start of a list, or from the end of an item, to the next item. */
+static int64_t aic_rt_json_next_start(const char* text, int64_t len, char open, size_t* pos) {
+    size_t n = len < 0 ? 0 : (size_t)len;
+    if (*pos == 0 && (n == 0 || text[0] != open)) {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    int is_first = *pos == 0;
+    *pos += is_first ? 1 : 0;
+    aic_rt_json_skip_ws(text, n, pos);
+    if (*pos >= n || text[*pos] == (open == '[' ? ']' : '}')) {
+        return AIC_RT_JSON_END;
+    }
+    if (!is_first) {
+        *pos += 1;
+        aic_rt_json_skip_ws(text, n, pos);
+    }
+    return 0;
+}
+
+static int64_t aic_rt_json_next_value(
+    const char* text,
+    int64_t len,
+    size_t pos,
+    int64_t* cursor,
+    const char** out_ptr,
+    int64_t* out_len
+) {
+    size_t start = pos;
+    int64_t kind = AIC_RT_JSON_KIND_NULL;
+    int64_t rc = aic_rt_json_parse_value(text, (size_t)len, &pos, &kind, 1);
+    if (rc == 0) {
+        *out_ptr = text + start;
+        *out_len = (int64_t)(pos - start);
+        *cursor = (int64_t)pos;
+    }
+    return rc;
+}
+
+/* The next item of an array. `cursor` starts as 0. */
+int64_t aic_rt_json_next_item(
+    const char* text,
+    int64_t len,
+    int64_t* cursor,
+    const char** out_ptr,
+    int64_t* out_len
+) {
+    size_t pos = (size_t)*cursor;
+    int64_t rc = aic_rt_json_next_start(text, len, '[', &pos);
+    return rc != 0 ? rc : aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+}
+
+/* The next entry of an object. The caller owns the key. */
+int64_t aic_rt_json_next_entry(
+    const char* text,
+    int64_t len,
+    int64_t* cursor,
+    AicString* out_key,
+    const char** out_ptr,
+    int64_t* out_len
+) {
+    size_t pos = (size_t)*cursor;
+    int64_t rc = aic_rt_json_next_start(text, len, '{', &pos);
+    if (rc != 0) {
+        return rc;
+    }
+    char* key = NULL;
+    size_t key_len = 0;
+    rc = aic_rt_json_decode_string_token(text, (size_t)len, &pos, &key, &key_len);
+    if (rc != 0) {
+        free(key);
+        return rc;
+    }
+    out_key->ptr = key;
+    out_key->len = (int64_t)key_len;
+    out_key->cap = (int64_t)key_len;
+    aic_rt_json_skip_ws(text, (size_t)len, &pos);
+    pos += 1;
+    aic_rt_json_skip_ws(text, (size_t)len, &pos);
+    return aic_rt_json_next_value(text, len, pos, cursor, out_ptr, out_len);
+}
+
+int64_t aic_rt_json_read_null(const char* text, int64_t len) {
+    return len > 0 && text[0] == 'n' ? 0 : AIC_RT_JSON_ERR_INVALID_TYPE;
+}
+
+int64_t aic_rt_json_read_bool(const char* text, int64_t len, unsigned char* out) {
+    if (len <= 0 || (text[0] != 't' && text[0] != 'f')) {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    *out = text[0] == 't';
+    return 0;
+}
+
+/* Reads an integer of `bits` bits. */
+int64_t aic_rt_json_read_int(
+    const char* text,
+    int64_t len,
+    void* out,
+    int64_t bits,
+    int64_t is_unsigned
+) {
+    int64_t at = len > 0 && text[0] == '-' ? 1 : 0;
+    int is_negative = at == 1;
+    if (at >= len || text[at] < '0' || text[at] > '9') {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    const unsigned __int128 all = ~(unsigned __int128)0;
+    unsigned __int128 size = 0;
+    int is_large = 0;
+    for (; at < len; ++at) {
+        if (text[at] < '0' || text[at] > '9') {
+            return AIC_RT_JSON_ERR_INVALID_NUMBER;
+        }
+        unsigned digit = (unsigned)(text[at] - '0');
+        is_large = is_large || size > (all - digit) / 10;
+        size = size * 10 + digit;
+    }
+    unsigned __int128 half = (unsigned __int128)1 << (bits - 1);
+    unsigned __int128 max = is_unsigned ? (is_negative ? 0 : half - 1 + half)
+                                        : (is_negative ? half : half - 1);
+    if (is_large || size > max) {
+        /* An `Int` that does not fit into a smaller type has the wrong type. */
+        unsigned __int128 int_max = ((unsigned __int128)1 << 63) - (is_negative ? 0 : 1);
+        return is_large || size > int_max ? AIC_RT_JSON_ERR_INVALID_NUMBER
+                                          : AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    unsigned __int128 value = is_negative ? (unsigned __int128)0 - size : size;
+    memcpy(out, &value, (size_t)(bits / 8));
+    return 0;
+}
+
+/* A `Char` is its code point. */
+int64_t aic_rt_json_read_char(const char* text, int64_t len, int32_t* out) {
+    int64_t code = 0;
+    int64_t rc = aic_rt_json_read_int(text, len, &code, 64, 0);
+    if (rc != 0) {
+        return rc;
+    }
+    int value = 0;
+    if (!aic_rt_char_int_to_char(code, &value)) {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    *out = (int32_t)value;
+    return 0;
+}
+
+int64_t aic_rt_json_read_float(const char* text, int64_t len, void* out, int64_t bits) {
+    double value = 0.0;
+    int64_t rc = aic_rt_json_decode_float(text, len, len, &value);
+    if (rc != 0) {
+        return rc;
+    }
+    if (bits == 64) {
+        memcpy(out, &value, sizeof(value));
+        return 0;
+    }
+    float narrow = (float)value;
+    if (!isfinite(narrow)) {
+        return AIC_RT_JSON_ERR_INVALID_NUMBER;
+    }
+    memcpy(out, &narrow, sizeof(narrow));
+    return 0;
+}
+
+int64_t aic_rt_json_read_string(const char* text, int64_t len, AicString* out) {
+    if (len <= 0 || text[0] != '"') {
+        return AIC_RT_JSON_ERR_INVALID_TYPE;
+    }
+    size_t pos = 0;
+    char* decoded = NULL;
+    size_t decoded_len = 0;
+    int64_t rc = aic_rt_json_decode_string_token(text, (size_t)len, &pos, &decoded, &decoded_len);
+    if (rc != 0) {
+        free(decoded);
+        return rc;
+    }
+    out->ptr = decoded;
+    out->len = (int64_t)decoded_len;
+    out->cap = (int64_t)decoded_len;
+    return 0;
+}
+
+/* The parts of a `JsonValue` for this part of the text. */
+void aic_rt_json_read_value(const char* text, int64_t len, AicString* out_raw, int64_t* out_kind) {
+    size_t pos = 0;
+    int64_t kind = AIC_RT_JSON_KIND_NULL;
+    (void)aic_rt_json_parse_value(text, (size_t)len, &pos, &kind, 1);
+    *out_kind = kind;
+    out_raw->ptr = aic_rt_copy_bytes(text, (size_t)len);
+    out_raw->len = len;
+    out_raw->cap = len;
+}
+
+/* The longest part of an unknown name that goes into the text of the error. */
+#define AIC_RT_JSON_NAME_SHOWN 64
+
+/* `unknown variant 'Cirle', expected 'Circle' or 'Square'` */
+static AicString aic_rt_json_unknown_variant(
+    const char* name,
+    size_t len,
+    const AicJsonSlice* names,
+    int64_t count
+) {
+    AicRtText text = {NULL, 0, 0};
+    size_t shown = len;
+    if (len > AIC_RT_JSON_NAME_SHOWN) {
+        shown = AIC_RT_JSON_NAME_SHOWN;
+        while (shown > 0 && ((unsigned char)name[shown] & 0xC0) == 0x80) {
+            shown -= 1;
+        }
+    }
+    const char* parts[2] = {"unknown variant '", shown < len ? "...'" : "'"};
+    aic_rt_text_add(&text, parts[0], (int64_t)strlen(parts[0]));
+    aic_rt_text_add(&text, name, (int64_t)shown);
+    aic_rt_text_add(&text, parts[1], (int64_t)strlen(parts[1]));
+    for (int64_t i = 0; i < count; ++i) {
+        const char* before = i > 0 ? (count == 2 ? " or '" : ", '")
+                                   : (count > 2 ? ", expected one of '" : ", expected '");
+        aic_rt_text_add(&text, before, (int64_t)strlen(before));
+        aic_rt_text_add(&text, names[i].ptr, names[i].len);
+        aic_rt_text_add(&text, "'", 1);
+    }
+    aic_rt_text_finish(&text);
+    AicString result = {text.data, text.len, text.cap};
+    return result;
+}
+
+/* The number of the variant that a tag names. A tag can be the number too, which
+ * is what older programs wrote. For an unknown name the caller gets the text of
+ * the error, which it owns. */
+int64_t aic_rt_json_read_variant(
+    const char* text,
+    int64_t len,
+    const AicJsonSlice* names,
+    int64_t count,
+    int64_t* out_index,
+    AicString* out_unknown
+) {
+    if (len <= 0 || text[0] != '"') {
+        int64_t rc = aic_rt_json_read_int(text, len, out_index, 64, 0);
+        if (rc == 0 && (*out_index < 0 || *out_index >= count)) {
+            *out_index = 0;
+            return AIC_RT_JSON_ERR_INVALID_TYPE;
+        }
+        return rc;
+    }
+    AicString name = {NULL, 0, 0};
+    int64_t rc = aic_rt_json_read_string(text, len, &name);
+    if (rc != 0) {
+        return rc;
+    }
+    rc = AIC_RT_JSON_ERR_UNKNOWN_VARIANT;
+    for (int64_t i = 0; i < count && rc != 0; ++i) {
+        if (names[i].len == name.len && memcmp(names[i].ptr, name.ptr, (size_t)name.len) == 0) {
+            *out_index = i;
+            rc = 0;
+        }
+    }
+    if (rc != 0) {
+        *out_unknown = aic_rt_json_unknown_variant(name.ptr, (size_t)name.len, names, count);
+    }
+    free((void*)(uintptr_t)name.ptr);
+    return rc;
 }
 
 #define AIC_RT_REGEX_FLAG_CASE_INSENSITIVE 1L

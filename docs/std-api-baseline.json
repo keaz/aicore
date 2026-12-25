@@ -5229,7 +5229,7 @@
     {
       "module": "std.json",
       "kind": "enum",
-      "signature": "JsonError { InvalidJson, InvalidType, MissingField, InvalidNumber, InvalidString, InvalidInput, Internal }"
+      "signature": "JsonError { InvalidJson, InvalidType, MissingField, InvalidNumber, InvalidString, InvalidInput, Internal, UnknownVariant(String) }"
     },
     {
       "module": "std.json",
@@ -5280,6 +5280,11 @@
       "module": "std.json",
       "kind": "fn",
       "signature": "aic_json_encode_string_intrinsic(value: String) -> JsonValue"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "aic_json_from_value[T](value: JsonValue) -> Result[T, JsonError]"
     },
     {
       "module": "std.json",
@@ -5344,6 +5349,16 @@
       "module": "std.json",
       "kind": "fn",
       "signature": "aic_json_stringify_intrinsic(value: JsonValue) -> Result[String, JsonError]"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "array_items(array: JsonValue) -> Result[Vec[JsonValue], JsonError]"
+    },
+    {
+      "module": "std.json",
+      "kind": "fn",
+      "signature": "array_of(items: Vec[JsonValue]) -> Result[JsonValue, JsonError]"
     },
     {
       "module": "std.json",
@@ -5463,6 +5478,16 @@
       "module": "std.json",
       "kind": "struct",
       "signature": "JsonValue { raw: String, kind: JsonKind }"
+    },
+    {
+      "module": "std.json",
+      "kind": "trait",
+      "signature": "Deserialize[T];"
+    },
+    {
+      "module": "std.json",
+      "kind": "trait",
+      "signature": "Serialize[T];"
     },
     {
       "module": "std.log",
@@ -10068,6 +10093,30 @@
       "module": "std.traits",
       "kind": "enum",
       "signature": "Ordering { Less, Equal, Greater }"
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "aic_trait_object_debug[T: Debug](value: T) -> String",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "aic_trait_object_display[T: Display](value: T) -> String",
+      "modes": {
+        "value": "borrows"
+      }
+    },
+    {
+      "module": "std.traits",
+      "kind": "fn",
+      "signature": "aic_trait_object_hash[T: Hash](value: T) -> UInt64",
+      "modes": {
+        "value": "borrows"
+      }
     },
     {
       "module": "std.traits",

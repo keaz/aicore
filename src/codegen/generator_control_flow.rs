@@ -222,41 +222,28 @@ impl<'a> Generator<'a> {
         Some(guarded.into_iter().collect())
     }
 
+    /// The enum value with the number `tag`, which is one of a variant without a
+    /// payload.
     pub(super) fn build_no_payload_enum_with_tag(
         &mut self,
         layout: &EnumLayoutType,
         tag: &str,
-        span: crate::span::Span,
         fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if layout
-            .variants
-            .iter()
-            .any(|variant| variant.payload.is_some())
-        {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "expected no-payload enum layout",
-                self.file,
-                span,
-            ));
-            return None;
-        }
+    ) -> Value {
         let ty = LType::Enum(layout.clone());
+        let llvm_ty = llvm_type(&ty);
         let mut acc = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = insertvalue {} undef, i32 {}, 0",
-            acc,
-            llvm_type(&ty),
-            tag
+            "  {acc} = insertvalue {llvm_ty} undef, i32 {tag}, 0"
         ));
-        for idx in 0..layout.variants.len() {
+        for (idx, variant) in layout.variants.iter().enumerate() {
             let reg = self.new_temp();
+            let none = match &variant.payload {
+                Some(payload) => format!("{} zeroinitializer", llvm_slot_type(payload)),
+                None => "i8 0".to_string(),
+            };
             fctx.lines.push(format!(
-                "  {} = insertvalue {} {}, i8 0, {}",
-                reg,
-                llvm_type(&ty),
-                acc,
+                "  {reg} = insertvalue {llvm_ty} {acc}, {none}, {}",
                 idx + 1
             ));
             acc = reg;
@@ -265,7 +252,7 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(acc),
         };
-        Some(self.set_drop_flag(value, fctx))
+        self.set_drop_flag(value, fctx)
     }
 
     pub(super) fn gen_struct_init(

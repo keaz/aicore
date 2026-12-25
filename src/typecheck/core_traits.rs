@@ -2,21 +2,29 @@
 //! have them, and what the operators, the interpolation and the methods need.
 
 use super::*;
-use crate::core_traits::{built_in, BuiltIn, CoreImpls, CoreTrait, MODULE};
+use crate::core_traits::{built_in, is_json_key, BuiltIn, CoreImpls, CoreTrait, JSON_MODULE};
 
 /// The intrinsics of `std.vec` that compare values of their type parameter `T`.
 const EQ_INTRINSICS: [&str; 2] = ["aic_vec_contains_intrinsic", "aic_vec_index_of_intrinsic"];
+
+/// The function of `std.json` behind `T::from_json(value)`.
+const FROM_JSON_FUNCTION: &str = "aic_json_from_value";
 
 /// What a use of a core trait runs or relies on.
 #[derive(Debug, Default)]
 pub(super) struct CoreNeeds {
     /// The methods of the program that run.
-    methods: BTreeSet<String>,
+    pub(super) methods: BTreeSet<String>,
     /// The type parameters whose type decides.
-    params: BTreeSet<String>,
+    pub(super) params: BTreeSet<String>,
     /// Whether a type without type arguments that derives the trait has it. The check
     /// of its own declaration says whether the derive is right.
-    trusts_derives: bool,
+    pub(super) trusts_derives: bool,
+    /// Only for JSON: a type of the program without the trait has the JSON form of its
+    /// parts, as `json.encode` writes it.
+    pub(super) by_form: bool,
+    /// The type without the trait: the one in question or a part of it.
+    pub(super) blocked_by: Option<String>,
 }
 
 /// The core traits that a function needs for its type parameters.
@@ -40,12 +48,12 @@ pub(crate) fn impl_type_key(ty: &str) -> String {
 }
 
 impl Checker<'_> {
-    /// The core trait with this name, when `std.traits` declares it. A program
-    /// can have a trait `Eq` of its own.
+    /// The core trait with this name, when `std` declares it. A program can have a
+    /// trait `Eq` of its own.
     pub(super) fn core_trait_of(&self, trait_name: &str) -> Option<CoreTrait> {
         let name = Self::unqualified_name(trait_name);
         let info = self.resolution.traits.get(name)?;
-        (info.module == MODULE).then(|| CoreTrait::from_name(name))?
+        CoreTrait::from_name(name).filter(|core| info.module == core.module())
     }
 
     /// See `ir::Program::core_impls`. `methods` has the implementations of all traits.
@@ -112,10 +120,11 @@ impl Checker<'_> {
 
     /// The `impl` that gives a type of the program the trait.
     pub(super) fn suggested_impl(&self, core: CoreTrait, ty: &str) -> String {
-        let import = if self.module_is_imported_in_current_scope(MODULE) {
+        let module = core.module();
+        let import = if self.module_is_imported_in_current_scope(module) {
             String::new()
         } else {
-            format!("`import {MODULE};` and ")
+            format!("`import {module};` and ")
         };
         let body = core.signature(ty);
         format!(
@@ -141,7 +150,19 @@ impl Checker<'_> {
 
     /// Like [`core_trait_failure`](Self::core_trait_failure), but type
     /// parameters are only collected.
-    fn core_gap(
+    pub(super) fn core_gap(
+        &self,
+        core: CoreTrait,
+        ty: &str,
+        needs: &mut CoreNeeds,
+        visited: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        let gap = self.core_gap_of(core, ty, needs, visited)?;
+        needs.blocked_by.get_or_insert_with(|| ty.to_string());
+        Some(gap)
+    }
+
+    fn core_gap_of(
         &self,
         core: CoreTrait,
         ty: &str,
@@ -155,10 +176,13 @@ impl Checker<'_> {
             needs.params.insert(ty.to_string());
             return None;
         }
-        let name = core.name();
+        let what = match needs.by_form {
+            true => "JSON form".to_string(),
+            false => format!("`{}`", core.name()),
+        };
         match self.written_core_gap(core, ty, needs, visited) {
             Some(Ok(())) => return None,
-            Some(Err(reason)) => return Some(format!("'{ty}' has no `{name}`: {reason}")),
+            Some(Err(reason)) => return Some(format!("'{ty}' has no {what}: {reason}")),
             None => {}
         }
         let base = Self::unqualified_name(base_type_name(ty));
@@ -167,6 +191,11 @@ impl Checker<'_> {
         let choice = self.core_enum(ty);
         let module = (structure.map(|info| &info.module)).or(choice.map(|info| &info.module));
         let is_of_program = module.is_some_and(|module| !is_std_module_name(module));
+        if core.is_json() {
+            if let Some(why) = self.json_refusal(core, ty, &args, module, needs) {
+                return Some(format!("'{ty}' has no {what}, because {why}"));
+            }
+        }
         let rule = built_in(core, if args.is_empty() { ty } else { base });
         match rule.filter(|_| !is_of_program) {
             Some(BuiltIn::Yes) => return None,
@@ -190,16 +219,17 @@ impl Checker<'_> {
                     }
                     _ => "",
                 };
-                return Some(format!("'{ty}' has no `{name}`{why}"));
+                return Some(format!("'{ty}' has no {what}{why}"));
             }
             None => {}
         }
         let is_derived = self.is_derived(core, ty);
-        if core != CoreTrait::Eq && !is_derived {
+        let has_form = core.is_json() && (needs.by_form || !is_of_program);
+        if core != CoreTrait::Eq && !is_derived && !has_form {
             return Some(if is_of_program {
-                format!("'{ty}' has no `{name}`: {}", self.suggestion(core, ty))
+                format!("'{ty}' has no {what}: {}", self.suggestion(core, ty))
             } else {
-                format!("'{ty}' has no `{name}`")
+                format!("'{ty}' has no {what}")
             });
         }
         if is_derived && needs.trusts_derives && args.is_empty() {
@@ -210,7 +240,7 @@ impl Checker<'_> {
                 (Some(info), _) => {
                     // The number of a resource says nothing about its content.
                     if !is_of_program && info.fields.contains_key("handle") {
-                        return Some(format!("'{ty}' has no `{name}`"));
+                        return Some(format!("'{ty}' has no {what}"));
                     }
                     let fields = info.fields.iter();
                     let fields = fields.map(|(field, ty)| (format!("field '{base}.{field}'"), *ty));
@@ -233,12 +263,59 @@ impl Checker<'_> {
                     }
                     self.applied_parts(ty, &info.generics, parts.into_iter())
                 }
-                (None, None) => return Some(format!("'{ty}' has no `{name}`")),
+                (None, None) => return Some(format!("'{ty}' has no {what}")),
             };
         parts.into_iter().find_map(|(part, part_ty)| {
             let reason = self.core_gap(core, &part_ty, needs, visited)?;
             Some(format!("{part}: {reason}"))
         })
+    }
+
+    /// Why JSON cannot show a value of `ty`, whose declaration is in `module`, although
+    /// its parts could be shown.
+    fn json_refusal(
+        &self,
+        core: CoreTrait,
+        ty: &str,
+        args: &[String],
+        module: Option<&String>,
+        needs: &CoreNeeds,
+    ) -> Option<String> {
+        let base = Self::unqualified_name(base_type_name(ty));
+        if module.is_some_and(|module| !is_std_module_name(module)) {
+            // The two directions belong together.
+            let other = core.other_json_direction()?;
+            let is_written = needs.by_form
+                && !self.is_derived(core, ty)
+                && self.written_impl_of(other, base).is_some();
+            return is_written.then(|| {
+                format!(
+                    "its `impl {}` says how JSON shows it, and there is no `impl {}`: {}",
+                    other.name(),
+                    core.name(),
+                    self.suggested_impl(core, ty)
+                )
+            });
+        }
+        let is_kept = |handle: &str| format!("it stands for {handle}, which no text can hold");
+        match (base, args) {
+            // A derive with a type parameter as key is good: its use is checked with the
+            // type. In a function nothing would check the key again.
+            ("Map", [key, _])
+                if !is_json_key(key)
+                    && !(needs.trusts_derives && self.is_type_param(key)) =>
+            {
+                Some(format!(
+                    "the names in a JSON object are texts, and its keys are '{key}'; use `String` keys, or a `Vec` of tuples"
+                ))
+            }
+            ("Set" | "Deque", [item]) => Some(format!(
+                "JSON has no list of this kind; use a `Vec[{item}]`"
+            )),
+            ("ResponseBodyWriter", _) => Some(is_kept("an open response")),
+            ("Fn", _) => Some("a function is code".to_string()),
+            _ => None,
+        }
     }
 
     /// The fields of a variant such as `Move { x: Int }`, which are in a struct of
@@ -414,9 +491,9 @@ impl Checker<'_> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) -> Option<String> {
-        let core = CoreTrait::from_method(field)?;
+        let core = CoreTrait::from_method(field).filter(|core| core.has_receiver())?;
         if self.core_trait_of(core.name()) != Some(core)
-            || !self.module_is_imported_in_current_scope(MODULE)
+            || !self.module_is_imported_in_current_scope(core.module())
             || contains_unresolved_type(receiver_ty)
             || self.is_type_param(receiver_ty)
             || self.core_trait_failure(core, receiver_ty).is_some()
@@ -463,7 +540,39 @@ impl Checker<'_> {
             CoreTrait::Hash => "UInt64".to_string(),
             CoreTrait::Display | CoreTrait::Debug => "String".to_string(),
             CoreTrait::Clone => receiver_ty.to_string(),
+            CoreTrait::Serialize => "Result[JsonValue, JsonError]".to_string(),
+            CoreTrait::Deserialize => format!("Result[{receiver_ty}, JsonError]"),
         })
+    }
+
+    /// Makes `Order::from_json(value)` a call of the function of `std.json` that reads
+    /// a `ty`. The value that a method belongs to is there only after the call.
+    pub(super) fn rewrite_from_json_call(
+        &mut self,
+        ty: &str,
+        value: &ir::Expr,
+        call_expr: &ir::Expr,
+    ) {
+        let key = (JSON_MODULE.to_string(), FROM_JSON_FUNCTION.to_string());
+        let Some(info) = self.resolution.module_function_infos.get(&key) else {
+            return;
+        };
+        let symbol = info.symbol;
+        let callee = ir::ExprKind::Var(FROM_JSON_FUNCTION.to_string());
+        let kind = ir::ExprKind::Call {
+            is_path: false,
+            callee: Box::new(self.synthetic_expr(callee, call_expr.span)),
+            args: vec![value.clone()],
+            arg_names: Vec::new(),
+            symbol: None,
+            type_args: Vec::new(),
+        };
+        let call = ir::Expr { kind, ..*call_expr };
+        self.expr_rewrites.insert(call_expr.node, call);
+        self.call_symbols.insert(call_expr.node, symbol);
+        let types = vec![self.normalize_type(ty)];
+        self.call_type_args
+            .insert(call_expr.node, ir::CallTypeArgs::of(symbol, types));
     }
 
     /// Makes the call one of a builtin, which only reads its arguments. The code
@@ -520,8 +629,16 @@ impl Checker<'_> {
         receiver_ty: &str,
         error: &Diagnostic,
     ) -> Option<Diagnostic> {
+        if !core.has_receiver() {
+            return Some(error.clone().with_help(format!(
+                "`{}` makes a value: call it with the type, `{}::{}(..)`",
+                core.method(),
+                base_type_name(receiver_ty),
+                core.method()
+            )));
+        }
         let reason = self.core_trait_failure(core, receiver_ty);
-        let is_imported = self.module_is_imported_in_current_scope(MODULE);
+        let is_imported = self.module_is_imported_in_current_scope(core.module());
         match reason {
             Some(reason) => Some(error.clone().with_help(reason)),
             None if !is_imported => {
@@ -530,7 +647,7 @@ impl Checker<'_> {
                     core.method(),
                     core.name()
                 ));
-                Some(self.with_import_fix(error, MODULE))
+                Some(self.with_import_fix(error, core.module()))
             }
             _ => None,
         }
@@ -646,15 +763,8 @@ impl Checker<'_> {
         self.equal_types_in_scope = site.caller_equal_types.clone();
     }
 
-    fn check_core_binding(
-        &mut self,
-        site: &GenericCallSite,
-        core: CoreTrait,
-        param: &str,
-        bound: &str,
-    ) {
-        let mut needs = CoreNeeds::default();
-        let gap = self.core_gap(core, bound, &mut needs, &mut BTreeSet::new());
+    /// The call `site` runs the methods in `needs` for its type arguments.
+    pub(super) fn record_core_methods(&mut self, site: &GenericCallSite, needs: &CoreNeeds) {
         for method in &needs.methods {
             let module = self.core_method_module(method);
             self.indirect_uses
@@ -664,6 +774,18 @@ impl Checker<'_> {
                     kind: IndirectUseKind::Implicit,
                 }));
         }
+    }
+
+    fn check_core_binding(
+        &mut self,
+        site: &GenericCallSite,
+        core: CoreTrait,
+        param: &str,
+        bound: &str,
+    ) {
+        let mut needs = CoreNeeds::default();
+        let gap = self.core_gap(core, bound, &mut needs, &mut BTreeSet::new());
+        self.record_core_methods(site, &needs);
         let callee = site.callee.rsplit("::").next().unwrap_or(&site.callee);
         let sig = self.fn_sig_for_key(&site.callee);
         let bounds = self.traits_of_param(sig, param);

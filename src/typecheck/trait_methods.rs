@@ -13,7 +13,6 @@ use super::associated::ImplItem;
 use super::impl_match::ImplHead;
 use super::supertraits::TraitRef;
 use super::*;
-use crate::core_traits;
 use crate::type_names::{without_generated, written};
 
 /// The module of the traits that a `for` loop uses.
@@ -433,18 +432,18 @@ impl Checker<'_> {
     /// The core trait that gives `ty` the method `method` without an `impl`,
     /// such as `Eq` for a struct whose fields have `==`.
     fn core_offer(&self, method: &str, ty: &str, impls: &[&ImplMethod]) -> Option<Offer> {
-        let core = CoreTrait::from_method(method)?;
+        let core = CoreTrait::from_method(method).filter(|core| core.has_receiver())?;
         let is_written = impls.iter().any(|it| {
             let name = it.trait_name.as_deref();
             name.and_then(|name| self.core_trait_of(name)) == Some(core)
         });
         let is_offered = !is_written
             && self.core_trait_of(core.name()) == Some(core)
-            && self.module_is_imported_in_current_scope(core_traits::MODULE)
+            && self.module_is_imported_in_current_scope(core.module())
             && !contains_unresolved_type(ty)
             && self.core_trait_failure(core, ty).is_none();
         is_offered.then(|| Offer::Trait {
-            module: core_traits::MODULE.to_string(),
+            module: core.module().to_string(),
             name: core.name().to_string(),
             is_bound: true,
         })

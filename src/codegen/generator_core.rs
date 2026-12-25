@@ -90,6 +90,7 @@ impl<'a> Generator<'a> {
             variant_ctors,
             drop_methods,
             recursive_core_types: BTreeMap::new(),
+            recursive_json_types: BTreeMap::new(),
             uses_dyn: program.types.iter().any(|ty| ty.repr.contains("dyn ")),
             generic_fn_instances: BTreeMap::new(),
             generic_fn_instances_by_symbol: BTreeMap::new(),

@@ -95,6 +95,7 @@ impl Checker<'_> {
             self.member_of_trait(call, owner, member, span)
         } else if self.is_plain_type(owner) && self.choose_method(path, None, false).is_none() {
             self.member_of_one_type(owner, member, span)
+                .or_else(|| self.member_by_rule(call, owner, member).map(Ok))
         } else {
             None
         };
@@ -280,6 +281,44 @@ impl Checker<'_> {
         fits.pop().and_then(|it| self.item_of_impl(it)).map(Ok)
     }
 
+    /// `member` of a core trait that `ty` has without an `impl`: by a derive, or by the
+    /// rules for the types of `std` and of the language. Only for a call.
+    fn member_by_rule(&self, call: &ir::Expr, ty: &str, member: &str) -> Option<TypeMember> {
+        if !matches!(call.kind, ir::ExprKind::Call { is_path: false, .. }) {
+            return None;
+        }
+        let core = CoreTrait::from_method(member)?;
+        let ty = self.normalize_type(ty);
+        if self.core_trait_of(core.name()) != Some(core)
+            || !self.module_is_imported_in_current_scope(core.module())
+            || contains_unresolved_type(&ty)
+            || self.core_trait_failure(core, &ty).is_some()
+        {
+            return None;
+        }
+        let (name, info) = self.lookup_trait_info(core.name())?;
+        let found = TraitBoundMethod {
+            of: TraitRef {
+                name,
+                args: vec![ty.clone()],
+            },
+            method: info.methods.get(member)?.clone(),
+            bindings: info.generics.iter().cloned().zip([ty]).collect(),
+            trait_generics: info.generics,
+        };
+        Some(self.trait_item(found, member))
+    }
+
+    /// Why the type in `Point::from_json` does not have the function of the core trait.
+    pub(super) fn missing_core_member(&self, path: &str) -> Option<String> {
+        let (owner, member) = path.rsplit_once("::")?;
+        let core = CoreTrait::from_method(member)?;
+        if !self.is_plain_type(owner) || !self.module_is_imported_in_current_scope(core.module()) {
+            return None;
+        }
+        self.core_trait_failure(core, owner)
+    }
+
     /// `Trait::member::[Type]`, with the type arguments of the trait and then those of
     /// the function.
     fn member_of_trait(
@@ -338,6 +377,14 @@ impl Checker<'_> {
                 written: count,
                 ..found
             }));
+        }
+        if self.core_trait_of(name).is_some() {
+            if let Some(found) = self.member_by_rule(call, &of.args[0], member) {
+                return Some(Ok(TypeMember {
+                    written: count,
+                    ..found
+                }));
+            }
         }
         let is_param = self.is_type_param(&of.args[0]);
         let help = match self.missing_trait_help(name, &of.args[0]) {

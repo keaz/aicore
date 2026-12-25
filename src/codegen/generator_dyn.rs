@@ -6,7 +6,7 @@
 //! `dyn Shape` without a new box: the value keeps its box and gets the other table.
 
 use super::*;
-use crate::core_traits::{self, CoreTrait};
+use crate::core_traits::CoreTrait;
 
 /// Makes a method of a core trait for a type that has the trait without an `impl`
 /// (`std/traits.aic`).
@@ -70,15 +70,15 @@ impl Generator<'_> {
         Some(mangle(&instance.mangled))
     }
 
-    /// The function of `std.traits` that calls the built-in method `name` of a core
+    /// The function of `std` that calls the built-in method `name` of a core
     /// trait.
     fn built_in_method(&self, name: &str) -> Option<ir::SymbolId> {
-        CoreTrait::from_method(name)?;
+        let core = CoreTrait::from_method(name)?;
         let wanted = format!("{BUILT_IN_METHOD_PREFIX}{name}");
         self.program.items.iter().find_map(|item| match item {
             ir::Item::Function(func) if func.name == wanted => {
                 let module = self.function_modules_by_symbol.get(&func.symbol)?;
-                (module == core_traits::MODULE).then_some(func.symbol)
+                (module == core.module()).then_some(func.symbol)
             }
             _ => None,
         })

@@ -1,5 +1,6 @@
-//! What `std.json` makes from a text: no handles (`E1319`), no struct whose
-//! `invariant` is false, and no object with a key that is there twice.
+//! The JSON form of each type, in both directions, and what `std.json` makes from a
+//! text: no handles (`E1319`), no struct whose `invariant` is false, and no object with
+//! a key that is there twice.
 //! `std.config.load_json` reads its files this way.
 
 use std::collections::BTreeSet;
@@ -85,6 +86,9 @@ const HANDLES: &[&str] = &[
     "std.router.Router",
     "std.tls.TlsStream",
 ];
+
+/// The lists for which JSON has no form: a `Vec` has one.
+const LISTS: &[&str] = &["std.deque.Deque", "std.set.Set"];
 
 /// The types of `std` with a number that is only a number: a count, an index, a
 /// limit, a time or a position.
@@ -206,13 +210,15 @@ fn every_handle_of_std_is_known_and_has_no_json_form() {
              fn main() -> Int {{ 0 }}\n"
         );
         let errors = json_errors(&source);
-        // A type that only contains a handle or a `Vec` says so.
+        // A type that only contains a handle or a list says so. The keys of the map
+        // are numbers here.
         if errors.iter().any(|it| !it.contains("which contains")) {
             handles.insert(full);
         }
     }
     assert_eq!(undecided, Vec::<String>::new(), "a handle or a number?");
-    let expected: BTreeSet<_> = HANDLES.iter().map(|it| it.to_string()).collect();
+    let without_form = HANDLES.iter().chain(LISTS);
+    let expected: BTreeSet<_> = without_form.map(|it| it.to_string()).collect();
     assert_eq!(handles, expected);
 
     // `Async` is no struct, and a `Set` contains a `Map`.
@@ -230,7 +236,8 @@ import std.fs;
 import std.json;
 import std.map;
 
-type Ages = Map[String, Int];
+// JSON has a form for a map with `String` keys only.
+type Ages = Map[Int, Int];
 struct Conf { name: String, file: FileHandle }
 struct Holder[T] { value: T }
 enum Source { Empty, Open(FileHandle), Nested(Holder[Conf]) }
@@ -253,13 +260,13 @@ impl[T] Holder[T] {
 #[test]
 fn a_handle_is_refused_at_each_place() {
     let bad = [
-        ("Ages", "found 'Map[String, Int]'"),
+        ("Ages", "found 'Map[Int, Int]'"),
         ("Conf", "found 'Conf', which contains 'FileHandle'"),
-        ("Holder[Ages]", "which contains 'Map[String, Int]'"),
+        ("Holder[Ages]", "which contains 'Map[Int, Int]'"),
         ("Source", "found 'Source', which contains 'FileHandle'"),
         ("Holder[Option[Conf]]", "which contains 'FileHandle'"),
-        ("Result[Int, Ages]", "which contains 'Map[String, Int]'"),
-        ("(Int, (Bool, Ages))", "which contains 'Map[String, Int]'"),
+        ("Result[Int, Ages]", "which contains 'Map[Int, Int]'"),
+        ("(Int, (Bool, Ages))", "which contains 'Map[Int, Int]'"),
         ("Box[Conf]", "which contains 'FileHandle'"),
     ];
     for (ty, expected) in bad {
@@ -322,6 +329,363 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
     assert_lines(source, &["{\"handle\":3}", "9"]);
+}
+
+/// Reads a text as a type and writes the value again.
+const TURN: &str = r#"
+import std.box;
+import std.io;
+import std.json;
+import std.map;
+import std.panic;
+import std.string;
+import std.vec;
+
+fn name(error: JsonError) -> String {
+    match error {
+        InvalidJson => "InvalidJson",
+        InvalidType => "InvalidType",
+        MissingField => "MissingField",
+        InvalidNumber => "InvalidNumber",
+        InvalidString => "InvalidString",
+        InvalidInput => "InvalidInput",
+        Internal => "Internal",
+        UnknownVariant(text) => text,
+    }
+}
+
+fn written(json: Result[JsonValue, JsonError]) -> String {
+    match json { Ok(value) => value.raw, Err(error) => name(error) }
+}
+
+fn turn[T](text: String) -> String {
+    let marker: Option[T] = None();
+    match parse(text) {
+        Ok(json) => match decode_with(json, marker) {
+            Ok(value) => written(encode(value)),
+            Err(error) => name(error),
+        },
+        Err(error) => f"no JSON: {name(error)}",
+    }
+}
+
+struct Wide { a: Int128, b: UInt128, c: Int8, d: UInt64 }
+struct Even { n: Int } invariant n % 2 == 0
+struct Page[T] { items: Vec[T], more: Bool }
+enum Shape { Dot, Circle(Int), Square { side: Int } }
+enum Sign { Plus, Minus }
+"#;
+
+#[test]
+fn each_type_has_one_form_in_both_directions() {
+    // The type, the text that is read, and the text that is written or the error.
+    let same = "";
+    let cases = [
+        ("Int8", "-128", same),
+        ("Int8", "128", "InvalidType"),
+        ("UInt8", "-1", "InvalidType"),
+        ("UInt64", "18446744073709551615", same),
+        ("UInt64", "18446744073709551616", "InvalidNumber"),
+        ("Int", "-9223372036854775808", same),
+        ("Int", "9223372036854775808", "InvalidNumber"),
+        ("Int", "1.5", "InvalidNumber"),
+        ("Int", r#""1""#, "InvalidType"),
+        (
+            "Wide",
+            r#"{"a":-170141183460469231731687303715884105728,"b":340282366920938463463374607431768211455,"c":1,"d":2}"#,
+            same,
+        ),
+        ("Float32", "1.5", same),
+        ("Float32", "1e60", "InvalidNumber"),
+        ("Float", "4.9406564584124654e-324", same),
+        ("Float", "1e999", "InvalidNumber"),
+        ("Char", "8364", same),
+        ("Char", "55296", "InvalidType"),
+        ("()", "null", same),
+        ("()", "0", "InvalidType"),
+        ("Bool", " true ", "true"),
+        ("String", r#""a\u00e9\n""#, r#""aé\n""#),
+        ("(Int, String)", r#"{"1":"x","0":4}"#, r#"{"0":4,"1":"x"}"#),
+        ("Vec[Vec[Int]]", "[[1, 2],[],[3]]", "[[1,2],[],[3]]"),
+        ("Vec[String]", r#"["a","b",3]"#, "InvalidType"),
+        ("Vec[Int]", "{}", "InvalidType"),
+        (
+            "Map[String, Vec[String]]",
+            r#"{"b":["1"],"a":[],"\u0062b":["x","y"]}"#,
+            r#"{"a":[],"b":["1"],"bb":["x","y"]}"#,
+        ),
+        (
+            "Map[String, Vec[String]]",
+            r#"{"b":["1"],"a":[2]}"#,
+            "InvalidType",
+        ),
+        ("Map[String, Int]", r#"{"b":1,"\u0062":2}"#, "InvalidInput"),
+        ("Map[String, Int]", "[]", "InvalidType"),
+        ("Map[String, Int]", "{}", same),
+        ("Option[String]", r#"{"tag":"Some","value":"x"}"#, same),
+        ("Option[String]", r#"{"tag":"None","value":null}"#, same),
+        (
+            "Option[String]",
+            r#"{"tag":"None","value":3}"#,
+            "InvalidType",
+        ),
+        ("Option[String]", r#"{"tag":"None"}"#, "MissingField"),
+        ("Result[Int, String]", r#"{"tag":"Err","value":"no"}"#, same),
+        ("Shape", r#"{"tag":"Square","value":{"side":2}}"#, same),
+        // A variant has its name. A number, as older programs wrote it, can be read.
+        (
+            "Shape",
+            r#"{"tag":1,"value":3}"#,
+            r#"{"tag":"Circle","value":3}"#,
+        ),
+        ("Shape", r#"{"tag":3,"value":null}"#, "InvalidType"),
+        ("Shape", r#"{"tag":-1,"value":null}"#, "InvalidType"),
+        ("Shape", r#"{"tag":true,"value":null}"#, "InvalidType"),
+        (
+            "Shape",
+            r#"{"tag":"Cirle","value":3}"#,
+            "unknown variant 'Cirle', expected one of 'Dot', 'Circle', 'Square'",
+        ),
+        (
+            "Sign",
+            r#"{"tag":"plus","value":null}"#,
+            "unknown variant 'plus', expected 'Plus' or 'Minus'",
+        ),
+        ("Even", r#"{"n":4,"more":[1]}"#, r#"{"n":4}"#),
+        ("Even", r#"{"n":3}"#, "InvalidInput"),
+        (
+            "Page[Even]",
+            r#"{"items":[{"n":2},{"n":0}],"more":false}"#,
+            same,
+        ),
+        (
+            "Page[Even]",
+            r#"{"items":[{"n":2},{"n":1}],"more":false}"#,
+            "InvalidInput",
+        ),
+        ("Box[Option[Box[Int]]]", r#"{"tag":"Some","value":5}"#, same),
+        (
+            "Vec[JsonValue]",
+            r#"[1, "a", {"b":[2]}]"#,
+            r#"[1,"a",{"b":[2]}]"#,
+        ),
+    ];
+    let mut source =
+        format!("{TURN}\nfn main() -> Int effects {{ io }} capabilities {{ io }} {{\n");
+    let mut expected = Vec::new();
+    for (ty, text, result) in cases {
+        let literal = text.replace('\\', "\\\\").replace('"', "\\\"");
+        source.push_str(&format!("    println_str(turn::[{ty}](\"{literal}\"));\n"));
+        expected.push(if result == same { text } else { result });
+    }
+    source.push_str("    0\n}\n");
+    assert_lines(&source, &expected);
+}
+
+#[test]
+fn a_deep_value_is_an_error_and_no_overflow() {
+    let source = r#"
+struct Tree { next: Option[Box[Tree]], kids: Vec[Tree] }
+
+// An `impl` that calls itself without an end that is near.
+struct Deep { n: Int }
+impl Serialize[Deep] {
+    fn to_json(self: Deep) -> Result[JsonValue, JsonError] {
+        if self.n == 0 { Ok(encode_null()) } else { encode([Deep { n: self.n - 1 }]) }
+    }
+}
+impl Deserialize[Deep] {
+    fn from_json(value: JsonValue) -> Result[Deep, JsonError] {
+        match array_items(value) {
+            Ok(items) => match vec.get(items, 0) {
+                Some(item) => Ok(Deep { n: Deep::from_json(item)?.n + 1 }),
+                None => Err(MissingField),
+            },
+            Err(_) => Ok(Deep { n: 0 }),
+        }
+    }
+}
+
+fn tree(depth: Int, in_list: Bool) -> Tree {
+    let mut made = Tree { next: None, kids: [] };
+    let mut i = 1;
+    while i < depth {
+        made = if in_list { Tree { next: None, kids: [made] } } else { Tree { next: Some(box.new_box(made)), kids: [] } };
+        i = i + 1;
+    };
+    made
+}
+
+fn both(value: Tree) -> String {
+    let text = written(encode(value));
+    if text == "InvalidInput" { text } else { f"{turn::[Tree](text) == text}" }
+}
+
+fn nested(depth: Int) -> String {
+    let mut text = "";
+    let mut i = 0;
+    while i < depth { text = f"[{text}"; i = i + 1; };
+    while i > 0 { text = f"{text}]"; i = i - 1; };
+    text
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    for depth in [1, 60, 1000, 20000] {
+        println_str(f"{depth} {both(tree(depth, false))} {both(tree(depth, true))}");
+    };
+    for depth in [1, 100, 100000] {
+        match encode(Deep { n: depth }) {
+            Ok(json) => match Deep::from_json(json) {
+                Ok(back) => println_str(f"{depth} {back.n}"),
+                Err(error) => println_str(name(error)),
+            },
+            Err(error) => println_str(f"{depth} {name(error)}"),
+        };
+    };
+    println_str(turn::[Vec[JsonValue]](nested(5000)));
+    0
+}
+"#;
+    assert_lines(
+        &format!("{TURN}{source}"),
+        &[
+            "1 true true",
+            "60 true true",
+            "1000 InvalidInput InvalidInput",
+            "20000 InvalidInput InvalidInput",
+            "1 1",
+            "100 100",
+            "100000 InvalidInput",
+            "no JSON: InvalidInput",
+        ],
+    );
+}
+
+/// `drop` runs for a value that the program got, and never for a part of one that has
+/// an error. A panic in an `impl` gives back all that was made.
+#[test]
+fn an_impl_of_the_program_gives_the_form() {
+    let source = r#"
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+
+struct Job { name: String }
+impl Drop[Job] { fn drop(self: Job) -> () effects { io } { println_str(f"end {self.name}") } }
+
+struct Word { text: String }
+impl Serialize[Word] {
+    fn to_json(self: Word) -> Result[JsonValue, JsonError] {
+        match self.text {
+            "bad" => Err(UnknownVariant(f"no {self.text}")),
+            "panic" => Ok(encode_int([1][5])),
+            "raw" => Ok(JsonValue { raw: "1,2", kind: NumberValue }),
+            _ => Ok(encode_string(self.text)),
+        }
+    }
+}
+impl Deserialize[Word] {
+    fn from_json(value: JsonValue) -> Result[Word, JsonError] {
+        let text = decode_string(value)?;
+        match text {
+            "bad" => Err(UnknownVariant(f"cannot read {text}")),
+            "panic" => Ok(Word { text: ["a"][5] }),
+            _ => Ok(Word { text: text }),
+        }
+    }
+}
+
+struct All { job: Job, jobs: Vec[Job], boxed: Option[Box[Job]], words: Vec[Word], named: Map[String, Word] }
+
+fn all(words: String, named: String) -> () effects { io, panic } capabilities { io } {
+    let text = f"{{\"boxed\":{{\"tag\":\"Some\",\"value\":{{\"name\":\"b\"}}}},\"job\":{{\"name\":\"a\"}},\"jobs\":[{{\"name\":\"c\"}},{{\"name\":\"d\"}}],\"named\":{{\"k\":\"v\",\"l\":\"{named}\"}},\"words\":[\"w\",\"{words}\"]}}";
+    match panic.catch(|| turn::[All](text) == text) {
+        Ok(is_same) => println_bool(is_same),
+        Err(_) => println_str("panic"),
+    };
+    match panic.catch(|| turn::[All](text)) {
+        Ok(found) => println_int(len(found)),
+        Err(_) => println_str("panic"),
+    }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    all("x", "y");
+    all("bad", "y");
+    all("panic", "y");
+    all("x", "bad");
+    all("x", "panic");
+    println_str(written(encode([Word { text: "x" }, Word { text: "bad" }])));
+    println_str(written(encode(map.insert(map.new_map(), "k", Word { text: "bad" }))));
+    println_str(written(encode([Word { text: "raw" }])));
+    match panic.catch(|| written(encode([Word { text: "x" }, Word { text: "panic" }]))) {
+        Ok(text) => println_str(text),
+        Err(_) => println_str("panic"),
+    };
+    println_str(written(encode([1.5, 0.0 / 0.0])));
+    0
+}
+"#;
+    let ends = ["end a", "end c", "end d", "end b"];
+    let mut expected = ends.to_vec();
+    expected.push("true");
+    expected.extend(ends);
+    expected.extend([
+        "143",
+        "false",
+        "15",
+        "panic",
+        "panic",
+        "false",
+        "15",
+        "panic",
+        "panic",
+        "no bad",
+        "no bad",
+        "InvalidJson",
+        "panic",
+        "InvalidNumber",
+    ]);
+    assert_lines(&format!("{TURN}{source}"), &expected);
+}
+
+/// The same form in each run, and the one that `encode` writes.
+#[test]
+fn the_schema_says_what_encode_writes() {
+    let source = r#"
+struct Node { kids: Vec[Node], names: Map[String, Shape], any: JsonValue, pair: (Int, Option[Bool]) }
+struct Word { text: String }
+impl Serialize[Word] { fn to_json(self: Word) -> Result[JsonValue, JsonError] { Ok(encode_string(self.text)) } }
+
+fn form[T]() -> String {
+    let marker: Option[T] = None();
+    match schema(marker) { Ok(text) => text, Err(error) => name(error) }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(form::[Node]());
+    println_str(form::[Page[Word]]());
+    let mut names: Map[String, Int] = map.new_map();
+    for name in ["zeta", "alpha", "mid", "beta", "Zeta", "a\"b"] { names = map.insert(names, name, len(name)); };
+    println_str(written(encode(names)));
+    match array_of([encode_int(1), encode_string("x")]) {
+        Ok(array) => println_int(match array_items(array) { Ok(items) => vec.vec_len(items), Err(_) => 0 }),
+        Err(_) => (),
+    };
+    println_str(match array_items(encode_int(1)) { Ok(_) => "items", Err(error) => name(error) });
+    println_str(written(array_of([JsonValue { raw: "{", kind: ObjectValue }])));
+    0
+}
+"#;
+    assert_lines(
+        &format!("{TURN}{source}"),
+        &[
+            r#"{"kind":"struct","name":"Node","fields":[{"name":"any","type":{"kind":"any"}},{"name":"kids","type":{"kind":"array","items":{"kind":"ref","name":"Node"}}},{"name":"names","type":{"kind":"map","values":{"kind":"enum","name":"Shape","tag_encoding":"name","variants":[{"name":"Dot","payload":null},{"name":"Circle","payload":{"kind":"int"}},{"name":"Square","payload":{"kind":"struct","name":"Shape::Square","fields":[{"name":"side","type":{"kind":"int"}}]}}]}}},{"name":"pair","type":{"kind":"struct","name":"Tuple[Int, Option[Bool]]","fields":[{"name":"0","type":{"kind":"int"}},{"name":"1","type":{"kind":"enum","name":"Option[Bool]","tag_encoding":"name","variants":[{"name":"None","payload":null},{"name":"Some","payload":{"kind":"bool"}}]}}]}}]}"#,
+            r#"{"kind":"struct","name":"Page[Word]","fields":[{"name":"items","type":{"kind":"array","items":{"kind":"custom","name":"Word"}}},{"name":"more","type":{"kind":"bool"}}]}"#,
+            r#"{"Zeta":4,"a\"b":3,"alpha":5,"beta":4,"mid":3,"zeta":4}"#,
+            "2",
+            "InvalidType",
+            "InvalidJson",
+        ],
+    );
 }
 
 const SHOW: &str = r#"
@@ -418,7 +782,7 @@ fn main() -> Int effects { io } capabilities { io } {
             "{\"count\":1}",
             "InvalidInput",
             "{\"count\":0}",
-            "{\"tag\":1,\"value\":{\"high\":2,\"low\":1}}",
+            "{\"tag\":\"Span\",\"value\":{\"high\":2,\"low\":1}}",
             "InvalidInput",
             "InvalidInput",
             "InvalidInput",

@@ -1,5 +1,5 @@
-//! `#[derive(..)]` for the core traits (TRAIT-T6, #482): derived traits do what an
-//! `impl` with the same rule does, in programs that run under
+//! `#[derive(..)]` for the core traits and for JSON (TRAIT-T6, #482): derived traits do
+//! what an `impl` with the same rule does, in programs that run under
 //! `aic run --check-leaks`, and the diagnostics of derives that are not possible.
 //!
 //! Every program here passes `aic check` first, so a program that the checker
@@ -438,6 +438,140 @@ fn types_with_one_name_in_two_modules_stay_apart() {
     );
 }
 
+/// The same for JSON, in both directions: each kind of type reads what the other wrote.
+#[test]
+fn derived_json_matches_hand_written_impls() {
+    let source = format!(
+        r#"import std.json;
+{PRELUDE}
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct Card {{ suit: Int, name: String }}
+#[derive(Serialize, Deserialize, Debug, Clone)]
+enum Move {{ Pass, Draw(Int), Play {{ card: Card, last: Bool }}, Swap(Int, String), Many(Vec[Card]) }}
+
+#[derive(Debug, Clone)]
+struct OwnCard {{ suit: Int, name: String }}
+#[derive(Debug, Clone)]
+enum OwnMove {{ Pass, Draw(Int), Play {{ card: OwnCard, last: Bool }}, Swap(Int, String), Many(Vec[OwnCard]) }}
+
+fn object(first: String, one: JsonValue, second: String, two: JsonValue) -> Result[JsonValue, JsonError] {{
+    object_set(object_set(object_empty(), first, one)?, second, two)
+}}
+fn field(value: JsonValue, name: String) -> Result[JsonValue, JsonError] {{
+    match object_get(value, name)? {{ Some(it) => Ok(it), None => Err(MissingField) }}
+}}
+fn tagged(name: String, value: JsonValue) -> Result[JsonValue, JsonError] {{
+    object("tag", encode_string(name), "value", value)
+}}
+
+impl Serialize[OwnCard] {{
+    fn to_json(self: OwnCard) -> Result[JsonValue, JsonError] {{
+        object("suit", encode_int(self.suit), "name", encode_string(self.name))
+    }}
+}}
+impl Deserialize[OwnCard] {{
+    fn from_json(value: JsonValue) -> Result[OwnCard, JsonError] {{
+        Ok(OwnCard {{ suit: decode_int(field(value, "suit")?)?, name: decode_string(field(value, "name")?)? }})
+    }}
+}}
+impl Serialize[OwnMove] {{
+    fn to_json(self: OwnMove) -> Result[JsonValue, JsonError] {{
+        match self {{
+            Pass => tagged("Pass", encode_null()),
+            Draw(n) => tagged("Draw", encode_int(n)),
+            Play {{ card: c, last: l }} => tagged("Play", object("card", c.to_json()?, "last", encode_bool(l))?),
+            Swap(n, t) => tagged("Swap", object("0", encode_int(n), "1", encode_string(t))?),
+            Many(cards) => {{
+                let mut items: Vec[JsonValue] = [];
+                for card in cards {{ items = vec.push(items, card.to_json()?); }};
+                tagged("Many", array_of(items)?)
+            }},
+        }}
+    }}
+}}
+impl Deserialize[OwnMove] {{
+    fn from_json(value: JsonValue) -> Result[OwnMove, JsonError] {{
+        let inner = field(value, "value")?;
+        match decode_string(field(value, "tag")?)? {{
+            "Pass" => Ok(OwnMove::Pass),
+            "Draw" => Ok(OwnMove::Draw(decode_int(inner)?)),
+            "Play" => Ok(OwnMove::Play {{
+                card: OwnCard::from_json(field(inner, "card")?)?,
+                last: decode_bool(field(inner, "last")?)?,
+            }}),
+            "Swap" => Ok(OwnMove::Swap(decode_int(field(inner, "0")?)?, decode_string(field(inner, "1")?)?)),
+            "Many" => {{
+                let mut cards: Vec[OwnCard] = [];
+                for item in array_items(inner)? {{ cards = vec.push(cards, OwnCard::from_json(item)?); }};
+                Ok(OwnMove::Many(cards))
+            }},
+            _ => Err(InvalidType),
+        }}
+    }}
+}}
+
+fn text_of(json: Result[JsonValue, JsonError]) -> String {{
+    match json {{ Ok(value) => value.raw, Err(_) => "error" }}
+}}
+// What `from_json` makes of the text, as `debug` shows it.
+fn read[T: Deserialize + Debug](text: String) -> String {{
+    match parse(text) {{
+        Ok(json) => match T::from_json(json) {{ Ok(it) => it.debug(), Err(_) => "error" }},
+        Err(_) => "no JSON",
+    }}
+}}
+fn texts[T: Serialize](items: Vec[T]) -> Vec[String] {{
+    let mut found: Vec[String] = [];
+    for item in items {{ found = vec.push(found, text_of(item.to_json())); }};
+    found
+}}
+
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    let derived = texts([
+        Move::Pass, Move::Draw(-7), Move::Play {{ card: Card {{ suit: 1, name: "a\"b" }}, last: true }},
+        Move::Swap(2, "é"), Move::Many([]), Move::Many([Card {{ suit: 3, name: "" }}, Card {{ suit: 4, name: "x" }}]),
+    ]);
+    let written = texts([
+        OwnMove::Pass, OwnMove::Draw(-7), OwnMove::Play {{ card: OwnCard {{ suit: 1, name: "a\"b" }}, last: true }},
+        OwnMove::Swap(2, "é"), OwnMove::Many([]), OwnMove::Many([OwnCard {{ suit: 3, name: "" }}, OwnCard {{ suit: 4, name: "x" }}]),
+    ]);
+    println_bool(derived == written);
+    for text in derived {{
+        println_str(text);
+        println_bool(string.replace(read::[OwnMove](text), "Own", "") == read::[Move](text));
+    }};
+    // The errors are the same, too.
+    for text in ["1", "{{\"tag\":\"Draw\"}}", "{{\"tag\":\"Draw\",\"value\":\"1\"}}", "{{\"tag\":\"Many\",\"value\":[1]}}"] {{
+        println_str(f"{{read::[Move](text)}} {{read::[OwnMove](text)}}");
+    }};
+    0
+}}
+"#
+    );
+    assert_lines(
+        &source,
+        &[
+            "true",
+            r#"{"tag":"Pass","value":null}"#,
+            "true",
+            r#"{"tag":"Draw","value":-7}"#,
+            "true",
+            r#"{"tag":"Play","value":{"card":{"name":"a\"b","suit":1},"last":true}}"#,
+            "true",
+            r#"{"tag":"Swap","value":{"0":2,"1":"é"}}"#,
+            "true",
+            r#"{"tag":"Many","value":[]}"#,
+            "true",
+            r#"{"tag":"Many","value":[{"name":"","suit":3},{"name":"x","suit":4}]}"#,
+            "true",
+            "error error",
+            "error error",
+            "error error",
+            "error error",
+        ],
+    );
+}
+
 #[test]
 fn a_part_without_the_trait_is_reported_at_the_derive() {
     assert_errors(&[
@@ -497,6 +631,79 @@ fn a_part_without_the_trait_is_reported_at_the_derive() {
             &["E1228", "unknown type 'Missing'"],
         ),
     ]);
+}
+
+#[test]
+fn a_type_without_a_json_form_is_refused() {
+    let json = |rest: &str| format!("import std.json; import std.vec; {rest}");
+    let one = "struct One { x: Int }
+        impl Serialize[One] { fn to_json(self: One) -> Result[JsonValue, JsonError] { Ok(encode_int(self.x)) } }";
+    let cases: &[(String, &[&str])] = &[
+        (
+            json("struct B { x: Int } #[derive(Serialize)] struct A { b: B }"),
+            &["E1359", "the field 'b' has no `Serialize`", "write `#[derive(Serialize)]`"],
+        ),
+        (
+            json("import std.set; #[derive(Deserialize)] struct A { b: Set[Int] }"),
+            &["E1359", "JSON has no list of this kind; use a `Vec[Int]`"],
+        ),
+        (
+            json("import std.map; #[derive(Serialize)] struct A { b: Map[Int, Int] }"),
+            &["E1359", "its keys are 'Int'; use `String` keys"],
+        ),
+        (
+            json("import std.map; fn f[K](m: Map[K, Int]) -> Result[JsonValue, JsonError] { encode(m) }"),
+            &["E1319", "its keys are 'K'"],
+        ),
+        (
+            json("import std.map; #[derive(Serialize)] struct A[K] { b: Map[K, Int] }
+                fn f(a: A[String], b: A[Int]) -> Result[JsonValue, JsonError] { a.to_json()?; b.to_json() }"),
+            &["E1228", "field 'A.b'", "its keys are 'Int'"],
+        ),
+        (
+            json("trait Source[S] { type Item; fn next(self: S) -> Option[Self::Item]; }
+                struct Funs(Int);
+                impl Source[Funs] { type Item = Fn(Int) -> Int; fn next(self: Funs) -> Option[Fn(Int) -> Int] { None } }
+                fn f[S: Source](source: S) -> Result[JsonValue, JsonError] { encode(source.next()) }
+                fn g() -> Result[JsonValue, JsonError] { f(Funs(1)) }"),
+            &["E1319", "for type parameter 'S::Item'", "a function is code"],
+        ),
+        (
+            json("#[derive(Serialize)] struct A { b: Fn(Int) -> Int }"),
+            &["E1359", "because a function is code"],
+        ),
+        // A form has two directions. One `impl` says nothing about the other.
+        (
+            json(&format!("{one} #[derive(Deserialize)] struct A {{ b: One }}")),
+            &["E1359", "'One' has no `Deserialize`: add `impl Deserialize[One]"],
+        ),
+        (
+            json(&format!("{one} fn f(j: JsonValue) -> Result[One, JsonError] {{ decode_with(j, None()) }}")),
+            &["E1319", "'One' has no JSON form", "add `impl Deserialize[One]"],
+        ),
+        (
+            json("#[derive(Deserialize)] struct A { x: Int }
+                impl Serialize[A] { fn to_json(self: A) -> Result[JsonValue, JsonError] { Ok(encode_int(self.x)) } }"),
+            &["E1360", "it has an `impl Serialize`", "write both"],
+        ),
+        // The traits need a derive, `encode` does not.
+        (
+            json("struct A { x: Int } fn f(a: A) -> Result[JsonValue, JsonError] { encode([a])?; a.to_json() }"),
+            &["E1228", "'A' has no `Serialize`"],
+        ),
+        (
+            json("struct A { x: Int } fn f(j: JsonValue) -> Result[A, JsonError] { A::from_json(j) }"),
+            &["E1218", "'A' has no `Deserialize`"],
+        ),
+        (
+            json("#[derive(Deserialize)] struct A { x: Int }
+                fn f(a: A, j: JsonValue) -> Result[A, JsonError] { a.from_json(j) }"),
+            &["E1228", "call it with the type, `A::from_json(..)`"],
+        ),
+    ];
+    for (source, parts) in cases {
+        assert_errors(&[(source, parts)]);
+    }
 }
 
 #[test]
@@ -564,4 +771,67 @@ fn a_derive_that_would_be_wrong_is_refused() {
             &["E1351", "`Eq` is derived for 'A[T]'"],
         ),
     ]);
+}
+
+/// `S::Item` is the type that the `impl` of the trait says, also inside a derived type.
+#[test]
+fn json_of_associated_types_is_that_of_their_types() {
+    let source = r#"
+import std.io;
+import std.json;
+import std.traits;
+import std.vec;
+
+trait Source[S] { type Item; fn next(self: S) -> Option[Self::Item]; }
+struct Words { text: String }
+impl Source[Words] { type Item = String; fn next(self: Words) -> Option[String] { Some(self.text) } }
+struct Numbers { from: Int }
+impl Source[Numbers] { type Item = Int; fn next(self: Numbers) -> Option[Int] { Some(self.from) } }
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Peek[S: Source] { item: Option[S::Item], items: Vec[S::Item] }
+
+fn by_form[S: Source](source: S) -> Result[String, JsonError] {
+    let json = encode(source.next())?;
+    Ok(json.raw)
+}
+fn by_trait[S: Source](peek: Peek[S]) -> Result[String, JsonError] where S::Item: Serialize {
+    let json = peek.to_json()?;
+    Ok(json.raw)
+}
+fn show(result: Result[String, JsonError]) -> () effects { io } capabilities { io } {
+    match result { Ok(text) => println_str(text), Err(_) => println_str("error") }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let words: Peek[Words] = Peek { item: Some("a"), items: ["b"] };
+    show(by_trait(words));
+    show(by_form(Words { text: "w" }));
+    show(by_form(Numbers { from: 4 }));
+    match parse("{\"item\":{\"tag\":\"Some\",\"value\":7},\"items\":[8,9]}") {
+        Ok(json) => {
+            match Deserialize::from_json::[Peek[Numbers]](json) {
+                Ok(back) => println_str(back.debug()),
+                Err(_) => println_str("error"),
+            };
+            match Deserialize::from_json::[Peek[Words]](json) {
+                Err(InvalidType) => println_str("InvalidType"),
+                _ => println_str("other"),
+            };
+        },
+        Err(_) => println_str("no JSON"),
+    };
+    0
+}
+"#;
+    assert_lines(
+        source,
+        &[
+            r#"{"item":{"tag":"Some","value":"a"},"items":["b"]}"#,
+            r#"{"tag":"Some","value":"w"}"#,
+            r#"{"tag":"Some","value":4}"#,
+            "Peek { item: Some(7), items: [8, 9] }",
+            "InvalidType",
+        ],
+    );
 }

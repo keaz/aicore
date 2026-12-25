@@ -1,184 +1,158 @@
 //! Which types `std.json` can write and read.
 //!
-//! `encode`, `decode_with` and `schema` follow the fields and payloads of a type.
-//! Some types have no JSON form (`E1319`): function values, `dyn` trait objects,
-//! `Async` values, `Vec` (a pointer to a buffer), and the types of `std` that stand
-//! for something outside of the value, such as `Map` and `FileHandle`. Their only
-//! content is a number of the runtime. Another program cannot use it, and a number
-//! from a text would become a second owner of what it names.
+//! `encode`, `decode_with` and `schema` need no trait. A type with an `impl Serialize`
+//! or an `impl Deserialize` has the form that the `impl` says, and every other type
+//! has the form of its parts. Some types have none (`E1319`): function values, `dyn`
+//! trait objects, `Async` values, a `Map` whose keys are no texts, and the types of
+//! `std` that stand for something outside of the value, such as `FileHandle`. Their
+//! only content is a number of the runtime. Another program cannot use it, and a
+//! number from a text would become a second owner of what it names.
+//!
+//! The rules are those of the traits (`Checker::core_gap`), without the need for a
+//! derive.
 
+use super::core_traits::CoreNeeds;
 use super::*;
 
-const HELP: &str = "function values, dyn trait objects, Async values, vectors and the types of `std` that own a resource, such as `Map` and `FileHandle`, have no JSON form; serialize plain data instead";
+/// The intrinsics of `std.json` with a type parameter `T`, and what they do with it.
+const JSON_INTRINSICS: [(&str, JsonUse); 3] = [
+    ("aic_json_serde_encode_intrinsic", JsonUse::Write),
+    ("aic_json_serde_decode_intrinsic", JsonUse::Read),
+    ("aic_json_serde_schema_intrinsic", JsonUse::Describe),
+];
 
-/// Whether the values of a struct of `std` stand for something that the runtime or
-/// the system keeps: the field has its number.
-fn is_std_handle(name: &str, info: &StructInfo) -> bool {
-    is_std_module_name(&info.module)
-        && (info.fields.contains_key("handle") || name == "ResponseBodyWriter")
+/// What a function does with the JSON form of a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum JsonUse {
+    Write,
+    Read,
+    /// `schema` shows a form that `encode` writes or `decode_with` reads.
+    Describe,
+}
+
+fn short_name(callee: &str) -> &str {
+    callee.rsplit(['.', ':']).next().unwrap_or(callee)
 }
 
 impl Checker<'_> {
     /// Follows each generic call chain from the intrinsics of `std.json` to the
     /// call that fixes the type, and reports a type that has no JSON form (`E1319`).
     pub(super) fn check_generic_json_bindings(&mut self) {
-        const SERDE_INTRINSICS: [&str; 3] = [
-            "aic_json_serde_encode_intrinsic",
-            "aic_json_serde_decode_intrinsic",
-            "aic_json_serde_schema_intrinsic",
-        ];
-        let short_name = |callee: &str| -> String {
-            let name = callee.rsplit("::").next().unwrap_or(callee);
-            name.rsplit('.').next().unwrap_or(callee).to_string()
-        };
-        let mut required: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut required: BTreeMap<String, BTreeSet<(JsonUse, String)>> = BTreeMap::new();
         for site in &self.generic_call_sites {
-            if SERDE_INTRINSICS.contains(&short_name(&site.callee).as_str()) {
-                required
-                    .entry(site.callee.clone())
-                    .or_default()
-                    .insert("T".to_string());
+            let name = short_name(&site.callee);
+            if let Some((_, json_use)) = JSON_INTRINSICS.iter().find(|(it, _)| *it == name) {
+                let params = required.entry(site.callee.clone()).or_default();
+                params.insert((*json_use, "T".to_string()));
             }
         }
         if required.is_empty() {
             return;
         }
         let sites = std::mem::take(&mut self.generic_call_sites);
+        let scope = std::mem::take(&mut self.type_params_in_scope);
+        let bounds = std::mem::take(&mut self.type_param_bounds_in_scope);
+        let equal = std::mem::take(&mut self.equal_types_in_scope);
         loop {
-            let mut changed = false;
+            let mut found = Vec::new();
             for site in &sites {
-                let Some(caller) = site.caller.as_ref() else {
+                let (Some(caller), Some(params)) = (&site.caller, required.get(&site.callee))
+                else {
                     continue;
                 };
-                let Some(callee_params) = required.get(&site.callee).cloned() else {
-                    continue;
-                };
-                for param in callee_params {
-                    let Some(bound) = site.bindings.get(&param) else {
+                self.enter_scope_of(site);
+                for (json_use, param) in params {
+                    let Some(bound) = self.binding_at(site, param) else {
                         continue;
                     };
-                    let mut reached = BTreeSet::new();
-                    self.json_blocking_component(
-                        bound,
-                        &site.caller_type_params,
-                        &mut BTreeSet::new(),
-                        &mut reached,
-                    );
-                    for type_param in reached {
-                        if required
-                            .entry(caller.clone())
-                            .or_default()
-                            .insert(type_param)
-                        {
-                            changed = true;
-                        }
-                    }
+                    let (_, needs) = self.json_gap(*json_use, &bound);
+                    let new = needs.params.into_iter().map(|param| (*json_use, param));
+                    let known = required.get(caller);
+                    let new = new.filter(|it| known.is_none_or(|known| !known.contains(it)));
+                    found.extend(new.map(|it| (caller.clone(), it)));
                 }
             }
-            if !changed {
+            if found.is_empty() {
                 break;
+            }
+            for (caller, param) in found {
+                required.entry(caller).or_default().insert(param);
             }
         }
         for site in &sites {
-            let Some(callee_params) = required.get(&site.callee) else {
-                continue;
-            };
-            for param in callee_params {
-                let Some(bound) = site.bindings.get(param) else {
-                    continue;
-                };
-                let Some(component) = self.json_blocking_component(
-                    bound,
-                    &site.caller_type_params,
-                    &mut BTreeSet::new(),
-                    &mut BTreeSet::new(),
-                ) else {
-                    continue;
-                };
-                let callee = short_name(&site.callee);
-                let detail = if component == *bound {
-                    String::new()
-                } else {
-                    format!(", which contains '{component}'")
-                };
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E1319",
-                        format!(
-                            "'{}' needs a JSON-serializable type for type parameter '{}', found '{}'{}",
-                            callee, param, bound, detail
-                        ),
-                        &site.file,
-                        site.span,
-                    )
-                    .with_help(
-                        HELP,
-                    ),
-                );
+            self.enter_scope_of(site);
+            for (json_use, param) in required.get(&site.callee).into_iter().flatten() {
+                if let Some(bound) = self.binding_at(site, param) {
+                    self.check_json_binding(site, *json_use, param, &bound);
+                }
             }
         }
+        self.type_params_in_scope = scope;
+        self.type_param_bounds_in_scope = bounds;
+        self.equal_types_in_scope = equal;
         self.generic_call_sites = sites;
     }
 
-    /// The first part of `ty` without a JSON form: `ty` itself, a field, a payload,
-    /// an element of a tuple or a borrowed value. The type parameters in
-    /// `type_params` go into `reached` instead.
-    fn json_blocking_component(
-        &self,
-        ty: &str,
-        type_params: &BTreeSet<String>,
-        seen: &mut BTreeSet<String>,
-        reached: &mut BTreeSet<String>,
-    ) -> Option<String> {
+    /// Why JSON has no form for `ty`, and what the form needs.
+    fn json_gap(&self, json_use: JsonUse, ty: &str) -> (Option<String>, CoreNeeds) {
         let ty = self.normalize_type(ty);
-        if type_params.contains(&ty) {
-            reached.insert(ty);
-            return None;
-        }
-        if !seen.insert(ty.clone()) {
-            return None;
-        }
-        let base = base_type_name(&ty);
-        let short = Self::unqualified_name(base);
-        let (structure, choice) = match base.rsplit_once('.') {
-            Some((module, name)) => {
-                let key = (module.to_string(), name.to_string());
-                (
-                    self.resolution.module_struct_infos.get(&key),
-                    self.resolution.module_enum_infos.get(&key),
-                )
-            }
-            None => (
-                self.resolution.structs.get(base),
-                self.resolution.enums.get(base),
-            ),
-        };
-        if matches!(base, "Fn" | "Async" | "Vec" | "std.vec.Vec")
-            || parse_dyn_trait_name(base).is_some()
-            || structure.is_some_and(|info| is_std_handle(short, info))
-        {
-            return Some(ty);
-        }
-        // In JSON a box is the value in it.
-        let is_transparent =
-            matches!(base, "Tuple" | "Ref" | "RefMut") || self.box_contents(&ty).is_some();
-        let parts = if is_transparent {
-            extract_generic_args(&ty).unwrap_or_default()
-        } else {
-            let (generics, parts): (&[String], Vec<_>) = match (structure, choice) {
-                (Some(info), _) => (&info.generics, info.fields.values().collect()),
-                (None, Some(info)) => (&info.generics, info.variants.values().flatten().collect()),
-                (None, None) => return None,
+        let gap = |core| {
+            let mut needs = CoreNeeds {
+                by_form: true,
+                ..CoreNeeds::default()
             };
-            let parts = parts.into_iter().map(|ty| (String::new(), *ty));
-            let parts = self.applied_parts(&ty, generics, parts);
-            parts.into_iter().map(|(_, ty)| ty).collect()
+            let gap = self.core_gap(core, &ty, &mut needs, &mut BTreeSet::new());
+            (gap, needs)
         };
-        let mut first = None;
-        for part in &parts {
-            let found = self.json_blocking_component(part, type_params, seen, reached);
-            first = first.or(found);
+        match json_use {
+            JsonUse::Read => gap(CoreTrait::Deserialize),
+            JsonUse::Write => gap(CoreTrait::Serialize),
+            JsonUse::Describe => {
+                let written = gap(CoreTrait::Serialize);
+                if written.0.is_none() {
+                    return written;
+                }
+                let read = gap(CoreTrait::Deserialize);
+                if read.0.is_none() {
+                    read
+                } else {
+                    written
+                }
+            }
         }
-        first
+    }
+
+    fn check_json_binding(
+        &mut self,
+        site: &GenericCallSite,
+        json_use: JsonUse,
+        param: &str,
+        bound: &str,
+    ) {
+        let base = self.normalize_type(bound);
+        if matches!(base_type_name(&base), "Ref" | "RefMut") {
+            // `E1332` reports a reference as a type argument.
+            return;
+        }
+        let (gap, needs) = self.json_gap(json_use, bound);
+        let Some(reason) = gap else {
+            // `schema` runs no method.
+            if json_use != JsonUse::Describe {
+                self.record_core_methods(site, &needs);
+            }
+            return;
+        };
+        let detail = match needs.blocked_by {
+            Some(part) if part != self.normalize_type(bound) => {
+                format!(", which contains '{part}'")
+            }
+            _ => String::new(),
+        };
+        let message = format!(
+            "'{}' needs a JSON-serializable type for type parameter '{param}', found '{bound}'{detail}",
+            short_name(&site.callee),
+        );
+        self.diagnostics
+            .push(Diagnostic::error("E1319", message, &site.file, site.span).with_help(reason));
     }
 }

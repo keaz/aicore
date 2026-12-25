@@ -2502,7 +2502,9 @@ impl<'a> Checker<'a> {
             self.diagnostics.push(diag);
             return;
         }
-        if !rendered_path.contains('.') {
+        if let Some(reason) = self.missing_core_member(rendered_path) {
+            diag = diag.with_help(reason);
+        } else if !rendered_path.contains('.') {
             let mut candidates = self
                 .resolution
                 .visible_functions
@@ -9358,7 +9360,11 @@ impl<'a> Checker<'a> {
                         self.call_symbols.remove(&expr.node);
                         self.call_type_args.remove(&expr.node);
                         let _ = self.use_core_trait(core, ty, contract_mode, expr.span);
-                        self.rewrite_core_call(core, base, others, expr);
+                        if core == CoreTrait::Deserialize {
+                            self.rewrite_from_json_call(ty, base, expr);
+                        } else {
+                            self.rewrite_core_call(core, base, others, expr);
+                        }
                     }
                     return ret_ty;
                 }

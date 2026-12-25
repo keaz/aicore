@@ -420,6 +420,7 @@ fn json_err_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 
@@ -557,6 +558,7 @@ fn json_err_code(err: JsonError) -> Int {
         InvalidString => 5,
         InvalidInput => 6,
         Internal => 7,
+        UnknownVariant(_) => 8,
     }
 }
 

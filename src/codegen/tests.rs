@@ -418,11 +418,22 @@ fn from_json(value: JsonValue) -> Result[Person, JsonError] {
 }
 "#;
     let llvm = llvm_of(src);
-    for name in ["@aic_to_json(", "@aic_from_json("] {
+    for (name, helper) in [
+        ("@aic_to_json(", "@aic_json_encode_"),
+        ("@aic_from_json(", "@aic_json_decode_"),
+    ] {
         let block = find_define_block(&llvm, name);
-        assert!(block.contains("@aic_rt_json_"), "{name}:\n{block}");
+        assert!(block.contains(helper), "{name}:\n{block}");
         assert!(!block.contains("retain"), "{name} shares:\n{block}");
     }
+    let mut helpers = 0;
+    for block in llvm.split("\ndefine internal i64 @aic_json_").skip(1) {
+        let block = block.split("\n}\n").next().unwrap_or(block);
+        assert!(!block.contains("retain"), "shares:\n{block}");
+        helpers += 1;
+    }
+    // One for each call, and one for each struct and enum, in both directions.
+    assert!(helpers >= 10, "{llvm}");
 }
 
 #[test]

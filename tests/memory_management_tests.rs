@@ -2950,42 +2950,6 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
-#[test]
-fn vectors_have_no_json_form() {
-    // JSON text would have to carry the address of the buffer, which keeps no
-    // reference to it.
-    let dir = tempdir().expect("tempdir");
-    let file = dir.path().join("main.aic");
-    std::fs::write(
-        &file,
-        r#"
-import std.json;
-import std.vec;
-
-struct Basket { name: String, items: Vec[String] }
-
-fn main() -> Int {
-    let direct = json.encode([1, 2, 3]);
-    let nested = json.encode(Basket { name: "a", items: ["b"] });
-    0
-}
-"#,
-    )
-    .expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
-        .arg("check")
-        .arg(&file)
-        .output()
-        .expect("run aic");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.status.code(), Some(1), "{text}");
-    assert_eq!(text.matches("error[E1319]").count(), 2, "{text}");
-}
-
 /// Programs whose guards look at other values, or change the matched one.
 const GUARDS: &str = r#"
 struct Holder { item: Option[String], n: Int }
@@ -4911,6 +4875,7 @@ fn error_name(e: JsonError) -> String {
         InvalidString => "InvalidString",
         InvalidInput => "InvalidInput",
         Internal => "Internal",
+        UnknownVariant(text) => text,
     }
 }
 
@@ -4972,14 +4937,14 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#,
         &[
-            "{\"tag\":1,\"value\":{\"0\":2,\"1\":{\"tag\":1,\"value\":{\"0\":1,\"1\":{\"tag\":1,\"value\":{\"0\":0,\"1\":{\"tag\":0,\"value\":null}}}}}}}",
+            "{\"tag\":\"Cons\",\"value\":{\"0\":2,\"1\":{\"tag\":\"Cons\",\"value\":{\"0\":1,\"1\":{\"tag\":\"Cons\",\"value\":{\"0\":0,\"1\":{\"tag\":\"Nil\",\"value\":null}}}}}}}",
             "1770",
             "error InvalidInput",
             "((((.n8.)n4(.n9.))n2((.n10.)n5(.n11.)))n1(((.n12.)n6(.n13.))n3((.n14.)n7(.n15.))))",
             "((((.n8.)n4(.n9.))n2((.n10.)n5(.n11.)))n1(((.n12.)n6(.n13.))n3((.n14.)n7(.n15.))))",
-            "{\"kind\":\"enum\",\"name\":\"List\",\"tag_encoding\":\"indexed\",\"variants\":[{\"name\":\"Nil\",\"tag\":0,\"payload\":null},{\"name\":\"Cons\",\"tag\":1,\"payload\":{\"kind\":\"struct\",\"name\":\"Tuple[Int, Box[List]]\",\"fields\":[{\"name\":\"0\",\"type\":{\"kind\":\"int\"}},{\"name\":\"1\",\"type\":{\"kind\":\"ref\",\"name\":\"List\"}}]}}]}",
+            "{\"kind\":\"enum\",\"name\":\"List\",\"tag_encoding\":\"name\",\"variants\":[{\"name\":\"Nil\",\"payload\":null},{\"name\":\"Cons\",\"payload\":{\"kind\":\"struct\",\"name\":\"Tuple[Int, Box[List]]\",\"fields\":[{\"name\":\"0\",\"type\":{\"kind\":\"int\"}},{\"name\":\"1\",\"type\":{\"kind\":\"ref\",\"name\":\"List\"}}]}}]}",
             "{\"a\":4,\"b\":\"x\",\"c\":null}",
-            "{\"last\":4,\"rest\":{\"tag\":1,\"value\":{\"last\":3,\"rest\":{\"tag\":0,\"value\":null},\"tag\":{\"id\":2}}},\"tag\":{\"id\":1}}",
+            "{\"last\":4,\"rest\":{\"tag\":\"Some\",\"value\":{\"last\":3,\"rest\":{\"tag\":\"None\",\"value\":null},\"tag\":{\"id\":2}}},\"tag\":{\"id\":1}}",
             "tags 1 4",
             "drop 1",
             "drop 2",

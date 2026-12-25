@@ -183,6 +183,7 @@ fn map_json_error(err: JsonError) -> ConfigError {
         InvalidNumber => cfg_invalid_value(),
         InvalidString => cfg_invalid_value(),
         InvalidInput => cfg_invalid_input(),
+        UnknownVariant(_) => cfg_invalid_value(),
         Internal => cfg_io(),
     }
 }

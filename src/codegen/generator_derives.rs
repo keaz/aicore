@@ -13,6 +13,17 @@ fn declared_name(repr: &str) -> String {
     written(without_module(base_type_name(repr))).into_owned()
 }
 
+/// Whether the variant is one like `Play { card: Card }`. Its payload is a struct whose
+/// name is not in the source.
+pub(super) fn has_named_fields(layout: &EnumLayoutType, variant: &EnumVariantType) -> bool {
+    let Some(LType::Struct(payload)) = &variant.payload else {
+        return false;
+    };
+    let base = without_module(base_type_name(&layout.repr));
+    let fields = crate::ast::struct_variant_payload_name(base, &variant.name);
+    without_module(base_type_name(&payload.repr)) == fields
+}
+
 impl Generator<'_> {
     pub(super) fn is_derived(&self, core: CoreTrait, ty: &LType) -> bool {
         let repr = match ty {
@@ -84,12 +95,8 @@ impl Generator<'_> {
                 return;
             };
             let part = this.push_part(&ty, "%v", index + 1, lines);
-            let fields =
-                crate::ast::struct_variant_payload_name(without_module(base), &variant.name);
             match payload_ty {
-                LType::Struct(payload)
-                    if without_module(base_type_name(&payload.repr)) == fields =>
-                {
+                LType::Struct(payload) if has_named_fields(layout, variant) => {
                     this.push_debug_fields(&variant.name, payload, &part, lines);
                 }
                 _ if tuples.get(index) == Some(&true) => {

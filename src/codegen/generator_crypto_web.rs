@@ -1901,8 +1901,7 @@ impl<'a> Generator<'a> {
         let out_tag_i32 = self.new_temp();
         fctx.lines
             .push(format!("  {} = trunc i64 {} to i32", out_tag_i32, out_tag));
-        let ok_payload =
-            self.build_no_payload_enum_with_tag(&ok_layout, &out_tag_i32, span, fctx)?;
+        let ok_payload = self.build_no_payload_enum_with_tag(&ok_layout, &out_tag_i32, fctx);
         self.wrap_http_result(&result_ty, ok_payload, &err, span, fctx)
     }
 

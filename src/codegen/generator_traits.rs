@@ -31,7 +31,7 @@ const HASH_SEED: u64 = 0x243F_6A88_85A3_08D3;
 /// runtime.
 const MAP_SEEDS: &str = "[2 x i64]* @aic_rt_map_seeds";
 /// The text that `debug()` builds, `AicRtText` in the runtime.
-const TEXT_TYPE: &str = "{ i8*, i64, i64 }";
+pub(super) const TEXT_TYPE: &str = "{ i8*, i64, i64 }";
 
 /// Who asks for a hash.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,10 +59,10 @@ entry:
 }";
 
 /// The items of a `Vec`, or of a `Deque` in the order of its queue.
-struct Items {
-    ty: LType,
-    len: String,
-    ptr: String,
+pub(super) struct Items {
+    pub(super) ty: LType,
+    pub(super) len: String,
+    pub(super) ptr: String,
     /// Pointer and length of `front`, which holds its items in reverse.
     front: Option<(String, String)>,
 }
@@ -77,7 +77,7 @@ fn is_deque_type(ty: &LType) -> bool {
         && is_named(ty, "Deque")
 }
 
-fn is_named(ty: &LType, name: &str) -> bool {
+pub(super) fn is_named(ty: &LType, name: &str) -> bool {
     let repr = match ty {
         LType::Struct(layout) => &layout.repr,
         LType::Enum(layout) => &layout.repr,
@@ -87,7 +87,7 @@ fn is_named(ty: &LType, name: &str) -> bool {
 }
 
 /// The parts of a struct or tuple, with their index in the LLVM value.
-fn field_parts(layout: &StructLayoutType) -> Vec<(usize, LType)> {
+pub(super) fn field_parts(layout: &StructLayoutType) -> Vec<(usize, LType)> {
     let fields = layout.fields.iter().enumerate();
     fields
         .map(|(index, field)| (index, field.ty.clone()))
@@ -95,7 +95,7 @@ fn field_parts(layout: &StructLayoutType) -> Vec<(usize, LType)> {
 }
 
 /// The payloads of an enum by variant.
-fn payload_parts(layout: &EnumLayoutType) -> Vec<(usize, LType)> {
+pub(super) fn payload_parts(layout: &EnumLayoutType) -> Vec<(usize, LType)> {
     let variants = layout.variants.iter().enumerate();
     variants
         .filter_map(|(index, variant)| Some((index, variant.payload.clone()?)))
@@ -133,11 +133,7 @@ impl<'a> Generator<'a> {
                 if core == CoreTrait::Eq {
                     return Some(result);
                 }
-                self.type_module_stack
-                    .push(crate::core_traits::MODULE.to_string());
-                let ty = self.parse_type_repr("Ordering", span);
-                self.type_module_stack.pop();
-                let ty = ty?;
+                let ty = self.type_of_module(core.module(), "Ordering", span)?;
                 let repr = result.repr?;
                 let (tag, wide, ordering) = (self.new_temp(), self.new_temp(), self.new_temp());
                 fctx.lines.extend([
@@ -165,6 +161,15 @@ impl<'a> Generator<'a> {
                 let function = self.text_fn(CoreTrait::Debug, &value.ty);
                 Some(self.gen_text_call(&function, &value, fctx))
             }
+            CoreTrait::Serialize => {
+                let result = "Result[JsonValue, JsonError]";
+                let ty = self.type_of_module(core.module(), result, span)?;
+                self.gen_to_json(&value, &ty, span, fctx)
+            }
+            CoreTrait::Deserialize => {
+                self.refuse_core(core, &value.ty);
+                None
+            }
             CoreTrait::Clone => {
                 if !self.clone_runs_code(&value.ty) {
                     return Some(self.share_value(value, fctx));
@@ -178,6 +183,19 @@ impl<'a> Generator<'a> {
                 Some(self.temp_value(copy, fctx))
             }
         }
+    }
+
+    /// A type as the module `module` of `std` names it.
+    fn type_of_module(
+        &mut self,
+        module: &str,
+        repr: &str,
+        span: crate::span::Span,
+    ) -> Option<LType> {
+        self.type_module_stack.push(module.to_string());
+        let ty = self.parse_type_repr(repr, span);
+        self.type_module_stack.pop();
+        ty
     }
 
     /// A comparison operator on operands that are not numbers or strings.
@@ -273,7 +291,7 @@ impl<'a> Generator<'a> {
 
     /// Calls the method of the program for values of `ty`, if there is one. A
     /// method that keeps its argument gets a reference of its own to the data.
-    fn push_core_method(
+    pub(super) fn push_core_method(
         &mut self,
         core: CoreTrait,
         ty: &LType,
@@ -309,7 +327,7 @@ impl<'a> Generator<'a> {
     }
 
     /// The type of the result of a method that [`core_impl`](Self::core_impl) found.
-    fn core_impl_ret(&mut self, method: &ir::CallTypeArgs) -> Option<LType> {
+    pub(super) fn core_impl_ret(&mut self, method: &ir::CallTypeArgs) -> Option<LType> {
         if method.types.is_empty() {
             let sig = self.fn_sigs_by_symbol.get(&method.callee);
             return sig.map(|sig| sig.ret.clone());
@@ -446,7 +464,10 @@ impl<'a> Generator<'a> {
             CoreTrait::Ord => ("i64", format!("{llvm_ty} %v, {llvm_ty} %w")),
             CoreTrait::Hash => ("i64", format!("{llvm_ty} %v")),
             CoreTrait::Debug => ("void", format!("{llvm_ty} %v, i8* %text")),
-            CoreTrait::Clone | CoreTrait::Display => (llvm_ty.as_str(), format!("{llvm_ty} %v")),
+            CoreTrait::Clone
+            | CoreTrait::Display
+            | CoreTrait::Serialize
+            | CoreTrait::Deserialize => (llvm_ty.as_str(), format!("{llvm_ty} %v")),
         };
         let mut lines = vec![
             format!("define internal {ret} @{name}({params}) {{"),
@@ -459,6 +480,8 @@ impl<'a> Generator<'a> {
             CoreTrait::Hash => self.push_hash_body(ty, hash_use, &mut lines),
             CoreTrait::Debug => self.push_debug_body(ty, &mut lines),
             CoreTrait::Clone | CoreTrait::Display => self.push_clone_body(ty, &mut lines),
+            // They have functions of their own (`generator_json_write.rs`).
+            CoreTrait::Serialize | CoreTrait::Deserialize => self.refuse_core(core, ty),
         }
         lines.push("}".to_string());
         self.deferred_fn_defs.push(lines);
@@ -559,7 +582,7 @@ impl<'a> Generator<'a> {
 
     /// The types of the parts of a value, also of what is in its boxes and
     /// vectors.
-    fn parts_of(&mut self, ty: &LType) -> Vec<LType> {
+    pub(super) fn parts_of(&mut self, ty: &LType) -> Vec<LType> {
         if let Some(contents) = self.box_contents(ty) {
             return vec![contents];
         }
@@ -657,7 +680,12 @@ impl<'a> Generator<'a> {
     }
 
     /// The value in a box.
-    fn push_contents(&mut self, contents: &LType, value: &str, lines: &mut Vec<String>) -> String {
+    pub(super) fn push_contents(
+        &mut self,
+        contents: &LType,
+        value: &str,
+        lines: &mut Vec<String>,
+    ) -> String {
         if *contents == LType::Unit {
             return default_value(contents);
         }
@@ -1165,7 +1193,7 @@ impl<'a> Generator<'a> {
     }
 
     /// Calls `aic_rt_text_<name>(%text, args)`.
-    fn push_text_call(&mut self, name: &str, args: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_text_call(&mut self, name: &str, args: &str, lines: &mut Vec<String>) {
         let params = match name {
             "add" => ", i8*, i64",
             "add_int" => ", i128, i64",
@@ -1184,7 +1212,7 @@ impl<'a> Generator<'a> {
         lines.push(format!("  call void @aic_rt_text_{name}(i8* %text{args})"));
     }
 
-    fn text_constant(&mut self, text: &str) -> String {
+    pub(super) fn text_constant(&mut self, text: &str) -> String {
         let (bytes, size) = escape_c_string_bytes(text);
         let name = format!("@.debug.{}", self.string_counter);
         self.string_counter += 1;
@@ -1262,7 +1290,7 @@ impl<'a> Generator<'a> {
             let value = self.push_contents(&contents, "%v", lines);
             self.push_debug(&contents, &value, lines);
         } else if let Some(items) = self.push_items(ty, "%v", lines) {
-            self.push_debug_list(&items, ["[", "]"], lines, |this, item, lines| {
+            self.push_text_list(&items, ["[", ", ", "]"], lines, |this, item, lines| {
                 this.push_debug(&items.ty, item, lines);
             });
         } else if is_named(ty, "Map") {
@@ -1292,20 +1320,22 @@ impl<'a> Generator<'a> {
         lines.push("  ret void".to_string());
     }
 
-    fn push_debug_list(
+    /// The texts are those before, between and after the items.
+    pub(super) fn push_text_list(
         &mut self,
         items: &Items,
-        [open, close]: [&str; 2],
+        [open, comma, close]: [&str; 3],
         lines: &mut Vec<String>,
         push_item: impl FnOnce(&mut Self, &str, &mut Vec<String>),
     ) {
         self.push_text(open, lines);
         self.push_loop_start(&items.len, lines);
-        let comma = self.text_constant(", ");
+        let comma_size = comma.len();
+        let comma = self.text_constant(comma);
         let [is_first, comma_len] = std::array::from_fn(|_| self.new_temp());
         lines.extend([
             format!("  {is_first} = icmp eq i64 %index, 0"),
-            format!("  {comma_len} = select i1 {is_first}, i64 0, i64 2"),
+            format!("  {comma_len} = select i1 {is_first}, i64 0, i64 {comma_size}"),
         ]);
         self.push_text_call("add", &format!("i8* {comma}, i64 {comma_len}"), lines);
         let item = self.push_item(items, lines);
@@ -1326,7 +1356,7 @@ impl<'a> Generator<'a> {
             return;
         };
         self.push_owned_value(&entries_ty, &entries, lines);
-        self.push_debug_list(&items, ["{", "}"], lines, |this, item, lines| {
+        self.push_text_list(&items, ["{", ", ", "}"], lines, |this, item, lines| {
             let key = this.push_part(&items.ty, item, 0, lines);
             this.push_debug(&entry.fields[0].ty, &key, lines);
             if values {
@@ -1471,7 +1501,12 @@ impl<'a> Generator<'a> {
         ])
     }
 
-    fn push_items(&mut self, ty: &LType, value: &str, lines: &mut Vec<String>) -> Option<Items> {
+    pub(super) fn push_items(
+        &mut self,
+        ty: &LType,
+        value: &str,
+        lines: &mut Vec<String>,
+    ) -> Option<Items> {
         let LType::Struct(layout) = ty else {
             return None;
         };
@@ -1537,7 +1572,7 @@ impl<'a> Generator<'a> {
 
     /// Starts the loop of a function, which has at most one: `%index` goes from
     /// 0 to `len`.
-    fn push_loop_start(&mut self, len: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_loop_start(&mut self, len: &str, lines: &mut Vec<String>) {
         lines.extend([
             "  %index_slot = alloca i64".to_string(),
             "  store i64 0, i64* %index_slot".to_string(),
@@ -1550,7 +1585,7 @@ impl<'a> Generator<'a> {
         ]);
     }
 
-    fn push_loop_end(&mut self, lines: &mut Vec<String>) {
+    pub(super) fn push_loop_end(&mut self, lines: &mut Vec<String>) {
         lines.extend(
             [
                 "  %next_index = add i64 %index, 1",
@@ -1624,7 +1659,7 @@ impl<'a> Generator<'a> {
     }
 
     /// The entries of a map as a new `Vec[MapEntry[K, V]]`, in its order.
-    fn push_map_entries(
+    pub(super) fn push_map_entries(
         &mut self,
         ty: &LType,
         map: &str,

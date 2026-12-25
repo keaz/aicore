@@ -30,6 +30,9 @@ enum JsonError {
     InvalidInput,
     /// `Internal` enum variant.
     Internal,
+    /// The tag of an enum names no variant. The text has the name and the variants, as in
+    /// `unknown variant 'Cirle', expected 'Circle' or 'Square'`.
+    UnknownVariant(String),
 }
 
 /// `JsonKind` is a `enum` in `std.json`.
@@ -51,6 +54,80 @@ enum JsonKind {
     ArrayValue,
     /// `ObjectValue` enum variant.
     ObjectValue,
+}
+
+/// How JSON shows a type. `encode` uses an `impl` for the type and for each part of a value.
+///
+/// Numbers, `Bool`, `Char`, `String`, `()` and `JsonValue` have the trait, and so do `Vec`, `Option`,
+/// `Result`, tuples, `Box` and `Map[String, V]` when their parts have it. `#[derive(Serialize)]`
+/// gives a struct or an enum the form of its parts:
+///
+/// - a struct is an object with its fields, sorted by name;
+/// - an enum is `{"tag":"Name","value":..}`, with `null` for a variant without a value;
+/// - a `Vec` is an array, and a map is an object in the order of its keys.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+///
+/// struct Celsius { degrees: Float }
+///
+/// impl Serialize[Celsius] {
+///     fn to_json(self: Celsius) -> Result[JsonValue, JsonError] {
+///         Ok(encode_float(self.degrees))
+///     }
+/// }
+///
+/// #[derive(Serialize)]
+/// struct Reading { place: String, value: Celsius }
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     let reading = Reading { place: "roof", value: Celsius { degrees: 21.5 } };
+///     match reading.to_json() {
+///         Ok(json) => println_str(json.raw),
+///         Err(_) => (),
+///     };
+///     0
+/// }
+/// ```
+trait Serialize[T] {
+    /// The value as JSON.
+    fn to_json(self: T) -> Result[JsonValue, JsonError];
+}
+
+/// How to read a type from JSON. `decode_with` uses an `impl` for the type and for each part of it.
+///
+/// The same types as for `Serialize` have the trait. `#[derive(Deserialize)]` reads the form that a
+/// derived `Serialize` writes. An `impl` for a type is there for both traits or for none of them.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+///
+/// #[derive(Serialize, Deserialize, Eq)]
+/// enum Shape { Dot, Circle(Int) }
+///
+/// fn load(text: String) -> Result[Shape, JsonError] {
+///     Shape::from_json(parse(text)?)
+/// }
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     match load("{\"tag\": \"Circle\", \"value\": 3}") {
+///         Ok(shape) => println_bool(shape == Circle(3)),
+///         Err(_) => (),
+///     };
+///     match load("{\"tag\": \"Cirle\", \"value\": 3}") {
+///         Err(UnknownVariant(text)) => println_str(text),
+///         _ => (),
+///     };
+///     0
+/// }
+/// ```
+trait Deserialize[T] {
+    /// The value that the JSON shows.
+    fn from_json(value: JsonValue) -> Result[T, JsonError];
 }
 
 /// `JsonValue` is a `struct` in `std.json`.
@@ -641,6 +718,54 @@ fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
     Ok(values)
 }
 
+/// `array_items` in `std.json`: the items of an array.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     match parse("[1, \"two\", null]") {
+///         Ok(array) => match array_items(array) {
+///             Ok(items) => for item in items { println_str(item.raw); },
+///             Err(_) => (),
+///         },
+///         Err(_) => (),
+///     };
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// `InvalidType` if the value is no array.
+fn array_items(array: JsonValue) -> Result[Vec[JsonValue], JsonError] {
+    aic_json_from_value(array)
+}
+
+/// `array_of` in `std.json`: an array with the items.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     match array_of([encode_int(1), encode_string("two"), encode_null()]) {
+///         Ok(array) => println_str(array.raw),
+///         Err(_) => (),
+///     };
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// `InvalidJson` if the text in an item is no JSON, and `InvalidInput` if the array is nested too
+/// deep or too long.
+fn array_of(items: Vec[JsonValue]) -> Result[JsonValue, JsonError] {
+    encode(items)
+}
+
 /// `kind` in `std.json`.
 ///
 /// ## Example
@@ -657,18 +782,29 @@ fn kind(value: JsonValue) -> JsonKind {
     aic_json_kind_intrinsic(value)
 }
 
-/// `encode` in `std.json`.
+/// `encode` in `std.json`: a value of any type as JSON. A type needs no `Serialize` for it: without
+/// an `impl` it has the form of its parts, which is the one of `#[derive(Serialize)]`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `encode` with module-specific arguments.
+/// import std.io;
+/// import std.json;
+///
+/// struct Point { y: Int, x: Int }
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     match encode([Point { y: 2, x: 1 }]) {
+///         Ok(json) => println_str(json.raw),
+///         Err(_) => (),
+///     };
+///     0
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidNumber` for a `Float` that is infinite or not a number, `InvalidInput` for a value that
+/// is nested too deep or too long, and what an `impl Serialize` returns. A type without a JSON form
+/// is `E1319` when the program is checked.
 fn encode[T](value: T) -> Result[JsonValue, JsonError] {
     aic_json_serde_encode_intrinsic(value)
 }
@@ -695,24 +831,56 @@ fn encode[T](value: T) -> Result[JsonValue, JsonError] {
 ///
 /// ## Errors
 /// `MissingField` if a field is not there, `InvalidType` and `InvalidNumber` if a value has another
-/// form, and `InvalidInput` if the `invariant` of a struct is false, a key is in an object twice or
-/// the value is nested too deep. A type without a JSON form is `E1319` when the program is checked.
+/// form, `UnknownVariant` if the tag of an enum names none, `InvalidInput` if the `invariant` of a
+/// struct is false, a key is in an object twice or the value is nested too deep, and what an
+/// `impl Deserialize` returns. A type without a JSON form is `E1319` when the program is checked.
 fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError] {
     aic_json_serde_decode_intrinsic(value, marker)
 }
 
-/// `schema` in `std.json`.
+/// `aic_json_from_value` in `std.json`: `T::from_json(value)` for a type without an `impl`. The compiler
+/// calls it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `schema` with module-specific arguments.
+/// import std.json;
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Point { x: Int, y: Int }
+///
+/// fn point(json: JsonValue) -> Result[Point, JsonError] {
+///     Point::from_json(json)
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// ## Errors
+/// The same as `decode_with`.
+fn aic_json_from_value[T](value: JsonValue) -> Result[T, JsonError] {
+    let marker: Option[T] = None;
+    aic_json_serde_decode_intrinsic(value, marker)
+}
+
+/// `schema` in `std.json`: a JSON text that describes the form that `encode` writes for a type.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+///
+/// struct Point { y: Int, x: Int }
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     let marker: Option[Point] = None();
+///     match schema(marker) {
+///         Ok(text) => println_str(text),
+///         Err(_) => (),
+///     };
+///     0
+/// }
+/// ```
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// None. A type without a JSON form is `E1319` when the program is checked.
 fn schema[T](marker: Option[T]) -> Result[String, JsonError] {
     aic_json_serde_schema_intrinsic(marker)
 }

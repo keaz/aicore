@@ -1,10 +1,11 @@
-//! The core traits of `std.traits`: which built-in types have them.
+//! The core traits: those of `std.traits`, and `Serialize` and `Deserialize` of
+//! `std.json`. Which built-in types have them.
 //!
 //! The implementations for the types of the language and of `std` are rules of
 //! the compiler, because the operators must work without an import. The checker
 //! asks [`built_in`] and the declarations of the program
 //! (`Checker::core_trait_failure`); the code generator makes the functions
-//! (`codegen/generator_traits.rs`).
+//! (`codegen/generator_traits.rs`, and `codegen/generator_json_write.rs` for JSON).
 
 use std::collections::BTreeMap;
 
@@ -12,7 +13,10 @@ use crate::derive::Derives;
 use crate::ir;
 use crate::typecheck::MethodImpls;
 
+/// The module of `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`.
 pub const MODULE: &str = "std.traits";
+/// The module of `Serialize` and `Deserialize`.
+pub const JSON_MODULE: &str = "std.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CoreTrait {
@@ -22,17 +26,50 @@ pub enum CoreTrait {
     Display,
     Debug,
     Clone,
+    Serialize,
+    Deserialize,
 }
 
 impl CoreTrait {
-    pub const ALL: [CoreTrait; 6] = [
+    pub const ALL: [CoreTrait; 8] = [
         CoreTrait::Eq,
         CoreTrait::Ord,
         CoreTrait::Hash,
         CoreTrait::Display,
         CoreTrait::Debug,
         CoreTrait::Clone,
+        CoreTrait::Serialize,
+        CoreTrait::Deserialize,
     ];
+
+    /// The module that declares the trait.
+    pub fn module(self) -> &'static str {
+        if self.is_json() {
+            JSON_MODULE
+        } else {
+            MODULE
+        }
+    }
+
+    /// Whether the trait says how JSON shows a type.
+    pub fn is_json(self) -> bool {
+        matches!(self, CoreTrait::Serialize | CoreTrait::Deserialize)
+    }
+
+    /// `Deserialize` for `Serialize`, and the other way round.
+    pub fn other_json_direction(self) -> Option<Self> {
+        match self {
+            CoreTrait::Serialize => Some(CoreTrait::Deserialize),
+            CoreTrait::Deserialize => Some(CoreTrait::Serialize),
+            _ => None,
+        }
+    }
+
+    /// Whether the method has the value in front of the dot, as in `x.cmp(y)`.
+    /// `from_json` makes the value.
+    pub fn has_receiver(self) -> bool {
+        self != CoreTrait::Deserialize
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -42,6 +79,8 @@ impl CoreTrait {
             CoreTrait::Display => "Display",
             CoreTrait::Debug => "Debug",
             CoreTrait::Clone => "Clone",
+            CoreTrait::Serialize => "Serialize",
+            CoreTrait::Deserialize => "Deserialize",
         }
     }
 
@@ -53,6 +92,8 @@ impl CoreTrait {
             CoreTrait::Display => "display",
             CoreTrait::Debug => "debug",
             CoreTrait::Clone => "clone",
+            CoreTrait::Serialize => "to_json",
+            CoreTrait::Deserialize => "from_json",
         }
     }
 
@@ -66,6 +107,8 @@ impl CoreTrait {
             CoreTrait::Display => crate::ast::DISPLAY_BUILTIN,
             CoreTrait::Debug => "$debug",
             CoreTrait::Clone => "$clone",
+            CoreTrait::Serialize => "$to_json",
+            CoreTrait::Deserialize => "$from_json",
         }
     }
 
@@ -80,6 +123,12 @@ impl CoreTrait {
                 format!("fn {method}(self: {ty}) -> String")
             }
             CoreTrait::Clone => format!("fn {method}(self: {ty}) -> {ty}"),
+            CoreTrait::Serialize => {
+                format!("fn {method}(self: {ty}) -> Result[JsonValue, JsonError]")
+            }
+            CoreTrait::Deserialize => {
+                format!("fn {method}(value: JsonValue) -> Result[{ty}, JsonError]")
+            }
         }
     }
 
@@ -116,8 +165,8 @@ impl CoreImpls {
         self.methods.insert(core, methods);
     }
 
-    /// Whether the trait with the name is the one of `std.traits`. A program can have
-    /// a trait `Eq` of its own.
+    /// Whether the trait with the name is the one of `std`. A program can have a trait
+    /// `Eq` of its own.
     pub fn declares(&self, core: CoreTrait) -> bool {
         self.methods.contains_key(&core)
     }
@@ -147,9 +196,23 @@ pub enum BuiltIn {
 /// Whether the types of the language and of `std` with this name have the trait.
 /// `None` for a struct or enum whose declaration decides. `base` has no module
 /// path and no type arguments.
+///
+/// For JSON, a plain type of `std` such as `Duration` has the form of its fields.
 pub fn built_in(core: CoreTrait, base: &str) -> Option<BuiltIn> {
     use CoreTrait::{Debug, Display, Eq, Hash, Ord};
     let when = |has: bool, yes: BuiltIn| if has { yes } else { BuiltIn::No };
+    if core.is_json() {
+        match base {
+            // Any JSON text.
+            "JsonValue" => return Some(BuiltIn::Yes),
+            // An object, so the keys have to be `String`; `is_json_key` says so.
+            "Map" => return Some(BuiltIn::ByParts),
+            // Their parts are not what they stand for.
+            "Deque" | "Set" => return Some(BuiltIn::No),
+            "Bytes" | "BigInt" | "BigUInt" | "Decimal" => return None,
+            _ => {}
+        }
+    }
     Some(match base {
         "!" | "Bool" | "Char" | "String" | "Int" | "ISize" | "USize" | "UInt" | "Int8"
         | "Int16" | "Int32" | "Int64" | "Int128" | "UInt8" | "UInt16" | "UInt32" | "UInt64"
@@ -172,6 +235,11 @@ pub fn built_in(core: CoreTrait, base: &str) -> Option<BuiltIn> {
     })
 }
 
+/// Whether the keys of a map of this type can be the names in a JSON object.
+pub fn is_json_key(ty: &str) -> bool {
+    ty == "String"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +251,8 @@ mod tests {
             assert_eq!(CoreTrait::from_method(core.method()), Some(core));
             assert_eq!(CoreTrait::from_builtin(core.builtin()), Some(core));
             assert!(core.signature("P").contains(core.method()));
+            let has_self = core.signature("P").contains("self: P");
+            assert_eq!(has_self, core.has_receiver());
         }
         assert_eq!(CoreTrait::from_name("Show"), None);
     }
@@ -206,5 +276,21 @@ mod tests {
         assert_eq!(built_in(CoreTrait::Clone, "Map"), Some(BuiltIn::No));
         assert_eq!(built_in(CoreTrait::Eq, "Box"), Some(BuiltIn::ByParts));
         assert_eq!(built_in(CoreTrait::Display, "Box"), Some(BuiltIn::No));
+    }
+
+    #[test]
+    fn json_has_lists_and_objects_and_the_parts_of_plain_types() {
+        for core in [CoreTrait::Serialize, CoreTrait::Deserialize] {
+            for base in ["Vec", "Map", "Option", "Tuple"] {
+                assert_eq!(built_in(core, base), Some(BuiltIn::ByParts), "{base}");
+            }
+            for base in ["Int128", "Float32", "()", "JsonValue"] {
+                assert_eq!(built_in(core, base), Some(BuiltIn::Yes), "{base}");
+            }
+            for base in ["Set", "Deque", "Fn", "Ref"] {
+                assert_eq!(built_in(core, base), Some(BuiltIn::No), "{base}");
+            }
+            assert_eq!(built_in(core, "Decimal"), None);
+        }
     }
 }
