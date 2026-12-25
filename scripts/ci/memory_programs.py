@@ -222,7 +222,7 @@ PANICS = {
 }
 
 # Runs a case in a task of its own, which is where a panic ends.
-GUARDED = '''fn guarded(work: Fn() -> ()) -> () effects { io } capabilities { io } {
+GUARDED = '''fn guarded(work: Fn() -> () effects { io, env, concurrency }) -> () effects { io } capabilities { io } {
 let _ = env.set("AIC_FUZZ_PANIC", "1");
 match try_spawn(work) { Ok(task) => match join_value(task) { Ok(_) => (), Err(Panic) => println_str("panic"), Err(_) => println_str("no result") }, Err(_) => println_str("no task") }
 }
