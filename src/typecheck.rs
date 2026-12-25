@@ -50,6 +50,7 @@ mod projections;
 mod quantifiers;
 mod references;
 mod states;
+mod struct_values;
 mod supertraits;
 mod trait_methods;
 mod unused_results;
@@ -349,6 +350,9 @@ impl PendingLet<'_> {
     /// Whether this `let` is one step of a destructuring `let`, and the value
     /// that it reads has no complete type. The `let` of that value reports it.
     fn is_part_of_open_value(&self, scope: &BTreeMap<String, String>) -> bool {
+        if let ir::ExprKind::Match { expr, .. } = &self.expr.kind {
+            return crate::ast::is_whole_value_of_let(expr);
+        }
         let mut value = self.expr;
         while let ir::ExprKind::FieldAccess { base, .. } = &value.kind {
             value = base;
@@ -798,6 +802,7 @@ struct Checker<'a> {
     dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
     constants: constants::Constants,
     constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
+    struct_values: struct_values::StructValues,
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
     /// The module in the path of each function that is used as a value.
     modules_of_values: BTreeMap<ir::NodeId, String>,
@@ -1612,6 +1617,7 @@ impl<'a> Checker<'a> {
             dyn_calls: BTreeMap::new(),
             constants: Default::default(),
             constant_values: BTreeMap::new(),
+            struct_values: Default::default(),
             value_symbols: BTreeMap::new(),
             modules_of_values: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
@@ -1891,11 +1897,11 @@ impl<'a> Checker<'a> {
                             .entry((*start).clone())
                             .or_insert_with(|| InfiniteType {
                                 path: next_path.join(" -> "),
-                                fix: part_text(
-                                    part,
-                                    &box_named_type(ty, &start.1),
-                                    declarations[&node].is_enum,
-                                ),
+                                fix: match box_named_type(ty, &start.1) {
+                                    // Nobody writes the name of the field `0`.
+                                    ty if part.starts_with(|c: char| c.is_ascii_digit()) => ty,
+                                    ty => part_text(part, &ty, declarations[&node].is_enum),
+                                },
                             });
                         continue;
                     }
@@ -3530,11 +3536,12 @@ impl<'a> Checker<'a> {
     ) -> Option<crate::const_eval::ConstValue> {
         use crate::const_eval;
         let slot_kind = const_eval::NumKind::from_type_name(&self.normalize_type(&pending.slot_ty));
-        let result = {
-            let mut lookup = |expr: &ir::Expr| self.look_up_constant(expr, &BTreeMap::new(), stack);
+        let result = self.outside_invariants(|checker| {
+            let mut lookup =
+                |expr: &ir::Expr| checker.look_up_constant(expr, &BTreeMap::new(), stack);
             const_eval::eval_expr(&pending.expr, slot_kind, &mut lookup)
-        }
-        .and_then(|value| match value {
+        });
+        let result = result.and_then(|value| match value {
             Some(value) => const_eval::fit_to_slot(value, slot_kind, pending.expr.span).map(Some),
             None => Ok(None),
         });
@@ -3604,6 +3611,15 @@ impl<'a> Checker<'a> {
                 self.validate_compile_time_expr(context, lhs);
                 self.validate_compile_time_expr(context, rhs);
             }
+            ir::ExprKind::Call { callee, args, .. } if self.names_tuple_struct(callee) => {
+                for arg in args {
+                    self.validate_compile_time_expr(context, arg);
+                }
+            }
+            // `HTTP.0`, the field of a tuple struct.
+            ir::ExprKind::FieldAccess { base, field } if field.parse::<usize>().is_ok() => {
+                self.validate_compile_time_expr(context, base);
+            }
             ir::ExprKind::Call { .. } => {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -3612,7 +3628,9 @@ impl<'a> Checker<'a> {
                         self.file,
                         expr.span,
                     )
-                    .with_help("use literals, operators, and other constants only"),
+                    .with_help(
+                        "use literals, operators, other constants, and tuple structs of them only",
+                    ),
                 );
             }
             _ => {
@@ -3620,7 +3638,7 @@ impl<'a> Checker<'a> {
                     Diagnostic::error(
                         "E1287",
                         format!(
-                            "{} only supports literals, unary/binary operators, and const references",
+                            "{} only supports literals, unary/binary operators, const references, and tuple structs of them",
                             context
                         ),
                         self.file,
@@ -5750,6 +5768,7 @@ impl<'a> Checker<'a> {
             let mut resolved = inv.clone();
             ir::resolve_invariant_self(&mut resolved, &field_names);
             let inv = &resolved;
+            self.record_invariant(&strukt.name, inv);
             let mut locals = BTreeMap::new();
             for field in &strukt.fields {
                 locals.insert(
@@ -6006,8 +6025,8 @@ impl<'a> Checker<'a> {
                                 Diagnostic::error(
                                     "E1204",
                                     format!(
-                                        "let binding '{}' expected type '{}', found '{}'",
-                                        name, ann_ty, expr_ty
+                                        "{} expected type '{ann_ty}', found '{expr_ty}'",
+                                        let_binding_text(name)
                                     ),
                                     self.file,
                                     if is_effect { expr.span } else { *span },
@@ -6021,7 +6040,7 @@ impl<'a> Checker<'a> {
                                 self.file,
                                 *span,
                                 &inferred_ty,
-                                &format!("let binding '{}'", name),
+                                &let_binding_text(name),
                             );
                             inferred_ty
                         } else {
@@ -6340,13 +6359,13 @@ impl<'a> Checker<'a> {
                 self.close_open_calls(pending.expr);
                 return;
             }
-            let (binding, help) = if is_destructured_temporary(&pending.name) {
+            let (binding, help) = if is_value_of_let_pattern(&pending.name) {
                 let example = match final_ty.as_str() {
                     "<?>" => "Type".to_string(),
                     ty => ty.replace("<?>", "Int"),
                 };
                 (
-                    "the value of this `let` pattern".to_string(),
+                    let_binding_text(&pending.name),
                     format!(
                         "write the type after the whole pattern, for example \
                          `let <pattern>: {example} = ...;`"
@@ -6354,7 +6373,7 @@ impl<'a> Checker<'a> {
                 )
             } else {
                 (
-                    format!("let binding '{}'", pending.name),
+                    let_binding_text(&pending.name),
                     "add an explicit type annotation on the binding".to_string(),
                 )
             };
@@ -10214,6 +10233,8 @@ impl<'a> Checker<'a> {
                                 contract_mode,
                             );
                         }
+                        // The hidden variable of a `let` pattern has the error.
+                        Err(_) if crate::ast::is_whole_value_of_let(scrutinee) => {}
                         Err((arm, name, ty)) if !self.has_open_call(scrutinee) => {
                             let open = OpenCall {
                                 code: "E1204",
@@ -13268,7 +13289,7 @@ impl<'a> Checker<'a> {
                         "<?>".to_string()
                     }
                 } else {
-                    self.diagnostics.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         "E1230",
                         format!(
                             "arithmetic operator '{}' requires matching integer or float operands, found '{}' and '{}'",
@@ -13276,7 +13297,8 @@ impl<'a> Checker<'a> {
                         ),
                         self.file,
                         span,
-                    ));
+                    );
+                    self.diagnostics.push(self.with_numbers_in(lhs, rhs, error));
                     "<?>".to_string()
                 }
             }
@@ -13296,7 +13318,7 @@ impl<'a> Checker<'a> {
                     }
                     lhs_norm
                 } else {
-                    self.diagnostics.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         "E1230",
                         format!(
                             "operator '%' requires integer operands, found '{}' and '{}'",
@@ -13304,7 +13326,8 @@ impl<'a> Checker<'a> {
                         ),
                         self.file,
                         span,
-                    ));
+                    );
+                    self.diagnostics.push(self.with_numbers_in(lhs, rhs, error));
                     "<?>".to_string()
                 }
             }
@@ -13354,7 +13377,7 @@ impl<'a> Checker<'a> {
                     {
                         diag = diag.with_help("for logical operations on Bool, use '&&' or '||'");
                     }
-                    self.diagnostics.push(diag);
+                    self.diagnostics.push(self.with_numbers_in(lhs, rhs, diag));
                     "<?>".to_string()
                 }
             }
@@ -13384,7 +13407,7 @@ impl<'a> Checker<'a> {
                         ));
                     }
                 } else if !self.types_compatible(lhs, rhs) {
-                    self.diagnostics.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         "E1231",
                         format!(
                             "equality operands must match, found '{}' and '{}'",
@@ -13392,7 +13415,11 @@ impl<'a> Checker<'a> {
                         ),
                         self.file,
                         span,
-                    ));
+                    );
+                    self.diagnostics.push(match self.newtype_help(lhs, rhs) {
+                        Some(help) => error.with_help(help),
+                        None => error,
+                    });
                 } else {
                     self.check_core_operands(CoreTrait::Eq, lhs, rhs, contract_mode, span);
                 }
@@ -13424,14 +13451,18 @@ impl<'a> Checker<'a> {
                         ));
                     }
                 } else if !self.types_compatible(lhs, rhs) {
-                    self.diagnostics.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         "E1232",
                         format!(
                             "comparison operands must have the same type, found '{lhs}' and '{rhs}'"
                         ),
                         self.file,
                         span,
-                    ));
+                    );
+                    self.diagnostics.push(match self.newtype_help(lhs, rhs) {
+                        Some(help) => error.with_help(help),
+                        None => error,
+                    });
                 } else {
                     self.check_core_operands(CoreTrait::Ord, lhs, rhs, contract_mode, span);
                 }
@@ -13515,6 +13546,11 @@ impl<'a> Checker<'a> {
                     self.file,
                     pattern.span,
                 ));
+                if let ir::PatternKind::Variant { args, .. } = &pattern.kind {
+                    for arg in args {
+                        self.check_pattern(arg, "<?>", locals, bound_names);
+                    }
+                }
                 return;
             }
             None => {}
@@ -13814,6 +13850,10 @@ impl<'a> Checker<'a> {
                         self.file,
                         pattern.span,
                     ));
+                    for field in fields {
+                        self.check_pattern(&field.pattern, "<?>", locals, bound_names);
+                    }
+                    return;
                 }
 
                 let struct_bindings =
@@ -13885,6 +13925,7 @@ impl<'a> Checker<'a> {
                             )
                             .with_help("destructure only fields visible from this module"),
                         );
+                        self.check_pattern(&field.pattern, "<?>", locals, bound_names);
                         continue;
                     }
 
@@ -14158,6 +14199,9 @@ impl<'a> Checker<'a> {
                             self.file,
                             pattern.span,
                         ));
+                        for arg in args {
+                            self.check_pattern(arg, "<?>", locals, bound_names);
+                        }
                     }
                     return;
                 }
@@ -14182,6 +14226,9 @@ impl<'a> Checker<'a> {
                     self.file,
                     pattern.span,
                 ));
+                for arg in args {
+                    self.check_pattern(arg, "<?>", locals, bound_names);
+                }
             }
         }
     }
@@ -14336,6 +14383,18 @@ impl<'a> Checker<'a> {
             .iter()
             .map(|row| match_usefulness::render(&row[0], ty, self))
             .collect::<Vec<_>>();
+        if crate::ast::is_let_match(span, arms.iter().map(|arm| arm.span)) {
+            let message = format!(
+                "refutable pattern in `let`: it does not match every value, such as `{}`",
+                witnesses[0]
+            );
+            self.diagnostics.push(
+                Diagnostic::error("E1110", message, self.file, arms[0].pattern.span).with_help(
+                    "use `let PATTERN = expr else { return ...; };` or `if let PATTERN = expr { ... }`",
+                ),
+            );
+            return;
+        }
         // A missing value is a "bare variant" when it is a constructor whose
         // payload is unconstrained (`Blue`, `Some(_)`); those keep the
         // variant-oriented message.
@@ -16140,6 +16199,7 @@ impl<'a> Checker<'a> {
             expected_ty,
         );
         self.expr_rewrites.insert(expr.node, init);
+        self.record_constructor(expr.node, &ty);
         ty
     }
 
@@ -17039,7 +17099,10 @@ impl<'a> Checker<'a> {
                         "a '{found_arg}' value becomes a '{expected_arg}', but a container that exists is not converted, because this would copy it; annotate the container with '{container}' where it is made, or build a new one from its elements"
                     ))
                 }
-                None => diagnostic,
+                None => match self.newtype_help(expected, found) {
+                    Some(help) => diagnostic.with_help(help),
+                    None => diagnostic,
+                },
             },
         };
         self.diagnostics.push(diagnostic);
@@ -17542,6 +17605,19 @@ fn merge_types(a: &str, b: &str) -> String {
 }
 
 /// An integer literal, or `+ - * /` and unary `-` over integer literals.
+/// Whether the parser made the variable `name` for the value of a `let` with a pattern.
+fn is_value_of_let_pattern(name: &str) -> bool {
+    is_destructured_temporary(name) || name == crate::ast::LET_WHOLE_BINDING
+}
+
+/// What messages call the variable `name` of a `let`.
+fn let_binding_text(name: &str) -> String {
+    match is_value_of_let_pattern(name) {
+        true => "the value of this `let` pattern".to_string(),
+        false => format!("let binding '{name}'"),
+    }
+}
+
 fn is_integer_literal_expr(expr: &ir::Expr) -> bool {
     match &expr.kind {
         ir::ExprKind::Int(..) => true,

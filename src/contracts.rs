@@ -266,6 +266,11 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
             _ => {}
         }
     }
+    // The type checker computes the values of constants, with their invariants.
+    functions.retain(|it| {
+        let is_const = it.is_const || crate::ast::decode_internal_const(&it.name).is_some();
+        !is_const || !it.generics.is_empty()
+    });
     functions.extend(front.package_functions_of_traits());
     // One without a clause of the trait is an error already.
     weaker.retain(|it| it.requires.is_some());

@@ -306,6 +306,13 @@ fn render_with(pat: &Pat, ty: &str, types: &dyn PatternTypes, open_bounds: bool)
                 Ctor::Tuple(_) => format!("({})", rendered_args.join(", ")),
                 Ctor::Struct(name) => {
                     let names = types.struct_field_names(ty);
+                    if names.iter().all(|name| name.parse::<usize>().is_ok()) && !names.is_empty() {
+                        // `Meters(0)`: the fields have no names.
+                        let mut values: Vec<_> = names.iter().zip(&rendered_args).collect();
+                        values.sort_by_key(|(name, _)| name.parse::<usize>().ok());
+                        let values: Vec<_> = values.iter().map(|(_, it)| it.as_str()).collect();
+                        return format!("{name}({})", values.join(", "));
+                    }
                     let shown = names
                         .iter()
                         .zip(rendered_args.iter())

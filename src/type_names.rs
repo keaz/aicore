@@ -499,8 +499,7 @@ impl<'a> Names<'a> {
                 ast::Item::Impl(_) => continue,
             };
             let is_function = matches!(item, ast::Item::Function(func) if func.name == name);
-            let is_positional =
-                matches!(item, ast::Item::Struct(def) if def.shape != ast::StructShape::Named);
+            let is_positional = matches!(item, ast::Item::Struct(def) if !def.shape.is_named());
             if group == Group::Types && !is_std(&module) && LANGUAGE_TYPES.contains(&name) {
                 names.diagnostics.push(
                     Diagnostic::error(

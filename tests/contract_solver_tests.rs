@@ -283,6 +283,14 @@ fn an_example_shows_the_parts_that_matter() {
             "fn f(n: Int) -> Int { let mut s = Span { low: 0, high: 5 }; s.low = n; s.low }",
             "E4008 'Span' has the invariant `low <= high`, but `low` is `6` and `high` is `5` here for `n = 6`",
         ),
+        (
+            "struct Big(Int, Int) invariant self.0 < self.1; fn f(n: Int) -> Big { Big(n, 5) }",
+            "E4008 'Big' has the invariant `self.0 < self.1`, but `self.0` is `5` and `self.1` is `5` here for `n = 5`",
+        ),
+        (
+            "newtype Id = Int; const TOP: Id = Id(7); fn f(id: Id) -> Int requires id.0 >= 0 { let Id(n) = TOP; let Id(k) = id; pos(k + n - 8) }",
+            "E4007 'pos' requires `x >= 0`, but `x` is `-1` here for `id = Id(0)`",
+        ),
         // The method changes a part of the struct.
         (
             "fn f(n: Int) -> Int requires n < 6 { let mut r = Room { span: Span { low: 0, high: 5 }, id: 3 }; r.span.shift(n); 0 }",

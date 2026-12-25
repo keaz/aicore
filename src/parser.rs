@@ -13,6 +13,7 @@ use crate::suggest;
 
 mod clauses;
 mod effects;
+mod newtypes;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary of a destructured tuple pattern in `let`.
@@ -53,20 +54,32 @@ fn assignment_operator(kind: &TokenKind) -> Option<Option<BinOp>> {
     Some(Some(op))
 }
 
-/// The first sub-pattern that does not match every value: a literal, a
-/// variant, or an or-pattern. Tuples and structs are irrefutable when their
-/// parts are.
+/// The first sub-pattern that does not match every value: a literal or an
+/// or-pattern. Tuples and structs are irrefutable when their parts are. `Meters(x)` is
+/// one form of an enum or the only form of a struct, which the type checker knows.
 fn first_refutable_pattern(pattern: &Pattern) -> Option<&Pattern> {
     match &pattern.kind {
         PatternKind::Wildcard | PatternKind::Var(_) => None,
-        PatternKind::Variant { name, args } if name == TUPLE_INTERNAL_NAME => {
-            args.iter().find_map(first_refutable_pattern)
-        }
+        PatternKind::Variant { args, .. } => args.iter().find_map(first_refutable_pattern),
         PatternKind::Struct { fields, .. } => fields
             .iter()
             .find_map(|field| first_refutable_pattern(&field.pattern)),
         PatternKind::Binding { pattern, .. } => first_refutable_pattern(pattern),
         _ => Some(pattern),
+    }
+}
+
+/// Whether a pattern of names, tuples and structs also has a `Meters(x)` in it.
+fn has_variant_or_tuple_struct(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Variant { name, args } => {
+            name != TUPLE_INTERNAL_NAME || args.iter().any(has_variant_or_tuple_struct)
+        }
+        PatternKind::Struct { fields, .. } => fields
+            .iter()
+            .any(|field| has_variant_or_tuple_struct(&field.pattern)),
+        PatternKind::Binding { pattern, .. } => has_variant_or_tuple_struct(pattern),
+        _ => false,
     }
 }
 
@@ -127,6 +140,29 @@ fn first_repeated_binding<'p>(
 fn keep_let_pattern(stmts: &mut [Stmt], pattern: Pattern) {
     if let Some(Stmt::Let { pattern: whole, .. }) = stmts.first_mut() {
         *whole = Some(Box::new(pattern));
+    }
+}
+
+/// `{ let whole: T = e; whole }`, the matched value of a `let P: T = e;`.
+fn whole_value(expr: Expr, ty: Option<TypeExpr>) -> Expr {
+    let name = LET_WHOLE_BINDING.to_string();
+    let span = expr.span;
+    let binding = Stmt::Let {
+        name: name.clone(),
+        mutable: false,
+        ty,
+        pattern: None,
+        expr,
+        span,
+    };
+    let block = Block {
+        stmts: vec![binding],
+        tail: Some(Box::new(Expr::var(name, span))),
+        span,
+    };
+    Expr {
+        kind: ExprKind::Block { block },
+        span,
     }
 }
 
@@ -723,12 +759,15 @@ impl<'a> Parser<'a> {
         } else if self.at_effect_declaration() {
             self.validate_attributes(&attrs, AttributeTarget::Effect);
             self.parse_effect_declaration(visibility).map(Item::Effect)
+        } else if self.at_newtype_declaration() {
+            self.validate_attributes(&attrs, AttributeTarget::Struct);
+            self.parse_newtype(attrs, visibility).map(Item::Struct)
         } else {
             let span = self.current_span();
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1003",
-                    "expected item declaration (`fn`, `async fn`, `unsafe fn`, `extern \"C\" fn`, `intrinsic fn`, `type`, `const`, `struct`, `enum`, `trait`, `impl`, `effect`)",
+                    "expected item declaration (`fn`, `async fn`, `unsafe fn`, `extern \"C\" fn`, `intrinsic fn`, `type`, `const`, `struct`, `enum`, `trait`, `impl`, `newtype`, `effect`)",
                     self.file,
                     span,
                 )
@@ -3755,7 +3794,7 @@ impl<'a> Parser<'a> {
                 // The statement is consumed; keep parsing the block.
                 return Some(Vec::new());
             }
-            return Some(self.expand_let_else(pattern, mutable, expr, else_block, span));
+            return Some(self.expand_let_match(pattern, mutable, expr, Some(else_block), span));
         }
 
         if let Some(refutable) = first_refutable_pattern(&pattern) {
@@ -3785,6 +3824,15 @@ impl<'a> Parser<'a> {
                 )
                 .with_help("each variable name may be bound at most once per pattern"),
             );
+        }
+        if has_variant_or_tuple_struct(&pattern) {
+            // `let mut whole @ PATTERN = expr;` can change `whole`.
+            let has_whole = matches!(pattern.kind, PatternKind::Binding { .. });
+            if mutable && !has_whole {
+                self.report_mutable_pattern(span);
+            }
+            let value = whole_value(expr, ty);
+            return Some(self.expand_let_match(pattern, mutable, value, None, span));
         }
         // `let whole @ PATTERN = expr;` binds `whole`, then destructures it.
         if let PatternKind::Binding {
@@ -3822,19 +3870,23 @@ impl<'a> Parser<'a> {
         }
         let converted = self.convert_let_pattern(&pattern)?;
         if mutable {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1031",
-                    "destructuring `let` does not support `let mut`; mark individual bindings mutable later",
-                    self.file,
-                    span,
-                )
-                .with_help("remove `mut` here and use separate mutable bindings if needed"),
-            );
+            self.report_mutable_pattern(span);
         }
         let mut stmts = self.expand_tuple_let(converted, ty, expr, span);
         keep_let_pattern(&mut stmts, pattern);
         Some(stmts)
+    }
+
+    fn report_mutable_pattern(&mut self, span: Span) {
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1031",
+                "destructuring `let` does not support `let mut`; mark individual bindings mutable later",
+                self.file,
+                span,
+            )
+            .with_help("remove `mut` here and use separate mutable bindings if needed"),
+        );
     }
 
     /// `let P = e else { B };` desugars to a match whose catch-all arm
@@ -3842,16 +3894,21 @@ impl<'a> Parser<'a> {
     /// - no bindings: `match e { P => (), _$let_else => B };`
     /// - one binding `x`: `let x = match e { P => x, _$let_else => B };`
     /// - more: `let tmp = match e { P => (x, y), .. }; let x = tmp.0; ..`
-    fn expand_let_else(
+    ///
+    /// `let Meters(x) = e;` has no catch-all arm, and its one arm has the place of the
+    /// whole statement (`ast::is_let_match`). With `mut`, only the first name can change,
+    /// which is `whole` in `let mut whole @ Meters(x) = e;`.
+    fn expand_let_match(
         &mut self,
         pattern: Pattern,
         mutable: bool,
         expr: Expr,
-        else_block: Block,
+        else_block: Option<Block>,
         span: Span,
     ) -> Vec<Stmt> {
         let mut names = Vec::new();
         collect_pattern_binding_names(&pattern, &mut names);
+        let all_mutable = mutable && else_block.is_some();
         let value_span = pattern.span;
         let matched_value = match names.as_slice() {
             [] => Expr {
@@ -3877,30 +3934,35 @@ impl<'a> Parser<'a> {
                 span: value_span,
             },
         };
-        let else_span = else_block.span;
+        let mut arms = vec![MatchArm {
+            span: match else_block {
+                Some(_) => pattern.span,
+                None => span,
+            },
+            pattern,
+            guard: None,
+            body: matched_value,
+        }];
+        arms.extend(else_block.map(|block| {
+            let span = block.span;
+            let binding = PatternKind::Var(LET_ELSE_BINDING.to_string());
+            MatchArm {
+                pattern: Pattern {
+                    kind: binding,
+                    span,
+                },
+                guard: None,
+                body: Expr {
+                    kind: ExprKind::Block { block },
+                    span,
+                },
+                span,
+            }
+        }));
         let matched = Expr {
             kind: ExprKind::Match {
                 expr: Box::new(expr),
-                arms: vec![
-                    MatchArm {
-                        span: pattern.span,
-                        pattern,
-                        guard: None,
-                        body: matched_value,
-                    },
-                    MatchArm {
-                        pattern: Pattern {
-                            kind: PatternKind::Var(LET_ELSE_BINDING.to_string()),
-                            span: else_span,
-                        },
-                        guard: None,
-                        body: Expr {
-                            kind: ExprKind::Block { block: else_block },
-                            span: else_span,
-                        },
-                        span: else_span,
-                    },
-                ],
+                arms,
             },
             span,
         };
@@ -3931,7 +3993,7 @@ impl<'a> Parser<'a> {
                 for (idx, name) in names.into_iter().enumerate() {
                     out.push(Stmt::Let {
                         name,
-                        mutable,
+                        mutable: all_mutable || (mutable && idx == 0),
                         ty: None,
                         pattern: None,
                         expr: Expr {
@@ -7070,7 +7132,8 @@ impl<'a> Parser<'a> {
                         | TokenKind::KwTrait
                         | TokenKind::KwImpl
                 )
-            }) {
+            }) || self.at_newtype_declaration()
+            {
                 break;
             }
             self.bump();
@@ -8076,7 +8139,7 @@ mod tests {
         assert_eq!(names[0], "__struct_let_0__P");
         assert_eq!(&names[1..], ["x", "a"]);
         for src in [
-            "fn f(o: Option[Int]) -> Int { let Some(x) = o; x }",
+            "fn f(o: Option[Int]) -> Int { let (Some(1), x) = o; x }",
             "fn f(t: (Int, Int)) -> Int { let (1, y) = t; y }",
         ] {
             let (_, diagnostics) = parse(src, "test.aic");
@@ -8085,6 +8148,86 @@ mod tests {
                 "{src}: {diagnostics:#?}"
             );
             assert_eq!(diagnostics.len(), 1, "{src}: {diagnostics:#?}");
+        }
+    }
+
+    #[test]
+    fn a_let_with_a_tuple_struct_is_a_match_with_one_arm() {
+        let stmts = body_stmts(
+            "fn f(p: P) -> Int { let Meters(x) = p; let Two(a, P { b, .. }): Two = p; let Meters(_) = p; a }",
+        );
+        let shown: Vec<_> = stmts
+            .iter()
+            .map(|stmt| match stmt {
+                Stmt::Let {
+                    name, expr, span, ..
+                } => {
+                    let is_match = crate::ast::let_match_pattern(expr).is_some();
+                    let is_part = crate::ast::is_part_of_let_match(expr);
+                    assert!(!is_match || expr.span == *span, "{expr:?}");
+                    let kind = if is_match { "match" } else { "part" };
+                    assert!(is_match != is_part, "{expr:?}");
+                    format!("{kind} {name}")
+                }
+                Stmt::Expr { expr, .. } => {
+                    assert!(crate::ast::let_match_pattern(expr).is_some());
+                    "no name".to_string()
+                }
+                other => panic!("expected let, found {other:?}"),
+            })
+            .collect();
+        let whole = format!("match {}0", crate::ast::LET_ELSE_TMP_PREFIX);
+        assert_eq!(shown[0], "match x");
+        assert_eq!(shown[1][..whole.len() - 1], whole[..whole.len() - 1]);
+        assert_eq!(shown[2..], ["part a", "part b", "no name"]);
+        // The checker knows whether the pattern matches every value.
+        let (_, diagnostics) = parse(
+            "fn f(o: Option[Int]) -> Int { let Some(x) = o; x }",
+            "test.aic",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        // An arm that a program writes is never such a `let`.
+        let stmts = body_stmts("fn f(p: P) -> Int { let x = match p { Meters(x) => x }; x }");
+        let Stmt::Let { expr, .. } = &stmts[0] else {
+            panic!("expected let");
+        };
+        assert!(crate::ast::let_match_pattern(expr).is_none());
+    }
+
+    #[test]
+    fn newtype_is_a_name_except_before_a_name() {
+        use crate::ast::Visibility;
+        let src = "pub newtype Id[T: Show] = pub(crate) Vec[T];\nnewtype newtype = Int;\n\
+                   fn newtype(newtype: Int) -> Int { newtype }";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let program = program.expect("program");
+        let [Item::Struct(id), Item::Struct(second), Item::Function(function)] =
+            program.items.as_slice()
+        else {
+            panic!("{:?}", program.items);
+        };
+        assert_eq!(id.shape, StructShape::Newtype);
+        assert_eq!(
+            (id.name.as_str(), id.visibility),
+            ("Id", Visibility::Public)
+        );
+        assert_eq!(id.generics.len(), 1);
+        assert_eq!(id.fields[0].name, "0");
+        assert_eq!(id.fields[0].visibility, Visibility::Crate);
+        assert_eq!(second.fields[0].visibility, Visibility::Private);
+        assert_eq!(
+            (second.name.as_str(), function.name.as_str()),
+            ("newtype", "newtype")
+        );
+        for (code, src) in [
+            ("E1076", "newtype Id;"),
+            ("E1076", "newtype Id(Int);"),
+            ("E1077", "newtype Id = Int fn f() -> Int { 1 }"),
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
+            assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
         }
     }
 

@@ -171,6 +171,7 @@ STD_AND_CLI_TESTS := \
 	associated_types_tests \
 	iterator_protocol_tests \
 	trait_contract_tests \
+	newtype_tests \
 	trait_method_tests \
 	work_dir_tests
 

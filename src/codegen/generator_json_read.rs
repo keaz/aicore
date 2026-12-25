@@ -211,6 +211,10 @@ impl Generator<'_> {
             lines.push(format!("  store {llvm_ty} {json}, {llvm_ty}* %out"));
         } else if let Some(contents) = self.box_contents(ty) {
             self.push_json_read_box(ty, &contents, lines);
+        } else if let Some(contents) = self.newtype_contents(ty) {
+            let part = self.push_place_of_part(ty, "%out", 0, lines);
+            self.push_json_read(&contents, ["%ptr", "%len", &part], lines);
+            self.push_json_invariant(ty, lines);
         } else if is_vec_type(ty) {
             self.push_json_read_vec(ty, lines);
         } else if is_named(ty, "Map") {
@@ -329,6 +333,11 @@ impl Generator<'_> {
             let part = self.push_place_of_part(ty, "%out", index, lines);
             self.push_json_read(&layout.fields[index].ty, [&ptr, &len, &part], lines);
         }
+        self.push_json_invariant(ty, lines);
+    }
+
+    /// The value at `%out` is complete, so its invariant has to hold.
+    fn push_json_invariant(&mut self, ty: &LType, lines: &mut Vec<String>) {
         if let Some(holds) = self.json_invariant_fn(ty) {
             let llvm_ty = llvm_type(ty);
             let [value, is_valid, code] = [(); 3].map(|()| self.new_temp());

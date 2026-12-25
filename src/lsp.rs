@@ -1490,11 +1490,23 @@ impl LspServer {
                     collect_function_code_tokens(&mut tokens, &source, func, &effectful_functions);
                 }
                 ast::Item::Struct(strukt) => {
+                    let mut name_from = strukt.span.start;
+                    if strukt.shape == ast::StructShape::Newtype {
+                        name_from += "newtype".len();
+                        push_offset_semantic_token(
+                            &mut tokens,
+                            &source,
+                            strukt.span.start,
+                            name_from,
+                            TOKEN_KEYWORD,
+                            0,
+                        );
+                    }
                     push_named_semantic_token(
                         &mut tokens,
                         &source,
                         &strukt.name,
-                        strukt.span,
+                        Span::new(name_from, strukt.span.end),
                         TOKEN_STRUCT,
                         MOD_DECLARATION | MOD_DEFINITION,
                     );
@@ -4657,28 +4669,18 @@ fn render_function_signature(func: &ast::Function) -> String {
 }
 
 fn render_struct_signature(strukt: &ast::StructDef) -> String {
-    let mut generics = render_generic_params(&strukt.generics, "<", ">");
-    generics += &render_where_clause(&strukt.generics);
+    let generics = render_generic_params(&strukt.generics, "<", ">");
+    let bounds = render_where_clause(&strukt.generics);
     let fields = strukt
         .fields
         .iter()
         .map(|f| {
-            format!(
-                "{}{}: {}",
-                render_attribute_prefix(&f.attrs),
-                f.name,
-                render_type_expr(&f.ty)
-            )
+            let name = render_attribute_prefix(&f.attrs) + &f.name;
+            (name, render_type_expr(&f.ty))
         })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "{}struct {}{} {{ {} }}",
-        render_attribute_prefix(&strukt.attrs),
-        strukt.name,
-        generics,
-        fields
-    )
+        .collect::<Vec<_>>();
+    render_attribute_prefix(&strukt.attrs)
+        + &ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields)
 }
 
 fn render_enum_signature(enm: &ast::EnumDef) -> String {

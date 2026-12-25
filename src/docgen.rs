@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::ast::BinOp;
+use crate::ast::{self, BinOp};
 use crate::contracts::old::old_value;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
@@ -638,6 +638,7 @@ fn is_declaration_line(line: &str) -> bool {
         || stripped.starts_with("const ")
         || stripped.starts_with("type ")
         || stripped.starts_with("effect ")
+        || stripped.starts_with("newtype ")
 }
 
 fn offset_to_line_number(source: &str, offset: usize) -> usize {
@@ -911,9 +912,8 @@ fn render_signature(
 }
 
 fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, String>) -> String {
-    let mut generics = render_generic_params(&strukt.generics, types);
-    generics += &render_where_clause(&strukt.generics, types);
-
+    let generics = render_generic_params(&strukt.generics, types);
+    let bounds = render_where_clause(&strukt.generics, types);
     let fields = strukt
         .fields
         .iter()
@@ -922,12 +922,10 @@ fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, 
                 .get(&field.ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            format!("{}: {}", field.name, ty)
+            (field.name.clone(), ty)
         })
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    format!("struct {}{} {{ {} }}", strukt.name, generics, fields)
+        .collect::<Vec<_>>();
+    ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields)
 }
 
 fn render_enum_signature(enm: &ir::EnumDef, types: &BTreeMap<ir::TypeId, String>) -> String {

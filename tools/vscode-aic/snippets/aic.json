@@ -34,6 +34,13 @@
     ],
     "description": "Struct definition"
   },
+  "Newtype definition": {
+    "prefix": "newtype",
+    "body": [
+      "newtype ${1:Name} = ${2:Int};"
+    ],
+    "description": "A type of its own around a value of another type"
+  },
   "Enum definition": {
     "prefix": "enum",
     "body": [

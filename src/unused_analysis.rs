@@ -701,6 +701,8 @@ struct VariableAnalyzer<'a> {
     source: &'a str,
     bindings: Vec<Binding>,
     scopes: Vec<Vec<usize>>,
+    /// The names in the pattern of the last `let` with a variant or a tuple struct.
+    let_names: Vec<PatternVariable>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -720,6 +722,7 @@ impl<'a> VariableAnalyzer<'a> {
             source,
             bindings: Vec::new(),
             scopes: Vec::new(),
+            let_names: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -812,6 +815,17 @@ impl<'a> VariableAnalyzer<'a> {
                 name, expr, span, ..
             } => {
                 self.visit_expr(expr);
+                let pattern = ast::let_match_pattern(expr);
+                if let Some(pattern) = pattern {
+                    self.let_names.clear();
+                    collect_pattern_vars(pattern, Rewrite::Name, self.source, &mut self.let_names);
+                }
+                if pattern.is_some() || ast::is_part_of_let_match(expr) {
+                    let known = self.let_names.iter().find(|(known, ..)| known == name);
+                    if let Some((name, span, fix)) = known.cloned() {
+                        return self.declare_binding(name, span, fix);
+                    }
+                }
                 let place = find_let_binding_name_span(self.source, *span, name);
                 let fix = place.map(|place| (place, format!("_{name}")));
                 self.declare_binding(name.clone(), *span, fix);
@@ -1429,6 +1443,14 @@ mod tests {
         let source = "module app.main;\n\
              struct P { x: Int, y: Int }\n\
              enum E { A(Int), B(Int), C(P) }\n\
+             newtype Id = Int;\n\
+             struct Two(Id, P);\n\
+             fn parts(t: Two, e: E) -> Int {\n\
+             \x20   let Id(one) = Id(1);\n\
+             \x20   let Two(Id(two), P { x, y }): Two = t;\n\
+             \x20   let C(P { x: three, .. }) = e else { return 1; };\n\
+             \x20   y\n\
+             }\n\
              trait Area[T] { fn area(self: T, scale: Int) -> Int; }\n\
              impl Area[P] { fn area(self: P, scale: Int) -> Int { 1 } }\n\
              fn labelled(count: Int, plain: Int) -> Int { 1 }\n\
@@ -1439,6 +1461,7 @@ mod tests {
              \x20   for i in 0..2 { f(1, 2); };\n\
              \x20   let p = P { x: 1, y: 2 };\n\
              \x20   labelled(count: 1, plain: field(p)) + inner(A(1)) + p.area(2)\n\
+             \x20       + parts(Two(Id(1), p), A(1))\n\
              }\n";
         let new = fixed(source);
         for (line, expected) in [
@@ -1447,6 +1470,9 @@ mod tests {
             ("fn field", "P { x: _x, y: _high }"),
             ("fn inner", "A(n) | B(n) => 1, C(P { x, y: _y }) => x"),
             ("    let f", "|a: Int, _b: Int|"),
+            ("    let Id", "let Id(_one) = Id(1);"),
+            ("    let Two", "let Two(Id(_two), P { x: _x, y }): Two"),
+            ("    let C", "let C(P { x: _three, .. }) = e else"),
         ] {
             let found = new.lines().find(|it| it.starts_with(line)).expect("line");
             assert!(found.contains(expected), "{found}");

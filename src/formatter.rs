@@ -1537,27 +1537,30 @@ impl<'a> Printer<'a> {
 
     fn struct_def(&mut self, s: &ir::StructDef) {
         if s.shape != ast::StructShape::Named {
-            // `struct S;` / `struct S(Int, pub Bool);`
+            // `struct S;` / `struct S(Int, pub Bool);` / `newtype S = Int;`
             self.attributes(&s.attrs, s.span.start, s.span.start, 0, None);
             self.out.push_str(visibility_prefix(s.visibility));
-            self.out.push_str("struct ");
+            let is_newtype = s.shape == ast::StructShape::Newtype;
+            self.out
+                .push_str(if is_newtype { "newtype " } else { "struct " });
             self.out.push_str(&s.name);
             self.out.push_str(&self.generic_params(&s.generics));
-            if s.shape == ast::StructShape::Tuple {
-                let fields = s
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        format!(
-                            "{}{}",
-                            visibility_prefix(field.visibility),
-                            self.display_type(&field.ty)
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                self.out.push('(');
-                self.out.push_str(&fields.join(", "));
-                self.out.push(')');
+            let fields = s
+                .fields
+                .iter()
+                .map(|field| {
+                    format!(
+                        "{}{}",
+                        visibility_prefix(field.visibility),
+                        self.display_type(&field.ty)
+                    )
+                })
+                .collect::<Vec<_>>();
+            let fields = fields.join(", ");
+            match s.shape {
+                ast::StructShape::Newtype => self.out.push_str(&format!(" = {fields}")),
+                ast::StructShape::Tuple => self.out.push_str(&format!("({fields})")),
+                ast::StructShape::Unit | ast::StructShape::Named => {}
             }
             self.where_clause(&s.generics);
             if let Some(inv) = &s.invariant {
@@ -1866,8 +1869,8 @@ impl<'a> Printer<'a> {
             }
             self.leading_hoisted(span, &regions, inner, prev);
             self.push_indent(inner);
-            idx += if let Some(group) = let_else_group(&block.stmts[idx..]) {
-                self.let_else(&group, inner);
+            idx += if let Some(group) = let_match_group(&block.stmts[idx..]) {
+                self.let_match(&group, inner);
                 group.statements
             } else {
                 match tuple_let_group(&block.stmts[idx..]) {
@@ -2000,16 +2003,26 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn let_else(&mut self, group: &LetElseGroup<'_>, indent: usize) {
+    fn let_match(&mut self, group: &LetMatchGroup<'_>, indent: usize) {
         self.out.push_str("let ");
         if group.mutable {
             self.out.push_str("mut ");
         }
         self.pattern(group.pattern);
+        let mut value = group.scrutinee;
+        if let Some((ty, whole)) = whole_value(value) {
+            if let Some(ty) = ty {
+                self.out.push_str(": ");
+                self.out.push_str(&self.display_type(ty));
+            }
+            value = whole;
+        }
         self.out.push_str(" = ");
-        self.expr(group.scrutinee, 0, indent);
-        self.out.push_str(" else ");
-        self.block(group.else_block, indent);
+        self.expr(value, 0, indent);
+        if let Some(else_block) = group.else_block {
+            self.out.push_str(" else ");
+            self.block(else_block, indent);
+        }
         self.out.push(';');
     }
 
@@ -3032,17 +3045,25 @@ fn while_let_parts(expr: &ir::Expr) -> Option<(&ir::Pattern, &ir::Expr, &ir::Blo
     (is_marker && body_arm.guard.is_none()).then_some((&body_arm.pattern, &**scrutinee, block))
 }
 
-/// A desugared `let [mut] P = e else { .. };` and how many statements it
+/// A desugared `let [mut] P[: T] = e [else { .. }];` and how many statements it
 /// spans (one, or the temporary plus one projection per binding).
-struct LetElseGroup<'s> {
+struct LetMatchGroup<'s> {
     mutable: bool,
     pattern: &'s ir::Pattern,
     scrutinee: &'s ir::Expr,
-    else_block: &'s ir::Block,
+    else_block: Option<&'s ir::Block>,
     statements: usize,
 }
 
-fn let_else_match(expr: &ir::Expr) -> Option<(&ir::Pattern, &ir::Expr, &ir::Expr, &ir::Block)> {
+/// The pattern, the matched value, the value of the arm and the `else` block.
+type LetMatch<'s> = (
+    &'s ir::Pattern,
+    &'s ir::Expr,
+    &'s ir::Expr,
+    Option<&'s ir::Block>,
+);
+
+fn let_match(expr: &ir::Expr) -> Option<LetMatch<'_>> {
     let ir::ExprKind::Match {
         expr: scrutinee,
         arms,
@@ -3050,6 +3071,9 @@ fn let_else_match(expr: &ir::Expr) -> Option<(&ir::Pattern, &ir::Expr, &ir::Expr
     else {
         return None;
     };
+    if ast::is_let_match(expr.span, arms.iter().map(|arm| arm.span)) {
+        return Some((&arms[0].pattern, scrutinee, &arms[0].body, None));
+    }
     let [value_arm, else_arm] = arms.as_slice() else {
         return None;
     };
@@ -3060,14 +3084,27 @@ fn let_else_match(expr: &ir::Expr) -> Option<(&ir::Pattern, &ir::Expr, &ir::Expr
     let ir::ExprKind::Block { block } = &else_arm.body.kind else {
         return None;
     };
-    Some((&value_arm.pattern, scrutinee, &value_arm.body, block))
+    Some((&value_arm.pattern, scrutinee, &value_arm.body, Some(block)))
 }
 
-fn let_else_group(stmts: &[ir::Stmt]) -> Option<LetElseGroup<'_>> {
+/// The type and the value in the matched value `{ let whole: T = e; whole }`.
+fn whole_value(expr: &ir::Expr) -> Option<(Option<&ir::TypeId>, &ir::Expr)> {
+    let ir::ExprKind::Block { block } = &expr.kind else {
+        return None;
+    };
+    match block.stmts.as_slice() {
+        [ir::Stmt::Let { name, ty, expr, .. }] if name == ast::LET_WHOLE_BINDING => {
+            Some((ty.as_ref(), expr))
+        }
+        _ => None,
+    }
+}
+
+fn let_match_group(stmts: &[ir::Stmt]) -> Option<LetMatchGroup<'_>> {
     match stmts.first()? {
         ir::Stmt::Expr { expr, .. } => {
-            let (pattern, scrutinee, value, else_block) = let_else_match(expr)?;
-            matches!(value.kind, ir::ExprKind::Unit).then_some(LetElseGroup {
+            let (pattern, scrutinee, value, else_block) = let_match(expr)?;
+            matches!(value.kind, ir::ExprKind::Unit).then_some(LetMatchGroup {
                 mutable: false,
                 pattern,
                 scrutinee,
@@ -3082,10 +3119,10 @@ fn let_else_group(stmts: &[ir::Stmt]) -> Option<LetElseGroup<'_>> {
             expr,
             ..
         } => {
-            let (pattern, scrutinee, value, else_block) = let_else_match(expr)?;
+            let (pattern, scrutinee, value, else_block) = let_match(expr)?;
             if !name.starts_with(ast::LET_ELSE_TMP_PREFIX) {
                 let single = matches!(&value.kind, ir::ExprKind::Var(bound) if bound == name);
-                return single.then_some(LetElseGroup {
+                return single.then_some(LetMatchGroup {
                     mutable: *mutable,
                     pattern,
                     scrutinee,
@@ -3102,10 +3139,10 @@ fn let_else_group(stmts: &[ir::Stmt]) -> Option<LetElseGroup<'_>> {
                 if tuple_field_path(expr, name).is_none_or(|path| path != [projections]) {
                     break;
                 }
-                binding_mutable = *mutable;
+                binding_mutable |= *mutable;
                 projections += 1;
             }
-            Some(LetElseGroup {
+            Some(LetMatchGroup {
                 mutable: binding_mutable,
                 pattern,
                 scrutinee,
@@ -3792,6 +3829,14 @@ mod tests {
     fn tuple_and_unit_structs_round_trip() {
         let src = "struct Meters(Int);\n\npub struct Pair[T](T, pub T);\n\nstruct Origin;\n\nfn f(p: Pair[Int], o: Origin) -> Int {\n    let m = Meters(2);\n    let z = Origin;\n    match p {\n        Pair(a, b) => a + b + m.0,\n    }\n}\n";
         assert_eq!(fmt(src), src);
+    }
+
+    #[test]
+    fn newtypes_and_their_patterns_round_trip() {
+        assert_formats_to(
+            "pub newtype UserId=Int;\nnewtype Id[T:Eq] = pub(crate) (T,Int);\nfn f(u: UserId, t: Two) -> Int { let UserId(n)=u; let Two(a, UserId(b)): Two = t; let UserId(_) = u; let P{ id: UserId(c), .. } = g(); let whole @ UserId(d) = u; let mut all @ Two(x, y) = t; let mut id @ UserId(_) = u; let Some(e) = h() else { return 1; }; n }",
+            "pub newtype UserId = Int;\n\nnewtype Id[T: Eq] = pub(crate) (T, Int);\n\nfn f(u: UserId, t: Two) -> Int {\n    let UserId(n) = u;\n    let Two(a, UserId(b)): Two = t;\n    let UserId(_) = u;\n    let P { id: UserId(c), .. } = g();\n    let whole @ UserId(d) = u;\n    let mut all @ Two(x, y) = t;\n    let mut id @ UserId(_) = u;\n    let Some(e) = h() else {\n        return 1;\n    };\n    n\n}\n",
+        );
     }
 
     #[test]

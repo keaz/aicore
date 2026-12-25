@@ -2183,6 +2183,7 @@ impl DynTraitInfo {
 
 #[derive(Debug, Clone)]
 struct StructTemplate {
+    shape: crate::ast::StructShape,
     generics: Vec<String>,
     fields: Vec<(String, String)>,
     field_defaults: BTreeMap<String, ir::Expr>,
@@ -3961,6 +3962,7 @@ fn collect_type_templates(
                     })
                     .collect::<BTreeMap<_, _>>();
                 let template = StructTemplate {
+                    shape: strukt.shape,
                     generics: strukt.generics.iter().map(|g| g.name.clone()).collect(),
                     fields,
                     field_defaults,
@@ -5711,17 +5713,19 @@ fn split_top_level(text: &str) -> Vec<String> {
     parts
 }
 
-fn const_value_ty(value: &ConstValue) -> LType {
+/// Whether a slot of the type `ty` takes the constant `value`, after the conversion of a
+/// number.
+fn const_fits_slot(value: &ConstValue, ty: &LType) -> bool {
     match value {
-        ConstValue::Int { .. } => LType::Int,
-        ConstValue::Float { width, .. } => match width {
-            Some(ir::FloatLiteralWidth::W32) => LType::Float32,
-            _ => LType::Float64,
-        },
-        ConstValue::Bool(_) => LType::Bool,
-        ConstValue::Char(_) => LType::Char,
-        ConstValue::Unit => LType::Unit,
-        ConstValue::String(_) => LType::String,
+        ConstValue::Int { .. } => is_integral_type(ty),
+        ConstValue::Float { .. } => is_float_type(ty),
+        ConstValue::Bool(_) => *ty == LType::Bool,
+        ConstValue::Char(_) => *ty == LType::Char,
+        ConstValue::Unit => *ty == LType::Unit,
+        ConstValue::String(_) => *ty == LType::String,
+        ConstValue::Struct(fields) => {
+            matches!(ty, LType::Struct(layout) if layout.fields.len() == fields.len())
+        }
     }
 }
 

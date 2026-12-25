@@ -1035,16 +1035,15 @@ fn render_struct_signature(strukt: &ast::StructDef, invariant: Option<&str>) -> 
     let fields = strukt
         .fields
         .iter()
-        .map(|field| format!("{}: {}", field.name, render_type_expr(&field.ty)))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|field| (field.name.clone(), render_type_expr(&field.ty)))
+        .collect::<Vec<_>>();
 
-    let mut signature = format!(
-        "struct {}{}{} {{ {} }}",
-        strukt.name,
-        render_generic_params(&strukt.generics),
-        render_where_clause(&strukt.generics),
-        fields
+    let mut signature = ast::struct_text(
+        strukt.shape,
+        &strukt.name,
+        &render_generic_params(&strukt.generics),
+        &render_where_clause(&strukt.generics),
+        &fields,
     );
 
     if let Some(invariant) = invariant {

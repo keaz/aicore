@@ -69,7 +69,8 @@ const VALUE_TOKENS: &[(&str, &str)] = &[
 /// - `self` without `: Type` is a method receiver (`Parser::parse_params`);
 /// - `effect` before a name declares an effect (`Parser::at_effect_declaration`);
 /// - `decreases` starts a clause of a function or a `while` loop (`Parser::at_decreases`);
-/// - `forall` and `exists` before `x in` start a quantifier (`Parser::at_quantifier`).
+/// - `forall` and `exists` before `x in` start a quantifier (`Parser::at_quantifier`);
+/// - `newtype` before a name declares a type (`Parser::at_newtype_declaration`).
 const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "total",
     "as",
@@ -79,6 +80,7 @@ const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "decreases",
     "forall",
     "exists",
+    "newtype",
 ];
 
 /// Number of generated programs that must parse.

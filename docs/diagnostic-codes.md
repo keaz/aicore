@@ -65,7 +65,7 @@ Recent core-language additions:
 - `E1097`: framework source attribute argument or generated validation rule error.
 - `E1099`: parser stopped making progress and hit its token-proportional step budget. This is a compiler bug; parsing ends with this diagnostic instead of hanging.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1071` is unreachable in the Rust parser; the self-host parser uses it for a missing `:` after a parameter name).
-- `E1075`-`E1077`: type alias missing its name, `=`, or `;`. `E1078`-`E1081`: const missing its name, `:` type, `=`, or `;`.
+- `E1075`-`E1077`: type alias missing its name, `=`, or `;`; `E1076` and `E1077` also a `newtype` without `=` or `;`. `E1078`-`E1081`: const missing its name, `:` type, `=`, or `;`.
 - `E1082`: trait/impl block member that does not start with `fn`, `async fn` or `unsafe fn`.
 - `E1083`: `&` / `&mut` receiver not followed by `self`.
 - `E1086`: trait or impl block not closed by `}`.
@@ -132,12 +132,12 @@ Recent core-language additions:
 - `E1312`: explicit type arguments (`f::[T](..)`) that do not fit the callee: wrong count, a non-generic callee, a trait-bound or built-in method, an empty list, or no call arguments after them.
 - `E1305`: a numeric conversion that is not available: `x as T` that could change a value (narrowing, sign change, `Int64` to `Float64`, float to integer) or involves a non-numeric type, or a conversion method that does not exist for its target (`to_int`, `checked_to_f64`, `wrapping_to_` with floats).
 - `E1302`: the `else` block of `let PATTERN = expr else { ... };` does not diverge (it must end in `return`, `break`, `continue` or `panic(...)`).
-- `E1110` (parser): refutable pattern in a plain `let` (`let Some(x) = o;`); use `let ... else` or `if let`.
+- `E1110`: refutable pattern in a plain `let` (`let Some(x) = o;`); use `let ... else` or `if let`. The parser reports literals and or-patterns, and the type checker variants, with a value that the pattern does not match.
 - `E1111` (parser): a parameter list or type parameter list has the same name twice (`fn f(a: Int, a: Int)`, `fn f[T, T](..)`, `|a, a| ..`).
 - `E1314` (package loader): a file outside every std root declares a `module std.*;` name. The `std.*` namespace is reserved for the standard library (see "Check/build parity" for the decision).
 - `E1315`: an `intrinsic fn` names an intrinsic the code generator does not lower, or declares a signature its runtime binding does not expect.
 - `E1316`: constants that depend on each other in a cycle.
-- `E1317`: a const initializer or struct field default without a compile-time value: division or modulo by zero, an integer result that overflows the declared type, or a shift by a negative amount or at least the bit width.
+- `E1317`: a const initializer or struct field default without a compile-time value: division or modulo by zero, an integer result that overflows the declared type, a shift by a negative amount or at least the bit width, or a tuple struct or newtype whose `invariant` is false (`const ZERO: Port = Port(0);`) or cannot be computed by the check.
 - `E1318`: a type alias that expands to itself, directly or through other aliases or type arguments.
 - `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value, a type of `std` that stands for a resource (`FileHandle`, `Task`, ...), a `Set`, a `Deque`, or a `Map` with other keys than `String`, or a type of another module that is private or has a private field and no `Serialize` or `Deserialize`. The help names the part and the reason. See [JSON Forms of Types](reference/json.md).
 - `E1320`: integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals and whose result does not fit its type (`let b: UInt8 = 200 + 100;`). At run time the same overflow traps (see `docs/reference/integer-arithmetic.md`); a `const` initializer or field default reports `E1317` instead.
@@ -279,7 +279,7 @@ Any other `E5xxx` after a clean check is a compiler bug: add a checker rule (or 
 
 - **`std.*` module names are reserved.** Code generation lowers functions in `std.*` modules to runtime builtins by name, so a user file that claimed a `std.*` name could reach those lowerings with arbitrary signatures (`E5010`, `E5011`). Only files under a std root (`AIC_STD_ROOT`, `<project>/std`, or the bundled or installed std) may declare `module std.*;`; any other file reports `E1314`. Vendoring std into `<project>/std` keeps working.
 - **User code may declare `intrinsic fn`, but only for intrinsics the compiler implements.** A declaration must name an intrinsic in the backend's binding or builtin-lowering tables and, for a runtime binding, use the signature the binding expects; otherwise it reports `E1315` at the declaration (the same rules as `aic verify-intrinsics`, `VI1002`/`VI1003`). Calling an intrinsic stays std-only (`E2102`), and an intrinsic declaration does not need `capabilities` (its callers carry the authority).
-- **Constants are evaluated by the checker.** `aic check` runs the evaluator code generation uses (`src/const_eval.rs`) on every const initializer and struct field default. Integer values are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: Int8 = 1 }` build, and a value that overflows its type is `E1317` instead of a wrapped value. String `==`, `!=`, ordering and `+` evaluate at compile time.
+- **Constants are evaluated by the checker.** `aic check` runs the evaluator code generation uses (`src/const_eval.rs`) on every const initializer and struct field default. Integer values are exact and take the declared integer type, so `const A: Int8 = 1;` and `struct S { x: Int8 = 1 }` build, and a value that overflows its type is `E1317` instead of a wrapped value. String `==`, `!=`, ordering and `+` evaluate at compile time. So do tuple structs and newtypes with their invariants (`src/typecheck/struct_values.rs`), and code generation takes the value that the checker found.
 
 The former "Known parity gaps" (`E5002`, `E5004`, `E5006`, `E5007`, `E5010`, `E5011`, `E5019`, `E5020`, `E5023`, `E5036`) are closed: each is an `internal` catalog row that names the checker code reporting its programs first.
 
@@ -353,7 +353,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1314` | User file declares a reserved `module std.*;` name. | Rename the module (`module app.name;`); only std roots may use `std.*`. |
 | `E1315` | `intrinsic fn` without a backend lowering, or with the wrong signature. | Declare only intrinsics the compiler implements, with their expected signature, or write a plain function. |
 | `E1316` | Cyclic const dependency. | Give one constant in the cycle an initializer that does not refer back. |
-| `E1317` | Const initializer or field default has no compile-time value. | Avoid division by zero and keep the result in the declared type's range. |
+| `E1317` | Const initializer or field default has no compile-time value. | Avoid division by zero, keep the result in the declared type's range, and give a tuple struct a value that its invariant allows. |
 | `E1318` | Cyclic type alias. | Make one alias in the cycle name a concrete type. |
 | `E1319` | JSON serialization of a type without a JSON form: it contains a function, `dyn` or `Async` value, a `std` type that stands for a resource, a `Set`, a `Deque`, or a `Map` with other keys than `String`, or it has private parts in another module. | Serialize plain data, use a `Vec` for a set or for a map with other keys, derive the traits for a type with private fields, or write `impl Serialize` and `impl Deserialize` for the type. |
 | `E1320` | Integer arithmetic on literals always overflows its type. | Use a wider type, or an explicit `wrapping_*`, `checked_*` or `saturating_*` method. |

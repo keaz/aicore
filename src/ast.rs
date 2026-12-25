@@ -442,7 +442,7 @@ pub struct ClosureParam {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StructDef {
     pub name: String,
-    /// `struct S { .. }`, `struct S(Int, Bool);` or `struct S;`.
+    /// `struct S { .. }`, `struct S(Int, Bool);`, `struct S;` or `newtype S = Int;`.
     #[serde(default, skip_serializing_if = "StructShape::is_named")]
     pub shape: StructShape,
     #[serde(default)]
@@ -456,18 +456,48 @@ pub struct StructDef {
 }
 
 /// How a struct is declared. Tuple struct fields are named `0`, `1`, ...;
-/// a unit struct has none.
+/// a unit struct has none, and a newtype has the one field `0`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StructShape {
     #[default]
     Named,
     Tuple,
     Unit,
+    Newtype,
 }
 
 impl StructShape {
     pub fn is_named(&self) -> bool {
         *self == StructShape::Named
+    }
+
+    /// Whether `Meters(5)` makes a value.
+    pub fn has_constructor(&self) -> bool {
+        matches!(self, StructShape::Tuple | StructShape::Newtype)
+    }
+}
+
+/// The declaration of a struct in one line, for tools that show it: `struct P { x: Int }`,
+/// `struct Pair[T](T, T)`, `struct Origin` or `newtype UserId = Int`. `fields` has the
+/// name and the type of each field, and `bounds` is the `where` clause.
+pub fn struct_text(
+    shape: StructShape,
+    name: &str,
+    generics: &str,
+    bounds: &str,
+    fields: &[(String, String)],
+) -> String {
+    let types = fields.iter().map(|(_, ty)| ty.as_str());
+    let types = types.collect::<Vec<_>>().join(", ");
+    match shape {
+        StructShape::Named => {
+            let fields = fields.iter().map(|(name, ty)| format!("{name}: {ty}"));
+            let fields = fields.collect::<Vec<_>>().join(", ");
+            format!("struct {name}{generics}{bounds} {{ {fields} }}")
+        }
+        StructShape::Tuple => format!("struct {name}{generics}({types}){bounds}"),
+        StructShape::Unit => format!("struct {name}{generics}{bounds}"),
+        StructShape::Newtype => format!("newtype {name}{generics} = {types}"),
     }
 }
 
@@ -1199,9 +1229,46 @@ pub const WHILE_LET_END_BINDING: &str = "_$while_let_end";
 /// Hidden catch-all binding of the diverging arm in a desugared
 /// `let P = e else { .. };`.
 pub const LET_ELSE_BINDING: &str = "_$let_else";
-/// Prefix of the temporary that holds the bindings of a `let ... else`
-/// with more than one binding.
+/// Prefix of the temporary that holds the bindings of a `let P = e;` or
+/// `let P = e else { .. };` with more than one binding.
 pub const LET_ELSE_TMP_PREFIX: &str = "_$let_else_value_";
+/// Name in the matched value `{ let _$let_whole: T = e; _$let_whole }` of a
+/// `let P: T = e;` that is a `match`. The block takes the whole value over, so the parts
+/// that `P` leaves out end with the statement, as in each `let` that takes a value apart.
+pub const LET_WHOLE_BINDING: &str = "_$let_whole";
+
+/// Whether `expr` is the matched value `{ let _$let_whole = e; _$let_whole }`.
+pub fn is_whole_value_of_let(expr: &crate::ir::Expr) -> bool {
+    matches!(&expr.kind, crate::ir::ExprKind::Block { block }
+        if matches!(block.stmts.as_slice(), [crate::ir::Stmt::Let { name, .. }]
+            if name == LET_WHOLE_BINDING))
+}
+
+/// Whether a `match` is a desugared `let P = e;` without `else`: `match e { P => .. }`,
+/// where `P` has to match each value (`E1110`). Its one arm has the place of the whole
+/// statement. An arm that a program writes ends before its `match`.
+pub fn is_let_match(whole: Span, arms: impl IntoIterator<Item = Span>) -> bool {
+    arms.into_iter().eq([whole])
+}
+
+/// The pattern `P` of a desugared `let P = e;` or `let P = e else { .. };` with a
+/// variant or a tuple struct in it, when `value` is the `match` for it.
+pub fn let_match_pattern(value: &Expr) -> Option<&Pattern> {
+    let ExprKind::Match { arms, .. } = &value.kind else {
+        return None;
+    };
+    let has_else = arms
+        .iter()
+        .any(|arm| matches!(&arm.pattern.kind, PatternKind::Var(name) if name == LET_ELSE_BINDING));
+    (has_else || is_let_match(value.span, arms.iter().map(|arm| arm.span)))
+        .then(|| &arms[0].pattern)
+}
+
+/// Whether `value` reads a name of such a pattern: `let x = _$let_else_value_1.0;`.
+pub fn is_part_of_let_match(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::FieldAccess { base, .. }
+        if matches!(&base.kind, ExprKind::Var(name) if name.starts_with(LET_ELSE_TMP_PREFIX)))
+}
 
 /// Prefix of the name for `old(e)` in an `ensures` clause. The parser writes
 /// `{ let _$old_12 = e; _$old_12 }` for it, so the clause has a value there for

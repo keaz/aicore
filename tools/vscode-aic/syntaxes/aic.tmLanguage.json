@@ -28,6 +28,9 @@
       "include": "#declaration-effect"
     },
     {
+      "include": "#declaration-newtype"
+    },
+    {
       "include": "#keywords"
     },
     {
@@ -197,6 +200,21 @@
             },
             "2": {
               "name": "entity.name.namespace.aic"
+            }
+          }
+        }
+      ]
+    },
+    "declaration-newtype": {
+      "patterns": [
+        {
+          "match": "\\b(newtype)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[=\\[])",
+          "captures": {
+            "1": {
+              "name": "storage.type.aic"
+            },
+            "2": {
+              "name": "entity.name.type.aic"
             }
           }
         }

@@ -173,6 +173,8 @@ pub enum ConstValue {
     Char(char),
     Unit,
     String(String),
+    /// The fields `0`, `1`, ... of a tuple struct or a newtype.
+    Struct(Vec<ConstValue>),
 }
 
 impl ConstValue {
@@ -184,6 +186,15 @@ impl ConstValue {
             ConstValue::Char(_) => "Char",
             ConstValue::Unit => "()",
             ConstValue::String(_) => "String",
+            ConstValue::Struct(_) => "struct",
+        }
+    }
+
+    /// The value of the field `name` of a struct.
+    fn field(&self, name: &str) -> Option<&ConstValue> {
+        match self {
+            ConstValue::Struct(fields) => fields.get(name.parse::<usize>().ok()?),
+            _ => None,
         }
     }
 
@@ -226,6 +237,14 @@ pub enum ConstEvalErrorKind {
     /// The expression form is not a compile-time expression.
     UnsupportedExpr(&'static str),
     UnknownConst(String),
+    /// The invariant of a struct is false for the value, or has no value itself.
+    Invariant {
+        strukt: String,
+        error: Option<Box<ConstEvalErrorKind>>,
+    },
+    /// The invariant of the struct builds a value whose invariant builds the next one,
+    /// without an end.
+    EndlessInvariant(String),
 }
 
 impl ConstEvalErrorKind {
@@ -249,7 +268,13 @@ pub struct ConstEvalError {
 
 impl ConstEvalError {
     pub fn message(&self) -> String {
-        match &self.kind {
+        self.kind.message()
+    }
+}
+
+impl ConstEvalErrorKind {
+    fn message(&self) -> String {
+        match self {
             ConstEvalErrorKind::DivisionByZero => "divides by zero".to_string(),
             ConstEvalErrorKind::ModuloByZero => "computes a modulo by zero".to_string(),
             ConstEvalErrorKind::Overflow { kind } => format!(
@@ -278,6 +303,20 @@ impl ConstEvalError {
             ConstEvalErrorKind::UnknownConst(name) => {
                 format!("references unknown constant '{name}'")
             }
+            ConstEvalErrorKind::Invariant { strukt, error } => {
+                let strukt = crate::type_names::written(strukt);
+                match error {
+                    None => format!("breaks the invariant of '{strukt}'"),
+                    Some(error) => {
+                        let why = error.message();
+                        format!("needs the invariant of '{strukt}', which {why}")
+                    }
+                }
+            }
+            ConstEvalErrorKind::EndlessInvariant(strukt) => format!(
+                "needs the invariant of '{}', which needs itself for more and more values",
+                crate::type_names::written(strukt)
+            ),
         }
     }
 }
@@ -289,12 +328,13 @@ pub enum ConstLookup {
     /// depends on a type parameter.
     Failed,
     Unknown,
+    Error(ConstEvalError),
 }
 
 /// Evaluates `expr`. `expected` is the number kind of the slot the value is
 /// stored into; unsuffixed literals take it. `lookup` resolves the names and paths
-/// of other constants. `Ok(None)` means that a referenced constant already failed, or
-/// that its value depends on a type parameter.
+/// of other constants, and makes the values of tuple structs. `Ok(None)` means that a
+/// referenced constant already failed, or that its value depends on a type parameter.
 pub fn eval_expr(
     expr: &ir::Expr,
     expected: Option<NumKind>,
@@ -317,26 +357,45 @@ pub fn eval_expr(
         ir::ExprKind::Char(value) => ConstValue::Char(*value),
         ir::ExprKind::String(value) => ConstValue::String(value.clone()),
         ir::ExprKind::Unit => ConstValue::Unit,
-        ir::ExprKind::Var(_) | ir::ExprKind::Call { is_path: true, .. } => match lookup(expr) {
-            ConstLookup::Value(value) => value,
-            ConstLookup::Failed => return Ok(None),
-            ConstLookup::Unknown => {
-                let name = match &expr.kind {
-                    ir::ExprKind::Call { callee, .. } => &callee.kind,
-                    name => name,
-                };
-                let ir::ExprKind::Var(name) = name else {
-                    return Err(ConstEvalError {
-                        kind: ConstEvalErrorKind::UnsupportedExpr(expr_form_name(name)),
-                        span: expr.span,
-                    });
-                };
+        ir::ExprKind::FieldAccess { base, field } => {
+            let Some(value) = eval_expr(base, None, lookup)? else {
+                return Ok(None);
+            };
+            let Some(value) = value.field(field) else {
                 return Err(ConstEvalError {
-                    kind: ConstEvalErrorKind::UnknownConst(name.clone()),
+                    kind: ConstEvalErrorKind::UnsupportedExpr(expr_form_name(&expr.kind)),
                     span: expr.span,
                 });
+            };
+            value.clone()
+        }
+        ir::ExprKind::Var(_) | ir::ExprKind::Call { .. } | ir::ExprKind::StructInit { .. } => {
+            match lookup(expr) {
+                ConstLookup::Value(value) => value,
+                ConstLookup::Failed => return Ok(None),
+                ConstLookup::Error(error) => return Err(error),
+                ConstLookup::Unknown => {
+                    let name = match &expr.kind {
+                        ir::ExprKind::Call {
+                            callee,
+                            is_path: true,
+                            ..
+                        } => &callee.kind,
+                        name => name,
+                    };
+                    let ir::ExprKind::Var(name) = name else {
+                        return Err(ConstEvalError {
+                            kind: ConstEvalErrorKind::UnsupportedExpr(expr_form_name(name)),
+                            span: expr.span,
+                        });
+                    };
+                    return Err(ConstEvalError {
+                        kind: ConstEvalErrorKind::UnknownConst(name.clone()),
+                        span: expr.span,
+                    });
+                }
             }
-        },
+        }
         ir::ExprKind::Unary {
             op: UnaryOp::Neg,
             expr: inner,

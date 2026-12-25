@@ -43,6 +43,20 @@ impl Generator<'_> {
                 let contents = self.box_contents(ty)?;
                 self.json_schema_for_type(&contents, open)
             }
+            // So is a newtype. One that contains itself needs a name for the `ref`.
+            _ if !open.contains(&shown) && self.newtype_contents(ty).is_some() => {
+                let contents = self.newtype_contents(ty)?;
+                open.push(shown);
+                let schema = self.json_schema_for_type(&contents, open);
+                open.pop();
+                let schema = schema?;
+                Some(match schema.contains(&schema_ref(&name)) {
+                    true => {
+                        format!("{{\"kind\":\"newtype\",\"name\":\"{name}\",\"type\":{schema}}}")
+                    }
+                    false => schema,
+                })
+            }
             LType::Struct(_) if is_vec_type(ty) || is_named(ty, "Map") => {
                 let (kind, part) = match is_vec_type(ty) {
                     true => ("array", "items"),

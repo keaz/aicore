@@ -187,7 +187,7 @@ impl Checker<'_> {
         }
         self.constants.impls = self.collect_trait_method_impls();
         for total_use in std::mem::take(&mut self.constants.in_total) {
-            if self.may_overflow(total_use.symbol, &mut BTreeSet::new()) {
+            if self.may_panic(total_use.symbol, &mut BTreeSet::new()) {
                 self.report_total_constant(&total_use);
             }
         }
@@ -229,13 +229,14 @@ impl Checker<'_> {
     }
 
     /// Whether the program can compute a value for the constant `symbol` that does not
-    /// fit. The check computes the value of a constant without type parameters.
-    fn may_overflow(&self, symbol: ir::SymbolId, seen: &mut BTreeSet<ir::SymbolId>) -> bool {
+    /// fit or that breaks an invariant. The check computes the value of a constant without
+    /// type parameters.
+    fn may_panic(&self, symbol: ir::SymbolId, seen: &mut BTreeSet<ir::SymbolId>) -> bool {
         if !seen.insert(symbol) {
             return false;
         }
         if let Some(impls) = self.constants.impls.get(&symbol) {
-            return impls.symbols().any(|it| self.may_overflow(it, seen));
+            return impls.symbols().any(|it| self.may_panic(it, seen));
         }
         let item = self.constants.items.get(&symbol);
         let Some(item) = item.filter(|it| !it.generics.is_empty()) else {
@@ -253,15 +254,18 @@ impl Checker<'_> {
             }
             _ => needed.extend(self.call_symbols.get(&expr.node)),
         });
-        has_arithmetic || needed.into_iter().any(|it| self.may_overflow(it, seen))
+        has_arithmetic
+            || self.builds_with_invariant(&item.value.expr)
+            || needed.into_iter().any(|it| self.may_panic(it, seen))
     }
 
     fn report_total_constant(&mut self, total_use: &TotalUse) {
         let TotalUse { function, path, .. } = total_use;
         let message = format!(
-            "total function '{function}' may panic: an `impl` with type parameters computes the constant '{path}', and the value can overflow"
+            "total function '{function}' may panic: an `impl` with type parameters computes the constant '{path}', and that can overflow or break an invariant"
         );
-        let help = "remove `total`, or give the constant a value without arithmetic there";
+        let help =
+            "remove `total`, or give the constant a value without arithmetic and invariants there";
         self.activate_item_file(total_use.item_index);
         self.diagnostics
             .push(Diagnostic::error("E2015", message, self.file, total_use.span).with_help(help));
@@ -327,9 +331,9 @@ impl Checker<'_> {
         };
         let mut found = Vec::new();
         if let Some(value) = value {
-            visit_expr(&value.expr, &mut |expr| {
+            self.visit_compile_time_expr(&value.expr, &types, &mut |expr, types| {
                 if self.constants.uses.contains_key(&expr.node) {
-                    found.extend(self.constant_of(expr.node, &types));
+                    found.extend(self.constant_of(expr.node, types));
                 } else if let ir::ExprKind::Var(name) = &expr.kind {
                     if self.compile_time_evals.consts.contains_key(name) {
                         found.push(ConstRef::Module(name.clone()));
@@ -436,8 +440,10 @@ impl Checker<'_> {
         let ty = substitute_type_vars(&item.value.slot_ty, &types, &params);
         let kind = NumKind::from_type_name(&self.normalize_type(&ty));
         let expr = &item.value.expr;
-        let result = const_eval::eval_expr(expr, kind, &mut |expr| {
-            self.look_up_constant(expr, &types, &mut Vec::new())
+        let result = self.outside_invariants(|checker| {
+            const_eval::eval_expr(expr, kind, &mut |expr| {
+                checker.look_up_constant(expr, &types, &mut Vec::new())
+            })
         });
         let result = result.and_then(|value| match value {
             Some(value) => const_eval::fit_to_slot(value, kind, expr.span).map(Some),
@@ -465,13 +471,17 @@ impl Checker<'_> {
         value
     }
 
-    /// What the name or the path `expr` in a compile-time expression stands for.
+    /// What the name, the path or the constructor call `expr` in a compile-time
+    /// expression stands for.
     pub(super) fn look_up_constant(
         &mut self,
         expr: &ir::Expr,
         types: &BTreeMap<String, String>,
         stack: &mut Vec<String>,
     ) -> ConstLookup {
+        if let ir::ExprKind::Call { is_path: false, .. } = &expr.kind {
+            return self.evaluate_constructor(expr, types, stack);
+        }
         let value = if self.constants.uses.contains_key(&expr.node) {
             let constant = self.constant_of(expr.node, types);
             constant.and_then(|it| self.evaluate_constant(&it))
@@ -479,6 +489,9 @@ impl Checker<'_> {
             let ir::ExprKind::Var(name) = &expr.kind else {
                 return ConstLookup::Unknown;
             };
+            if let Some(field) = self.field_in_invariant(name) {
+                return ConstLookup::Value(field.clone());
+            }
             if !self.compile_time_evals.consts.contains_key(name)
                 && !self.compile_time_evals.blocked_consts.contains(name)
             {

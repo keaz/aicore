@@ -107,6 +107,7 @@ module_path        = ident ( "." ident )* ;
 (* `pub` on a type alias or a const is an error (E1091). *)
 item               = attribute* ( visibility? function_item
                                 | visibility? struct_decl
+                                | visibility? newtype_decl
                                 | visibility? enum_decl
                                 | visibility? trait_decl
                                 | visibility? impl_decl
@@ -197,6 +198,10 @@ field              = attribute* visibility? ident ":" type ( "=" expr )? ;
    any other name than `crate` is a misspelt `pub(crate)` (E1090). *)
 tuple_field        = attribute* visibility? type ;
 
+(* A struct with one field that has no name. The visibility is the one of the field.
+   `newtype` is a name except before another name at the start of an item. *)
+newtype_decl       = "newtype" ident generics? "=" visibility? type ";" ;
+
 enum_decl          = "enum" ident generics? enum_body
                    | "enum" ident "[" generic_list "]" where_clause enum_body ;
 enum_body          = "{" ( variant ( "," variant )* ","? )? "}" ;
@@ -279,7 +284,8 @@ stmt               = let_stmt | assign_stmt | expr ";" ;
 stmt_ns            = let_stmt | assign_stmt | expr_ns ";" ;
 
 (* `let _ = value;` evaluates the value and binds no name; `let mut _` is
-   an error (E1031). A refutable pattern needs `else` (E1110); `let mut`
+   an error (E1031). A refutable pattern needs `else` (E1110): the parser reports a
+   literal or `|` in it, and the checker a `V(x)` of an enum with more variants; `let mut`
    with a destructuring pattern is an error unless it binds the whole
    value with `@` (E1031). *)
 let_stmt           = "let" "mut"? ident ( ":" type )? "=" expr ";"
@@ -287,14 +293,16 @@ let_stmt           = "let" "mut"? ident ( ":" type )? "=" expr ";"
                    | "let" destructure_lead ( ":" type )? "=" expr ";"
                    | "let" "mut"? ident "@" destructure ( ":" type )? "=" expr ";"
                    | "let" "mut"? let_else_pattern "=" expr_nb "else" block ";" ;
-destructure_lead   = destructure_tuple | destructure_struct ;
-destructure        = "_" | binding_ident | destructure_tuple | destructure_struct ;
+destructure_lead   = destructure_tuple | destructure_struct | destructure_call ;
+destructure        = "_" | binding_ident | destructure_tuple | destructure_struct
+                   | destructure_call ;
 destructure_tuple  = "(" destructure ")"
                    | "(" destructure "," ( destructure ( "," destructure )* ","? )? ")" ;
 destructure_struct = path_pattern "{" ( destructure_field ( "," destructure_field )*
                                         ( "," ".." )? ","?
                                       | ".." ","? )? "}" ;
 destructure_field  = ident ( ":" destructure )? ;
+destructure_call   = path_pattern "(" destructure ( "," destructure )* ","? ")" ;
 let_else_pattern   = let_else_lead ( "|" pattern_atom )* ;
 let_else_lead      = tuple_pattern
                    | ident "@" pattern_atom
@@ -474,7 +482,7 @@ keyword            = "module" | "import" | "async" | "extern" | "intrinsic" | "u
 (* Keywords with no syntax: the parser rejects them. *)
 reserved_word      = "null" ;
 contextual_keyword = "total" | "as" | "Fn" | "self" | "effect" | "decreases" | "forall"
-                   | "exists" ;
+                   | "exists" | "newtype" ;
 
 (* Any spelling that is not a keyword. A lone `_` is the token "_", and
    `__x` is "_" followed by `_x`. *)

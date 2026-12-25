@@ -427,10 +427,15 @@ impl<'a> Generator<'a> {
             ty,
             repr: Some(repr),
         };
+        Some(self.finished_struct(value, fctx))
+    }
+
+    /// The struct value `value`, whose fields are set. The scope owns it from here on.
+    fn finished_struct(&mut self, value: Value, fctx: &mut FnCtx) -> Value {
         let value = self.literal_handle(value, fctx);
         let value = self.set_drop_flag(value, fctx);
         let value = self.filled_guard(value, fctx);
-        Some(self.temp_value(value, fctx))
+        self.temp_value(value, fctx)
     }
 
     /// A field or tuple element that is a trait object takes any value whose
@@ -3256,19 +3261,14 @@ impl<'a> Generator<'a> {
         let Some(expected_ty) = expected_ty else {
             return Some(value);
         };
-        let matches_slot = match &value {
-            ConstValue::Int { .. } => is_integral_type(expected_ty),
-            ConstValue::Float { .. } => is_float_type(expected_ty),
-            other => &const_value_ty(other) == expected_ty,
-        };
-        if !matches_slot {
+        if !const_fits_slot(&value, expected_ty) {
             self.diagnostics.push(Diagnostic::error(
                 mismatch_code,
                 format!(
                     "{} codegen type mismatch: expected '{}', found '{}'",
                     context,
                     render_type(expected_ty),
-                    render_type(&const_value_ty(&value))
+                    value.kind_name()
                 ),
                 self.file,
                 expr.span,
@@ -3357,8 +3357,11 @@ impl<'a> Generator<'a> {
                 }
             }
             // LLVM writes a `float` constant with the bits of the `double`.
-            ConstValue::Float { value: v, .. } => Value {
-                ty: const_value_ty(value),
+            ConstValue::Float { value: v, width } => Value {
+                ty: match width {
+                    Some(ir::FloatLiteralWidth::W32) => LType::Float32,
+                    _ => LType::Float64,
+                },
                 repr: Some(llvm_float_literal(*v)),
             },
             ConstValue::Bool(v) => Value {
@@ -3374,7 +3377,39 @@ impl<'a> Generator<'a> {
                 repr: None,
             },
             ConstValue::String(v) => self.string_literal(v, fctx),
+            ConstValue::Struct(fields) => self.struct_from_const(fields, ty, fctx),
         }
+    }
+
+    /// A new value of the tuple struct `ty` with the constant `fields`.
+    fn struct_from_const(
+        &mut self,
+        fields: &[ConstValue],
+        ty: Option<&LType>,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let Some(LType::Struct(layout)) = ty else {
+            unreachable!("`const_fits_slot` accepted the value");
+        };
+        let ty = LType::Struct(layout.clone());
+        let llvm_ty = llvm_type(&ty);
+        let mut built = "undef".to_string();
+        for (index, (field, slot)) in fields.iter().zip(&layout.fields).enumerate() {
+            let value = self.runtime_value_from_const(field, Some(&slot.ty), fctx);
+            let value = self.own_operand(value, fctx);
+            let slot_ty = llvm_slot_type(&slot.ty);
+            let field = slot_repr(&value, &slot.ty);
+            let next = self.new_temp();
+            let line =
+                format!("  {next} = insertvalue {llvm_ty} {built}, {slot_ty} {field}, {index}");
+            fctx.lines.push(line);
+            built = next;
+        }
+        let value = Value {
+            ty,
+            repr: Some(built),
+        };
+        self.finished_struct(value, fctx)
     }
 
     pub(super) fn eval_struct_field_default(

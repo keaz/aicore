@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{
     self, decode_internal_const, decode_internal_type_alias, struct_variant_payload_name,
-    LET_ELSE_BINDING,
 };
 use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
@@ -599,6 +598,12 @@ impl<'a> Walk<'a> {
         let program = self.program;
         let (attrs, span) = match &program.front.ast.items[item] {
             ast::Item::Function(def) => (&def.attrs, def.span),
+            ast::Item::Struct(def) if def.shape == ast::StructShape::Newtype => {
+                // The name can be `newtype` too.
+                let from = def.span.start + "newtype".len();
+                let after_keyword = Span::new(from, def.span.end);
+                return self.place_in(item, &def.attrs, after_keyword, &self.source.word);
+            }
             ast::Item::Struct(def) => (&def.attrs, def.span),
             ast::Item::Enum(def) => (&def.attrs, def.span),
             ast::Item::Trait(def) => (&def.attrs, def.span),
@@ -1416,15 +1421,8 @@ impl<'a> Walk<'a> {
             }
             return self.bind(name, Some(span.start), Kind::Local);
         }
-        let is_let_else = matches!(&expr.kind, ast::ExprKind::Match { arms, .. }
-        if arms.iter().any(|arm| {
-            matches!(&arm.pattern.kind, ast::PatternKind::Var(name) if name == LET_ELSE_BINDING)
-        }));
-        let is_let_else_part = matches!(&expr.kind, ast::ExprKind::FieldAccess { base, .. }
-            if matches!(&base.kind, ast::ExprKind::Var(base)
-                if base.starts_with(ast::LET_ELSE_TMP_PREFIX)));
         self.expr(expr);
-        if is_let_else || is_let_else_part {
+        if ast::let_match_pattern(expr).is_some() || ast::is_part_of_let_match(expr) {
             // The pattern has bound the name already.
             let meaning = self.bound.clone().filter(|_| self.is(name));
             self.locals.push(Variable {
@@ -2080,10 +2078,11 @@ impl Names {
         for start in &source.words {
             let after = &source.text[start + source.word.len()..];
             // No name of the program has a name directly after it.
-            let is_effect = source.word == "effect"
+            let is_declaration = ["effect", "newtype"].contains(&source.word.as_str())
                 && !meanings.contains_key(start)
                 && after.trim_start().starts_with(is_first_letter);
-            if is_effect || source.word == "total" && has_word_at(after.trim_start(), 0, "fn") {
+            if is_declaration || source.word == "total" && has_word_at(after.trim_start(), 0, "fn")
+            {
                 meanings.insert(*start, Meaning::Fixed("a word of the language"));
                 continue;
             }
@@ -2804,6 +2803,90 @@ mod tests {
         for (mark, expected) in cases {
             assert_eq!(
                 project.changed_lines("src/main.aic", mark, "q"),
+                *expected,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_covers_newtypes_and_their_patterns() {
+        let project = one_file(
+            "module app.main;\n\
+             newtype UserId = Int;\n\
+             struct Two(Int, UserId);\n\
+             const ROOT: UserId = UserId(0);\n\
+             const FIRST: Int = ROOT.0 + 1;\n\
+             fn add(two: Two) -> Int {\n\
+             \x20   let Two(a, UserId(b)) = two;\n\
+             \x20   let UserId(c): UserId = ROOT;\n\
+             \x20   let UserId(_) = ROOT;\n\
+             \x20   a + b + c\n\
+             }\n\
+             fn main() -> Int { add(Two(FIRST, UserId(2))) }\n",
+        );
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "newtype ^UserId",
+                "Q",
+                &[
+                    "main.aic: newtype Q = Int;",
+                    "main.aic: struct Two(Int, Q);",
+                    "main.aic: const ROOT: Q = Q(0);",
+                    "main.aic: let Two(a, Q(b)) = two;",
+                    "main.aic: let Q(c): Q = ROOT;",
+                    "main.aic: let Q(_) = ROOT;",
+                    "main.aic: fn main() -> Int { add(Two(FIRST, Q(2))) }",
+                ],
+            ),
+            (
+                "struct ^Two",
+                "Q",
+                &[
+                    "main.aic: struct Q(Int, UserId);",
+                    "main.aic: fn add(two: Q) -> Int {",
+                    "main.aic: let Q(a, UserId(b)) = two;",
+                    "main.aic: fn main() -> Int { add(Q(FIRST, UserId(2))) }",
+                ],
+            ),
+            (
+                "UserId(^b)",
+                "q",
+                &[
+                    "main.aic: let Two(a, UserId(q)) = two;",
+                    "main.aic: a + q + c",
+                ],
+            ),
+            (
+                "UserId(^c)",
+                "q",
+                &[
+                    "main.aic: let UserId(q): UserId = ROOT;",
+                    "main.aic: a + b + q",
+                ],
+            ),
+            (
+                "(two: Two) -> Int {\n    let Two(^a",
+                "q",
+                &[
+                    "main.aic: let Two(q, UserId(b)) = two;",
+                    "main.aic: q + b + c",
+                ],
+            ),
+            (
+                "const ^ROOT",
+                "Q",
+                &[
+                    "main.aic: const Q: UserId = UserId(0);",
+                    "main.aic: const FIRST: Int = Q.0 + 1;",
+                    "main.aic: let UserId(c): UserId = Q;",
+                    "main.aic: let UserId(_) = Q;",
+                ],
+            ),
+        ];
+        for (mark, new, expected) in cases {
+            assert_eq!(
+                project.changed_lines("src/main.aic", mark, new),
                 *expected,
                 "{mark}"
             );

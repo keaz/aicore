@@ -609,6 +609,10 @@ fn render_function_signature(func: &ast::Function) -> String {
 
 fn render_struct_signature(strukt: &ast::StructDef) -> String {
     let generics = render_generics(&strukt.generics) + &render_where_clause(&strukt.generics);
+    if strukt.shape == ast::StructShape::Newtype {
+        let of = &strukt.fields[0].ty;
+        return format!("{}{generics} = {}", strukt.name, render_type(of));
+    }
     let fields = strukt
         .fields
         .iter()

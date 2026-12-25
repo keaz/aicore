@@ -33,6 +33,10 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
             _ if crate::ast::is_dereference(field) => format!("*{}", nested(base)),
             _ => format!("{}.{field}", nested(base)),
         },
+        // The field of a tuple struct in its invariant, see `ir::resolve_invariant_self`.
+        ir::ExprKind::Var(name) if name.starts_with(|it: char| it.is_ascii_digit()) => {
+            format!("self.{name}")
+        }
         ir::ExprKind::Call {
             callee,
             is_path: true,

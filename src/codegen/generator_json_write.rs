@@ -16,8 +16,8 @@
 //! The forms: a struct is an object with its fields in the order of their names, and a
 //! tuple one with the names "0", "1"; an enum is `{"tag":"Name","value":..}`, also
 //! `Option` and `Result`; a `Vec` is an array; a `Map` with `String` keys is an object in
-//! the order of the keys; a box is the value in it. A type with an `impl Serialize` has
-//! the form that the `impl` returns.
+//! the order of the keys; a box and a newtype are the value in it. A type with an
+//! `impl Serialize` has the form that the `impl` returns.
 
 use super::generator_memory::{hoist_allocas, is_vec_type, GlueKind};
 use super::generator_traits::{field_parts, is_named, TEXT_TYPE};
@@ -354,6 +354,16 @@ impl Generator<'_> {
         name
     }
 
+    /// The type of the value in a newtype. In JSON a newtype is that value.
+    pub(super) fn newtype_contents(&self, ty: &LType) -> Option<LType> {
+        let LType::Struct(layout) = ty else {
+            return None;
+        };
+        let template = self.struct_templates.get(base_type_name(&layout.repr))?;
+        let is_newtype = template.shape == crate::ast::StructShape::Newtype;
+        is_newtype.then(|| layout.fields.first().map(|field| field.ty.clone()))?
+    }
+
     /// Returns the code that gives back what the function owns.
     fn push_json_write_body(
         &mut self,
@@ -369,6 +379,9 @@ impl Generator<'_> {
             self.push_json_text_value(ty, "%v", lines);
         } else if let Some(contents) = self.box_contents(ty) {
             let value = self.push_contents(&contents, "%v", lines);
+            self.push_json_write(&contents, &value, lines);
+        } else if let Some(contents) = self.newtype_contents(ty) {
+            let value = self.push_part(ty, "%v", 0, lines);
             self.push_json_write(&contents, &value, lines);
         } else if is_vec_type(ty) {
             let Some(items) = self.push_items(ty, "%v", lines) else {
