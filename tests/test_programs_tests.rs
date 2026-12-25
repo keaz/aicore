@@ -21,6 +21,8 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 fn aic_test(project: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(support::aic());
     command.args(["test", "."]).args(args).current_dir(project);
+    // A stack trace has addresses, which differ in each process.
+    command.env("AIC_BACKTRACE", "0");
     command
 }
 
@@ -160,6 +162,45 @@ fn hide(n: Int) -> Secret { Secret { n: n } }
     let output = output.expect("run aic");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
+
+#[test]
+fn a_test_with_an_error_in_a_project_does_not_stop_the_others() {
+    let project = project(&[("aic.toml", MANIFEST)]);
+    fs::create_dir(project.path().join("src")).expect("make src");
+    let source = "module app.main;
+#[test] fn a_wrong_type() { let n: Int = \"a\"; }
+#[test] fn b_passes() { assert(true); }
+#[property] fn c_wrong_type(n: Int) { let m: String = n; }
+#[property(iterations = 2)] fn d_passes(n: Int) { assert_eq(n, n); }
+fn main() -> Int { 0 }
+";
+    fs::write(project.path().join("src/main.aic"), source).expect("write main");
+    let whole = project.path().to_string_lossy().into_owned();
+    for path in [".", "src", "src/main.aic", &whole] {
+        let mut command = Command::new(support::aic());
+        command
+            .args(["test", path, "--json"])
+            .env("AIC_BACKTRACE", "0");
+        let output = command.current_dir(project.path()).output();
+        let output = output.expect("run aic");
+        assert_eq!(output.status.code(), Some(1), "{path}: {output:?}");
+        assert_cases(
+            &report(&output),
+            &[
+                ("a_wrong_type", false, "expected type 'Int', found 'String'"),
+                ("b_passes", true, "passed"),
+                ("c_wrong_type", false, "expected type 'String', found 'Int'"),
+                ("d_passes", true, "passed iterations=2"),
+            ],
+        );
+    }
+}
+
+const MANIFEST: &str = "[package]
+name = \"app\"
+version = \"0.1.0\"
+main = \"src/main.aic\"
+";
 
 /// How often `aic test` starts clang for a file.
 #[cfg(unix)]

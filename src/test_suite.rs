@@ -28,7 +28,8 @@ use crate::work_dir::WorkDir;
 /// The number of the test that the program runs.
 const CASE_VARIABLE: &str = "AIC_TEST_CASE";
 
-/// `main` asks this C function for the number. The prefix `aic_` is one of the compiler. The variable is gone before the program
+/// `main` asks this C function for the number. It has no name with the prefix `aic_`,
+/// because the compiler has those for itself. The variable is gone before the program
 /// starts, so a test sees the same environment as every other program.
 const SELECTED: &str = "case_of_test_runner";
 const SELECTED_RUNTIME: &str = "#include <stdint.h>
@@ -287,7 +288,10 @@ impl Builder<'_> {
         calls: &[(Range<usize>, usize)],
     ) -> Option<usize> {
         let span = diagnostic.spans.first()?;
-        if Path::new(&span.file) != file {
+        // In a project the compiler gives the whole path, also when `file` is a relative one.
+        let is_file = Path::new(&span.file) == file
+            || fs::canonicalize(&span.file).ok()? == fs::canonicalize(file).ok()?;
+        if !is_file {
             return None;
         }
         let call = calls.iter().find(|(range, _)| range.contains(&span.start));
