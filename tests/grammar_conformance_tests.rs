@@ -1575,6 +1575,9 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "fn f(v: Vec[Int]) -> () { v[{0}] = 2; v[{ let i = 0; i }].x[{0}] += 1; }",
         "fn f(x: Bool) -> Int { if x {} else if x {} while x {} match x {} 0 }",
         "fn f(x: Bool) -> () requires x {}",
+        "fn f(x: Bool) -> Int requires match x { _ => x } && x ensures if x { true } else { x } {}",
+        "struct S { x: Bool } invariant match x { true => true, _ => false }",
+        "fn f(x: Bool) -> Int { if match x { _ => x } { 1 } else { 2 } for i in unsafe { x } {} match if x { 1 } else { 2 } { _ => 0 } }",
         "fn f(x: P) -> Int { if (P {}) == x {} for i in x {} if let P { .. } = x {} 0 }",
     ] {
         let (_, diagnostics) = parse(source, "accepted.aic");
@@ -1593,6 +1596,7 @@ fn recognizer_accepts_and_rejects_small_programs() {
         "impl P { fn f(self x: Int) -> Int { x } }",
         "trait T[A] { fn f(&self x: Int) -> Int; }",
         "fn main() -> Int { if P {}.on { 1 } else { 0 } }",
+        "fn f(x: Bool) -> Int requires { x } { 0 }",
         "fn f(v: Vec[Int]) -> () { v[{0] = 2; }",
         "fn main() -> Int { let c = true; if c {} [1, 2]; 0 }",
         "fn main() -> Int { match 1 { 1 => if true { 1 } else { 2 } (2) => 3, _ => 0 } }",

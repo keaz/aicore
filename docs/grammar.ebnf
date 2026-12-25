@@ -65,8 +65,6 @@
      operator, as in `1 + return 2` (write `1 + (return 2)`). The right
      side of `&&` and `||` can be a `break`, `continue` or `return`, as in
      `ok || return 2`;
-   - an `if`, `match`, a loop or an `unsafe` block at the top level of a
-     head (see section 7) or struct invariant (write it in parentheses);
    - a struct literal with fields, `P { x: 1 }`, at the top level of an
      `if` or `while` condition, a `match` scrutinee, a contract or a
      struct invariant, and an empty one, `P {}`, in a struct invariant
@@ -389,15 +387,18 @@ value_operand      = prefix_op+ postfix_expr ( "as" type )*
 
 (* A block follows a head: a condition, a scrutinee or a contract. The
    first `{` at its top level starts that block, so a head has no struct
-   literal, no block-like expression, no closure and no jump there: in
-   `if ready {}` the condition is `ready` and the block is empty. Inside
+   literal, no block, no closure and no jump there: in `if ready {}` the
+   condition is `ready` and the block is empty. An `if`, `match`, loop or
+   `unsafe` block is allowed, because a keyword starts it:
+   `requires match x { None => true, Some(n) => n > 0 }`. Inside
    parentheses, brackets and call arguments the full `expr` is allowed
    again: `if (Flags {}).on {}`. A struct invariant follows the same rule.
    `scrutinee` is a `for`, `if let` or `while let` head. *)
 head_expr          = head_binary ( range_op head_binary )? ;
 scrutinee          = head_expr ;
 head_binary        = head_operand ( binary_op head_operand )* ;
-head_operand       = prefix_op* ( literal | path_expr | paren_expr | list_literal )
+head_operand       = prefix_op* ( literal | path_expr | paren_expr | list_literal
+                                | keyword_block | labeled_loop )
                      postfix_op* ( "as" type )* ;
 
 (* An expression statement that follows a block-like statement: it does
