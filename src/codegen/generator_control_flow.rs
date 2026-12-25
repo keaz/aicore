@@ -3483,6 +3483,18 @@ impl<'a> Generator<'a> {
             return resolved;
         }
 
+        // `Counter::Item` is what the `impl` says.
+        if projection::is_projection(base) {
+            let found = self.program.projections.find(base, &normalized_args);
+            if let Some(found) = found.filter(|_| visiting.len() < projection::MAX_STEPS) {
+                let step = format!("{base}[{}]", normalized_args.join(", "));
+                visiting.insert(step.clone());
+                let found = self.normalize_type_repr_with_stack(&found, span, visiting);
+                visiting.remove(&step);
+                return found;
+            }
+        }
+
         if has_args {
             Some(render_applied_type_from_parts(base, &normalized_args))
         } else {

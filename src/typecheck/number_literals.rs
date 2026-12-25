@@ -150,8 +150,9 @@ impl Checker<'_> {
             expected
         };
         if !contains_unresolved_type(&expected) {
-            let ret = self.normalize_type(&sig.ret);
+            let ret = self.normalize_declared(&sig.ret);
             infer_generic_bindings(&ret, &self.normalize_type(&expected), generics, bindings);
+            self.infer_from_items(&sig.item_bounds, generics, bindings);
         }
     }
 }

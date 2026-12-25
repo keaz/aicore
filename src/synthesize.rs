@@ -2242,6 +2242,9 @@ fn render_expr(expr: &Expr) -> anyhow::Result<String> {
 }
 
 fn render_type_expr(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type_expr(owner));
+    }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Hole => "_".to_string(),

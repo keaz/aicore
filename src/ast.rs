@@ -115,7 +115,126 @@ pub struct GenericParam {
     pub name: String,
     #[serde(default)]
     pub bounds: Vec<String>,
+    /// What the bounds say about associated types.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ItemBound<TypeExpr>>,
     pub span: Span,
+}
+
+/// What a bound or a `where` clause says about associated types. `T` is a type of the
+/// syntax tree or of the IR.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemBound<T> {
+    /// `I` of `I: Iterator[Item = Int]`, or `I::Item` of `where I::Item: Show`.
+    pub owner: T,
+    /// The bounds of an associated type. Those of a type parameter are in its
+    /// [`GenericParam`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<String>,
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub equal: Vec<EqualType<T>>,
+    pub span: Span,
+}
+
+/// `Item = Int` of the bound `Iterator[Item = Int]`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EqualType<T> {
+    pub bound: String,
+    pub name: String,
+    /// The associated type with this name: `Iterator[I]::Item`.
+    pub item: T,
+    pub ty: T,
+    pub span: Span,
+}
+
+impl<T> ItemBound<T> {
+    /// The same bound with other types.
+    pub fn map<U>(&self, mut change: impl FnMut(&T) -> U) -> ItemBound<U> {
+        ItemBound {
+            owner: change(&self.owner),
+            bounds: self.bounds.clone(),
+            equal: (self.equal.iter())
+                .map(|it| EqualType {
+                    bound: it.bound.clone(),
+                    name: it.name.clone(),
+                    item: change(&it.item),
+                    ty: change(&it.ty),
+                    span: it.span,
+                })
+                .collect(),
+            span: self.span,
+        }
+    }
+
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        let equal = self.equal.iter_mut();
+        std::iter::once(&mut self.owner).chain(equal.flat_map(|it| [&mut it.item, &mut it.ty]))
+    }
+}
+
+/// `Show + Iterator[Item = Int]`
+fn bounds_text<T>(
+    bounds: &[String],
+    equal: &[&EqualType<T>],
+    type_text: &dyn Fn(&T) -> String,
+) -> String {
+    let bound_text = |bound: &String| {
+        let items = equal.iter().filter(|it| it.bound == *bound);
+        let items = items.map(|it| format!("{} = {}", it.name, type_text(&it.ty)));
+        let items: Vec<_> = items.collect();
+        match items.is_empty() {
+            true => bound.clone(),
+            false => format!("{bound}[{}]", items.join(", ")),
+        }
+    };
+    let bounds: Vec<_> = bounds.iter().map(bound_text).collect();
+    bounds.join(" + ")
+}
+
+/// A type parameter as the program writes it: `I: Show + Iterator[Item = Int]`.
+pub fn type_parameter_text<T>(
+    name: &str,
+    bounds: &[String],
+    items: &[ItemBound<T>],
+    type_text: &dyn Fn(&T) -> String,
+) -> String {
+    let own = items.iter().filter(|it| it.bounds.is_empty());
+    let equal: Vec<_> = own.flat_map(|it| &it.equal).collect();
+    match bounds.is_empty() {
+        true => name.to_string(),
+        false => format!("{name}: {}", bounds_text(bounds, &equal, type_text)),
+    }
+}
+
+/// ` where I::Item: Show`, for the bounds of associated types. Without one, the text
+/// is empty.
+pub fn where_clause<'a, T: 'a>(
+    items: impl Iterator<Item = &'a ItemBound<T>>,
+    type_text: &dyn Fn(&T) -> String,
+) -> String {
+    let of_types = items.filter(|it| !it.bounds.is_empty());
+    let predicates = of_types.map(|it| {
+        let equal: Vec<_> = it.equal.iter().collect();
+        let bounds = bounds_text(&it.bounds, &equal, type_text);
+        format!("{}: {bounds}", type_text(&it.owner))
+    });
+    let predicates: Vec<_> = predicates.collect();
+    match predicates.is_empty() {
+        true => String::new(),
+        false => format!(" where {}", predicates.join(", ")),
+    }
+}
+
+/// `type Item: Show;` or `type Item = Int;`
+pub fn associated_type_text<T>(
+    def: &AssociatedType<T>,
+    type_text: &dyn Fn(&T) -> String,
+) -> String {
+    let head = type_parameter_text(&def.name, &def.bounds, &[], type_text);
+    match &def.ty {
+        Some(ty) => format!("type {head} = {};", type_text(ty)),
+        None => format!("type {head};"),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,9 +448,41 @@ pub struct TraitDef {
     /// to implement this one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supertraits: Vec<Supertrait<TypeExpr>>,
+    /// `type Item: Show;`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<AssociatedType<TypeExpr>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     pub span: Span,
+}
+
+/// `type Item: Show;` of a trait, or `type Item = Int;` of an `impl`. `T` is a type of
+/// the syntax tree or of the IR.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssociatedType<T> {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attrs: Vec<Attribute>,
+    /// Only in a trait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<String>,
+    /// Only in an `impl`.
+    #[serde(default = "Option::default", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<T>,
+    pub name_span: Span,
+    pub span: Span,
+}
+
+/// `T::Item` is the type with the name `::Item` and the argument `T`. The owner is
+/// `Left[T]` in `Left[T]::Item`, which says the trait too.
+pub const ASSOCIATED_TYPE_PREFIX: &str = "::";
+
+/// The owner and the name of the associated type `T::Item`.
+pub fn associated_type(ty: &TypeExpr) -> Option<(&TypeExpr, &str)> {
+    let TypeKind::Named { name, args } = &ty.kind else {
+        return None;
+    };
+    Some((args.first()?, name.strip_prefix(ASSOCIATED_TYPE_PREFIX)?))
 }
 
 /// A trait after the `:` of a trait declaration. `T` is a type of the syntax tree
@@ -386,6 +537,9 @@ pub struct ImplDef {
     pub trait_args: Vec<TypeExpr>,
     #[serde(default)]
     pub target: Option<TypeExpr>,
+    /// `type Item = Int;`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<AssociatedType<TypeExpr>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     #[serde(default)]

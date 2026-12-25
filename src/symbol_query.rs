@@ -992,6 +992,7 @@ fn render_function_signature(
         render_generic_params(&function.generics),
         render_type_expr(&function.ret_type)
     );
+    signature.push_str(&render_where_clause(&function.generics));
 
     if !function.effects.is_empty() {
         signature.push_str(" effects { ");
@@ -1027,9 +1028,10 @@ fn render_struct_signature(strukt: &ast::StructDef, invariant: Option<&str>) -> 
         .join(", ");
 
     let mut signature = format!(
-        "struct {}{} {{ {} }}",
+        "struct {}{}{} {{ {} }}",
         strukt.name,
         render_generic_params(&strukt.generics),
+        render_where_clause(&strukt.generics),
         fields
     );
 
@@ -1056,9 +1058,10 @@ fn render_enum_signature(enm: &ast::EnumDef) -> String {
         .join(", ");
 
     format!(
-        "enum {}{} {{ {} }}",
+        "enum {}{}{} {{ {} }}",
         enm.name,
         render_generic_params(&enm.generics),
+        render_where_clause(&enm.generics),
         variants
     )
 }
@@ -1077,22 +1080,15 @@ fn render_enum_variant_signature(enum_name: &str, variant: &ast::VariantDef) -> 
 }
 
 fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
-    let methods = trait_def
-        .methods
-        .iter()
-        .map(|method| format!("{};", render_function_signature(method, None, None)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let generics = render_generic_params(&trait_def.generics);
-    let supertraits = ast::supertrait_clause(&trait_def.supertraits, render_type_expr);
+    let members = render_members(&trait_def.types, &trait_def.methods);
+    let mut head = render_generic_params(&trait_def.generics);
+    head += &ast::supertrait_clause(&trait_def.supertraits, render_type_expr);
+    head += &render_where_clause(&trait_def.generics);
 
-    if methods.is_empty() {
-        format!("trait {}{generics}{supertraits};", trait_def.name)
+    if members.is_empty() {
+        format!("trait {}{head};", trait_def.name)
     } else {
-        format!(
-            "trait {}{generics}{supertraits} {{ {methods} }}",
-            trait_def.name
-        )
+        format!("trait {}{head} {{ {members} }}", trait_def.name)
     }
 }
 
@@ -1110,12 +1106,8 @@ fn impl_symbol_name(impl_def: &ast::ImplDef) -> String {
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
     let generics = render_generic_params(&impl_def.generics);
-    let methods = impl_def
-        .methods
-        .iter()
-        .map(|method| format!("{};", render_function_signature(method, None, None)))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let where_clause = render_where_clause(&impl_def.generics);
+    let members = render_members(&impl_def.types, &impl_def.methods);
 
     if impl_def.is_inherent {
         let target = impl_def
@@ -1123,10 +1115,10 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
             .as_ref()
             .map(render_type_expr)
             .unwrap_or_else(|| impl_def.trait_name.clone());
-        if methods.is_empty() {
-            format!("impl{generics} {target} {{}}")
+        if members.is_empty() {
+            format!("impl{generics} {target}{where_clause} {{}}")
         } else {
-            format!("impl{generics} {target} {{ {methods} }}")
+            format!("impl{generics} {target}{where_clause} {{ {members} }}")
         }
     } else {
         let trait_args = if impl_def.trait_args.is_empty() {
@@ -1148,18 +1140,37 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
             .map(render_type_expr)
             .map(|value| format!(" for {value}"))
             .unwrap_or_default();
-        if methods.is_empty() {
+        if members.is_empty() {
             format!(
-                "impl{generics} {}{trait_args}{target};",
+                "impl{generics} {}{trait_args}{target}{where_clause};",
                 impl_def.trait_name
             )
         } else {
             format!(
-                "impl{generics} {}{trait_args}{target} {{ {methods} }}",
+                "impl{generics} {}{trait_args}{target}{where_clause} {{ {members} }}",
                 impl_def.trait_name
             )
         }
     }
+}
+
+/// The associated types, then the methods and constants.
+fn render_members(
+    types: &[ast::AssociatedType<ast::TypeExpr>],
+    methods: &[ast::Function],
+) -> String {
+    let types = types
+        .iter()
+        .map(|it| ast::associated_type_text(it, &render_type_expr));
+    let methods = methods
+        .iter()
+        .map(|method| format!("{};", render_function_signature(method, None, None)));
+    types.chain(methods).collect::<Vec<_>>().join(" ")
+}
+
+fn render_where_clause(generics: &[ast::GenericParam]) -> String {
+    let items = generics.iter().flat_map(|it| &it.items);
+    ast::where_clause(items, &render_type_expr)
 }
 
 fn render_generic_params(generics: &[ast::GenericParam]) -> String {
@@ -1171,19 +1182,16 @@ fn render_generic_params(generics: &[ast::GenericParam]) -> String {
         "[{}]",
         generics
             .iter()
-            .map(|generic| {
-                if generic.bounds.is_empty() {
-                    generic.name.clone()
-                } else {
-                    format!("{}: {}", generic.name, generic.bounds.join(" + "))
-                }
-            })
+            .map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &render_type_expr))
             .collect::<Vec<_>>()
             .join(", ")
     )
 }
 
 fn render_type_expr(ty: &ast::TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type_expr(owner));
+    }
     match &ty.kind {
         ast::TypeKind::Unit => "Unit".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),

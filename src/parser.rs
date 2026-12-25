@@ -129,8 +129,58 @@ fn keep_let_pattern(stmts: &mut [Stmt], pattern: Pattern) {
     }
 }
 
+/// The bounds of a type parameter or of an associated type.
+#[derive(Default)]
+struct ParsedBounds {
+    names: Vec<String>,
+    /// `Iterator`, `Item` and `Int` for `Iterator[Item = Int]`.
+    items: Vec<(String, String, TypeExpr, Span)>,
+}
+
+impl ParsedBounds {
+    /// What these bounds say about the associated types of `owner`.
+    fn items_of(self, owner: TypeExpr) -> ItemBound<TypeExpr> {
+        let equal = self.items.into_iter().map(|(bound, name, ty, span)| {
+            let named = |name: String, arg| TypeExpr {
+                kind: TypeKind::Named {
+                    name,
+                    args: vec![arg],
+                },
+                span,
+            };
+            let of_trait = named(bound.clone(), owner.clone());
+            EqualType {
+                item: named(format!("{ASSOCIATED_TYPE_PREFIX}{name}"), of_trait),
+                bound,
+                name,
+                ty,
+                span,
+            }
+        });
+        ItemBound {
+            equal: equal.collect(),
+            span: owner.span,
+            owner,
+            bounds: Vec::new(),
+        }
+    }
+}
+
+fn named_type(name: &str, span: Span) -> TypeExpr {
+    TypeExpr {
+        kind: TypeKind::Named {
+            name: name.to_string(),
+            args: Vec::new(),
+        },
+        span,
+    }
+}
+
 /// Source text of a type: `Int64`, `Option[UInt8]`.
 fn type_repr_text(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = associated_type(ty) {
+        return format!("{}::{name}", type_repr_text(owner));
+    }
     match &ty.kind {
         TypeKind::Named { name, args } if args.is_empty() => name.clone(),
         TypeKind::Named { name, args } => format!(
@@ -1678,9 +1728,14 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.bump(); // struct
         let (name, _) = self.expect_ident("E1010", "expected struct name")?;
-        let generics = self.parse_generics();
-        // `struct S;` and `struct S(Int, Bool);`.
-        if self.at_kind(|k| matches!(k, TokenKind::Semi | TokenKind::LParen)) {
+        let mut generics = self.parse_generics();
+        // `struct S(Int, Bool);`, where the `where` clause is after the fields.
+        if self.at_kind(|k| matches!(k, TokenKind::LParen)) {
+            return self.parse_tuple_or_unit_struct(start, name, attrs, visibility, generics);
+        }
+        self.parse_where_clause(&mut generics);
+        // `struct S;`
+        if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
             return self.parse_tuple_or_unit_struct(start, name, attrs, visibility, generics);
         }
         self.expect(
@@ -1757,7 +1812,7 @@ impl<'a> Parser<'a> {
         name: String,
         attrs: Vec<Attribute>,
         visibility: Visibility,
-        generics: Vec<GenericParam>,
+        mut generics: Vec<GenericParam>,
     ) -> Option<StructDef> {
         let mut fields = Vec::new();
         let shape = if self.at_kind(|k| matches!(k, TokenKind::LParen)) {
@@ -1803,6 +1858,7 @@ impl<'a> Parser<'a> {
         } else {
             StructShape::Unit
         };
+        self.parse_where_clause(&mut generics);
         let invariant = if self.at_kind(|k| matches!(k, TokenKind::KwInvariant)) {
             self.bump();
             Some(self.parse_expr()?)
@@ -1830,7 +1886,8 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.bump(); // enum
         let (name, _) = self.expect_ident("E1015", "expected enum name")?;
-        let generics = self.parse_generics();
+        let mut generics = self.parse_generics();
+        self.parse_where_clause(&mut generics);
         self.expect(
             |k| matches!(k, TokenKind::LBrace),
             "E1016",
@@ -1983,8 +2040,9 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.bump(); // trait
         let (name, _) = self.expect_ident("E1053", "expected trait name")?;
-        let generics = self.parse_generics();
+        let mut generics = self.parse_generics();
         let supertraits = self.parse_supertraits();
+        self.parse_where_clause(&mut generics);
         if self.at_kind(|k| matches!(k, TokenKind::Semi)) {
             // Marker trait: `trait Name[T];`.
             let end = self.current_span().end;
@@ -1995,6 +2053,7 @@ impl<'a> Parser<'a> {
                 attrs,
                 generics,
                 supertraits,
+                types: Vec::new(),
                 methods: Vec::new(),
                 span: Span::new(start, end),
             });
@@ -2005,6 +2064,7 @@ impl<'a> Parser<'a> {
             "E1054",
             "expected ';' or '{' after trait declaration",
         )?;
+        let mut types = Vec::new();
         let mut methods = Vec::new();
         while !self.at_kind(|k| matches!(k, TokenKind::RBrace | TokenKind::Eof)) {
             if self.at_container_terminator() {
@@ -2016,12 +2076,17 @@ impl<'a> Parser<'a> {
             let method_start = self.current_span().start;
             let method_attrs = self.parse_attributes();
             self.validate_attributes(&method_attrs, AttributeTarget::TraitMethod);
+            let visibility_span = self.current_span();
             let method_visibility = self.parse_visibility_modifier();
             if self.at_container_terminator() {
                 break;
             }
-            if self.report_unsupported_associated_item("trait") {
-                self.recover_member(member_index);
+            if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
+                self.refuse_visibility_of_type(method_visibility, visibility_span);
+                match self.parse_associated_type(method_attrs, false) {
+                    Some(ty) => types.push(ty),
+                    None => self.recover_member(member_index),
+                }
                 continue;
             }
             if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
@@ -2109,6 +2174,7 @@ impl<'a> Parser<'a> {
             attrs,
             generics,
             supertraits,
+            types,
             methods,
             span: Span::new(start, close.end),
         })
@@ -2178,6 +2244,7 @@ impl<'a> Parser<'a> {
         self.parse_where_clause(&mut generics);
         if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
             self.bump();
+            let mut types: Vec<AssociatedType<TypeExpr>> = Vec::new();
             let mut methods = Vec::new();
             while !self.at_kind(|k| matches!(k, TokenKind::RBrace | TokenKind::Eof)) {
                 if self.at_container_terminator() {
@@ -2187,12 +2254,17 @@ impl<'a> Parser<'a> {
                 let method_start = self.current_span().start;
                 let method_attrs = self.parse_attributes();
                 self.validate_attributes(&method_attrs, AttributeTarget::Method);
+                let visibility_span = self.current_span();
                 let method_visibility = self.parse_visibility_modifier();
                 if self.at_container_terminator() {
                     break;
                 }
-                if self.report_unsupported_associated_item("impl") {
-                    self.recover_member(member_index);
+                if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
+                    self.refuse_visibility_of_type(method_visibility, visibility_span);
+                    match self.parse_associated_type(method_attrs, true) {
+                        Some(ty) => types.push(ty),
+                        None => self.recover_member(member_index),
+                    }
                     continue;
                 }
                 if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
@@ -2276,6 +2348,7 @@ impl<'a> Parser<'a> {
                     attrs,
                     trait_args: head_args,
                     target: None,
+                    types,
                     methods,
                     is_inherent: false,
                     head,
@@ -2290,6 +2363,7 @@ impl<'a> Parser<'a> {
                 attrs,
                 trait_args: Vec::new(),
                 target: Some(head_ty),
+                types,
                 methods,
                 is_inherent: true,
                 head,
@@ -2325,6 +2399,7 @@ impl<'a> Parser<'a> {
             attrs,
             trait_args,
             target: None,
+            types: Vec::new(),
             methods: Vec::new(),
             is_inherent: false,
             head,
@@ -2379,6 +2454,110 @@ impl<'a> Parser<'a> {
             },
             span: Span::new(start, semi.end),
         })
+    }
+
+    /// `E1084`: `pub type Item;`.
+    fn refuse_visibility_of_type(&mut self, visibility: Visibility, span: Span) {
+        if visibility == Visibility::Private {
+            return;
+        }
+        let end = self.current_span().start;
+        let error = Diagnostic::error(
+            "E1084",
+            "an associated type has no visibility of its own",
+            self.file,
+            span,
+        );
+        let error = error
+            .with_help("remove the modifier: everything that sees the trait sees its types")
+            .with_fix(SuggestedFix {
+                message: "remove the modifier".to_string(),
+                replacement: Some(String::new()),
+                start: Some(span.start),
+                end: Some(end),
+            });
+        self.diagnostics.push(error);
+    }
+
+    /// `type Item: Show;` of a trait, or `type Item = Int;` of an `impl`.
+    fn parse_associated_type(
+        &mut self,
+        attrs: Vec<Attribute>,
+        in_impl: bool,
+    ) -> Option<AssociatedType<TypeExpr>> {
+        let start = self.current_span().start;
+        self.bump(); // type
+        let (name, name_span) = self.expect_ident(
+            "E1075",
+            "expected the name of an associated type after `type`",
+        )?;
+        if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
+            let span = Span::new(name_span.start, self.current_span().end);
+            self.report_type_form(
+                "an associated type cannot have type parameters",
+                "give the trait another type parameter instead",
+                span,
+            );
+            return None;
+        }
+        let mut bounds = Vec::new();
+        let mut ty = None;
+        if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
+            let colon = self.current_span();
+            self.bump();
+            let parsed = self.parse_bounds("expected a trait after ':'");
+            if in_impl {
+                self.report_type_form(
+                    "a type in an `impl` cannot have bounds",
+                    &format!("write `type {name} = ..;`, and the bounds in the trait"),
+                    colon,
+                );
+                return None;
+            }
+            if let Some((.., span)) = parsed.items.first() {
+                self.report_type_form(
+                    "the bound of an associated type cannot say what the types of the trait are",
+                    "write only the name of the trait",
+                    *span,
+                );
+                return None;
+            }
+            bounds = parsed.names;
+        }
+        if in_impl {
+            self.expect(
+                |k| matches!(k, TokenKind::Eq),
+                "E1076",
+                "expected '=' and a type after the name of an associated type",
+            )?;
+            ty = Some(self.parse_type()?);
+        } else if self.at_kind(|k| matches!(k, TokenKind::Eq)) {
+            self.report_type_form(
+                "an associated type cannot have a default type",
+                &format!("write `type {name};` here, and `type {name} = ..;` in each `impl`"),
+                self.current_span(),
+            );
+            return None;
+        }
+        let semi = self.expect(
+            |k| matches!(k, TokenKind::Semi),
+            "E1077",
+            "expected ';' after an associated type",
+        )?;
+        Some(AssociatedType {
+            name,
+            attrs,
+            bounds,
+            ty,
+            name_span,
+            span: Span::new(start, semi.end),
+        })
+    }
+
+    /// `E1084`: an associated type in a form that the language does not have.
+    fn report_type_form(&mut self, message: &str, help: &str, span: Span) {
+        self.diagnostics
+            .push(Diagnostic::error("E1084", message, self.file, span).with_help(help));
     }
 
     fn parse_const_item(&mut self, attrs: Vec<Attribute>) -> Option<Function> {
@@ -2456,29 +2635,24 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
             if let Some((name, span)) = self.expect_ident("E1020", "expected generic parameter") {
-                let mut bounds = Vec::new();
+                let mut bounds = ParsedBounds::default();
                 if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
                     self.bump();
-                    loop {
-                        let Some((mut bound, span)) =
-                            self.expect_ident("E1059", "expected trait bound after ':'")
-                        else {
-                            break;
-                        };
-                        if self.parse_module_path(&mut bound, span.end).is_none() {
-                            break;
-                        }
-                        bounds.push(bound);
-                        if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
-                            self.bump();
-                        } else {
-                            break;
-                        }
-                    }
+                    bounds = self.parse_bounds("expected trait bound after ':'");
                 }
                 let is_repeated = params.iter().any(|p: &GenericParam| p.name == name);
                 self.refuse_repeated_name(is_repeated, "type parameter", &name, span);
-                params.push(GenericParam { name, bounds, span });
+                let mut param = GenericParam {
+                    name,
+                    bounds: std::mem::take(&mut bounds.names),
+                    items: Vec::new(),
+                    span,
+                };
+                let items = bounds.items_of(named_type(&param.name, span));
+                param
+                    .items
+                    .extend(Some(items).filter(|it| !it.equal.is_empty()));
+                params.push(param);
             } else {
                 break;
             }
@@ -2496,6 +2670,115 @@ impl<'a> Parser<'a> {
         params
     }
 
+    /// `Show + Iterator[Item = Int]`
+    fn parse_bounds(&mut self, message: &str) -> ParsedBounds {
+        let mut bounds = ParsedBounds::default();
+        while let Some((mut bound, span)) = self.expect_ident("E1059", message) {
+            if self.parse_module_path(&mut bound, span.end).is_none() {
+                break;
+            }
+            let has_items = self.at_kind(|k| matches!(k, TokenKind::LBracket))
+                && matches!(self.kind_after(1), Some(TokenKind::Ident(_)))
+                && matches!(self.kind_after(2), Some(TokenKind::Eq | TokenKind::Colon));
+            let is_parsed = if has_items {
+                self.parse_equal_items(&bound, &mut bounds)
+            } else if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
+                self.refuse_type_args_of_bound(&bound)
+            } else {
+                Some(())
+            };
+            if is_parsed.is_none() {
+                break;
+            }
+            if !bounds.names.contains(&bound) {
+                bounds.names.push(bound);
+            }
+            if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        bounds
+    }
+
+    /// `E1059`: `T: Convert[Int]`. A bound has a trait with one type parameter, which is
+    /// `T`.
+    fn refuse_type_args_of_bound(&mut self, bound: &str) -> Option<()> {
+        let start = self.current_span().start;
+        self.bump(); // [
+        while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
+            self.parse_type()?;
+            if !self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                break;
+            }
+            self.bump();
+        }
+        self.expect(
+            |k| matches!(k, TokenKind::RBracket),
+            "E1028",
+            "expected ']' after type arguments",
+        )?;
+        let message = format!("the bound '{bound}' cannot have type arguments");
+        let help = format!(
+            "write `{bound}`, or `{bound}[Item = Int]` to say what its associated type 'Item' is; for a trait with more type parameters, declare a trait that has it as its supertrait: `trait Wanted[T]: {bound}[T, ..];`"
+        );
+        let span = Span::new(start, self.previous_span().end);
+        self.diagnostics
+            .push(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+        Some(())
+    }
+
+    /// `E1059`: `T: Source[Item: Show]`.
+    fn refuse_bound_in_bound(&mut self, bound: &str, name: &str, start: usize) {
+        self.bump(); // :
+        let bounds = self.parse_bounds("expected trait bound after ':'");
+        let message = format!("the bound '{bound}' cannot have a bound for its type '{name}'");
+        let help = format!(
+            "write it after the head, with the name of the type parameter: `where T::{name}: {}`",
+            bounds.names.join(" + ")
+        );
+        let span = Span::new(start, self.previous_span().end);
+        self.diagnostics
+            .push(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+    }
+
+    /// `[Item = Int, State = Int]` after the bound `bound`.
+    fn parse_equal_items(&mut self, bound: &str, bounds: &mut ParsedBounds) -> Option<()> {
+        self.bump(); // [
+        while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
+            let (name, span) =
+                self.expect_ident("E1059", "expected the name of an associated type")?;
+            if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
+                self.refuse_bound_in_bound(bound, &name, span.start);
+                if !self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                    break;
+                }
+                self.bump();
+                continue;
+            }
+            self.expect(
+                |k| matches!(k, TokenKind::Eq),
+                "E1059",
+                "expected '=' after the name of an associated type",
+            )?;
+            let ty = self.parse_type()?;
+            let span = Span::new(span.start, ty.span.end);
+            bounds.items.push((bound.to_string(), name, ty, span));
+            if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect(
+            |k| matches!(k, TokenKind::RBracket),
+            "E1028",
+            "expected ']' after type arguments",
+        )?;
+        Some(())
+    }
+
     fn parse_where_clause(&mut self, generics: &mut [GenericParam]) {
         if !self.at_kind(|k| matches!(k, TokenKind::KwWhere)) {
             return;
@@ -2508,6 +2791,30 @@ impl<'a> Parser<'a> {
             else {
                 break;
             };
+            let subject = named_type(&generic_name, generic_span);
+            let Some(subject) = self.parse_associated_path(subject) else {
+                break;
+            };
+            if let Some((_, name)) = associated_type(&subject) {
+                if self.at_kind(|k| matches!(k, TokenKind::Eq)) {
+                    let help = format!(
+                        "say it in the bound with the trait: `{generic_name}: Trait[{name} = Int]`"
+                    );
+                    self.bump();
+                    if self.parse_type().is_none() {
+                        break;
+                    }
+                    let span = Span::new(subject.span.start, self.previous_span().end);
+                    let message = "a `where` clause cannot say what an associated type is";
+                    self.diagnostics
+                        .push(Diagnostic::error("E1059", message, self.file, span).with_help(help));
+                    if self.at_kind(|k| matches!(k, TokenKind::Comma)) {
+                        self.bump();
+                        continue;
+                    }
+                    break;
+                }
+            }
             if self
                 .expect(
                     |k| matches!(k, TokenKind::Colon),
@@ -2519,29 +2826,19 @@ impl<'a> Parser<'a> {
                 break;
             }
 
-            let mut parsed_bounds = Vec::new();
-            loop {
-                let Some((mut bound, span)) =
-                    self.expect_ident("E1059", "expected trait bound in where clause")
-                else {
-                    break;
-                };
-                if self.parse_module_path(&mut bound, span.end).is_none() {
-                    break;
-                }
-                parsed_bounds.push(bound);
-                if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
-                    self.bump();
-                } else {
-                    break;
-                }
-            }
-
+            let mut parsed = self.parse_bounds("expected trait bound in where clause");
             if let Some(param) = generics.iter_mut().find(|g| g.name == generic_name) {
-                for bound in parsed_bounds {
-                    if !param.bounds.iter().any(|existing| existing == &bound) {
-                        param.bounds.push(bound);
-                    }
+                let mut names = std::mem::take(&mut parsed.names);
+                let is_param = associated_type(&subject).is_none();
+                let mut items = parsed.items_of(subject);
+                if is_param {
+                    names.retain(|bound| !param.bounds.contains(bound));
+                    param.bounds.extend(names);
+                } else {
+                    items.bounds = names;
+                }
+                if !items.bounds.is_empty() || !items.equal.is_empty() {
+                    param.items.push(items);
                 }
             } else {
                 self.diagnostics.push(
@@ -2842,6 +3139,35 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type(&mut self) -> Option<TypeExpr> {
+        let ty = self.parse_type_without_path()?;
+        self.parse_associated_path(ty)
+    }
+
+    /// `::Item` after the type `owner`, as often as it is there.
+    fn parse_associated_path(&mut self, mut owner: TypeExpr) -> Option<TypeExpr> {
+        while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
+            self.bump();
+            let (name, span) = self.expect_ident("E1027", "expected path segment")?;
+            owner = TypeExpr {
+                span: Span::new(owner.span.start, span.end),
+                kind: TypeKind::Named {
+                    name: format!("{ASSOCIATED_TYPE_PREFIX}{name}"),
+                    args: vec![owner],
+                },
+            };
+            if self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
+                self.report_type_form(
+                    "an associated type cannot have type arguments",
+                    "remove the '[..]'",
+                    self.current_span(),
+                );
+                return None;
+            }
+        }
+        Some(owner)
+    }
+
+    fn parse_type_without_path(&mut self) -> Option<TypeExpr> {
         let start = self.current_span().start;
         if self.at_kind(|k| matches!(k, TokenKind::Underscore)) {
             let hole_span = self.current_span();
@@ -2924,13 +3250,6 @@ impl<'a> Parser<'a> {
         let (name, first_span) = self.expect_ident("E1026", "expected type name")?;
         let mut full_name = name;
         let mut end = self.parse_module_path(&mut full_name, first_span.end)?;
-        while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
-            self.bump();
-            let (seg, seg_span) = self.expect_ident("E1027", "expected path segment")?;
-            full_name.push_str("::");
-            full_name.push_str(&seg);
-            end = seg_span.end;
-        }
         let canonical = canonical_primitive_type_name(&full_name);
         if full_name != "Float" {
             full_name = canonical.to_string();
@@ -6616,28 +6935,6 @@ impl<'a> Parser<'a> {
 
     /// Reports `type`/`const` members of a trait or impl block, which are not
     /// supported yet. Returns true when such a member starts at the current token.
-    fn report_unsupported_associated_item(&mut self, container: &str) -> bool {
-        if !self.at_kind(|k| matches!(k, TokenKind::KwType)) {
-            return false;
-        }
-        let span = match self.peek(1) {
-            Some(token) if matches!(token.kind, TokenKind::Ident(_)) => {
-                Span::new(self.current_span().start, token.span.end)
-            }
-            _ => self.current_span(),
-        };
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E1084",
-                format!("associated types are not supported in {container} blocks yet"),
-                self.file,
-                span,
-            )
-            .with_help("add a generic parameter to the trait instead, for example `trait Shape[T, Output]`"),
-        );
-        true
-    }
-
     /// Skips the rest of a malformed trait or impl member.
     ///
     /// Recovery always makes progress: it consumes at least one token when the
@@ -7291,6 +7588,9 @@ impl<'a> Parser<'a> {
 /// Source form of a parsed type, for fixes that move a type to another
 /// place (`impl Show for Point` -> `impl Show[Point]`).
 fn render_type_expr(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = associated_type(ty) {
+        return format!("{}::{name}", render_type_expr(owner));
+    }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Hole => "_".to_string(),
@@ -9883,6 +10183,7 @@ fn main() -> Int {
         let src = r#"
 trait Shape[T] {
     type Output;
+    type Other: Show + Eq;
     fn area(self: T) -> Int { 0 }
 }
 
@@ -9891,7 +10192,7 @@ struct Sq { s: Int }
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1084"]);
+        assert!(codes.is_empty(), "codes={codes:?}");
         let program = program.expect("program");
         assert_eq!(
             item_names(&program),
@@ -9903,15 +10204,20 @@ fn main() -> Int { 0 }
         assert_eq!(shape.methods.len(), 1);
         assert_eq!(shape.methods[0].name, "area");
         assert!(shape.methods[0].is_default);
+        let types: Vec<_> = (shape.types.iter())
+            .map(|it| crate::ast::associated_type_text(it, &|ty| format!("{ty:?}")))
+            .collect();
+        assert_eq!(types, ["type Output;", "type Other: Show + Eq;"]);
     }
 
     #[test]
     fn trait_associated_type_forms_report_e1084() {
         for member in [
-            "type Output;",
             "type Output = Int;",
             "pub type Output;",
-            "#[doc(\"x\")] type Output;",
+            "type Output[U];",
+            "type Output: Iterator[Item = Int];",
+            "#[doc(\"x\")] type Output: Show = Int;",
         ] {
             let src = format!(
                 "trait Shape[T] {{\n    {member}\n    fn area(self: T) -> Int;\n}}\n\nfn main() -> Int {{ 0 }}\n"
@@ -10064,7 +10370,7 @@ fn main() -> Int { 0 }
     }
 
     #[test]
-    fn impl_associated_items_report_and_keep_methods() {
+    fn an_impl_keeps_its_types_constants_and_methods() {
         let src = r#"
 struct Sq { s: Int }
 
@@ -10077,7 +10383,8 @@ impl Sq {
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1084"]);
+        // The `impl` has no trait. `associated_types` reports that.
+        assert!(codes.is_empty(), "codes={codes:?}");
         let program = program.expect("program");
         assert_eq!(
             item_names(&program),
@@ -10086,6 +10393,7 @@ fn main() -> Int { 0 }
         let Item::Impl(imp) = &program.items[1] else {
             panic!("expected impl");
         };
+        assert_eq!(imp.types.len(), 1);
         assert_eq!(imp.methods.len(), 2);
     }
 
@@ -10093,7 +10401,7 @@ fn main() -> Int { 0 }
     fn trait_missing_closing_brace_recovers_following_items() {
         let src = r#"
 trait Shape[T] {
-    type Output;
+    type Output = Int;
     fn area(self: T) -> Int;
 
 struct Sq { s: Int }

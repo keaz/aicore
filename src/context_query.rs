@@ -1040,6 +1040,7 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     && target.name == strukt.name
                 {
                     generics.extend(strukt.generics.iter().map(|param| param.name.clone()));
+                    collect_type_names_of_items(&strukt.generics, &mut names);
                     for field in &strukt.fields {
                         collect_type_names_from_type_expr(&field.ty, &mut names);
                     }
@@ -1051,6 +1052,7 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     && target.name == enm.name
                 {
                     generics.extend(enm.generics.iter().map(|param| param.name.clone()));
+                    collect_type_names_of_items(&enm.generics, &mut names);
                     for variant in &enm.variants {
                         if let Some(payload) = &variant.payload {
                             collect_type_names_from_type_expr(payload, &mut names);
@@ -1081,6 +1083,7 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                             collect_type_names_from_type_expr(arg, &mut names);
                         }
                     }
+                    collect_type_names_of_items(&trait_def.generics, &mut names);
                     for method in &trait_def.methods {
                         collect_type_names_for_function(method, &mut names, &mut generics);
                     }
@@ -1104,6 +1107,10 @@ fn collect_type_dependency_names(target: &SymbolRecord) -> anyhow::Result<BTreeS
                     }
                     if let Some(target_ty) = &impl_def.target {
                         collect_type_names_from_type_expr(target_ty, &mut names);
+                    }
+                    collect_type_names_of_items(&impl_def.generics, &mut names);
+                    for ty in impl_def.types.iter().filter_map(|it| it.ty.as_ref()) {
+                        collect_type_names_from_type_expr(ty, &mut names);
                     }
                     for method in &impl_def.methods {
                         collect_type_names_for_function(method, &mut names, &mut generics);
@@ -1139,6 +1146,16 @@ fn collect_type_names_for_function(
         collect_type_names_from_type_expr(&param.ty, names);
     }
     collect_type_names_from_type_expr(&function.ret_type, names);
+    collect_type_names_of_items(&function.generics, names);
+}
+
+/// The types that the bounds of `generics` give to associated types: `Int` of
+/// `Source[Item = Int]`.
+fn collect_type_names_of_items(generics: &[ast::GenericParam], names: &mut BTreeSet<String>) {
+    let items = generics.iter().flat_map(|param| &param.items);
+    for equal in items.flat_map(|item| &item.equal) {
+        collect_type_names_from_type_expr(&equal.ty, names);
+    }
 }
 
 fn collect_type_names_from_type_expr(ty: &ast::TypeExpr, out: &mut BTreeSet<String>) {
@@ -1148,7 +1165,9 @@ fn collect_type_names_from_type_expr(ty: &ast::TypeExpr, out: &mut BTreeSet<Stri
             out.insert(trait_name.clone());
         }
         ast::TypeKind::Named { name, args } => {
-            out.insert(name.clone());
+            if ast::associated_type(ty).is_none() {
+                out.insert(name.clone());
+            }
             for arg in args {
                 collect_type_names_from_type_expr(arg, out);
             }

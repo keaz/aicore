@@ -15,6 +15,7 @@ use crate::ast::{
 use crate::diagnostics::Diagnostic;
 use crate::ir;
 use crate::ownership::ParamMode;
+use crate::projection;
 use crate::telemetry;
 
 mod runtime;
@@ -5621,6 +5622,11 @@ fn infer_generic_bindings(
             return existing == found;
         }
         bindings.insert(expected.to_string(), found.to_string());
+        return true;
+    }
+
+    if projection::is_projection(expected) {
+        // `I::Item` does not say what `I` is.
         return true;
     }
 

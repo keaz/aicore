@@ -12,6 +12,7 @@
 
 use super::supertraits::TraitRef;
 use super::*;
+use crate::projection;
 use crate::resolver::method_name_key;
 use crate::type_names::written;
 
@@ -83,9 +84,12 @@ impl Checker<'_> {
             return None;
         }
         let (owner, member) = path.rsplit_once("::")?;
-        let found = if self.type_params_in_scope.contains(owner) {
+        // `T::Item::zero()`: the associated type can be a known one.
+        let of_type = projection::has_projection(owner).then(|| self.normalize_type(owner));
+        let owner = of_type.as_deref().unwrap_or(owner);
+        let found = if self.is_type_param(owner) {
             self.member_of_param(owner, member, span)
-        } else if split_type_path(path).is_some() {
+        } else if of_type.is_some() || split_type_path(path).is_some() {
             self.member_of_one_type(owner, member, span)
         } else if self.names_trait(owner) {
             self.member_of_trait(call, owner, member, span)
@@ -217,6 +221,7 @@ impl Checker<'_> {
             capabilities: method.capabilities.clone(),
             generic_params,
             generic_bounds: method.generic_bounds.clone(),
+            item_bounds: self.item_bounds_of(&method),
         };
         let module = self.resolution.traits.get(&of.name);
         let module = module.map_or(ROOT_MODULE, |info| &info.module).to_string();
@@ -315,7 +320,7 @@ impl Checker<'_> {
                 .push(Diagnostic::error("E1312", message, self.file, span).with_help(help));
             return Some(Err(()));
         }
-        if self.type_params_in_scope.contains(&of.args[0]) {
+        if self.is_type_param(&of.args[0]) {
             let found = self.find_trait_bound_methods(&of.args[0], member);
             let found = found.into_iter().find(|it| it.of == of);
             if let Some(found) = found {
@@ -334,9 +339,9 @@ impl Checker<'_> {
                 ..found
             }));
         }
-        let is_param = self.type_params_in_scope.contains(&of.args[0]);
+        let is_param = self.is_type_param(&of.args[0]);
         let help = match self.missing_trait_help(name, &of.args[0]) {
-            None if is_param && count == 1 => format!("add the bound '{}: {name}'", of.args[0]),
+            None if is_param && count == 1 => self.bound_to_add(&of.args[0], name),
             Some(reason) => reason,
             None if of.args.len() == 1 => self.how_to_satisfy(name, &of.args[0]),
             None => format!("add {}", self.impl_to_write(name, &of.args)),
@@ -401,18 +406,27 @@ impl Checker<'_> {
             .push(Diagnostic::error(code, message, self.file, span).with_help(help));
     }
 
+    /// The bound to add to the type parameter or associated type `param`, when only one
+    /// trait has `member`.
+    pub(super) fn bound_with_member(&self, param: &str, member: &str) -> Option<String> {
+        let mut with_member = self
+            .resolution
+            .traits
+            .iter()
+            .filter(|(_, info)| info.generics.len() == 1 && info.methods.contains_key(member));
+        let (name, _) = with_member.next().filter(|_| self.is_type_param(param))?;
+        (with_member.next().is_none()).then(|| self.bound_to_add(param, name))
+    }
+
     /// What to do about `param::member` when no bound of `param` has `member`.
     fn help_for_unknown_member(&self, param: &str, member: &str) -> String {
-        let traits = self.resolution.traits.iter();
-        let with_member = traits
-            .filter(|(_, info)| info.generics.len() == 1 && info.methods.contains_key(member));
-        let with_member: Vec<_> = with_member.map(|(name, _)| name.clone()).collect();
-        if let [name] = &with_member[..] {
-            return format!("add the bound '{param}: {}'", name);
+        if let Some(help) = self.bound_with_member(param, member) {
+            return help;
         }
-        let bounds = self.type_param_bounds_in_scope.get(param);
-        let known = bounds.into_iter().flatten();
-        let known = known.filter_map(|name| self.lookup_trait_info(name));
+        let bounds = self.bounds_in_scope(param);
+        let known = bounds
+            .iter()
+            .filter_map(|name| self.lookup_trait_info(name));
         let known: BTreeSet<_> = known
             .flat_map(|(_, info)| info.methods.into_keys())
             .collect();

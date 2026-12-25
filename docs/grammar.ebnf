@@ -41,13 +41,13 @@
 
    Parser rules that depend on names or on nearby tokens. The parser
    reports them as errors, but EBNF cannot state them:
-   L1 A type after `as` that ends in a name cannot be followed by `<`:
+   L1 The name of a type after `as` cannot be followed by `<`:
       `a as Int < b` reads `<` as the start of type arguments (E1323).
       Write `(a as Int) < b`.
    L2 In `let PATTERN = value else { ... };`, `value` must not end with
       an `if` that has no `else`, because that `if` takes the `else`.
-   L3 Each name in a `where` clause must be a generic parameter of the
-      same declaration (E1259).
+   L3 Each predicate of a `where` clause must start with a generic
+      parameter of the same declaration (E1259).
    L4 The name of an attribute is `test`, `should_panic`, `property`
       (E1376), `no_share` (E1373), or a framework attribute: `get`,
       `post`, `put`, `patch`, `delete`, `filter`, `body`, `header`,
@@ -143,9 +143,13 @@ param              = attribute* ident ":" type ;
 generics           = "[" generic_list? "]" ;
 generic_list       = generic_param ( "," generic_param )* ","? ;
 generic_param      = ident ( ":" bound_list )? ;
-bound_list         = module_path ( "+" module_path )* ;
+bound_list         = bound ( "+" bound )* ;
+(* `Source[Item = Int]` also says what the associated type `Item` is. Another type
+   argument, or a bound in the brackets, is an error (E1059). *)
+bound              = module_path ( "[" item_type ( "," item_type )* ","? "]" )? ;
+item_type          = ident "=" type ;
 where_clause       = "where" where_pred ( "," where_pred )* ;
-where_pred         = ident ":" bound_list ;
+where_pred         = ident ( "::" ident )* ":" bound_list ;
 effects_clause     = "effects" "{" effect_list? "}" ;
 capabilities_clause = "capabilities" "{" effect_list? "}" ;
 effect_list        = module_path ( "," module_path )* ","? ;
@@ -165,40 +169,53 @@ receiver           = "self" | "&" "self" | "&" "mut" "self" ;
 
 (* ===== 3. Structs, enums, traits, impls, aliases and constants ===== *)
 
-struct_decl        = "struct" ident generics? struct_body ;
-struct_body        = "{" ( field ( "," field )* ","? )? "}" ( "invariant" head_expr )?
-                   | "(" tuple_field ( "," tuple_field )* ","? ")" ( "invariant" expr )? ";"
+struct_decl        = "struct" ident generics? struct_body
+                   | "struct" ident "[" generic_list "]" bounded_struct_body ;
+struct_body        = struct_fields ( "invariant" head_expr )?
+                   | tuple_fields ( "invariant" expr )? ";"
                    | ";" ;
+bounded_struct_body = where_clause struct_fields ( "invariant" head_expr )?
+                   | tuple_fields where_clause ( "invariant" expr )? ";"
+                   | where_clause ";" ;
+struct_fields      = "{" ( field ( "," field )* ","? )? "}" ;
+tuple_fields       = "(" tuple_field ( "," tuple_field )* ","? ")" ;
 field              = attribute* visibility? ident ":" type ( "=" expr )? ;
 (* `pub (Int, Int)` is a public field with a tuple type. `pub(name) T` with
    any other name than `crate` is a misspelt `pub(crate)` (E1090). *)
 tuple_field        = attribute* visibility? type ;
 
-enum_decl          = "enum" ident generics? "{" ( variant ( "," variant )* ","? )? "}" ;
+enum_decl          = "enum" ident generics? enum_body
+                   | "enum" ident "[" generic_list "]" where_clause enum_body ;
+enum_body          = "{" ( variant ( "," variant )* ","? )? "}" ;
 variant            = attribute* ident variant_payload? ;
 variant_payload    = "(" type_list ")"
                    | "{" ( variant_field ( "," variant_field )* ","? )? "}" ;
 variant_field      = ident ":" type ;
 
-(* Associated types (E1084), contracts (E1089) and `total` (E1371) are errors in a
-   trait. A method with a block has a default body, and a constant with a value a
-   default value. *)
-trait_decl         = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
+(* Contracts (E1089) and `total` (E1371) are errors in a trait. A method with a block
+   has a default body, and a constant with a value a default value. An associated type
+   has no default type, no type parameters and no visibility (E1084). *)
+trait_decl         = "trait" ident generics? supertraits? trait_body
+                   | "trait" ident "[" generic_list "]" supertraits? where_clause trait_body ;
+trait_body         = ";" | "{" trait_member* "}" ;
 supertraits        = ":" supertrait ( "+" supertrait )* ;
 supertrait         = module_path type_args? ;
-trait_member       = attribute* visibility? ( trait_method | trait_const ) ;
+trait_member       = attribute* ( visibility? ( trait_method | trait_const ) | trait_type ) ;
+trait_type         = "type" ident ( ":" module_path ( "+" module_path )* )? ";" ;
 trait_method       = "async"? "unsafe"? "fn" ident method_signature
                      effects_clause? capabilities_clause? ( ";" | block ) ;
 trait_const        = "const" ident ":" type ( "=" expr )? ";" ;
 
 (* `impl Trait[Type]` implements a trait; `impl Type` adds methods. Both have one
-   form: the name of `type_path` is a trait or a type. `impl` right before a `[`
+   form: the name of `module_path` is a trait or a type. `impl` right before a `[`
    starts the type parameters of the block.
    `impl Trait for Type` is an error with a fix (E1324). *)
 impl_decl          = "impl" impl_head ( ";" | "{" impl_member* "}" ) ;
-impl_head          = generics? type_path type_args?
-                   | "[" generic_list "]" type_path type_args? where_clause ;
-impl_member        = attribute* visibility? ( impl_method | const_decl ) ;
+impl_head          = generics? module_path type_args?
+                   | "[" generic_list "]" module_path type_args? where_clause ;
+impl_member        = attribute* ( visibility? ( impl_method | const_decl ) | impl_type ) ;
+(* Only an `impl` of a trait can have a type (E1084). *)
+impl_type          = "type" ident "=" type ";" ;
 impl_method        = ( "total" "unsafe"? | "async"? "unsafe"? ) method_decl ;
 
 (* `effect` is a name except before another name at the start of an item. *)
@@ -213,11 +230,16 @@ const_decl         = "const" ident ":" type "=" expr ";" ;
 (* Generic arguments use square brackets. `Vec<Int>` is an error with a
    fix (E1323). *)
 type               = paren_type | type_np ;
-type_np            = "_" | dyn_type | fn_type | type_path type_args? ;
-paren_type         = "(" ")" | "(" type ")" | "(" type "," type_list? ")" ;
-dyn_type           = "dyn" type_path ;
+type_np            = "_" | dyn_type | fn_type | module_path type_args? associated_path ;
+paren_type         = "(" ")" | "(" type ")" associated_path
+                   | "(" type "," type_list? ")" associated_path ;
+(* `T::Item` is an associated type of `T`, `T::Inner::Item` one of `T::Inner`. It has
+   no type arguments (E1084). *)
+associated_path    = ( "::" ident )* ;
+dyn_type           = "dyn" module_path ;
 fn_type            = "Fn" "(" type_list? ")" "->" type ;
-(* `a.util.Id` is the `Id` of the module `a.util`. *)
+(* `a.util.Id` is the `Id` of the module `a.util`. `type_path` is the name of a struct,
+   or of an enum with one of its variants. *)
 type_path          = module_path ( "::" ident )* ;
 type_args          = "[" type_list? "]" ;
 type_list          = type ( "," type )* ","? ;

@@ -1,6 +1,8 @@
 pub mod alias_scope;
 pub mod api_conformance;
+pub mod associated_types;
 pub mod ast;
+mod ast_types;
 pub mod attr_test_runner;
 pub mod checkpoint;
 pub mod cli_contract;
@@ -52,6 +54,7 @@ pub mod patch_protocol;
 pub mod perf_gate;
 pub mod project;
 pub mod project_root;
+pub mod projection;
 pub mod property_test_runner;
 pub mod release_ops;
 pub mod resolver;

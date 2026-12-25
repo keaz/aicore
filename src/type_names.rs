@@ -28,6 +28,7 @@ use crate::ast::{
 };
 use crate::diagnostics::Diagnostic;
 use crate::package_loader::Sources;
+use crate::projection;
 use crate::span::Span;
 
 mod effects;
@@ -160,14 +161,24 @@ pub fn is_known_trait(name: &str) -> bool {
 /// `text` with each name that [`separate`] made as a reader knows it: with the
 /// module in front when another type of the program has the same name.
 pub fn shown(text: &str) -> Cow<'_, str> {
-    decoded(text, |module, name| {
-        match module.replace(SEPARATOR, ".").as_str() {
-            // In a file without a module, and next to the type of another one.
-            "." if has_word(text, name) => format!("{ROOT_MODULE}.{name}"),
-            "" | "." => name.to_string(),
-            module => format!("{module}.{name}"),
-        }
+    with_associated_types(text, |text| {
+        decoded(text, |module, name| {
+            match module.replace(SEPARATOR, ".").as_str() {
+                // In a file without a module, and next to the type of another one.
+                "." if has_word(text, name) => format!("{ROOT_MODULE}.{name}"),
+                "" | "." => name.to_string(),
+                module => format!("{module}.{name}"),
+            }
+        })
     })
+}
+
+/// `change` of `text` with its associated types as a program writes them.
+fn with_associated_types(text: &str, change: impl Fn(&str) -> Cow<'_, str>) -> Cow<'_, str> {
+    match projection::shown(text) {
+        Cow::Borrowed(text) => change(text),
+        Cow::Owned(text) => Cow::Owned(change(&text).into_owned()),
+    }
 }
 
 /// Whether `name` is in the text as the name of a type that has no name of its
@@ -182,18 +193,20 @@ fn has_word(text: &str, name: &str) -> bool {
 
 /// `text` with each name that [`separate`] made as the source declares it.
 pub fn written(text: &str) -> Cow<'_, str> {
-    decoded(text, |_, name| name.to_string())
+    with_associated_types(text, |text| decoded(text, |_, name| name.to_string()))
 }
 
 /// Like [`shown`], for a text about the module `module`: its own types have no
 /// module in front.
 pub fn shown_in<'t>(text: &'t str, module: Option<&str>) -> Cow<'t, str> {
-    decoded(text, |found, name| {
-        match found.replace(SEPARATOR, ".").trim_matches('.') {
-            "" => name.to_string(),
-            found if module == Some(found) => name.to_string(),
-            found => format!("{found}.{name}"),
-        }
+    with_associated_types(text, |text| {
+        decoded(text, |found, name| {
+            match found.replace(SEPARATOR, ".").trim_matches('.') {
+                "" => name.to_string(),
+                found if module == Some(found) => name.to_string(),
+                found => format!("{found}.{name}"),
+            }
+        })
     })
 }
 
@@ -905,6 +918,9 @@ impl<'a> Names<'a> {
             }
             None => !matches!(self.seen(owner, group, false), Seen::Nothing),
         };
+        if self.generics.iter().any(|it| it == owner) {
+            return Group::Types;
+        }
         match !is_declared(Group::Types) && is_declared(Group::Traits) {
             true => Group::Traits,
             false => Group::Types,
@@ -976,6 +992,7 @@ impl<'a> Names<'a> {
                         }
                         supertrait.args.iter_mut().for_each(|arg| names.ty(arg));
                     }
+                    names.associated_types(&mut def.types);
                     for method in &mut def.methods {
                         names.function(method);
                         let callers = Callers {
@@ -1008,6 +1025,7 @@ impl<'a> Names<'a> {
                     (None, _) => {}
                 }
                 def.trait_args.iter_mut().for_each(|arg| names.ty(arg));
+                names.associated_types(&mut def.types);
                 for method in &mut def.methods {
                     // A method of a trait has the effects of the trait.
                     let callers = def.is_inherent.then(|| Callers {
@@ -1037,14 +1055,34 @@ impl<'a> Names<'a> {
         self.generics
             .extend(generics.iter().map(|generic| generic.name.clone()));
         for generic in generics {
-            for bound in &mut generic.bounds {
-                if let Some(new) = self.renamed(bound, Group::Traits, generic.span) {
-                    *bound = new;
+            self.bounds(&mut generic.bounds, generic.span);
+            for item in &mut generic.items {
+                self.bounds(&mut item.bounds, item.span);
+                for equal in &mut item.equal {
+                    if let Some(new) = self.renamed(&equal.bound, Group::Traits, equal.span) {
+                        equal.bound = new;
+                    }
                 }
+                item.types_mut().for_each(|ty| self.ty(ty));
             }
         }
         run(self);
         self.generics.truncate(before);
+    }
+
+    fn bounds(&mut self, bounds: &mut [String], span: Span) {
+        for bound in bounds {
+            if let Some(new) = self.renamed(bound, Group::Traits, span) {
+                *bound = new;
+            }
+        }
+    }
+
+    fn associated_types(&mut self, types: &mut [ast::AssociatedType<ast::TypeExpr>]) {
+        for def in types {
+            self.bounds(&mut def.bounds, def.span);
+            def.ty.iter_mut().for_each(|ty| self.ty(ty));
+        }
     }
 
     fn function(&mut self, func: &mut ast::Function) {
@@ -1075,6 +1113,9 @@ impl<'a> Names<'a> {
     }
 
     fn ty(&mut self, ty: &mut ast::TypeExpr) {
+        if ast::associated_type(ty).is_some() {
+            return self.owner_of_associated_type(ty);
+        }
         match &mut ty.kind {
             ast::TypeKind::Named { name, args } => {
                 // `&T` is a reference also where a program has a type `Ref`. It
@@ -1095,6 +1136,28 @@ impl<'a> Names<'a> {
                 }
             }
             ast::TypeKind::Unit | ast::TypeKind::Hole => {}
+        }
+    }
+
+    /// `Stack[Int]` in `Stack[Int]::Item`, or the trait `Left[T]` in `Left[T]::Item`.
+    fn owner_of_associated_type(&mut self, ty: &mut ast::TypeExpr) {
+        let ast::TypeKind::Named { args, .. } = &mut ty.kind else {
+            return;
+        };
+        for owner in args {
+            let is_type = match &owner.kind {
+                ast::TypeKind::Named { name, .. } => self.group_of_owner(name) == Group::Types,
+                _ => true,
+            };
+            match &mut owner.kind {
+                ast::TypeKind::Named { name, args } if !is_type => {
+                    args.iter_mut().for_each(|arg| self.ty(arg));
+                    if let Some(new) = self.renamed(name, Group::Traits, owner.span) {
+                        *name = new;
+                    }
+                }
+                _ => self.ty(owner),
+            }
         }
     }
 

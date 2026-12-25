@@ -8026,7 +8026,8 @@ impl<'a> Generator<'a> {
         if let Some(active) = &self.active_type_bindings {
             let types = chosen.own.iter_mut().chain(&mut chosen.types);
             for ty in types.chain(&mut chosen.of_method) {
-                *ty = substitute_type_vars(ty, active);
+                let concrete = substitute_type_vars(ty, active);
+                *ty = self.program.projections.known(concrete);
             }
         }
         Some(chosen)

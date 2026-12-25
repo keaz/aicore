@@ -134,7 +134,7 @@ impl Checker<'_> {
         if ty == NEVER_TYPE || !visited.insert(ty.to_string()) {
             return None;
         }
-        if self.type_params_in_scope.contains(ty) {
+        if self.is_type_param(ty) {
             params.insert(ty.to_string());
             return None;
         }
@@ -229,10 +229,10 @@ impl Checker<'_> {
                 let mut found = ElementParams::new();
                 for (element, param) in params {
                     let mut reached = BTreeSet::new();
-                    if let Some(bound) = site.bindings.get(param) {
+                    if let Some(bound) = self.binding_at(site, param) {
                         self.map_element_failure(
                             *element,
-                            bound,
+                            &bound,
                             ANY_COLLECTION,
                             &[],
                             &mut reached,
@@ -254,8 +254,8 @@ impl Checker<'_> {
         for site in &sites {
             self.enter_scope_of(site);
             for (element, param) in required.get(&site.callee).into_iter().flatten() {
-                if let Some(bound) = site.bindings.get(param) {
-                    self.check_map_binding(site, *element, param, bound);
+                if let Some(bound) = self.binding_at(site, param) {
+                    self.check_map_binding(site, *element, param, &bound);
                 }
             }
         }

@@ -4,6 +4,7 @@
 //! parameter of a method goes by its place in the list.
 
 use super::*;
+use crate::projection;
 use crate::resolver::method_name_key;
 
 /// The words of the trait that mean something else in an `impl`, with that.
@@ -90,11 +91,6 @@ impl Checker<'_> {
         }
     }
 
-    fn type_text(&self, ty: ir::TypeId) -> String {
-        let ty = self.types.get(&ty).cloned();
-        ty.unwrap_or_else(|| "<?>".to_string())
-    }
-
     /// What is different in the method `found` of an `impl`. `of_trait` has the type
     /// arguments that the `impl` gives the trait.
     fn signature_difference(
@@ -145,6 +141,20 @@ impl Checker<'_> {
         let types: BTreeMap<_, _> = of_trait.clone().into_iter().chain(own).collect();
         let names = types.keys().cloned().collect();
         let in_impl = InImpl { names, types };
+        let of_types = declared.item_bounds.iter();
+        let of_types = self.bounds_of_types(of_types, |ty| in_impl.read(ty));
+        let found_of_types = generics.iter().flat_map(|it| &it.items);
+        let found_of_types = self.bounds_of_types(found_of_types, str::to_string);
+        if of_types != found_of_types && !contains_unresolved_type(&of_types) {
+            let shown = |bounds: String| match bounds.is_empty() {
+                true => "none".to_string(),
+                false => format!("'{bounds}'"),
+            };
+            let (expected, found) = (shown(of_types), shown(found_of_types));
+            return Some(format!(
+                "the bounds of associated types differ: expected {expected}, found {found}"
+            ));
+        }
         if declared.param_types.len() != found.params.len() {
             return Some(format!(
                 "expected {} parameter(s), found {}",
@@ -197,6 +207,24 @@ impl Checker<'_> {
         Some((reason, help))
     }
 
+    /// What `items` say about associated types, in a fixed order. `read` gives a type its
+    /// names in the `impl`.
+    fn bounds_of_types<'i>(
+        &self,
+        items: impl Iterator<Item = &'i ItemBound<ir::TypeId>>,
+        read: impl Fn(&str) -> String,
+    ) -> String {
+        let text = |ty: ir::TypeId| self.normalize_type(&read(&self.type_text(ty)));
+        let mut all = BTreeSet::new();
+        for item in items {
+            let owner = text(item.owner);
+            all.extend(item.bounds.iter().map(|bound| format!("{owner}: {bound}")));
+            let equal = item.equal.iter();
+            all.extend(equal.map(|it| format!("{} = {}", text(it.item), text(it.ty))));
+        }
+        all.into_iter().collect::<Vec<_>>().join(", ")
+    }
+
     /// The types as the code writes them, when `found` is another type than
     /// `declared` in a trait.
     fn different_types(
@@ -206,7 +234,15 @@ impl Checker<'_> {
         in_impl: &InImpl,
     ) -> Option<(String, String)> {
         let (declared, found) = (self.type_text(declared), self.type_text(found));
-        let expected = self.normalize_type(&in_impl.read(&self.normalize_type(&declared)));
-        (expected != self.normalize_type(&found)).then(|| (in_impl.read(&declared), found))
+        let expected = self.normalize_type(&in_impl.read(&self.normalize_declared(&declared)));
+        let shown = |declared: &str| match projection::has_projection(declared) {
+            true => self.normalize_type(&in_impl.read(declared)),
+            false => in_impl.read(declared),
+        };
+        // The error about an unknown type is there already.
+        let is_open = |ty: &String| contains_unresolved_type(ty);
+        let depends = projection::has_projection(&declared) || in_impl.types.values().any(is_open);
+        let is_known = !depends || !is_open(&expected);
+        (is_known && expected != self.normalize_type(&found)).then(|| (shown(&declared), found))
     }
 }

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
 use crate::ir;
-use crate::self_type::{with_self_paths, without_self};
+use crate::self_type::{self_in_type, with_self_paths, without_self};
 
 mod default_methods;
 mod method_names;
@@ -128,18 +128,9 @@ fn build_items(
         core_impls: Default::default(),
         trait_method_impls: Default::default(),
         dyn_supertraits: Default::default(),
+        projections: Default::default(),
         span: program.span,
     }
-}
-
-fn lower_generics<'a>(
-    generics: impl IntoIterator<Item = &'a ast::GenericParam>,
-) -> Vec<ir::GenericParam> {
-    let lower = |param: &ast::GenericParam| ir::GenericParam {
-        name: param.name.clone(),
-        bounds: param.bounds.clone(),
-    };
-    generics.into_iter().map(lower).collect()
 }
 
 /// The path of the module of an item.
@@ -175,6 +166,35 @@ impl Builder {
         }
     }
 
+    fn lower_generics<'a>(
+        &mut self,
+        generics: impl IntoIterator<Item = &'a ast::GenericParam>,
+    ) -> Vec<ir::GenericParam> {
+        let lower = |param: &ast::GenericParam| ir::GenericParam {
+            name: param.name.clone(),
+            bounds: param.bounds.clone(),
+            items: (param.items.iter())
+                .map(|it| it.map(|ty| self.lower_type(ty)))
+                .collect(),
+        };
+        generics.into_iter().map(lower).collect()
+    }
+
+    fn lower_associated_types(
+        &mut self,
+        types: &[ast::AssociatedType<ast::TypeExpr>],
+    ) -> Vec<ast::AssociatedType<ir::TypeId>> {
+        let lower = |def: &ast::AssociatedType<ast::TypeExpr>| ast::AssociatedType {
+            name: def.name.clone(),
+            attrs: def.attrs.clone(),
+            bounds: def.bounds.clone(),
+            ty: def.ty.as_ref().map(|ty| self.lower_type(ty)),
+            name_span: def.name_span,
+            span: def.span,
+        };
+        types.iter().map(lower).collect()
+    }
+
     fn lower_function(&mut self, func: &ast::Function) -> ir::Function {
         let symbol = self.push_symbol(&func.name, ir::SymbolKind::Function, func.span);
         let params = func
@@ -206,7 +226,7 @@ impl Builder {
             is_total: func.is_total,
             is_const: func.is_const,
             default_method: ir::DefaultMethod::None,
-            generics: lower_generics(&func.generics),
+            generics: self.lower_generics(&func.generics),
             params,
             ret_type: self.lower_type(&func.ret_type),
             effects: func.effects.clone(),
@@ -247,7 +267,7 @@ impl Builder {
             shape: def.shape,
             visibility: def.visibility,
             attrs: def.attrs.clone(),
-            generics: lower_generics(&def.generics),
+            generics: self.lower_generics(&def.generics),
             fields,
             invariant: def.invariant.as_ref().map(|e| self.lower_expr(e)),
             span: def.span,
@@ -307,7 +327,7 @@ impl Builder {
             is_total: false,
             is_const: false,
             default_method: ir::DefaultMethod::None,
-            generics: lower_generics(&def.generics),
+            generics: self.lower_generics(&def.generics),
             params: Vec::new(),
             ret_type,
             effects: Vec::new(),
@@ -342,7 +362,7 @@ impl Builder {
             name: def.name.clone(),
             visibility: def.visibility,
             attrs: def.attrs.clone(),
-            generics: lower_generics(&def.generics),
+            generics: self.lower_generics(&def.generics),
             variants,
             span: def.span,
         }
@@ -355,7 +375,8 @@ impl Builder {
             name: def.name.clone(),
             visibility: def.visibility,
             attrs: def.attrs.clone(),
-            generics: lower_generics(&def.generics),
+            generics: self.lower_generics(&def.generics),
+            types: self.lower_associated_types(&def.types),
             supertraits: (def.supertraits.iter())
                 .map(|it| ast::Supertrait {
                     name: it.name.clone(),
@@ -374,7 +395,7 @@ impl Builder {
 
     fn lower_impl(&mut self, def: &ast::ImplDef) -> ir::ImplDef {
         let symbol = self.push_symbol(&def.trait_name, ir::SymbolKind::Impl, def.span);
-        let generics = lower_generics(&def.generics);
+        let generics = self.lower_generics(&def.generics);
         if def.is_inherent {
             let written = def.target.clone().unwrap_or(ast::TypeExpr {
                 kind: ast::TypeKind::Named {
@@ -403,6 +424,7 @@ impl Builder {
                 attrs: def.attrs.clone(),
                 trait_args: Vec::new(),
                 target: Some(self.lower_type(&target)),
+                types: self.lower_associated_types(&def.types),
                 methods,
                 is_inherent: true,
                 span: def.span,
@@ -440,6 +462,14 @@ impl Builder {
                 .map(|arg| self.lower_type(arg))
                 .collect(),
             target: def.trait_args.first().map(|arg| self.lower_type(arg)),
+            types: {
+                let mut types = def.types.clone();
+                if !self.keeps_self {
+                    let values = types.iter_mut().filter_map(|it| it.ty.as_mut());
+                    values.for_each(|ty| self_in_type(ty, &target));
+                }
+                self.lower_associated_types(&types)
+            },
             methods: def
                 .methods
                 .iter()
@@ -499,7 +529,7 @@ impl Builder {
                 true => ir::DefaultMethod::WithBody,
                 false => ir::DefaultMethod::None,
             },
-            generics: lower_generics(&method.generics),
+            generics: self.lower_generics(&method.generics),
             params,
             ret_type: self.lower_type(&method.ret_type),
             effects: method.effects.clone(),
@@ -558,10 +588,10 @@ impl Builder {
             is_const: method.is_const,
             default_method: ir::DefaultMethod::None,
             generics: match self.keeps_self {
-                true => lower_generics(&method.generics),
+                true => self.lower_generics(&method.generics),
                 false => {
                     let all = def.generics.iter().chain(&method.generics);
-                    lower_generics(all)
+                    self.lower_generics(all)
                 }
             },
             params,
@@ -930,7 +960,10 @@ impl Builder {
 
 /// The name of a type in the IR. `Float` is `Float64` from here on; only the
 /// AST keeps how the program spells it.
-fn type_repr(ty: &ast::TypeExpr) -> String {
+pub(crate) fn type_repr(ty: &ast::TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", type_repr(owner));
+    }
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::Named { name, args } => {

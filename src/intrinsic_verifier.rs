@@ -309,6 +309,9 @@ fn push_intrinsic_function(func: &ast::Function, file: &str, out: &mut Vec<Intri
 }
 
 fn render_type(ty: &ast::TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type(owner));
+    }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Hole => "_".to_string(),

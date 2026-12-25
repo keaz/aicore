@@ -10,6 +10,7 @@
 
 use crate::ir;
 use crate::ownership::{visit_block, visit_expr};
+use crate::projection;
 use std::collections::BTreeMap;
 
 type Types = BTreeMap<ir::TypeId, String>;
@@ -47,6 +48,15 @@ fn signature_names(func: &ir::Function, param: &str, types: &Types) -> bool {
     signature
         .filter_map(|ty| types.get(ty))
         .any(|ty| names(ty, param))
+}
+
+/// Whether the arguments or the result of a call of `func` say what its type parameter
+/// `param` is.
+fn signature_says(func: &ir::Function, param: &str, types: &Types) -> bool {
+    let signature = func.params.iter().map(|it| &it.ty).chain([&func.ret_type]);
+    signature
+        .filter_map(|ty| types.get(ty))
+        .any(|ty| names(&projection::without_items(ty), param))
 }
 
 /// Whether the contract or the body of `func` names its type parameter `param`.
@@ -134,7 +144,7 @@ pub(crate) fn hidden_in_trait_method(
                     // It has those type parameters of the method that it names.
                     for (hidden, generic) in hidden.iter_mut().zip(generics) {
                         *hidden |= func.generics.iter().any(|it| it.name == *generic)
-                            && !signature_names(func, generic, types);
+                            && !signature_says(func, generic, types);
                     }
                 }
                 continue;
@@ -146,7 +156,7 @@ pub(crate) fn hidden_in_trait_method(
                 continue;
             }
             for (hidden, generic) in hidden.iter_mut().zip(ir::own_generics(&def.generics, func)) {
-                *hidden |= !signature_names(func, &generic.name, types)
+                *hidden |= !signature_says(func, &generic.name, types)
                     && !is_placeholder(func, &generic.name, types);
             }
         }

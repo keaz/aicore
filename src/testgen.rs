@@ -1000,7 +1000,7 @@ fn collect_dependency_snippets(type_index: &TypeIndex, names: &BTreeSet<String>)
 fn collect_named_types(ty: &TypeExpr, out: &mut BTreeSet<String>) {
     match &ty.kind {
         TypeKind::Named { name, args } => {
-            if !is_builtin_type(name) {
+            if !is_builtin_type(name) && crate::ast::associated_type(ty).is_none() {
                 out.insert(name.clone());
             }
             for arg in args {

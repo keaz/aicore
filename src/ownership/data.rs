@@ -279,17 +279,17 @@ impl Analysis<'_> {
         let mut is_known = false;
         if let Some((params, target)) = self.alias(short) {
             is_known = true;
-            parts.push(substitute(target, params, args));
+            parts.push(self.substitute(target, params, args));
         } else {
             for def in self.structs.get(short).into_iter().flatten() {
                 is_known = true;
                 let fields = def.fields.iter();
-                parts.extend(fields.map(|(_, ty)| substitute(ty, &def.generics, args)));
+                parts.extend(fields.map(|(_, ty)| self.substitute(ty, &def.generics, args)));
             }
             for def in self.enums.get(short).into_iter().flatten() {
                 is_known = true;
                 let payloads = def.variants.iter().filter_map(|(_, ty)| ty.as_ref());
-                parts.extend(payloads.map(|ty| substitute(ty, &def.generics, args)));
+                parts.extend(payloads.map(|ty| self.substitute(ty, &def.generics, args)));
             }
         }
         is_known.then_some(parts)

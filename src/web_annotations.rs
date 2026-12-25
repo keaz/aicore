@@ -812,6 +812,9 @@ fn named_int(attr: &Attribute, expected: &str) -> Option<i64> {
 }
 
 fn type_repr(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", type_repr(owner));
+    }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Named { name, args } => {

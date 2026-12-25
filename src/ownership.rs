@@ -37,7 +37,9 @@ use crate::ast::{
 };
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::ir;
+use crate::projection;
 use crate::span::Span;
+use crate::type_names::shown_string;
 use crate::typecheck::TypecheckOutput;
 
 use loans::{join_loans, Access, Broken, Loans};
@@ -844,6 +846,12 @@ impl<'a> Analysis<'a> {
             moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),
         };
+        let open = analysis.types.iter();
+        let open = open.filter(|(_, ty)| projection::has_projection(ty));
+        let known: Vec<_> = open
+            .map(|(id, ty)| (*id, analysis.known(ty.clone())))
+            .collect();
+        analysis.types.extend(known);
         let mut implementations: BTreeMap<(String, String), Vec<ir::SymbolId>> = BTreeMap::new();
         for (index, item) in program.items.iter().enumerate() {
             match item {
@@ -1156,6 +1164,9 @@ impl<'a> Analysis<'a> {
 
     fn holds_at(&self, ty: &str, generics: &BTreeSet<String>, open: &mut Vec<String>) -> Holds {
         let ty = ty.trim();
+        if projection::is_projection(ty) {
+            return Holds::Generic(BTreeSet::from([ty.to_string()]));
+        }
         let base = base_of(ty);
         if generics.contains(base) {
             return Holds::Generic(BTreeSet::from([base.to_string()]));
@@ -1181,11 +1192,11 @@ impl<'a> Analysis<'a> {
         open.push(ty.to_string());
         let mut found = Holds::No;
         if let Some((params, target)) = self.alias(short) {
-            found = self.holds_at(&substitute(target, params, &args), generics, open);
+            found = self.holds_at(&self.substitute(target, params, &args), generics, open);
         } else {
             for def in self.structs.get(short).into_iter().flatten() {
                 for (_, field) in &def.fields {
-                    let field = substitute(field, &def.generics, &args);
+                    let field = self.substitute(field, &def.generics, &args);
                     found = found.join(self.holds_at(&field, generics, open));
                 }
             }
@@ -1195,7 +1206,7 @@ impl<'a> Analysis<'a> {
                     .iter()
                     .filter_map(|(_, payload)| payload.as_ref())
                 {
-                    let payload = substitute(payload, &def.generics, &args);
+                    let payload = self.substitute(payload, &def.generics, &args);
                     found = found.join(self.holds_at(&payload, generics, open));
                 }
             }
@@ -1269,7 +1280,31 @@ impl<'a> Analysis<'a> {
             .map(|(params, target)| (params.as_slice(), target.as_str()))
     }
 
-    fn expand(&self, ty: &str) -> String {
+    /// Replaces the type parameters `params` in `ty` with `args`. That can say what an
+    /// associated type in it is.
+    fn substitute(&self, ty: &str, params: &[String], args: &[String]) -> String {
+        self.known(substitute(ty, params, args))
+    }
+
+    /// `ty` with what the `impl` blocks say about the associated types in it.
+    fn known(&self, ty: String) -> String {
+        if !projection::has_projection(&ty) {
+            return ty;
+        }
+        self.checked.projections.known(self.without_aliases(&ty))
+    }
+
+    fn without_aliases(&self, ty: &str) -> String {
+        let ty = self.target_of_alias(ty);
+        let args = type_args(&ty);
+        if args.is_empty() {
+            return ty;
+        }
+        let args: Vec<_> = args.iter().map(|arg| self.without_aliases(arg)).collect();
+        format!("{}[{}]", base_of(&ty), args.join(", "))
+    }
+
+    fn target_of_alias(&self, ty: &str) -> String {
         let mut current = ty.trim().to_string();
         for _ in 0..16 {
             let Some((params, target)) = self.alias(last_segment(base_of(&current))) else {
@@ -1278,6 +1313,10 @@ impl<'a> Analysis<'a> {
             current = substitute(target, params, &type_args(&current));
         }
         current
+    }
+
+    fn expand(&self, ty: &str) -> String {
+        self.known(self.target_of_alias(ty))
     }
 
     fn field_type(&self, ty: &str, field: &str) -> Option<String> {
@@ -1293,7 +1332,7 @@ impl<'a> Analysis<'a> {
         }
         self.structs.get(short)?.iter().find_map(|def| {
             let (_, field_ty) = def.fields.iter().find(|(name, _)| name == field)?;
-            Some(substitute(field_ty, &def.generics, &args))
+            Some(self.substitute(field_ty, &def.generics, &args))
         })
     }
 
@@ -1310,7 +1349,7 @@ impl<'a> Analysis<'a> {
         }
         self.enums.get(short)?.iter().find_map(|def| {
             let (_, payload) = def.variants.iter().find(|(name, _)| name == variant)?;
-            Some(substitute(payload.as_ref()?, &def.generics, &args))
+            Some(self.substitute(payload.as_ref()?, &def.generics, &args))
         })
     }
 
@@ -1357,7 +1396,7 @@ impl<'a> Analysis<'a> {
         target.len() == args.len()
             && target.iter().zip(args).all(|(target, arg)| {
                 let arg = self.expand(arg);
-                if generics.contains(base_of(&arg)) {
+                if generics.contains(base_of(&arg)) || projection::is_projection(&arg) {
                     return true;
                 }
                 if params.contains(target) {
@@ -1463,12 +1502,12 @@ impl<'a> Analysis<'a> {
                 for def in self.structs.get(short).into_iter().flatten() {
                     let fields = def.fields.iter();
                     parts.extend(fields.map(|(name, field)| {
-                        (name.clone(), substitute(field, &def.generics, &args))
+                        (name.clone(), self.substitute(field, &def.generics, &args))
                     }));
                 }
                 for def in self.enums.get(short).into_iter().flatten() {
                     parts.extend(def.variants.iter().filter_map(|(name, payload)| {
-                        let payload = substitute(payload.as_ref()?, &def.generics, &args);
+                        let payload = self.substitute(payload.as_ref()?, &def.generics, &args);
                         Some((format!("{name}.0"), payload))
                     }));
                 }
@@ -2060,7 +2099,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let reason = self.drop_reason(ty);
         let diagnostic = self.error(code, message, span, help)?;
         if let (Some(reason), Some(primary)) = (reason, diagnostic.spans.first_mut()) {
-            primary.label = Some(reason);
+            primary.label = Some(shown_string(reason));
         }
         Some(diagnostic)
     }
@@ -2069,7 +2108,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         let Some(diagnostic) = diagnostic else {
             return;
         };
-        let label = Some(label);
+        let label = Some(shown_string(label));
         if diagnostic
             .spans
             .iter()
@@ -4051,7 +4090,13 @@ impl<'w, 'a> Walker<'w, 'a> {
             unify(param, found, &signature.generics, &mut bindings);
         }
         for (param, reason) in &callee.summary.copied_type_params {
-            let Some(bound) = bindings.get(param) else {
+            let bound = if projection::is_projection(param) {
+                let (names, types): (Vec<_>, Vec<_>) = bindings.clone().into_iter().unzip();
+                Some(self.analysis.substitute(param, &names, &types))
+            } else {
+                bindings.get(param).cloned()
+            };
+            let Some(bound) = &bound else {
                 continue;
             };
             match self.holds(bound) {
@@ -4238,6 +4283,10 @@ fn unify(param: &str, found: &str, generics: &[String], bindings: &mut BTreeMap<
                 .entry(param.to_string())
                 .or_insert_with(|| found.to_string());
         }
+        return;
+    }
+    // `I::Item` does not say what `I` is.
+    if projection::is_projection(param) {
         return;
     }
     if last_segment(base_of(param)) != last_segment(base_of(found)) {

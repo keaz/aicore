@@ -48,6 +48,8 @@ pub enum Kind {
     Variant,
     Field,
     Method,
+    /// `type Item` of a trait or of an `impl`.
+    AssociatedType,
     Parameter,
     /// A variable or a type parameter. Nothing outside of the item sees it.
     Local,
@@ -68,7 +70,10 @@ pub enum Unclear {
 impl Unclear {
     fn can_be(self, kind: Kind) -> bool {
         match self {
-            Unclear::Member => matches!(kind, Kind::Field | Kind::Method | Kind::Variant),
+            Unclear::Member => matches!(
+                kind,
+                Kind::Field | Kind::Method | Kind::Variant | Kind::AssociatedType
+            ),
             Unclear::Plain => matches!(kind, Kind::Item | Kind::Variant | Kind::Local),
             Unclear::Label => matches!(kind, Kind::Field | Kind::Parameter),
             Unclear::Any => true,
@@ -660,6 +665,33 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The associated type with the name of the word in the trait or `impl` `item`.
+    fn associated_type_meaning(&mut self, item: usize) -> Option<Meaning> {
+        let program = self.program;
+        let (def, trait_name) = match &program.front.ast.items[item] {
+            ast::Item::Trait(def) => (&def.types, None),
+            ast::Item::Impl(def) => (&def.types, Some(&def.trait_name)),
+            _ => return None,
+        };
+        let def = def.iter().find(|it| self.is(&it.name))?;
+        let shown = self.place_in(item, &[], def.span, &def.name)?;
+        let place = match trait_name {
+            Some(name) => match self.find_from(item, name, Group::Traits)[..] {
+                [of] => match self.associated_type_meaning(of)? {
+                    Meaning::Declared { place, .. } => place,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            None => shown.clone(),
+        };
+        Some(Meaning::Declared {
+            place,
+            shown,
+            kind: Kind::AssociatedType,
+        })
+    }
+
     fn field_meaning(&mut self, item: usize) -> Option<Meaning> {
         let program = self.program;
         let ast::Item::Struct(def) = &program.front.ast.items[item] else {
@@ -856,6 +888,13 @@ impl<'a> Walk<'a> {
         let Some((_, at)) = segments.last().copied() else {
             return;
         };
+        // `T::Item::make`: the names between the type and the member are associated types.
+        let (types, member) = member.rsplit_once("::").unwrap_or(("", member));
+        let of_types = types.split("::").filter(|it| !it.is_empty()).count();
+        let end = segments.len() - 1;
+        for (name, at) in &segments[end - of_types..end] {
+            self.associated_type(name, *at, start, None);
+        }
         let is_type = !self.items_named(owner, Group::Types).is_empty()
             || self.generics.iter().any(|it| it.variable.name == owner);
         let group = if is_type { Group::Types } else { Group::Traits };
@@ -867,7 +906,7 @@ impl<'a> Walk<'a> {
             let meaning = self.function_meaning(function);
             return self.claim(Some(at), meaning);
         }
-        let item = self.one_item(owner, group);
+        let item = self.one_item(owner, group).filter(|_| of_types == 0);
         let meaning = match item {
             Some(item) => {
                 let variant = self.variant_meaning(item);
@@ -879,6 +918,30 @@ impl<'a> Walk<'a> {
             Some(at),
             meaning.unwrap_or(Meaning::Unclear(Unclear::Member)),
         );
+    }
+
+    /// The associated type `name` at `at`. The path with it starts at `start`, and its
+    /// end is known in a type.
+    fn associated_type(&mut self, name: &str, at: usize, start: usize, end: Option<usize>) {
+        if !self.is(name) {
+            return;
+        }
+        let program = self.program;
+        let known = program.front.traits_of_paths.iter();
+        let known = known.filter(|((item, from, to, of), _)| {
+            (*item, *from) == (self.item, start) && of == name && end.is_none_or(|end| end == *to)
+        });
+        let traits: BTreeSet<&String> = known.map(|(_, name)| name).collect();
+        let mut traits = traits.into_iter().filter_map(|name| {
+            let mut items = program.front.ir.items.iter();
+            items.position(|it| matches!(it, ir::Item::Trait(def) if def.name == *name))
+        });
+        let meaning = match (traits.next(), traits.next()) {
+            (Some(item), None) => self.associated_type_meaning(item),
+            _ => None,
+        };
+        let unclear = Meaning::Unclear(Unclear::Member);
+        self.claim(Some(at), meaning.unwrap_or(unclear));
     }
 
     /// The only method of the type or trait `owner` with the name of the word.
@@ -1053,6 +1116,7 @@ impl<'a> Walk<'a> {
                     });
                 }
                 self.generics[0].bounds.push(def.name.clone());
+                self.walk_associated_types(index, &def.types);
                 self.walk_methods(index, &def.methods);
                 let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
                 self.header(def.span.start, end);
@@ -1071,6 +1135,7 @@ impl<'a> Walk<'a> {
                     ast::TypeKind::Named { name, .. } => Some(name.as_str()),
                     _ => None,
                 });
+                self.walk_associated_types(index, &def.types);
                 self.walk_methods(index, &def.methods);
                 self.self_type = None;
                 let end = def.methods.first().map_or(def.span.end, |it| it.span.start);
@@ -1091,6 +1156,20 @@ impl<'a> Walk<'a> {
             if shown.file == self.file {
                 self.claim(Some(shown.start), meaning);
             }
+        }
+    }
+
+    fn walk_associated_types(&mut self, item: usize, types: &[ast::AssociatedType<ast::TypeExpr>]) {
+        for def in types {
+            if self.is(&def.name) {
+                let meaning = self.associated_type_meaning(item).unwrap_or(NOT_KNOWN);
+                match &meaning {
+                    Meaning::Declared { .. } => self.claim_declaration(meaning),
+                    _ => self.claim(self.source.find(def.span.start, def.span.end), meaning),
+                }
+            }
+            def.ty.iter().for_each(|ty| self.ty(ty));
+            self.header(def.span.start, def.span.end);
         }
     }
 
@@ -1121,6 +1200,16 @@ impl<'a> Walk<'a> {
             });
             if let Some(meaning) = meaning {
                 self.claim(Some(start), meaning);
+            }
+        }
+        for item in generics.iter().flat_map(|it| &it.items) {
+            if !item.bounds.is_empty() {
+                self.ty(&item.owner);
+            }
+            for equal in &item.equal {
+                let span = equal.span;
+                self.associated_type(&equal.name, span.start, span.start, Some(span.end));
+                self.ty(&equal.ty);
             }
         }
     }
@@ -1200,6 +1289,11 @@ impl<'a> Walk<'a> {
     fn ty(&mut self, ty: &ast::TypeExpr) {
         match &ty.kind {
             ast::TypeKind::Named { name, args } => {
+                if let Some((owner, name)) = ast::associated_type(ty) {
+                    self.owner_of_associated_type(owner);
+                    let at = ty.span.end.saturating_sub(name.len());
+                    return self.associated_type(name, at, ty.span.start, Some(ty.span.end));
+                }
                 self.named(name, ty.span.start, Group::Types);
                 args.iter().for_each(|arg| self.ty(arg));
             }
@@ -1212,6 +1306,20 @@ impl<'a> Walk<'a> {
             }
             ast::TypeKind::Unit | ast::TypeKind::Hole => {}
         }
+    }
+
+    /// `T` of `T::Item`, or the trait of `Source[T]::Item`.
+    fn owner_of_associated_type(&mut self, owner: &ast::TypeExpr) {
+        let ast::TypeKind::Named { name, args } = &owner.kind else {
+            return self.ty(owner);
+        };
+        let is_type = !self.items_named(name, Group::Types).is_empty()
+            || self.generics.iter().any(|it| it.variable.name == *name);
+        if is_type || self.items_named(name, Group::Traits).is_empty() {
+            return self.ty(owner);
+        }
+        self.named(name, owner.span.start, Group::Traits);
+        args.iter().for_each(|arg| self.ty(arg));
     }
 
     fn block(&mut self, block: &ast::Block) {
@@ -2098,7 +2206,6 @@ impl Names {
         let (_, declared) = items
             .filter(|(index, _)| program.files_of_items[*index] == target.file)
             .find(|(_, item)| is_target(item.span()))?;
-        let is_in = |functions: &[ast::Function]| functions.iter().any(|it| it.name == new);
         let taken = || Some(format!("`{new}` is declared already"));
         // `Low => ..` is a variant and `low => ..` a new variable.
         let is_capital = |name: &str| name.starts_with(char::is_uppercase);
@@ -2126,7 +2233,9 @@ impl Names {
             {
                 return taken();
             }
-            (Kind::Method, _) => return self.method_conflict(edits, &is_in, new),
+            (Kind::Method | Kind::AssociatedType, _) => {
+                return self.member_conflict(edits, kind, new)
+            }
             (Kind::Item, ast::Item::Function(func)) => {
                 if func.is_extern {
                     return Some("it is the name of a function in C".to_string());
@@ -2196,13 +2305,28 @@ impl Names {
         None
     }
 
-    /// A method with the new name for one of the types that have the old one.
-    fn method_conflict(
+    /// A method, or an associated type, with the new name for one of the types that have
+    /// the old one.
+    fn member_conflict(
         &self,
         edits: &BTreeMap<PathBuf, Vec<Edit>>,
-        has_new: &dyn Fn(&[ast::Function]) -> bool,
+        kind: Kind,
         new: &str,
     ) -> Option<String> {
+        let members = |item: &ast::Item| -> Vec<(String, Span)> {
+            let types = match item {
+                ast::Item::Trait(def) => &def.types[..],
+                ast::Item::Impl(def) => &def.types,
+                _ => &[],
+            };
+            match kind {
+                Kind::AssociatedType => types.iter().map(|it| (it.name.clone(), it.span)).collect(),
+                _ => (item.functions().iter())
+                    .map(|it| (it.name.clone(), it.span))
+                    .collect(),
+            }
+        };
+        let has_new = |item: &ast::Item| members(item).iter().any(|(name, _)| name == new);
         for (program, _) in &self.programs {
             let owners = |item: &ast::Item| match item {
                 ast::Item::Trait(def) => vec![def.name.clone()],
@@ -2227,9 +2351,8 @@ impl Names {
             let is_changed = |index: usize, item: &ast::Item| {
                 let edits = edits.get(&program.files_of_items[index]);
                 edits.into_iter().flatten().any(|edit| {
-                    item.functions().iter().any(|func| {
-                        func.name == self.word
-                            && (func.span.start..func.span.end).contains(&edit.start)
+                    members(item).iter().any(|(name, span)| {
+                        *name == self.word && (span.start..span.end).contains(&edit.start)
                     })
                 })
             };
@@ -2261,7 +2384,7 @@ impl Names {
                 })
                 .flat_map(|(_, item)| owners(item))
                 .collect();
-            let new_traits = traits_with(&|_, item| has_new(item.functions()));
+            let new_traits = traits_with(&|_, item| has_new(item));
             let mut related = BTreeSet::new();
             for (index, item) in items() {
                 let is_above = matches!(item, ast::Item::Trait(def)
@@ -2276,7 +2399,7 @@ impl Names {
                     || owners.any(|it| it == ALL_TYPES || changed.contains(&it))
             };
             let taken = items().find(|(index, item)| {
-                (has_new(item.functions()) || is_one_of(&new_traits, item))
+                (has_new(item) || is_one_of(&new_traits, item))
                     && (related.contains(index) || meets_changed(item))
             });
             if let Some((index, _)) = taken {
@@ -2850,6 +2973,78 @@ mod tests {
             reason.contains("declares `SIZE` for the same type"),
             "{reason}"
         );
+    }
+
+    #[test]
+    fn a_rename_covers_associated_types() {
+        let project = Project::new(&[
+            (
+                "src/shapes.aic",
+                "module shapes;\n\
+                 pub trait Show[T] { fn show(self: T) -> String; }\n\
+                 pub trait Source[S] {\n\
+                 \x20   type Item: Show;\n\
+                 \x20   fn pull(self: S) -> Self::Item;\n\
+                 }\n\
+                 pub struct Item { pub n: Int }\n\
+                 impl Show[Item] { fn show(self: Item) -> String { \"\" } }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import shapes;\n\
+                 trait Deep[D] { type Inner: Source; type Other; fn inner(self: D) -> Self::Inner; }\n\
+                 trait Near[N]: Source[N] { type Side; }\n\
+                 struct Tap { n: Int }\n\
+                 impl Source[Tap] { type Item = Item; fn pull(self: Tap) -> Self::Item { Item { n: self.n } } }\n\
+                 fn one[S: Source](s: S) -> S::Item { s.pull() }\n\
+                 fn two[S: Source[Item = Item]](s: S) -> Item where S::Item: Show { s.pull() }\n\
+                 fn three[D: Deep](d: D) -> D::Inner::Item { d.inner().pull() }\n\
+                 fn four(a: Tap::Item, b: Source[Tap]::Item) -> Int { a.n + b.n }\n\
+                 fn main() -> Int { four(one(Tap { n: 1 }), two(Tap { n: 2 })) }\n",
+            ),
+        ]);
+        let expected = [
+            "main.aic: fn four(a: Tap::Out, b: Source[Tap]::Out) -> Int { a.n + b.n }",
+            "main.aic: fn one[S: Source](s: S) -> S::Out { s.pull() }",
+            "main.aic: fn three[D: Deep](d: D) -> D::Inner::Out { d.inner().pull() }",
+            "main.aic: fn two[S: Source[Out = Item]](s: S) -> Item where S::Out: Show { s.pull() }",
+            "main.aic: impl Source[Tap] { type Out = Item; fn pull(self: Tap) -> Self::Out { Item { n: self.n } } }",
+            "shapes.aic: fn pull(self: S) -> Self::Out;",
+            "shapes.aic: type Out: Show;",
+        ];
+        for (file, mark) in [
+            ("src/shapes.aic", "type ^Item"),
+            ("src/main.aic", "{ type ^Item"),
+            ("src/main.aic", "Self::^Item"),
+            ("src/main.aic", "Source[^Item"),
+            ("src/main.aic", "where S::^Item"),
+            ("src/main.aic", "Inner::^Item"),
+            ("src/main.aic", "Source[Tap]::^Item"),
+        ] {
+            let mut changed = project.changed_lines(file, mark, "Out");
+            changed.sort();
+            assert_eq!(changed, expected, "{mark}");
+        }
+        assert_eq!(
+            project.changed_lines("src/main.aic", "D::^Inner", "Below"),
+            [
+                "main.aic: trait Deep[D] { type Below: Source; type Other; fn inner(self: D) -> Self::Below; }",
+                "main.aic: fn three[D: Deep](d: D) -> D::Below::Item { d.inner().pull() }",
+            ]
+        );
+        // The struct has the same name.
+        assert_eq!(
+            project
+                .changed_lines("src/shapes.aic", "struct ^Item", "Thing")
+                .len(),
+            4
+        );
+        for (mark, new) in [("D::^Inner", "Other"), ("type ^Side", "Item")] {
+            let reason = project.refusal("src/main.aic", mark, new);
+            let part = format!("declares `{new}` for the same type");
+            assert!(reason.contains(&part), "{reason}");
+        }
     }
 
     #[test]

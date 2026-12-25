@@ -1,9 +1,10 @@
-use std::cell::RefCell;
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use crate::ast::{
-    decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, Visibility,
-    DEREF_FIELD, DISCARD_BINDING,
+    decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, ItemBound,
+    Visibility, DEREF_FIELD, DISCARD_BINDING,
 };
 use crate::core_traits::{CoreImpls, CoreTrait};
 use crate::derive::Derives;
@@ -13,6 +14,7 @@ use crate::ir;
 use crate::match_usefulness;
 use crate::package_loader::{source_text, Sources, ON_DISK};
 use crate::parser::is_destructured_temporary;
+use crate::projection::{self, Projections};
 use crate::resolver::{EnumInfo, FunctionInfo, Resolution, StructInfo, TraitInfo};
 use crate::std_policy::find_deprecated_api;
 
@@ -36,6 +38,7 @@ mod map_elements;
 mod module_values;
 mod mutability;
 mod number_literals;
+mod projections;
 mod references;
 mod supertraits;
 mod trait_methods;
@@ -45,8 +48,8 @@ use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
 use effect_names::with_clause_fix;
 use generic_parts::GenericPart;
-pub(crate) use trait_methods::types_of_impl;
 pub use trait_methods::MethodImpls;
+pub(crate) use trait_methods::{matches_type, types_of_impl};
 /// Type of expressions that never produce a value: `return`, `break`,
 /// `continue`, `panic(...)`, and blocks that end in one of them. It is
 /// compatible with every type, so a diverging branch never constrains the
@@ -142,6 +145,8 @@ pub struct TypecheckOutput {
     pub trait_method_impls: ir::TraitMethodImpls,
     /// See `ir::Program::dyn_supertraits`.
     pub dyn_supertraits: BTreeMap<String, Vec<ir::TraitRef>>,
+    /// See `ir::Program::projections`.
+    pub projections: Projections,
     /// Inferred types of `_` holes in signatures and struct fields.
     pub hole_types: TypedHoleTypes,
     /// Variant expressions to canonicalize before codegen, by node: a bare
@@ -249,6 +254,8 @@ struct GenericCallSite {
     caller: Option<String>,
     caller_type_params: BTreeSet<String>,
     caller_bounds: BTreeMap<String, Vec<String>>,
+    /// See [`Checker::equal_types_in_scope`].
+    caller_equal_types: BTreeMap<String, String>,
     callee: String,
     bindings: BTreeMap<String, String>,
     file: String,
@@ -576,6 +583,8 @@ struct FnSig {
     capabilities: BTreeSet<String>,
     generic_params: Vec<String>,
     generic_bounds: BTreeMap<String, Vec<String>>,
+    /// What the bounds say about associated types.
+    item_bounds: Vec<ItemBound<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -638,7 +647,8 @@ struct Checker<'a> {
     mangled_keys: BTreeMap<String, String>,
     enforce_import_visibility: bool,
     type_aliases: BTreeMap<String, AliasDef>,
-    /// Answers of `normalize_type`, which only depend on the aliases.
+    /// Answers of `normalize_type` for types without an associated type, which only
+    /// depend on the aliases.
     normalized_types: RefCell<HashMap<String, String>>,
     // Generic parameters of the declaration being checked (function, struct,
     // enum, trait, alias). Names in this set are valid type references.
@@ -647,6 +657,21 @@ struct Checker<'a> {
     // `where` bounds). A type parameter satisfies a bound when its own
     // bounds include that trait (#515).
     type_param_bounds_in_scope: BTreeMap<String, Vec<String>>,
+    /// What the bounds in scope say that an associated type is: `Int` for `I::Item`
+    /// with `I: Iterator[Item = Int]`.
+    equal_types_in_scope: BTreeMap<String, String>,
+    /// The associated types of the `impl` blocks. See `ir::Program::projections`.
+    projections: Projections,
+    /// How many associated types led to the one that is looked up.
+    projection_steps: Cell<usize>,
+    /// The first associated type that leads back to itself.
+    endless_type: RefCell<Option<String>>,
+    /// Whether an `impl` has such a type, which is reported there.
+    has_endless_types: bool,
+    /// The types with an associated type that the bounds in scope can make a known one.
+    open_types: Vec<ir::TypeId>,
+    /// Those that they made one, as they are elsewhere.
+    types_out_of_scope: Vec<(ir::TypeId, String)>,
     // Whether any struct or enum declares a bound on a generic parameter;
     // when none does, written types need no bound walk.
     has_bounded_type_decls: bool,
@@ -1278,6 +1303,7 @@ impl<'a> Checker<'a> {
                     capabilities: info.capabilities.clone(),
                     generic_params: info.generics.clone(),
                     generic_bounds: info.generic_bounds.clone(),
+                    item_bounds: item_bounds_text(&info.item_bounds, &types),
                 },
             );
         }
@@ -1308,6 +1334,7 @@ impl<'a> Checker<'a> {
                     capabilities: info.capabilities.clone(),
                     generic_params: info.generics.clone(),
                     generic_bounds: info.generic_bounds.clone(),
+                    item_bounds: item_bounds_text(&info.item_bounds, &types),
                 },
             );
         }
@@ -1340,6 +1367,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::from(["io".to_string()]),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         functions.insert(
@@ -1359,6 +1387,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::from(["io".to_string()]),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         functions.insert(
@@ -1378,6 +1407,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::from(["io".to_string()]),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         functions.insert(
@@ -1397,6 +1427,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::new(),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         functions.insert(
@@ -1416,6 +1447,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::new(),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         // `unreachable(msg)` needs no import: it panics with `msg` and never
@@ -1437,6 +1469,7 @@ impl<'a> Checker<'a> {
                 capabilities: BTreeSet::new(),
                 generic_params: Vec::new(),
                 generic_bounds: BTreeMap::new(),
+                item_bounds: Vec::new(),
             },
         );
         let impl_method_traits = program
@@ -1503,6 +1536,13 @@ impl<'a> Checker<'a> {
             normalized_types: RefCell::default(),
             type_params_in_scope: BTreeSet::new(),
             type_param_bounds_in_scope: BTreeMap::new(),
+            equal_types_in_scope: BTreeMap::new(),
+            projections: Projections::default(),
+            projection_steps: Cell::new(0),
+            endless_type: RefCell::new(None),
+            open_types: Vec::new(),
+            types_out_of_scope: Vec::new(),
+            has_endless_types: false,
             has_bounded_type_decls: resolution
                 .module_struct_infos
                 .values()
@@ -1583,6 +1623,7 @@ impl<'a> Checker<'a> {
 
     fn run(&mut self) {
         self.check_no_null_boundary();
+        self.projections = self.collect_projections();
         let declarations = self.type_declarations();
         self.infinite_types = Self::find_infinite_types(&declarations);
         if self.report_growing_types(&declarations) {
@@ -1592,6 +1633,9 @@ impl<'a> Checker<'a> {
         }
         self.impl_table = self.collect_impl_heads();
         self.overlaps = self.find_overlaps();
+        self.projections = self.collect_projections();
+        self.report_endless_types();
+        self.resolve_declared_types();
         self.impl_methods = self.collect_impl_methods();
         self.drop_targets = self.collect_drop_targets();
         for (index, item) in self.program.items.iter().enumerate() {
@@ -1619,6 +1663,7 @@ impl<'a> Checker<'a> {
                     let before = self.diagnostics.len();
                     self.enter_type_params(&strukt.generics);
                     self.check_generic_param_bounds(&strukt.generics, strukt.span);
+                    self.check_declared_item_bounds(&strukt.generics);
                     self.report_recursive_type(&strukt.name, strukt.span);
                     self.check_struct_invariant(strukt);
                     if self.diagnostics.len() == before {
@@ -1629,6 +1674,7 @@ impl<'a> Checker<'a> {
                     let before = self.diagnostics.len();
                     self.enter_type_params(&enm.generics);
                     self.check_generic_param_bounds(&enm.generics, enm.span);
+                    self.check_declared_item_bounds(&enm.generics);
                     self.report_recursive_type(&enm.name, enm.span);
                     self.check_enum_definition(enm);
                     if self.diagnostics.len() == before {
@@ -1644,6 +1690,7 @@ impl<'a> Checker<'a> {
                     self.check_generic_param_bounds(&impl_def.generics, impl_def.span);
                     let before = self.diagnostics.len();
                     let undeclared = self.check_impl_params(index, impl_def);
+                    self.check_declared_item_bounds(&impl_def.generics);
                     for ty in &impl_def.trait_args {
                         let ty = self
                             .types
@@ -1673,6 +1720,7 @@ impl<'a> Checker<'a> {
                                 self.check_error_impl_types(impl_def);
                             }
                             self.check_impl_supertraits(impl_def);
+                            self.check_types_of_impl(impl_def);
                         }
                         if undeclared.is_empty() {
                             self.check_impl_signatures(impl_def);
@@ -1688,9 +1736,16 @@ impl<'a> Checker<'a> {
                     self.params_of_impl = 0;
                 }
             }
+            self.report_endless_use(match item {
+                ir::Item::Function(def) => def.span,
+                ir::Item::Struct(def) => def.span,
+                ir::Item::Enum(def) => def.span,
+                ir::Item::Trait(def) => def.span,
+                ir::Item::Impl(def) => def.span,
+                ir::Item::Effect(def) => def.span,
+            });
         }
-        self.type_params_in_scope = BTreeSet::new();
-        self.type_param_bounds_in_scope = BTreeMap::new();
+        self.enter_type_params(&[]);
         self.evaluate_compile_time_values();
         self.check_transitive_effects();
         self.check_capability_authority();
@@ -1740,7 +1795,8 @@ impl<'a> Checker<'a> {
 
     /// The type `ty` as text, with the type aliases in it replaced.
     fn declared_type_text(&self, ty: ir::TypeId) -> String {
-        self.normalize_type(self.types.get(&ty).map_or("<?>", String::as_str))
+        let ty = self.normalize_type(self.types.get(&ty).map_or("<?>", String::as_str));
+        self.projections.resolved(&ty).unwrap_or(ty)
     }
 
     /// Struct and enum declarations whose values have no finite size: they
@@ -2060,29 +2116,13 @@ impl<'a> Checker<'a> {
     /// parameter and return types are validated here.
     fn check_trait_signatures(&mut self, trait_def: &ir::TraitDef) {
         self.check_generic_param_bounds(&trait_def.generics, trait_def.span);
+        self.check_types_of_trait(trait_def);
         self.check_supertraits(trait_def);
         for method in &trait_def.methods {
             self.check_generic_param_bounds(&method.generics, method.span);
             self.refuse_default_drop(trait_def, method);
-            let mut scope = generic_names(&trait_def.generics);
-            scope.extend(generic_names(&method.generics));
-            scope.insert("Self".to_string());
-            self.type_params_in_scope = scope;
-            // `Self` and the trait's own parameter stand for the implementing
-            // type, which satisfies the trait itself.
-            let mut bounds = BTreeMap::new();
-            for generic in trait_def.generics.iter().chain(&method.generics) {
-                bounds.insert(generic.name.clone(), generic.bounds.clone());
-            }
-            if let Some(own) = trait_def.generics.first() {
-                let own = bounds.entry(own.name.clone()).or_default();
-                own.push(trait_def.name.clone());
-            }
-            bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
-            for bounds in bounds.values_mut() {
-                *bounds = self.with_supertraits(bounds);
-            }
-            self.type_param_bounds_in_scope = bounds;
+            self.enter_scope_of_trait(trait_def, &method.generics);
+            self.check_declared_item_bounds(&method.generics);
             for param in &method.params {
                 let ty = self
                     .types
@@ -2099,6 +2139,28 @@ impl<'a> Checker<'a> {
             self.check_written_type(&ret, method.span);
             self.refuse_reference_result(&method.name, &ret, method.span);
         }
+    }
+
+    /// Brings the type parameters of a trait and of one of its methods into scope.
+    fn enter_scope_of_trait(&mut self, trait_def: &ir::TraitDef, of_method: &[ir::GenericParam]) {
+        let generics = trait_def.generics.iter().chain(of_method);
+        self.type_params_in_scope = generics.clone().map(|it| it.name.clone()).collect();
+        self.type_params_in_scope.insert("Self".to_string());
+        // `Self` and the trait's own parameter stand for the implementing
+        // type, which satisfies the trait itself.
+        let mut bounds: BTreeMap<_, _> = (generics.clone())
+            .map(|it| (it.name.clone(), it.bounds.clone()))
+            .collect();
+        if let Some(own) = trait_def.generics.first() {
+            let own = bounds.entry(own.name.clone()).or_default();
+            own.push(trait_def.name.clone());
+        }
+        bounds.insert("Self".to_string(), vec![trait_def.name.clone()]);
+        for bounds in bounds.values_mut() {
+            *bounds = self.with_supertraits(bounds);
+        }
+        self.type_param_bounds_in_scope = bounds;
+        self.enter_item_bounds(generics);
     }
 
     /// The error for `a.util.Id` when that is no type: `type_names` replaces the
@@ -2127,6 +2189,9 @@ impl<'a> Checker<'a> {
     /// Reports E1228 when `base` names no builtin, struct, enum, trait, type
     /// alias, or generic parameter in scope, with a "did you mean" hint.
     fn check_type_name_known(&mut self, base: &str, span: crate::span::Span) {
+        if projection::is_projection(base) {
+            return;
+        }
         let base = canonical_builtin_type_name(base.trim());
         if self.check_std_module_type_loaded(base, span) {
             return;
@@ -2247,7 +2312,7 @@ impl<'a> Checker<'a> {
         }
         for (param, bound) in bindings {
             let bound_norm = self.normalize_type(bound);
-            if self.type_params_in_scope.contains(&bound_norm) {
+            if self.is_type_param(&bound_norm) {
                 continue;
             }
             let mentions_own_param = self
@@ -2513,7 +2578,10 @@ impl<'a> Checker<'a> {
         if receiver_ty == "<?>" && self.error_count() > 0 {
             return;
         }
-        let receiver_base = base_type_name(receiver_ty).to_string();
+        let receiver_base = match projection::is_projection(receiver_ty) {
+            true => receiver_ty.to_string(),
+            false => base_type_name(receiver_ty).to_string(),
+        };
         let mut diag = Diagnostic::error(
             "E1228",
             format!(
@@ -2605,9 +2673,10 @@ impl<'a> Checker<'a> {
                 diag = Self::with_did_you_mean(diag, field, &suggested, method_range);
             }
             None => {
-                diag = diag.with_help(
-                    "define an inherent method or add a trait bound that declares this method",
-                );
+                let help =
+                    "define an inherent method or add a trait bound that declares this method";
+                let bound = self.bound_with_member(receiver_ty, field);
+                diag = diag.with_help(bound.unwrap_or_else(|| help.to_string()));
             }
         }
         self.diagnostics.push(diag);
@@ -2785,6 +2854,7 @@ impl<'a> Checker<'a> {
             core_impls,
             trait_method_impls,
             dyn_supertraits,
+            projections: self.projections,
             hole_types,
             variant_callees: self.variant_callees,
             variant_struct_inits: self.variant_struct_inits,
@@ -2853,7 +2923,7 @@ impl<'a> Checker<'a> {
         let generic_set = sig.generic_params.iter().cloned().collect::<BTreeSet<_>>();
         let mut generic_bindings = BTreeMap::new();
         for (expected_raw, found_raw) in sig.params.iter().zip(arg_types.iter()) {
-            let expected_norm = self.normalize_type(expected_raw);
+            let expected_norm = self.normalize_declared(expected_raw);
             let found_norm = self.normalize_type(found_raw);
             let _ = infer_generic_bindings(
                 &expected_norm,
@@ -2862,6 +2932,7 @@ impl<'a> Checker<'a> {
                 &mut generic_bindings,
             );
         }
+        self.infer_from_items(&sig.item_bounds, &generic_set, &mut generic_bindings);
 
         let unresolved = sig
             .generic_params
@@ -2931,7 +3002,7 @@ impl<'a> Checker<'a> {
         let instantiated_params = sig
             .params
             .iter()
-            .map(|param| substitute_type_vars(param, &generic_bindings, &generic_set))
+            .map(|param| self.applied_type(param, &generic_bindings, &generic_set))
             .collect::<Vec<_>>();
         for (index, (expected, found)) in
             instantiated_params.iter().zip(arg_types.iter()).enumerate()
@@ -2952,7 +3023,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        let return_type = substitute_type_vars(&sig.ret, &generic_bindings, &generic_set);
+        let return_type = self.applied_type(&sig.ret, &generic_bindings, &generic_set);
         let callable = preflight_callable_from_sig(
             module,
             name,
@@ -3171,6 +3242,7 @@ impl<'a> Checker<'a> {
             .cloned()
             .unwrap_or_else(|| "<?>".to_string());
         self.check_generic_param_bounds(&func.generics, func.span);
+        self.check_declared_item_bounds(&func.generics);
         self.check_written_type(&target, func.span);
         if let Some(alias_name) = decode_internal_type_alias(&func.name) {
             if let Some(cycle) = self.type_alias_cycle(alias_name) {
@@ -3651,6 +3723,7 @@ impl<'a> Checker<'a> {
             // The bounds of an `impl` are checked at its head.
             let own = func.generics.get(self.params_of_impl..);
             self.check_generic_param_bounds(own.unwrap_or_default(), func.span);
+            self.check_declared_item_bounds(own.unwrap_or_default());
         }
 
         // Each written clause must be `Bool` on its own (#504); the folded
@@ -4736,7 +4809,7 @@ impl<'a> Checker<'a> {
             let param = arg_to_param.get(arg_idx).copied().flatten();
             let refined = param
                 .and_then(|idx| params.get(idx))
-                .map(|param| substitute_type_vars(param, generic_bindings, generic_set))
+                .map(|param| self.applied_type(param, generic_bindings, generic_set))
                 .filter(|refined| {
                     !contains_unresolved_type(refined)
                         && !self.type_mentions_generic(refined, generic_set)
@@ -8722,7 +8795,7 @@ impl<'a> Checker<'a> {
                                 if generic_set.is_empty() {
                                     param.clone()
                                 } else {
-                                    substitute_type_vars(param, &generic_bindings, &generic_set)
+                                    self.applied_type(param, &generic_bindings, &generic_set)
                                 }
                             });
                         let diag_start = self.diagnostics.len();
@@ -8739,11 +8812,16 @@ impl<'a> Checker<'a> {
                         arg_failed_values[arg_idx] = self.failed_values - failed_start;
                         if let Some(param) = param_idx.and_then(|idx| sig.params.get(idx)) {
                             if !generic_set.is_empty() {
-                                let expected_norm = self.normalize_type(param);
+                                let expected_norm = self.normalize_declared(param);
                                 let arg_norm = self.normalize_type(&arg_ty);
                                 let _ = infer_generic_bindings(
                                     &expected_norm,
                                     &arg_norm,
+                                    &generic_set,
+                                    &mut generic_bindings,
+                                );
+                                self.infer_from_items(
+                                    &sig.item_bounds,
                                     &generic_set,
                                     &mut generic_bindings,
                                 );
@@ -8778,8 +8856,7 @@ impl<'a> Checker<'a> {
                             else {
                                 continue;
                             };
-                            let refined =
-                                substitute_type_vars(param, &generic_bindings, &generic_set);
+                            let refined = self.applied_type(param, &generic_bindings, &generic_set);
                             if contains_unresolved_type(&refined) {
                                 continue;
                             }
@@ -8796,11 +8873,16 @@ impl<'a> Checker<'a> {
                                 Some(&refined),
                             );
                             arg_failed_values[arg_idx] = self.failed_values - failed_start;
-                            let expected_norm = self.normalize_type(param);
+                            let expected_norm = self.normalize_declared(param);
                             let arg_norm = self.normalize_type(&arg_ty);
                             let _ = infer_generic_bindings(
                                 &expected_norm,
                                 &arg_norm,
+                                &generic_set,
+                                &mut generic_bindings,
+                            );
+                            self.infer_from_items(
+                                &sig.item_bounds,
                                 &generic_set,
                                 &mut generic_bindings,
                             );
@@ -8858,8 +8940,10 @@ impl<'a> Checker<'a> {
                         // Only the call can name a type parameter that the
                         // signature does not have (`fn none_of[T: W](n: Int)`).
                         let is_only_written = |generic: &String| {
-                            !any_type_uses_generic_param(&sig.params, generic)
-                                && !type_uses_generic_param(&sig.ret, generic)
+                            let mut signature = sig.params.iter().chain([&sig.ret]);
+                            !signature.any(|ty| {
+                                type_uses_generic_param(&projection::without_items(ty), generic)
+                            })
                         };
                         let has_type_args = matches!(&expr.kind, ir::ExprKind::Call { type_args, .. } if !type_args.is_empty());
                         if !has_type_args && unresolved.iter().any(is_only_written) {
@@ -8910,6 +8994,7 @@ impl<'a> Checker<'a> {
                             &generic_bindings,
                             expr.span,
                         );
+                        self.check_item_bounds(&sig.item_bounds, &generic_bindings, expr.span);
                     }
                     self.enforce_std_concurrency_send_bounds(
                         resolved_module.as_deref(),
@@ -8922,7 +9007,7 @@ impl<'a> Checker<'a> {
                     let instantiated_params = sig
                         .params
                         .iter()
-                        .map(|param| substitute_type_vars(param, &generic_bindings, &generic_set))
+                        .map(|param| self.applied_type(param, &generic_bindings, &generic_set))
                         .collect::<Vec<_>>();
 
                     for (param_idx, maybe_arg_idx) in param_to_arg.iter().enumerate() {
@@ -9052,8 +9137,7 @@ impl<'a> Checker<'a> {
                             expr.span,
                         );
                     }
-                    let mut ret_ty =
-                        substitute_type_vars(&sig.ret, &generic_bindings, &generic_set);
+                    let mut ret_ty = self.applied_type(&sig.ret, &generic_bindings, &generic_set);
                     self.validate_collection_element_types(&ret_ty, expr.span);
                     if sig.is_async {
                         ret_ty = format!("Async[{ret_ty}]");
@@ -9066,7 +9150,7 @@ impl<'a> Checker<'a> {
                                 self.observe_fn_return_hole(&resolved_name, &merged);
                                 ret_ty = merged;
                                 if !generic_set.is_empty() && !sig.is_async {
-                                    let sig_ret = self.normalize_type(&sig.ret);
+                                    let sig_ret = self.normalize_declared(&sig.ret);
                                     let resolved_ret = self.normalize_type(&ret_ty);
                                     let _ = infer_generic_bindings(
                                         &sig_ret,
@@ -9099,6 +9183,7 @@ impl<'a> Checker<'a> {
                             caller: self.current_function.clone(),
                             caller_type_params: self.type_params_in_scope.clone(),
                             caller_bounds: self.type_param_bounds_in_scope.clone(),
+                            caller_equal_types: self.equal_types_in_scope.clone(),
                             callee,
                             bindings,
                             file: self.file.to_string(),
@@ -9370,7 +9455,7 @@ impl<'a> Checker<'a> {
                         // reported error, as `failed_params` of a call.
                         let mut failed_parts = Vec::new();
                         if let Some(payload_ty) = &candidate.payload {
-                            let payload_norm = self.normalize_type(payload_ty);
+                            let payload_norm = self.normalize_declared(payload_ty);
                             let payload_hint = contextual_bindings
                                 .as_ref()
                                 .map(|bindings| {
@@ -9381,7 +9466,7 @@ impl<'a> Checker<'a> {
                                     ))
                                 })
                                 .or_else(|| {
-                                    Some(substitute_type_vars(
+                                    Some(self.applied_type(
                                         &payload_norm,
                                         &generic_bindings,
                                         &generic_set,
@@ -9411,7 +9496,7 @@ impl<'a> Checker<'a> {
                                 }
                                 let arg_norm = self.normalize_type(&arg_ty);
                                 let hint = payload_hint.unwrap_or_else(|| {
-                                    substitute_type_vars(
+                                    self.applied_type(
                                         &payload_norm,
                                         &generic_bindings,
                                         &generic_set,
@@ -9512,7 +9597,7 @@ impl<'a> Checker<'a> {
                                         &mut generic_bindings,
                                     );
                                 }
-                                let declared = substitute_type_vars(
+                                let declared = self.applied_type(
                                     &payload_norm,
                                     &generic_bindings,
                                     &generic_set,
@@ -10927,7 +11012,7 @@ impl<'a> Checker<'a> {
                         self.observe_struct_field_hole(name, field_name, &found_ty);
                     }
                     let expected_inst =
-                        substitute_type_vars(&expected_ty, &generic_bindings, &generic_set);
+                        self.applied_type(&expected_ty, &generic_bindings, &generic_set);
                     if !checked.fits || !self.types_compatible(&expected_inst, &found_ty) {
                         self.push_type_mismatch(
                             &expected_inst,
@@ -11228,7 +11313,7 @@ impl<'a> Checker<'a> {
 
                 if let Some(bindings) = bindings_from_applied_type(&base_ty_norm, &info.generics) {
                     let generic_set = info.generics.iter().cloned().collect::<BTreeSet<_>>();
-                    return substitute_type_vars(&field_ty, &bindings, &generic_set);
+                    return self.applied_type(&field_ty, &bindings, &generic_set);
                 }
 
                 self.diagnostics.push(
@@ -11738,7 +11823,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let params: Vec<_> = (declared.iter())
-                .map(|ty| substitute_type_vars(ty, &type_bindings, &generic_params))
+                .map(|ty| self.applied_type(ty, &type_bindings, &generic_params))
                 .collect();
 
             if !self.types_compatible(&params[0], &receiver_ty) {
@@ -12092,6 +12177,9 @@ impl<'a> Checker<'a> {
             ok = false;
         }
 
+        if ok && self.refuse_dyn_with_types(&resolved_trait_name, span) {
+            return false;
+        }
         for (method_name, method_sig, names) in self.methods_of_dyn(&resolved_trait_name) {
             if method_sig.is_const {
                 self.report_constant_in_dyn(&method_name, span);
@@ -12814,6 +12902,7 @@ impl<'a> Checker<'a> {
                 (generic.name.clone(), bounds)
             })
             .collect();
+        self.enter_item_bounds(generics.iter());
     }
 
     /// Every trait named in a bound on `generics` must exist (`E1259`) and
@@ -12825,40 +12914,40 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
     ) {
         for generic in generics {
-            for bound in &generic.bounds {
-                if self.report_crate_hidden_trait(bound, span) {
-                    continue;
-                }
-                let Some(trait_info) = self.resolution.traits.get(bound) else {
-                    self.diagnostics.push(Diagnostic::error(
+            self.check_bounds_exist(&generic.name, &generic.bounds, span);
+        }
+    }
+
+    /// Checks the bounds of the type parameter or associated type `name`.
+    fn check_bounds_exist(&mut self, name: &str, bounds: &[String], span: crate::span::Span) {
+        for bound in bounds {
+            if self.report_crate_hidden_trait(bound, span) {
+                continue;
+            }
+            let Some(trait_info) = self.resolution.traits.get(bound) else {
+                self.diagnostics.push(Diagnostic::error(
+                    "E1259",
+                    format!("unknown trait bound '{bound}' on generic parameter '{name}'"),
+                    self.file,
+                    span,
+                ));
+                continue;
+            };
+            if trait_info.generics.len() != 1 {
+                self.diagnostics.push(
+                    Diagnostic::error(
                         "E1259",
                         format!(
-                            "unknown trait bound '{}' on generic parameter '{}'",
-                            bound, generic.name
+                            "trait bound '{bound}' on '{name}' expects trait arity 1 for `T: Trait` syntax"
                         ),
                         self.file,
                         span,
-                    ));
-                    continue;
-                };
-                if trait_info.generics.len() != 1 {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E1259",
-                            format!(
-                                "trait bound '{}' on '{}' expects trait arity 1 for `T: Trait` syntax",
-                                bound, generic.name
-                            ),
-                            self.file,
-                            span,
-                        )
-                        .with_help(format!(
-                            "trait '{}' currently declares {} generic parameter(s)",
-                            bound,
-                            trait_info.generics.len()
-                        )),
-                    );
-                }
+                    )
+                    .with_help(format!(
+                        "trait '{bound}' currently declares {} generic parameter(s)",
+                        trait_info.generics.len()
+                    )),
+                );
             }
         }
     }
@@ -12901,7 +12990,7 @@ impl<'a> Checker<'a> {
     /// declared on them, and whether `base` is a struct. A generic parameter
     /// in scope shadows a type of the same name.
     fn declared_type_param_bounds(&self, base: &str) -> Option<(Vec<(String, Vec<String>)>, bool)> {
-        if self.type_params_in_scope.contains(base) {
+        if self.is_type_param(base) {
             return None;
         }
         let unqualified = Self::unqualified_name(base);
@@ -12949,10 +13038,9 @@ impl<'a> Checker<'a> {
                     continue;
                 }
                 let arg_norm = self.normalize_type(arg);
-                let help = if self.type_params_in_scope.contains(&arg_norm) {
-                    format!(
-                        "{kind} '{type_name}' requires '{param}: {bound_trait}'; add the bound to '{arg_norm}' (`{arg_norm}: {bound_trait}`)"
-                    )
+                let help = if self.is_type_param(&arg_norm) {
+                    let how = self.bound_to_add(&arg_norm, bound_trait);
+                    format!("{kind} '{type_name}' requires '{param}: {bound_trait}'; {how}")
                 } else if let Some(reason) = self
                     .marker_trait_failure_reason(bound_trait, &arg_norm)
                     .or_else(|| self.core_bound_failure(bound_trait, &arg_norm))
@@ -12976,6 +13064,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        self.check_item_bounds_of_type(base, args, span);
     }
 
     /// The type arguments of a struct literal or enum constructor of `name`,
@@ -13054,10 +13143,14 @@ impl<'a> Checker<'a> {
             return;
         }
         self.check_type_name_known(&base, span);
+        self.check_associated_type(ty, span);
         self.validate_collection_element_types(ty, span);
         // A generic parameter shadows every other type of its name inside
         // its item and takes no type arguments (`T[Int]`, `Self[Int]`).
-        let expected = if self.type_params_in_scope.contains(&base) {
+        let expected = if projection::is_projection(ty) {
+            // `T[Int]` with this name is not possible.
+            None
+        } else if self.type_params_in_scope.contains(&base) {
             Some(0)
         } else {
             self.visible_struct_info(&base)
@@ -13880,7 +13973,7 @@ impl<'a> Checker<'a> {
                         .cloned()
                         .unwrap_or_else(|| "<?>".to_string());
                     let field_ty =
-                        substitute_type_vars(&field_raw, &struct_bindings, &struct_generic_set);
+                        self.applied_type(&field_raw, &struct_bindings, &struct_generic_set);
                     self.check_pattern(&field.pattern, &field_ty, locals, bound_names);
                 }
 
@@ -14110,11 +14203,8 @@ impl<'a> Checker<'a> {
                                 .get(payload_ty_id)
                                 .cloned()
                                 .unwrap_or_else(|| "<?>".to_string());
-                            let payload = substitute_type_vars(
-                                &payload_raw,
-                                &enum_bindings,
-                                &enum_generic_set,
-                            );
+                            let payload =
+                                self.applied_type(&payload_raw, &enum_bindings, &enum_generic_set);
                             let folded = folded_payload_args(pattern, args, &payload);
                             let count = folded.map_or(args.len(), <[_]>::len);
                             if count != 1 {
@@ -16654,7 +16744,7 @@ impl<'a> Checker<'a> {
         visiting: &mut BTreeSet<String>,
     ) -> Option<String> {
         let normalized = self.normalize_type(ty);
-        if self.type_params_in_scope.contains(&normalized) {
+        if self.is_type_param(&normalized) {
             let has_bound = self.is_bounded_by(&normalized, bound_trait);
             return (!has_bound).then(|| {
                 format!("the type parameter '{normalized}' has no bound `{bound_trait}`")
@@ -16752,7 +16842,7 @@ impl<'a> Checker<'a> {
                         .get(field_ty_id)
                         .cloned()
                         .unwrap_or_else(|| "<?>".to_string());
-                    let field_ty = substitute_type_vars(&raw_field_ty, &bindings, &generic_set);
+                    let field_ty = self.applied_type(&raw_field_ty, &bindings, &generic_set);
                     if let Some(reason) =
                         self.marker_trait_failure_reason_inner(bound_trait, &field_ty, visiting)
                     {
@@ -16778,7 +16868,7 @@ impl<'a> Checker<'a> {
                         .get(payload_id)
                         .cloned()
                         .unwrap_or_else(|| "<?>".to_string());
-                    let payload_ty = substitute_type_vars(&raw_payload_ty, &bindings, &generic_set);
+                    let payload_ty = self.applied_type(&raw_payload_ty, &bindings, &generic_set);
                     if let Some(reason) =
                         self.marker_trait_failure_reason_inner(bound_trait, &payload_ty, visiting)
                     {
@@ -16799,6 +16889,10 @@ impl<'a> Checker<'a> {
     }
 
     fn normalize_type(&self, ty: &str) -> String {
+        if projection::has_projection(ty) {
+            // The bounds in scope decide.
+            return self.expand_aliases(ty, &mut BTreeSet::new());
+        }
         if let Some(known) = self.normalized_types.borrow().get(ty) {
             return known.clone();
         }
@@ -16819,6 +16913,9 @@ impl<'a> Checker<'a> {
 
         let Some(alias) = self.type_aliases.get(base) else {
             return if let Some(args) = normalized_args {
+                if projection::is_projection(base) {
+                    return self.associated_type(base, args);
+                }
                 format!("{canonical_base}[{}]", args.join(", "))
             } else if canonical_base != base {
                 canonical_base.to_string()
@@ -16870,7 +16967,7 @@ impl<'a> Checker<'a> {
             return bindings;
         }
         let generics = sig.generic_params.iter().cloned().collect();
-        let ret = self.normalize_type(&sig.ret);
+        let ret = self.normalize_declared(&sig.ret);
         infer_generic_bindings(&ret, &expected, &generics, &mut bindings);
         bindings.retain(|_, bound| {
             (is_list || bound.contains("dyn ")) && !contains_unresolved_type(bound)
@@ -17719,6 +17816,14 @@ fn infer_generic_bindings_at(
     bindings: &mut BTreeMap<String, String>,
     in_type_argument: bool,
 ) -> bool {
+    if projection::is_projection(expected) {
+        let mut params = generic_params.iter();
+        if params.any(|param| type_uses_generic_param(expected, param)) {
+            // `I::Item` does not say what `I` is. The call compares the types when it
+            // knows `I`.
+            return true;
+        }
+    }
     if generic_params.contains(expected) {
         if let Some(bound) = bindings.get(expected).cloned() {
             if let (Some(bound_kind), Some(found_kind)) =
@@ -17777,6 +17882,15 @@ fn infer_generic_bindings_at(
     true
 }
 
+/// `items` with the types as text.
+fn item_bounds_text(
+    items: &[ItemBound<ir::TypeId>],
+    types: &BTreeMap<ir::TypeId, String>,
+) -> Vec<ItemBound<String>> {
+    let text = |ty: &ir::TypeId| types.get(ty).map_or("<?>", String::as_str).to_string();
+    items.iter().map(|item| item.map(text)).collect()
+}
+
 fn any_type_uses_generic_param(types: &[String], generic: &str) -> bool {
     types.iter().any(|ty| type_uses_generic_param(ty, generic))
 }
@@ -17793,7 +17907,7 @@ fn type_uses_generic_param(ty: &str, generic: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn substitute_type_vars(
+pub(crate) fn substitute_type_vars(
     ty: &str,
     bindings: &BTreeMap<String, String>,
     generic_params: &BTreeSet<String>,
@@ -18880,7 +18994,7 @@ fn type_uses_self(ty: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn extract_generic_args(ty: &str) -> Option<Vec<String>> {
+pub(crate) fn extract_generic_args(ty: &str) -> Option<Vec<String>> {
     let start = ty.find('[')?;
     let end = ty.rfind(']')?;
     if end <= start {

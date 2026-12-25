@@ -428,14 +428,14 @@ fn classify_ensures_change(old: &Option<String>, new: &Option<String>) -> (bool,
 }
 
 fn render_generic_param(param: &ast::GenericParam) -> String {
-    if param.bounds.is_empty() {
-        param.name.clone()
-    } else {
-        format!("{}: {}", param.name, param.bounds.join(" + "))
-    }
+    let where_clause = ast::where_clause(param.items.iter(), &render_type);
+    ast::type_parameter_text(&param.name, &param.bounds, &param.items, &render_type) + &where_clause
 }
 
 fn render_type(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type(owner));
+    }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),

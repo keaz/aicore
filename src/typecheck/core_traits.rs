@@ -126,17 +126,17 @@ impl Checker<'_> {
 
     fn missing_bound(&self, core: CoreTrait, needs: &CoreNeeds) -> Option<String> {
         let has_bound = |param: &&String| {
-            let bounds = self.type_param_bounds_in_scope.get(*param);
+            let bounds = self.bounds_in_scope(param);
             bounds
-                .into_iter()
-                .flatten()
+                .iter()
                 .any(|bound| self.core_trait_of(bound) == Some(core))
         };
         let param = needs.params.iter().find(|param| !has_bound(param))?;
-        Some(format!(
-            "the type parameter '{param}' needs the bound `{param}: {}`",
-            core.name()
-        ))
+        let bound = core.name();
+        Some(match projection::is_projection(param) {
+            true => format!("the type '{param}' needs the bound `where {param}: {bound}`"),
+            false => format!("the type parameter '{param}' needs the bound `{param}: {bound}`"),
+        })
     }
 
     /// Like [`core_trait_failure`](Self::core_trait_failure), but type
@@ -151,7 +151,7 @@ impl Checker<'_> {
         if matches!(ty, "<?>" | NEVER_TYPE) || !visited.insert(ty.to_string()) {
             return None;
         }
-        if self.type_params_in_scope.contains(ty) {
+        if self.is_type_param(ty) {
             needs.params.insert(ty.to_string());
             return None;
         }
@@ -418,7 +418,7 @@ impl Checker<'_> {
         if self.core_trait_of(core.name()) != Some(core)
             || !self.module_is_imported_in_current_scope(MODULE)
             || contains_unresolved_type(receiver_ty)
-            || self.type_params_in_scope.contains(receiver_ty)
+            || self.is_type_param(receiver_ty)
             || self.core_trait_failure(core, receiver_ty).is_some()
         {
             return None;
@@ -609,8 +609,8 @@ impl Checker<'_> {
                 self.enter_scope_of(site);
                 for (core, param) in params {
                     let mut needs = CoreNeeds::default();
-                    if let Some(bound) = site.bindings.get(param) {
-                        self.core_gap(*core, bound, &mut needs, &mut BTreeSet::new());
+                    if let Some(bound) = self.binding_at(site, param) {
+                        self.core_gap(*core, &bound, &mut needs, &mut BTreeSet::new());
                     }
                     let new = needs.params.into_iter().map(|param| (*core, param));
                     let known = required.get(caller);
@@ -628,8 +628,8 @@ impl Checker<'_> {
         for site in &sites {
             self.enter_scope_of(site);
             for (core, param) in required.get(&site.callee).into_iter().flatten() {
-                if let Some(bound) = site.bindings.get(param) {
-                    self.check_core_binding(site, *core, param, bound);
+                if let Some(bound) = self.binding_at(site, param) {
+                    self.check_core_binding(site, *core, param, &bound);
                 }
             }
         }
@@ -643,6 +643,7 @@ impl Checker<'_> {
     pub(super) fn enter_scope_of(&mut self, site: &GenericCallSite) {
         self.type_params_in_scope = site.caller_type_params.clone();
         self.type_param_bounds_in_scope = site.caller_bounds.clone();
+        self.equal_types_in_scope = site.caller_equal_types.clone();
     }
 
     fn check_core_binding(

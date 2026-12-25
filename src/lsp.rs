@@ -787,7 +787,10 @@ impl LspServer {
         // A function of `std` can have a second name: `v.len()` calls `vec_len`.
         let rest = text.bytes().skip(place.start);
         let end = place.start + rest.take_while(|byte| is_word_byte(*byte)).count();
-        if matches!(kind, Kind::Item | Kind::Variant | Kind::Method) {
+        if matches!(
+            kind,
+            Kind::Item | Kind::Variant | Kind::Method | Kind::AssociatedType
+        ) {
             let mut decls = BTreeMap::new();
             add_symbols_of_file(&mut decls, &file, &text);
             let name = text.get(place.start..end).unwrap_or_default();
@@ -1536,6 +1539,16 @@ impl LspServer {
                             0,
                         );
                     }
+                    for def in &trait_def.types {
+                        push_named_semantic_token(
+                            &mut tokens,
+                            &source,
+                            &def.name,
+                            def.span,
+                            TOKEN_TYPE_PARAMETER,
+                            MOD_DECLARATION | MOD_DEFINITION,
+                        );
+                    }
                     for method in &trait_def.methods {
                         let mut modifiers = MOD_DECLARATION | MOD_DEFINITION;
                         if method.is_async {
@@ -1582,6 +1595,16 @@ impl LspServer {
                     }
                 }
                 ast::Item::Impl(impl_def) => {
+                    for def in &impl_def.types {
+                        push_named_semantic_token(
+                            &mut tokens,
+                            &source,
+                            &def.name,
+                            def.span,
+                            TOKEN_TYPE_PARAMETER,
+                            MOD_DECLARATION | MOD_DEFINITION,
+                        );
+                    }
                     for method in &impl_def.methods {
                         let mut modifiers = MOD_DECLARATION | MOD_DEFINITION;
                         if method.is_async {
@@ -2371,6 +2394,7 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
                     span: trait_def.span,
                 };
                 map.entry(decl.name.clone()).or_default().push(decl);
+                add_associated_types(map, &trait_def.types, source, file, &module_name);
                 for method in &trait_def.methods {
                     let (doc_summary, doc_markdown) =
                         symbol_docs_for_offset(source, method.span.start);
@@ -2403,6 +2427,7 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
                     span: impl_def.span,
                 };
                 map.entry(decl.name.clone()).or_default().push(decl);
+                add_associated_types(map, &impl_def.types, source, file, &module_name);
                 for method in &impl_def.methods {
                     let (doc_summary, doc_markdown) =
                         symbol_docs_for_offset(source, method.span.start);
@@ -3730,6 +3755,63 @@ fn symbol_index_root(entry_path: &Path) -> PathBuf {
     project_dir(&find_project_root(entry_path)).to_path_buf()
 }
 
+/// The kind of `type Item` in a trait or an `impl`.
+const ASSOCIATED_TYPE: &str = "associated type";
+
+fn add_associated_types(
+    map: &mut BTreeMap<String, Vec<SymbolDecl>>,
+    types: &[ast::AssociatedType<ast::TypeExpr>],
+    source: &str,
+    file: &Path,
+    module: &Option<String>,
+) {
+    for def in types {
+        let (doc_summary, doc_markdown) = symbol_docs_for_offset(source, def.span.start);
+        map.entry(def.name.clone()).or_default().push(SymbolDecl {
+            name: def.name.clone(),
+            kind: ASSOCIATED_TYPE.to_string(),
+            signature: ast::associated_type_text(def, &render_type_expr),
+            doc_summary,
+            doc_markdown,
+            module: module.clone(),
+            file: file.to_path_buf(),
+            span: def.span,
+        });
+    }
+}
+
+/// The entries for the members of a trait or an `impl` in the outline of a file.
+fn member_symbols(
+    source: &str,
+    types: &[ast::AssociatedType<ast::TypeExpr>],
+    methods: &[ast::Function],
+) -> Vec<Value> {
+    let symbol = |name: &str, detail: String, kind: i32, span: Span| {
+        let range = offset_range_to_lsp_range(source, span.start, span.end);
+        json!({
+            "name": name,
+            "detail": detail,
+            "kind": kind,
+            "range": range.clone(),
+            "selectionRange": range,
+            "children": []
+        })
+    };
+    let types = types.iter().map(|def| {
+        let detail = ast::associated_type_text(def, &render_type_expr);
+        symbol(&def.name, detail, symbol_kind(ASSOCIATED_TYPE), def.span)
+    });
+    let methods = methods.iter().map(|method| {
+        let kind = match method.is_const {
+            true => symbol_kind("constant"),
+            false => 6,
+        };
+        let detail = render_function_signature(method);
+        symbol(&method.name, detail, kind, method.span)
+    });
+    types.chain(methods).collect()
+}
+
 fn extract_text_symbol_decls(
     source: &str,
     file: &Path,
@@ -3906,22 +3988,7 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
             ast::Item::Trait(trait_def) => {
                 let range =
                     offset_range_to_lsp_range(source, trait_def.span.start, trait_def.span.end);
-                let children = trait_def
-                    .methods
-                    .iter()
-                    .map(|method| {
-                        let method_range =
-                            offset_range_to_lsp_range(source, method.span.start, method.span.end);
-                        json!({
-                            "name": method.name,
-                            "detail": render_function_signature(method),
-                            "kind": if method.is_const { symbol_kind("constant") } else { 6 },
-                            "range": method_range.clone(),
-                            "selectionRange": method_range,
-                            "children": []
-                        })
-                    })
-                    .collect::<Vec<_>>();
+                let children = member_symbols(source, &trait_def.types, &trait_def.methods);
                 top_level.push((
                     trait_def.span.start,
                     trait_def.name.clone(),
@@ -3951,22 +4018,7 @@ fn document_symbols_for_file(path: &Path, source: &str) -> anyhow::Result<Vec<Va
                     let args = args.collect::<Vec<_>>().join(", ");
                     format!("impl{generics} {}<{args}>", impl_def.trait_name)
                 };
-                let children = impl_def
-                    .methods
-                    .iter()
-                    .map(|method| {
-                        let method_range =
-                            offset_range_to_lsp_range(source, method.span.start, method.span.end);
-                        json!({
-                            "name": method.name,
-                            "detail": render_function_signature(method),
-                            "kind": if method.is_const { symbol_kind("constant") } else { 6 },
-                            "range": method_range.clone(),
-                            "selectionRange": method_range,
-                            "children": []
-                        })
-                    })
-                    .collect::<Vec<_>>();
+                let children = member_symbols(source, &impl_def.types, &impl_def.methods);
                 let target_name = impl_def
                     .target
                     .as_ref()
@@ -4503,13 +4555,15 @@ fn render_function_signature(func: &ast::Function) -> String {
     head.push_str(&params);
     head.push_str(") -> ");
     head.push_str(&render_type_expr(&func.ret_type));
+    head.push_str(&render_where_clause(&func.generics));
     head.push_str(&effects);
     head.push_str(&capabilities);
     head
 }
 
 fn render_struct_signature(strukt: &ast::StructDef) -> String {
-    let generics = render_generic_params(&strukt.generics, "<", ">");
+    let mut generics = render_generic_params(&strukt.generics, "<", ">");
+    generics += &render_where_clause(&strukt.generics);
     let fields = strukt
         .fields
         .iter()
@@ -4533,7 +4587,8 @@ fn render_struct_signature(strukt: &ast::StructDef) -> String {
 }
 
 fn render_enum_signature(enm: &ast::EnumDef) -> String {
-    let generics = render_generic_params(&enm.generics, "<", ">");
+    let mut generics = render_generic_params(&enm.generics, "<", ">");
+    generics += &render_where_clause(&enm.generics);
     let variants = enm
         .variants
         .iter()
@@ -4574,7 +4629,9 @@ fn render_enum_variant_signature(enum_name: &str, variant: &ast::VariantDef) -> 
 fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
     let mut generics = render_generic_params(&trait_def.generics, "<", ">");
     generics += &ast::supertrait_clause(&trait_def.supertraits, render_type_expr);
-    if trait_def.methods.is_empty() {
+    generics += &render_where_clause(&trait_def.generics);
+    let members = render_members(&trait_def.types, &trait_def.methods);
+    if members.is_empty() {
         return format!(
             "{}trait {}{};",
             render_attribute_prefix(&trait_def.attrs),
@@ -4582,49 +4639,41 @@ fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
             generics
         );
     }
-    let methods = trait_def
-        .methods
-        .iter()
-        .map(|method| format!("{};", render_function_signature(method)))
-        .collect::<Vec<_>>()
-        .join(" ");
     format!(
         "{}trait {}{} {{ {} }}",
         render_attribute_prefix(&trait_def.attrs),
         trait_def.name,
         generics,
-        methods
+        members
     )
 }
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
     let generics = render_generic_params(&impl_def.generics, "<", ">");
-    let methods = impl_def
-        .methods
-        .iter()
-        .map(|method| format!("{};", render_function_signature(method)))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let where_clause = render_where_clause(&impl_def.generics);
+    let members = render_members(&impl_def.types, &impl_def.methods);
     if impl_def.is_inherent {
         let target = impl_def
             .target
             .as_ref()
             .map(render_type_expr)
             .unwrap_or_else(|| impl_def.trait_name.clone());
-        if methods.is_empty() {
+        if members.is_empty() {
             return format!(
-                "{}impl{} {} {{}}",
+                "{}impl{} {}{} {{}}",
                 render_attribute_prefix(&impl_def.attrs),
                 generics,
-                target
+                target,
+                where_clause
             );
         }
         return format!(
-            "{}impl{} {} {{ {} }}",
+            "{}impl{} {}{} {{ {} }}",
             render_attribute_prefix(&impl_def.attrs),
             generics,
             target,
-            methods
+            where_clause,
+            members
         );
     }
 
@@ -4634,22 +4683,24 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
         .map(render_type_expr)
         .collect::<Vec<_>>()
         .join(", ");
-    if methods.is_empty() {
+    if members.is_empty() {
         return format!(
-            "{}impl{} {}<{}>;",
+            "{}impl{} {}<{}>{};",
             render_attribute_prefix(&impl_def.attrs),
             generics,
             impl_def.trait_name,
-            args
+            args,
+            where_clause
         );
     }
     format!(
-        "{}impl{} {}<{}> {{ {} }}",
+        "{}impl{} {}<{}>{} {{ {} }}",
         render_attribute_prefix(&impl_def.attrs),
         generics,
         impl_def.trait_name,
         args,
-        methods
+        where_clause,
+        members
     )
 }
 
@@ -4718,6 +4769,25 @@ fn render_attribute_value(value: &ast::AttributeValue) -> String {
     }
 }
 
+/// The associated types, then the methods and constants.
+fn render_members(
+    types: &[ast::AssociatedType<ast::TypeExpr>],
+    methods: &[ast::Function],
+) -> String {
+    let types = types
+        .iter()
+        .map(|it| ast::associated_type_text(it, &render_type_expr));
+    let methods = methods
+        .iter()
+        .map(|method| format!("{};", render_function_signature(method)));
+    types.chain(methods).collect::<Vec<_>>().join(" ")
+}
+
+fn render_where_clause(generics: &[ast::GenericParam]) -> String {
+    let items = generics.iter().flat_map(|it| &it.items);
+    ast::where_clause(items, &render_type_expr)
+}
+
 fn render_generic_params(generics: &[ast::GenericParam], open: &str, close: &str) -> String {
     if generics.is_empty() {
         return String::new();
@@ -4727,13 +4797,7 @@ fn render_generic_params(generics: &[ast::GenericParam], open: &str, close: &str
         open,
         generics
             .iter()
-            .map(|g| {
-                if g.bounds.is_empty() {
-                    g.name.clone()
-                } else {
-                    format!("{}: {}", g.name, g.bounds.join(" + "))
-                }
-            })
+            .map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &render_type_expr))
             .collect::<Vec<_>>()
             .join(", "),
         close
@@ -4741,6 +4805,9 @@ fn render_generic_params(generics: &[ast::GenericParam], open: &str, close: &str
 }
 
 fn render_type_expr(ty: &ast::TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type_expr(owner));
+    }
     match &ty.kind {
         ast::TypeKind::Unit => "Unit".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {}", trait_name),
@@ -4957,6 +5024,7 @@ fn symbol_kind(kind: &str) -> i32 {
         "trait" => 11,
         "impl" => 5,
         "constant" | "effect" => 14,
+        ASSOCIATED_TYPE => 26,
         _ => 13,
     }
 }
@@ -5086,6 +5154,7 @@ fn completion_kind(kind: &str) -> i32 {
         "trait" => 8,
         "impl" => 9,
         "constant" | "effect" => 21,
+        ASSOCIATED_TYPE => 25,
         _ => 1,
     }
 }

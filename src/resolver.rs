@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{decode_internal_const, decode_internal_type_alias, Supertrait, Visibility};
+use crate::ast::{
+    decode_internal_const, decode_internal_type_alias, ItemBound, Supertrait, Visibility,
+};
 use crate::diagnostics::Diagnostic;
 use crate::ir;
 
@@ -71,6 +73,8 @@ pub struct FunctionInfo {
     pub extern_abi: Option<String>,
     pub generics: Vec<String>,
     pub generic_bounds: BTreeMap<String, Vec<String>>,
+    /// What the bounds say about associated types.
+    pub item_bounds: Vec<ItemBound<ir::TypeId>>,
     pub param_names: Vec<String>,
     pub param_types: Vec<ir::TypeId>,
     /// The first parameter is a `&mut self` receiver.
@@ -94,6 +98,8 @@ pub struct StructInfo {
     /// Trait bounds written on each generic parameter (`struct S[T: Show]`),
     /// in the order of `generics`.
     pub generic_bounds: Vec<Vec<String>>,
+    /// See [`FunctionInfo::item_bounds`].
+    pub item_bounds: Vec<ItemBound<ir::TypeId>>,
     pub fields: BTreeMap<String, ir::TypeId>,
     pub field_visibility: BTreeMap<String, Visibility>,
     pub default_fields: BTreeSet<String>,
@@ -112,6 +118,8 @@ pub struct EnumInfo {
     /// Trait bounds written on each generic parameter (`enum E[T: Show]`),
     /// in the order of `generics`.
     pub generic_bounds: Vec<Vec<String>>,
+    /// See [`FunctionInfo::item_bounds`].
+    pub item_bounds: Vec<ItemBound<ir::TypeId>>,
     pub variants: BTreeMap<String, Option<ir::TypeId>>,
     pub span: crate::span::Span,
 }
@@ -128,6 +136,11 @@ pub struct TraitInfo {
     /// The traits that a type with this one has too: those after the `:`, then the
     /// bounds of the first type parameter.
     pub supertraits: Vec<Supertrait<ir::TypeId>>,
+    /// The bounds of each associated type.
+    pub types: BTreeMap<String, Vec<String>>,
+    /// What the bounds of the type parameters say about associated types. A type with
+    /// this trait has them too.
+    pub item_bounds: Vec<ItemBound<ir::TypeId>>,
     pub methods: BTreeMap<String, FunctionInfo>,
     pub span: crate::span::Span,
 }
@@ -152,10 +165,18 @@ impl TraitInfo {
             generics: def.generics.iter().map(|it| it.name.clone()).collect(),
             generic_bounds: def.generics.iter().map(|it| it.bounds.clone()).collect(),
             supertraits: def.supertraits.iter().cloned().chain(bounds).collect(),
+            types: (def.types.iter())
+                .map(|it| (it.name.clone(), it.bounds.clone()))
+                .collect(),
+            item_bounds: item_bounds_of(&def.generics),
             methods,
             span: def.span,
         }
     }
+}
+
+fn item_bounds_of(generics: &[ir::GenericParam]) -> Vec<ItemBound<ir::TypeId>> {
+    generics.iter().flat_map(|it| it.items.clone()).collect()
 }
 
 fn function_info_for(f: &ir::Function) -> FunctionInfo {
@@ -172,6 +193,7 @@ fn function_info_for(f: &ir::Function) -> FunctionInfo {
             .iter()
             .map(|g| (g.name.clone(), g.bounds.clone()))
             .collect(),
+        item_bounds: item_bounds_of(&f.generics),
         param_names: f.params.iter().map(|p| p.name.clone()).collect(),
         param_types: f.params.iter().map(|p| p.ty).collect(),
         mutable_receiver: f.params.first().is_some_and(|p| p.mutable_receiver),
@@ -466,6 +488,7 @@ pub fn resolve_with_package_context(
                     visibility: struct_visibility,
                     generics: s.generics.iter().map(|g| g.name.clone()).collect(),
                     generic_bounds: s.generics.iter().map(|g| g.bounds.clone()).collect(),
+                    item_bounds: item_bounds_of(&s.generics),
                     fields,
                     field_visibility,
                     default_fields,
@@ -527,6 +550,7 @@ pub fn resolve_with_package_context(
                     visibility: enum_visibility,
                     generics: e.generics.iter().map(|g| g.name.clone()).collect(),
                     generic_bounds: e.generics.iter().map(|g| g.bounds.clone()).collect(),
+                    item_bounds: item_bounds_of(&e.generics),
                     variants,
                     span: e.span,
                 };

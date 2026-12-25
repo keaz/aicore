@@ -773,6 +773,11 @@ pub(crate) fn format_type_repr(repr: &str) -> String {
     if repr == HOLE_TYPE_REPR {
         return "_".to_string();
     }
+    // `Vec[Int]::Item`
+    let last = repr.rsplit_once("::");
+    if let Some((owner, name)) = last.filter(|(_, name)| !name.contains(']')) {
+        return format!("{}::{name}", format_type_repr(owner));
+    }
     let Some(args) = extract_generic_args(repr) else {
         return ir::canonical_primitive_type_name(repr).to_string();
     };
@@ -888,24 +893,6 @@ fn format_attribute_value(value: &AttributeValue, source: Option<&SourceContext>
         AttributeValueKind::Bool(BoolLiteral::False) => "false".to_string(),
         AttributeValueKind::Ident(name) => name.clone(),
     }
-}
-
-fn format_generic_params(generics: &[ir::GenericParam]) -> String {
-    if generics.is_empty() {
-        return String::new();
-    }
-    let params = generics
-        .iter()
-        .map(|g| {
-            if g.bounds.is_empty() {
-                g.name.clone()
-            } else {
-                format!("{}: {}", g.name, g.bounds.join(" + "))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("[{params}]")
 }
 
 fn sorted_unique(items: &[String]) -> Vec<String> {
@@ -1276,6 +1263,41 @@ impl<'a> Printer<'a> {
             .unwrap_or_else(|| "_".to_string())
     }
 
+    fn generic_params(&self, generics: &[ir::GenericParam]) -> String {
+        if generics.is_empty() {
+            return String::new();
+        }
+        let display = |ty: &ir::TypeId| self.display_type(ty);
+        let params = generics
+            .iter()
+            .map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &display));
+        format!("[{}]", params.collect::<Vec<_>>().join(", "))
+    }
+
+    /// ` where I::Item: Show`
+    fn where_clause(&mut self, generics: &[ir::GenericParam]) {
+        let items = generics.iter().flat_map(|it| &it.items);
+        let clause = ast::where_clause(items, &|ty| self.display_type(ty));
+        self.out.push_str(&clause);
+    }
+
+    /// The associated types of a trait or an `impl`, before its other members.
+    fn associated_types(
+        &mut self,
+        types: &[ast::AssociatedType<ir::TypeId>],
+        prev: &mut Option<usize>,
+    ) {
+        for def in types {
+            self.attributes(&def.attrs, def.span.start, def.span.end, 4, *prev);
+            self.out.push_str("    ");
+            let text = ast::associated_type_text(def, &|ty| self.display_type(ty));
+            self.out.push_str(&text);
+            self.trailing(def.span.end);
+            self.out.push('\n');
+            *prev = Some(def.span.end);
+        }
+    }
+
     fn params(&self, params: &[ir::Param]) -> String {
         params
             .iter()
@@ -1328,7 +1350,7 @@ impl<'a> Printer<'a> {
         if let Some(name) = decode_internal_type_alias(&f.name) {
             self.out.push_str("type ");
             self.out.push_str(name);
-            self.out.push_str(&format_generic_params(&f.generics));
+            self.out.push_str(&self.generic_params(&f.generics));
             self.out.push_str(" = ");
             self.out.push_str(&self.display_type(&f.ret_type));
             self.out.push(';');
@@ -1349,7 +1371,7 @@ impl<'a> Printer<'a> {
             self.out.push_str(f.extern_abi.as_deref().unwrap_or("C"));
             self.out.push_str("\" fn ");
             self.out.push_str(&f.name);
-            self.out.push_str(&format_generic_params(&f.generics));
+            self.out.push_str(&self.generic_params(&f.generics));
             self.out.push('(');
             self.out.push_str(&self.params(&f.params));
             self.out.push_str(") -> ");
@@ -1372,7 +1394,7 @@ impl<'a> Printer<'a> {
         if f.is_intrinsic {
             self.out.push_str("intrinsic fn ");
             self.out.push_str(&f.name);
-            self.out.push_str(&format_generic_params(&f.generics));
+            self.out.push_str(&self.generic_params(&f.generics));
             self.out.push('(');
             self.out.push_str(&self.params(&f.params));
             self.out.push_str(") -> ");
@@ -1422,11 +1444,12 @@ impl<'a> Printer<'a> {
         }
         self.out.push_str("fn ");
         self.out.push_str(name);
-        self.out.push_str(&format_generic_params(generics));
+        self.out.push_str(&self.generic_params(generics));
         self.out.push('(');
         self.out.push_str(&self.params(&f.params));
         self.out.push_str(") -> ");
         self.out.push_str(&self.display_type(&f.ret_type));
+        self.where_clause(generics);
         self.effects_and_capabilities(f);
         // Repeated clauses were folded into one `&&` chain by the parser;
         // print them as the clauses the source wrote (#504).
@@ -1455,7 +1478,7 @@ impl<'a> Printer<'a> {
             self.out.push_str(visibility_prefix(s.visibility));
             self.out.push_str("struct ");
             self.out.push_str(&s.name);
-            self.out.push_str(&format_generic_params(&s.generics));
+            self.out.push_str(&self.generic_params(&s.generics));
             if s.shape == ast::StructShape::Tuple {
                 let fields = s
                     .fields
@@ -1472,6 +1495,7 @@ impl<'a> Printer<'a> {
                 self.out.push_str(&fields.join(", "));
                 self.out.push(')');
             }
+            self.where_clause(&s.generics);
             if let Some(inv) = &s.invariant {
                 self.out.push_str(" invariant ");
                 self.expr(inv, 0, 0);
@@ -1492,7 +1516,8 @@ impl<'a> Printer<'a> {
         self.out.push_str(visibility_prefix(s.visibility));
         self.out.push_str("struct ");
         self.out.push_str(&s.name);
-        self.out.push_str(&format_generic_params(&s.generics));
+        self.out.push_str(&self.generic_params(&s.generics));
+        self.where_clause(&s.generics);
         self.out.push_str(" {");
         self.trailing_after_open_brace(open);
         self.out.push('\n');
@@ -1541,7 +1566,8 @@ impl<'a> Printer<'a> {
         self.out.push_str(visibility_prefix(e.visibility));
         self.out.push_str("enum ");
         self.out.push_str(&e.name);
-        self.out.push_str(&format_generic_params(&e.generics));
+        self.out.push_str(&self.generic_params(&e.generics));
+        self.where_clause(&e.generics);
         self.out.push_str(" {");
         self.trailing_after_open_brace(open);
         self.out.push('\n');
@@ -1617,10 +1643,11 @@ impl<'a> Printer<'a> {
         self.out.push_str(visibility_prefix(t.visibility));
         self.out.push_str("trait ");
         self.out.push_str(&t.name);
-        self.out.push_str(&format_generic_params(&t.generics));
+        self.out.push_str(&self.generic_params(&t.generics));
         let supertraits = supertrait_clause(&t.supertraits, |ty| self.display_type(ty));
         self.out.push_str(&supertraits);
-        if t.methods.is_empty() && !self.has_comments_inside(open) {
+        self.where_clause(&t.generics);
+        if t.methods.is_empty() && t.types.is_empty() && !self.has_comments_inside(open) {
             self.out.push(';');
             self.trailing(t.span.end);
             self.out.push('\n');
@@ -1630,6 +1657,7 @@ impl<'a> Printer<'a> {
         self.trailing_after_open_brace(open);
         self.out.push('\n');
         let mut prev = None;
+        self.associated_types(&t.types, &mut prev);
         for method in &t.methods {
             let has_body = method.default_method == ir::DefaultMethod::WithBody;
             let anchor = match has_body {
@@ -1672,7 +1700,7 @@ impl<'a> Printer<'a> {
         self.attributes(&i.attrs, i.span.start, open.unwrap_or(i.span.end), 0, None);
         self.out.push_str(visibility_prefix(i.visibility));
         self.out.push_str("impl");
-        self.out.push_str(&format_generic_params(&i.generics));
+        self.out.push_str(&self.generic_params(&i.generics));
         self.out.push(' ');
         if i.is_inherent {
             if let Some(target) = i.target.as_ref() {
@@ -1680,6 +1708,7 @@ impl<'a> Printer<'a> {
             } else {
                 self.out.push_str(&i.trait_name);
             }
+            self.where_clause(&i.generics);
         } else {
             self.out.push_str(&i.trait_name);
             if !i.trait_args.is_empty() {
@@ -1693,7 +1722,8 @@ impl<'a> Printer<'a> {
                 );
                 self.out.push(']');
             }
-            if i.methods.is_empty() && !self.has_comments_inside(open) {
+            self.where_clause(&i.generics);
+            if i.methods.is_empty() && i.types.is_empty() && !self.has_comments_inside(open) {
                 self.out.push(';');
                 self.trailing(i.span.end);
                 self.out.push('\n');
@@ -1704,6 +1734,7 @@ impl<'a> Printer<'a> {
         self.trailing_after_open_brace(open);
         self.out.push('\n');
         let mut prev = None;
+        self.associated_types(&i.types, &mut prev);
         for method in &i.methods {
             let anchor = match method.is_const {
                 true => const_anchor(method),

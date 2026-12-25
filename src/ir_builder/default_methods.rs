@@ -27,6 +27,7 @@ use super::method_names::TakenNames;
 use super::{Builder, Module};
 use crate::ast;
 use crate::ir;
+use crate::projection::with_names;
 use crate::span::Span;
 use crate::type_names::generated_name;
 use crate::type_params;
@@ -183,10 +184,13 @@ impl Builder {
             None => func.generics.push(ir::GenericParam {
                 name: SELF_TYPE.to_string(),
                 bounds: Vec::new(),
+                items: Vec::new(),
             }),
             Some(first) => {
                 let names = BTreeMap::from([(SELF_TYPE.to_string(), first.name.clone())]);
                 self.rename_types(&mut func, &names);
+                self.rename_item_bounds(&mut own_generics, &names);
+                self.rename_item_bounds(&mut func.generics, &names);
             }
         }
         let bounds = &mut func.generics[0].bounds;
@@ -214,7 +218,8 @@ impl Builder {
             .collect();
         let mut names = BTreeMap::from([(SELF_TYPE.to_string(), args[0].clone())]);
         names.extend(defaults.generics.iter().cloned().zip(args.iter().cloned()));
-        let generics = generics_of_inherited(def, method, &mut names);
+        let mut generics = generics_of_inherited(def, method, &mut names);
+        self.rename_item_bounds(&mut generics[def.generics.len()..], &names);
 
         let declared = &method.declared;
         let symbol = self.push_symbol(&name, ir::SymbolKind::Function, head);
@@ -305,11 +310,9 @@ impl Builder {
                     *ret_type = self.type_with_names(*ret_type, names);
                 }
                 ir::ExprKind::Var(name) => {
-                    // `Self::SIZE` and `Self::zero()`.
+                    // `Self::SIZE`, `Self::zero()` and `Self::Item::zero()`.
                     if let Some((owner, member)) = name.split_once("::") {
-                        if let Some(owner) = names.get(owner) {
-                            *name = format!("{owner}::{member}");
-                        }
+                        *name = format!("{}::{member}", with_names(owner, names));
                     }
                     for prefix in [ast::CAST_BUILTIN_PREFIX, ast::CONVERT_BUILTIN_PREFIX] {
                         if let Some(ty) = name.strip_prefix(prefix) {
@@ -321,6 +324,18 @@ impl Builder {
                 _ => {}
             }
         });
+    }
+
+    fn rename_item_bounds(
+        &mut self,
+        generics: &mut [ir::GenericParam],
+        names: &BTreeMap<String, String>,
+    ) {
+        for bound in generics.iter_mut().flat_map(|it| &mut it.items) {
+            for ty in bound.types_mut() {
+                *ty = self.type_with_names(*ty, names);
+            }
+        }
     }
 
     fn rename_types_of_lets(&mut self, block: &mut ir::Block, names: &BTreeMap<String, String>) {
@@ -357,32 +372,19 @@ fn generics_of_inherited(
             true => generic.name.clone(),
             false => generated_name(&generic.name, 1),
         };
-        let mut bounds = Vec::new();
+        let (mut bounds, mut items) = (Vec::new(), Vec::new());
         if method.own_generics.contains(&generic.name) {
             names.insert(generic.name.clone(), name.clone());
             bounds.clone_from(&generic.bounds);
+            items.clone_from(&generic.items);
         }
-        generics.push(ir::GenericParam { name, bounds });
+        generics.push(ir::GenericParam {
+            name,
+            bounds,
+            items,
+        });
     }
     generics
-}
-
-/// The type `text` with the names in it replaced. The name after `dyn` is a trait.
-fn with_names(text: &str, names: &BTreeMap<String, String>) -> String {
-    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(is_part) {
-        out.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let (word, after) = rest.split_at(rest.find(|c| !is_part(c)).unwrap_or(rest.len()));
-        let is_trait = out.ends_with("dyn ");
-        let new = names.get(word).filter(|_| !is_trait);
-        out.push_str(new.map_or(word, String::as_str));
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]

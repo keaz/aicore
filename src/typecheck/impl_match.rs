@@ -15,6 +15,7 @@
 
 use super::core_traits::impl_type_key;
 use super::*;
+use crate::ast::ItemBound;
 
 /// The type of a value that the checker does not know yet.
 const UNKNOWN: &str = "<?>";
@@ -158,6 +159,8 @@ pub(super) struct ImplHead {
     /// The type parameters of the `impl` with their bounds. The parameter with the
     /// index `n` is `Type::Var(n)` in `types`.
     params: Vec<(String, Vec<String>)>,
+    /// What the bounds say about associated types, with the names of the parameters.
+    items: Vec<ItemBound<String>>,
     /// The type arguments of the trait, or the type of an inherent `impl`.
     types: Vec<Type>,
 }
@@ -296,6 +299,9 @@ impl Checker<'_> {
                 trait_name: (!def.is_inherent)
                     .then(|| Self::unqualified_name(&def.trait_name).to_string()),
                 types: types.collect(),
+                items: (def.generics.iter().flat_map(|it| &it.items))
+                    .map(|it| it.map(|ty| self.type_text(*ty)))
+                    .collect(),
                 params,
             };
             let index = table.heads.len();
@@ -311,7 +317,7 @@ impl Checker<'_> {
     /// Reads a type of the code that is being checked.
     fn read_type(&self, ty: &str) -> Type {
         let is_param = |name: &str| {
-            let is_param = self.type_params_in_scope.contains(name);
+            let is_param = self.is_type_param(name);
             is_param.then(|| Type::Param(name.to_string()))
         };
         Type::read(&self.normalize_type(ty), &is_param)
@@ -323,6 +329,20 @@ impl Checker<'_> {
     pub(super) fn has_trait(&self, name: &str, args: &[String]) -> bool {
         let args: Vec<_> = args.iter().map(|ty| self.read_type(ty)).collect();
         self.trait_holds(name, &args, &Vars::default()) != Holds::No
+    }
+
+    /// Whether the type `ty` can have the trait `name`.
+    pub(super) fn holds_for_text(&self, name: &str, ty: &str) -> Holds {
+        self.trait_holds(name, &[self.read_type(ty)], &Vars::default())
+    }
+
+    /// How many `impl` blocks of the trait `name` can be for `args`, which can have parts
+    /// that are not known yet.
+    pub(super) fn count_impls(&self, name: &str, args: &[String]) -> usize {
+        let args: Vec<_> = args.iter().map(|ty| self.read_type(ty)).collect();
+        let heads = self.impl_table.of_trait(name);
+        let fits = heads.filter_map(|head| self.head_holds(head, &args, &Vars::default()));
+        fits.filter(|(_, holds)| *holds != Holds::No).count()
     }
 
     /// Whether `args` can have the trait `name`. `args` have no open type that `vars`
@@ -379,9 +399,10 @@ impl Checker<'_> {
 
     /// Whether a bound of the type parameter `param` gives it the trait `name`.
     pub(super) fn is_bounded_by(&self, param: &str, name: &str) -> bool {
-        let bounds = self.type_param_bounds_in_scope.get(param);
-        let mut bounds = bounds.into_iter().flatten();
-        bounds.any(|bound| Self::unqualified_name(bound) == Self::unqualified_name(name))
+        let bounds = self.bounds_in_scope(param);
+        bounds
+            .iter()
+            .any(|bound| Self::unqualified_name(bound) == Self::unqualified_name(name))
     }
 
     /// The best answer of the `impl` blocks of the trait `name`.
@@ -431,6 +452,9 @@ impl Checker<'_> {
             }
             found.push(ty);
         }
+        if holds != Holds::No && !head.items.is_empty() {
+            holds = holds.min(self.items_hold(head, &found, &mut None));
+        }
         Some((found, holds))
     }
 
@@ -447,6 +471,19 @@ impl Checker<'_> {
             .of_trait(name)
             .find(holds)
             .map(|head| head.item)
+    }
+
+    /// Whether the bounds of `head` about associated types hold for `types`, its type
+    /// parameters.
+    fn items_hold(
+        &self,
+        head: &ImplHead,
+        types: &[Type],
+        missing: &mut Option<(String, String)>,
+    ) -> Holds {
+        let names = head.params.iter().map(|(name, _)| name.clone());
+        let types = types.iter().map(|ty| ty.text(&|_| UNKNOWN.to_string()));
+        self.item_bounds_hold(&head.items, &names.zip(types).collect(), missing)
     }
 
     /// The `impl` with the index `item` as the one for the type `ty`. `None` when its
@@ -485,13 +522,17 @@ impl Checker<'_> {
         if holds != Holds::No {
             return Some(None);
         }
-        let missing = (head.params.iter().zip(types)).find_map(|((_, bounds), ty)| {
-            let args = std::slice::from_ref(&ty);
+        let missing = (head.params.iter().zip(&types)).find_map(|((_, bounds), ty)| {
+            let args = std::slice::from_ref(ty);
             let bound =
                 (bounds.iter()).find(|bound| self.trait_holds(bound, args, &vars) == Holds::No)?;
             Some((ty.text(&|_| UNKNOWN.to_string()), bound.clone()))
         });
-        Some(missing)
+        let mut of_items = None;
+        if missing.is_none() {
+            self.items_hold(head, &types, &mut of_items);
+        }
+        Some(missing.or(of_items))
     }
 
     /// The `impl` blocks of the trait `name` whose heads are for the type `ty`, with
@@ -574,6 +615,7 @@ impl Checker<'_> {
         }
         let holds = |head: &ImplHead, moved: usize| {
             let mut holds = Holds::Yes;
+            let mut types = Vec::new();
             for (index, (_, bounds)) in head.params.iter().enumerate() {
                 let ty = vars.resolve(&Type::Var(moved + index));
                 for bound in bounds {
@@ -582,6 +624,10 @@ impl Checker<'_> {
                         holds = holds.min(self.trait_holds(bound, args, &vars));
                     }
                 }
+                types.push(ty);
+            }
+            if holds != Holds::No && !head.items.is_empty() {
+                holds = holds.min(self.items_hold(head, &types, &mut None));
             }
             holds
         };

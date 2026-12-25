@@ -856,7 +856,8 @@ fn render_signature(
         let ty = types.get(&func.ret_type).map_or("<?>", String::as_str);
         return format!("const {name}: {ty}");
     }
-    let generics = render_generic_params(generics);
+    let where_clause = render_where_clause(generics, types);
+    let generics = render_generic_params(generics, types);
 
     let params = func
         .params
@@ -892,13 +893,14 @@ fn render_signature(
 
     let async_prefix = if func.is_async { "async " } else { "" };
     format!(
-        "{}fn {}{}({}) -> {}{}{}",
-        async_prefix, func.name, generics, params, ret, effects, capabilities
+        "{}fn {}{}({}) -> {}{}{}{}",
+        async_prefix, func.name, generics, params, ret, where_clause, effects, capabilities
     )
 }
 
 fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, String>) -> String {
-    let generics = render_generic_params(&strukt.generics);
+    let mut generics = render_generic_params(&strukt.generics, types);
+    generics += &render_where_clause(&strukt.generics, types);
 
     let fields = strukt
         .fields
@@ -917,7 +919,8 @@ fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, 
 }
 
 fn render_enum_signature(enm: &ir::EnumDef, types: &BTreeMap<ir::TypeId, String>) -> String {
-    let generics = render_generic_params(&enm.generics);
+    let mut generics = render_generic_params(&enm.generics, types);
+    generics += &render_where_clause(&enm.generics, types);
 
     let variants = enm
         .variants
@@ -943,31 +946,30 @@ fn render_trait_signature(
     trait_def: &ir::TraitDef,
     types: &BTreeMap<ir::TypeId, String>,
 ) -> String {
-    let mut generics = render_generic_params(&trait_def.generics);
+    let mut generics = render_generic_params(&trait_def.generics, types);
     generics += &crate::ast::supertrait_clause(&trait_def.supertraits, |ty| {
         types.get(ty).cloned().unwrap_or_else(|| "<?>".to_string())
     });
-    if trait_def.methods.is_empty() {
+    generics += &render_where_clause(&trait_def.generics, types);
+    if trait_def.methods.is_empty() && trait_def.types.is_empty() {
         return format!("trait {}{};", trait_def.name, generics);
     }
-    let methods = trait_def
-        .methods
-        .iter()
-        .map(|method| {
-            let end = match method.default_method.is_of_trait() {
-                true if method.is_const => " = ..;",
-                true => " { .. }",
-                false => ";",
-            };
-            format!("{}{end}", render_function_signature(method, types))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("trait {}{} {{ {} }}", trait_def.name, generics, methods)
+    let methods = trait_def.methods.iter().map(|method| {
+        let end = match method.default_method.is_of_trait() {
+            true if method.is_const => " = ..;",
+            true => " { .. }",
+            false => ";",
+        };
+        format!("{}{end}", render_function_signature(method, types))
+    });
+    let members = render_associated_types(&trait_def.types, types).chain(methods);
+    let members = members.collect::<Vec<_>>().join(" ");
+    format!("trait {}{} {{ {} }}", trait_def.name, generics, members)
 }
 
 fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, String>) -> String {
-    let generics = render_generic_params(&impl_def.generics);
+    let generics = render_generic_params(&impl_def.generics, types);
+    let where_clause = render_where_clause(&impl_def.generics, types);
     let methods = impl_def
         .methods
         .iter()
@@ -975,18 +977,18 @@ fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, St
         .map(|method| {
             let own = ir::own_generics(&impl_def.generics, method);
             format!("{};", render_signature(method, own, types))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+        });
+    let members = render_associated_types(&impl_def.types, types).chain(methods);
+    let members = members.collect::<Vec<_>>().join(" ");
     if impl_def.is_inherent {
         let target = impl_def
             .target
             .and_then(|ty| types.get(&ty).cloned())
             .unwrap_or_else(|| impl_def.trait_name.clone());
-        if methods.is_empty() {
-            return format!("impl{generics} {target} {{}}");
+        if members.is_empty() {
+            return format!("impl{generics} {target}{where_clause} {{}}");
         }
-        return format!("impl{generics} {target} {{ {methods} }}");
+        return format!("impl{generics} {target}{where_clause} {{ {members} }}");
     }
 
     let args = impl_def
@@ -995,30 +997,53 @@ fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, St
         .map(|ty| types.get(ty).cloned().unwrap_or_else(|| "<?>".to_string()))
         .collect::<Vec<_>>()
         .join(", ");
-    if methods.is_empty() {
-        return format!("impl{generics} {}[{args}];", impl_def.trait_name);
+    if members.is_empty() {
+        return format!(
+            "impl{generics} {}[{args}]{where_clause};",
+            impl_def.trait_name
+        );
     }
     format!(
-        "impl{generics} {}[{args}] {{ {methods} }}",
+        "impl{generics} {}[{args}]{where_clause} {{ {members} }}",
         impl_def.trait_name
     )
 }
 
-fn render_generic_params(generics: &[ir::GenericParam]) -> String {
+/// `type Item: Show;` or `type Item = Int;`
+fn render_associated_types<'a>(
+    defs: &'a [crate::ast::AssociatedType<ir::TypeId>],
+    types: &'a BTreeMap<ir::TypeId, String>,
+) -> impl Iterator<Item = String> + 'a {
+    defs.iter()
+        .map(|def| crate::ast::associated_type_text(def, &|ty| type_text(ty, types)))
+}
+
+/// ` where I::Item: Show`
+fn render_where_clause(
+    generics: &[ir::GenericParam],
+    types: &BTreeMap<ir::TypeId, String>,
+) -> String {
+    let items = generics.iter().flat_map(|it| &it.items);
+    crate::ast::where_clause(items, &|ty| type_text(ty, types))
+}
+
+fn type_text(ty: &ir::TypeId, types: &BTreeMap<ir::TypeId, String>) -> String {
+    types.get(ty).cloned().unwrap_or_else(|| "<?>".to_string())
+}
+
+fn render_generic_params(
+    generics: &[ir::GenericParam],
+    types: &BTreeMap<ir::TypeId, String>,
+) -> String {
     if generics.is_empty() {
         return String::new();
     }
+    let type_text = |ty: &ir::TypeId| type_text(ty, types);
     format!(
         "[{}]",
         generics
             .iter()
-            .map(|g| {
-                if g.bounds.is_empty() {
-                    g.name.clone()
-                } else {
-                    format!("{}: {}", g.name, g.bounds.join(" + "))
-                }
-            })
+            .map(|it| crate::ast::type_parameter_text(&it.name, &it.bounds, &it.items, &type_text))
             .collect::<Vec<_>>()
             .join(", ")
     )

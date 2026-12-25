@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::Serialize;
 
+use crate::associated_types;
 use crate::ast::{self, TypeExpr};
 use crate::diagnostics::Diagnostic;
 use crate::ir;
@@ -193,24 +194,20 @@ impl FastContext {
         let mut diagnostics = load.diagnostics;
 
         let program = load.program.unwrap_or_else(empty_ast_program);
-        let separated = type_names::separate(
-            &program,
-            &type_names::Modules {
-                of_items: &load.item_modules,
-                imports: &load.module_imports,
-                packages: &load.module_packages,
-                files: &load.module_files,
-                entry_file: &file_label,
-            },
-            &package_loader::ON_DISK,
-        );
+        let modules = type_names::Modules {
+            of_items: &load.item_modules,
+            imports: &load.module_imports,
+            packages: &load.module_packages,
+            files: &load.module_files,
+            entry_file: &file_label,
+        };
+        let separated = type_names::separate(&program, &modules, &package_loader::ON_DISK);
         diagnostics.extend(separated.diagnostics);
+        let mut program = separated.program.unwrap_or(program);
+        let (_, found) = associated_types::resolve(&mut program, &modules);
+        diagnostics.extend(found);
         let mut item_modules = load.item_modules;
-        let mut ir = ir_builder::build_loaded(
-            separated.program.as_ref().unwrap_or(&program),
-            &item_modules,
-            &load.module_imports,
-        );
+        let mut ir = ir_builder::build_loaded(&program, &item_modules, &load.module_imports);
         ir_builder::add_modules_of_default_functions(&program, &mut item_modules);
         crate::effects::normalize(&mut ir);
         let (resolution, resolve_diags) = resolver::resolve_with_item_modules_imports_and_files(
@@ -696,6 +693,9 @@ fn extract_probe_type_expr(program: &ast::Program) -> Option<&TypeExpr> {
 }
 
 fn render_type_expr(ty: &TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type_expr(owner));
+    }
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),

@@ -4,19 +4,23 @@
 
 use super::impl_match::ImplHead;
 use super::*;
+use crate::ast;
 
 /// The word that a block starts with.
 const IMPL: &str = "impl";
 
-/// A type parameter as the program writes it: `T: Shape + Named`.
-fn shown_param(param: &ir::GenericParam) -> String {
-    match &param.bounds[..] {
-        [] => param.name.clone(),
-        bounds => format!("{}: {}", param.name, bounds.join(" + ")),
-    }
-}
-
 impl Checker<'_> {
+    /// The type parameters of an `impl` as the program writes them:
+    /// `[T: Shape + Named, U]`. `more` are others that it should have.
+    fn shown_params(&self, def: &ir::ImplDef, more: &[String]) -> String {
+        let text = |ty: &ir::TypeId| self.type_text(*ty);
+        let known = def.generics.iter();
+        let known =
+            known.map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &text));
+        let all: Vec<_> = known.chain(more.iter().cloned()).collect();
+        format!("[{}]", all.join(", "))
+    }
+
     /// Reports `E1352` for the type parameters of the `impl` with the index `item`,
     /// and returns the names that it should declare. They are in scope then, so
     /// nothing else reports them.
@@ -45,11 +49,12 @@ impl Checker<'_> {
         let named = self.impl_table.head(item).map(ImplHead::named_params);
         for (index, param) in def.generics.iter().enumerate() {
             let is_named = named.as_ref().is_none_or(|named| named.contains(&index));
-            if is_named {
+            let shown = self.impl_shown(def);
+            // The error about an unknown type in the head is there already.
+            if is_named || contains_unresolved_type(&shown) {
                 continue;
             }
             let name = &param.name;
-            let shown = self.impl_shown(def);
             let help = match def.is_inherent && !shown.contains('[') {
                 true => format!("write the type with its type arguments, such as `impl[{name}] {shown}[{name}]`"),
                 false => format!(
@@ -76,8 +81,7 @@ impl Checker<'_> {
             1 => ("type parameter", "it"),
             _ => ("type parameters", "them"),
         };
-        let known = def.generics.iter().map(shown_param);
-        let all: Vec<_> = known.chain(missing.iter().cloned()).collect();
+        let all = self.shown_params(def, missing);
         let mut error = Diagnostic::error(
             "E1352",
             format!(
@@ -88,8 +92,7 @@ impl Checker<'_> {
             def.span,
         )
         .with_help(format!(
-            "write `impl[{}] {shown}`; the methods have {them} then, and do not declare {them} again",
-            all.join(", ")
+            "write `impl{all} {shown}`; the methods have {them} then, and do not declare {them} again"
         ));
         if def.generics.is_empty() {
             let end = def.span.start + IMPL.len();
@@ -142,8 +145,8 @@ impl Checker<'_> {
             };
             (bound, of) = (next, next_of);
         }
-        let what = if self.type_params_in_scope.contains(&of) {
-            format!("add the bound to '{of}' (`{of}: {bound}`)")
+        let what = if self.is_type_param(&of) {
+            self.bound_to_add(&of, &bound)
         } else if let Some(reason) = self.missing_trait_help(&bound, &of) {
             reason
         } else {
@@ -177,8 +180,10 @@ impl Checker<'_> {
             let Some(ir::Item::Impl(def)) = self.program.items.get(head.item) else {
                 return None;
             };
-            let params: Vec<_> = def.generics.iter().map(shown_param).collect();
-            let header = format!("impl[{}] {}", params.join(", "), self.impl_shown(def));
+            let params = self.shown_params(def, &[]);
+            let items = def.generics.iter().flat_map(|it| &it.items);
+            let clause = ast::where_clause(items, &|ty| self.type_text(*ty));
+            let header = format!("impl{params} {}{clause}", self.impl_shown(def));
             Some((header, bound, of))
         })
     }

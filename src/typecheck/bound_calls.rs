@@ -47,7 +47,7 @@ impl Checker<'_> {
             let expected = self.normalize_type(expected);
             let mut found = BTreeMap::new();
             if expected.contains("dyn ") {
-                let ret = self.normalize_type(call.ret);
+                let ret = self.normalize_declared(call.ret);
                 infer_generic_bindings(&ret, &expected, call.names, &mut found);
             }
             found.retain(|_, ty| ty.contains("dyn ") && !contains_unresolved_type(ty));
@@ -59,7 +59,7 @@ impl Checker<'_> {
         let mut findings = Vec::with_capacity(args.len());
         for (index, arg) in args.iter().enumerate() {
             let param = call.params.get(index + 1);
-            let expected = param.map(|param| substitute_type_vars(param, bindings, call.names));
+            let expected = param.map(|param| self.applied_type(param, bindings, call.names));
             let start = self.findings_so_far();
             let found = self.check_expr_with_expected(
                 arg,
@@ -85,7 +85,7 @@ impl Checker<'_> {
                 expected = inner.unwrap_or(expected);
             }
             if !contains_unresolved_type(&expected) {
-                let ret = self.normalize_type(call.ret);
+                let ret = self.normalize_declared(call.ret);
                 infer_generic_bindings(&ret, &expected, call.names, bindings);
             }
         }
@@ -95,7 +95,7 @@ impl Checker<'_> {
             let Some(param) = call.params.get(index + 1) else {
                 continue;
             };
-            let expected = substitute_type_vars(param, bindings, call.names);
+            let expected = self.applied_type(param, bindings, call.names);
             if !contains_unresolved_type(&types[index]) || contains_unresolved_type(&expected) {
                 continue;
             }
@@ -123,6 +123,8 @@ impl Checker<'_> {
             call.params,
         );
         self.check_generic_bounds(&call.method.generic_bounds, bindings, call_expr.span);
+        let items = self.item_bounds_of(call.method);
+        self.check_item_bounds(&items, bindings, call_expr.span);
         self.note_open_bound_call(call, bindings, args, &types, call_expr, locals);
         types
     }
@@ -134,8 +136,12 @@ impl Checker<'_> {
         call: &BoundCall,
         bindings: &mut BTreeMap<String, String>,
     ) {
-        let (param, found) = (self.normalize_type(param), self.normalize_type(found));
+        let (param, found) = (self.normalize_declared(param), self.normalize_type(found));
         infer_generic_bindings(&param, &found, call.names, bindings);
+        if !call.method.item_bounds.is_empty() {
+            let items = self.item_bounds_of(call.method);
+            self.infer_from_items(&items, call.names, bindings);
+        }
     }
 
     /// Remembers a call that leaves a type parameter of the method open. The code
@@ -188,7 +194,7 @@ impl Checker<'_> {
         call_expr: &ir::Expr,
         expected_ty: Option<&str>,
     ) -> String {
-        let mut ret = substitute_type_vars(call.ret, bindings, call.names);
+        let mut ret = self.applied_type(call.ret, bindings, call.names);
         if call.is_generic() {
             self.validate_collection_element_types(&ret, call_expr.span);
         }
@@ -244,8 +250,8 @@ impl Checker<'_> {
                     )
                 } else if let Some(reason) = self.core_bound_failure(bound, ty) {
                     reason
-                } else if self.type_params_in_scope.contains(ty) {
-                    format!("add the bound to '{ty}' (`{ty}: {bound}`)")
+                } else if self.is_type_param(ty) {
+                    self.bound_to_add(ty, bound)
                 } else {
                     self.how_to_satisfy(bound, ty)
                 };

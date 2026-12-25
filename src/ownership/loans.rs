@@ -696,7 +696,7 @@ impl Walker<'_, '_> {
             .as_mut()
             .and_then(|found| found.spans.first_mut())
         {
-            primary.label = Some(label).filter(|label| !label.is_empty());
+            primary.label = Some(shown_string(label)).filter(|label| !label.is_empty());
         }
         let ended = match used {
             Some(_) => format!("'{name}' goes out of scope here"),

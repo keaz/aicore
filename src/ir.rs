@@ -1,4 +1,7 @@
-use crate::ast::{Attribute, BinOp, RangeBound, StructShape, Supertrait, UnaryOp, Visibility};
+use crate::ast::{
+    AssociatedType, Attribute, BinOp, ItemBound, RangeBound, StructShape, Supertrait, UnaryOp,
+    Visibility,
+};
 use crate::span::Span;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -128,6 +131,10 @@ pub struct Program {
     /// not part of the serialized IR.
     #[serde(skip)]
     pub dyn_supertraits: BTreeMap<String, Vec<TraitRef>>,
+    /// The associated types of the `impl` blocks. Filled by the driver after type
+    /// checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub projections: crate::projection::Projections,
 }
 
 /// A trait with its type arguments, such as `Convert[Mile, Int]`. The first one is
@@ -275,6 +282,9 @@ pub struct GenericParam {
     pub name: String,
     #[serde(default)]
     pub bounds: Vec<String>,
+    /// What the bounds say about associated types.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ItemBound<TypeId>>,
 }
 
 /// What a function has to do with a default body of a trait method. See
@@ -483,6 +493,8 @@ pub struct TraitDef {
     pub generics: Vec<GenericParam>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supertraits: Vec<Supertrait<TypeId>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<AssociatedType<TypeId>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     pub span: Span,
@@ -504,6 +516,8 @@ pub struct ImplDef {
     pub trait_args: Vec<TypeId>,
     #[serde(default)]
     pub target: Option<TypeId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<AssociatedType<TypeId>>,
     #[serde(default)]
     pub methods: Vec<Function>,
     #[serde(default)]

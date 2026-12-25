@@ -461,6 +461,7 @@ impl<'a> Uses<'a> {
                     let args = supertrait.args.iter();
                     args.for_each(|ty| self.visit_type_expr(ty));
                 }
+                self.visit_associated_types(&def.types);
                 def.methods.iter().for_each(|it| self.visit_function(it));
             }
             ast::Item::Impl(def) => {
@@ -469,6 +470,7 @@ impl<'a> Uses<'a> {
                 self.visit_name(&def.trait_name, Group::Types);
                 let types = def.trait_args.iter().chain(&def.target);
                 types.for_each(|ty| self.visit_type_expr(ty));
+                self.visit_associated_types(&def.types);
                 def.methods.iter().for_each(|it| self.visit_function(it));
             }
             ast::Item::Effect(_) => {}
@@ -487,17 +489,40 @@ impl<'a> Uses<'a> {
         self.visit_block(&func.body);
     }
 
-    /// The traits of `T: Trait`.
+    /// The traits of `T: Trait`, and what the bounds say about associated types.
     fn visit_generics(&mut self, generics: &[ast::GenericParam]) {
-        for bound in generics.iter().flat_map(|generic| &generic.bounds) {
+        let items = || generics.iter().flat_map(|generic| &generic.items);
+        let bounds = generics.iter().flat_map(|generic| &generic.bounds);
+        for bound in bounds.chain(items().flat_map(|it| &it.bounds)) {
             self.visit_name(bound, Group::Traits);
+        }
+        for item in items() {
+            self.visit_type_expr(&item.owner);
+            let equal = item.equal.iter();
+            equal.for_each(|it| self.visit_type_expr(&it.ty));
+        }
+    }
+
+    fn visit_associated_types(&mut self, types: &[ast::AssociatedType<ast::TypeExpr>]) {
+        for def in types {
+            let bounds = def.bounds.iter();
+            bounds.for_each(|bound| self.visit_name(bound, Group::Traits));
+            def.ty.iter().for_each(|ty| self.visit_type_expr(ty));
         }
     }
 
     fn visit_type_expr(&mut self, ty: &ast::TypeExpr) {
         match &ty.kind {
             ast::TypeKind::Named { name, args } => {
-                self.visit_name(name, Group::Types);
+                match ast::associated_type(ty) {
+                    // `Source[T]::Item` names a trait.
+                    Some((owner, _)) => {
+                        if let ast::TypeKind::Named { name, .. } = &owner.kind {
+                            self.visit_name(name, Group::Traits);
+                        }
+                    }
+                    None => self.visit_name(name, Group::Types),
+                }
                 args.iter().for_each(|arg| self.visit_type_expr(arg));
             }
             ast::TypeKind::DynTrait { trait_name } => self.visit_name(trait_name, Group::Traits),

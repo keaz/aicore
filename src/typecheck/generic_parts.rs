@@ -73,7 +73,7 @@ impl Checker<'_> {
             if is_variant || !generics.is_empty() {
                 self.record_part_type(part.value, &found, &hint);
             }
-            let declared = self.normalize_type(&part.declared);
+            let declared = self.normalize_declared(&part.declared);
             checked[index] = CheckedPart {
                 fits: infer_generic_bindings(&declared, &found, generics, bindings),
                 has_failed: self.failed_values > failed,

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use serde_json::json;
 
+use crate::associated_types;
 use crate::ast;
 use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
@@ -39,6 +40,8 @@ pub struct FrontendOutput {
     pub item_modules: Vec<Option<Vec<String>>>,
     /// The source file of each module.
     pub module_files: BTreeMap<String, String>,
+    /// The traits of the associated types that the program names.
+    pub traits_of_paths: associated_types::TraitsOfPaths,
     /// The file of the items without a module.
     pub file: String,
     pub timings: FrontendTimings,
@@ -275,6 +278,7 @@ fn run_frontend_passes(
                 core_impls: Default::default(),
                 trait_method_impls: Default::default(),
                 dyn_supertraits: Default::default(),
+                projections: Default::default(),
                 span: crate::span::Span::new(0, 0),
             },
             resolution: Resolution {
@@ -308,6 +312,7 @@ fn run_frontend_passes(
             diagnostics,
             item_modules: Vec::new(),
             module_files: load.module_files,
+            traits_of_paths: Default::default(),
             file,
             timings,
         });
@@ -322,23 +327,20 @@ fn run_frontend_passes(
     ));
 
     let ir_build_started = Instant::now();
-    let separated = type_names::separate(
-        &ast,
-        &type_names::Modules {
-            of_items: &item_modules,
-            imports: &load.module_imports,
-            packages: &load.module_packages,
-            files: &load.module_files,
-            entry_file: &file,
-        },
-        sources,
-    );
+    let modules = type_names::Modules {
+        of_items: &item_modules,
+        imports: &load.module_imports,
+        packages: &load.module_packages,
+        files: &load.module_files,
+        entry_file: &file,
+    };
+    let mut separated = type_names::separate(&ast, &modules, sources);
     diagnostics.extend(separated.diagnostics);
-    let mut ir = ir_builder::build_loaded(
-        separated.program.as_ref().unwrap_or(&ast),
-        &item_modules,
-        &load.module_imports,
-    );
+    let program = separated.program.as_mut().unwrap_or(&mut ast);
+    let (originals, type_errors) = associated_types::resolve(program, &modules);
+    diagnostics.extend(type_errors.iter().cloned());
+    let mut ir = ir_builder::build_loaded(program, &item_modules, &load.module_imports);
+    let traits_of_paths = originals.restore(program);
     ir_builder::add_modules_of_default_functions(&ast, &mut item_modules);
     timings.ir_build_ms = elapsed_ms(ir_build_started);
     let normalize_started = Instant::now();
@@ -358,7 +360,7 @@ fn run_frontend_passes(
     diagnostics.extend(resolve_diags);
 
     let typecheck_started = Instant::now();
-    let typecheck = typecheck::check_with_context(
+    let mut typecheck = typecheck::check_with_context(
         &ir,
         &resolution,
         &file,
@@ -368,6 +370,7 @@ fn run_frontend_passes(
     );
     timings.typecheck_ms = elapsed_ms(typecheck_started);
     apply_typecheck_output(&mut ir, &typecheck);
+    associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     diagnostics.extend(typecheck.diagnostics.iter().cloned());
     diagnostics.extend(ownership::check(
         &mut ir,
@@ -469,6 +472,7 @@ fn run_frontend_passes(
         diagnostics,
         item_modules,
         module_files: load.module_files,
+        traits_of_paths,
         file,
         timings,
     })
@@ -515,6 +519,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.constant_values = checked.constant_values.clone();
     ir.trait_method_impls = checked.trait_method_impls.clone();
     ir.dyn_supertraits = checked.dyn_supertraits.clone();
+    ir.projections = checked.projections.clone();
     apply_call_arg_orders(ir, &checked.call_arg_orders);
     apply_call_symbols(ir, &checked.call_symbols);
     apply_call_target_modules(ir, &checked.call_target_modules);

@@ -596,17 +596,18 @@ fn render_function_signature(func: &ast::Function) -> String {
         format!(" effects {{ {} }}", func.effects.join(", "))
     };
     format!(
-        "{}{}({}) -> {}{}",
+        "{}{}({}) -> {}{}{}",
         func.name,
         generics,
         params,
         render_type(&func.ret_type),
+        render_where_clause(&func.generics),
         effects
     )
 }
 
 fn render_struct_signature(strukt: &ast::StructDef) -> String {
-    let generics = render_generics(&strukt.generics);
+    let generics = render_generics(&strukt.generics) + &render_where_clause(&strukt.generics);
     let fields = strukt
         .fields
         .iter()
@@ -617,7 +618,7 @@ fn render_struct_signature(strukt: &ast::StructDef) -> String {
 }
 
 fn render_enum_signature(enm: &ast::EnumDef) -> String {
-    let generics = render_generics(&enm.generics);
+    let generics = render_generics(&enm.generics) + &render_where_clause(&enm.generics);
     let variants = enm
         .variants
         .iter()
@@ -633,7 +634,12 @@ fn render_enum_signature(enm: &ast::EnumDef) -> String {
 fn render_trait_signature(trait_def: &ast::TraitDef) -> String {
     let generics = render_generics(&trait_def.generics);
     let supertraits = ast::supertrait_clause(&trait_def.supertraits, render_type);
-    format!("{}{}{};", trait_def.name, generics, supertraits)
+    let where_clause = render_where_clause(&trait_def.generics);
+    let types = render_associated_types(&trait_def.types);
+    format!(
+        "{}{generics}{supertraits}{where_clause}{types};",
+        trait_def.name
+    )
 }
 
 fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
@@ -644,12 +650,35 @@ fn render_impl_signature(impl_def: &ast::ImplDef) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     // Without a bound, the head says all that a caller can depend on.
-    let has_bounds = (impl_def.generics.iter()).any(|param| !param.bounds.is_empty());
+    let has_bounds =
+        (impl_def.generics.iter()).any(|it| !(it.bounds.is_empty() && it.items.is_empty()));
     let generics = match has_bounds {
         true => render_generics(&impl_def.generics),
         false => String::new(),
     };
-    format!("{generics}{}[{args}];", impl_def.trait_name)
+    let where_clause = render_where_clause(&impl_def.generics);
+    let types = render_associated_types(&impl_def.types);
+    format!(
+        "{generics}{}[{args}]{where_clause}{types};",
+        impl_def.trait_name
+    )
+}
+
+/// ` { type Item: Show; }`, or nothing.
+fn render_associated_types(types: &[ast::AssociatedType<ast::TypeExpr>]) -> String {
+    let types = types
+        .iter()
+        .map(|it| ast::associated_type_text(it, &render_type));
+    let types: Vec<_> = types.collect();
+    match types.is_empty() {
+        true => String::new(),
+        false => format!(" {{ {} }}", types.join(" ")),
+    }
+}
+
+fn render_where_clause(generics: &[ast::GenericParam]) -> String {
+    let items = generics.iter().flat_map(|it| &it.items);
+    ast::where_clause(items, &render_type)
 }
 
 fn render_generics(generics: &[ast::GenericParam]) -> String {
@@ -660,13 +689,7 @@ fn render_generics(generics: &[ast::GenericParam]) -> String {
             "[{}]",
             generics
                 .iter()
-                .map(|g| {
-                    if g.bounds.is_empty() {
-                        g.name.clone()
-                    } else {
-                        format!("{}: {}", g.name, g.bounds.join(" + "))
-                    }
-                })
+                .map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &render_type))
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -674,6 +697,9 @@ fn render_generics(generics: &[ast::GenericParam]) -> String {
 }
 
 fn render_type(ty: &ast::TypeExpr) -> String {
+    if let Some((owner, name)) = crate::ast::associated_type(ty) {
+        return format!("{}::{name}", render_type(owner));
+    }
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),

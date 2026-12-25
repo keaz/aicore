@@ -53,10 +53,10 @@ Recent core-language additions:
 - `E0010`: float literal suffix other than `f32` / `f64`.
 - `E0008`: invalid char literal (must contain exactly one Unicode codepoint).
 - `E1052`: invalid `async` item form (expected `async fn`).
-- `E1053-E1059`: trait/impl header syntax (`E1053` missing trait name, `E1054` missing `;`/`{` after a trait header or its supertraits, `E1055` body-less impl head that is not a nominal type, `E1058` missing `;` after a body-less impl, `E1059` missing trait name after `:`/`+` in a bound or a list of supertraits); `E1056`-`E1057` are reserved.
+- `E1053-E1059`: trait/impl header syntax (`E1053` missing trait name, `E1054` missing `;`/`{` after a trait header or its supertraits, `E1055` body-less impl head that is not a nominal type, `E1058` missing `;` after a body-less impl, `E1059` missing trait name after `:`/`+` in a bound or a list of supertraits, a bound with type arguments as in `T: Convert[Int]`, or a statement about an associated type in the wrong place: `T: Source[Item: Show]` is `where T::Item: Show`, and `where T::Item = Int` is `T: Source[Item = Int]`); `E1056`-`E1057` are reserved.
 - `E1062`: assignment statement not terminated by `;`. `E1060`/`E1061` are unreachable in the Rust parser, which only enters assignment parsing after seeing a place and an assignment operator (the self-host parser uses `E1060` for an invalid type-reference token).
 - `E1063-E1068`: `extern`/`unsafe` parsing and declaration form errors.
-- `E1084`: associated type (`type X;`) in a trait or impl block is not supported yet.
+- `E1084`: a form of an [associated type](reference/generics.md#associated-types) that the language does not have: a default type (`type Item = Int;` in a trait), type parameters (`type Item[U];`, `T::Item[Int]`), `pub` (with a fix), bounds in an `impl`, a bound with a type (`type Item: Source[Item = Int];`), or a type in an `impl` without a trait. The help has the form to write.
 - `E1085` (retired): a trait or an `impl` declared a constant. Both can have [constants](reference/generics.md#associated-constants) now; see `E1345`-`E1348`.
 - `E1093`: invalid `intrinsic fn` declaration form (signature-only rules).
 - `E1094`: malformed source attribute delimiter or missing attribute name.
@@ -93,10 +93,10 @@ Recent core-language additions:
 - `E1340`: a closure that captured a `RefMut` runs in `panic.catch`, also when another function passes it on. `catch` goes on after a panic, so nobody outside of the closure may see a value that the panic left half changed. Everything else that a closure captures is its own, and the panic releases it.
 - `E1341`: the closure in a call of `panic.catch` assigns to, mutably borrows, or calls a `&mut self` method on a captured variable. It takes the place of `E1289` there, so a line never gets both.
 - `E1342`: the method `drop` of a trait `Drop` has a default body. `drop` ends a value of one type, so each `impl Drop[Type]` writes it. Other trait methods can have a [default body](reference/generics.md#default-method-bodies).
-- `E1345`: the constants of an `impl` and of its trait do not go together: one is missing, is not one of the trait, is a method on the other side, or is there twice. Methods have `E1107`-`E1109` for this.
-- `E1346`: `T::SIZE` or `T::zero()` for a type parameter without a bound that gives it the item. The help names the bound when one trait of the program has such an item.
-- `E1347`: a path that fits the [constants](reference/generics.md#associated-constants) of two traits, such as `T::SIZE` with `T: Packet + Frame`; the help has the full forms, `Packet::SIZE::[T]` or `Frame::SIZE::[T]`. Or the value of a constant that needs itself: the message has the way, such as `Header::A -> Header::B -> Header::A`. A cycle of module constants alone is `E1316`.
-- `E1348`: a constant of an `impl` with another type than the trait declares.
+- `E1345`: the constants or [types](reference/generics.md#associated-types) of an `impl` and of its trait do not go together: one is missing, is not one of the trait, is a method on the other side, or is there twice. Methods have `E1107`-`E1109` for this.
+- `E1346`: `T::SIZE`, `T::zero()` or `T::Item` for a type parameter without a bound that gives it the item, or `Counter::Item` for a type without a trait that has it. The help names the bound when one trait of the program has such an item. `Item` alone in a trait or an `impl` is this error too, with a fix that adds `Self::`.
+- `E1347`: a path that fits the [constants](reference/generics.md#associated-constants) or types of two traits, such as `T::SIZE` with `T: Packet + Frame`; the help has the full forms, `Packet::SIZE::[T]` or `Frame::SIZE::[T]`, and for types `Left[T]::Out` or `Right[T]::Out`. Or an associated type or the value of a constant that needs itself: the message has the way, such as `Header::A -> Header::B -> Header::A`. A cycle of module constants alone is `E1316`.
+- `E1348`: a constant of an `impl` with another type than the trait declares, or a type argument whose associated type is not the one that the bound says: `T: Source[Item = Int]` with a source of texts.
 - `E1349`: an `impl` of a trait for a type that does not implement a [supertrait](reference/generics.md#supertraits) of the trait. The error is at the `impl`, and the help names the `impl` that is missing. For a core trait, `Send` or `Sync` it says why the type does not have the trait.
 - `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
 - `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too, and so does an `impl` of a trait that the type derives. See [Overlaps](reference/generics.md#overlaps).
@@ -158,7 +158,7 @@ Recent core-language additions:
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
 - `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.
-- `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). The supertraits count too. An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
+- `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a constant or an associated type, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). The supertraits count too. An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
 - `E1373`: `#[no_share]` on something that is not a function or method with a body (a type, constant, field, parameter, `extern` or `intrinsic` declaration, trait method signature), or with arguments.
@@ -361,10 +361,10 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |
 | `E1341` | The closure for `panic.catch` changes a captured variable. | Return the new value from the closure, and assign it in the `Ok` case. |
 | `E1342` | `drop` of a trait `Drop` has a default body. | End the method in the trait with `;`, and write `drop` in each `impl`. Work that types share goes into a function that each `drop` calls. |
-| `E1345` | The constants of an `impl` and of its trait differ. | Add `const NAME: Type = value;` to the `impl`, or remove the one that the trait does not declare. |
+| `E1345` | The constants or types of an `impl` and of its trait differ. | Add `const NAME: Type = value;` or `type Name = Type;` to the `impl`, or remove the one that the trait does not declare. |
 | `E1346` | `T::NAME` without a bound that has `NAME`. | Add the bound to the type parameter: `[T: Packet]`. |
-| `E1347` | `T::NAME` fits two traits, or a constant needs itself. | Name the trait: `Packet::SIZE::[T]`. For a constant that needs itself, give one of the constants on the way a value of its own. |
-| `E1348` | A constant has another type than its trait declares. | Write the type of the trait. |
+| `E1347` | `T::NAME` fits two traits, or a constant or a type needs itself. | Name the trait: `Packet::SIZE::[T]`, `Source[T]::Item`. For an item that needs itself, give one of those on the way a value or a type of its own. |
+| `E1348` | A constant has another type than its trait declares, or a type has another `Item` than a bound says. | Write the type of the trait. For a bound `T: Source[Item = Int]`, use a type with this `Item`. |
 | `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
 | `E1351` | Two `impl` blocks fit one type. | Remove one (or the name in `#[derive(..)]`), give one a bound that the type does not have, or put the special case into a struct of its own. |
@@ -379,7 +379,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Derive or implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
 | `E1362` | A `Map` or `Set` should keep a value with one owner, or a reference. | Keep the values in a `Vec` and store the index of each value in the map. |
 | `E1365` | `IntoError` between two types that are not of the program. | Convert the error with `map_err` before `?`, or return a struct or enum of the program as the error. |
-| `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
+| `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics, constants or associated types. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
 | `E1372` | A `#[no_share]` function needs a second owner of a value. | Read the value before something keeps it, or build the second value; remove `#[no_share]` when a copy is fine. |
 | `E1373` | `#[no_share]` on something that is not a function with a body. | Move it before a function or method; it takes no arguments. |

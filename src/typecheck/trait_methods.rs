@@ -157,7 +157,7 @@ pub(crate) fn types_of_impl(
 }
 
 /// Whether `ty` is `pattern` with a type for each name in `params`.
-pub(super) fn matches_type(
+pub(crate) fn matches_type(
     pattern: &str,
     ty: &str,
     params: &BTreeSet<String>,
@@ -292,7 +292,7 @@ impl Checker<'_> {
         receiver: Option<&str>,
         in_loop: bool,
     ) -> Option<MethodChoice> {
-        let is_param = receiver.is_some_and(|ty| self.type_params_in_scope.contains(ty));
+        let is_param = receiver.is_some_and(|ty| self.is_type_param(ty));
         let method_name = method_name_key(name);
         if is_param {
             // The bounds of a type parameter go before the `impl` blocks for all types.
@@ -465,7 +465,7 @@ impl Checker<'_> {
         let Some(param) = sig.params.first() else {
             return true;
         };
-        let param = self.normalize_type(param);
+        let param = self.normalize_declared(param);
         let param = self.reference_target(&param).unwrap_or(param);
         let generics = sig.generic_params.iter().cloned().collect();
         infer_generic_bindings(&param, receiver, &generics, &mut BTreeMap::new())

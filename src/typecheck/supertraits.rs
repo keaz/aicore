@@ -8,6 +8,7 @@
 //! more of them than the type itself: `trait Meters[T]: Convert[T, Int]`.
 
 use super::*;
+use crate::projection;
 use crate::type_names::{self, written};
 
 const SELF_TYPE: &str = "Self";
@@ -66,7 +67,7 @@ impl Checker<'_> {
                 [] => vec![own.clone()],
                 args => (args.iter())
                     .filter_map(|ty| self.types.get(ty))
-                    .map(|ty| substitute_type_vars(&self.normalize_type(ty), &names, &params))
+                    .map(|ty| self.applied_type(&self.normalize_declared(ty), &names, &params))
                     .collect(),
             };
             let new = TraitRef {
@@ -174,14 +175,17 @@ impl Checker<'_> {
         let param = base_type_name(receiver_ty);
         // A method of an `impl` with an unknown name (`E1103`) has no signature.
         let bounds = match current_sig {
-            Some(sig) => sig.generic_bounds.get(param),
-            None => self.type_param_bounds_in_scope.get(param),
+            Some(sig) if !projection::is_projection(receiver_ty) => {
+                let bounds = sig.generic_bounds.get(param);
+                Cow::Borrowed(bounds.map(Vec::as_slice).unwrap_or_default())
+            }
+            _ => self.bounds_in_scope(receiver_ty),
         };
         // Several type parameters are an error in a bound (`E1259`), but a default
         // body has all those of its trait.
         let is_default_body = (current.map(String::as_str)).is_some_and(type_names::is_generated);
         let mut traits: Vec<TraitRef> = Vec::new();
-        for bound in bounds.into_iter().flatten() {
+        for bound in bounds.iter() {
             let Some(mut bound) = self.bound_ref(bound, receiver_ty) else {
                 continue;
             };
@@ -253,7 +257,7 @@ impl Checker<'_> {
     pub(super) fn type_with(&self, ty: &ir::TypeId, names: &BTreeMap<String, String>) -> String {
         let params = names.keys().cloned().collect();
         match self.types.get(ty) {
-            Some(ty) => substitute_type_vars(ty, names, &params),
+            Some(ty) => self.applied_type(ty, names, &params),
             None => "<?>".to_string(),
         }
     }
@@ -311,9 +315,8 @@ impl Checker<'_> {
         if info.symbol != def.symbol {
             return;
         }
-        self.type_params_in_scope = generic_names(&def.generics);
-        self.type_params_in_scope.insert(SELF_TYPE.to_string());
-        self.type_param_bounds_in_scope = BTreeMap::new();
+        self.enter_scope_of_trait(def, &[]);
+        self.check_declared_item_bounds(&def.generics);
         let own = info.own_type();
         let bounds = def.generics.first().into_iter().flat_map(|it| &it.bounds);
         let mut known: Vec<TraitRef> = bounds
@@ -520,6 +523,12 @@ impl Checker<'_> {
                 self.diagnostics.push(error.with_help(help));
             }
         }
+        if !info.item_bounds.is_empty() {
+            let names = info.generics.iter().cloned();
+            let bindings = names.zip(own.args.iter().cloned()).collect();
+            let items = item_bounds_text(&info.item_bounds, &self.types);
+            self.check_item_bounds(&items, &bindings, def.span);
+        }
     }
 
     /// Why `ty` does not have a trait with rules of its own, such as `Eq` or `Send`.
@@ -568,15 +577,16 @@ impl Checker<'_> {
     /// Whether the first type argument of `wanted` has the trait: by an `impl`, also
     /// one for a type with type parameters, by the bounds of a type parameter in
     /// scope, or by the rules of a trait of `std`.
-    fn is_implemented(&self, wanted: &TraitRef) -> bool {
-        if self.has_trait(&wanted.name, &wanted.args) {
-            return true;
-        }
+    pub(super) fn is_implemented(&self, wanted: &TraitRef) -> bool {
+        self.has_trait(&wanted.name, &wanted.args) || self.is_given_by_bounds(wanted)
+    }
+
+    /// Whether the bounds in scope give the first type argument of `wanted` the trait.
+    pub(super) fn is_given_by_bounds(&self, wanted: &TraitRef) -> bool {
         let ty = &wanted.args[0];
-        let bounds = self.type_param_bounds_in_scope.get(ty);
-        let bounds = bounds.filter(|_| self.type_params_in_scope.contains(ty));
-        (bounds.into_iter().flatten())
-            .filter_map(|bound| self.bound_ref(bound, ty))
-            .any(|bound| self.supertraits_of(&bound).contains(wanted))
+        self.is_type_param(ty)
+            && (self.bounds_in_scope(ty).iter())
+                .filter_map(|bound| self.bound_ref(bound, ty))
+                .any(|bound| bound == *wanted || self.supertraits_of(&bound).contains(wanted))
     }
 }
