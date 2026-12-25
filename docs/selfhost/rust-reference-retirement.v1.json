@@ -316,6 +316,7 @@
         "src/intrinsic_verifier.rs",
         "src/lsp.rs",
         "src/lsp/effects.rs",
+        "src/lsp/modules.rs",
         "src/lsp_names.rs",
         "src/metrics.rs",
         "src/migration.rs",

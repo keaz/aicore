@@ -23,12 +23,20 @@ Implemented LSP capabilities:
 
 - diagnostics (`textDocument/publishDiagnostics`)
 - hover (`textDocument/hover`, including `///` markdown docs with fenced `aic` examples)
-- go-to-definition (`textDocument/definition`)
+- go-to-definition (`textDocument/definition`), see [Go to definition](#go-to-definition)
 - formatting (`textDocument/formatting`)
 - completion (`textDocument/completion`, including `///` summary + full docs)
 - rename (`textDocument/rename`), see [Rename](#rename)
 - code actions (`textDocument/codeAction`)
 - semantic tokens (`textDocument/semanticTokens/full`)
+
+### Go to definition
+
+Each name leads to its declaration: a function, a type, a method, a variant, a field, a variable. On a part of a module path, as in `import std.io;`, `io.print_str("a")` or `shapes.main.area(3)`, the server opens the file of this module at its `module` line. This works for `std`, for the packages of the project and for its own modules.
+
+For `std`, an installed `aic` opens the file that your program uses, in the folder that all projects share: `~/.aic/toolchains/<aic-version>/std` (see [the setup guide](local-machine-setup.md#4-the-standard-library-for-all-projects)). The files are read-only. The server writes the folder when it is missing. When the first import of `std` has the warning `E2127`, the folder belongs to another version of `aic`, and `aic setup` replaces it.
+
+To work on `std` itself, start the server from the build folder of the compiler (`target/debug/aic lsp`), so that it uses the `std/` of the repository.
 
 Addresses (`file://` URIs) can have codes such as `%20`, and the server writes them so. The columns of a position are UTF-16 units, the default of the protocol.
 

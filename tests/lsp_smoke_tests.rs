@@ -672,6 +672,113 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     assert!(status.success(), "status={status:?}");
 }
 
+/// Each part of a module path leads to the file of the module: of the project, of a
+/// package and of the `std` that an installed compiler uses.
+#[test]
+fn lsp_goes_to_the_file_of_a_module() {
+    let folder = tempdir().expect("tempdir");
+    let folder = folder.path().canonicalize().expect("path");
+    let manifest =
+        |name: &str, main: &str| format!("[package]\nname = \"{name}\"\nmain = \"{main}\"\n");
+    let app = manifest("app", "src/main.aic") + "[dependencies]\nutil = { path = \"deps/util\" }\n";
+    let main = "module app.main;\nimport std.io;\nimport shapes.main;\nimport util.math;\n\
+                import app.gone;\n#[area]\nfn main() -> Int effects { io } capabilities { io } {\n    \
+                let b: shapes.main.Area = shapes.main.Area { n: util.math.twice(2) };\n    \
+                io.flush_stdout();\n    let text = f\"{math.twice(2)} {shapes.main.area(3)}\";\n    b.n\n}\n\
+                fn gone() -> Int { 0 }\nfn area() -> Int { 0 }\n";
+    let shapes = "// Shapes.\nmodule shapes.main;\npub struct Area { pub n: Int }\n\
+                  pub fn area(n: Int) -> Int { n * n }\n";
+    let math = "/// Numbers.\n\nmodule util.math;\npub fn twice(n: Int) -> Int { n * 2 }\n";
+    for (file, text) in [
+        ("app/aic.toml", app.as_str()),
+        ("app/src/main.aic", main),
+        ("app/src/shapes/main.aic", shapes),
+        ("app/deps/util/aic.toml", &manifest("util", "src/math.aic")),
+        ("app/deps/util/src/math.aic", math),
+    ] {
+        let file = folder.join(file);
+        fs::create_dir_all(file.parent().expect("folder")).expect("make folder");
+        fs::write(file, text).expect("write file");
+    }
+    let aic = folder.join("aic");
+    fs::copy(support::aic(), &aic).expect("copy aic");
+    let mut child = Command::new(&aic)
+        .arg("lsp")
+        .current_dir(folder.join("app"))
+        .env("AIC_HOME", folder.join("home"))
+        .env_remove("AIC_STD_ROOT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let uri = file_uri(&folder.join("app/src/main.aic"));
+    let document = json!({"uri": uri, "languageId": "aic", "version": 1, "text": main});
+    let params = json!({"textDocument": document});
+    let open = json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params});
+    send_message(&mut stdin, &open);
+
+    let std = format!("home/toolchains/{}/std/io.aic", env!("CARGO_PKG_VERSION"));
+    let std = std.as_str();
+    let shapes = "app/src/shapes/main.aic";
+    let math = "app/deps/util/src/math.aic";
+    // The line, the text and the part of it with the cursor, and where it leads.
+    let cases = [
+        (0, "app.main", "app", "app/src/main.aic"),
+        (1, "std.io", "std", std),
+        (1, "std.io", "io", std),
+        (2, "shapes.main", "shapes", shapes),
+        (2, "shapes.main", "main", shapes),
+        (3, "util.math", "util", math),
+        (3, "util.math", "math", math),
+        (7, "shapes.main.Area =", "shapes", shapes),
+        (7, "shapes.main.Area =", "main", shapes),
+        (7, "= shapes.main.Area", "main", shapes),
+        (7, "util.math", "util", math),
+        (8, "io.flush", "io", std),
+        (9, "math.twice", "math", math),
+        (9, "shapes.main", "main", shapes),
+        // A module that is not there, and a word that is no name of the program.
+        (4, "app.gone", "gone", ""),
+        (5, "area", "area", ""),
+    ];
+    let mut ask = |id: usize, method: &str, params: Value| {
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        // The diagnostics of the file can come first.
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer["result"].clone();
+            }
+        }
+    };
+    for (id, (line, text, part, file)) in cases.into_iter().enumerate() {
+        let row = main.lines().nth(line).expect("line");
+        let start = row.find(text).expect("text") + text.find(part).expect("part");
+        let place = json!({"line": line, "character": start});
+        let params = json!({"textDocument": {"uri": uri}, "position": place});
+        let found = ask(id, "textDocument/definition", params);
+        if file.is_empty() {
+            assert!(found.is_null(), "{text}: {found:#}");
+            continue;
+        }
+        let file = folder.join(file);
+        assert_eq!(found["uri"], file_uri(&file), "{text}, {part}: {found:#}");
+        let declared = fs::read_to_string(&file).expect("read module");
+        let declared = declared
+            .lines()
+            .position(|line| line.starts_with("module "));
+        let start = json!({"line": declared.expect("module line"), "character": 0});
+        assert_eq!(found["range"]["start"], start, "{text}, {part}");
+    }
+    let id = cases.len();
+    ask(id, "shutdown", Value::Null);
+    drop(stdin);
+    assert!(child.wait().expect("wait lsp").success());
+}
+
 /// Hover and rename know the header of `impl[Item: Shape] Stack[Item]`.
 #[test]
 fn lsp_knows_the_type_parameters_of_an_impl() {

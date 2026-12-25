@@ -27,7 +27,7 @@ aic lsp
 - Diagnostics (matches `aic check` diagnostics)
 - Automated extension integration tests (activation, LSP lifecycle, diagnostics, completion, restart command, grammar contract)
 - Hover
-- Go-to-definition
+- Go-to-definition, also into the source of `std` and on the names of modules (see [The source of `std`](#the-source-of-std))
 - Formatting
 - Debugger integration (`type: "aic"`) backed by `aic debug dap` and LLDB DAP backends
 
@@ -78,6 +78,14 @@ Use one of these:
 - Open `AICore: Show Language Server Output` and verify the logged `Resolved server executable`.
 
 The extension also prefers resolving bare command names (for example `aic`) from your user shell PATH before VS Code's process PATH to reduce mismatches.
+
+### The source of `std`
+
+Go to definition (`F12`) on a name of `std`, such as `println_str` or `Map`, opens its real source. On a module name, as in `import std.io;`, it opens the file of the module. The files are in one folder for all projects, `~/.aic/toolchains/<aic-version>/std`, and `aic` uses the same files to compile your program.
+
+`aic` writes this folder when it is missing. The files are read-only. VS Code lets you type in such a file and asks before it saves. To stop typing too, set `"files.readonlyFromPermissions": true` in the VS Code settings.
+
+After an update of `aic`, run `aic setup`. Until then, the first import of `std` has the warning `E2127`.
 
 ## Development
 

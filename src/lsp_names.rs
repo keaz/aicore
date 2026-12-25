@@ -95,6 +95,9 @@ pub enum Meaning {
         field: Place,
         local: Place,
     },
+    /// A part of the name of a module, with the file of the module when the program
+    /// has it.
+    Module(Option<PathBuf>),
     /// A name that no declaration of the program gives.
     Fixed(&'static str),
     Unclear(Unclear),
@@ -127,18 +130,20 @@ struct Source {
     word: String,
     /// Where the word is a name, in order.
     words: Vec<usize>,
-    /// The parts of the file with names of modules, and the attributes.
-    fixed: Vec<(Span, &'static str)>,
+    /// The module of each `module` and `import` line.
+    modules: Vec<(Span, String)>,
+    attributes: Vec<Span>,
 }
 
 impl Source {
     fn new(text: &str, word: &str) -> Self {
         let (tokens, _) = lex(text, "");
         let mut words = Vec::new();
-        let mut fixed = Vec::new();
+        let mut modules = Vec::new();
+        let mut attributes = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
-            let until = |end: fn(&TokenKind) -> bool| {
-                let end = tokens[index..].iter().find(|token| end(&token.kind));
+            let until = |end: TokenKind| {
+                let end = tokens[index..].iter().find(|token| token.kind == end);
                 Span::new(token.span.start, end.map_or(text.len(), |it| it.span.end))
             };
             match &token.kind {
@@ -150,14 +155,17 @@ impl Source {
                     );
                     words.extend(names.map(|token| token.span.start));
                 }
-                TokenKind::KwModule | TokenKind::KwImport => fixed.push((
-                    until(|kind| matches!(kind, TokenKind::Semi)),
-                    "a module, which has the name of its file",
-                )),
-                TokenKind::Hash => fixed.push((
-                    until(|kind| matches!(kind, TokenKind::RBracket)),
-                    "part of an attribute",
-                )),
+                TokenKind::KwModule | TokenKind::KwImport => {
+                    let line = until(TokenKind::Semi);
+                    let tokens = tokens[index..].iter();
+                    let tokens = tokens.take_while(|token| token.span.start < line.end);
+                    let names = tokens.filter_map(|token| match &token.kind {
+                        TokenKind::Ident(name) => Some(name.as_str()),
+                        _ => None,
+                    });
+                    modules.push((line, names.collect::<Vec<_>>().join(".")));
+                }
+                TokenKind::Hash => attributes.push(until(TokenKind::RBracket)),
                 _ => {}
             }
         }
@@ -165,7 +173,8 @@ impl Source {
             text: text.to_string(),
             word: word.to_string(),
             words,
-            fixed,
+            modules,
+            attributes,
         }
     }
 
@@ -820,12 +829,17 @@ impl<'a> Walk<'a> {
     // Written names.
 
     fn module_segments(&mut self, segments: &[(&str, usize)]) {
+        if !segments.iter().any(|(name, _)| self.is(name)) {
+            return;
+        }
+        let names: Vec<&str> = segments.iter().map(|(name, _)| *name).collect();
+        let file = match &self.names.modules_named(&names.join("."))[..] {
+            [module] => self.program.files.get(module).cloned(),
+            _ => None,
+        };
         for (name, start) in segments {
             if self.is(name) {
-                self.claim(
-                    Some(*start),
-                    Meaning::Fixed("a module, which has the name of its file"),
-                );
+                self.claim(Some(*start), Meaning::Module(file.clone()));
             }
         }
     }
@@ -2053,15 +2067,16 @@ impl Names {
                 meanings.insert(*start, Meaning::Fixed("a word of the language"));
                 continue;
             }
-            let fixed = source.fixed.iter();
-            let mut fixed = fixed.filter(|(span, _)| (span.start..span.end).contains(start));
-            let fixed = fixed.next().map(|(_, what)| Meaning::Fixed(what));
-            let entry = meanings.entry(*start);
-            match fixed {
-                Some(fixed) => *entry.or_insert(NOT_KNOWN) = fixed,
-                None => {
-                    entry.or_insert(NOT_KNOWN);
-                }
+            let has_start = |span: &Span| (span.start..span.end).contains(start);
+            let mut modules = source.modules.iter();
+            if let Some((_, module)) = modules.find(|(line, _)| has_start(line)) {
+                let program = index.map(|index| &self.programs[index].0);
+                let file = program.and_then(|program| program.files.get(module));
+                meanings.insert(*start, Meaning::Module(file.cloned()));
+            } else if source.attributes.iter().any(has_start) {
+                meanings.insert(*start, Meaning::Fixed("part of an attribute"));
+            } else {
+                meanings.entry(*start).or_insert(NOT_KNOWN);
             }
         }
         self.files.insert(file.to_path_buf(), (index, meanings));
@@ -2103,6 +2118,9 @@ impl Names {
             Some(Meaning::Declared { place, kind, .. }) => (place, kind),
             // In `P { x }` the new name is for the variable.
             Some(Meaning::FieldAndLocal { local, .. }) => (local, Kind::Local),
+            Some(Meaning::Module(_)) => {
+                return refused("it is a module, which has the name of its file".to_string())
+            }
             Some(Meaning::Fixed(what)) => return refused(format!("it is {what}")),
             Some(Meaning::Unclear(_)) => {
                 return refused(format!(

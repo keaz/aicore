@@ -1,4 +1,5 @@
 mod effects;
+mod modules;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -706,6 +707,7 @@ impl LspServer {
                     |markdown| json!({ "contents": { "kind": "markdown", "value": markdown } }),
                 ));
             }
+            SymbolAt::Nothing => Vec::new(),
             SymbolAt::Unknown => symbols_named(&path, &symbol)?,
         };
         // A guess between equal names of several modules helps nobody.
@@ -767,6 +769,7 @@ impl LspServer {
         Ok(match self.symbol_at(&path, &symbol, start) {
             SymbolAt::Symbol(decl) => location(&decl.file, decl.span),
             SymbolAt::Place(file, span) => location(&file, span),
+            SymbolAt::Nothing => Value::Null,
             SymbolAt::Unknown => {
                 let decls = symbols_named(&path, &symbol)?;
                 match &decls[..] {
@@ -795,7 +798,12 @@ impl LspServer {
         let (place, kind) = match names.meaning(path, start) {
             Some(Meaning::Declared { shown, kind, .. }) => (shown, kind),
             Some(Meaning::FieldAndLocal { field, .. }) => (field, Kind::Field),
-            _ => return SymbolAt::Unknown,
+            Some(Meaning::Module(Some(file))) => {
+                let line = modules::declaration(&self.text_of(&file));
+                return SymbolAt::Place(as_written(&symbol_index_root(path), &file), line);
+            }
+            Some(Meaning::Module(None) | Meaning::Fixed(_)) => return SymbolAt::Nothing,
+            Some(Meaning::Unclear(_)) | None => return SymbolAt::Unknown,
         };
         let file = as_written(&symbol_index_root(path), &place.file);
         let text = open.get(&place.file).cloned();
@@ -2544,8 +2552,11 @@ fn add_symbols_of_file(map: &mut BTreeMap<String, Vec<SymbolDecl>>, file: &Path,
 /// What the word at a position stands for.
 enum SymbolAt {
     Symbol(Box<SymbolDecl>),
-    /// The name of a field, a parameter or a variable where it is declared.
+    /// The name of a field, a parameter or a variable where it is declared, or the
+    /// `module` line of a module.
     Place(PathBuf, Span),
+    /// A module that the program does not have, or a word of the language.
+    Nothing,
     /// The program does not say it.
     Unknown,
 }
