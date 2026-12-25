@@ -48,6 +48,11 @@ impl Effort {
         self.done.get() > self.most
     }
 
+    /// Whether the work went on for so long after the limit that it has to stop now.
+    pub(super) fn is_over(&self) -> bool {
+        self.done.get() / 4 > self.most
+    }
+
     #[cfg(test)]
     pub(super) fn done(&self) -> usize {
         self.done.get()
@@ -167,8 +172,11 @@ impl Facts {
         self.not_zero.insert(sum);
     }
 
-    /// The facts that `self` and `other` have.
-    pub(super) fn common(&self, other: &Facts) -> Facts {
+    /// The facts that `self` and `other` have. Without enough work left, there are none.
+    pub(super) fn common(&self, other: &Facts, effort: &Effort) -> Facts {
+        if !effort.spend(self.at_least_zero.len() + self.not_zero.len()) {
+            return Facts::default();
+        }
         let at_least_zero = self.at_least_zero.intersection(&other.at_least_zero);
         let not_zero = self.not_zero.intersection(&other.not_zero);
         Facts {
@@ -211,6 +219,9 @@ impl Facts {
 
     /// Whether the facts are not possible together with `more`, sums that are at least 0.
     fn excludes<const N: usize>(&self, more: [Sum; N], effort: &Effort) -> bool {
+        if effort.is_used_up() {
+            return false;
+        }
         let mut at_least_zero = self.at_least_zero.iter().cloned().collect::<Vec<_>>();
         at_least_zero.extend(more.map(Sum::reduced));
         is_impossible(at_least_zero, &self.not_zero, effort)
@@ -470,13 +481,40 @@ mod tests {
     }
 
     #[test]
+    fn many_excluded_values_need_little_work() {
+        let mut facts = Facts::default();
+        facts.add(sum(1, 0, 0));
+        for value in 0..200 {
+            facts.add_not_zero(sum(1, 0, -value));
+        }
+        assert!(facts.prove(&sum(1, 0, -200), &effort()));
+        assert!(!facts.prove(&sum(1, 0, -201), &effort()));
+    }
+
+    #[test]
+    fn nothing_is_proved_without_work() {
+        let mut facts = Facts::default();
+        facts.add(sum(1, 0, 0));
+        let effort = Effort::new(20);
+        assert!(facts.prove(&sum(1, 0, 0), &effort));
+        while effort.spend(1) {}
+        assert!(effort.is_low() && effort.is_used_up() && !effort.is_over());
+        assert!(!facts.prove(&sum(1, 0, 0), &effort));
+        assert!(!facts
+            .common(&facts, &effort)
+            .prove(&sum(1, 0, 0), &Effort::new(100)));
+        effort.spend(100);
+        assert!(effort.is_over());
+    }
+
+    #[test]
     fn keeps_what_two_ways_have_in_common() {
         let mut left = Facts::default();
         left.add(sum(1, 0, 0));
         left.add(sum(0, 1, 0));
         let mut right = Facts::default();
         right.add(sum(1, 0, 0));
-        let both = left.common(&right);
+        let both = left.common(&right, &effort());
         assert!(both.prove(&sum(1, 0, 0), &effort()));
         assert!(!both.prove(&sum(0, 1, 0), &effort()));
     }
