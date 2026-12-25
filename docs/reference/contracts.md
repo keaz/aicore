@@ -46,6 +46,7 @@ fn main() -> Int {
 - Repeated clauses mean "and". `requires x > 0 requires x < 10` checks both conditions, like `requires x > 0 && x < 10`, and the same holds for `ensures`, on free functions and on methods. Every clause is type-checked on its own (`E1200`/`E1201` point at the clause that is not `Bool`) and verified on its own (`E4001`/`E4002`/`E4003`/`E4005` point at that clause). At run time each clause that the verifier cannot discharge is checked in source order, so a call panics at the first clause that is false, and the panic location is that clause.
 - `aic fmt` keeps repeated clauses as written: all `requires` clauses in order, then all `ensures` clauses. Tools that report a contract as one value (`aic symbols`, `aic query`, `aic context`, `aic doc`, `aic diff`, `aic ast`) report the conjunction of all clauses, for example `(x > 0) && (x < 10)`. In `aic ast` the contract's `span` covers every clause, from the first one to the last.
 - Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
+  - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput)` and no panic.
   - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
 - Type rules:
   - `requires` must have type `Bool` (`E1200`)
@@ -72,7 +73,7 @@ fn main() -> Int {
 - Runtime lowering (`lower_runtime_asserts`) performs:
   - `requires`: inserted as entry assertions, one per clause that is not discharged
   - `ensures`: inserted at each way out with a result, one per clause that is not discharged: explicit returns, the early exit of `?`, and the end of the body
-  - struct invariant checks: struct literal rewrites through synthesized helper functions
+  - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
 - Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
 - Extern declarations cannot carry contracts (`E1066`).

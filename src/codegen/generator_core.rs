@@ -8286,12 +8286,11 @@ impl<'a> Generator<'a> {
             if bindings.contains_key(generic) {
                 continue;
             }
-            let is_placeholder =
-                if name.starts_with(super::generator_place::INVARIANT_HELPER_PREFIX) {
-                    crate::type_params::is_placeholder_of_constructor(func, generic, &self.type_map)
-                } else {
-                    crate::type_params::is_placeholder(func, generic, &self.type_map)
-                };
+            let is_placeholder = if name.starts_with(crate::contracts::INVARIANT_HELPER_PREFIX) {
+                crate::type_params::is_placeholder_of_constructor(func, generic, &self.type_map)
+            } else {
+                crate::type_params::is_placeholder(func, generic, &self.type_map)
+            };
             if !is_placeholder {
                 return;
             }

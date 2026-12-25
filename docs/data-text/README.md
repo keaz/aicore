@@ -67,6 +67,7 @@ Rules:
 
 - Marker must be `Option[T]`; use `None()` with explicit marker type annotations.
 - `T` must have a JSON form (`E1319`): no function, `dyn`, `Async` or `Vec` value, and no `std` type that stands for a resource (`Map`, `Set`, `FileHandle`, `TcpStream`, ...).
+- `decode_with` checks the `invariant` of each struct. A false one is `Err(InvalidInput)`.
 - Struct wire format: JSON object keyed by field name.
 - Enum wire format: object with deterministic keys:
   - `"tag"`: declaration-order variant index

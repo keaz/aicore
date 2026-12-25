@@ -1,5 +1,5 @@
-//! What `std.json` makes from a text: no handles (`E1319`), and no
-//! object with a key that is there twice.
+//! What `std.json` makes from a text: no handles (`E1319`), no struct whose
+//! `invariant` is false, and no object with a key that is there twice.
 //! `std.config.load_json` reads its files this way.
 
 use std::collections::BTreeSet;
@@ -357,6 +357,109 @@ fn show[T](text: String, marker: Option[T]) -> () effects { io } capabilities { 
     }
 }
 "#;
+
+#[test]
+fn a_struct_from_a_text_keeps_its_invariant() {
+    let source = r#"
+struct Range { low: Int, high: Int } invariant low <= high
+struct Named { name: String, range: Range } invariant len(name) > 0
+struct Pair[T] { left: T, count: Int } invariant count > 0
+// No field has the type T.
+struct Tagged[T] { count: Int } invariant count > 0
+// Always true, so nothing is left to check.
+struct Proved { count: Int } invariant count == count
+enum Shape { Dot, Span(Range), Many(Pair[String]) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let range: Option[Range] = None();
+    show("{\"low\": 1, \"high\": 1}", range);
+    show("{\"low\": 2, \"high\": 1}", range);
+    // The invariant is only checked when all fields are there.
+    show("{\"low\": 2}", range);
+    show("{\"low\": 2, \"high\": \"1\"}", range);
+    let named: Option[Named] = None();
+    show("{\"name\": \"a\", \"range\": {\"low\": 1, \"high\": 2}}", named);
+    show("{\"name\": \"\", \"range\": {\"low\": 1, \"high\": 2}}", named);
+    show("{\"name\": \"a\", \"range\": {\"low\": 3, \"high\": 2}}", named);
+    let pair: Option[Pair[String]] = None();
+    show("{\"left\": \"x\", \"count\": 1}", pair);
+    show("{\"left\": \"x\", \"count\": 0}", pair);
+    let tagged: Option[Tagged[String]] = None();
+    show("{\"count\": 1}", tagged);
+    show("{\"count\": 0}", tagged);
+    let proved: Option[Proved] = None();
+    show("{\"count\": 0}", proved);
+    let shape: Option[Shape] = None();
+    show("{\"tag\": 1, \"value\": {\"low\": 1, \"high\": 2}}", shape);
+    show("{\"tag\": 1, \"value\": {\"low\": 3, \"high\": 2}}", shape);
+    show("{\"tag\": 2, \"value\": {\"left\": \"x\", \"count\": 0}}", shape);
+    let maybe: Option[Option[Range]] = None();
+    show("{\"tag\": 1, \"value\": {\"low\": 3, \"high\": 2}}", maybe);
+    let tuple: Option[(Int, Range)] = None();
+    show("{\"0\": 1, \"1\": {\"low\": 3, \"high\": 2}}", tuple);
+    let boxed: Option[Box[Range]] = None();
+    show("{\"low\": 1, \"high\": 2}", boxed);
+    show("{\"low\": 3, \"high\": 2}", boxed);
+    0
+}
+"#;
+    assert_lines(
+        &format!("{SHOW}{source}"),
+        &[
+            "{\"high\":1,\"low\":1}",
+            "InvalidInput",
+            "MissingField",
+            "InvalidType",
+            "{\"name\":\"a\",\"range\":{\"high\":2,\"low\":1}}",
+            "InvalidInput",
+            "InvalidInput",
+            "{\"count\":1,\"left\":\"x\"}",
+            "InvalidInput",
+            "{\"count\":1}",
+            "InvalidInput",
+            "{\"count\":0}",
+            "{\"tag\":1,\"value\":{\"high\":2,\"low\":1}}",
+            "InvalidInput",
+            "InvalidInput",
+            "InvalidInput",
+            "InvalidInput",
+            "{\"high\":2,\"low\":1}",
+            "InvalidInput",
+        ],
+    );
+}
+
+/// `drop` never runs for a value that the program did not receive, also not
+/// for the parts of it.
+#[test]
+fn a_refused_struct_runs_no_drop() {
+    let source = r#"
+struct Part { name: String }
+impl Drop[Part] {
+    fn drop(self: Part) -> () effects { io } { println_str(f"drop part {self.name}"); }
+}
+struct Whole { count: Int, part: Part } invariant count > 0
+impl Drop[Whole] {
+    fn drop(self: Whole) -> () effects { io } { println_str(f"drop whole {self.count}"); }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let whole: Option[Whole] = None();
+    show("{\"count\": 1, \"part\": {\"name\": \"a\"}}", whole);
+    show("{\"count\": 0, \"part\": {\"name\": \"b\"}}", whole);
+    0
+}
+"#;
+    assert_lines(
+        &format!("{SHOW}{source}"),
+        &[
+            "{\"count\":1,\"part\":{\"name\":\"a\"}}",
+            "drop whole 1",
+            "drop part a",
+            "InvalidInput",
+        ],
+    );
+}
 
 /// JSON does not say which value of a repeated key counts.
 #[test]

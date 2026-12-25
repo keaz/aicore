@@ -43,6 +43,7 @@ Reference implementations:
 
 - Positive ADT roundtrip: `examples/data/serde_models.aic`
 - Compatibility negatives: `examples/data/serde_negative_cases.aic`
+- Texts that are refused: `examples/data/json_checked_decoding.aic`
 
 Pattern:
 

@@ -668,10 +668,20 @@ fn collect_invariant_specs(program: &ir::Program) -> BTreeMap<String, InvariantS
     specs
 }
 
+/// Prefix of the function that checks a struct invariant and builds the value.
+pub(crate) const INVARIANT_HELPER_PREFIX: &str = "__aic_invariant_ctor_";
+
+/// Prefix of the function that says whether a struct invariant holds.
+pub(crate) const INVARIANT_HOLDS_PREFIX: &str = "__aic_invariant_holds_";
+
 fn invariant_helper_name(struct_name: &str) -> String {
-    format!("__aic_invariant_ctor_{}", struct_name)
+    format!("{INVARIANT_HELPER_PREFIX}{struct_name}")
 }
 
+/// The functions for each struct with an invariant: one that checks it and
+/// builds the value, and one that only says whether it holds. Decoding calls
+/// the second one, because a text from outside must not cause a panic. An
+/// invariant that is proved needs no check, so there is no second function.
 fn build_invariant_helpers(
     program: &mut ir::Program,
     specs: &BTreeMap<String, InvariantSpec>,
@@ -700,19 +710,6 @@ fn build_invariant_helpers(
         };
         let ret_type = intern_type(program, &ret_repr, alloc);
 
-        let params = spec
-            .fields
-            .iter()
-            .map(|field| ir::Param {
-                symbol: ir::SymbolId(alloc.next_symbol()),
-                name: field.name.clone(),
-                attrs: Vec::new(),
-                ty: field.ty,
-                mutable_receiver: false,
-                span: field.span,
-            })
-            .collect::<Vec<_>>();
-
         let invariant_discharged =
             prove_invariant(&spec.fields, &spec.invariant, &program.types) == ProofState::True;
 
@@ -729,58 +726,102 @@ fn build_invariant_helpers(
             node: ir::NodeId(alloc.next_node()),
             kind: ir::ExprKind::StructInit {
                 name: spec.name.clone(),
-                fields: params
+                fields: spec
+                    .fields
                     .iter()
-                    .map(|param| {
+                    .map(|field| {
                         (
-                            param.name.clone(),
+                            field.name.clone(),
                             ir::Expr {
                                 node: ir::NodeId(alloc.next_moved_node()),
-                                kind: ir::ExprKind::Var(param.name.clone()),
-                                span: param.span,
+                                kind: ir::ExprKind::Var(field.name.clone()),
+                                span: field.span,
                             },
-                            param.span,
+                            field.span,
                         )
                     })
                     .collect::<Vec<_>>(),
             },
             span: spec.span,
         };
-
-        helpers.push(ir::Function {
-            symbol: ir::SymbolId(alloc.next_symbol()),
-            name: helper_name,
-            visibility: crate::ast::Visibility::Private,
-            attrs: Vec::new(),
-            is_async: false,
-            is_unsafe: false,
-            is_extern: false,
-            extern_abi: None,
-            is_intrinsic: false,
-            intrinsic_abi: None,
-            is_total: false,
-            is_const: false,
-            default_method: ir::DefaultMethod::None,
-            generics: spec.generics.clone(),
-            params,
+        helpers.push(invariant_function(
+            spec,
+            helper_name,
             ret_type,
-            effects: Vec::new(),
-            capabilities: Vec::new(),
-            requires: None,
-            ensures: None,
-            requires_clause_count: 0,
-            ensures_clause_count: 0,
-            body: ir::Block {
-                node: ir::NodeId(alloc.next_node()),
-                stmts,
-                tail: Some(Box::new(tail)),
-                span: spec.span,
-            },
-            span: spec.span,
-        });
+            stmts,
+            tail,
+            alloc,
+        ));
+
+        if !invariant_discharged {
+            let bool_type = intern_type(program, "Bool", alloc);
+            let holds = clone_expr(&spec.invariant, alloc);
+            helpers.push(invariant_function(
+                spec,
+                format!("{INVARIANT_HOLDS_PREFIX}{name}"),
+                bool_type,
+                Vec::new(),
+                holds,
+                alloc,
+            ));
+        }
     }
 
     helpers
+}
+
+/// A private function whose parameters are the fields of the struct.
+fn invariant_function(
+    spec: &InvariantSpec,
+    name: String,
+    ret_type: ir::TypeId,
+    stmts: Vec<ir::Stmt>,
+    tail: ir::Expr,
+    alloc: &mut IdAlloc,
+) -> ir::Function {
+    let params = spec
+        .fields
+        .iter()
+        .map(|field| ir::Param {
+            symbol: ir::SymbolId(alloc.next_symbol()),
+            name: field.name.clone(),
+            attrs: Vec::new(),
+            ty: field.ty,
+            mutable_receiver: false,
+            span: field.span,
+        })
+        .collect::<Vec<_>>();
+    ir::Function {
+        symbol: ir::SymbolId(alloc.next_symbol()),
+        name,
+        visibility: crate::ast::Visibility::Private,
+        attrs: Vec::new(),
+        is_async: false,
+        is_unsafe: false,
+        is_extern: false,
+        extern_abi: None,
+        is_intrinsic: false,
+        intrinsic_abi: None,
+        is_total: false,
+        is_const: false,
+        default_method: ir::DefaultMethod::None,
+        generics: spec.generics.clone(),
+        params,
+        ret_type,
+        effects: Vec::new(),
+        capabilities: Vec::new(),
+        requires: None,
+        ensures: None,
+        requires_clause_count: 0,
+        ensures_clause_count: 0,
+        body: ir::Block {
+            node: ir::NodeId(alloc.next_node()),
+            stmts,
+            tail: Some(Box::new(tail)),
+            span: spec.span,
+        },
+        span: spec.span,
+    }
 }
 
 fn rewrite_struct_inits_in_block(

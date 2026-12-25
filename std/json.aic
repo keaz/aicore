@@ -619,18 +619,30 @@ fn encode[T](value: T) -> Result[JsonValue, JsonError] {
     aic_json_serde_encode_intrinsic(value)
 }
 
-/// `decode_with` in `std.json`.
+/// `decode_with` in `std.json`: reads a value of type `T` from JSON. `marker` only names the type.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.json` and call `decode_with` with module-specific arguments.
+/// import std.json;
+///
+/// struct Range { low: Int, high: Int } invariant low <= high
+///
+/// fn main() -> Int {
+///     let marker: Option[Range] = None();
+///     match parse("{\"low\": 5, \"high\": 1}") {
+///         Ok(value) => match decode_with(value, marker) {
+///             Err(InvalidInput) => 0,
+///             _ => 1,
+///         },
+///         Err(_) => 1,
+///     }
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `MissingField` if a field is not there, `InvalidType` and `InvalidNumber` if a value has another
+/// form, and `InvalidInput` if the `invariant` of a struct is false, a key is in an object twice or
+/// the value is nested too deep. A type without a JSON form is `E1319` when the program is checked.
 fn decode_with[T](value: JsonValue, marker: Option[T]) -> Result[T, JsonError] {
     aic_json_serde_decode_intrinsic(value, marker)
 }

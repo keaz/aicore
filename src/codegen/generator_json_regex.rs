@@ -1794,6 +1794,7 @@ impl<'a> Generator<'a> {
             })
             .collect::<Vec<_>>();
         let value = self.build_struct_value(layout, &values, span, fctx)?;
+        let err_code = self.check_decoded_invariant(&value, &err_code, span, fctx)?;
         Some(ValueWithErr {
             value: self.temp_value(value, fctx),
             err_code,

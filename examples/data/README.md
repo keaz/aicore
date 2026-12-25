@@ -6,7 +6,7 @@ Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `st
 ## Index
 
 - Regex and text parsing: `log_parse_regex.aic`, `regex_capture_groups.aic`, `string_unicode_case_trim.aic`
-- JSON and config shaping: `config_json.aic`, `serde_models.aic`, `serde_negative_cases.aic`, `ingest_transform_emit.aic`
+- JSON and config shaping: `config_json.aic`, `serde_models.aic`, `serde_negative_cases.aic`, `json_checked_decoding.aic`, `ingest_transform_emit.aic`
 - URL and HTTP validation: `http_types.aic`, `url_http_negative_cases.aic`
 - Timestamp and byte workflows: `audit_timestamps.aic`, `time_utils.aic`, `bytes_api_roundtrip.aic`, `bytes_random_access.aic`, `net_bytes_pipeline.aic`
 - Collections and numeric helpers: `vec_algorithms.aic`, `vec_ops.aic`, `deque_workloads.aic`, `set_ops.aic`, `map_headers.aic`

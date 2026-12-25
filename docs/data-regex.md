@@ -124,11 +124,11 @@ Notes:
 
 - `MissingField` when required struct fields or enum keys are absent.
 - `InvalidType` for unknown enum tags or incompatible payload kinds.
-- `InvalidInput` for a key that is in an object twice and for a value that is nested too deep.
+- `InvalidInput` for a struct whose `invariant` is false, for a key that is in an object twice, and for a value that is nested too deep.
 
 ### Example
 
-See `examples/data/serde_models.aic`.
+See `examples/data/serde_models.aic` and `examples/data/json_checked_decoding.aic`.
 
 ## URL + HTTP Types (`std.url`, `std.http`) - DT-T4
 

@@ -1,0 +1,67 @@
+// A text from outside cannot make a value that the program could not build
+// itself: `decode_with` checks the `invariant` of each struct, and an object
+// with a key that is there twice is an error.
+//
+// Expected output:
+//   port 8080
+//   the range is refused
+//   the inner range is refused
+//   the repeated key is refused
+//   service name port
+//   42
+import std.io;
+import std.json;
+import std.string;
+
+struct PortRange {
+    first: Int,
+    last: Int,
+} invariant first > 0 && first <= last
+
+struct Service {
+    name: String,
+    ports: PortRange,
+}
+
+fn read[T](text: String, marker: Option[T]) -> Result[T, JsonError] {
+    decode_with(parse(text)?, marker)
+}
+
+fn is_refused[T](text: String, marker: Option[T]) -> Bool {
+    match read(text, marker) {
+        Err(InvalidInput) => true,
+        _ => false,
+    }
+}
+
+fn keys_of(text: String) -> Result[String, JsonError] {
+    Ok(join(object_keys(parse(text)?)?, " "))
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let range: Option[PortRange] = None;
+    match read("{\"first\": 8080, \"last\": 8090}", range) {
+        Ok(ports) => println_str(f"port {ports.first}"),
+        Err(_) => println_str("no range"),
+    };
+
+    if is_refused("{\"first\": 9000, \"last\": 8090}", range) {
+        println_str("the range is refused");
+    };
+    let service: Option[Service] = None;
+    if is_refused("{\"name\": \"web\", \"ports\": {\"first\": 0, \"last\": 1}}", service) {
+        println_str("the inner range is refused");
+    };
+    if is_refused("{\"first\": 1, \"last\": 2, \"last\": 3}", range) {
+        println_str("the repeated key is refused");
+    };
+
+    // `object_keys` gives the keys in the order of the text.
+    match keys_of("{\"service\": \"web\", \"name\": \"a\", \"port\": 1}") {
+        Ok(keys) => println_str(keys),
+        Err(_) => println_str("no object"),
+    };
+
+    println_int(42);
+    0
+}
