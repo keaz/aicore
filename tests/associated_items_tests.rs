@@ -526,7 +526,7 @@ fn main() -> Int { 0 }
             ("E1312", "Left::V }", "does not say which type"),
             ("E1258", "Left::V::[Int]", "'Int' does not implement 'Left'"),
             ("E1346", "T::V + Left", "no bound of 'T' has an item 'V'"),
-            ("E1258", "Left::V::[T]", "add the bound 'T: Left'"),
+            ("E1258", "Left::V::[T]", "add the bound to 'T' (`T: Left`)"),
         ],
     );
 }

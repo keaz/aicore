@@ -1,10 +1,10 @@
 module examples.core.trait_unsupported_members_invalid;
 
-// A trait block holds methods and constants. The parser rejects `type Output;`
-// (an associated type) with E1084 and goes on with the next member.
-// See examples/core/trait_members_workaround.aic for the supported form.
+// A trait declares an associated type without saying what it is. The parser
+// rejects `= Int` with E1084 and goes on with the next member. Each `impl` has
+// its own `type Output = ..;`, see examples/core/associated_types.aic.
 trait Shape[T] {
-    type Output;
+    type Output = Int;
     const SIDES: Int;
     fn area(self: T) -> Int {
         0

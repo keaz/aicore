@@ -1,0 +1,105 @@
+module examples.core.associated_types;
+
+import std.io;
+import std.traits;
+import std.vec;
+
+// Each type with this trait says what its items are.
+trait Shelf[S] {
+    type Item;
+    fn items(self: S) -> Vec[Self::Item];
+    fn first(self: S) -> Option[Self::Item] {
+        self.items().get(0)
+    }
+}
+
+struct Numbers {
+    start: Int,
+    end: Int,
+}
+
+impl Shelf[Numbers] {
+    type Item = Int;
+
+    fn items(self: Numbers) -> Vec[Int] {
+        let mut found: Vec[Int] = vec.new_vec();
+        for n in self.start..self.end {
+            found = vec.push(found, n);
+        };
+        found
+    }
+}
+
+struct Names {
+    text: String,
+}
+
+impl Shelf[Names] {
+    type Item = String;
+
+    fn items(self: Names) -> Vec[String] {
+        [self.text, "end"]
+    }
+}
+
+// The items of another shelf with their places.
+struct Numbered[S: Shelf] {
+    inner: S,
+}
+
+impl[S: Shelf] Shelf[Numbered[S]] {
+    type Item = (Int, S::Item);
+
+    fn items(self: Numbered[S]) -> Vec[(Int, S::Item)] {
+        let mut found: Vec[(Int, S::Item)] = vec.new_vec();
+        let mut place = 1;
+        for item in self.inner.items() {
+            found = vec.push(found, (place, item));
+            place = place + 1;
+        };
+        found
+    }
+}
+
+// `S::Item` is the item of the shelf that the caller has.
+fn last[S: Shelf](shelf: S, other: S::Item) -> S::Item {
+    let mut found = other;
+    for item in shelf.items() {
+        found = item;
+    };
+    found
+}
+
+// A bound of the associated type says what the function can do with an item.
+fn joined[S: Shelf](shelf: S) -> String where S::Item: Display {
+    let mut text = "";
+    for item in shelf.items() {
+        text = f"{text}<{item}>";
+    };
+    text
+}
+
+// `Item = Int` is for shelves of numbers only.
+fn sum[S: Shelf[Item = Int]](shelf: S) -> Int {
+    let mut total = 0;
+    for item in shelf.items() {
+        total = total + item;
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let numbers = Numbers {start: 3, end: 7};
+    println_str(joined(numbers));
+    println_str(joined(Names {text: "one"}));
+    println_str(last(Names {text: "two"}, "none"));
+    let pairs = Numbered {inner: numbers};
+    match pairs.first() {
+        Some(place, n) => println_int(place + n),
+        None => println_int(0),
+    };
+    let (place, n) = last(pairs, (0, 0));
+    let more: Numbers::Item = 14;
+    println_int(sum(numbers) + place + n + more);
+    0
+}

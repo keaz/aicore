@@ -1,0 +1,68 @@
+module examples.core.associated_types_invalid;
+
+trait Show[T] {
+    fn show(self: T) -> String;
+}
+
+trait Shelf[S] {
+    type Item;
+    fn first(self: S) -> Self::Item;
+}
+
+trait Box[B] {
+    type Item: Show;
+    fn open(self: B) -> Self::Item;
+}
+
+struct Numbers {
+    start: Int,
+}
+
+struct Names {
+    text: String,
+}
+
+impl Shelf[Numbers] {
+    type Item = Int;
+
+    fn first(self: Numbers) -> Int {
+        self.start
+    }
+}
+
+// The `impl` does not say what `Item` is (E1345).
+impl Shelf[Names] {
+    fn first(self: Names) -> String {
+        self.text
+    }
+}
+
+// `Item` needs the trait `Show`, which `Int` does not have (E1258).
+impl Box[Numbers] {
+    type Item = Int;
+
+    fn open(self: Numbers) -> Int {
+        self.start
+    }
+}
+
+// No bound of `S` has a type `Item` (E1346).
+fn unknown[S](shelf: S, other: S::Item) -> S::Item {
+    other
+}
+
+// Both bounds have a type `Item` (E1347). `Shelf[S]::Item` names one.
+fn either[S: Shelf + Box](shelf: S, other: S::Item) -> Int {
+    1
+}
+
+// Only a shelf of texts fits.
+fn text[S: Shelf[Item = String]](shelf: S) -> String {
+    shelf.first()
+}
+
+fn main() -> Int {
+    // The items of `Numbers` are of the type `Int` (E1348).
+    let word = text(Numbers {start: 1});
+    0
+}

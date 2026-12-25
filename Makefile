@@ -159,6 +159,7 @@ STD_AND_CLI_TESTS := \
 	generic_impl_tests \
 	user_effects_tests \
 	associated_items_tests \
+	associated_types_tests \
 	trait_method_tests \
 	work_dir_tests
 

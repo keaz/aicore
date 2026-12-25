@@ -52,8 +52,9 @@ examples/core/supertraits_invalid.aic E1259,E1349,E1350 # shows a missing `impl`
 examples/core/error_conversion_invalid.aic E1262,E1365 # shows `?` without an `impl IntoError` for the two error types, and an `impl` between two types of the language
 examples/core/generic_impls_invalid.aic E1351,E1352,E1353 # shows two `impl` blocks for one type, a type parameter that is not declared and a `Drop` for all types
 examples/core/associated_constants_invalid.aic E1345,E1346,E1347,E1348 # shows a constant without a value, one of another type, one that needs itself, one that no bound has and one that two bounds have
+examples/core/associated_types_invalid.aic E1258,E1345,E1346,E1347,E1348 # shows an `impl` without the type, a type without its bound, a path that no bound gives, one that two bounds give and another type than a bound asks for
 examples/core/trait_method_types_invalid.aic E1108,E1214,E2104 # shows another signature than that of the trait, a wrong argument of a generic trait method, and an ambiguous method
-examples/core/trait_unsupported_members_invalid.aic E1084 # shows an associated type, which a trait cannot have yet
+examples/core/trait_unsupported_members_invalid.aic E1084 # shows an associated type with a default type, which a trait cannot have
 examples/core/trait_default_methods_invalid.aic E1107,E1229,E1342 # shows errors about default bodies of trait methods
 examples/core/try_error_type_widening_invalid.aic E1262 # shows `?` on an error type that differs from the function's (widening, `dyn`)
 examples/core/unknown_attributes_invalid.aic E1376 # shows attributes that would do nothing: a misspelt `#[test]`, a test in an `impl` block

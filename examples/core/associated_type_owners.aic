@@ -1,0 +1,94 @@
+module examples.core.associated_type_owners;
+
+// An associated type can be a type with one owner. A generic function does not
+// know that, so `P::Item` follows the rules of a type parameter: it moves, and
+// `drop` runs once, where its last owner ends.
+//
+// Prints:
+//   use 1                 `with_two` has two leases
+//   drop 2                its locals, last one first
+//   drop 1
+//   drop 3                the first item of the loop
+//   found 4               the loop ends early; the result has lease 4
+//   drop 5                the leases that the loop did not reach
+//   drop 6
+//   drop 4                the result, at the end of `main`
+//   42                    printed by the `drop` of the first local
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"drop {self.id}");
+    }
+}
+
+struct Total {
+    sum: Int,
+}
+
+impl Drop[Total] {
+    fn drop(self: Total) -> () effects { io } capabilities { io } {
+        print_int(self.sum);
+    }
+}
+
+trait Pool[P] {
+    type Item;
+    fn open(self: P, id: Int) -> Self::Item;
+    fn number(item: Self::Item) -> Int;
+}
+
+struct Leases {
+    base: Int,
+}
+
+impl Pool[Leases] {
+    type Item = Lease;
+
+    fn open(self: Leases, id: Int) -> Lease {
+        Lease {id: self.base + id}
+    }
+
+    fn number(item: Lease) -> Int {
+        item.id
+    }
+}
+
+// A field with the type keeps the value, like every other owner.
+struct Held[P: Pool] {
+    item: P::Item,
+}
+
+fn with_two[P: Pool](pool: P) -> () effects { io } capabilities { io } {
+    let first: Held[P] = Held {item: pool.open(1)};
+    let second = pool.open(2);
+    println_str(f"use {P::number(first.item)}");
+}
+
+fn find[P: Pool](pool: P, wanted: Int) -> Option[P::Item] effects { io } capabilities { io } {
+    let items = [pool.open(3), pool.open(4), pool.open(5), pool.open(6)];
+    for item in items {
+        if P::number(item) == wanted {
+            println_str(f"found {wanted}");
+            return Some(item);
+        };
+    };
+    None
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let total = Total {sum: 42};
+    let pool = Leases {base: 0};
+    with_two(pool);
+    let found = find(pool, 4);
+    0
+}
