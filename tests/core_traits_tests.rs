@@ -565,7 +565,7 @@ fn types_without_a_trait_are_errors_that_name_the_reason() {
                 "'Out'",
                 "field 'Out.inner'",
                 "field 'In.f'",
-                "'Fn[Int, Int]' has no `Eq`",
+                "'Fn(Int) -> Int' has no `Eq`",
             ],
         ),
         (
@@ -649,7 +649,7 @@ fn types_without_a_trait_are_errors_that_name_the_reason() {
         (
             "import std.box; struct Call { run: Fn(Int) -> Int, next: Option[Box[Call]] }
             fn f(a: Call, b: Call) -> Bool { a == b }",
-            &["E1291", "field 'Call.run'", "'Fn[Int, Int]' has no `Eq`"],
+            &["E1291", "field 'Call.run'", "'Fn(Int) -> Int' has no `Eq`"],
         ),
         (
             "import std.box; struct Node { id: Int, next: Option[Box[Node]] }

@@ -641,6 +641,8 @@ pub fn mk() -> Int { 0 }
         let private = "mark 'shop.shapes.Secret' as `pub` or use it within module 'shop.shapes'.";
         let not_imported =
             "module 'shop.alone' declares 'Alone', but the program does not import it";
+        let effects = "known effects: io, fs, net, time, rand, env, proc, concurrency, panic, \
+                       diverge";
         for (ty, modules, message, help) in [
             ("User", vec![entry], "", ""),
             ("Vec[User]", vec![entry], "", ""),
@@ -654,6 +656,13 @@ pub fn mk() -> Int { 0 }
                 "type 'shop.shapes.Secret' is private and not accessible from this module",
                 private,
             ),
+            ("Fn(User) -> Int effects { io }", vec![entry], "", ""),
+            (
+                "Fn(User) -> Int effects { oi }",
+                vec![entry],
+                "unknown effect 'oi'",
+                effects,
+            ),
             ("Alone", vec![], "unknown type 'Alone'", not_imported),
             ("Usr", vec![], "unknown type 'Usr'", "did you mean 'User'?"),
         ] {
@@ -663,6 +672,9 @@ pub fn mk() -> Int { 0 }
             assert_eq!(report["ok"], message.is_empty(), "{ty}: {report:#}");
             assert_eq!(out.status.success(), message.is_empty(), "{ty}");
             assert_eq!(report["modules"], json!(modules), "{ty}");
+            if ty.starts_with("Fn(") && message.is_empty() {
+                assert_eq!(report["canonical"], ty);
+            }
             let diagnostics = report["diagnostics"].as_array().expect("diagnostics");
             let found = diagnostics.iter().map(|it| (&it["message"], &it["help"]));
             let expected = (json!(message), json!([help]));

@@ -6684,7 +6684,7 @@ fn flaky_connect() -> Result[Int, String] effects { rand } capabilities { rand  
     }
 }
 
-fn run_retry_int(config: RetryConfig, operation: Fn() -> Result[Int, String]) -> RetryResult[Int] effects { time, rand } capabilities { time, rand  } {
+fn run_retry_int(config: RetryConfig, operation: Fn() -> Result[Int, String] effects { rand }) -> RetryResult[Int] effects { time, rand } capabilities { time, rand  } {
     retry(config, operation)
 }
 
@@ -8207,7 +8207,7 @@ fn wait_for_zero_in_use(pool_ref: Pool[FakeConn], retries: Int) -> PoolStats eff
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
     let created = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn {
             id: prior + 1,
@@ -8305,7 +8305,7 @@ fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn {
             id: prior + 1,
@@ -8409,7 +8409,7 @@ fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         // Creating the replacement is slow, as is a pool manager on a loaded
         // machine. The second acquire must wait for it within its timeout.
@@ -8511,7 +8511,7 @@ fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         wait_ms(30);
         let prior = atomic_add(created, 1);
         Ok(FakeConn {
@@ -8608,7 +8608,7 @@ fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created = atomic_int(0);
     let gate = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         while atomic_load(gate) == 0 {
             wait_ms(1);
         };
@@ -9229,7 +9229,7 @@ struct FakeConn {
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn { id: prior + 1 })
     };
@@ -21862,7 +21862,7 @@ fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let created: AtomicInt = atomic_int(0);
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn {
             id: prior + 1,

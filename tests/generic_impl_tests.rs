@@ -557,12 +557,12 @@ fn main() -> Int { 0 }
             (
                 "E1258",
                 "b.sent()",
-                "type 'Fn[Int, Int]' does not satisfy trait bound 'T: Send'",
+                "type 'Fn(Int) -> Int' does not satisfy trait bound 'T: Send'",
             ),
             (
                 "E1258",
                 "start(b)",
-                "type 'Boxed[Fn[Int, Int]]' does not satisfy trait bound 'T: Job'",
+                "type 'Boxed[Fn(Int) -> Int]' does not satisfy trait bound 'T: Job'",
             ),
             (
                 "E1258",
@@ -801,7 +801,7 @@ fn main() -> Int { 0 }
         format!("{block} 'Sq' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Sq] {{ .. }}`"),
         format!("{block} 'Sq' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Sq] {{ .. }}`"),
         format!("{block} 'Stack[Stack[Sq]]' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Stack[Stack[Sq]]] {{ .. }}`"),
-        "`impl[T: Eq] Mark[Stack[T]]` is for 'Stack[NoEq]' when 'NoEq' has `Eq`: field 'NoEq.f': 'Fn[Int, Int]' has no `Eq`; or write `impl Mark[Stack[NoEq]];`".to_string(),
+        "`impl[T: Eq] Mark[Stack[T]]` is for 'Stack[NoEq]' when 'NoEq' has `Eq`: field 'NoEq.f': 'Fn(Int) -> Int' has no `Eq`; or write `impl Mark[Stack[NoEq]];`".to_string(),
         "add `impl Mark[Int];`, or use a type that implements 'Mark'".to_string(),
         "add `impl Shape[Int] { .. }`, or use a type that implements 'Shape'".to_string(),
         format!("{block} 'Stack[U]' when 'U' has `Shape`: add the bound to 'U' (`U: Shape`)"),

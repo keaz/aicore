@@ -1,0 +1,461 @@
+//! Effects in function types, `Fn(Int) -> Int effects { io }`, and effect variables,
+//! `fn apply[effect E](..)`: which function value fits where, what a call of one
+//! needs, and what the errors and their fixes say.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use aicore::diagnostics::Diagnostic;
+use aicore::driver::{run_frontend, run_on_compiler_stack};
+use aicore::formatter::format_source;
+use tempfile::{tempdir, TempDir};
+
+const PRELUDE: &str = "import std.concurrent;
+import std.fs;
+import std.io;
+import std.panic;
+import std.vec;
+type Hook = Fn(Int) -> Int effects { io };
+struct Button { on_click: Hook, count: Int }
+struct Holder[T] { item: T }
+enum Action[T] { Run(T), Named { f: T }, Nothing }
+enum Fixed { Go(Hook), Stop }
+fn plain(x: Int) -> Int { x }
+fn shout(x: Int) -> Int effects { io } capabilities { io } { print_int(x); x }
+fn pure_only(f: Fn(Int) -> Int) -> Int { f(1) }
+fn apply[effect E](x: Int, f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(x) }
+fn main() -> Int { 0 }
+";
+
+fn write_program(source: &str) -> (TempDir, PathBuf) {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write program");
+    (dir, file)
+}
+
+fn diagnostics(source: &str) -> Vec<Diagnostic> {
+    let (_dir, file) = write_program(source);
+    let front = run_on_compiler_stack("function effects", move || run_frontend(&file));
+    let front = front.expect("start the checker").expect("run the checker");
+    front.diagnostics
+}
+
+/// The errors of a program with the lines `code` after [`PRELUDE`].
+fn errors(code: &str) -> Vec<String> {
+    let found = diagnostics(&format!("{PRELUDE}{code}\n")).into_iter();
+    found
+        .filter(Diagnostic::is_error)
+        .map(|it| format!("{} {}", it.code, it.message))
+        .collect()
+}
+
+/// Each line is a program of its own with the codes before the `:`.
+fn assert_codes(lines: &str) {
+    for line in lines.lines().map(str::trim).filter(|it| !it.is_empty()) {
+        let (codes, code) = line.split_once(": ").expect("codes before the program");
+        let found = errors(code);
+        let mut found_codes: Vec<_> = found.iter().map(|it| &it[..5]).collect();
+        found_codes.sort_unstable();
+        found_codes.dedup();
+        let expected: Vec<_> = codes.split(' ').filter(|it| *it != "ok").collect();
+        assert_eq!(found_codes, expected, "{code}: {found:#?}");
+    }
+}
+
+fn aic(args: &[&str], file: &Path) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    command.args(args).arg(file).output().expect("run aic")
+}
+
+#[test]
+fn a_function_value_has_the_effects_of_its_type() {
+    assert_codes(
+        "ok: fn f() -> Int { pure_only(plain) + pure_only(|x| x + 1) }
+        E2016: fn f() -> Int { pure_only(shout) }
+        E2016: fn f() -> Int { pure_only(|x| { print_int(x); x }) }
+        E2016: fn f() -> Int { let g: Fn(Int) -> Int = shout; 1 }
+        E2016: fn f() -> Int { let mut g = plain; g = shout; 1 }
+        E2016: fn f() -> Fn(Int) -> Int { shout }
+        E2016: fn f(c: Bool) -> Fn(Int) -> Int { if c { return shout; }; plain }
+        E2016: struct Quiet { run: Fn(Int) -> Int } fn f() -> Quiet { Quiet { run: shout } }
+        E2016: enum Quiet { Run(Fn(Int) -> Int) } fn f() -> Quiet { Run(shout) }
+        E2016: fn f() -> Int { let g = |x: Int| -> Fn(Int) -> Int { |y: Int| { print_int(y); x + y } }; 1 }
+        E2016: fn f() -> Int { pure_only(|x| { panic(\"no\"); x }) }
+        E2016: fn f() -> Int { pure_only(|x| loop {}) }
+        E1351: trait Name[T] { fn n(self: T) -> Int; } impl Name[Fn() -> Int] { fn n(self: Fn() -> Int) -> Int { 1 } } impl Name[Fn() -> Int effects { io }] { fn n(self: Fn() -> Int effects { io }) -> Int { 2 } }",
+    );
+}
+
+#[test]
+fn the_effects_count_where_the_value_is_called() {
+    assert_codes(
+        "ok: fn f() -> Hook { |x| { print_int(x); x } }
+        ok: fn f() -> Int { let g = |x: Int| { print_int(x); x }; 1 }
+        E2001 E2009: fn f() -> Int { let g = |x: Int| { print_int(x); x }; g(1) }
+        E2001 E2009: fn f(b: Button) -> Int { let g = b.on_click; g(b.count) }
+        E2001 E2009: fn f(b: Button) -> Int { b.on_click(b.count) }
+        E2001 E2009: fn f(hooks: Vec[Hook]) -> Int { hooks[0](1) }
+        E2001 E2009: fn f() -> Int { let g = |x: Int| { |y: Int| { print_int(y); x + y } }; g(1)(2) }
+        E2009: fn f(g: Hook) -> Int effects { io } { g(1) }
+        ok: fn f(g: Hook) -> Int effects { io } capabilities { io } { g(1) }
+        ok: fn f(g: Fn(Int) -> Bool, x: Int) -> Int requires g(x) { x }
+        E2001 E2002: fn f(g: Fn(Int) -> Bool effects { io }, x: Int) -> Int requires g(x) { x }
+        E2013: total fn f(g: Fn(Int) -> Int) -> Int { g(1) }",
+    );
+}
+
+#[test]
+fn a_conversion_and_a_derived_trait_run_no_method_with_effects() {
+    let traits = "struct Low { n: Int }
+struct High { n: Int }
+trait Make[T] { fn made[effect E](n: Int, f: Fn(Int) -> Int effects { E }) -> Int effects { E }; }
+impl Make[Low] { fn made[effect X](n: Int, f: Fn(Int) -> Int effects { X }) -> Int effects { X } { f(n) } }
+";
+    for (expected, code) in [
+        ("E1108", "#[derive(Debug)] struct All { low: Low } impl Debug[Low] { fn debug(self: Low) -> String effects { io } { print_int(self.n); \"low\" } }"),
+        ("E1108", "impl IntoError[Low, High] { fn into_error(self: Low) -> High effects { io } { print_int(self.n); High { n: 1 } } }"),
+        ("", "fn f[T: Make]() -> Int { T::made(1, |x| x + 1) + Low::made(2, plain) }"),
+        ("E2001 E2009", "fn f[T: Make]() -> Int { T::made(1, shout) }"),
+        ("E2001 E2009", "fn f() -> Int { Low::made(1, shout) }"),
+    ] {
+        let source = format!("import std.traits;\n{PRELUDE}{traits}{code}\n");
+        let found = diagnostics(&source).into_iter().filter(Diagnostic::is_error);
+        let mut codes: Vec<_> = found.map(|it| it.code).collect();
+        codes.sort_unstable();
+        codes.dedup();
+        assert_eq!(codes.join(" "), expected, "{code}");
+    }
+}
+
+#[test]
+fn fewer_effects_fit_for_a_value_but_not_inside_of_a_type() {
+    assert_codes(
+        "ok: fn f() -> Hook { plain }
+        ok: fn f() -> Button { Button { on_click: |x| x, count: 1 } }
+        ok: fn f() -> Option[Hook] { Some(|x| x) }
+        ok: fn f() -> Option[Option[Hook]] { Some(Some(plain)) }
+        ok: fn f() -> Holder[Hook] { Holder { item: plain } }
+        ok: fn f() -> Action[Hook] { Run(plain) }
+        ok: fn f() -> Action[Hook] { Named { f: plain } }
+        ok: fn f() -> Fixed { Go(plain) }
+        ok: fn f() -> (Hook, Int) { (plain, 1) }
+        ok: fn f() -> Vec[Hook] { [plain, |x| x + 1, shout] }
+        ok: fn f() -> Result[Vec[Hook], Int] { Ok([plain]) }
+        ok: fn f(c: Bool) -> Option[Hook] { if c { Some(plain) } else { None } }
+        ok: fn f(c: Int) -> Hook { match c { 0 => plain, 1 => |x| x, _ => shout } }
+        ok: fn g(h: Ref[Hook]) -> Int { 1 } fn f() -> Int { g(&plain) }
+        E2016: fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Hook] { v }
+        E2016: fn f(v: Vec[Hook]) -> Vec[Fn(Int) -> Int] { v }
+        E2016: fn f(c: Bool) -> Int { let v = if c { Some(plain) } else { Some(shout) }; 1 }
+        E2016: fn g(h: Fn(Fn() -> Int) -> Int) -> Int { 1 } fn f(h: Fn(Fn() -> Int effects { io }) -> Int) -> Int { g(h) }
+        E2016: fn g(h: Fn() -> Hook) -> Int { 1 } fn f(h: Fn() -> Fn(Int) -> Int) -> Int { g(h) }",
+    );
+    // The paths of a branch have all effects together.
+    assert_codes(
+        "E2001 E2009: fn f(c: Bool) -> Int { let g = if c { plain } else { shout }; g(1) }
+        E2001 E2009: fn f() -> Int { let fs = [plain, shout]; fs[0](1) }",
+    );
+}
+
+#[test]
+fn an_effect_variable_has_the_effects_of_the_arguments() {
+    let functions = "fn both[effect E](a: Option[Fn() -> Int effects { E }], b: Option[Fn() -> Int effects { E }]) -> Int { 1 }
+        fn compose[A, B, C, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> C effects { F }) -> (Fn(A) -> C effects { E, F }) { |x| g(f(x)) }
+        fn repeat[effect E](n: Int, f: Fn(Int) -> Int effects { E }) -> Int effects { E } { if n == 0 { 0 } else { f(n) + repeat(n - 1, f) } }
+        trait Source[T] { fn each[effect E](self: T, f: Fn(Int) -> Int effects { E }) -> Int effects { E }; }
+        impl Source[Int] { fn each[effect X](self: Int, f: Fn(Int) -> Int effects { X }) -> Int effects { X } { f(self) } }
+        fn all_of[S: Source, effect E](s: S, f: Fn(Int) -> Int effects { E }) -> Int effects { E } { s.each(f) }";
+    let functions = functions.replace('\n', " ");
+    let programs = "ok: fn f() -> Int { apply(1, plain) + apply(2, |x| x) + repeat(3, plain) }
+        E2001 E2009: fn f() -> Int { apply(1, shout) }
+        E2001 E2009: fn f() -> Int { repeat(1, shout) }
+        ok: fn f() -> Int { compose(plain, |x| x > 1)(1); 1 }
+        E2001 E2009: fn f() -> Int { compose(shout, |x| x > 1)(1); 1 }
+        ok: fn f() -> Int { let g = compose(shout, plain); 1 }
+        ok: fn f() -> Int { all_of(1, plain) + 2.each(|x| x) }
+        E2001 E2009: fn f() -> Int { all_of(1, shout) }
+        E2001 E2009: fn f() -> Int { 2.each(shout) }
+        E2001: fn f[effect E](g: Fn() -> Int effects { E }) -> Int { g() }
+        ok: fn f[effect E](g: Fn() -> Int effects { E }) -> (Fn() -> Int effects { E }) { || g() }
+        E2017: fn f(a: Option[Fn() -> Int effects { io }], b: Option[Fn() -> Int]) -> Int { both(a, b) }
+        ok: fn f(a: Option[Fn() -> Int effects { io }]) -> Int { both(a, a) + both(a, Some(|| 1)) }
+        E2017: fn f(a: Option[Fn() -> Int]) -> Int { both(a, Some(|| shout(1))) }
+        ok: fn f(v: Vec[Int]) -> Int { vec.fold_vec(v, 0, |a, b| a + b) }
+        E2001 E2009: fn f(v: Vec[Int]) -> Int { vec.fold_vec(v, 0, |a, b| { print_int(b); a + b }) }
+        E2001 E2009: fn f(o: Option[Int]) -> Int { o.unwrap_or_else(|| shout(1)) }
+        ok: fn f() -> Bool { panic.catch(|| { panic(\"no\"); 1 }).is_ok() }
+        E2001 E2009: fn f() -> Bool { panic.catch(|| { print_int(1); 1 }).is_ok() }
+        ok: fn f() -> Bool effects { concurrency } capabilities { concurrency } { try_spawn(|| { panic(\"no\"); 1 }).is_ok() }
+        E2001 E2009: fn f() -> Bool effects { concurrency } capabilities { concurrency } { try_spawn(|| shout(1)).is_ok() }
+        E1282: fn f() -> Int { let g = apply; 1 }
+        E1108: impl Source[Bool] { fn each(self: Bool, f: Fn(Int) -> Int) -> Int { f(1) } }
+        E1108: impl Source[Bool] { fn each[effect X](self: Bool, f: Fn(Int) -> Int effects { X }) -> Int effects { X, io } capabilities { io } { print_int(1); f(1) } }";
+    let programs: Vec<_> = programs
+        .lines()
+        .map(|line| line.replacen(": ", &format!(": {functions} "), 1))
+        .collect();
+    assert_codes(&programs.join("\n"));
+}
+
+#[test]
+fn effect_variables_have_their_places() {
+    assert_codes(
+        "E2019: fn f() -> Int { let g = |x: Int| -> Int effects { io } { x }; 1 }
+        E2019: struct S[effect E] { f: Fn() -> Int }
+        E2019: trait T[effect E] { fn f(self: Self) -> Int; }
+        E2019: type F[effect E] = Fn() -> Int;
+        E2019: fn f[effect E](g: Fn() -> Int effects { E }) -> Int effects { E } capabilities { E } { g() }
+        E2020: fn f[effect E](x: Int) -> Int effects { E } { x }
+        E2022: fn f[effect io](g: Fn() -> Int effects { io }) -> Int effects { io } { g() }
+        E2003: fn f(g: Fn() -> Int effects { nothing }) -> Int { 1 }
+        E2004: fn f(g: Fn() -> Int effects { io, io }) -> Int { 1 }
+        ok: fn f[effect](x: effect) -> effect { x }",
+    );
+    // A clause after the return type is the one of the function.
+    let maker =
+        "fn make() -> Fn(Int) -> Int effects { io } capabilities { io } { print_int(1); plain }
+        fn use_it() -> Int { let g = make(); g(1) }";
+    let found = errors(maker);
+    let has = |text: &str| assert!(found.iter().any(|it| it.contains(text)), "{found:#?}");
+    has("calling 'make' requires undeclared effects: io");
+    assert!(
+        !found.iter().any(|it| it.contains("calling 'g'")),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn an_effect_mismatch_says_where_to_allow_the_effects() {
+    let help = |code: &str| {
+        let found = diagnostics(&format!("{PRELUDE}{code}\n"));
+        let found = found.into_iter().find(|it| it.code == "E2016");
+        found.unwrap_or_else(|| panic!("no E2016: {code}")).help
+    };
+    for (code, expected) in [
+        (
+            "fn f() -> Int { pure_only(shout) }",
+            "allow the effects in the declaration of 'pure_only': `f: Fn(Int) -> Int effects { io }`",
+        ),
+        (
+            "fn f() -> Fn(Int) -> Int { shout }",
+            "allow the effects in the result: `fn f(..) -> (Fn(Int) -> Int effects { io })`; without the parentheses the clause would belong to 'f'",
+        ),
+        (
+            "fn f() -> Int { let g = |x: Int| -> Fn(Int) -> Int { shout }; 1 }",
+            "allow the effects in the result: `|..| -> (Fn(Int) -> Int effects { io })`",
+        ),
+        (
+            "struct Quiet { run: Fn(Int) -> Int } fn f() -> Quiet { Quiet { run: shout } }",
+            "allow the effects in the declaration of 'Quiet': `run: Fn(Int) -> Int effects { io }`",
+        ),
+        (
+            "fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Hook] { v }",
+            "the effects inside of a type must be equal, because the value there is not converted",
+        ),
+    ] {
+        let found = help(code);
+        assert!(found.iter().any(|it| it == expected), "{code}: {found:#?}");
+    }
+}
+
+#[test]
+fn fixes_write_the_effects_into_the_type_and_then_into_the_clause() {
+    let source = "import std.fs;
+import std.io;
+fn run(f: Fn() -> Int) -> Int { f() }
+fn both() -> Int effects { fs, io } capabilities { fs, io } {
+    let print: Fn() -> Int = || { print_int(1); 1 };
+    let is_there = run(|| if exists(\"x\") { 1 } else { 0 });
+    run(print) + is_there
+}
+fn main() -> Int { 0 }
+";
+    let (_dir, file) = write_program(source);
+    for _ in 0..3 {
+        let output = aic(&["diag", "apply-fixes"], &file);
+        assert!(
+            output.status.code().is_some_and(|code| code < 2),
+            "{output:?}"
+        );
+    }
+    let fixed = std::fs::read_to_string(&file).expect("read the fixed program");
+    let run = "fn run(f: Fn() -> Int effects { fs, io }) -> Int effects { fs, io } capabilities { fs, io } { f() }";
+    assert!(fixed.contains(run), "{fixed}");
+    let print = "let print: Fn() -> Int effects { io } = ||";
+    assert!(fixed.contains(print), "{fixed}");
+    let output = aic(&["check"], &file);
+    assert!(output.status.success(), "{output:?}\n{fixed}");
+}
+
+#[test]
+fn a_function_named_like_one_of_std_needs_its_capability() {
+    // `std.proc` has a `run`, and a closure type by an alias can be called.
+    let found = errors("fn run(f: Hook) -> Int effects { io } { f(1) }");
+    let expected = "E2009 function 'run' requires capability 'io' via call path run -> f";
+    assert_eq!(found, [expected]);
+}
+
+#[test]
+fn a_checked_program_with_effects_in_types_runs() {
+    let program = "fn id[T](x: T) -> T { x }
+fn first[T](v: Vec[T]) -> Option[T] { vec.get(v, 0) }
+fn make(n: Int) -> Hook { |x| { print_int(n + x); x } }
+fn pick(c: Bool) -> Hook { if c { plain } else { shout } }
+fn compose[A, B, C, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> C effects { F }) -> (Fn(A) -> C effects { E, F }) { |x| g(f(x)) }
+fn click(b: Button) -> Int effects { io } capabilities { io } { let act = b.on_click; act(b.count) }
+fn try_main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let hooks: Vec[Hook] = [plain, shout, |x| x + 100];
+    let mut total = 0;
+    for hook in hooks { total = total + hook(3); };
+    print_int(total);
+    print_int(match first(hooks) { Some(hook) => hook(7), None => 0 });
+    print_int(id(plain)(1) + id(shout)(5) + pick(true)(20));
+    print_int(click(Button { on_click: plain, count: 4 }) + click(Button { on_click: shout, count: 6 }));
+    print_int(compose(plain, make(1000))(3));
+    let wide: Holder[Hook] = Holder { item: plain };
+    let narrow: Holder[Fn(Int) -> Int] = Holder { item: plain };
+    print_int((wide.item)(30) + (narrow.item)(3));
+    let action: Action[Hook] = Run(plain);
+    match action { Run(run) => print_int(run(50)), _ => () };
+    print_int(panic.catch(|| { print_int(9); if total > 0 { panic(\"no\") }; 1 }).unwrap_or(-1));
+    match try_spawn(|| shout(77) + 1) {
+        Ok(task) => print_int(join(task).unwrap_or(-2)),
+        Err(_) => print_int(-3),
+    };
+    0
+}
+";
+    let source = format!("{PRELUDE}{program}")
+        .replace("fn main() -> Int { 0 }", "")
+        .replace("fn try_main()", "fn main()");
+    let (_dir, file) = write_program(&source);
+    let output = aic(&["run"], &file);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let printed: Vec<_> = stdout.split_whitespace().collect();
+    let expected = "3 109 7 5 26 6 10 1003 3 33 50 9 -1 77 78";
+    assert_eq!(printed.join(" "), expected, "{output:?}");
+}
+
+/// Traits with an associated type that is a function, for the lines of
+/// [`an_associated_type_keeps_its_effects`].
+const SOURCES: &str = "trait Source[S] { type Item; fn get(self: S) -> Self::Item; }
+struct Quiet { n: Int }
+struct Loud { n: Int }
+impl Source[Quiet] {
+    type Item = Fn(Int) -> Int;
+    fn get(self: Quiet) -> Self::Item { let n = self.n; |x| x + n }
+}
+impl Source[Loud] {
+    type Item = Fn(Int) -> Int effects { io };
+    fn get(self: Loud) -> (Fn(Int) -> Int effects { io }) { let n = self.n; |x| { print_int(x + n); x + n } }
+}
+fn call_quiet[S: Source[Item = Fn(Int) -> Int]](s: S) -> Int { let f = s.get(); f(1) }
+fn call_loud[S: Source[Item = Fn(Int) -> Int effects { io }]](s: S) -> Int effects { io } capabilities { io } {
+    let f = s.get();
+    f(1)
+}
+fn call_any[S: Source[Item = Fn(Int) -> T effects { E }], T, effect E](s: S) -> T effects { E } { let f = s.get(); f(1) }
+fn hand_over[S: Source, T, effect E](s: S, g: Fn(S::Item) -> T effects { E }) -> T effects { E } { g(s.get()) }
+fn item_of[S: Source](s: S) -> S::Item { s.get() }
+fn both[S: Source[Item = Fn(Int) -> Int effects { E }], effect E](s: S, g: Fn(Fn(Int) -> Int effects { E }) -> Int) -> Int effects { E } { g(s.get()) }
+trait Runner[R] { fn go[S: Source[Item = Fn(Int) -> Int effects { E }], effect E](self: R, s: S) -> Int effects { E }; }
+impl Runner[Quiet] {
+    fn go[S: Source[Item = Fn(Int) -> Int effects { E }], effect E](self: Quiet, s: S) -> Int effects { E } { let f = s.get(); f(self.n) }
+}
+";
+
+#[test]
+fn an_associated_type_keeps_its_effects() {
+    for line in "ok: fn f() -> Int { call_quiet(Quiet { n: 1 }) + call_any(Quiet { n: 1 }) }
+        E1348: fn f() -> Int { call_quiet(Loud { n: 1 }) }
+        E1348: fn f() -> Int effects { io } capabilities { io } { call_loud(Quiet { n: 1 }) }
+        E2001 E2009: fn f() -> Int { let g = Loud { n: 1 }.get(); g(1) }
+        E2001 E2009: fn f() -> Int { let g = item_of(Loud { n: 1 }); g(1) }
+        E2001 E2009: fn f() -> Int { call_any(Loud { n: 1 }) }
+        ok: fn f() -> Int effects { io } capabilities { io } { call_any(Loud { n: 1 }) }
+        ok: fn f() -> Int { hand_over(Quiet { n: 1 }, |g| g(1)) }
+        E2001 E2009: fn f() -> Int { hand_over(Loud { n: 1 }, |g| g(1)) }
+        ok: fn f() -> Int { hand_over(Loud { n: 1 }, |g| 1) }
+        E2001 E2009: fn f[R: Runner](r: R) -> Int { r.go(Quiet { n: 1 }) + r.go(Loud { n: 1 }) }
+        ok: fn f[R: Runner](r: R) -> Int { r.go(Quiet { n: 1 }) }
+        E2016: struct Late { n: Int } impl Source[Late] { type Item = Fn(Int) -> Int; fn get(self: Late) -> Self::Item { shout } }
+        E1108: struct Late { n: Int } impl Source[Late] { type Item = Hook; fn get(self: Late) -> Fn(Int) -> Int { plain } }"
+        .lines()
+    {
+        let (codes, code) = line.trim().split_once(": ").expect("codes");
+        assert_codes(&format!("{codes}: {}{code}", SOURCES.replace('\n', " ")));
+    }
+
+    let of_impl = "struct Late { n: Int } impl Source[Late] { type Item = Fn(Int) -> Int; fn get(self: Late) -> Self::Item { shout } }";
+    let found = diagnostics(&format!("{PRELUDE}{SOURCES}{of_impl}\n"));
+    let help = found
+        .iter()
+        .find(|it| it.code == "E2016")
+        .map(|it| &it.help[..]);
+    let expected =
+        "allow the effects in the associated type: `type Item = Fn(Int) -> Int effects { io };`";
+    assert_eq!(help, Some(&[expected.to_string()][..]), "{found:#?}");
+
+    let two_values = "fn f() -> Int { both(Quiet { n: 1 }, |g: Hook| 1) }";
+    let found = errors(&format!("{SOURCES}{two_values}"));
+    assert!(found.iter().any(|it| it.starts_with("E2017")), "{found:#?}");
+    assert!(
+        !found.iter().any(|it| it.starts_with("E1348")),
+        "{found:#?}"
+    );
+
+    let program = "fn main() -> Int effects { io } capabilities { io } {
+    print_int(call_quiet(Quiet { n: 10 }) + call_any(Quiet { n: 20 }));
+    print_int(call_loud(Loud { n: 30 }) + call_any(Loud { n: 40 }));
+    print_int(hand_over(Loud { n: 50 }, |g| g(1)) + item_of(Loud { n: 60 })(1));
+    print_int(Quiet { n: 5 }.go(Loud { n: 70 }));
+    0
+}
+";
+    let source = format!("{PRELUDE}{SOURCES}{program}").replace("fn main() -> Int { 0 }", "");
+    let (_dir, file) = write_program(&source);
+    let output = aic(&["run"], &file);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let printed: Vec<_> = stdout.split_whitespace().collect();
+    let expected = "32 31 41 72 51 61 112 75 75";
+    assert_eq!(printed.join(" "), expected, "{output:?}");
+}
+
+#[test]
+fn the_call_validator_fills_effect_variables() {
+    let dir = tempdir().expect("tempdir");
+    let package = "[package]\nname = \"calls\"\nmain = \"src/main.aic\"\n";
+    std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
+    std::fs::create_dir(dir.path().join("src")).expect("create src");
+    std::fs::write(dir.path().join("src/main.aic"), PRELUDE).expect("write program");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    command
+        .args(["validate-call", "apply", "--project"])
+        .arg(dir.path());
+    command.args(["--arg", "Int", "--arg", "Fn(Int) -> Int effects { io }"]);
+    let output = command.output().expect("run aic");
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).expect("an answer");
+    assert_eq!(answer["ok"], true, "{answer:#}");
+    let resolved = &answer["resolved"];
+    let signature = "fn apply(x: Int, f: Fn(Int) -> Int effects { io }) -> Int";
+    assert_eq!(resolved["signature"], signature);
+    assert_eq!(resolved["effects"], serde_json::json!(["io"]));
+}
+
+#[test]
+fn the_formatter_keeps_effects_and_parentheses() {
+    let source = "fn compose[A, B, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> (Fn() -> Int effects { F }) effects { E }) -> (Fn(A) -> Int effects { E, F }) {
+    |x| g(f(x))()
+}
+
+fn make() -> Fn(Int) -> Int effects { io } capabilities { io } {
+    |x| x
+}
+";
+    let (program, errors) = aicore::parser::parse(source, "main.aic");
+    assert!(errors.is_empty(), "{errors:#?}");
+    let ir = aicore::ir_builder::build(&program.expect("a program"));
+    assert_eq!(aicore::formatter::format_program(&ir), source);
+    assert_eq!(format_source(source, "main.aic").expect("format"), source);
+}

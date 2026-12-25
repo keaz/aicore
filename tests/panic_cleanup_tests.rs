@@ -39,7 +39,7 @@ fn lease(id: Int) -> Lease { Lease { id: id } }
 fn look(l: Lease, n: Int) -> Int { l.id + fail(n) }
 fn keep(l: Lease, n: Int) -> Int { (vec.vec_of(l)).len + fail(n) }
 
-fn run(work: Fn() -> Int) -> () effects { io, concurrency } capabilities { io, concurrency } {
+fn run(work: Fn() -> Int effects { io, concurrency }) -> () effects { io, concurrency } capabilities { io, concurrency } {
     match try_spawn(work) {
         Ok(task) => match join_value(task) {
             Ok(value) => println_str(f"value {value}"),

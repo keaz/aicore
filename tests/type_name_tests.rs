@@ -423,9 +423,12 @@ fn a_program_without_equal_names_stays_as_it_is() {
 }
 
 /// These examples and projects declare a `Task`, `Box` or `Response`, or have two
-/// modules with the same names. The invalid one has effects that do not exist, and
-/// the compiler leaves them out after the error.
-const WITH_EQUAL_NAMES: [&str; 7] = [
+/// modules with the same names. `user_effects` has effects that do not exist, and
+/// the compiler leaves them out after the error. The effect variables of
+/// `effect_polymorphism` get names of their own.
+const WITH_EQUAL_NAMES: [&str; 9] = [
+    "core/effect_polymorphism.aic",
+    "core/effect_polymorphism_invalid.aic",
     "core/element_references.aic",
     "core/equal_type_names/",
     "core/generic_argument_inference.aic",

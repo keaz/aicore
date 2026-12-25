@@ -7225,7 +7225,7 @@ fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         source.contains(
-            "fn async_serve(\n    listener: TcpListener,\n    max_bytes: Int,\n    accept_timeout_ms: Int,\n    io_timeout_ms: Int,\n    handler: Fn(Request) -> ResponseView,\n) -> Result[Int, ServerError] effects { net, concurrency } {\n    match net.async_accept(listener, accept_timeout_ms) {\n        Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),\n        Err(err) => Err(http_server_net_error_to_server_error(err)),\n    }"
+            "fn async_serve[effect E](\n    listener: TcpListener,\n    max_bytes: Int,\n    accept_timeout_ms: Int,\n    io_timeout_ms: Int,\n    handler: Fn(Request) -> ResponseView effects { panic, E },\n) -> Result[Int, ServerError] effects { net, concurrency, E } {\n    match net.async_accept(listener, accept_timeout_ms) {\n        Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),\n        Err(err) => Err(http_server_net_error_to_server_error(err)),\n    }"
         ),
         "std/http_server.aic must expose async_serve over the async accept path and map net failures into ServerError"
     );
@@ -7662,9 +7662,11 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains("struct AtomicInt {"));
     assert!(source.contains("struct AtomicBool {"));
     assert!(source.contains("struct ThreadLocal[T] {"));
-    assert!(source.contains("fn scoped[T](f: Fn(Scope) -> T) -> T effects { concurrency }"));
     assert!(source.contains(
-        "fn scope_spawn[T](scope: Scope, f: Fn() -> T) -> Task[T] effects { concurrency }"
+        "fn scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E }"
+    ));
+    assert!(source.contains(
+        "fn scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
     ));
     assert!(source.contains("fn arc_new[T](value: T) -> Arc[T] effects { concurrency }"));
     assert!(source.contains("fn arc_clone[T](a: Arc[T]) -> Arc[T] effects { concurrency }"));
@@ -7696,7 +7698,7 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         "fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency }"
     ));
     assert!(source
-        .contains("fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency }"));
+        .contains("fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E }"));
     assert!(source.contains("fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency }"));
     assert!(
         source.contains("fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }")
@@ -8887,7 +8889,7 @@ fn unit_std_pool_public_apis_are_present() {
     assert!(source.contains("struct Pool[T] {"));
     assert!(source.contains("struct PooledConn[T] {"));
     assert!(source.contains("struct PoolStats {"));
-    assert!(source.contains("fn new_pool[T]("));
+    assert!(source.contains("fn new_pool[T, effect E]("));
     assert!(source.contains(
         "fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency }"
     ));

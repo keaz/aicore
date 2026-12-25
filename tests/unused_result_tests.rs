@@ -34,7 +34,7 @@ fn checked(x: Int) -> Result[Int, String] { if x > 0 { Ok(x) } else { Err("low")
 fn read(count: Ref[Count]) -> Int { count.n }
 fn reset(count: RefMut[Count]) -> Int { count.n = 0; 0 }
 fn visit(page: Page) -> Int { map.insert(page.hits, "a", 1); 1 }
-fn apply(f: Fn(Int) -> Int) -> Int { f(1) }
+fn apply[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 fn text_of(value: dyn Show) -> String { value.show() }
 fn lease(id: Int) -> Lease { Lease { id: id } }
 fn nothing(x: Int) -> () { }

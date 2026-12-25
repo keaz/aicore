@@ -1259,7 +1259,8 @@ impl<'g> Generator<'g> {
 /// skipped.
 fn broken_lookahead_rule(grammar: &Grammar, tokens: &[GenToken]) -> Option<&'static str> {
     let ends_type_name = |token: &GenToken| {
-        token.innermost(grammar) == "module_path" && token.rule_at(grammar, 1) == "type_np"
+        token.innermost(grammar) == "module_path"
+            && ["type_np", "return_type"].contains(&token.rule_at(grammar, 1))
     };
     for (i, token) in tokens.iter().enumerate() {
         // L1: a cast type that ends in a name, followed by `<`.
