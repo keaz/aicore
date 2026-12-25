@@ -69,7 +69,7 @@ fn option_addr_score(result: Result[String, NetError]) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -77,11 +77,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let nodelay_ok = option_bool_score(
@@ -137,20 +137,6 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(err) => bool_to_int(is_invalid_input(err)),
         _ => 0,
     };
-    // A second name for the listener, of the wrong type.
-    let not_a_stream = TcpStream { handle: listener.handle };
-    let wrong_handle_ok = match tcp_set_nodelay(not_a_stream, true) {
-        Err(err) => bool_to_int(is_invalid_input(err)),
-        _ => 0,
-    };
-    let wrong_peer_ok = match tcp_peer_addr(not_a_stream) {
-        Err(err) => bool_to_int(is_invalid_input(err)),
-        _ => 0,
-    };
-    let wrong_shutdown_ok = match tcp_shutdown(not_a_stream) {
-        Err(err) => bool_to_int(is_invalid_input(err)),
-        _ => 0,
-    };
 
     let close_ok = match tcp_close(client) {
         Ok(_) => 1,
@@ -176,11 +162,8 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         + shutdown_both_ok
         + invalid_size_ok
         + invalid_keepalive_ok
-        + wrong_handle_ok
-        + wrong_peer_ok
-        + wrong_shutdown_ok
         + close_ok
-        == 19
+        == 16
     {
         print_int(42);
     } else {

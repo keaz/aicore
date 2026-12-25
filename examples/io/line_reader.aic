@@ -9,13 +9,6 @@ fn ok_bool(v: Result[Bool, FsError]) -> Int {
     }
 }
 
-fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
-    match v {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
-    }
-}
-
 fn line_len(v: Result[Option[String], FsError]) -> Int {
     match v {
         Ok(value) => match value {
@@ -37,11 +30,11 @@ fn at_eof(v: Result[Option[String], FsError]) -> Int {
 }
 
 fn main() -> Int effects { io, fs } capabilities { io, fs } {
-    let writer = unwrap_handle(open_write("lines.txt"));
+    let Ok(writer) = open_write("lines.txt") else { return 1; };
     let wrote = ok_bool(file_write_str(writer, "alpha\nbeta\ngamma"));
     let closed_writer = ok_bool(file_close(writer));
 
-    let reader = unwrap_handle(open_read("lines.txt"));
+    let Ok(reader) = open_read("lines.txt") else { return 1; };
     let l1 = line_len(file_read_line(reader));
     let l2 = line_len(file_read_line(reader));
     let l3 = line_len(file_read_line(reader));

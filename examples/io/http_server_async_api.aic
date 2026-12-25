@@ -31,7 +31,7 @@ fn request_ok(req: Request) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match http_server.listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -40,11 +40,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let client1 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server1 = match http_server.async_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let sent1 = match tcp_send(
         client1,
@@ -78,7 +78,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let client2 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let sent2 = match tcp_send(
         client2,

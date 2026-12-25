@@ -1,4 +1,5 @@
 import std.io;
+import std.net;
 import std.tls;
 import std.string;
 import std.vec;
@@ -76,8 +77,16 @@ fn pinning_policy_scaffold(
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let probe = TlsStream { handle: 9999 };
-    let evaluated = match pinning_policy_scaffold(probe, "example.com", "") {
+    // A program has the address of its server here. Nobody listens at this one any more, so
+    // the connect ends with an error and there is no certificate to look at.
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else { return 1; };
+    let Ok(addr) = tcp_local_addr(listener) else { return 1; };
+    let _closed = tcp_close(listener);
+    let checked = match tls_connect_addr(addr, default_tls_config(), 100) {
+        Ok(stream) => pinning_policy_scaffold(stream, "example.com", ""),
+        Err(err) => Err(err),
+    };
+    let evaluated = match checked {
         Ok(value) => bool_to_int(value),
         Err(err) => if metadata_fallback_ok(err) { 1 } else { 0 },
     };

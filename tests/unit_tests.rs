@@ -4656,8 +4656,8 @@ fn unit_std_net_tcp_stream_adapter_delegates_to_tcp_byte_apis() {
         "std/net.aic must expose TcpStream handle wrapper"
     );
     assert!(
-        net_source.contains("fn tcp_stream(handle: Int) -> TcpStream"),
-        "std/net.aic must expose tcp_stream adapter constructor"
+        !net_source.contains("fn tcp_stream(handle: Int) -> TcpStream"),
+        "std/net.aic must not make a connection out of a number"
     );
     assert!(
         net_source.contains("fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }"),
@@ -6318,10 +6318,10 @@ fn unit_tls_async_support_contract_and_example_coverage_are_aligned() {
         "std TLS API docs must document the typed no-backend fallback contract"
     );
     assert!(
-        example.contains("tls_async_cancel_int(")
+        example.contains("tls_async_cancel_string(")
             && example.contains("tls_async_poll_string(")
-            && example.contains("tls_async_wait_many_int(")
-            && example.contains("tls_async_wait_any_string("),
+            && example.contains("tls_async_wait_many_string(")
+            && example.contains("tls_async_wait_any_int("),
         "TLS async example must exercise the lifecycle helper surface in CI"
     );
     assert!(
@@ -7195,13 +7195,13 @@ fn unit_std_http_server_public_apis_delegate_to_runtime_intrinsics() {
     );
     assert!(
         source.contains(
-            "fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {\n    net.async_accept_submit(listener, timeout_ms)"
+            "fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {\n    net.async_accept_submit(listener, timeout_ms)"
         ),
         "std/http_server.aic must expose async_accept_submit over the runtime-backed net async accept API"
     );
     assert!(
         source.contains(
-            "fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {\n    match net.async_wait_int(op, timeout_ms) {\n        Ok(handle) => Ok(net.tcp_stream(handle)),"
+            "fn async_accept_wait(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {\n    net.async_wait_accept(op, timeout_ms)"
         ),
         "std/http_server.aic must expose async_accept_wait over the runtime-backed net async wait API"
     );
@@ -7738,19 +7738,19 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains(
         "fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]"
     ));
-    assert!(source.contains("fn store_payload_for_channel_u32[T]("));
+    assert!(source.contains("pub(crate) fn store_payload_for_channel_u32[T]("));
     assert!(source
         .contains(") -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }"));
-    assert!(source.contains("fn take_payload_string_u32("));
+    assert!(source.contains("pub(crate) fn take_payload_string_u32("));
     assert!(source.contains("payload_id: ConcurrencyPayloadIdU32,"));
-    assert!(source.contains("fn take_payload_for_channel_u32[T]("));
+    assert!(source.contains("pub(crate) fn take_payload_for_channel_u32[T]("));
     assert!(source.contains(
-        "fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }"
+        "pub(crate) fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }"
     ));
     assert!(source.contains(
-        "fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }"
+        "pub(crate) fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency }"
     ));
-    assert!(source.contains("fn take_payload_for_channel[T]("));
+    assert!(source.contains("pub(crate) fn take_payload_for_channel[T]("));
     assert!(source.contains("fn guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]"));
     assert!(source.contains(
         "intrinsic fn aic_conc_payload_store_value_intrinsic[T](payload: T) -> Result[Int, ConcurrencyError] effects { concurrency };"
@@ -8296,6 +8296,66 @@ import std.http_server;
 import std.router;
 import std.numeric;
 
+fn processes(first: ProcHandle, second: ProcHandle) -> () effects { proc } capabilities { proc } {
+    let _wait = wait(first);
+    let _kill = kill(second);
+}
+
+fn sockets(listener: TcpListener, stream: TcpStream, socket: UdpSocket) -> () effects { net } capabilities { net } {
+    let _local = tcp_local_addr(stream);
+    let _accept = tcp_accept(listener, 1);
+    let _send = tcp_send(stream, bytes.from_string("ping"));
+    let _recv = tcp_recv(stream, 16, 1);
+    let _close = tcp_close(stream);
+    let _udp_local = udp_local_addr(socket);
+    let _udp_send = udp_send_to(socket, "127.0.0.1:9", bytes.from_string("ping"));
+    let _udp_recv = udp_recv_from(socket, 16, 1);
+    let _udp_close = udp_close(socket);
+}
+
+fn server(listener: TcpListener, stream: TcpStream) -> () effects { net, concurrency } capabilities { net, concurrency } {
+    let _srv_accept = http_server.accept(listener, 1);
+    let _srv_read = http_server.read_request(stream, 1024, 1);
+    let _srv_write = http_server.write_response(stream, http_server.text_response(200, "ok"));
+    let _srv_async_wait = match http_server.async_accept_submit(listener, 1) {
+        Ok(op) => http_server.async_accept_wait(op, 1),
+        Err(err) => Err(err),
+    };
+    let _srv_async_accept = http_server.async_accept(listener, 1);
+    let _srv_async_read = http_server.async_read_request(stream, 1024, 1);
+    let _srv_async_write = http_server.async_write_response(stream, http_server.text_response(204, ""));
+    let _srv_async_serve = http_server.async_serve(listener, 1024, 1, 1, |req| -> ResponseView {
+        http_server.text_response(200, req.path)
+    });
+    let _srv_close = http_server.close(stream);
+}
+
+fn tasks(first: Task[Int], second: Task[Int], third: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let _poll_value_task: Result[Option[Int], ConcurrencyError] = poll_value_task(first);
+    let _timeout_task = timeout_task(first, 1);
+    let _cancel_task = cancel_task(second);
+    let _cancel_value_task = cancel_value_task::[Int](third);
+    let _first = select_first(vec.vec_of(first), 1);
+    let _join_task = join_task(first);
+}
+
+fn channels() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let ch = channel_int(2)?;
+    let _send = send_int(ch, 1, 1);
+    let _recv = recv_int(ch, 1);
+    let _close_chan = close_channel(ch);
+    let m = mutex_int(0)?;
+    let _lock = lock_int(m, 1);
+    let _unlock = unlock_int(m, 1);
+    let _close_mutex = close_mutex(m);
+    Ok(1)
+}
+
+fn routes(r: Router) -> () {
+    let _router_match = router.match_route(r, "GET", "/health");
+    let _router_add = router.add(r, "GET", "/health", 1);
+}
+
 fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } capabilities { io, fs, net, time, rand, env, proc, concurrency } {
     let _exists = exists("foo.txt");
     let _read = read_text("foo.txt");
@@ -8352,45 +8412,20 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _ext = extension(_path_join);
     let _abs = is_abs(_path_join);
     let _spawn = proc.spawn("echo smoke");
-    let _wait = wait(ProcHandle { handle: 1 });
-    let _kill = kill(ProcHandle { handle: 1 });
     let _run = run("echo smoke");
     let _pipe = pipe("echo smoke", "cat");
     let _listen = tcp_listen("127.0.0.1:0");
-    let _local = tcp_local_addr(TcpStream { handle: 1 });
-    let _accept = tcp_accept(TcpListener { handle: 1 }, 1);
     let _connect = tcp_connect("127.0.0.1:80", 1);
-    let _send = tcp_send(TcpStream { handle: 1 }, bytes.from_string("ping"));
-    let _recv = tcp_recv(TcpStream { handle: 1 }, 16, 1);
-    let _close = tcp_close(TcpStream { handle: 1 });
     let _udp = udp_bind("127.0.0.1:0");
-    let _udp_local = udp_local_addr(UdpSocket { handle: 1 });
-    let _udp_send = udp_send_to(UdpSocket { handle: 1 }, "127.0.0.1:9", bytes.from_string("ping"));
-    let _udp_recv = udp_recv_from(UdpSocket { handle: 1 }, 16, 1);
-    let _udp_close = udp_close(UdpSocket { handle: 1 });
     let _dns = dns_lookup("localhost");
     let _dns_all = dns_lookup_all("localhost");
     let _dns_rev = dns_reverse("127.0.0.1");
     let _srv_listen = http_server.listen("127.0.0.1:0");
-    let _srv_accept = http_server.accept(TcpListener { handle: 1 }, 1);
-    let _srv_read = http_server.read_request(TcpStream { handle: 1 }, 1024, 1);
     let _srv_resp = http_server.text_response(200, "ok");
-    let _srv_write = http_server.write_response(TcpStream { handle: 1 }, _srv_resp);
-    let _srv_close = http_server.close(TcpStream { handle: 1 });
     let _srv_json = http_server.json_response(200, "{\"ok\":true}");
     let _srv_err = http_server.error_response(500, "boom");
     let _srv_hdr = http_server.header(_srv_json, "content-type");
-    let _srv_async_accept_submit = http_server.async_accept_submit(TcpListener { handle: 1 }, 1);
-    let _srv_async_accept_wait = http_server.async_accept_wait(AsyncIntOp { handle: 1 }, 1);
-    let _srv_async_accept = http_server.async_accept(TcpListener { handle: 1 }, 1);
-    let _srv_async_read = http_server.async_read_request(TcpStream { handle: 1 }, 1024, 1);
-    let _srv_async_write = http_server.async_write_response(TcpStream { handle: 1 }, http_server.text_response(204, ""));
-    let _srv_async_serve = http_server.async_serve(TcpListener { handle: 1 }, 1024, 1, 1, |req| -> ResponseView {
-        http_server.text_response(200, req.path)
-    });
     let _router_new = router.new_router();
-    let _router_add = router.add(Router { handle: 1 }, "GET", "/health", 1);
-    let _router_match = router.match_route(Router { handle: 1 }, "GET", "/health");
     let _ts = now_ms();
     let _mono = monotonic_ms();
     let _deadline = deadline_after_ms(5);
@@ -8402,21 +8437,7 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _rr = random_range(1, 5);
     let _rb = random_bool();
     let _spawn_task = spawn_task(21, 1);
-    let _join_task = join_task(Task { handle: 1 });
-    let _poll_value_task: Result[Option[Int], ConcurrencyError] = poll_value_task(Task { handle: 1 });
-    let _timeout_task = timeout_task(Task { handle: 1 }, 1);
-    let _cancel_task = cancel_task(Task { handle: 1 });
-    let _cancel_value_task = cancel_value_task::[Int](Task { handle: 1 });
     let _group = spawn_group(vec.vec_of(21), 1);
-    let _first = select_first(vec.vec_of(Task { handle: 1 }), 1);
-    let _chan = channel_int(2);
-    let _send = send_int(IntChannel { handle: 1 }, 1, 1);
-    let _recv = recv_int(IntChannel { handle: 1 }, 1);
-    let _close_chan = close_channel(IntChannel { handle: 1 });
-    let _mutex = mutex_int(0);
-    let _lock = lock_int(IntMutex { handle: 1 }, 1);
-    let _unlock = unlock_int(IntMutex { handle: 1 }, 1);
-    let _close_mutex = close_mutex(IntMutex { handle: 1 });
     let _gm = new_mutex(vec.vec_of(1));
     let _glock = lock(_gm);
     let _grw = new_rwlock(vec.vec_of(1));
@@ -8723,9 +8744,12 @@ struct Payload {
     file: FileHandle,
 }
 
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let payload = Payload { file: FileHandle { handle: 1 } };
-    let _task: Task[Payload] = spawn(|| -> Payload { payload });
+fn run(file: FileHandle) -> Int effects { concurrency } capabilities { concurrency } {
+    let _task: Task[Payload] = spawn(|| -> Payload { Payload { file: file } });
+    0
+}
+
+fn main() -> Int {
     0
 }
 "#,
@@ -8761,10 +8785,14 @@ fn unit_std_concurrency_send_rejects_non_send_payload() {
 import std.concurrent;
 import std.fs;
 
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
+fn run(file: FileHandle) -> Int effects { concurrency } capabilities { concurrency } {
     let pair: (Sender[FileHandle], Receiver[FileHandle]) = buffered_channel(1);
     let tx = pair.0;
-    let _sent = send(tx, FileHandle { handle: 2 });
+    let _sent = send(tx, file);
+    0
+}
+
+fn main() -> Int {
     0
 }
 "#,
@@ -8797,9 +8825,12 @@ struct Payload {
     file: FileHandle,
 }
 
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let shared: Arc[Payload] = Arc { handle: 1 };
+fn run(shared: Arc[Payload]) -> Int effects { concurrency } capabilities { concurrency } {
     let _task: Task[Arc[Payload]] = spawn(|| -> Arc[Payload] { shared });
+    0
+}
+
+fn main() -> Int {
     0
 }
 "#,
@@ -8936,7 +8967,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     );
     let pool: Pool[Conn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let stats0 = pool_stats(pool);
@@ -9035,25 +9066,11 @@ fn unit_deprecated_std_concurrency_apis_emit_migration_hints() {
         r#"module app.main;
 import std.concurrent;
 
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
-fn unwrap_mutex(v: Result[IntMutex, ConcurrencyError]) -> IntMutex {
-    match v {
-        Ok(m) => m,
-        Err(_) => IntMutex { handle: 0 },
-    }
-}
-
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let ch = unwrap_channel(channel_int(1));
+    let Ok(ch) = channel_int(1) else { return 1; };
     let _sent = send_int(ch, 7, 1000);
     let _recv = recv_int(ch, 1000);
-    let m = unwrap_mutex(mutex_int(1));
+    let Ok(m) = mutex_int(1) else { return 1; };
     let v = lock_int(m, 1000);
     let _released = match v {
         Ok(value) => unlock_int(m, value + 1),
@@ -9146,7 +9163,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     // reported.
     fs::write(
         &main,
-        "module app.main;\nimport std.concurrent;\n\nfn main() -> Int effects { concurrency } capabilities { concurrency } {\n    bytes_channel().0.handle\n}\n",
+        "module app.main;\nimport std.concurrent;\n\nfn main() -> Int effects { concurrency } capabilities { concurrency } {\n    let _ends = bytes_channel();\n    0\n}\n",
     )
     .expect("write main");
     let out = run_frontend(&main).expect("frontend");
@@ -9164,7 +9181,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
     for call in [
         "try_spawn(|| -> Fn() -> Int { || -> Int { 1 } })",
         "try_spawn_named(\"task\", || -> Fn() -> Int { || -> Int { 1 } })",
-        "try_scope_spawn(Scope { handle: 1 }, || -> Fn() -> Int { || -> Int { 1 } })",
+        "try_scoped(|scope: Scope| -> Int { let _task = try_scope_spawn(scope, || -> Fn() -> Int { || -> Int { 1 } }); 0 })",
     ] {
         fs::write(
             &main,

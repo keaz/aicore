@@ -93,6 +93,7 @@ examples/verify/loops_and_recursion_invalid.aic E4012,E4013 # shows clauses of l
 examples/verify/old_and_quantifiers_invalid.aic E4003,E4010,E4014 # shows wrong uses of `old` and of quantifiers
 examples/verify/must_end_invalid.aic E1277,E2025,E2026 # shows the ways to lose a value with `#[must_end(..)]`
 examples/verify/must_end_list_invalid.aic E1360,E2027 # shows wrong `#[must_end(..)]` attributes
+examples/verify/forged_handles_invalid.aic E2102 # shows the ways to make a file, a socket or a longer vector by hand
 examples/verify/conn_states_invalid.aic E1214 # shows calls in the wrong state of a connection
 examples/verify/conn_protocol_invalid.aic E1277,E2025 # shows a connection that is used after its end or never closed
 examples/verify/qv_contract_proof_fail.aic E4002 # shows a contract the verifier disproves

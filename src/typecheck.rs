@@ -54,6 +54,7 @@ mod quantifiers;
 mod references;
 mod refinements;
 mod states;
+mod std_fields;
 mod struct_values;
 mod supertraits;
 mod trait_methods;
@@ -4261,9 +4262,7 @@ impl<'a> Checker<'a> {
         span: crate::span::Span,
     ) -> Diagnostic {
         if is_std_module_name(owner_module) {
-            let message = format!("{kind} '{item}' is internal to `std`");
-            return Diagnostic::error("E2102", message, self.file, span)
-                .with_help("use one of the public functions of the module");
+            return self.std_item_diagnostic(kind, item, span);
         }
         let owner_package = self.package_of_module(owner_module).unwrap_or("<unknown>");
         let current_package = self.current_package().unwrap_or("<unknown>");
@@ -4331,6 +4330,9 @@ impl<'a> Checker<'a> {
         visibility: Visibility,
         span: crate::span::Span,
     ) -> Diagnostic {
+        if is_std_module_name(owner_module) {
+            return self.std_field_diagnostic(struct_name, field, span);
+        }
         if self.crate_item_outside_package(owner_module, visibility) {
             return self.crate_boundary_diagnostic(
                 "field",
@@ -10816,6 +10818,10 @@ impl<'a> Checker<'a> {
                     return "<?>".to_string();
                 };
 
+                if let Some(ty) = self.refuse_std_literal(name, &info, expr, expected_ty) {
+                    return ty;
+                }
+
                 let generic_set = info.generics.iter().cloned().collect::<BTreeSet<_>>();
                 let mut generic_bindings = if let Some(expected) = expected_ty {
                     let expected_norm = self.normalize_type(expected);
@@ -11073,6 +11079,9 @@ impl<'a> Checker<'a> {
                     rendered = crate::ast::render_field_access(&rendered, deref, name);
                     let change = format!("cannot assign to '{rendered}'");
                     if self.refuse_change_of_part(&normalized, change, *span) {
+                        return None;
+                    }
+                    if self.refuse_length_change(&normalized, name, &rendered, *span) {
                         return None;
                     }
                     current = field_ty;
@@ -13907,18 +13916,18 @@ impl<'a> Checker<'a> {
                         .unwrap_or(Visibility::Public);
                     if !self.field_is_accessible_from_current(&struct_info.module, field_visibility)
                     {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "E1245",
-                                format!(
-                                    "field '{}.{}' is not visible in this module",
-                                    name, field.name
-                                ),
-                                self.file,
-                                field.pattern.span,
-                            )
-                            .with_help("destructure only fields visible from this module"),
-                        );
+                        let span = field.pattern.span;
+                        let hidden = if is_std_module_name(&struct_info.module) {
+                            self.std_field_diagnostic(name, &field.name, span)
+                        } else {
+                            let message = format!(
+                                "field '{}.{}' is not visible in this module",
+                                name, field.name
+                            );
+                            Diagnostic::error("E1245", message, self.file, span)
+                                .with_help("destructure only fields visible from this module")
+                        };
+                        self.diagnostics.push(hidden);
                         self.check_pattern(&field.pattern, "<?>", locals, bound_names);
                         continue;
                     }
@@ -16786,6 +16795,7 @@ impl<'a> Checker<'a> {
                     | "TcpListener"
                     | "TcpConnection"
                     | "ProcessHandle"
+                    | "AsyncAcceptOp"
                     | "AsyncIntOp"
                     | "AsyncStringOp"
                     | "ByteBuffer"
@@ -17540,6 +17550,7 @@ fn await_bridge_submit_type(ty: &str) -> Option<String> {
     let ok = args[0].trim();
     let err = args[1].trim();
     match (ok, err) {
+        ("AsyncAcceptOp", "NetError") => Some("Result[TcpStream, NetError]".to_string()),
         ("AsyncIntOp", "NetError") => Some("Result[Int, NetError]".to_string()),
         ("AsyncStringOp", "NetError") => Some("Result[Bytes, NetError]".to_string()),
         ("AsyncIntOp", "TlsError") => Some("Result[Int, TlsError]".to_string()),
@@ -21110,6 +21121,10 @@ fn top() -> () effects { io } {
         assert_eq!(
             await_bridge_submit_type("Result[AsyncIntOp, NetError]"),
             Some("Result[Int, NetError]".to_string())
+        );
+        assert_eq!(
+            await_bridge_submit_type("Result[AsyncAcceptOp, NetError]"),
+            Some("Result[TcpStream, NetError]".to_string())
         );
         assert_eq!(
             await_bridge_submit_type("Result[AsyncStringOp, NetError]"),

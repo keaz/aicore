@@ -58,19 +58,19 @@ fn router_err_code(err: RouterError) -> Int {
 fn main() -> Int effects { env, io } capabilities { env, io } {
     let router0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router {handle: 0},
+        Err(_) => return 1,
     };
     let router1 = match add(router0, "GET", "/health", 1) {
         Ok(value) => value,
-        Err(_) => Router {handle: 0},
+        Err(_) => return 1,
     };
     let router2 = match add(router1, "GET", "/users/:id", 2) {
         Ok(value) => value,
-        Err(_) => Router {handle: 0},
+        Err(_) => return 1,
     };
     let router3 = match add(router2, "GET", "/assets/*", 3) {
         Ok(value) => value,
-        Err(_) => Router {handle: 0},
+        Err(_) => return 1,
     };
 
     let check_health = expect_route(match_route(router3, "GET", "/health"), 1, "", "");
@@ -80,7 +80,7 @@ fn main() -> Int effects { env, io } capabilities { env, io } {
 
     let ordered0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router {handle: 0},
+        Err(_) => return 1,
     };
     // `add_route` leaves the router with its owner, also when it refuses the route.
     let added = match add_route(ordered0, "GET", "/users/*", 10) {

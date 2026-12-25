@@ -59,6 +59,7 @@ const PRELUDE_TYPES: &[&str] = &["Async", "Option", "Ref", "RefMut", "Result", "
 /// The other types of `std` that the compiler finds by their name, besides the
 /// handle types of [`crate::ownership`].
 const KNOWN_TYPES: &[&str] = &[
+    "AsyncAcceptOp",
     "AsyncFsBoolOp",
     "AsyncFsBytesOp",
     "AsyncFsTextOp",

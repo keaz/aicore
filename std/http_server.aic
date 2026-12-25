@@ -101,10 +101,10 @@ struct RequestBodyStep {
 
 /// `ResponseBodyWriter` tracks deterministic fixed-length streaming response writes.
 struct ResponseBodyWriter {
-    conn: Int,
-    timeout_ms: Int,
-    expected_bytes: Int,
-    sent_bytes: Int,
+    pub(crate) conn: Int,
+    pub(crate) timeout_ms: Int,
+    pub(crate) expected_bytes: Int,
+    pub(crate) sent_bytes: Int,
 }
 
 /// `aic_http_server_listen_intrinsic` in `std.http_server`.
@@ -554,7 +554,7 @@ fn finish_streaming_response(writer: ResponseBodyWriter) -> Result[Int, ServerEr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {
     net.async_accept_submit(listener, timeout_ms)
 }
 
@@ -570,11 +570,8 @@ fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIn
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_wait(op: AsyncIntOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
-    match net.async_wait_int(op, timeout_ms) {
-        Ok(handle) => Ok(net.tcp_stream(handle)),
-        Err(err) => Err(err),
-    }
+fn async_accept_wait(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    net.async_wait_accept(op, timeout_ms)
 }
 
 /// `async_accept` in `std.http_server`.

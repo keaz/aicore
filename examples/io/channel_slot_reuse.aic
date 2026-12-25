@@ -80,7 +80,7 @@ fn pool_cycles(cycles: Int) -> Bool effects { concurrency } capabilities { concu
         destroy_cb,
     ) {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return false,
     };
     let mut acquired = 0;
     let mut i = 0;

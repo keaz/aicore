@@ -4,8 +4,8 @@ import std.net;
 import std.proc;
 
 fn main() -> Int effects { net, proc, env } capabilities { net, proc, env } {
-    let tcp = TcpStream { handle: 10 };
-    let udp = UdpSocket { handle: 11 };
+    let Ok(tcp) = net.tcp_connect("127.0.0.1:8080", 100) else { return 0; };
+    let Ok(udp) = net.udp_bind("127.0.0.1:0") else { return 0; };
 
     let _tcp_closed = net.tcp_close(tcp);
     let _udp_closed = net.udp_close(udp);

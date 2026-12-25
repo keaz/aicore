@@ -10,14 +10,14 @@ fn bool_to_int(value: Bool) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
         Err(_) => "",
     };
 
-    let mut accept_ops: Vec[AsyncIntOp] = vec.new_vec();
+    let mut accept_ops: Vec[AsyncAcceptOp] = vec.new_vec();
     let mut i = 0;
     while i < 4 {
         accept_ops = match async_accept_submit(listener, 2000) {
@@ -41,8 +41,8 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 4 {
         servers = match vec.get(accept_ops, i) {
-            Some(op) => match async_wait_int(op, 2000) {
-                Ok(id) => vec.push(servers, tcp_stream(id)),
+            Some(op) => match async_wait_accept(op, 2000) {
+                Ok(stream) => vec.push(servers, stream),
                 Err(_) => servers,
             },
             None => servers,

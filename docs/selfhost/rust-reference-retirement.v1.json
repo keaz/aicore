@@ -208,6 +208,7 @@
         "src/typecheck/references.rs",
         "src/typecheck/refinements.rs",
         "src/typecheck/states.rs",
+        "src/typecheck/std_fields.rs",
         "src/typecheck/struct_values.rs",
         "src/typecheck/supertraits.rs",
         "src/typecheck/trait_methods.rs",

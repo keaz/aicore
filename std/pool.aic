@@ -56,7 +56,7 @@ struct PoolConfig {
 /// // Use `Pool` through `std.pool` APIs.
 /// ```
 struct Pool[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `PooledConn` is a `struct` in `std.pool`.
@@ -66,7 +66,7 @@ struct Pool[T] {
 /// // Use `PooledConn` through `std.pool` APIs.
 /// ```
 struct PooledConn[T] {
-    handle: Int,
+    pub(crate) handle: Int,
     value: T,
 }
 
@@ -757,7 +757,7 @@ fn pop_idle_entry[T](state: PoolState[T]) -> (PoolState[T], Option[PoolEntry[T]]
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_acquire[T, effect E](
+pub(crate) fn pool_state_acquire[T, effect E](
     request_handle: Int,
     state: PoolState[T],
     config: PoolConfig,
@@ -1041,7 +1041,7 @@ fn pool_state_close_all[T, effect E](state: PoolState[T], destroy: Fn(T) -> () e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_handle_request[T, effect E](
+pub(crate) fn pool_handle_request[T, effect E](
     request_handle: Int,
     state: PoolState[T],
     req: PoolRequest[T],
@@ -1128,7 +1128,7 @@ fn pool_handle_request[T, effect E](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_manager_loop[T, effect E](
+pub(crate) fn pool_manager_loop[T, effect E](
     request_handle: Int,
     req_rx: Receiver[PoolRequest[T]],
     guard: Mutex[Int],

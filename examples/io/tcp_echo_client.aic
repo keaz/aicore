@@ -7,7 +7,7 @@ import std.bytes;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -16,11 +16,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let sent = match tcp_send(client, bytes.from_string("hello")) {

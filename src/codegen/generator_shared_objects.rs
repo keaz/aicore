@@ -65,7 +65,9 @@ pub(super) fn counted_handle(ty: &LType) -> Option<CountedHandle> {
         "Task" | "AsyncFsBoolOp" | "AsyncFsBytesOp" | "AsyncFsTextOp" => {
             ("aic_rt_conc_task_retain", "aic_rt_conc_task_end")
         }
-        "AsyncIntOp" | "AsyncStringOp" => ("aic_rt_async_op_retain", "aic_rt_async_op_end"),
+        "AsyncAcceptOp" | "AsyncIntOp" | "AsyncStringOp" => {
+            ("aic_rt_async_op_retain", "aic_rt_async_op_end")
+        }
         "AtomicInt" => (
             "aic_rt_conc_atomic_int_retain",
             "aic_rt_conc_atomic_int_end",

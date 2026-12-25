@@ -2,15 +2,8 @@ import std.concurrent;
 import std.io;
 import std.vec;
 
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
 fn run() -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    let legacy = unwrap_channel(channel_int(1));
+    let legacy = channel_int(1)?;
     let legacy_send = match send_int(legacy, 11, 1000) {
         Ok(_) => 1,
         Err(_) => 0,

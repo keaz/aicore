@@ -23,7 +23,7 @@ fn digest_matches_hex(digest_hex: String, expected_hex: String) -> Bool {
 fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, net, concurrency, env, proc  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -31,11 +31,11 @@ fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, 
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let send_ok = match tcp_send(client, bytes.from_string("ok")) {

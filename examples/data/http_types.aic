@@ -37,13 +37,13 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
         Err(_) => 0,
     };
 
-    let empty_headers: Vec[HttpHeader] = Vec { ptr: 0, len: 0, cap: 0 };
+    let empty_headers: Vec[HttpHeader] = [];
     let req_ok = match request(method, "/v1/health", empty_headers, "") {
         Ok(req) => if len(req.target) == 10 { 1 } else { 0 },
         Err(_) => 0,
     };
 
-    let empty_headers2: Vec[HttpHeader] = Vec { ptr: 0, len: 0, cap: 0 };
+    let empty_headers2: Vec[HttpHeader] = [];
     let resp_ok = match response(200, empty_headers2, "ok") {
         Ok(resp) => if resp.status == 200 && len(resp.reason) > 0 { 1 } else { 0 },
         Err(_) => 0,
@@ -59,7 +59,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let listener = match tcp_listen(bind_addr) {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let local_addr = match tcp_local_addr(listener) {
         Ok(value) => value,

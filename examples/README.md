@@ -21,6 +21,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `verify/must_end.aic` - a transaction that every path has to commit or roll back, `#[must_end(commit, rollback)]`; `verify/must_end_invalid.aic` shows each way to lose one, and `verify/must_end_list_invalid.aic` wrong attributes
+- `verify/forged_handles_invalid.aic` - the ways to make a file, a socket or a longer vector by hand, and the error of each: only `std` makes a handle
 - `verify/conn_states.aic` - a connection with its state in the type, `Conn[Open]`, so `send` before `login` does not compile; `verify/conn_states_invalid.aic` calls in the wrong state, and `verify/conn_protocol_invalid.aic` uses a connection after its end or never closes it
 - `core/drop_on_panic.aic` - a panic in a task: `drop` runs for everything that the task owns, `join_value` returns `Panic`, and the program goes on
 - `core/catch_panic.aic` - `panic.catch` runs a closure and returns the message of its panic, and `clear_panic` opens a lock that a panic marked; `core/catch_panic_invalid.aic` and `core/catch_panic_reference_invalid.aic` show the errors
@@ -50,6 +51,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `io/shared_values.aic` - a list that goes through a channel 1,000 times without a copy, one list that eight threads read, and one list in a mutex that four threads extend; `io/lock_guard_invalid.aic` shows the error for a guard that is used after `unlock_guard`
 - `io/channels_close_themselves.aic` - producers and consumers that end because the last sender goes away, a lock that `?` gives back, and 6,000 channels and locks at the same time, without a close call
 - `io/sockets_close_themselves.aic` - a server that gives each stream to a task, routes in the same struct as the listener, and a client that reads until the end, without a close call; `io/socket_moved_invalid.aic` shows the error for a socket that is used after a call or a task took it
+- `io/shared_listener.aic` - three tasks that accept from one listener, which an `Arc` owns, and a connection that goes to another task through a channel
 - `io/tasks_end_by_themselves.aic` - 500 tasks whose result nobody reads, a scope that waits for its tasks, and a pool that closes with its last copy, without a join or a close call
 - `io/async_ops_end_themselves.aic` - 1,000 receives that go away without a wait or a cancel, data that goes back into its stream, and a file write that goes on to its end
 - `io/README.md` - IO/runtime examples grouped by subsystem

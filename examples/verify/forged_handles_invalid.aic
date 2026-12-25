@@ -1,0 +1,47 @@
+// A handle names something that the runtime keeps: an open file, a socket, a lock. Only
+// a function of `std` can make one, and the number inside of it belongs to `std`. Each
+// line with a mark is E2102. `aic diag apply-fixes` changes the first one to
+// `Err(_) => return 1`.
+
+import std.concurrent;
+import std.fs;
+import std.net;
+import std.vec;
+
+// A number that somebody else chose could name a connection of another user.
+fn talk_to(id: Int) -> Result[Bool, NetError] effects { net } {
+    tcp_close(TcpStream {handle: id}) // E2102: a literal
+}
+
+fn number_of(tx: Sender[Int]) -> Int {
+    tx.handle // E2102: a read
+}
+
+fn use_another(file: FileHandle) -> FileHandle {
+    let mut own = file;
+    own.handle = 4; // E2102: a write
+    own
+}
+
+fn look_into(task: Task[Int]) -> Int {
+    match task {
+        Task { handle: id } => id, // E2102: a pattern
+    }
+}
+
+fn longer(v: Vec[Int]) -> Vec[Int] {
+    let mut own = v;
+    own.len = 100; // E2102: more elements than the memory holds
+    own
+}
+
+fn main() -> Int effects { fs } capabilities { fs } {
+    let file = match open_read("notes.txt") {
+        Ok(opened) => opened,
+        Err(_) => FileHandle {handle: 0}, // E2102: no file, but it looks like one
+    };
+    match file_read_line(file) {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}

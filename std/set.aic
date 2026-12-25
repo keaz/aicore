@@ -18,7 +18,7 @@ import std.map;
 /// // Use `Set` through `std.set` APIs.
 /// ```
 struct Set[T] {
-    items: Map[T, Int],
+    pub(crate) items: Map[T, Int],
 }
 
 /// `new_set` in `std.set`.

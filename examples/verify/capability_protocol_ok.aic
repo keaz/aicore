@@ -5,10 +5,7 @@ import std.net;
 import std.proc;
 
 fn read_once(path: String) -> Int effects { fs } capabilities { fs } {
-    let file = match fs.open_read(path) {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
-    };
+    let Ok(file) = fs.open_read(path) else { return 1; };
     let _line = fs.file_read_line(file);
     let _closed = fs.file_close(file);
     0
@@ -25,9 +22,13 @@ fn check_handles(tcp: TcpStream, udp: UdpSocket, child: ProcHandle) -> Int effec
 
 fn main() -> Int effects { fs, net, proc, env } capabilities { fs, net, proc, env } {
     let _fs = read_once("README.md");
-    let _handles = match proc.spawn("exit 0") {
-        Ok(child) => check_handles(TcpStream { handle: 10 }, UdpSocket { handle: 11 }, child),
-        Err(_) => 0,
-    };
-    0
+    let opened = (
+        net.tcp_connect("127.0.0.1:8080", 100),
+        net.udp_bind("127.0.0.1:0"),
+        proc.spawn("exit 0"),
+    );
+    match opened {
+        (Ok(tcp), Ok(udp), Ok(child)) => check_handles(tcp, udp, child),
+        _ => 0,
+    }
 }

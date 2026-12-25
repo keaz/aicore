@@ -79,7 +79,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let first_id = match acquire(pool) {

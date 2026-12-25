@@ -32,7 +32,7 @@ import std.vec;
 /// // Use `Map` through `std.map` APIs.
 /// ```
 struct Map[K, V] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `MapEntry` is a `struct` in `std.map`.

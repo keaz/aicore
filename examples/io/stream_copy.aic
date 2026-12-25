@@ -48,7 +48,7 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
 
     let listener = match net.tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let local_addr = match net.tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -56,11 +56,11 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
     };
     let client = match net.tcp_connect(local_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match net.tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let writer_stream = tcp_writer(client);

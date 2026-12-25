@@ -43,10 +43,10 @@ struct ProcOutput {
 /// `ProcHandle` stands for a process that `spawn` started. It has one owner.
 /// `wait` and `kill` take it over. When the owner goes away without one of these
 /// calls, the process runs on, and nobody can ask for its status any more.
-/// `ProcHandle { handle: process.handle }` is a second name for the process, for
-/// example for another task.
+/// Several tasks can share one: put it into an `Arc`, give each task a
+/// `try_arc_clone` of it, and call `arc_get` in the task.
 struct ProcHandle {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `ProcExitStatus` is the bounded public process exit-code type.

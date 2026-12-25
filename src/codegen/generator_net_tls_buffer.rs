@@ -409,7 +409,7 @@ impl<'a> Generator<'a> {
                 if self.sig_matches_shape(
                     name,
                     &["Int", "Int"],
-                    "Result[AsyncIntOp, NetError]",
+                    "Result[AsyncAcceptOp, NetError]",
                 ) =>
             {
                 Some(self.gen_net_async_accept_submit_call(name, args, span, fctx))
@@ -4423,7 +4423,7 @@ impl<'a> Generator<'a> {
             return None;
         };
         let ok_payload =
-            self.build_net_async_handle_payload(&result_ty, "AsyncIntOp", &out, span, fctx)?;
+            self.build_net_async_handle_payload(&result_ty, "AsyncAcceptOp", &out, span, fctx)?;
         self.wrap_net_result(&result_ty, ok_payload, &err, span, fctx)
     }
 

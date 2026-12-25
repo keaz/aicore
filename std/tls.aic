@@ -79,7 +79,7 @@ struct TlsConfig {
 /// // Use `TlsStream` through `std.tls` APIs.
 /// ```
 struct TlsStream {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `ByteStream` is a `enum` in `std.tls`.

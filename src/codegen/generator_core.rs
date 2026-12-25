@@ -3342,6 +3342,9 @@ impl<'a> Generator<'a> {
         };
         let op_name = method_base_name(base_type_name(&op_layout.repr));
         let output_ty = match (op_name, err_name) {
+            ("AsyncAcceptOp", "NetError") => {
+                self.parse_type_repr("Result[TcpStream, NetError]", span)?
+            }
             ("AsyncIntOp", "NetError") => self.parse_type_repr("Result[Int, NetError]", span)?,
             ("AsyncStringOp", "NetError") => {
                 self.parse_type_repr("Result[Bytes, NetError]", span)?
@@ -3370,6 +3373,25 @@ impl<'a> Generator<'a> {
             op_name,
             err_name,
         ))
+    }
+
+    /// The value for the number that an awaited operation of `std.net` gave: the number
+    /// itself, or the stream that it is the handle of.
+    fn awaited_number(
+        &mut self,
+        ty: &LType,
+        number: String,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let number = Value {
+            ty: LType::Int,
+            repr: Some(number),
+        };
+        match ty {
+            LType::Struct(stream) => self.build_struct_value(stream, &[number], span, fctx),
+            _ => Some(number),
+        }
     }
 
     pub(super) fn gen_await_submit_result(
@@ -3519,7 +3541,7 @@ impl<'a> Generator<'a> {
             }
         } else if matches!(
             (op_name.as_str(), err_name.as_str()),
-            ("AsyncIntOp", "NetError") | ("AsyncIntOp", "TlsError")
+            ("AsyncAcceptOp" | "AsyncIntOp", "NetError") | ("AsyncIntOp", "TlsError")
         ) {
             let out_int_slot = self.new_temp();
             fctx.lines.push(format!("  {} = alloca i64", out_int_slot));
@@ -3531,28 +3553,11 @@ impl<'a> Generator<'a> {
             let out_int = self.new_temp();
             fctx.lines
                 .push(format!("  {} = load i64, i64* {}", out_int, out_int_slot));
+            let payload = self.awaited_number(&output_ok_ty, out_int, span, fctx)?;
             if err_name == "TlsError" {
-                self.wrap_tls_result(
-                    &output_ty,
-                    Value {
-                        ty: LType::Int,
-                        repr: Some(out_int),
-                    },
-                    &poll_err,
-                    span,
-                    fctx,
-                )?
+                self.wrap_tls_result(&output_ty, payload, &poll_err, span, fctx)?
             } else {
-                self.wrap_net_result(
-                    &output_ty,
-                    Value {
-                        ty: LType::Int,
-                        repr: Some(out_int),
-                    },
-                    &poll_err,
-                    span,
-                    fctx,
-                )?
+                self.wrap_net_result(&output_ty, payload, &poll_err, span, fctx)?
             }
         } else {
             let joined_slot = self.new_temp();
@@ -4078,7 +4083,7 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  store i64 {}, i64* {}", op_handle, storage_ptr));
         let pending_kind = match (op_name.as_str(), err_name.as_str()) {
-            ("AsyncIntOp", "NetError") => AsyncPendingKind::NetInt,
+            ("AsyncAcceptOp" | "AsyncIntOp", "NetError") => AsyncPendingKind::NetInt,
             ("AsyncStringOp", "NetError") => AsyncPendingKind::NetString,
             ("AsyncIntOp", "TlsError") => AsyncPendingKind::TlsInt,
             ("AsyncStringOp", "TlsError") => AsyncPendingKind::TlsString,
@@ -4158,7 +4163,7 @@ impl<'a> Generator<'a> {
             }
         } else if matches!(
             (op_name.as_str(), err_name.as_str()),
-            ("AsyncIntOp", "NetError") | ("AsyncIntOp", "TlsError")
+            ("AsyncAcceptOp" | "AsyncIntOp", "NetError") | ("AsyncIntOp", "TlsError")
         ) {
             let helper = if err_name == "TlsError" {
                 self.extern_decls
@@ -4192,10 +4197,7 @@ impl<'a> Generator<'a> {
             let out_int = self.new_temp();
             fctx.lines
                 .push(format!("  {} = load i64, i64* {}", out_int, out_int_slot));
-            let payload = Value {
-                ty: LType::Int,
-                repr: Some(out_int),
-            };
+            let payload = self.awaited_number(&output_ok_ty, out_int, span, fctx)?;
             if err_name == "TlsError" {
                 self.wrap_tls_result(&output_ty, payload, &poll_err, span, fctx)?
             } else {

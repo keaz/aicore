@@ -59,22 +59,22 @@ struct FsMetadata {
 /// // Use `FileHandle` through `std.fs` APIs.
 /// ```
 struct FileHandle {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AsyncFsBoolOp` is a `struct` in `std.fs`.
 struct AsyncFsBoolOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AsyncFsTextOp` is a `struct` in `std.fs`.
 struct AsyncFsTextOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AsyncFsBytesOp` is a `struct` in `std.fs`.
 struct AsyncFsBytesOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `FsAsyncRuntimePressure` is a `struct` in `std.fs`.

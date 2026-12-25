@@ -47,7 +47,7 @@ enum RouterError {
 /// // Use `Router` through `std.router` APIs.
 /// ```
 struct Router {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `RouteMatch` is a `struct` in `std.router`.

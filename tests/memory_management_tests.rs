@@ -13,8 +13,12 @@ use tempfile::tempdir;
 
 mod support;
 
+/// A program with `import std.probe;` can make a handle out of a number.
 fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let dir = tempdir().expect("tempdir");
+    let probe = include_str!("support/probe.aic");
+    std::fs::create_dir(dir.path().join("std")).expect("make std");
+    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write std.probe");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
     run_file_with_leak_check(&file, args, env)
@@ -1147,7 +1151,8 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 
 #[test]
 fn closing_a_mutex_drops_its_value_once() {
-    assert_drop_order(
+    let source = format!(
+        "import std.probe;\n{NOISY}{}",
         r#"
 fn state(m: Mutex[Noisy]) -> String effects { io, concurrency } capabilities { io, concurrency } {
     match lock(m) {
@@ -1172,11 +1177,14 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     println_str(guard.value.name);
     unlock_guard(guard);
 
-    let nothing: Mutex[Noisy] = Mutex { handle: 0 };
+    let nothing: Mutex[Noisy] = mutex_of(0);
     println_str(match close_lock(nothing) { Err(NotFound) => "not found", _ => "other" });
     0
 }
-"#,
+"#
+    );
+    assert_clean_output(
+        &source,
         &[
             "open",
             "drop free",
@@ -1194,7 +1202,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[test]
 fn a_constructor_that_fails_returns_an_error_and_drops_its_value() {
     let source = format!(
-        "{NOISY}{}",
+        "import std.probe;\n{NOISY}{}",
         r#"
 fn code(err: ConcurrencyError) -> String {
     match err { Io => "io", InvalidInput => "invalid", NotFound => "not found", _ => "other" }
@@ -1229,7 +1237,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     println_str(match join_value(waiting) { Ok(n) => f"joined {n}", Err(_) => "failed" });
     let _closed = close_receiver(rx);
 
-    let gone: Arc[Int] = Arc { handle: 0 };
+    let gone: Arc[Int] = arc_of(0);
     println_str(match try_arc_clone(gone) { Ok(_) => "a clone of nothing", Err(err) => code(err) });
 
     let mut all: Vec[Arc[String]] = [];
@@ -1497,9 +1505,10 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
 }
 
-/// Real channels and locks for a program that has its own types with these names.
+/// Real channels and locks for a program that has its own types with these names. Only
+/// a module of `std` can read their numbers.
 const REAL_HANDLES: &str = r#"
-module real;
+module std.real;
 import std.concurrent;
 import std.vec;
 
@@ -1520,14 +1529,15 @@ pub fn works(r: Real) -> Bool effects { concurrency } capabilities { concurrency
 #[test]
 fn writing_a_handle_field_makes_a_second_name() {
     let dir = tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("real.aic"), REAL_HANDLES).expect("write module");
+    std::fs::create_dir(dir.path().join("std")).expect("make std");
+    std::fs::write(dir.path().join("std/real.aic"), REAL_HANDLES).expect("write module");
     let file = dir.path().join("main.aic");
     std::fs::write(
         &file,
         r#"
 module main;
-import real;
 import std.io;
+import std.real;
 import std.vec;
 
 struct Sender[T] { handle: Int, }
@@ -1589,13 +1599,14 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     assert_eq!(stdout, "15\nworks\n", "stderr={stderr}");
     assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
 
-    // The value that was there before ends, as in `tx = Sender { handle: 0 }`.
-    assert_clean_output(
-        r#"
+    // The value that was there before ends, as in `tx = Sender { handle: 0 }`. Only a
+    // module of `std` can write the field of the real `Sender`.
+    let probe = r#"
+module std.probe;
 import std.concurrent;
 import std.io;
 
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+fn probe() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let Ok(ends) = try_buffered_channel::[Int](4) else { return 1; };
     let rx = ends.1;
     let mut tx = ends.0;
@@ -1608,9 +1619,15 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     println_str(match recv_timeout(rx, 2000) { Ok(_) => "value", Err(err) => match err { Closed => "closed", _ => "still open" } });
     0
 }
-"#,
-        &["1", "6", "closed"],
-    );
+"#;
+    let main = "import std.probe;\nfn main() -> Int effects { io, concurrency } capabilities { io, concurrency } { probe.probe() }\n";
+    std::fs::write(dir.path().join("std/probe.aic"), probe).expect("write probe");
+    std::fs::write(&file, main).expect("write program");
+    let output = run_file_with_leak_check(&file, &[], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout, "1\n6\nclosed\n", "stderr={stderr}");
+    assert_eq!(output.status.code(), Some(0), "stderr={stderr}");
 }
 
 /// The kinds and numbers in the report of open handles.
@@ -1972,8 +1989,8 @@ import std.io;
 import std.net;
 
 fn attempt(listener: TcpListener, addr: String, text: String) -> Int effects { net, concurrency } capabilities { net, concurrency } {
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let server = match http_server.async_accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let Ok(client) = tcp_connect(addr, 1000) else { return 0; };
+    let Ok(server) = http_server.async_accept(listener, 1000) else { return 0; };
     let _sent = tcp_send(client, bytes.from_string(text));
     let refused = match http_server.async_read_request(server, 4096, 1000) { Ok(_) => 0, Err(_) => 1 };
     let _client = tcp_close(client);
@@ -1982,7 +1999,7 @@ fn attempt(listener: TcpListener, addr: String, text: String) -> Int effects { n
 }
 
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
-    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener = match http_server.listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
     let method = attempt(listener, addr, "BREW /pot HTTP/1.1\r\nHost: a\r\n\r\n");
     let length = attempt(listener, addr, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: x\r\n\r\n");
@@ -2728,20 +2745,21 @@ import std.bytes;
 import std.concurrent;
 import std.io;
 import std.net;
+import std.probe;
 import std.string;
 import std.time;
 
 fn listener() -> TcpListener effects { net } capabilities { net } {
-    match tcp_listen("127.0.0.1:0") { Ok(l) => l, Err(_) => TcpListener { handle: 0 } }
+    match tcp_listen("127.0.0.1:0") { Ok(l) => l, Err(_) => listener_of(0) }
 }
 fn address(l: TcpListener) -> String effects { net } capabilities { net } {
     match tcp_local_addr(l) { Ok(a) => a, Err(_) => "" }
 }
 fn stream(to: String) -> TcpStream effects { net } capabilities { net } {
-    match tcp_connect(to, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+    match tcp_connect(to, 5000) { Ok(s) => s, Err(_) => stream_of(0) }
 }
 fn accepted(l: TcpListener) -> TcpStream effects { net } capabilities { net } {
-    match tcp_accept(l, 5000) { Ok(s) => s, Err(_) => TcpStream { handle: 0 } }
+    match tcp_accept(l, 5000) { Ok(s) => s, Err(_) => stream_of(0) }
 }
 fn comes_later(to: String) -> () effects { net, concurrency, time } capabilities { net, concurrency, time } {
     let _task = try_spawn(|| -> Int {
@@ -2755,7 +2773,7 @@ fn comes_later(to: String) -> () effects { net, concurrency, time } capabilities
 }
 async fn accepts(l: TcpListener) -> Int effects { net, concurrency } capabilities { net, concurrency } {
     match await async_accept_submit(l, 60000) {
-        Ok(id) => match tcp_close(TcpStream { handle: id }) { Ok(_) => 1, Err(_) => 0 },
+        Ok(s) => match tcp_close(s) { Ok(_) => 1, Err(_) => 0 },
         Err(_) => -1,
     }
 }
@@ -2768,7 +2786,7 @@ async fn sends(s: TcpStream) -> Int effects { net, concurrency } capabilities { 
 async fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
     let l = listener();
     comes_later(address(l));
-    print_int(await accepts(TcpListener { handle: l.handle }));
+    print_int(await accepts(l.second()));
     comes_later(address(l));
     println_str(await receives(accepted(l)));
     print_int(await sends(stream(address(l))));

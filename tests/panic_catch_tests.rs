@@ -663,7 +663,7 @@ fn path(result: Result[Request, ServerError]) -> String {
         let Ok(listener) = listen("127.0.0.1:0") else { return 1; };
         let Ok(address) = tcp_local_addr(listener) else { return 1; };
         let connect = |data: String| -> TcpStream {
-            let Ok(client) = tcp_connect(address, 5000) else { return tcp_stream(0); };
+            let Ok(client) = tcp_connect(address, 5000) else { panic("no connection"); };
             let _ = tcp_send(client, bytes.from_string(data));
             let _ = tcp_shutdown_write(client);
             let _ = tcp_recv(client, 1, 0);
@@ -875,7 +875,7 @@ async fn later(text: String, n: Int) -> Int { string.len(text) + fail(n) }
 "#,
         r#"
         let m = new_mutex("start");
-        let text = f"shared {m.handle > 0}";
+        let text = f"shared {1 > 0}";
         let mut caught = 0;
         for i in 0..10000 {
             let result = panic.catch(|| -> Int {

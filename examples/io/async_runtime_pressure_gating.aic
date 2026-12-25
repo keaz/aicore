@@ -53,7 +53,7 @@ fn zero_pressure() -> AsyncRuntimePressure {
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
 
     let mut submitted = 0;
@@ -68,13 +68,13 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         } else {
             let op = match async_accept_submit(listener, 2000) {
                 Ok(value) => value,
-                Err(_) => AsyncIntOp { handle: 0 },
+                Err(_) => return 1,
             };
-            let cancelled = match async_cancel_int(op) {
+            let cancelled = match async_cancel_accept(op) {
                 Ok(value) => bool_to_int(value),
                 Err(_) => 0,
             };
-            let cancelled_wait = match async_wait_int(op, 2000) {
+            let cancelled_wait = match async_wait_accept(op, 2000) {
                 Ok(_) => 0,
                 Err(err) => if net_code(err) == 9 { 1 } else { 0 },
             };
@@ -88,7 +88,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
     };
 
     let tls_pressure_ok = match tls_async_runtime_pressure() {
-        Ok(value) => if value.op_limit > 0 && value.queue_depth == 0 && value.queue_limit == 0 {
+        Ok(value) => if value.op_limit > 0 && value.active_ops == 0 && value.queue_depth == 0 {
             1
         } else {
             0

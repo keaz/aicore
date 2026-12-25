@@ -2,13 +2,6 @@ import std.io;
 import std.concurrent;
 import std.vec;
 
-fn unwrap_task(v: Result[Task[Int], ConcurrencyError]) -> Task[Int] {
-    match v {
-        Ok(task) => task,
-        Err(_) => Task { handle: 0 },
-    }
-}
-
 fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
     match v {
         Ok(value) => value,
@@ -17,12 +10,9 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn set_mutex_guard(g: MutexGuard[Int], value: Int) -> Int effects { concurrency } capabilities { concurrency  } {
-    let updated: MutexGuard[Int] = MutexGuard {
-        handle: g.handle,
-        guard_kind: g.guard_kind,
-        value: value,
-    };
-    unlock_guard(updated);
+    let mut guard = g;
+    guard.value = value;
+    unlock_guard(guard);
     1
 }
 
@@ -47,13 +37,9 @@ fn read_mutex_value(m: Mutex[Int]) -> Int effects { concurrency } capabilities {
 }
 
 fn append_rwlock_guard(g: MutexGuard[Vec[Int]], value: Int) -> Int effects { concurrency, env } capabilities { concurrency, env  } {
-    let next_values = vec.push(g.value, value);
-    let updated: MutexGuard[Vec[Int]] = MutexGuard {
-        handle: g.handle,
-        guard_kind: g.guard_kind,
-        value: next_values,
-    };
-    unlock_guard(updated);
+    let mut guard = g;
+    guard.value = vec.push(guard.value, value);
+    unlock_guard(guard);
     1
 }
 
@@ -65,18 +51,13 @@ fn append_rwlock_value(rw: RwLock[Vec[Int]], value: Int) -> Int effects { concur
 }
 
 fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
-    let t1 = unwrap_task(spawn_task(10, 20));
-    let t2 = unwrap_task(spawn_task(11, 5));
+    let t1 = spawn_task(10, 20)?;
+    let t2 = spawn_task(11, 5)?;
     let pair = try_buffered_channel::[Int](4)?;
     let tx = pair.0;
     let rx = pair.1;
     let m: Mutex[Int] = try_new_mutex(0)?;
     let rw: RwLock[Vec[Int]] = try_new_rwlock(vec.vec_of(40))?;
-    let m_set: Mutex[Int] = Mutex { handle: m.handle };
-    let m_read: Mutex[Int] = Mutex { handle: m.handle };
-    let rw_write: RwLock[Vec[Int]] = RwLock { handle: rw.handle };
-    let rw_read: RwLock[Vec[Int]] = RwLock { handle: rw.handle };
-    let rw_close: RwLock[Vec[Int]] = RwLock { handle: rw.handle };
 
     let r1 = unwrap_int(join_task(t1));
     let r2 = unwrap_int(join_task(t2));
@@ -99,11 +80,11 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
         Err(_) => 0,
     };
 
-    let _release = set_mutex_value(m_set, a + b);
-    let total = read_mutex_value(m_read);
+    let _release = set_mutex_value(m, a + b);
+    let total = read_mutex_value(m);
 
-    let write_ok = append_rwlock_value(rw_write, 2);
-    let rw_tail = match read_lock(rw_read) {
+    let write_ok = append_rwlock_value(rw, 2);
+    let rw_tail = match read_lock(rw) {
         Ok(values) => match vec.get(values, 1) {
             Some(v) => v,
             None => 0,
@@ -113,7 +94,7 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
 
     let _close_tx = close_sender(tx);
     let _close_rx = close_receiver(rx);
-    let _close_rw = close_rwlock(rw_close);
+    let _close_rw = close_rwlock(rw);
 
     Ok(sent1 + sent2 == 2 && total == 42 && write_ok == 1 && rw_tail == 2)
 }

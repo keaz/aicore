@@ -45,7 +45,7 @@ fn read_count(shared: Arc[Mutex[Map[String, Int]]]) -> Int effects { concurrency
 fn make_and_drop_clone(shared: Arc[Int]) -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     let cloned: Arc[Int] = try_arc_clone(shared)?;
     let count = arc_strong_count(shared);
-    if cloned.handle > 0 && count == 2 { Ok(1) } else { Ok(0) }
+    if count == 2 && arc_strong_count(cloned) == 2 { Ok(1) } else { Ok(0) }
 }
 
 fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {

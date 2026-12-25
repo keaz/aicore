@@ -1,0 +1,267 @@
+// A program cannot read the number of a handle, and it cannot make a handle out of a
+// number: the fields belong to `std`. Some tests are about what the compiler and the
+// runtime do with such a value: an id that is stale, one that was never given out, or a
+// second name for an object that something else owns. They write this file to `std/` of
+// their project, where the fields are visible, and import `std.probe`.
+module std.probe;
+
+import std.concurrent;
+import std.fs;
+import std.map;
+import std.net;
+import std.proc;
+import std.router;
+import std.set;
+import std.tls;
+
+/// `second` is another name for the same object, and it does not own the object.
+trait Named[T] {
+    fn id(self: T) -> Int;
+    fn second(self: T) -> T;
+}
+
+fn listener_of(id: Int) -> TcpListener {
+    TcpListener {handle: id}
+}
+
+impl Named[TcpListener] {
+    fn id(self: TcpListener) -> Int {
+        self.handle
+    }
+    fn second(self: TcpListener) -> TcpListener {
+        TcpListener {handle: self.handle}
+    }
+}
+
+fn stream_of(id: Int) -> TcpStream {
+    TcpStream {handle: id}
+}
+
+impl Named[TcpStream] {
+    fn id(self: TcpStream) -> Int {
+        self.handle
+    }
+    fn second(self: TcpStream) -> TcpStream {
+        TcpStream {handle: self.handle}
+    }
+}
+
+fn udp_of(id: Int) -> UdpSocket {
+    UdpSocket {handle: id}
+}
+
+impl Named[UdpSocket] {
+    fn id(self: UdpSocket) -> Int {
+        self.handle
+    }
+    fn second(self: UdpSocket) -> UdpSocket {
+        UdpSocket {handle: self.handle}
+    }
+}
+
+fn tls_of(id: Int) -> TlsStream {
+    TlsStream {handle: id}
+}
+
+impl Named[TlsStream] {
+    fn id(self: TlsStream) -> Int {
+        self.handle
+    }
+    fn second(self: TlsStream) -> TlsStream {
+        TlsStream {handle: self.handle}
+    }
+}
+
+fn process_of(id: Int) -> ProcHandle {
+    ProcHandle {handle: id}
+}
+
+impl Named[ProcHandle] {
+    fn id(self: ProcHandle) -> Int {
+        self.handle
+    }
+    fn second(self: ProcHandle) -> ProcHandle {
+        ProcHandle {handle: self.handle}
+    }
+}
+
+fn router_of(id: Int) -> Router {
+    Router {handle: id}
+}
+
+impl Named[Router] {
+    fn id(self: Router) -> Int {
+        self.handle
+    }
+    fn second(self: Router) -> Router {
+        Router {handle: self.handle}
+    }
+}
+
+fn file_of(id: Int) -> FileHandle {
+    FileHandle {handle: id}
+}
+
+impl Named[FileHandle] {
+    fn id(self: FileHandle) -> Int {
+        self.handle
+    }
+    fn second(self: FileHandle) -> FileHandle {
+        FileHandle {handle: self.handle}
+    }
+}
+
+fn int_op_of(id: Int) -> AsyncIntOp {
+    AsyncIntOp {handle: id}
+}
+
+impl Named[AsyncIntOp] {
+    fn id(self: AsyncIntOp) -> Int {
+        self.handle
+    }
+    fn second(self: AsyncIntOp) -> AsyncIntOp {
+        AsyncIntOp {handle: self.handle}
+    }
+}
+
+fn string_op_of(id: Int) -> AsyncStringOp {
+    AsyncStringOp {handle: id}
+}
+
+impl Named[AsyncStringOp] {
+    fn id(self: AsyncStringOp) -> Int {
+        self.handle
+    }
+    fn second(self: AsyncStringOp) -> AsyncStringOp {
+        AsyncStringOp {handle: self.handle}
+    }
+}
+
+fn accept_op_of(id: Int) -> AsyncAcceptOp {
+    AsyncAcceptOp {handle: id}
+}
+
+impl Named[AsyncAcceptOp] {
+    fn id(self: AsyncAcceptOp) -> Int {
+        self.handle
+    }
+    fn second(self: AsyncAcceptOp) -> AsyncAcceptOp {
+        AsyncAcceptOp {handle: self.handle}
+    }
+}
+
+fn text_op_of(id: Int) -> AsyncFsTextOp {
+    AsyncFsTextOp {handle: id}
+}
+
+impl Named[AsyncFsTextOp] {
+    fn id(self: AsyncFsTextOp) -> Int {
+        self.handle
+    }
+    fn second(self: AsyncFsTextOp) -> AsyncFsTextOp {
+        AsyncFsTextOp {handle: self.handle}
+    }
+}
+
+fn bool_op_of(id: Int) -> AsyncFsBoolOp {
+    AsyncFsBoolOp {handle: id}
+}
+
+impl Named[AsyncFsBoolOp] {
+    fn id(self: AsyncFsBoolOp) -> Int {
+        self.handle
+    }
+    fn second(self: AsyncFsBoolOp) -> AsyncFsBoolOp {
+        AsyncFsBoolOp {handle: self.handle}
+    }
+}
+
+fn atomic_of(id: Int) -> AtomicInt {
+    AtomicInt {handle: id}
+}
+
+impl Named[AtomicInt] {
+    fn id(self: AtomicInt) -> Int {
+        self.handle
+    }
+    fn second(self: AtomicInt) -> AtomicInt {
+        AtomicInt {handle: self.handle}
+    }
+}
+
+fn int_channel_of(id: Int) -> IntChannel {
+    IntChannel {handle: id}
+}
+
+impl Named[IntChannel] {
+    fn id(self: IntChannel) -> Int {
+        self.handle
+    }
+    fn second(self: IntChannel) -> IntChannel {
+        IntChannel {handle: self.handle}
+    }
+}
+
+fn int_mutex_of(id: Int) -> IntMutex {
+    IntMutex {handle: id}
+}
+
+impl Named[IntMutex] {
+    fn id(self: IntMutex) -> Int {
+        self.handle
+    }
+    fn second(self: IntMutex) -> IntMutex {
+        IntMutex {handle: self.handle}
+    }
+}
+
+fn task_of[T](id: Int) -> Task[T] {
+    Task {handle: id}
+}
+
+impl[T] Named[Task[T]] {
+    fn id(self: Task[T]) -> Int {
+        self.handle
+    }
+    fn second(self: Task[T]) -> Task[T] {
+        Task {handle: self.handle}
+    }
+}
+
+fn local_of[T](id: Int) -> ThreadLocal[T] {
+    ThreadLocal {handle: id}
+}
+
+impl[T] Named[ThreadLocal[T]] {
+    fn id(self: ThreadLocal[T]) -> Int {
+        self.handle
+    }
+    fn second(self: ThreadLocal[T]) -> ThreadLocal[T] {
+        ThreadLocal {handle: self.handle}
+    }
+}
+
+fn map_of[K, V](id: Int) -> Map[K, V] {
+    Map {handle: id}
+}
+
+impl[K, V] Named[Map[K, V]] {
+    fn id(self: Map[K, V]) -> Int {
+        self.handle
+    }
+    fn second(self: Map[K, V]) -> Map[K, V] {
+        Map {handle: self.handle}
+    }
+}
+
+fn arc_of[T](id: Int) -> Arc[T] {
+    Arc {handle: id}
+}
+
+fn mutex_of[T](id: Int) -> Mutex[T] {
+    Mutex {handle: id}
+}
+
+fn set_of[T](items: Map[T, Int]) -> Set[T] {
+    Set {items: items}
+}

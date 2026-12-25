@@ -12,6 +12,35 @@ import std.option;
 import std.result;
 import std.bytes;
 
+fn tcp_round() -> Result[Bool, NetError] effects { net } capabilities { net } {
+    let listener = tcp_listen("127.0.0.1:0")?;
+    let client = tcp_connect(tcp_local_addr(listener)?, 1000)?;
+    let server = tcp_accept(listener, 1000)?;
+    let _send = tcp_send(client, bytes.from_string("ping"))?;
+    let _recv = tcp_recv(server, 16, 1000)?;
+    tcp_close(client)
+}
+
+fn udp_round() -> Result[Bool, NetError] effects { net } capabilities { net } {
+    let socket = udp_bind("127.0.0.1:0")?;
+    let _send = udp_send_to(socket, udp_local_addr(socket)?, bytes.from_string("pong"))?;
+    let _recv = udp_recv_from(socket, 16, 1000)?;
+    udp_close(socket)
+}
+
+fn concurrent_round() -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    let _join = join_task(spawn_task(1, 1)?)?;
+    let _cancel = cancel_task(spawn_task(1, 1000)?)?;
+    let numbers = channel_int(2)?;
+    let _send = send_int(numbers, 7, 1000);
+    let _recv = recv_int(numbers, 1000);
+    let _close = close_channel(numbers);
+    let mutex = mutex_int(0)?;
+    let value = lock_int(mutex, 1000)?;
+    let _unlock = unlock_int(mutex, value + 1)?;
+    close_mutex(mutex)
+}
+
 fn main() -> Int effects { io, fs, net, time, rand, env, concurrency } capabilities { io, fs, net, time, rand, env, concurrency  } {
     let _a = exists("data.txt");
     let _b = read_text("data.txt");
@@ -25,18 +54,8 @@ fn main() -> Int effects { io, fs, net, time, rand, env, concurrency } capabilit
     let _tmp_dir = fs.temp_dir("std_smoke_");
     delete("out-moved.txt");
     delete("out.txt");
-    let _listen = tcp_listen("127.0.0.1:0");
-    let _local = tcp_local_addr(TcpListener { handle: 1 });
-    let _accept = tcp_accept(TcpListener { handle: 1 }, 1);
-    let _connect = tcp_connect("127.0.0.1:80", 1);
-    let _send = tcp_send(TcpStream { handle: 1 }, bytes.from_string("ping"));
-    let _recv = tcp_recv(TcpStream { handle: 1 }, 16, 1);
-    let _close = tcp_close(TcpStream { handle: 1 });
-    let _udp = udp_bind("127.0.0.1:0");
-    let _udp_local = udp_local_addr(UdpSocket { handle: 1 });
-    let _udp_send = udp_send_to(UdpSocket { handle: 1 }, "127.0.0.1:9", bytes.from_string("pong"));
-    let _udp_recv = udp_recv_from(UdpSocket { handle: 1 }, 16, 1);
-    let _udp_close = udp_close(UdpSocket { handle: 1 });
+    let _tcp = tcp_round();
+    let _udp = udp_round();
     let _dns = dns_lookup("localhost");
     let _dns_rev = dns_reverse("127.0.0.1");
     let _t = now_ms();
@@ -50,17 +69,7 @@ fn main() -> Int effects { io, fs, net, time, rand, env, concurrency } capabilit
     let _r = random_int();
     let _rr = random_range(1, 4);
     let _rb = random_bool();
-    let _task = spawn_task(1, 1);
-    let _join = join_task(Task { handle: 1 });
-    let _cancel = cancel_task(Task { handle: 1 });
-    let _chan = channel_int(2);
-    let _send_int = send_int(IntChannel { handle: 1 }, 7, 1);
-    let _recv_int = recv_int(IntChannel { handle: 1 }, 1);
-    let _close_chan = close_channel(IntChannel { handle: 1 });
-    let _mutex = mutex_int(0);
-    let _lock = lock_int(IntMutex { handle: 1 }, 1);
-    let _unlock = unlock_int(IntMutex { handle: 1 }, 1);
-    let _close_mutex = close_mutex(IntMutex { handle: 1 });
+    let _concurrent = concurrent_round();
     let _s = len("abc");
     print_int(1);
     0

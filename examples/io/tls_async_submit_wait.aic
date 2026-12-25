@@ -5,110 +5,62 @@ import std.tls;
 import std.time;
 import std.vec;
 
-fn touched_async_int_result(r: Result[AsyncIntOp, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
+// Sends to a server and reads its answers with the operations of `std.tls` that do not
+// wait. Returns how many bytes went over the connection.
+fn exchange(stream: TlsStream) -> Result[Int, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+    let sending = tls_async_send_submit(stream, bytes.from_string("ping"), 1000)?;
+    let mut total = tls_async_wait_int(sending, 1000)?;
+    let receiving = tls_async_recv_submit(stream, 8, 1000)?;
+    total = total + bytes.byte_len(tls_async_wait_string(receiving, 1000)?);
 
-fn touched_async_string_result(r: Result[AsyncStringOp, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
+    // Of several operations, the first one with a result.
+    let more = tls_async_send_submit(stream, bytes.from_string("pong"), 1000)?;
+    let last = tls_async_send_submit(stream, bytes.from_string("done"), 1000)?;
+    total = total + tls_async_wait_any_int(more, last, 1000)?.value;
+    let answer = tls_async_recv_submit(stream, 8, 1000)?;
+    total = total + bytes.byte_len(tls_async_wait_many_string([answer], 1000)?.payload);
 
-fn touched_int_result(r: Result[Int, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
+    // A look without a wait, and the end of an operation that nobody needs any more.
+    let extra = tls_async_recv_submit(stream, 8, 1000)?;
+    total = total + match tls_async_poll_string(extra)? {
+        Some(payload) => bytes.byte_len(payload),
+        None => 0,
+    };
+    let _cancelled = tls_async_cancel_string(extra);
 
-fn touched_bytes_result(r: Result[Bytes, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_bool_result(r: Result[Bool, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_option_int_result(r: Result[Option[Int], TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_option_bytes_result(r: Result[Option[Bytes], TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_pressure_result(r: Result[AsyncRuntimePressure, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_pressure_u32_result(r: Result[AsyncRuntimePressureU32, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_int_selection_result(r: Result[TlsAsyncIntSelection, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
-}
-
-fn touched_string_selection_result(r: Result[TlsAsyncStringSelection, TlsError]) -> Int {
-    match r {
-        Ok(_) => 1,
-        Err(_) => 1,
-    }
+    // Submit and wait in one call.
+    total = total + tls_async_send(stream, bytes.from_string("bye"), 1000)?;
+    Ok(total + bytes.byte_len(tls_async_recv(stream, 8, 1000)?))
 }
 
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
-    let bad_stream = TlsStream { handle: -1 };
-    let score = touched_async_int_result(tls_async_send_submit(
-            bad_stream,
-            bytes.from_string("ping"),
-            10,
-        ))
-        + touched_async_string_result(tls_async_recv_submit(bad_stream, 8, 10))
-        + touched_int_result(tls_async_send(bad_stream, bytes.from_string("pong"), 10))
-        + touched_bytes_result(tls_async_recv(bad_stream, 8, 10))
-        + touched_int_result(tls_async_wait_int(AsyncIntOp { handle: -1 }, 10))
-        + touched_bytes_result(tls_async_wait_string(AsyncStringOp { handle: -1 }, 10))
-        + touched_bool_result(tls_async_cancel_int(AsyncIntOp { handle: -1 }))
-        + touched_bool_result(tls_async_cancel_string(AsyncStringOp { handle: -1 }))
-        + touched_option_int_result(tls_async_poll_int(AsyncIntOp { handle: -1 }))
-        + touched_option_bytes_result(tls_async_poll_string(AsyncStringOp { handle: -1 }))
-        + touched_int_selection_result(tls_async_wait_many_int(vec.vec_of(AsyncIntOp { handle: -1 }), 10))
-        + touched_string_selection_result(tls_async_wait_many_string(vec.vec_of(AsyncStringOp { handle: -1 }), 10))
-        + touched_int_selection_result(tls_async_wait_any_int(AsyncIntOp { handle: -1 }, AsyncIntOp { handle: -2 }, 10))
-        + touched_string_selection_result(tls_async_wait_any_string(AsyncStringOp { handle: -1 }, AsyncStringOp { handle: -2 }, 10))
-        + touched_pressure_result(tls_async_runtime_pressure())
-        + touched_pressure_u32_result(tls_async_runtime_pressure_u32())
-        + touched_bool_result(tls_async_shutdown());
-    if score == 17 {
+    // Nobody listens at this address any more, so the connect ends with an error.
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else { return 1; };
+    let Ok(addr) = tcp_local_addr(listener) else { return 1; };
+    let _closed = tcp_close(listener);
+    let no_server = match tls_connect_addr(addr, default_tls_config(), 100) {
+        Ok(stream) => match exchange(stream) {
+            Ok(_) => false,
+            Err(_) => true,
+        },
+        Err(_) => true,
+    };
+    let no_operations = match tls_async_wait_many_int([], 10) {
+        Err(_) => true,
+        Ok(_) => false,
+    };
+    let idle = match tls_async_runtime_pressure() {
+        Ok(pressure) => pressure.active_ops == 0,
+        Err(_) => false,
+    };
+    let stopped = match tls_async_shutdown() {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    if no_server && no_operations && idle && stopped {
         print_int(42);
     } else {
-        print_int(score);
+        print_int(0);
     };
     0
 }

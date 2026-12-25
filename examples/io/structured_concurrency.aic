@@ -14,13 +14,6 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn unwrap_task(v: Result[Task[Int], ConcurrencyError]) -> Task[Int] {
-    match v {
-        Ok(task) => task,
-        Err(_) => Task { handle: 0 },
-    }
-}
-
 fn group_values_ok(values: Vec[Int]) -> Int effects { env } capabilities { env  } {
     let mut index = 0;
     let mut matched = 0;
@@ -46,15 +39,15 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
         Err(_) => 0,
     };
 
-    let slow = unwrap_task(spawn_task(21, 120));
+    let slow = spawn_task(21, 120)?;
     let timeout_ok = match timeout_task(slow, 5) {
         Ok(_) => 0,
         Err(err) => if err_code(err) == 2 { 1 } else { 0 },
     };
 
-    let t0 = unwrap_task(spawn_task(1, 80));
-    let t1 = unwrap_task(spawn_task(9, 5));
-    let t2 = unwrap_task(spawn_task(3, 90));
+    let t0 = spawn_task(1, 80)?;
+    let t1 = spawn_task(9, 5)?;
+    let t2 = spawn_task(3, 90)?;
     let mut race: Vec[Task[Int]] = vec.new_vec();
     race = vec.push(race, t0);
     race = vec.push(race, t1);
@@ -73,8 +66,8 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
     let pair = try_buffered_channel::[Int](4)?;
     let tx = pair.0;
     let rx = pair.1;
-    let tx1: Sender[Int] = Sender { handle: tx.handle };
-    let tx2: Sender[Int] = Sender { handle: tx.handle };
+    let tx1 = tx;
+    let tx2 = tx;
 
     let scope_state = try_scoped(|scope: Scope| -> Int {
         let left = try_scope_spawn(scope, || -> Int {
@@ -90,11 +83,9 @@ fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabili
             _ => 0,
         }
     })?;
-    let rx1: Receiver[Int] = Receiver { handle: rx.handle };
-    let rx2: Receiver[Int] = Receiver { handle: rx.handle };
     let scoped_sum =
-        (match try_recv(rx1) { Ok(value) => value, Err(_) => 0 }) +
-        (match try_recv(rx2) { Ok(value) => value, Err(_) => 0 });
+        (match try_recv(rx) { Ok(value) => value, Err(_) => 0 }) +
+        (match try_recv(rx) { Ok(value) => value, Err(_) => 0 });
     let scoped_ok = if scope_state == 1 && scoped_sum == 42 { 1 } else { 0 };
     let _close_tx = close_sender(tx);
     let _close_rx = close_receiver(rx);

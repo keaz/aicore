@@ -953,10 +953,22 @@ fn closed_handles(llvm: &str, body: &str) -> Vec<String> {
     closed
 }
 
+/// Makes handles out of numbers, which only a module of `std` can do.
+fn write_probe(project: &std::path::Path) {
+    let std = project.join("std");
+    fs::create_dir(&std).expect("make std");
+    fs::write(
+        std.join("probe.aic"),
+        include_str!("../../tests/support/probe.aic"),
+    )
+    .expect("write std.probe");
+}
+
 fn llvm_of(src: &str) -> String {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("handles.aic");
     fs::write(&file, src).expect("write source");
+    write_probe(dir.path());
     let front = run_frontend(&file).expect("frontend");
     assert!(
         !has_errors(&front.diagnostics),
@@ -985,11 +997,12 @@ fn handles_are_closed_in_reverse_lexical_order() {
     let llvm = llvm_of(
         r#"
 import std.fs;
+import std.probe;
 
 fn main() -> Int {
-let first = FileHandle { handle: 1 };
-let second = FileHandle { handle: 2 };
-if first.handle == 1 && second.handle == 2 { 0 } else { 1 }
+let first = file_of(1);
+let second = file_of(2);
+if first.id() == 1 && second.id() == 2 { 0 } else { 1 }
 }
 "#,
     );
@@ -1027,10 +1040,11 @@ fn a_handle_is_closed_before_an_early_return() {
     let llvm = llvm_of(
         r#"
 import std.fs;
+import std.probe;
 
 fn helper() -> () {
-let file = FileHandle { handle: 3 };
-if file.handle == 3 {
+let file = file_of(3);
+if file.id() == 3 {
     return;
 } else {
     ()
@@ -1052,11 +1066,12 @@ fn a_handle_is_closed_before_a_question_mark_returns() {
     let llvm = llvm_of(
         r#"
 import std.fs;
+import std.probe;
 
 fn helper() -> Result[Int, FsError] effects { fs } capabilities { fs } {
-let file = FileHandle { handle: 3 };
+let file = file_of(3);
 read_text("")?;
-if file.handle == 3 {
+if file.id() == 3 {
     Ok(1)
 } else {
     Ok(0)
@@ -1081,19 +1096,20 @@ fn each_kind_of_handle_is_closed_by_its_last_owner_only() {
         r#"
 import std.fs;
 import std.concurrent;
+import std.probe;
 
 fn make_file() -> FileHandle {
-let file = FileHandle { handle: 1 };
+let file = file_of(1);
 file
 }
 
 fn make_channel() -> IntChannel {
-let channel = IntChannel { handle: 2 };
+let channel = int_channel_of(2);
 channel
 }
 
 fn make_mutex() -> IntMutex {
-let mutex = IntMutex { handle: 3 };
+let mutex = int_mutex_of(3);
 mutex
 }
 
@@ -1101,7 +1117,7 @@ fn main() -> Int {
 let file = make_file();
 let channel = make_channel();
 let mutex = make_mutex();
-if file.handle + channel.handle + mutex.handle == 6 { 0 } else { 1 }
+if file.id() + channel.id() + mutex.id() == 6 { 0 } else { 1 }
 }
 "#,
     );
@@ -1124,6 +1140,7 @@ fn collection_and_stream_handles_are_closed_in_reverse_order() {
     let llvm = llvm_of(
         r#"
 import std.map;
+import std.probe;
 import std.set;
 import std.io;
 import std.net;
@@ -1132,16 +1149,16 @@ import std.router;
 import std.tls;
 
 fn main() -> Int {
-let map: Map[Int, Int] = Map { handle: 11 };
-let set: Set[Int] = Set { items: Map { handle: 22 } };
-let reader = TcpReader { stream: TcpStream { handle: 33 }, max_bytes: 64, timeout_ms: 10 };
-let tls = TlsStream { handle: 44 };
-let listener = TcpListener { handle: 55 };
-let socket = UdpSocket { handle: 66 };
-let process = ProcHandle { handle: 77 };
-let router = Router { handle: 88 };
-if map.handle + set.items.handle + reader.stream.handle + tls.handle == 110 &&
-    listener.handle + socket.handle + process.handle + router.handle == 286 { 0 } else { 1 }
+let map: Map[Int, Int] = map_of(11);
+let set: Set[Int] = set_of(map_of(22));
+let reader = TcpReader { stream: stream_of(33), max_bytes: 64, timeout_ms: 10 };
+let tls = tls_of(44);
+let listener = listener_of(55);
+let socket = udp_of(66);
+let process = process_of(77);
+let router = router_of(88);
+if map.id() + set_size(set) + reader.stream.id() + tls.id() == 88 &&
+    listener.id() + socket.id() + process.id() + router.id() == 286 { 0 } else { 1 }
 }
 "#,
     );
@@ -1165,22 +1182,23 @@ fn a_returned_map_or_set_is_not_closed_by_the_function() {
     let llvm = llvm_of(
         r#"
 import std.map;
+import std.probe;
 import std.set;
 
 fn make_map() -> Map[Int, Int] {
-let map: Map[Int, Int] = Map { handle: 1 };
+let map: Map[Int, Int] = map_of(1);
 map
 }
 
 fn make_set() -> Set[Int] {
-let set: Set[Int] = Set { items: Map { handle: 2 } };
+let set: Set[Int] = set_of(map_of(2));
 set
 }
 
 fn main() -> Int {
 let map = make_map();
 let set = make_set();
-if map.handle + set.items.handle == 3 { 0 } else { 1 }
+if map.id() + set_size(set) == 1 { 0 } else { 1 }
 }
 "#,
     );
@@ -1458,13 +1476,17 @@ fn await_submit_bridge_lowers_to_reactor_poll_runtime_calls() {
         r#"
 import std.net;
 
-async fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } {
-let accepted = await async_accept_submit(TcpListener { handle: 0 }, 25);
-let _recv = await async_tcp_recv_submit(TcpStream { handle: 0 }, 8, 25);
+async fn serve(listener: TcpListener, stream: TcpStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
+let accepted = await async_accept_submit(listener, 25);
+let _recv = await async_tcp_recv_submit(stream, 8, 25);
 let _server = match accepted {
-    Ok(v) => v,
+    Ok(_) => 1,
     Err(_) => 0,
 };
+0
+}
+
+fn main() -> Int {
 0
 }
 "#,
@@ -1530,8 +1552,7 @@ fn await_submit_bridge_lowers_tls_result_polling_runtime_calls() {
 import std.bytes;
 import std.tls;
 
-async fn main() -> Int effects { net, concurrency } capabilities { net, concurrency } {
-let stream = TlsStream { handle: -1 };
+async fn talk(stream: TlsStream) -> Int effects { net, concurrency } capabilities { net, concurrency } {
 let sent = await tls_async_send_submit(stream, bytes.from_string("ping"), 10);
 let recv = await tls_async_recv_submit(stream, 8, 10);
 let _sent_score = match sent {
@@ -1542,6 +1563,10 @@ let _recv_score = match recv {
     Ok(_) => 1,
     Err(_) => 1,
 };
+0
+}
+
+fn main() -> Int {
 0
 }
 "#,
@@ -1723,20 +1748,23 @@ let _shutdown = async_shutdown();
 fn struct_init_tail_move_skips_map_close_on_moved_local() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("struct_tail_move_map.aic");
+    write_probe(dir.path());
     fs::write(
         &file,
         r#"
 import std.map;
-import std.set;
+import std.probe;
 
-fn build() -> Set[Int] {
-let m: Map[Int, Int] = Map { handle: 7 };
-Set { items: m }
+struct Seen { items: Map[Int, Int] }
+
+fn build() -> Seen {
+let m: Map[Int, Int] = map_of(7);
+Seen { items: m }
 }
 
 fn main() -> Int {
 let value = build();
-if value.items.handle == 7 { 0 } else { 1 }
+if value.items.id() == 7 { 0 } else { 1 }
 }
 "#,
     )
@@ -1764,7 +1792,7 @@ if value.items.handle == 7 { 0 } else { 1 }
         .expect("build block");
     assert!(
         !build_block.contains("@aic_rt_map_close("),
-        "build must not close moved map handle before returning Set\nllvm={}",
+        "build must not close moved map handle before returning Seen\nllvm={}",
         output.llvm_ir
     );
 }
@@ -1888,16 +1916,18 @@ let _udp = udp_bind("127.0.0.1:4200");
 fn wave5c_typed_net_wrappers_lower_via_explicit_conversion_helpers() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("wave5c_typed_net_wrapper_lowering.aic");
+    write_probe(dir.path());
     fs::write(
         &file,
         r#"
 import std.net;
+import std.probe;
 
 fn main() -> Int effects { net } capabilities { net } {
-let stream = TcpStream { handle: 7 };
+let stream = stream_of(7);
 let _recv = tcp_stream_recv_u32(stream, 32, 10);
 let _keepalive = tcp_set_keepalive_interval_secs_u32(stream, 15);
-let _udp = udp_recv_from_u32(UdpSocket { handle: 8 }, 64, 10);
+let _udp = udp_recv_from_u32(udp_of(8), 64, 10);
 0
 }
 "#,

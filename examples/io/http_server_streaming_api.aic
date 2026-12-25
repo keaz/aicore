@@ -26,7 +26,7 @@ fn empty_reader() -> RequestBodyReader {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -34,11 +34,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let request_wire = "POST /stream HTTP/1.1\r\nHost: localhost\r\nContent-Length: 11\r\n\r\nhello world";
@@ -101,12 +101,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     headers0 = map.insert(headers0, "content-type", "text/plain; charset=utf-8");
     let writer0 = match begin_streaming_response(server, 200u16, headers0, 11, 1000) {
         Ok(value) => value,
-        Err(_) => ResponseBodyWriter {
-            conn: server.handle,
-            timeout_ms: 1000,
-            expected_bytes: 11,
-            sent_bytes: 0,
-        },
+        Err(_) => return 1,
     };
     let writer1 = match write_streaming_response_chunk(writer0, bytes.from_string("hello ")) {
         Ok(value) => value,

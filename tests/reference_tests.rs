@@ -25,7 +25,7 @@ import std.vec;
 
 struct P { x: Int, y: Int }
 struct N { name: String, p: P }
-struct Opened { file: FileHandle, value: Int }
+struct Opened { seen: Map[Int, Int], value: Int }
 struct Even { n: Int } invariant n % 2 == 0
 struct Outer { even: Even }
 impl P {
@@ -38,7 +38,7 @@ fn add(a: RefMut[Int], b: Ref[Int]) -> () { *a = *a + *b; }
 fn swap[T](a: RefMut[T], b: RefMut[T]) -> () { let t = *a; *a = *b; *b = t; }
 fn rename(n: RefMut[N], name: String) -> () { n.name = name; }
 fn ann() -> N { N { name: "Ann", p: P { x: 1, y: 2 } } }
-fn open() -> Opened { Opened { file: FileHandle { handle: 0 }, value: 1 } }
+fn open() -> Opened { Opened { seen: map.new_map(), value: 1 } }
 fn keep(o: Opened) -> Vec[Opened] { [o] }
 fn call(f: Fn(Int) -> Int) -> Int { f(1) }
 "#;
@@ -466,22 +466,27 @@ fn a_reference_only_lends_the_value() {
         ),
         (
             "the number of a handle",
-            "fn f(o: Opened) -> Int { read(&o.file.handle) }",
-            "E1336 cannot take a reference to 'o.file.handle': the number also tells whether this 'FileHandle' owns its resource",
+            "fn f(o: FileHandle) -> Int { read(&o.handle) }",
+            "E2102 field 'FileHandle.handle' belongs to `std`, and a program cannot use it",
         ),
         (
             "the number of a lock",
             "fn f(m: RefMut[Mutex[Int]]) -> () { set(&mut m.handle, 2); }",
-            "E1336 cannot take a reference to 'm.handle'",
+            "E2102 field 'Mutex.handle' belongs to `std`, and a program cannot use it",
         ),
         (
-            "a method on the number of a handle",
-            "trait Reset[T] { fn reset(&mut self) -> (); }\nimpl Reset[Int] { fn reset(&mut self) -> () { self = 0; } }\nfn f(o: RefMut[FileHandle]) -> () { o.handle.reset(); }",
-            "E1336 cannot take a reference to 'o.handle'",
+            "the length of a vector",
+            "fn f(v: RefMut[Vec[Int]]) -> () { set(&mut v.len, 2); }",
+            "E2102 a program cannot change 'v.len': the length of a `Vec` belongs to `std`",
         ),
         (
-            "the number of a handle that is read or written through the whole value",
-            "fn f(o: Ref[FileHandle]) -> Int { let id = o.handle; read(&id) }\nfn g(o: RefMut[FileHandle]) -> () { o.handle = o.handle + 1; }",
+            "a method on the length of a vector",
+            "trait Reset[T] { fn reset(&mut self) -> (); }\nimpl Reset[Int] { fn reset(&mut self) -> () { self = 0; } }\nfn f(v: RefMut[Vec[Int]]) -> () { v.len.reset(); }",
+            "E2102 a program cannot change 'v.len': the length of a `Vec` belongs to `std`",
+        ),
+        (
+            "the length of a vector that is only read",
+            "fn f(v: Ref[Vec[Int]]) -> Int { let n = v.len; read(&n) + read(&v.len) }",
             "",
         ),
         (
@@ -889,8 +894,8 @@ fn an_element_of_a_vector_is_a_place() {
         ),
         (
             "the number of a handle in an element",
-            "fn main() -> Int { let v = [FileHandle { handle: 0 }]; read(&v[0].handle) }",
-            "E1336 ",
+            "fn f(v: Vec[FileHandle]) -> Int { read(&v[0].handle) }",
+            "E2102 field 'FileHandle.handle' belongs to `std`",
         ),
         (
             "a part of an element with an `invariant`",

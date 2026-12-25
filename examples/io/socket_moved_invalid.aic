@@ -1,8 +1,7 @@
 // A socket has one owner, which closes it. Using it after it moved is E1277: in
 // `accept_one`, where `finish` closed the stream, and in `main`, where the task
-// owns the listener. When both sides need a socket, read `listener.handle`
-// before the closure and use `TcpListener { handle: id }` in the task. This
-// second name never closes the socket.
+// owns the listener. When both sides need a socket, put it into an `Arc` and give
+// the task a `try_arc_clone` of it, as `shared_listener.aic` does.
 
 import std.bytes;
 import std.concurrent;

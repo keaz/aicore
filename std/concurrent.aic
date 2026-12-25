@@ -83,7 +83,7 @@ trait Sync[T];
 /// // Use `Task` through `std.concurrent` APIs.
 /// ```
 struct Task[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `Scope` is a `struct` in `std.concurrent`.
@@ -96,7 +96,7 @@ struct Task[T] {
 /// // Use `Scope` through `std.concurrent` APIs.
 /// ```
 struct Scope {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `Sender` is a `struct` in `std.concurrent`.
@@ -106,7 +106,7 @@ struct Scope {
 /// // Use `Sender` through `std.concurrent` APIs.
 /// ```
 struct Sender[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `Receiver` is a `struct` in `std.concurrent`.
@@ -116,7 +116,7 @@ struct Sender[T] {
 /// // Use `Receiver` through `std.concurrent` APIs.
 /// ```
 struct Receiver[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `IntChannel` is a `struct` in `std.concurrent`.
@@ -126,7 +126,7 @@ struct Receiver[T] {
 /// // Use `IntChannel` through `std.concurrent` APIs.
 /// ```
 struct IntChannel {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `IntChannelSelection` is a `struct` in `std.concurrent`.
@@ -153,7 +153,7 @@ struct IntChannelSelectionU32 {
 /// // Use `IntMutex` through `std.concurrent` APIs.
 /// ```
 struct IntMutex {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `Arc` is a `struct` in `std.concurrent`.
@@ -163,7 +163,7 @@ struct IntMutex {
 /// // Use `Arc` through `std.concurrent` APIs.
 /// ```
 struct Arc[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AtomicInt` is a `struct` in `std.concurrent`.
@@ -175,7 +175,7 @@ struct Arc[T] {
 /// // Use `AtomicInt` through `std.concurrent` APIs.
 /// ```
 struct AtomicInt {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AtomicBool` is a `struct` in `std.concurrent`.
@@ -187,7 +187,7 @@ struct AtomicInt {
 /// // Use `AtomicBool` through `std.concurrent` APIs.
 /// ```
 struct AtomicBool {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `ThreadLocal` is a `struct` in `std.concurrent`.
@@ -199,7 +199,7 @@ struct AtomicBool {
 /// // Use `ThreadLocal` through `std.concurrent` APIs.
 /// ```
 struct ThreadLocal[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `Mutex` is a `struct` in `std.concurrent`.
@@ -209,7 +209,7 @@ struct ThreadLocal[T] {
 /// // Use `Mutex` through `std.concurrent` APIs.
 /// ```
 struct Mutex[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `GuardKind` is a `enum` in `std.concurrent`.
@@ -232,8 +232,8 @@ enum GuardKind {
 /// // Use `MutexGuard` through `std.concurrent` APIs.
 /// ```
 struct MutexGuard[T] {
-    handle: Int,
-    guard_kind: GuardKind,
+    pub(crate) handle: Int,
+    pub(crate) guard_kind: GuardKind,
     value: T,
 }
 
@@ -244,7 +244,7 @@ struct MutexGuard[T] {
 /// // Use `RwLock` through `std.concurrent` APIs.
 /// ```
 struct RwLock[T] {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `IntRwLock` is a `struct` in `std.concurrent`.
@@ -254,7 +254,7 @@ struct RwLock[T] {
 /// // Use `IntRwLock` through `std.concurrent` APIs.
 /// ```
 struct IntRwLock {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `IntTaskSelection` is a `struct` in `std.concurrent`.
@@ -1313,7 +1313,7 @@ fn select_closed[A, B]() -> SelectResult[A, B] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
+pub(crate) fn take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
     match aic_conc_payload_take_intrinsic(payload_id) {
         Ok(payload) => Ok(payload),
         Err(err) => Err(map_concurrency_to_channel_error(err)),
@@ -1321,7 +1321,7 @@ fn take_payload_string_int(payload_id: Int) -> Result[String, ChannelError] effe
 }
 
 /// `take_payload_string_u32` in `std.concurrent`.
-fn take_payload_string_u32(
+pub(crate) fn take_payload_string_u32(
     payload_id: ConcurrencyPayloadIdU32,
 ) -> Result[String, ChannelError] effects { concurrency } {
     match conc_u32_to_int_result(payload_id) {
@@ -1342,7 +1342,7 @@ fn take_payload_string_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
+pub(crate) fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects { concurrency } {
     take_payload_string_int(payload_id)
 }
 
@@ -1358,7 +1358,7 @@ fn take_payload_string(payload_id: Int) -> Result[String, ChannelError] effects 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency } {
+pub(crate) fn take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { concurrency } {
     match take_payload_string(payload_id) {
         Ok(payload) => Ok(Bytes { data: payload }),
         Err(err) => Err(err),
@@ -1377,7 +1377,7 @@ fn take_payload_bytes(payload_id: Int) -> Result[Bytes, ChannelError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_bytes_u32(
+pub(crate) fn take_payload_bytes_u32(
     payload_id: ConcurrencyPayloadIdU32,
 ) -> Result[Bytes, ChannelError] effects { concurrency } {
     match take_payload_string_u32(payload_id) {
@@ -1444,7 +1444,7 @@ fn json_encode_payload[T](value: T) -> Result[String, ChannelError] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
+pub(crate) fn store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => Ok(payload_id),
         Err(err) => Err(map_concurrency_to_channel_error(err)),
@@ -1452,7 +1452,7 @@ fn store_payload_for_channel_int[T](value: T) -> Result[Int, ChannelError] effec
 }
 
 /// `store_payload_for_channel_u32` in `std.concurrent`.
-fn store_payload_for_channel_u32[T](
+pub(crate) fn store_payload_for_channel_u32[T](
     value: T,
 ) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency } {
     match store_payload_for_channel_int(value) {
@@ -1476,7 +1476,7 @@ fn store_payload_for_channel_u32[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
+pub(crate) fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency } {
     store_payload_for_channel_int(value)
 }
 
@@ -1509,7 +1509,7 @@ fn none_from_receiver[T](hint: Receiver[T]) -> Option[T] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_for_channel_int[T](
+pub(crate) fn take_payload_for_channel_int[T](
     payload_id: Int,
     hint: Receiver[T],
 ) -> Result[T, ChannelError] effects { concurrency } {
@@ -1520,7 +1520,7 @@ fn take_payload_for_channel_int[T](
 }
 
 /// `take_payload_for_channel_u32` in `std.concurrent`.
-fn take_payload_for_channel_u32[T](
+pub(crate) fn take_payload_for_channel_u32[T](
     payload_id: ConcurrencyPayloadIdU32,
     hint: Receiver[T],
 ) -> Result[T, ChannelError] effects { concurrency } {
@@ -1542,7 +1542,7 @@ fn take_payload_for_channel_u32[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn take_payload_for_channel[T](
+pub(crate) fn take_payload_for_channel[T](
     payload_id: Int,
     hint: Receiver[T],
 ) -> Result[T, ChannelError] effects { concurrency } {
@@ -1561,7 +1561,7 @@ fn take_payload_for_channel[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
+pub(crate) fn decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
     take_payload_for_channel(payload_id, hint)
 }
 
@@ -1577,7 +1577,7 @@ fn decode_payload_for_receiver[T](payload_id: Int, hint: Receiver[T]) -> Result[
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency } {
+pub(crate) fn decode_task_payload[T](payload_id: Int) -> Result[T, ConcurrencyError] effects { concurrency } {
     let hint: Receiver[T] = Receiver { handle: 0 };
     match decode_payload_for_receiver(payload_id, hint) {
         Ok(value) => Ok(value),
@@ -1648,7 +1648,7 @@ fn none_from_arc[T](hint: Arc[T]) -> Option[T] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_payload_for_mutex[T](
+pub(crate) fn decode_payload_for_mutex[T](
     payload_id: Int,
     hint: Mutex[T],
 ) -> Result[T, ConcurrencyError] effects { concurrency } {
@@ -1667,7 +1667,7 @@ fn decode_payload_for_mutex[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_payload_for_rwlock[T](
+pub(crate) fn decode_payload_for_rwlock[T](
     payload_id: Int,
     hint: RwLock[T],
 ) -> Result[T, ConcurrencyError] effects { concurrency } {
@@ -1686,7 +1686,7 @@ fn decode_payload_for_rwlock[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn mutex_decode_error[T](
+pub(crate) fn mutex_decode_error[T](
     handle: Int,
     payload_id: Int,
     err: ConcurrencyError,
@@ -1707,7 +1707,7 @@ fn mutex_decode_error[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn rwlock_decode_error[T](
+pub(crate) fn rwlock_decode_error[T](
     handle: Int,
     payload_id: Int,
     err: ConcurrencyError,
@@ -1729,7 +1729,7 @@ fn rwlock_decode_error[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_mutex_locked_payload[T](
+pub(crate) fn decode_mutex_locked_payload[T](
     m: Mutex[T],
     payload_id: Int,
 ) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
@@ -1756,7 +1756,7 @@ fn decode_mutex_locked_payload[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_rwlock_read_payload[T](
+pub(crate) fn decode_rwlock_read_payload[T](
     rw: RwLock[T],
     payload_id: Int,
 ) -> Result[T, ConcurrencyError] effects { concurrency } {
@@ -1776,7 +1776,7 @@ fn decode_rwlock_read_payload[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn decode_rwlock_write_payload[T](
+pub(crate) fn decode_rwlock_write_payload[T](
     rw: RwLock[T],
     payload_id: Int,
 ) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency } {
@@ -2026,7 +2026,7 @@ fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency } {
+pub(crate) fn send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> ChannelError effects { concurrency } {
     let _drop_payload = aic_conc_payload_drop_intrinsic(payload_id);
     map_concurrency_to_channel_error(err)
 }
@@ -2081,7 +2081,7 @@ fn send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError] eff
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency } {
+pub(crate) fn try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency } {
     let _drop_payload = aic_conc_payload_drop_intrinsic(payload_id);
     err
 }

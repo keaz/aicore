@@ -246,6 +246,22 @@ fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32,
     )
 }
 
+/// Builds and runs a program that makes handles out of numbers, to show what the
+/// runtime answers to an id that is stale or was never given out. Only `std` can do
+/// that, so the program becomes a module of the `std` folder of its project.
+fn compile_and_run_in_std(source: &str) -> (i32, String, String) {
+    let signature = source
+        .lines()
+        .find(|line| line.starts_with("fn main()"))
+        .expect("signature of main");
+    let probe = format!(
+        "module std.probe;\n{}",
+        source.replace("fn main()", "fn probe()")
+    );
+    let main = format!("import std.probe;\n\n{signature}\n    probe.probe()\n}}\n");
+    compile_and_run_with_modules(&main, &[("std/probe.aic", &probe)])
+}
+
 fn assert_program_prints_42(source: &str) {
     let (code, stdout, stderr) = compile_and_run(source);
     assert_eq!(code, 0, "stderr={stderr}");
@@ -1084,7 +1100,7 @@ fn err_code(err: NetError) -> Int {
 async fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
 
     let accepted = await async_accept_submit(listener, 2000);
@@ -1126,42 +1142,31 @@ import std.vec;
 fn main() -> Int effects { io, net, concurrency, env } capabilities { io, net, concurrency, env } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
 
-    let mut pending: Vec[AsyncIntOp] = vec.new_vec();
+    let mut pending: Vec[AsyncAcceptOp] = vec.new_vec();
     let mut submitted = 0;
     let mut resolved = 0;
     while submitted < 1000 {
-        let started = match async_accept_submit(listener, 50) {
-            Ok(op) => op,
-            Err(_) => AsyncIntOp { handle: 0 },
-        };
-        if started.handle > 0 {
-            pending = vec.push(pending, started);
-            submitted = submitted + 1;
-        } else {
-            if pending.len > 0 {
-                let op = match vec.get(pending, 0) {
-                    Some(value) => value,
-                    None => AsyncIntOp { handle: 0 },
-                };
+        match async_accept_submit(listener, 50) {
+            Ok(op) => {
+                pending = vec.push(pending, op);
+                submitted = submitted + 1;
+            },
+            // The queue is full: wait for the oldest operation.
+            Err(_) => {
+                if pending.len == 0 { return 1; };
+                async_wait_accept(pending[0], 1000);
                 pending = vec.remove_at(pending, 0);
-                async_wait_int(op, 1000);
                 resolved = resolved + 1;
-            } else {
-                resolved = resolved;
-            };
+            },
         };
     };
 
     while pending.len > 0 {
-        let op = match vec.get(pending, 0) {
-            Some(value) => value,
-            None => AsyncIntOp { handle: 0 },
-        };
+        async_wait_accept(pending[0], 1000);
         pending = vec.remove_at(pending, 0);
-        async_wait_int(op, 1000);
         resolved = resolved + 1;
     };
 
@@ -2479,12 +2484,12 @@ import std.io;
 import std.vec;
 
 fn grow(v: Vec[Int]) -> Vec[Int] {
-    let next: Vec[Int] = Vec { ptr: v.ptr, len: v.len + 1, cap: v.cap };
+    let next: Vec[Int] = vec.push(v, v.len);
     next
 }
 
 fn main() -> Int effects { io } capabilities { io  } {
-    let mut v: Vec[Int] = Vec { ptr: 0, len: 1, cap: 4 };
+    let mut v: Vec[Int] = vec.vec_of(7);
     v = grow(v);
     print_int(vec_len(v));
     0
@@ -3012,11 +3017,7 @@ import std.string;
 import std.vec;
 
 fn main() -> Int effects { io } capabilities { io  } {
-    let empty_args: Vec[String] = Vec {
-        ptr: 0,
-        len: 0,
-        cap: 0,
-    };
+    let empty_args: Vec[String] = vec.new_vec();
 
     let out0 = format("plain-text", empty_args);
     let ok0 = if len(out0) == 10 && string.starts_with(out0, "plain") { 1 } else { 0 };
@@ -4763,8 +4764,11 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
         },
         Ok(_) => 0,
     };
-    let cleanup_ok = match async_wait_text(AsyncFsTextOp { handle: blocker.handle }, 2000) {
-        Ok(text) => if text == "held" { 1 } else { 0 },
+    let cleanup_ok = match concurrent.join_value(blocker) {
+        Ok(read) => match read {
+            Ok(text) => if text == "held" { 1 } else { 0 },
+            Err(_) => 0,
+        },
         Err(_) => 0,
     };
 
@@ -4822,7 +4826,7 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -4874,7 +4878,7 @@ fn main() -> Int effects { io, fs, concurrency, time } capabilities { io, fs, co
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -4890,13 +4894,6 @@ fn ok_bool(v: Result[Bool, FsError]) -> Int {
     match v {
         Ok(_) => 1,
         Err(_) => 0,
-    }
-}
-
-fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
-    match v {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
     }
 }
 
@@ -4921,13 +4918,11 @@ fn eof(v: Result[Option[String], FsError]) -> Int {
 }
 
 fn main() -> Int effects { io, fs } capabilities { io, fs  } {
-    let writer = unwrap_handle(open_write("lines.txt"));
-    let writer_ok = if writer.handle > 0 { 1 } else { 0 };
+    let Ok(writer) = open_write("lines.txt") else { return 1; };
     let wrote = ok_bool(file_write_str(writer, "alpha\nbeta\ngamma"));
     let closed_writer = ok_bool(file_close(writer));
 
-    let reader = unwrap_handle(open_read("lines.txt"));
-    let reader_ok = if reader.handle > 0 { 1 } else { 0 };
+    let Ok(reader) = open_read("lines.txt") else { return 1; };
     let first = starts(file_read_line(reader), "alpha");
     let second = starts(file_read_line(reader), "beta");
     let third = starts(file_read_line(reader), "gamma");
@@ -4935,8 +4930,8 @@ fn main() -> Int effects { io, fs } capabilities { io, fs  } {
     let closed_reader = ok_bool(file_close(reader));
     let removed = ok_bool(delete("lines.txt"));
 
-    let score = writer_ok + reader_ok + wrote + closed_writer + first + second + third + done + closed_reader + removed;
-    if score == 10 {
+    let score = wrote + closed_writer + first + second + third + done + closed_reader + removed;
+    if score == 8 {
         print_int(42);
     } else {
         print_int(0);
@@ -4955,13 +4950,6 @@ fn exec_raii_file_handle_cleanup_on_scope_exit_and_early_return() {
 import std.io;
 import std.fs;
 
-fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
-    match v {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
-    }
-}
-
 fn ok_bool(v: Result[Bool, FsError]) -> Int {
     match v {
         Ok(_) => 1,
@@ -4970,24 +4958,16 @@ fn ok_bool(v: Result[Bool, FsError]) -> Int {
 }
 
 fn scope_cycle(path: String) -> Int effects { fs } capabilities { fs  } {
-    let file = unwrap_handle(open_append(path));
-    if file.handle == 0 {
-        0
-    } else {
-        match file_write_str(file, "x") {
-            Ok(_) => 1,
-            Err(_) => 0,
-        }
+    let Ok(file) = open_append(path) else { return 0; };
+    match file_write_str(file, "x") {
+        Ok(_) => 1,
+        Err(_) => 0,
     }
 }
 
 fn early_cycle(path: String) -> Int effects { fs } capabilities { fs  } {
-    let file = unwrap_handle(open_append(path));
-    if file.handle == 0 {
-        0
-    } else {
-        1
-    }
+    let Ok(_file) = open_append(path) else { return 0; };
+    return 1;
 }
 
 fn run_scope(path: String, iterations: Int) -> Int effects { fs } capabilities { fs  } {
@@ -5096,13 +5076,6 @@ import std.io;
 import std.fs;
 import std.string;
 
-fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
-    match v {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
-    }
-}
-
 fn ok_bool(v: Result[Bool, FsError]) -> Int {
     match v {
         Ok(_) => 1,
@@ -5110,51 +5083,38 @@ fn ok_bool(v: Result[Bool, FsError]) -> Int {
     }
 }
 
-fn open_via_return(path: String) -> FileHandle effects { fs } capabilities { fs  } {
-    let file = unwrap_handle(open_append(path));
-    return file;
-    FileHandle { handle: 0 }
+fn open_via_return(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs  } {
+    let file = open_append(path)?;
+    return Ok(file);
 }
 
-fn open_via_tail(path: String) -> FileHandle effects { fs } capabilities { fs  } {
-    let file = unwrap_handle(open_append(path));
-    file
+fn open_via_tail(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs  } {
+    let file = open_append(path)?;
+    Ok(file)
 }
 
 fn append_via_let_move(path: String, line: String) -> Int effects { fs } capabilities { fs  } {
-    let file = unwrap_handle(open_append(path));
+    let Ok(file) = open_append(path) else { return 0; };
     let moved = file;
-    if moved.handle == 0 {
-        0
-    } else {
-        match file_write_str(moved, line) {
-            Ok(_) => 1,
-            Err(_) => 0,
-        }
+    match file_write_str(moved, line) {
+        Ok(_) => 1,
+        Err(_) => 0,
     }
 }
 
 fn append_via_return_move(path: String, line: String) -> Int effects { fs } capabilities { fs  } {
-    let file = open_via_return(path);
-    if file.handle == 0 {
-        0
-    } else {
-        match file_write_str(file, line) {
-            Ok(_) => 1,
-            Err(_) => 0,
-        }
+    let Ok(file) = open_via_return(path) else { return 0; };
+    match file_write_str(file, line) {
+        Ok(_) => 1,
+        Err(_) => 0,
     }
 }
 
 fn append_via_tail_move(path: String, line: String) -> Int effects { fs } capabilities { fs  } {
-    let file = open_via_tail(path);
-    if file.handle == 0 {
-        0
-    } else {
-        match file_write_str(file, line) {
-            Ok(_) => 1,
-            Err(_) => 0,
-        }
+    let Ok(file) = open_via_tail(path) else { return 0; };
+    match file_write_str(file, line) {
+        Ok(_) => 1,
+        Err(_) => 0,
     }
 }
 
@@ -6945,27 +6905,6 @@ fn bool_to_int(v: Bool) -> Int {
     if v { 1 } else { 0 }
 }
 
-fn unwrap_task(v: Result[Task[Int], ConcurrencyError]) -> Task[Int] {
-    match v {
-        Ok(task) => task,
-        Err(_) => Task { handle: 0 },
-    }
-}
-
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
-fn unwrap_mutex(v: Result[IntMutex, ConcurrencyError]) -> IntMutex {
-    match v {
-        Ok(m) => m,
-        Err(_) => IntMutex { handle: 0 },
-    }
-}
-
 fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
     match v {
         Ok(value) => value,
@@ -6974,10 +6913,10 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let t1 = unwrap_task(spawn_task(10, 20));
-    let t2 = unwrap_task(spawn_task(11, 5));
-    let ch = unwrap_channel(channel_int(4));
-    let m = unwrap_mutex(mutex_int(0));
+    let Ok(t1) = spawn_task(10, 20) else { return 1; };
+    let Ok(t2) = spawn_task(11, 5) else { return 1; };
+    let Ok(ch) = channel_int(4) else { return 1; };
+    let Ok(m) = mutex_int(0) else { return 1; };
 
     let r1 = unwrap_int(join_task(t1));
     let r2 = unwrap_int(join_task(t2));
@@ -7638,7 +7577,7 @@ fn make_and_drop_clone(shared: Arc[Int]) -> Int effects { concurrency } capabili
         Ok(value) => if value == 2u32 { 1 } else { 0 },
         Err(_) => 0,
     };
-    if cloned.handle > 0 && count_int == 2 && count_u32 == 1 { 1 } else { 0 }
+    if arc_get(cloned) == arc_get(shared) && count_int == 2 && count_u32 == 1 { 1 } else { 0 }
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
@@ -7949,8 +7888,8 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     let pair: (Sender[Int], Receiver[Int]) = buffered_channel(4);
     let tx = pair.0;
     let rx = pair.1;
-    let tx1: Sender[Int] = Sender { handle: tx.handle };
-    let tx2: Sender[Int] = Sender { handle: tx.handle };
+    let tx1: Sender[Int] = tx;
+    let tx2: Sender[Int] = tx;
 
     let scoped_ok = scoped(|scope: Scope| -> Int {
         let _first: Task[Int] = scope_spawn(scope, || -> Int {
@@ -7964,8 +7903,8 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         1
     });
 
-    let rx1: Receiver[Int] = Receiver { handle: rx.handle };
-    let rx2: Receiver[Int] = Receiver { handle: rx.handle };
+    let rx1: Receiver[Int] = rx;
+    let rx2: Receiver[Int] = rx;
     let first = recv_or_zero(rx1);
     let second = recv_or_zero(rx2);
     let _close_tx = close_sender(tx);
@@ -8007,27 +7946,6 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn unwrap_task(v: Result[Task[Int], ConcurrencyError]) -> Task[Int] {
-    match v {
-        Ok(task) => task,
-        Err(_) => Task { handle: 0 },
-    }
-}
-
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
-fn unwrap_mutex(v: Result[IntMutex, ConcurrencyError]) -> IntMutex {
-    match v {
-        Ok(m) => m,
-        Err(_) => IntMutex { handle: 0 },
-    }
-}
-
 fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
     match v {
         Ok(value) => value,
@@ -8036,7 +7954,7 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let to_cancel = unwrap_task(spawn_task(9, 60000));
+    let Ok(to_cancel) = spawn_task(9, 60000) else { return 1; };
     let ends = to_cancel;
     let cancelled = match cancel_task(to_cancel) {
         Ok(v) => bool_to_int(v),
@@ -8047,13 +7965,13 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(err) => err_code(err),
     };
 
-    let panic_task = unwrap_task(spawn_task(-1, 1));
+    let Ok(panic_task) = spawn_task(-1, 1) else { return 1; };
     let panic_code = match join_task(panic_task) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
-    let ch = unwrap_channel(channel_int(1));
+    let Ok(ch) = channel_int(1) else { return 1; };
     let recv_timeout = match recv_int(ch, 20) {
         Ok(_) => 0,
         Err(err) => err_code(err),
@@ -8068,7 +7986,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(err) => err_code(err),
     };
 
-    let m = unwrap_mutex(mutex_int(7));
+    let Ok(m) = mutex_int(7) else { return 1; };
     let first = unwrap_int(lock_int(m, 20));
     let lock_timeout = match lock_int(m, 20) {
         Ok(_) => 0,
@@ -8091,7 +8009,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -8116,16 +8034,9 @@ fn channel_err_code(err: ChannelError) -> Int {
     }
 }
 
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let ch1 = unwrap_channel(buffered_channel_int(1));
-    let ch2 = unwrap_channel(channel_int_buffered(1));
+    let Ok(ch1) = buffered_channel_int(1) else { return 1; };
+    let Ok(ch2) = channel_int_buffered(1) else { return 1; };
 
     let sent = match send_int(ch1, 10, 1000) {
         Ok(v) => bool_to_int(v),
@@ -8184,7 +8095,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -8350,8 +8261,8 @@ fn worker_once(pool_ref: Pool[FakeConn]) -> Int effects { concurrency } capabili
     out
 }
 
-fn spawn_worker(pool_ref: Pool[FakeConn]) -> Task[Int] effects { concurrency } capabilities { concurrency } {
-    spawn_named("pool-worker", || -> Int { worker_once(pool_ref) })
+fn spawn_worker(pool_ref: Pool[FakeConn]) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    try_spawn_named("pool-worker", || -> Int { worker_once(pool_ref) })
 }
 
 fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
@@ -8404,19 +8315,19 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let mut tasks: Vec[Task[Int]] = vec.new_vec();
     let mut spawned = 0;
     let mut attempts = 0;
     while spawned < 10 && attempts < 200 {
-        let task = spawn_worker(pool);
-        if task.handle > 0 {
-            tasks = vec.push(tasks, task);
-            spawned = spawned + 1;
-        } else {
-            wait_ms(10);
+        match spawn_worker(pool) {
+            Ok(task) => {
+                tasks = vec.push(tasks, task);
+                spawned = spawned + 1;
+            },
+            Err(_) => { wait_ms(10); },
         };
         attempts = attempts + 1;
     };
@@ -8502,7 +8413,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let first_id = match acquire(pool) {
@@ -8613,7 +8524,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let first_id = match acquire(pool) {
@@ -8709,7 +8620,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let first_id = match acquire(pool) {
@@ -8808,7 +8719,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let timed_out = match acquire(pool) {
@@ -8884,12 +8795,13 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let mut empty_ok = 0;
     let mut i = 0;
     while i < 1000 {
-        let ch: (Sender[Int], Receiver[Int]) = buffered_channel(1);
-        if ch.0.handle > 0 {
-            let _c = close_receiver(ch.1);
-            empty_ok = empty_ok + 1;
-        } else {
-            ()
+        let created: Result[(Sender[Int], Receiver[Int]), ConcurrencyError] = try_buffered_channel(1);
+        match created {
+            Ok(ch) => {
+                let _c = close_receiver(ch.1);
+                empty_ok = empty_ok + 1;
+            },
+            Err(_) => (),
         };
         i = i + 1;
     };
@@ -9078,13 +8990,6 @@ import std.concurrent;
 import std.fs;
 import std.io;
 
-fn file_of(result: Result[FileHandle, FsError]) -> FileHandle {
-    match result {
-        Ok(file) => file,
-        Err(_) => FileHandle { handle: 0 },
-    }
-}
-
 fn refused[T, E](result: Result[T, E]) -> Int {
     match result {
         Ok(_) => 0,
@@ -9102,7 +9007,7 @@ fn churn() -> Int effects { fs } capabilities { fs } {
     while i < 200 {
         let buf = new_buffer(8);
         let _closed_buffer = buf_close(buf);
-        let file = file_of(open_read("stale.txt"));
+        let Ok(file) = open_read("stale.txt") else { return 0; };
         let _closed_file = file_close(file);
         i = i + 1;
     };
@@ -9111,10 +9016,10 @@ fn churn() -> Int effects { fs } capabilities { fs } {
 
 fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
     // Slot 0 of each table is used, closed and used again.
-    let old_file = file_of(open_write("stale.txt"));
+    let Ok(old_file) = open_write("stale.txt") else { return 1; };
     let old_file_id = old_file.handle;
     let file_closed = accepted(file_close(old_file));
-    let new_file = file_of(open_write("stale.txt"));
+    let Ok(new_file) = open_write("stale.txt") else { return 1; };
     let file_reused = if new_file.handle % 4294967296 == old_file_id && new_file.handle != old_file_id { 1 } else { 0 };
     let file_refused = refused(file_write_str(FileHandle { handle: old_file_id }, "old")) + refused(file_close(FileHandle { handle: old_file_id }));
     let file_works = accepted(file_write_str(new_file, "new"));
@@ -9141,7 +9046,7 @@ fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurre
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "1121 1111 211 2\n");
 }
@@ -9236,7 +9141,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "1\n6\n6\n6\n6\n1\n9\n1\n5\n1\n", "stderr={stderr}");
 }
@@ -9245,7 +9150,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[test]
 fn exec_channel_exhaustion_reports_error_and_recovers() {
     // The program sets a limit of 128 channels. The next creation fails with Io
-    // (or handle 0 from `buffered_channel`) until the last end of a channel goes.
+    // (or a closed channel from `buffered_channel`) until the last end of a channel goes.
     let src = r#"
 import std.concurrent;
 import std.io;
@@ -9285,7 +9190,8 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
             },
         };
     };
-    let zero_handle = buffered_channel::[Int](1).0.handle;
+    let refused = buffered_channel::[Int](1);
+    let refused_send = match send(refused.0, 1) { Ok(_) => 1, Err(err) => match err { Closed => 0, _ => 2 } };
     let bad_capacity: Result[(Sender[Int], Receiver[Int]), ConcurrencyError] = try_buffered_channel(0);
     let bad_capacity_code = match bad_capacity {
         Ok(_) => 0,
@@ -9310,7 +9216,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
     print_int(opened);
     print_int(failure);
-    print_int(zero_handle);
+    print_int(refused_send);
     print_int(bad_capacity_code);
     print_int(again_ok);
     print_int(after_ok);
@@ -9421,7 +9327,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         destroy_cb,
     ) {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let mut acquired = 0;
@@ -9487,13 +9393,6 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn unwrap_task(v: Result[Task[Int], ConcurrencyError]) -> Task[Int] {
-    match v {
-        Ok(task) => task,
-        Err(_) => Task { handle: 0 },
-    }
-}
-
 fn group_values_ok(values: Vec[Int]) -> Int effects { env } capabilities { env  } {
     let a = match vec.get(values, 0) {
         Some(v) => if v == 2 { 1 } else { 0 },
@@ -9517,15 +9416,15 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
-    let slow = unwrap_task(spawn_task(21, 120));
+    let Ok(slow) = spawn_task(21, 120) else { return 1; };
     let timeout_code = match timeout_task(slow, 5) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
-    let t0 = unwrap_task(spawn_task(1, 80));
-    let t1 = unwrap_task(spawn_task(9, 5));
-    let t2 = unwrap_task(spawn_task(3, 90));
+    let Ok(t0) = spawn_task(1, 80) else { return 1; };
+    let Ok(t1) = spawn_task(9, 5) else { return 1; };
+    let Ok(t2) = spawn_task(3, 90) else { return 1; };
     let mut race: Vec[Task[Int]] = vec.new_vec();
     race = vec.push(race, t0);
     race = vec.push(race, t1);
@@ -9667,7 +9566,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     };
     let spawned = match spawn("exit 5") {
         Ok(handle) => handle,
-        Err(_) => ProcHandle { handle: 0 },
+        Err(_) => return 1,
     };
     let waited = match wait(spawned) {
         Ok(code) => code,
@@ -9694,7 +9593,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     }
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 42, "stderr={stderr}");
     assert_eq!(stdout, "");
 }
@@ -9717,7 +9616,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     };
     let spawned = match spawn("exit /B 5") {
         Ok(handle) => handle,
-        Err(_) => ProcHandle { handle: 0 },
+        Err(_) => return 1,
     };
     let waited = match wait(spawned) {
         Ok(code) => code,
@@ -9926,7 +9825,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
 
     let handle = match spawn("sleep 1") {
         Ok(h) => h,
-        Err(_) => ProcHandle { handle: 0 },
+        Err(_) => return 1,
     };
     let running_now = match is_running(handle) {
         Ok(v) => bool_to_int(v),
@@ -9956,7 +9855,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
     }
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 42, "stderr={stderr}");
     assert_eq!(stdout, "");
 }
@@ -9996,7 +9895,7 @@ fn main() -> Int effects { proc, env } capabilities { proc, env  } {
 
     let handle = match spawn("ping -n 6 127.0.0.1 >NUL") {
         Ok(h) => h,
-        Err(_) => ProcHandle { handle: 0 },
+        Err(_) => return 1,
     };
     let running_now = match is_running(handle) {
         Ok(v) => bool_to_int(v),
@@ -10042,7 +9941,7 @@ import std.bytes;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10050,11 +9949,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let sent = match tcp_send(client, bytes.from_string("ping")) {
         Ok(n) => n,
@@ -10113,7 +10012,7 @@ fn is_invalid_input(err: NetError) -> Bool {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen_host_port("127.0.0.1", 0u16) {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
 
     let typed_local: (String, NetPortU16) = match tcp_local_endpoint(listener) {
@@ -10126,11 +10025,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let typed_client = match tcp_connect_host_port(typed_host, typed_port, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let typed_server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let typed_send_ok = match tcp_send(typed_client, bytes.from_string("hp")) {
         Ok(sent) => bool_to_int(sent == 2),
@@ -10153,11 +10052,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     let legacy_addr = net_format_host_port("127.0.0.1", typed_port);
     let compat_client = match tcp_connect(legacy_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let compat_server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let compat_send_ok = match tcp_send(compat_client, bytes.from_string("lg")) {
         Ok(sent) => bool_to_int(sent == 2),
@@ -10196,7 +10095,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let udp = match udp_bind_host_port("127.0.0.1", 0u16) {
         Ok(h) => h,
-        Err(_) => UdpSocket { handle: 0 },
+        Err(_) => return 1,
     };
     let udp_close_ok = match udp_close(udp) {
         Ok(_) => 1,
@@ -10324,7 +10223,7 @@ fn option_addr_score(result: Result[String, NetError]) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10332,11 +10231,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let nodelay_ok = option_bool_score(
@@ -10477,7 +10376,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -10642,7 +10541,7 @@ fn test_tcp_stream_recv_framed(stream: TestTcpStream, max_frame_bytes: Int, time
 fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -10650,11 +10549,11 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let client_stream = test_tcp_stream(client);
@@ -10829,15 +10728,8 @@ fn bool_to_int(v: Bool) -> Int {
     if v { 1 } else { 0 }
 }
 
-fn unwrap_channel(v: Result[IntChannel, ConcurrencyError]) -> IntChannel {
-    match v {
-        Ok(ch) => ch,
-        Err(_) => IntChannel { handle: 0 },
-    }
-}
-
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
-    let ch0 = unwrap_channel(channel_int_u32(1u32));
+    let Ok(ch0) = channel_int_u32(1u32) else { return 1; };
     let sent = match send_int(ch0, 255, 100) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
@@ -10847,8 +10739,8 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
-    let ch1 = unwrap_channel(buffered_channel_int_u32(1u32));
-    let ch2 = unwrap_channel(channel_int_buffered_u32(1u32));
+    let Ok(ch1) = buffered_channel_int_u32(1u32) else { return 1; };
+    let Ok(ch2) = channel_int_buffered_u32(1u32) else { return 1; };
     let _seed = send_int(ch2, 32, 100);
     let select_ok = match select_recv_int_u32(ch1, ch2, 100) {
         Ok(selection) => if selection.channel_index == 1u32 && selection.value == 32 { 1 } else { 0 },
@@ -11063,7 +10955,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -11095,7 +10987,7 @@ fn digest_matches_hex(digest_hex: String, expected_hex: String) -> Bool {
 fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, net, concurrency, env, proc  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -11103,11 +10995,11 @@ fn main() -> Int effects { io, net, concurrency, env, proc } capabilities { io, 
     };
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let send_ok = match tcp_send(client, bytes.from_string("ok")) {
         Ok(n) => bool_to_int(n == 2),
@@ -11169,7 +11061,7 @@ import std.vec;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let receiver = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => UdpSocket { handle: 0 },
+        Err(_) => return 1,
     };
     let receiver_addr = match udp_local_addr(receiver) {
         Ok(addr) => addr,
@@ -11177,7 +11069,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let sender = match udp_bind("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => UdpSocket { handle: 0 },
+        Err(_) => return 1,
     };
     let sent = match udp_send_to(sender, receiver_addr, bytes.from_string("pong")) {
         Ok(n) => n,
@@ -11258,7 +11150,7 @@ import std.bytes;
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -11267,37 +11159,37 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let c1 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let c2 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let accept1 = match async_accept_submit(listener, 1000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
     let accept2 = match async_accept_submit(listener, 1000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
-    let s1 = match async_wait_int(accept1, 2000) {
-        Ok(id) => tcp_stream(id),
-        Err(_) => TcpStream { handle: 0 },
+    let s1 = match async_wait_accept(accept1, 2000) {
+        Ok(stream) => stream,
+        Err(_) => return 1,
     };
-    let s2 = match async_wait_int(accept2, 2000) {
-        Ok(id) => tcp_stream(id),
-        Err(_) => TcpStream { handle: 0 },
+    let s2 = match async_wait_accept(accept2, 2000) {
+        Ok(stream) => stream,
+        Err(_) => return 1,
     };
 
     let recv1 = match async_tcp_recv_submit(s1, 32, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let recv2 = match async_tcp_recv_submit(s2, 32, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
 
     let sent1 = match tcp_send(c1, bytes.from_string("one")) {
@@ -11320,11 +11212,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let ack_submit1 = match async_tcp_send_submit(s1, bytes.from_string("ack")) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
     let ack_submit2 = match async_tcp_send_submit(s2, bytes.from_string("ack")) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
     let ack1 = match async_wait_int(ack_submit1, 2000) {
         Ok(n) => n,
@@ -11385,12 +11277,12 @@ import std.vec;
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
 
     // The operations keep their places while the program holds them. There are 512
     // places, so some are refused also when the queue of 64 empties in time.
-    let mut pending: Vec[AsyncIntOp] = vec.new_vec();
+    let mut pending: Vec[AsyncAcceptOp] = vec.new_vec();
     let mut i = 0;
     let mut timeout_errs = 0;
     while i < 600 {
@@ -11488,11 +11380,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let op = match async_accept_submit(listener, 60000) {
         Ok(value) => value,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
 
     let inflight = match async_runtime_pressure() {
@@ -11507,11 +11399,11 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
         0
     };
 
-    let cancel_ok = match async_cancel_int(op) {
+    let cancel_ok = match async_cancel_accept(op) {
         Ok(value) => bool_to_int(value),
         Err(_) => 0,
     };
-    let cancel_wait_ok = match async_wait_int(op, 2000) {
+    let cancel_wait_ok = match async_wait_accept(op, 2000) {
         Ok(_) => 0,
         Err(err) => if net_code(err) == 9 { 1 } else { 0 },
     };
@@ -11588,7 +11480,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let timeout = match tcp_accept(listener, 0) {
         Ok(_) => 0,
@@ -11632,7 +11524,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11641,11 +11533,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let timeout_code = match tcp_recv(server, 16, 20) {
@@ -11705,7 +11597,7 @@ fn err_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11772,7 +11664,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -11781,43 +11673,42 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let cancel_op = match async_accept_submit(listener, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
-    let cancel_handle = cancel_op.handle;
-    let cancel_applied = match async_cancel_int(AsyncIntOp { handle: cancel_handle }) {
+    let cancel_applied = match async_cancel_accept(cancel_op) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let cancel_wait = match async_wait_int(AsyncIntOp { handle: cancel_handle }, 2000) {
+    let cancel_wait = match async_wait_accept(cancel_op, 2000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
     let accept_op = match async_accept_submit(listener, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
-    let accept_timeout = match async_wait_int(accept_op, 20) {
+    let accept_timeout = match async_wait_accept(accept_op, 20) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
-    let server = match async_wait_int(accept_op, 2000) {
-        Ok(id) => tcp_stream(id),
-        Err(_) => TcpStream { handle: 0 },
+    let server = match async_wait_accept(accept_op, 2000) {
+        Ok(stream) => stream,
+        Err(_) => return 1,
     };
-    let accept_rewait = match async_wait_int(accept_op, 2000) {
+    let accept_rewait = match async_wait_accept(accept_op, 2000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
     let recv_op = match async_tcp_recv_submit(server, 8, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let recv_timeout = match async_wait_string(recv_op, 20) {
         Ok(_) => 0,
@@ -11875,7 +11766,7 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -11908,24 +11799,24 @@ fn bool_to_int(v: Bool) -> Int {
 }
 
 fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, concurrency, time } {
-    let listener1 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
-    let listener2 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
-    let listener3 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener1 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
+    let listener2 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
+    let listener3 = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let addr3 = match tcp_local_addr(listener3) { Ok(v) => v, Err(_) => "" };
 
-    let op_int1 = match async_accept_submit(listener1, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
-    let op_int2 = match async_accept_submit(listener2, 60000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
-    let op_int3 = match async_accept_submit(listener3, 2000) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };
-    let client_int = match tcp_connect(addr3, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let op_int1 = match async_accept_submit(listener1, 60000) { Ok(op) => op, Err(_) => return 1 };
+    let op_int2 = match async_accept_submit(listener2, 60000) { Ok(op) => op, Err(_) => return 1 };
+    let op_int3 = match async_accept_submit(listener3, 2000) { Ok(op) => op, Err(_) => return 1 };
+    let client_int = match tcp_connect(addr3, 1000) { Ok(h) => h, Err(_) => return 1 };
 
-    let mut int_ops: Vec[AsyncIntOp] = vec.new_vec();
+    let mut int_ops: Vec[AsyncAcceptOp] = vec.new_vec();
     int_ops = vec.push(int_ops, op_int1);
     int_ops = vec.push(int_ops, op_int2);
     int_ops = vec.push(int_ops, op_int3);
 
-    let int_select_ok = match async_wait_many_int(int_ops, 1000) {
-        Ok(sel) => if sel.index == 2 && sel.value > 0 {
-            match tcp_close(tcp_stream(sel.value)) {
+    let int_select_ok = match async_wait_many_accept(int_ops, 1000) {
+        Ok(sel) => if sel.index == 2 {
+            match tcp_close(sel.stream) {
                 Ok(closed) => bool_to_int(closed),
                 Err(_) => 0,
             }
@@ -11935,33 +11826,33 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(_) => 0,
     };
 
-    let cancel_int_1 = match async_cancel_int(op_int1) { Ok(v) => bool_to_int(v), Err(_) => 0 };
-    let cancel_int_2 = match async_cancel_int(op_int2) { Ok(v) => bool_to_int(v), Err(_) => 0 };
-    let ignored_wait_int_1 = async_wait_int(op_int1, 50);
-    let ignored_wait_int_2 = async_wait_int(op_int2, 50);
+    let cancel_int_1 = match async_cancel_accept(op_int1) { Ok(v) => bool_to_int(v), Err(_) => 0 };
+    let cancel_int_2 = match async_cancel_accept(op_int2) { Ok(v) => bool_to_int(v), Err(_) => 0 };
+    let ignored_wait_int_1 = async_wait_accept(op_int1, 50);
+    let ignored_wait_int_2 = async_wait_accept(op_int2, 50);
 
-    let listener_timeout = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener_timeout = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let op_timeout_int = match async_accept_submit(listener_timeout, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
-    let timeout_int = match async_wait_many_int(vec.vec_of(op_timeout_int), 20) {
+    let timeout_int = match async_wait_many_accept(vec.vec_of(op_timeout_int), 20) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
-    let ignored_timeout_cancel = async_cancel_int(op_timeout_int);
-    let ignored_timeout_wait = async_wait_int(op_timeout_int, 50);
+    let ignored_timeout_cancel = async_cancel_accept(op_timeout_int);
+    let ignored_timeout_wait = async_wait_accept(op_timeout_int, 50);
 
-    let listener_cancel = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener_cancel = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let op_cancel_int = match async_accept_submit(listener_cancel, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncIntOp { handle: 0 },
+        Err(_) => return 1,
     };
-    let cancel_int_applied = match async_cancel_int(op_cancel_int) {
+    let cancel_int_applied = match async_cancel_accept(op_cancel_int) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let cancel_int_code = match async_wait_many_int(vec.vec_of(op_cancel_int), 2000) {
+    let cancel_int_code = match async_wait_many_accept(vec.vec_of(op_cancel_int), 2000) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
@@ -11971,26 +11862,26 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
         Err(err) => err_code(err),
     };
 
-    let recv_listener = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let recv_listener = match tcp_listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let recv_addr = match tcp_local_addr(recv_listener) { Ok(v) => v, Err(_) => "" };
-    let recv_client1 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let recv_server1 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let recv_client2 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let recv_server2 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let recv_client3 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let recv_server3 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let recv_client1 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let recv_server1 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let recv_client2 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let recv_server2 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let recv_client3 = match tcp_connect(recv_addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let recv_server3 = match tcp_accept(recv_listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
     let recv_op1 = match async_tcp_recv_submit(recv_server1, 64, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let recv_op2 = match async_tcp_recv_submit(recv_server2, 64, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let recv_op3 = match async_tcp_recv_submit(recv_server3, 64, 2000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
 
     let sent_wait_many = match tcp_send(recv_client3, bytes.from_string("xyz")) {
@@ -12015,7 +11906,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
     let timeout_string_op = match async_tcp_recv_submit(recv_server1, 64, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let timeout_string_code = match async_wait_many_string(vec.vec_of(timeout_string_op), 20) {
         Ok(_) => 0,
@@ -12026,7 +11917,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 
     let cancel_string_op = match async_tcp_recv_submit(recv_server2, 64, 60000) {
         Ok(op) => op,
-        Err(_) => AsyncStringOp { handle: 0 },
+        Err(_) => return 1,
     };
     let cancel_string_applied = match async_cancel_string(cancel_string_op) {
         Ok(v) => bool_to_int(v),
@@ -12085,7 +11976,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 "#;
 
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -12143,7 +12034,7 @@ fn request_matches(req: Request) -> Int effects { env } capabilities { env  } {
 fn main() -> Int effects { io, net, env } capabilities { io, net, env  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12151,11 +12042,11 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let raw_req = "GET /hello?name=Kasun&lang=ai HTTP/1.1\nHost: localhost\nX-Trace: abc\nContent-Length: 5\n\nhello";
@@ -12239,7 +12130,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12247,11 +12138,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("BREW /coffee HTTP/1.1\nHost: localhost\n\n"));
@@ -12309,7 +12200,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_frag_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12325,7 +12216,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     };
     let server = match accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let parsed_ok = match read_request(server, 4096, 15000) {
@@ -12445,7 +12336,7 @@ fn main() -> Int effects { io, net, env, fs, concurrency } capabilities { io, ne
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_async_frag_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12461,7 +12352,7 @@ fn main() -> Int effects { io, net, env, fs, concurrency } capabilities { io, ne
     };
     let server = match http_server.async_accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let parsed_ok = match async_read_request(server, 4096, 15000) {
@@ -12611,7 +12502,7 @@ fn wire_ok(payload: Bytes, expected: String) -> Int {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12620,20 +12511,20 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
 
     let client1 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let client2 = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let server1 = match http_server.async_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server2 = match http_server.async_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let sent1 = match tcp_send(
@@ -12729,7 +12620,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12737,11 +12628,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("POST /bad HTTP/1.1\nHost: localhost\nContent-Length: nope\n\n"));
@@ -12802,7 +12693,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12810,11 +12701,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("POST /short HTTP/1.1\nHost: localhost\nContent-Length: 5\n\nhe"));
@@ -12863,7 +12754,7 @@ import std.bytes;
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12871,11 +12762,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let raw_req = "POST /chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
@@ -12951,7 +12842,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -12959,11 +12850,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("POST /bad-chunk HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\n0\r\n\r\n"));
@@ -13024,7 +12915,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -13032,11 +12923,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("POST /conflict HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
@@ -13097,7 +12988,7 @@ fn err_code(err: ServerError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -13105,11 +12996,11 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1\r\nHost: localhost\r\n\r\n"));
@@ -13162,10 +13053,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
     tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-Long: 12345678901234567890\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
@@ -13217,10 +13108,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
     tcp_send(client, bytes.from_string("GET /h HTTP/1.1\r\nHost: localhost\r\nX-A: 1\r\n\r\n"));
     let code = match read_request(server, 4096, 1000) {
@@ -13272,10 +13163,10 @@ fn err_code(err: ServerError) -> Int {
 }
 
 fn main() -> Int effects { io, net } capabilities { io, net } {
-    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => TcpListener { handle: 0 } };
+    let listener = match listen("127.0.0.1:0") { Ok(h) => h, Err(_) => return 1 };
     let addr = match tcp_local_addr(listener) { Ok(v) => v, Err(_) => "" };
-    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
-    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => TcpStream { handle: 0 } };
+    let client = match tcp_connect(addr, 1000) { Ok(h) => h, Err(_) => return 1 };
+    let server = match accept(listener, 1000) { Ok(h) => h, Err(_) => return 1 };
 
     tcp_send(client, bytes.from_string("POST /b HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello"));
     let code = match read_request(server, 4096, 1000) {
@@ -13338,7 +13229,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     let addr_file = read_env_or("AIC_HTTP_ADDR_FILE", "http_guard_addr.txt");
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -13350,7 +13241,7 @@ fn main() -> Int effects { io, net, env, fs } capabilities { io, net, env, fs } 
     };
     let server = match accept(listener, 15000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let code = match read_request(server, 4096, 15000) {
@@ -13456,7 +13347,7 @@ fn err_code(err: RouterError) -> Int {
 fn main() -> Int effects { io } capabilities { io  } {
     let router = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let code = match add(router, "G ET", "/health", 1) {
         Ok(_) => 0,
@@ -13513,23 +13404,23 @@ fn route_param_or_empty(router: Router, method: String, path: String, key: Strin
 fn main() -> Int effects { io, env } capabilities { io, env } {
     let router0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router1 = match add(router0, "GET", "/users/me", 10) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router2 = match add(router1, "GET", "/users/:id", 20) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router3 = match add(router2, "GET", "/users/*", 30) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router4 = match add(router3, "*", "/users/*", 40) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
 
     let static_ok = if route_id(router4, "GET", "/users/me") == 10 { 1 } else { 0 };
@@ -13582,11 +13473,11 @@ fn err_code(err: RouterError) -> Int {
 fn main() -> Int effects { io } capabilities { io } {
     let router0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router1 = match add(router0, "GET", "/users/:id", 1) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let first_conflict = match add_route(router1, "GET", "/users/:name", 2) {
         Ok(_) => 0,
@@ -13660,11 +13551,11 @@ fn route_param(router: Router, method: String, path: String, key: String) -> Str
 fn main() -> Int effects { io, env } capabilities { io, env } {
     let router0 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router1 = match add(router0, "GET", "/users/*", 10) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let path_conflict = match add(router1, "GET", "/users/:id", 20) {
         Ok(_) => 0,
@@ -13673,11 +13564,11 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 
     let router2 = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let router3 = match add(router2, "*", "/teams/:id", 30) {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let method_conflict = match add_route(router3, "GET", "/teams/:id", 40) {
         Ok(_) => 0,
@@ -13734,7 +13625,7 @@ fn add_many(router: Router, remaining: Int) -> Result[Router, RouterError] {
 fn main() -> Int effects { io } capabilities { io } {
     let router = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let after_two = add_many(router, 2);
     let overflow_code = match after_two {
@@ -13791,7 +13682,7 @@ fn add_many(router: Router, remaining: Int) -> Result[Router, RouterError] {
 fn main() -> Int effects { io } capabilities { io } {
     let router = match new_router() {
         Ok(value) => value,
-        Err(_) => Router { handle: 0 },
+        Err(_) => return 1,
     };
     let code = match add_many(router, 130) {
         Ok(_) => 0,
@@ -14851,12 +14742,12 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let h_ok = if len(h.name) == 12 && len(h.value) == 16 { 1 } else { 0 };
 
-    let empty_headers: Vec[HttpHeader] = Vec { ptr: 0, len: 0, cap: 0 };
+    let empty_headers: Vec[HttpHeader] = vec.new_vec();
     let req_ok = match request(method, "/v1/data", empty_headers, "{}") {
         Ok(req) => if len(req.target) == 8 { 1 } else { 0 },
         Err(_) => 0,
     };
-    let empty_headers2: Vec[HttpHeader] = Vec { ptr: 0, len: 0, cap: 0 };
+    let empty_headers2: Vec[HttpHeader] = vec.new_vec();
     let resp_ok = match response(201, empty_headers2, "ok") {
         Ok(resp) => if resp.status == 201 && len(resp.reason) > 0 && len(resp.body) == 2 { 1 } else { 0 },
         Err(_) => 0,
@@ -14872,7 +14763,7 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
     };
     let listener = match tcp_listen(bind_addr) {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let local_addr = match tcp_local_addr(listener) {
         Ok(value) => value,
@@ -14988,7 +14879,7 @@ fn main() -> Int effects { io } capabilities { io  } {
         Ok(_) => 0,
         Err(err) => http_err_code(err),
     };
-    let empty_headers: Vec[HttpHeader] = Vec { ptr: 0, len: 0, cap: 0 };
+    let empty_headers: Vec[HttpHeader] = vec.new_vec();
     let bad_target = match request(Get(), "bad-target", empty_headers, "") {
         Ok(_) => 0,
         Err(err) => http_err_code(err),
@@ -15450,7 +15341,7 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
 
     let listener = match net.tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let local_addr = match net.tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -15458,11 +15349,11 @@ fn main() -> Int effects { io, fs, net } capabilities { io, fs, net  } {
     };
     let client = match net.tcp_connect(local_addr, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match net.tcp_accept(listener, 1000) {
         Ok(handle) => handle,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let writer_stream = tcp_writer(client);
@@ -19140,7 +19031,7 @@ fn decode_ok(v: Result[String, BytesError], expected: String) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net  } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let listen_addr = match tcp_local_addr(listener) {
         Ok(addr) => addr,
@@ -19149,11 +19040,11 @@ fn main() -> Int effects { io, net } capabilities { io, net  } {
 
     let client = match tcp_connect(listen_addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     let outbound = bytes.concat(bytes.from_string("wire"), bytes.from_string("-bytes"));
@@ -19502,7 +19393,7 @@ fn main() -> Int effects { io } capabilities { io  } {
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -19593,7 +19484,7 @@ fn main() -> Int effects { io } capabilities { io  } {
     0
 }
 "#;
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -20538,7 +20429,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
         Ok(stream) => if true {
             let timeout_op = match tls_async_recv_submit(stream, 64, 2000) {
                 Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
+                Err(_) => return 1,
             };
             let timeout_code = match tls_async_wait_many_string(vec.vec_of(timeout_op), 20) {
                 Ok(_) => 0,
@@ -20549,14 +20440,13 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
 
             let op = match tls_async_recv_submit(stream, 64, 60000) {
                 Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
+                Err(_) => return 1,
             };
-            let handle = op.handle;
-            let cancel_ok = match tls_async_cancel_string(AsyncStringOp { handle: handle }) {
+            let cancel_ok = match tls_async_cancel_string(op) {
                 Ok(value) => bool_to_int(value),
                 Err(_) => 0,
             };
-            let wait_code = match tls_async_wait_many_string(vec.vec_of(AsyncStringOp { handle: handle }), 500) {
+            let wait_code = match tls_async_wait_many_string(vec.vec_of(op), 500) {
                 Ok(_) => 0,
                 Err(err) => tls_code(err),
             };
@@ -20687,13 +20577,13 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
         Ok(stream) => if true {
             let recv_cancel = match tls_async_recv_submit(stream, 2048, 60000) {
                 Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
+                Err(_) => return 1,
             };
-            let cancel_ok = match tls_async_cancel_string(AsyncStringOp { handle: recv_cancel.handle }) {
+            let cancel_ok = match tls_async_cancel_string(recv_cancel) {
                 Ok(value) => bool_to_int(value),
                 Err(_) => 0,
             };
-            let cancel_wait_ok = match tls_async_wait_string(AsyncStringOp { handle: recv_cancel.handle }, 10000) {
+            let cancel_wait_ok = match tls_async_wait_string(recv_cancel, 10000) {
                 Ok(_) => 0,
                 Err(err) => if tls_code(err) == 9 { 1 } else { 0 },
             };
@@ -20710,10 +20600,10 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
         Ok(stream) => if true {
             let recv_ready = match tls_async_recv_submit(stream, 2048, 10000) {
                 Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
+                Err(_) => return 1,
             };
 
-            let poll_none_ok = match tls_async_poll_string(AsyncStringOp { handle: recv_ready.handle }) {
+            let poll_none_ok = match tls_async_poll_string(recv_ready) {
                 Ok(option) => match option {
                     None() => 1,
                     Some(_) => 0,
@@ -20729,7 +20619,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
                 Err(_) => 0,
             };
 
-            let wait_many_ok = match tls_async_wait_many_string(vec.vec_of(AsyncStringOp { handle: recv_ready.handle }), 10000) {
+            let wait_many_ok = match tls_async_wait_many_string(vec.vec_of(recv_ready), 10000) {
                 Ok(selection) => string_selection_ok(selection),
                 Err(_) => 0,
             };
@@ -20873,7 +20763,7 @@ fn main() -> Int effects { io, net, env, concurrency, time } capabilities { io, 
 
             let op = match tls_async_recv_submit(stream, 64, 60000) {
                 Ok(value) => value,
-                Err(_) => AsyncStringOp { handle: 0 },
+                Err(_) => return 1,
             };
 
             let inflight_ok = match tls_async_runtime_pressure() {
@@ -21105,7 +20995,7 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
 }
 "#;
 
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -21191,7 +21081,7 @@ fn main() -> Int effects { io, net, concurrency, time } capabilities { io, net, 
 }
 "#;
 
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -21245,7 +21135,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 }
 "#;
 
-    let (code, stdout, stderr) = compile_and_run(src);
+    let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(stdout, "42\n");
 }
@@ -21383,7 +21273,7 @@ fn net_code(err: NetError) -> Int {
 fn main() -> Int effects { io, net } capabilities { io, net } {
     let first = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let second_code = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => if true {
@@ -21394,7 +21284,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         },
         Err(err) => net_code(err),
     };
-    let first_ok = first.handle > 0;
+    let first_ok = match tcp_local_addr(first) { Ok(_) => true, Err(_) => false };
     let close_first = match tcp_close(first) {
         Ok(value) => bool_to_int(value),
         Err(_) => 0,
@@ -21606,43 +21496,39 @@ fn net_code(err: NetError) -> Int {
 fn cycle_once() -> Int effects { net, concurrency } capabilities { net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 0,
     };
-    if listener.handle == 0 {
-        0
-    } else {
-        let timeout_ok = match async_accept_submit(listener, 10) {
-            Ok(op) => match async_wait_int(op, 200) {
+    let timeout_ok = match async_accept_submit(listener, 10) {
+        Ok(op) => match async_wait_accept(op, 200) {
+            Ok(_) => 0,
+            Err(err) => if net_code(err) == 4 { 1 } else { 0 },
+        },
+        Err(_) => 0,
+    };
+
+    let cancel_ok = match async_accept_submit(listener, 60000) {
+        Ok(op) => if true {
+            let cancelled = match async_cancel_accept(op) {
+                Ok(value) => bool_to_int(value),
+                Err(_) => 0,
+            };
+            let waited = match async_wait_accept(op, 200) {
                 Ok(_) => 0,
-                Err(err) => if net_code(err) == 4 { 1 } else { 0 },
-            },
-            Err(_) => 0,
-        };
+                Err(err) => if net_code(err) == 9 { 1 } else { 0 },
+            };
+            if cancelled == 1 && waited == 1 { 1 } else { 0 }
+        } else {
+            0
+        },
+        Err(_) => 0,
+    };
 
-        let cancel_ok = match async_accept_submit(listener, 60000) {
-            Ok(op) => if true {
-                let cancelled = match async_cancel_int(op) {
-                    Ok(value) => bool_to_int(value),
-                    Err(_) => 0,
-                };
-                let waited = match async_wait_int(op, 200) {
-                    Ok(_) => 0,
-                    Err(err) => if net_code(err) == 9 { 1 } else { 0 },
-                };
-                if cancelled == 1 && waited == 1 { 1 } else { 0 }
-            } else {
-                0
-            },
-            Err(_) => 0,
-        };
+    let close_ok = match tcp_close(listener) {
+        Ok(value) => bool_to_int(value),
+        Err(_) => 0,
+    };
 
-        let close_ok = match tcp_close(listener) {
-            Ok(value) => bool_to_int(value),
-            Err(_) => 0,
-        };
-
-        if timeout_ok + cancel_ok + close_ok == 3 { 1 } else { 0 }
-    }
+    if timeout_ok + cancel_ok + close_ok == 3 { 1 } else { 0 }
 }
 
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
@@ -21703,14 +21589,14 @@ fn zero_pressure() -> AsyncRuntimePressure {
 fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concurrency } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(handle) => handle,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(value) => value,
         Err(_) => "",
     };
 
-    let mut accept_ops: Vec[AsyncIntOp] = vec.new_vec();
+    let mut accept_ops: Vec[AsyncAcceptOp] = vec.new_vec();
     let mut i = 0;
     while i < 16 {
         accept_ops = match async_accept_submit(listener, 2000) {
@@ -21734,8 +21620,8 @@ fn main() -> Int effects { io, net, concurrency } capabilities { io, net, concur
     i = 0;
     while i < 16 {
         servers = match vec.get(accept_ops, i) {
-            Some(op) => match async_wait_int(op, 2000) {
-                Ok(id) => vec.push(servers, tcp_stream(id)),
+            Some(op) => match async_wait_accept(op, 2000) {
+                Ok(stream) => vec.push(servers, stream),
                 Err(_) => servers,
             },
             None => servers,
@@ -21942,14 +21828,13 @@ fn main() -> Int effects { io, env, net, concurrency } capabilities { io, env, n
             Ok(stream) => if true {
                 let op = match tls_async_recv_submit(stream, 64, 60000) {
                     Ok(value) => value,
-                    Err(_) => AsyncStringOp { handle: 0 },
+                    Err(_) => return 1,
                 };
-                let handle = op.handle;
-                let cancel_ok = match tls_async_cancel_string(AsyncStringOp { handle: handle }) {
+                let cancel_ok = match tls_async_cancel_string(op) {
                     Ok(value) => bool_to_int(value),
                     Err(_) => 0,
                 };
-                let wait_code = match tls_async_wait_string(AsyncStringOp { handle: handle }, 500) {
+                let wait_code = match tls_async_wait_string(op, 500) {
                     Ok(_) => 0,
                     Err(err) => tls_code(err),
                 };
@@ -22059,7 +21944,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     );
     let pool: Pool[FakeConn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let mut release_ok = 0;

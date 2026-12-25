@@ -56,27 +56,27 @@ struct UdpPacket {
 }
 
 /// `TcpListener` is a socket that waits for connections. It has one owner, and it
-/// closes when the owner goes away. `TcpListener { handle: listener.handle }` is a
-/// second name for the socket, for example for another task. It never closes it.
+/// closes when the owner goes away. Several tasks can share one: put it into an
+/// `Arc`, give each task a `try_arc_clone` of it, and call `arc_get` in the task.
 ///
 /// ## Example
 /// ```aic
 /// // Use `TcpListener` through `std.net` APIs.
 /// ```
 struct TcpListener {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `TcpStream` is one connection. It has one owner, and it closes when the owner
-/// goes away. `TcpStream { handle: stream.handle }` is a second name for the
-/// connection, for example for another task. It never closes it.
+/// goes away. When one task reads and another one writes, put it into an `Arc`,
+/// give each task a `try_arc_clone` of it, and call `arc_get` in the task.
 ///
 /// ## Example
 /// ```aic
 /// // Use `TcpStream` through `std.net` APIs.
 /// ```
 struct TcpStream {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `UdpSocket` is a socket for single packets. It has one owner, and it closes
@@ -88,7 +88,7 @@ struct TcpStream {
 /// // Use `UdpSocket` through `std.net` APIs.
 /// ```
 struct UdpSocket {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `TcpSocket` is what `TcpListener` and `TcpStream` have in common, for functions
@@ -124,6 +124,16 @@ impl TcpSocket[TcpStream] {
     }
 }
 
+/// An accept that `async_accept_submit` started. Its result is a `TcpStream`.
+///
+/// ## Example
+/// ```aic
+/// // `async_wait_accept(op, 2000)` waits for the connection.
+/// ```
+struct AsyncAcceptOp {
+    pub(crate) handle: Int,
+}
+
 /// `AsyncIntOp` is a `struct` in `std.net`.
 ///
 /// ## Example
@@ -131,7 +141,7 @@ impl TcpSocket[TcpStream] {
 /// // Use `AsyncIntOp` through `std.net` APIs.
 /// ```
 struct AsyncIntOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `AsyncStringOp` is a `struct` in `std.net`.
@@ -141,7 +151,18 @@ struct AsyncIntOp {
 /// // Use `AsyncStringOp` through `std.net` APIs.
 /// ```
 struct AsyncStringOp {
-    handle: Int,
+    pub(crate) handle: Int,
+}
+
+/// The connection that `async_wait_many_accept` got, and the index of its accept.
+///
+/// ## Example
+/// ```aic
+/// // `selection.stream` is the connection, and it closes itself.
+/// ```
+struct AsyncAcceptSelection {
+    index: Int,
+    stream: TcpStream,
 }
 
 /// `AsyncIntSelection` is a `struct` in `std.net`.
@@ -653,7 +674,7 @@ intrinsic fn aic_net_dns_reverse_intrinsic(addr: String) -> Result[String, NetEr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_net_async_accept_submit_intrinsic(listener: Int, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency };
+intrinsic fn aic_net_async_accept_submit_intrinsic(listener: Int, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency };
 /// `aic_net_async_send_submit_intrinsic` in `std.net`.
 ///
 /// ## Example
@@ -870,25 +891,6 @@ fn tcp_connect_host_port(
 ) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_connect(endpoint, timeout_ms)
-}
-
-/// `tcp_stream` in `std.net`.
-///
-/// Returns the owner of the connection with the id `handle`, for example the
-/// result of `async_wait_int` for an accept. Call it once for each id.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn tcp_stream(handle: Int) -> TcpStream {
-    aic_net_own_handle_intrinsic(TcpStream { handle: handle })
 }
 
 /// `tcp_stream_send` in `std.net`.
@@ -2115,8 +2117,8 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 
 /// `async_accept_submit` in `std.net`.
 ///
-/// The wait for the operation gives the id of the new connection. `tcp_stream`
-/// makes its owner from it. `async_accept` does both.
+/// `async_wait_accept` waits for the new connection and returns it as a `TcpStream`.
+/// `async_accept` does both.
 ///
 /// ## Example
 /// ```aic
@@ -2128,7 +2130,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {
     aic_net_async_accept_submit_intrinsic(listener.handle, timeout_ms)
 }
 
@@ -2210,6 +2212,130 @@ fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetErr
         Ok(data) => Ok(Bytes { data: data }),
         Err(err) => Err(err),
     }
+}
+
+/// Waits for the connection of an accept that `async_accept_submit` started.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+///
+/// fn first_connection(listener: TcpListener) -> Result[TcpStream, NetError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = async_accept_submit(listener, 2000)?;
+///     async_wait_accept(op, 2000)
+/// }
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// `Timeout` when no connection came in time: the accept goes on, and another call can
+/// wait for it. `Cancelled` after `async_cancel_accept`.
+fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    match aic_net_async_wait_int_intrinsic(AsyncIntOp { handle: op.handle }, timeout_ms) {
+        Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// Ends an accept that `async_accept_submit` started. A wait for it gives `Cancelled`.
+///
+/// ## Example
+/// ```aic
+/// // `async_cancel_accept(op)` gives `Ok(true)` while the accept waits.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+fn async_cancel_accept(op: AsyncAcceptOp) -> Result[Bool, NetError] effects { net, concurrency } {
+    aic_net_async_cancel_int_intrinsic(AsyncIntOp { handle: op.handle })
+}
+
+/// The connection of an accept, or `None` while there is none. Does not wait.
+///
+/// ## Example
+/// ```aic
+/// // `async_poll_accept(op)` gives `Ok(Some(stream))` for a connection.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Returns module-defined error variants when the operation fails.
+fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] effects { net, concurrency } {
+    match async_wait_accept(op, 0) {
+        Ok(stream) => Ok(Some(stream)),
+        Err(err) => match err {
+            Timeout => Ok(None()),
+            _ => Err(err),
+        },
+    }
+}
+
+/// Waits for the first connection of several accepts. The others go on.
+///
+/// ## Example
+/// ```aic
+/// // `selection.index` is the place of the accept in `ops`.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no connection
+/// came in time, and the error of an accept that failed.
+fn async_wait_many_accept(
+    ops: Vec[AsyncAcceptOp],
+    timeout_ms: Int,
+) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time } {
+    if timeout_ms < 0 || ops.len == 0 {
+        return Err(InvalidInput());
+    };
+    let deadline_ms = own_deadline(timeout_ms);
+    loop {
+        for i in 0..ops.len {
+            match aic_vec_get_intrinsic(ops, i) {
+                Some(op) => match async_poll_accept(op)? {
+                    Some(stream) => {
+                        return Ok(AsyncAcceptSelection { index: i, stream: stream });
+                    },
+                    None => (),
+                },
+                None => (),
+            };
+        };
+        if own_time_left(deadline_ms) <= 0 {
+            return Err(net_timeout_error());
+        };
+        own_pause();
+    }
+}
+
+/// `async_wait_many_accept` for two accepts.
+///
+/// ## Example
+/// ```aic
+/// // `selection.index` is 0 for `op1` and 1 for `op2`.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// Those of `async_wait_many_accept`.
+fn async_wait_any_accept(
+    op1: AsyncAcceptOp,
+    op2: AsyncAcceptOp,
+    timeout_ms: Int,
+) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time } {
+    let ops = aic_vec_push_intrinsic(aic_vec_of_intrinsic(op1), op2);
+    async_wait_many_accept(ops, timeout_ms)
 }
 
 /// `async_cancel_int` in `std.net`.
@@ -2600,11 +2726,38 @@ fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] eff
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     let submitted = async_accept_submit(listener, timeout_ms);
     match submitted {
-        Ok(op) => match async_finish_int(op, timeout_ms) {
-            Ok(handle) => Ok(tcp_stream(handle)),
-            Err(err) => Err(err),
-        },
+        Ok(op) => async_finish_accept(op, timeout_ms),
         Err(err) => Err(err),
+    }
+}
+
+/// `async_finish_accept` waits for an accept that only the caller knows. When the time is
+/// up it cancels the operation, which frees its place. A connection that came at the last
+/// moment still counts.
+///
+/// ## Example
+/// ```aic
+/// // `async_finish_accept(op, 1000)` gives the `TcpStream` or `Timeout`.
+/// ```
+///
+/// ## Effects
+/// See the function signature for required effects and capabilities.
+///
+/// ## Errors
+/// `Timeout` when no connection came in time, and the error of an accept that failed.
+fn async_finish_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
+    match async_wait_accept(op, timeout_ms) {
+        Ok(stream) => Ok(stream),
+        Err(err) => match err {
+            Timeout => match async_cancel_accept(op) {
+                Ok(_) => match async_wait_accept(op, 1000) {
+                    Ok(stream) => Ok(stream),
+                    Err(_) => Err(Timeout()),
+                },
+                Err(_) => Err(Timeout()),
+            },
+            _ => Err(err),
+        },
     }
 }
 

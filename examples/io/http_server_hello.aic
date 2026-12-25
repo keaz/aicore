@@ -31,7 +31,7 @@ fn request_ok(req: Request) -> Int effects { env } capabilities { env } {
 fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
     let listener = match listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener {handle: 0},
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -39,11 +39,11 @@ fn main() -> Int effects { env, io, net } capabilities { env, io, net } {
     };
     let client = match tcp_connect(addr, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream {handle: 0},
+        Err(_) => return 1,
     };
     let server = match accept(listener, 1000) {
         Ok(h) => h,
-        Err(_) => TcpStream {handle: 0},
+        Err(_) => return 1,
     };
 
     tcp_send(client, bytes.from_string("GET /hello?name=AIC HTTP/1.1\nHost: localhost\n\n"));

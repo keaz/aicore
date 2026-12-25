@@ -4,13 +4,9 @@ import std.map;
 import std.vec;
 
 fn map_mutex_write_guard(g: MutexGuard[Map[String, Int]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
-    let next = map.insert(g.value, "count", 42);
-    let updated: MutexGuard[Map[String, Int]] = MutexGuard {
-        handle: g.handle,
-        guard_kind: g.guard_kind,
-        value: next,
-    };
-    unlock_guard(updated);
+    let mut guard = g;
+    guard.value = map.insert(guard.value, "count", 42);
+    unlock_guard(guard);
     1
 }
 
@@ -38,13 +34,9 @@ fn map_mutex_read(m: Mutex[Map[String, Int]]) -> Int effects { concurrency, env 
 }
 
 fn rwlock_write_guard(g: MutexGuard[Vec[Int]]) -> Int effects { concurrency, env } capabilities { concurrency, env } {
-    let next = vec.push(g.value, 2);
-    let updated: MutexGuard[Vec[Int]] = MutexGuard {
-        handle: g.handle,
-        guard_kind: g.guard_kind,
-        value: next,
-    };
-    unlock_guard(updated);
+    let mut guard = g;
+    guard.value = vec.push(guard.value, 2);
+    unlock_guard(guard);
     1
 }
 

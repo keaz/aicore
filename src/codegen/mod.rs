@@ -954,7 +954,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         runtime_symbol: "aic_rt_net_async_accept_submit",
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Int"],
-            ret: "Result[AsyncIntOp, NetError]",
+            ret: "Result[AsyncAcceptOp, NetError]",
         }],
     },
     IntrinsicBindingExpectation {

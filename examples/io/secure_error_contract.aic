@@ -24,8 +24,8 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(err) => crypto_error_info(err),
     };
 
-    let bad = TlsStream { handle: 9999 };
-    let tls_info = match tls_send_bytes(bad, bytes.from_string("x")) {
+    // The address has no port.
+    let tls_info = match tls_connect_addr("localhost", default_tls_config(), 100) {
         Ok(_) => secure_error_info("none", "NONE", "none", false),
         Err(err) => tls_error_info(err),
     };

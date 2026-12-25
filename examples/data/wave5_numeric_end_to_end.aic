@@ -53,14 +53,13 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         Err(_) => 0,
     };
 
-    // Keep CI deterministic: typecheck runtime-bound wrappers without opening sockets.
-    if false {
-        let stream = TcpStream { handle: 7 };
-        let probe_tcp = tcp_stream_recv_u32(stream, 64u32, 1);
-        let probe_udp = udp_recv_from_u32(UdpSocket { handle: 8 }, 64u32, 1);
-        let _unused = (probe_tcp, probe_udp);
-    } else {
-        ()
+    // Nobody sends to this socket, so the wait ends after its millisecond.
+    let udp_timeout_ok = match udp_bind("127.0.0.1:0") {
+        Ok(socket) => match udp_recv_from_u32(socket, 64u32, 1) {
+            Err(Timeout) => 1,
+            _ => 0,
+        },
+        Err(_) => 0,
     };
 
     let score =
@@ -70,9 +69,10 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
         + int_to_u32_fail
         + u32_to_int_ok
         + u32_to_int_fail
-        + typed_port_ok;
+        + typed_port_ok
+        + udp_timeout_ok;
 
-    if score == 7 {
+    if score == 8 {
         print_int(42);
     } else {
         print_int(score);

@@ -2,8 +2,7 @@
 //! call (`E1266`) and `&mut place` (`E1267`) need a `let mut` binding, a
 //! `&mut self` receiver or a `RefMut`. An element of a `Vec` is a place as well:
 //! `&mut v[i]` needs a `v` that can change. `E1268` reports a `&` of something
-//! that is not a place, `E1335` a `&mut` that would get around an invariant, and
-//! `E1336` a reference to the number of a handle.
+//! that is not a place, and `E1335` a `&mut` that would get around an invariant.
 //!
 //! A contract may change nothing outside of itself (`E2002`): it runs at every
 //! call, unless the verifier proves it.
@@ -14,7 +13,6 @@
 use super::references::is_reference_type;
 use super::*;
 use crate::ast::{render_field_access, ELEMENT_STEP};
-use crate::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use crate::parser::{STRUCT_LET_TMP_PREFIX, TUPLE_LET_TMP_PREFIX};
 use crate::totality::RANGE_CUR_PREFIX;
 
@@ -218,10 +216,10 @@ impl Checker<'_> {
                     for index in ir::place_indexes(inner) {
                         self.check_mutability_in_expr(index, bindings);
                     }
-                    if self.refuse_handle_number(inner, &place, expr.span) {
-                        return;
-                    }
                     if *mutable {
+                        if self.refuse_length_borrow(inner, &place, expr.span) {
+                            return;
+                        }
                         self.check_mutable_borrow(root, &place, expr.span, bindings);
                         self.check_invariants_around(inner, &place, expr.span);
                     }
@@ -436,43 +434,6 @@ impl Checker<'_> {
             .push(Diagnostic::error("E1267", message, self.file, span).with_help(help));
     }
 
-    /// Reports `&x.handle` for a handle type of std: one bit of the number says
-    /// whether `x` owns the resource. Reading the field removes that bit, and an
-    /// assignment makes `x` a second name. A reference could do neither.
-    fn refuse_handle_number(
-        &mut self,
-        borrowed: &ir::Expr,
-        place: &str,
-        span: crate::span::Span,
-    ) -> bool {
-        let ir::ExprKind::FieldAccess { base, field } = &borrowed.kind else {
-            return false;
-        };
-        let ty = self.type_with_fields(base);
-        let name = base_type_name(&ty);
-        let short = name.rsplit('.').next().unwrap_or(name);
-        let info = self.resolution.structs.get(name);
-        let is_handle = field == "handle"
-            && (HANDLE_TYPES.contains(&short) || COUNTED_TYPES.contains(&short))
-            && info.is_some_and(|info| info.fields.len() == 1);
-        let around = self.borrowed_path(base).filter(|_| is_handle);
-        let Some((_, around)) = around else {
-            return false;
-        };
-        self.diagnostics.push(
-            Diagnostic::error(
-                "E1336",
-                format!("cannot take a reference to '{place}': the number also tells whether this '{ty}' owns its resource"),
-                self.file,
-                span,
-            )
-            .with_help(format!(
-                "read the number first: `let id = {place};`, or lend the whole value: `&{around}`"
-            )),
-        );
-        true
-    }
-
     /// An assignment to a field checks the invariants of the structs around it.
     /// One through a reference to the field does not know them.
     fn check_invariants_around(
@@ -531,7 +492,7 @@ impl Checker<'_> {
         let Some(binding) = bindings.get(root) else {
             return;
         };
-        if receiver.is_some_and(|receiver| self.refuse_handle_number(receiver, &place, call.span)) {
+        if receiver.is_some_and(|receiver| self.refuse_length_borrow(receiver, &place, call.span)) {
             return;
         }
         let method = &receiver_call.method;

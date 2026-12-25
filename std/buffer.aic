@@ -40,7 +40,7 @@ enum BufferError {
 /// // Use `ByteBuffer` through `std.buffer` APIs.
 /// ```
 struct ByteBuffer {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 /// `aic_buffer_new_intrinsic` in `std.buffer`.

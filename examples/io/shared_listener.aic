@@ -1,0 +1,105 @@
+// A socket has one owner, and a program cannot make a second name for it. Two ways to
+// use one in several tasks:
+//
+// - An `Arc` owns the listener, and each task gets a `try_arc_clone`. The listener
+//   closes when the last `Arc` goes away.
+// - A channel hands a connection over. The task that receives it owns it, so it can
+//   call `tcp_close`, which an `Arc` does not allow.
+
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.vec;
+
+fn read_all(stream: TcpStream) -> String effects { net } {
+    match tcp_recv(stream, 64, 5000) {
+        Ok(data) => bytes.to_string_lossy(data),
+        Err(_) => "",
+    }
+}
+
+// Answers one client of the shared listener.
+fn serve(shared: Arc[TcpListener]) -> Result[Int, NetError] effects { concurrency, net } {
+    let Ok(listener) = arc_get(shared) else {
+        return Err(InvalidInput());
+    };
+    let stream = tcp_accept(listener, 5000)?;
+    let name = read_all(stream);
+    tcp_send(stream, bytes.from_string(f"hello {name}"))
+}
+
+// Ends each connection that comes through the channel.
+fn say_bye(connections: Receiver[TcpStream]) -> Int effects { concurrency, net } {
+    let mut ended = 0;
+    while let Ok(stream) = recv(connections) {
+        let _sent = tcp_send(stream, bytes.from_string("bye"));
+        if let Ok(_) = tcp_close(stream) {
+            ended += 1;
+        };
+    };
+    ended
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else {
+        return 1;
+    };
+    let Ok(address) = tcp_local_addr(listener) else {
+        return 1;
+    };
+    let Ok(shared) = try_arc_new(listener) else {
+        return 1;
+    };
+
+    let mut servers: Vec[Task[Result[Int, NetError]]] = [];
+    for _i in 0..3 {
+        let Ok(mine) = try_arc_clone(shared) else {
+            return 1;
+        };
+        let Ok(task) = try_spawn(|| -> Result[Int, NetError] {
+            serve(mine)
+        }) else {
+            return 1;
+        };
+        servers = vec.push(servers, task);
+    };
+    for name in ["ann", "bob", "eve"] {
+        let Ok(client) = tcp_connect(address, 5000) else {
+            return 1;
+        };
+        let _sent = tcp_send(client, bytes.from_string(name));
+        println_str(read_all(client)); // hello ann, hello bob, hello eve
+    };
+    for task in servers {
+        let _served = join_value(task);
+    };
+
+    // Now `say_bye` gets the connection for good.
+    let Ok(ends) = try_buffered_channel::[TcpStream](1) else {
+        return 1;
+    };
+    let connections = ends.1;
+    let Ok(closer) = try_spawn(|| -> Int {
+        say_bye(connections)
+    }) else {
+        return 1;
+    };
+    let Ok(client) = tcp_connect(address, 5000) else {
+        return 1;
+    };
+    let Ok(own) = arc_get(shared) else {
+        return 1;
+    };
+    let Ok(server) = tcp_accept(own, 5000) else {
+        return 1;
+    };
+    let _handed = send(ends.0, server);
+    let _done = close_sender(ends.0);
+    println_str(read_all(client)); // bye
+    match join_value(closer) {
+        Ok(ended) => print_int(ended), // 1
+        Err(_) => print_int(0),
+    };
+    0
+}

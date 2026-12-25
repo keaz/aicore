@@ -15,9 +15,9 @@ import std.option;
 /// // Use `Vec` through `std.vec` APIs.
 /// ```
 struct Vec[T] {
-    ptr: Int,
+    pub(crate) ptr: Int,
     len: Int,
-    cap: Int,
+    pub(crate) cap: Int,
 }
 
 /// `ReserveError` is an `enum` in `std.vec`: why `try_reserve` made no room.

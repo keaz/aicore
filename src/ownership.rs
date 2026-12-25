@@ -94,6 +94,7 @@ pub const HANDLE_TYPES: &[&str] = &[
 /// The std types whose values share one object of the runtime. The object
 /// counts them, and the last one to go away closes it.
 pub const COUNTED_TYPES: &[&str] = &[
+    "AsyncAcceptOp",
     "AsyncFsBoolOp",
     "AsyncFsBytesOp",
     "AsyncFsTextOp",
@@ -2359,7 +2360,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     "ProcHandle" | "TcpListener" | "TcpStream" | "TlsStream" | "UdpSocket"
                 );
                 if shared && self.analysis.category_of_name(&ty) == Some(ValueCategory::Unique) {
-                    format!("{help}. For a use on both sides, read `{moved_name}.handle` before the closure and use the second name `{ty} {{ handle: id }}` inside, which never closes the value")
+                    format!("{help}. For a use on both sides, put it into an `Arc` with `try_arc_new({moved_name})`, make a second owner with `try_arc_clone` for the closure, and call `arc_get` on each side")
                 } else {
                     help
                 }

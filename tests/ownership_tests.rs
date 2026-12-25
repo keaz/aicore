@@ -1703,8 +1703,6 @@ fn a_lock_guard_gives_its_lock_back_once() {
     for body in [
         "guard.value = map.insert(guard.value, \"a\", 1); unlock_guard(guard); 0",
         "let next = map.insert(guard.value, \"a\", 1); unlock_guard(guard_set(guard, next)); 0",
-        "let next = map.insert(guard.value, \"a\", 1);
-         unlock_guard(MutexGuard { handle: guard.handle, guard_kind: guard.guard_kind, value: next }); 0",
         "let n = map.size(guard.value); unlock_guard(guard); n",
         "if flag() { unlock_guard(guard); } else { unlock_guard(guard); } 0",
     ] {
@@ -1777,38 +1775,39 @@ import std.proc;
 import std.router;
 import std.tls;
 import std.vec;
-fn talk(s: TcpStream) -> Int { s.handle }
+fn talk(s: TcpStream) -> Int effects { net } capabilities { net } { match tcp_local_addr(s) { Ok(_) => 1, Err(_) => 0 } }
+fn heard(u: UdpSocket) -> Int effects { net } capabilities { net } { match udp_local_addr(u) { Ok(_) => 1, Err(_) => 0 } }
 "#;
     let cases: &[(&str, &str, &[&str])] = &[
         (
-            "a second name after a move",
-            "fn f(l: TcpListener) -> Int effects { net } capabilities { net } { let other = l; match tcp_local_addr(l) { Ok(_) => 1, Err(_) => other.handle } }\nfn main() -> Int { 0 }",
+            "a new name after a move",
+            "fn f(l: TcpListener) -> Int effects { net } capabilities { net } { let other = l; match tcp_local_addr(l) { Ok(_) => 1, Err(_) => { tcp_local_addr(other); 2 } } }\nfn main() -> Int { 0 }",
             &["E1277 use of moved value 'l' [l: value moved here]"],
         ),
         (
             "a close takes, everything else uses",
-            "fn f(s: TcpStream, u: UdpSocket) -> Int effects { net } capabilities { net } { tcp_set_nodelay(s, true); tcp_shutdown(s); tcp_local_addr(s); udp_local_addr(u); let n = talk(s) + talk(s); tcp_close(s); udp_close(u); n + s.handle + u.handle }\nfn main() -> Int { 0 }",
+            "fn f(s: TcpStream, u: UdpSocket) -> Int effects { net } capabilities { net } { tcp_set_nodelay(s, true); tcp_shutdown(s); tcp_local_addr(s); udp_local_addr(u); let n = talk(s) + talk(s); tcp_close(s); udp_close(u); n + talk(s) + heard(u) }\nfn main() -> Int { 0 }",
             &[
-                "E1277 use of moved value 's.handle' [s: value moved here, into 'tcp_close']",
-                "E1277 use of moved value 'u.handle' [u: value moved here, into 'udp_close']",
+                "E1277 use of moved value 's' [s: value moved here, into 'tcp_close']",
+                "E1277 use of moved value 'u' [u: value moved here, into 'udp_close']",
             ],
         ),
         (
             "a TLS connection owns its TCP stream",
-            "fn f(s: TcpStream) -> Int effects { net } capabilities { net } { match tls_connect(s, \"a\", default_tls_config()) { Ok(_) => 0, Err(_) => s.handle } }\nfn main() -> Int { 0 }",
-            &["E1277 use of moved value 's.handle' [s: value moved here, into 'tls_connect']"],
+            "fn f(s: TcpStream) -> Int effects { net } capabilities { net } { match tls_connect(s, \"a\", default_tls_config()) { Ok(_) => 0, Err(_) => talk(s) } }\nfn main() -> Int { 0 }",
+            &["E1277 use of moved value 's' [s: value moved here, into 'tls_connect']"],
         ),
         (
             "a process after `wait`, and a router after `add`",
-            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { is_running(p); proc.wait(p); add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); add_route(r, \"GET\", \"/b\", 3); p.handle }\nfn main() -> Int { 0 }",
+            "fn f(p: ProcHandle, r: Router) -> Int effects { proc } capabilities { proc } { is_running(p); proc.wait(p); add_route(r, \"GET\", \"/\", 1); let next = add(r, \"GET\", \"/a\", 2); add_route(r, \"GET\", \"/b\", 3); is_running(p); 0 }\nfn main() -> Int { 0 }",
             &[
-                "E1277 use of moved value 'p.handle' [p: value moved here, into 'wait']",
+                "E1277 use of moved value 'p' [p: value moved here, into 'wait']",
                 "E1277 use of moved value 'r' [r: value moved here, into 'add']",
             ],
         ),
         (
-            "a task owns the stream, and a second name does not",
-            "fn f(s: TcpStream, l: TcpListener) -> Int effects { concurrency } capabilities { concurrency } { let id = l.handle; let a = try_spawn(|| -> Int { TcpListener { handle: id }.handle }); let b = try_spawn(|| -> Int { talk(s) }); l.handle + talk(s) }\nfn main() -> Int { 0 }",
+            "a task owns the stream, and an `Arc` lets both sides use the listener",
+            "fn port(l: Arc[TcpListener]) -> Int effects { net, concurrency } capabilities { net, concurrency } { match arc_get(l) { Ok(own) => { tcp_local_addr(own); 1 }, Err(_) => 0 } }\nfn f(s: TcpStream, l: TcpListener) -> Result[Int, ConcurrencyError] effects { net, concurrency } capabilities { net, concurrency } { let shared = try_arc_new(l)?; let mine = try_arc_clone(shared)?; let a = try_spawn(|| -> Int { port(mine) }); let b = try_spawn(|| -> Int { talk(s) }); Ok(port(shared) + talk(s)) }\nfn main() -> Int { 0 }",
             &["E1277 use of moved value 's' [|| -> Int { talk(s) }: value moved here, into the closure]"],
         ),
         (

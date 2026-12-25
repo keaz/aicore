@@ -294,10 +294,13 @@ std.log [io]
 std.net [-]
   async_accept
   async_accept_submit
+  async_cancel_accept
   async_cancel_int
   async_cancel_string
+  async_finish_accept
   async_finish_int
   async_finish_string
+  async_poll_accept
   async_poll_int
   async_poll_string
   async_tcp_recv
@@ -306,11 +309,14 @@ std.net [-]
   async_tcp_recv_u32
   async_tcp_send
   async_tcp_send_submit
+  async_wait_accept
+  async_wait_any_accept
   async_wait_any_int
   async_wait_any_int_u32
   async_wait_any_string
   async_wait_any_string_u32
   async_wait_int
+  async_wait_many_accept
   async_wait_many_int
   async_wait_many_int_u32
   async_wait_many_string
