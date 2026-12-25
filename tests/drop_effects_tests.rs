@@ -396,6 +396,36 @@ fn a_contract_runs_no_drop_with_effects() {
     );
 }
 
+/// The effects of `drop` need a second check of a function with such a place, and of all
+/// functions when there is another error. It proves the operations like the first one.
+#[test]
+fn a_missing_effect_changes_nothing_for_a_total_function() {
+    let total = |body: &str| {
+        format!(
+            "{PRELUDE}total fn up_to(n: Int) -> Int requires n >= 0 {{
+                {body}
+                let mut i = 0;
+                while i < n decreases n - i {{ i += 1; }};
+                i
+            }}
+            fn quiet() -> Int {{ let g = make(1); g.id }}\n"
+        )
+    };
+    let missing = ["E2001", "E2001", "E2009"];
+    for (source, more) in [
+        (total(""), vec![]),
+        (total("let g = Lease { id: n };"), missing.to_vec()),
+        (total("") + "fn wrong() -> Int { true }\n", vec!["E1202"]),
+    ] {
+        let found = errors(&source);
+        let mut codes: Vec<_> = found.iter().map(|error| error.code.as_str()).collect();
+        codes.sort_unstable();
+        let mut expected = [missing.to_vec(), more].concat();
+        expected.sort_unstable();
+        assert_eq!(codes, expected, "{found:#?}");
+    }
+}
+
 #[test]
 fn an_inherited_method_names_the_trait() {
     let source = "trait Count[T] { fn count(self: T) -> Int { let v = [self]; vec.vec_len(v) } }
