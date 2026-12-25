@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1364,11 +1366,68 @@ fn cache_path_for_dep(project_root: &Path, dep: &LockedDependency) -> PathBuf {
         .join(format!("{}-{}", dep.name, short))
 }
 
+/// Makes `dst` a copy of `src`. Another `aic` can use the cache of the same project
+/// at this moment, so the entry changes only when it has to, and in one step.
 fn sync_cache_entry(src: &Path, dst: &Path) -> anyhow::Result<()> {
-    if dst.exists() {
-        fs::remove_dir_all(dst)?;
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    if is_copy_of(src, dst).unwrap_or(false) {
+        return Ok(());
     }
-    copy_tree(src, dst)
+    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let scratch = dst.with_file_name(format!(".{name}.{}-{number}", std::process::id()));
+    let result = copy_tree(src, &scratch.join("new"))
+        .and_then(|()| replace_dir(&scratch, dst).map_err(anyhow::Error::from));
+    let _ = fs::remove_dir_all(&scratch);
+    result
+}
+
+/// Moves `scratch/new` to `dst`, and what was there into `scratch`.
+fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
+    let new = scratch.join("new");
+    for attempt in 0..8 {
+        match fs::rename(&new, dst) {
+            Err(_) if dst.exists() => {
+                // It can be gone by now, because another process does the same.
+                let _ = fs::rename(dst, scratch.join(format!("old-{attempt}")));
+            }
+            result => return result,
+        }
+    }
+    // Each time, another process was faster. Its copy is as new as this one.
+    Ok(())
+}
+
+fn is_copied(name: &str) -> bool {
+    !matches!(name, ".git" | "target" | CACHE_DIR_NAME)
+}
+
+/// Whether `copy_tree(src, dst)` would change nothing.
+fn is_copy_of(src: &Path, dst: &Path) -> std::io::Result<bool> {
+    let names = |dir: &Path| -> std::io::Result<BTreeSet<OsString>> {
+        let mut names = BTreeSet::new();
+        for entry in fs::read_dir(dir)? {
+            names.insert(entry?.file_name());
+        }
+        names.retain(|name| is_copied(&name.to_string_lossy()));
+        Ok(names)
+    };
+    let found = names(src)?;
+    if found != names(dst)? {
+        return Ok(false);
+    }
+    for name in found {
+        let (from, to) = (src.join(&name), dst.join(&name));
+        let is_same = match (from.is_dir(), to.is_dir()) {
+            (true, true) => is_copy_of(&from, &to)?,
+            (false, false) => fs::read(&from)? == fs::read(&to)?,
+            _ => false,
+        };
+        if !is_same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
@@ -1381,7 +1440,7 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        if name == ".git" || name == "target" || name == CACHE_DIR_NAME {
+        if !is_copied(name) {
             continue;
         }
         let dst_path = dst.join(name);
@@ -1427,10 +1486,10 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        compute_package_checksum, generate_and_write_lockfile, generate_lockfile, lockfile_path,
-        metrics_thresholds_for_input, native_link_config, read_lockfile, read_manifest,
-        read_workspace_manifest, resolve_dependency_context, workspace_build_plan, PackageOptions,
-        LOCKFILE_SCHEMA_VERSION,
+        compute_package_checksum, generate_and_write_lockfile, generate_lockfile, is_copy_of,
+        lockfile_path, metrics_thresholds_for_input, native_link_config, read_lockfile,
+        read_manifest, read_workspace_manifest, resolve_dependency_context, sync_cache_entry,
+        workspace_build_plan, PackageOptions, LOCKFILE_SCHEMA_VERSION,
     };
 
     fn write_workspace_demo(root: &std::path::Path) {
@@ -1876,6 +1935,35 @@ max_cyclomatic = 11
             context.diagnostics
         );
         assert!(!context.roots.is_empty());
+    }
+
+    #[test]
+    fn several_commands_can_write_one_cache_entry() {
+        let dir = tempdir().expect("tempdir");
+        let sources = ["a", "b"].map(|name| {
+            let source = dir.path().join(name);
+            fs::create_dir_all(source.join("src")).expect("mkdir source");
+            for file in ["aic.toml", "src/main.aic", "src/more.aic"] {
+                fs::write(source.join(file), format!("{name} {file}")).expect("write source");
+            }
+            source
+        });
+        let entry = dir.path().join(".aic-cache/util-1");
+        std::thread::scope(|scope| {
+            for number in 0..4 {
+                let (sources, entry) = (&sources, &entry);
+                scope.spawn(move || {
+                    for turn in 0..50 {
+                        let source = &sources[(number + turn) % 2];
+                        sync_cache_entry(source, entry).expect("write the entry");
+                    }
+                });
+            }
+        });
+        let is_whole = |source| is_copy_of(source, &entry).expect("read the entry");
+        assert!(sources.iter().any(|source| is_whole(source)));
+        let left = fs::read_dir(dir.path().join(".aic-cache")).expect("read cache");
+        assert_eq!(left.count(), 1);
     }
 
     #[test]
