@@ -1513,6 +1513,18 @@ User-facing rules and their reasons: `docs/reference/core-traits.md`.
 
 Verification: `tests/core_traits_tests.rs`; `equality_needs_eq_in_every_part` and `generic_equality_is_checked_per_instantiation` in `src/typecheck.rs`; `core_functions_exist_only_when_used` in `src/codegen/tests.rs`. Examples: `examples/core/core_traits.aic` and `examples/core/core_traits_invalid.aic`.
 
+## Derive (TRAIT-T6, #482)
+
+User-facing rules: `docs/reference/core-traits.md#derive`.
+
+- **No hidden `impl`.** A derive makes no code of its own. A derived type has the trait by its parts, by the rule that tuples, `Option` and `==` on a struct already use. So `core_gap` (checker) and `has_trait` (code generator) each ask `Derives::has`, and nothing else in the compiler has to know the attribute: ownership, `total`, leak checks and the seeded hash of maps work as for a tuple.
+- **`src/derive.rs`** reads the attribute. `Derives::of(&ir::Program)` collects the derived types once for the checker, and `CoreImpls` carries the result to the code generator. The payload `Move { x: Int }` of a derived enum is a hidden struct `Enum__Move`, which counts as derived too. The loader has given types with equal names unique ones before, so the name is enough as a key. Programs without a derive do no work here.
+- **Parser.** `validate_derives` reports `E1358`. It knows only names, so a trait of the program with the name `Ord` does not change what `#[derive(Ord)]` means.
+- **Checker (`src/typecheck/derives.rs`).** `check_struct_derives` and `check_enum_derives` run once for each declaration without another error, in this order: `E1351` (an `impl` of the trait for any instance of the type), `E1360` (`derive_refusal`), `E1359` with all parts that have no trait. `part_gap` sets `trusts_derives`: a part whose type has a derive with an error of its own counts as good, so one wrong field gives one error, and a type parameter counts as good. The use of the type is checked by `core_gap` with its type arguments.
+- **Text (`src/codegen/generator_derives.rs`).** `push_debug_struct` and `push_debug_enum` write the names of the source (`type_names::written`), not the unique ones. `Line(A, B)` and `One(T)` with a tuple for `T` have the same layout; only the declaration (`visible_enum_template`) says whether to write `Line(1, 2)` or `One((1, 2))`. The derived `Display` of an enum is a function of its own (`text_fn` with `CoreTrait::Display`), and that of a struct shows its only field.
+
+Verification: `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic` and `examples/core/derive_invalid.aic`.
+
 ## Generic Maps (TRAIT-T7, #483)
 
 User-facing rules: `docs/reference/maps-and-sets.md`.
@@ -2020,7 +2032,7 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 
 ### Attributes and the Test Runner
 
-- An attribute that nothing reads is `E1376` (`report_unknown_attribute` and `validate_test_attributes` in `src/parser.rs`). The known names are `TEST_ATTRIBUTES`, `NO_SHARE` and `WEB_ATTRIBUTES`; a new attribute has to be in one of these lists and in `ATTRIBUTE_COMPLETIONS` (`src/lsp.rs`), which a unit test compares with them. Before, `#[tset]` and `#[derive(Eq)]` did nothing without a message.
+- An attribute that nothing reads is `E1376` (`report_unknown_attribute` and `validate_test_attributes` in `src/parser.rs`). The known names are `TEST_ATTRIBUTES`, `NO_SHARE`, `DERIVE` and `WEB_ATTRIBUTES`; a new attribute has to be in one of these lists and in `ATTRIBUTE_COMPLETIONS` (`src/lsp.rs`), which a unit test compares with them. `derive` has its own checks (see [Derive](#derive-trait-t6-482)). Before, `#[tset]` did nothing without a message.
 - `aic test` finds its tests in the tokens of a file (`TestFile`, `src/test_functions.rs`), for `#[test]` and for `#[property]`. It does not use the syntax tree, so the tests of a file with a syntax error fail with that error and do not disappear. `TestFile::runnable` changes the text of the file for the run: it removes the attributes of the tests, adds their effects, renames the built-in assertions and adds imports. All of it goes by the places of tokens, so a line break, a comment or a string cannot change what runs.
 - Before, both runners read the file line by line. They did not run `#[test] fn a() ..` on one line, `#[test]` before `pub(crate) fn`, before another attribute or before a block comment, and reported nothing. A one-line test with a block or a struct literal in its body did not compile, because the effects went before the last `{` of the line.
 - A file with `E1376` has the failed case `<file>::<attributes>` (`attribute_errors`). `--filter` keeps it when the text of the file has the filter in it.

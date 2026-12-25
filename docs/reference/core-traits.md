@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Generics](./generics.md), [Memory and Mutability](./memory.md)
 
-The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
+The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. [`#[derive(..)]`](#derive) gives a struct or enum the six traits by its parts. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
 
 | Trait | Method | Used by |
 |---|---|---|
@@ -15,7 +15,7 @@ The module `std.traits` declares six core traits, which the operators, the inter
 
 `Ordering` is `enum Ordering { Less, Equal, Greater }`.
 
-The operators and the interpolation need no import. `import std.traits;` is needed to write an `impl`, to use a trait as a bound, and to call a method such as `x.cmp(y)`.
+The operators and the interpolation need no import. `#[derive(..)]` needs none either. `import std.traits;` is needed to write an `impl`, to use a trait as a bound, and to call a method such as `x.cmp(y)`.
 
 A program can declare a trait with the name of a core trait, such as its own `Eq`. It is a trait of its own: the operators do not use it, and a bound means the `Eq` that the module sees. A module that sees both writes the path, `T: std.traits.Eq` (see [Modules](./modules.md)).
 
@@ -28,19 +28,72 @@ A program can declare a trait with the name of a core trait, such as its own `Eq
 | `()`, `Bytes` | yes | yes | yes | no | yes | yes |
 | `Option`, `Result`, tuples, `Vec`, `Deque`, `Box` | parts | parts | parts | no | parts | parts |
 | `Map`, `Set` | parts | no | no | no | parts | no |
-| a struct or enum | parts, or `impl` | `impl` | `impl` | `impl` | `impl` | `impl` |
+| a struct or enum | parts, or `impl` | derive or `impl` | derive or `impl` | derive or `impl` | derive or `impl` | derive or `impl` |
 | other handles, function values, `dyn Trait`, `Ref`, `RefMut`, `Async` | no | no | no | no | no | no |
 | `JsonValue`, `BigInt`, `BigUInt`, `Decimal` | no | no | no | no | no | no |
 
 "parts" means: the type has the trait when every type argument, field or payload has it.
 
-- **A struct or enum has `Eq` by itself.** Two values are equal when all fields are equal, or when they have the same variant and equal payloads. An `impl Eq` replaces this rule, also where the value is inside another one. The reason: this comparison is the only one that needs no decision, and without it each program would write it by hand. The other traits need an `impl`, because the order of the fields or the text of a value is a decision of the author, and because a program should not depend on them by accident. `#[derive]` for them is roadmap item 4.6 ([#482](https://github.com/keaz/aicore/issues/482)).
+- **A struct or enum has `Eq` by itself.** Two values are equal when all fields are equal, or when they have the same variant and equal payloads. An `impl Eq` replaces this rule, also where the value is inside another one. The reason: this comparison is the only one that needs no decision, and without it each program would write it by hand. The other traits need a [`#[derive(..)]`](#derive) or an `impl`, because the order of the fields or the text of a value is a decision of the author, and because a program should not depend on them by accident.
 - **Box.** Two boxes are compared by their contents, not by their address. The hash and the `debug()` text of a box are those of its contents.
 - **Order.** `false < true`. Strings and `Bytes` compare byte by byte. A tuple compares its elements from left to right. A `Vec` or `Deque` compares item by item, and a shorter one that is the start of a longer one comes first. `None < Some(x)`, and `Ok(x) < Err(e)`. `a.cmp(b)` must be `Equal` exactly when `a == b`; the compiler cannot check this for an `impl`.
 - **Floats.** `==` and `<` on two floats follow IEEE 754: NaN is not equal to itself, every order comparison with it is false, and `0.0 == -0.0`. `Float` has `Eq`, so a struct with a `Float` field has `==`, and it is not equal to itself when the field is NaN. `Float` has no `Ord`, because NaN has no place in a total order: `<` works on two floats and not on `(Float, Int)`. It has no `Hash`, because a NaN key could never be found again.
 - **Hash.** The hash depends only on the value. It is the same in every run and on every platform, and equal values have equal hashes. The function is not protected against input that someone chooses to make many equal hashes. A map protects most key types itself, see [Keys from outside](maps-and-sets.md#keys-from-outside). An `impl Eq` that ignores a part of the value needs an `impl Hash` that ignores it too.
 - **Map and Set.** Two maps are equal when they have the same keys with equal values, in any order of insertion. `debug()` lists the entries in the [order of the map](./maps-and-sets.md#order). They have no `Clone`, because the copy would need a second set of entries; build a new map from `map.entries`.
 - **Types without a trait.** Two `JsonValue`s, `BigInt`s or `Decimal`s can stand for one value and have different text, so they have none of the traits. Use the functions of their modules.
+
+## Derive
+
+`#[derive(..)]` before a struct or enum gives it core traits by its parts, by the same rule as for a tuple or an `Option`:
+
+```aic
+import std.io;
+import std.map;
+
+#[derive(Ord, Hash, Debug, Clone)]
+struct Version { major: Int, minor: Int }
+
+#[derive(Ord, Hash, Display, Debug)]
+enum Level { Low, High }
+
+#[derive(Debug, Clone)]
+enum Event {
+    Start,
+    Resize(Int, Int),
+    Release { version: Version, notes: Vec[String] },
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let old = Version { major: 1, minor: 9 };
+    let new = Version { major: 1, minor: 10 };
+    println_bool(old < new);
+    println_str(f"{Level::Low}");
+    let counts: Map[Level, Int] = map.insert(map.new_map(), Level::High, 1);
+    println_int(map.size(counts));
+    0
+}
+```
+
+| Trait | What the derive does |
+|---|---|
+| `Eq` | The same as without it. It is a promise that the compiler checks: a part without `Eq` is an error at the type, and not first at a `==`. |
+| `Ord` | Compares the fields from top to bottom. The variants of an enum are in the order of the declaration, and equal variants compare their payloads. A new field in the middle changes the order of the values. |
+| `Hash` | Mixes the hashes of all fields, or of the variant and its payload. |
+| `Debug` | Writes the value like the code that makes it: `Version { major: 1, minor: 9 }`, `UserId(7)` for a tuple struct, `Start`, `Resize(80, 24)`, `Release { version: .., notes: [..] }`. |
+| `Display` | For a struct with exactly one field, the text of this field. For an enum without payloads, the name of the variant. For every other type it is `E1360`, because the text for a reader is a decision of the author. |
+| `Clone` | Clones each part. |
+
+- **Only these six names** (`E1358`). They always mean the traits of `std.traits`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
+- **Each part needs the trait** (`E1359`). The error is at the name in the derive and shows all fields and payloads without the trait.
+- **Type parameters are no error.** `#[derive(Ord)] struct Pair[T] { a: T, b: T }` gives `Pair[Int]` an order, and `Pair[Float]` none. A bound on `T` is not needed. The use of the trait is checked with the type arguments, and the help names the part (`field 'Pair.a': 'Float64' has no `Ord``).
+- **An `impl` of a part decides** inside the derived type too, for example an `impl Debug` that hides a password.
+- **Derive or `impl`, not both** (`E1351`), also when the `impl` is for one instance such as `Pair[Int]`.
+- **`Hash` and `Ord` next to an `impl Eq`** are `E1360`: equal values need the same hash, and `cmp` must be `Equal` exactly for them. The derive cannot know which parts the `impl Eq` reads. Write all of them.
+- **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it.
+- **Total functions.** A derived trait is total when the methods of its parts are.
+- **Keys from outside.** A derived `Hash` is protected in a map, and an `impl Hash` is not (see [Maps and Sets](maps-and-sets.md#keys-from-outside)).
+
+A derive adds no code to a program that does not use the trait.
 
 ## Implementing a core trait
 
@@ -86,7 +139,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Recursive types
 
-A type that contains itself through a [`Box`](./types.md#box-and-recursive-types) or a `Vec` has `==` by itself, like every other struct or enum. The other traits need an `impl`, which calls the same method for the parts:
+A type that contains itself through a [`Box`](./types.md#box-and-recursive-types) or a `Vec` has `==` by itself, like every other struct or enum. `#[derive(Ord)]` gives it an order by its parts too. An `impl` calls the same method for the parts:
 
 ```aic
 import std.box;
@@ -117,7 +170,7 @@ fn main() -> Int effects { io } capabilities { io } {
 How deep the value can be:
 
 - **`==` works at any depth.** The comparison of two lists with a million items needs no more stack than that of two short ones. It puts what is too deep into a list and compares it later. An `impl Eq` that calls `==` for a part starts a comparison of its own, so there the next rule holds.
-- **`cmp`, `hash`, `display`, `debug` and `clone` need stack for each level**, because the `impl` calls itself, like every other recursive function of the program. A list with 100,000 items works with methods such as the one above. A value that is much deeper [runs out of stack](memory.md#running-out-of-stack), which ends the program with a message. Write such a method as a loop when the depth has no limit.
+- **`cmp`, `hash`, `display`, `debug` and `clone` need stack for each level**, because the method calls itself, like every other recursive function of the program. This holds for a derived one too. A list with 100,000 items works with methods such as the one above, and with derived ones. A value that is much deeper [runs out of stack](memory.md#running-out-of-stack), which ends the program with a message. Write such a method as a loop when the depth has no limit.
 - A `debug` that builds its text from the texts of the parts copies the inner text once for each level. A loop that adds to one text is faster for a long list.
 
 ## Generic functions
@@ -134,7 +187,7 @@ Comparing, hashing and formatting only borrow their operands. They make no secon
 - A method of an `impl` may only borrow the values with one owner. A method that keeps, returns or ends its parameter is `E1357`. For data it may do so; the caller then keeps its own reference.
 - `x.clone()` returns a value that is equal to `x` and independent of it. For data this is a second owner of the same storage, which is copied when one of the two changes, like every other share ([Memory](./memory.md#ownership-of-data)). So `clone` on data costs a reference count. A `Vec` whose items have an `impl Clone` gets new items from it.
 - The clone of a `Box` whose contents have an `impl Clone` is a new box with a clone of them. Otherwise the two boxes share the cell until one of them changes.
-- A value with one owner has no `Clone` unless its author writes one. A copy of the handle would be a second owner of the file or lock. The `impl` has to build a new resource, for example a new `Map` with the same entries.
+- A value with one owner has no `Clone` unless its author writes one, and a derive is an error (`E1359` for a part with one owner, `E1360` for a type with `drop`). A copy of the handle would be a second owner of the file or lock. The `impl` has to build a new resource, for example a new `Map` with the same entries.
 
 ## Text
 
@@ -151,7 +204,7 @@ Comparing, hashing and formatting only borrow their operands. They make no secon
 | a `Box` | the text of its contents |
 | `Bytes` | `b"ab\n"` |
 
-A struct or enum needs `impl Debug` to be shown inside a `debug()` text.
+A struct or enum needs `#[derive(Debug)]` or an `impl Debug` to be shown inside a `debug()` text. [Derive](#derive) has the form of the derived text.
 
 ## Error conversion
 
@@ -216,7 +269,11 @@ The trait is `trait IntoError[E, Target] { fn into_error(self: E) -> Target; }`.
 | `E1231`, `E1232` | The operands have different types. |
 | `E1356` | An `impl` of a core trait for a type that is not a struct or enum of the program. |
 | `E1357` | A method of an `impl` takes a value with one owner over. |
+| `E1351` | A trait is derived for a type that has an `impl` of it. |
+| `E1358` | `#[derive(..)]` has no names, an unknown name or one name twice, or is not before a struct or enum. |
+| `E1359` | A field or payload has no trait that is derived. |
+| `E1360` | The parts of the type do not decide what the derived trait does. |
 | `E1262` | `?` on an error of another type, without an `impl IntoError` for the two types. |
 | `E1365` | An `impl IntoError` between two types that are not structs or enums of the program. |
 
-[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules.
+[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules, and [`derive.aic`](../../examples/core/derive.aic) and [`derive_invalid.aic`](../../examples/core/derive_invalid.aic) those of a derive.

@@ -1,0 +1,118 @@
+module examples.core.derive;
+
+// `#[derive(..)]` gives a struct or enum the core traits by its parts. The rules
+// are in `docs/reference/core-traits.md`.
+import std.box;
+import std.io;
+import std.map;
+import std.traits;
+import std.vec;
+
+// The fields decide the order from top to bottom: first the major number.
+#[derive(Ord, Hash, Debug, Clone)]
+struct Version {
+    major: Int,
+    minor: Int,
+}
+
+// The variants are in the order of the declaration, so `Low < High`. The text of
+// `Display` is the name of the variant.
+#[derive(Ord, Hash, Display, Debug)]
+enum Level {
+    Low,
+    High,
+}
+
+// The text of `Display` is the text of the only field.
+#[derive(Ord, Hash, Display, Debug, Clone)]
+struct UserId(Int);
+
+// `debug()` looks like the code that makes the value.
+#[derive(Debug, Clone)]
+enum Event {
+    Start,
+    Login(UserId),
+    Resize(Int, Int),
+    Release { version: Version, notes: Vec[String] },
+}
+
+// The type argument decides: a `Range[Float]` has `Debug`, and no `Ord`.
+#[derive(Ord, Debug)]
+struct Range[T] {
+    from: T,
+    to: T,
+}
+
+// A type can contain itself.
+#[derive(Ord, Hash, Debug, Clone)]
+enum Tree {
+    Leaf,
+    Node { left: Box[Tree], value: Int, right: Box[Tree] },
+}
+
+// An `impl` of a part decides inside a type with a derive too.
+struct Password {
+    text: String,
+}
+
+impl Debug[Password] {
+    fn debug(self: Password) -> String {
+        "Password(..)"
+    }
+}
+
+#[derive(Debug)]
+struct Account {
+    id: UserId,
+    password: Password,
+}
+
+fn largest[T: Ord](items: Vec[T], first: T) -> T {
+    let mut found = first;
+    for item in items {
+        if item > found {
+            found = item;
+        } else {
+            ()
+        };
+    };
+    found
+}
+
+fn node(value: Int) -> Tree {
+    Node {left: box.new_box(Leaf), value: value, right: box.new_box(Leaf)}
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let old = Version {major: 1, minor: 9};
+    let new = Version {major: 1, minor: 10};
+    println_str(f"{old.debug()} is older than {new.debug()}: {old < new}");
+    println_str(largest([old, new], old).debug());
+    println_str(f"{Level::Low} < {Level::High}: {Level::Low < Level::High}");
+
+    let mut logins: Map[UserId, Level] = map.new_map();
+    logins = map.insert(logins, UserId(7), Level::Low);
+    logins = map.insert(logins, UserId(3), Level::Low);
+    logins = map.insert(logins, UserId(7), Level::High);
+    for entry in map.entries(logins) {
+        println_str(f"user {entry.key}: {entry.value}");
+    };
+
+    let events = [Start, Login(UserId(7)), Resize(80, 24), Release {version: new, notes: ["fast"]}];
+    println_str(events.debug());
+    println_str(Range {from: 0.5, to: 1.0}.debug());
+    println_bool(Range {from: 1, to: 5} < Range {from: 1, to: 6});
+
+    let tree = Node {left: box.new_box(node(1)), value: 2, right: box.new_box(Leaf)};
+    println_str(tree.clone().debug());
+    println_bool(tree == tree.clone() && tree.hash() == tree.clone().hash());
+
+    let account = Account {id: UserId(7), password: Password {text: "secret"}};
+    println_str(account.debug());
+    if old < new && map.size(logins) == 2 && node(1) < node(2) {
+        println_int(42);
+    } else {
+        println_int(0);
+    };
+    0
+}

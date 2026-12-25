@@ -99,7 +99,7 @@ Recent core-language additions:
 - `E1348`: a constant of an `impl` with another type than the trait declares.
 - `E1349`: an `impl` of a trait for a type that does not implement a [supertrait](reference/generics.md#supertraits) of the trait. The error is at the `impl`, and the help names the `impl` that is missing. For a core trait, `Send` or `Sync` it says why the type does not have the trait.
 - `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
-- `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too. See [Overlaps](reference/generics.md#overlaps).
+- `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too, and so does an `impl` of a trait that the type derives. See [Overlaps](reference/generics.md#overlaps).
 - `E1352`: the header of an `impl` names a type parameter that the block does not declare (`impl Shape[Stack[T]]`; the machine-applicable fix adds `[T]` after `impl`), or it declares one that the header does not name (`impl[T, U] Stack[T]`).
 - `E1353`: an `impl` for all types of a trait that the compiler itself uses, `Drop` or a core trait (`impl[T: Shape] Eq[T]`), or an `impl` of `Drop` with a bound that the declaration of the struct does not have.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
@@ -149,9 +149,12 @@ Recent core-language additions:
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
 - `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first.
 - `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
-- `E1355`: `<`, `<=`, `>` or `>=` on a type without `Ord` (see [Core Traits](reference/core-traits.md)). A struct or enum needs an `impl Ord`, a type parameter the bound `T: Ord`.
+- `E1355`: `<`, `<=`, `>` or `>=` on a type without `Ord` (see [Core Traits](reference/core-traits.md)). A struct or enum needs `#[derive(Ord)]` or an `impl Ord`, a type parameter the bound `T: Ord`.
 - `E1356`: a core trait (`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone` of `std.traits`) is implemented for a type that is not a struct or enum of the program.
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
+- `E1358`: `#[derive(..)]` has no names, an unknown name or one name twice, or is not before a struct or enum (see [Derive](reference/core-traits.md#derive)).
+- `E1359`: a trait is derived for a struct or enum with a field or payload that does not have it. The error shows all of these parts. A type parameter is no error; the use is checked with its type.
+- `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`.
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
 - `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.
@@ -364,13 +367,16 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1348` | A constant has another type than its trait declares. | Write the type of the trait. |
 | `E1349` | The type of an `impl` has no `impl` of a supertrait. | Add the `impl` that the help names, such as `impl Shape[Crate] { .. }`. |
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
-| `E1351` | Two `impl` blocks fit one type. | Remove one, give one a bound that the type does not have, or put the special case into a struct of its own. |
+| `E1351` | Two `impl` blocks fit one type. | Remove one (or the name in `#[derive(..)]`), give one a bound that the type does not have, or put the special case into a struct of its own. |
 | `E1352` | Type parameter of an `impl` that is not declared, or that the header does not name. | Write `impl[T] Shape[Stack[T]]`; `aic diag apply-fixes` adds the `[T]`. Remove a parameter that the header does not need, or give it to the method. |
 | `E1353` | `Drop` or a core trait for all types. | Write the `impl` for a struct or enum. For `Drop` with a bound, add the bound to the struct: `struct Lease[T: Show]`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |
-| `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
+| `E1358` | `#[derive(..)]` is written wrong. | Name one or more of `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`, each once, before a struct or enum. Write an `impl` for a trait of the program. |
+| `E1359` | A part of the type has no trait that is derived. | Derive the trait for the type of the part too, change the part, or write the `impl`. |
+| `E1360` | The parts of the type do not decide what the derived trait does. | Write the `impl` that the help shows. For a text of all parts, derive `Debug`. |
+| `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Derive or implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
 | `E1362` | A `Map` or `Set` should keep a value with one owner, or a reference. | Keep the values in a `Vec` and store the index of each value in the map. |
 | `E1365` | `IntoError` between two types that are not of the program. | Convert the error with `map_err` before `?`, or return a struct or enum of the program as the error. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |

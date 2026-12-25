@@ -33,7 +33,7 @@ A key type needs `Hash` and `Eq` (`E1361` otherwise).
 
 - `Int` and the other integer types, `Bool`, `Char`, `String`, `Bytes` and `()` have both.
 - `Option`, `Result`, tuples, `Vec`, `Deque` and `Box` have both when their parts have them.
-- A struct or enum of the program has `Eq` when its parts have it. It needs an `impl Hash`. Hash the fields as a tuple, as in the example.
+- A struct or enum of the program has `Eq` when its parts have it. It needs a `#[derive(Hash)]`, which hashes all parts, or an `impl Hash`. See [Derive](./core-traits.md#derive).
 - `Float` has no `Hash`, because NaN is not equal to itself. Use a rounded number or a text.
 
 Equal keys must have equal hashes. If an `impl Eq` ignores a field, the `impl Hash` has to ignore it too. Many keys with the same hash are correct but slow.
@@ -48,9 +48,10 @@ A map that takes its keys from outside, such as the names of HTTP headers, is sa
 | --- | --- |
 | `String`, `Bytes`, integers, `Char` and `Bool` | yes |
 | `Option`, `Result`, tuples, `Vec`, `Deque` and `Box` of these types | yes |
+| a struct or enum with `#[derive(Hash)]` and parts of these types | yes |
 | a type with an `impl Hash` of the program, also as a part of another key | no |
 
-An `impl Hash` returns the hash that `hash()` has everywhere in the program, and that one is known. For keys from outside, use a tuple of the fields as the key instead of the struct.
+An `impl Hash` returns the hash that `hash()` has everywhere in the program, and that one is known. For keys from outside, use `#[derive(Hash)]`, or a tuple of the fields as the key instead of the struct.
 
 The seed changes neither `hash()`, which gives the same value in every run, nor the order of a map.
 

@@ -1,0 +1,65 @@
+module examples.core.derive_invalid;
+
+// Derives that are not possible. `aic check` reports each one. A wrong attribute,
+// such as `#[derive(Debgu)]`, is `E1358` and is reported before these.
+import std.io;
+import std.traits;
+
+// E1359: a `Float` has no `Ord`, because of NaN
+#[derive(Ord, Debug)]
+struct Reading {
+    sensor: Int,
+    value: Float64,
+}
+
+// E1360: `Display` cannot choose between two fields
+#[derive(Display)]
+struct Name {
+    first: String,
+    last: String,
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+// E1360: the value and its copy would both end the lease
+#[derive(Clone)]
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } {
+        println_int(self.id);
+    }
+}
+
+// E1360: equal accounts need equal hashes, and the derive would hash the note
+#[derive(Hash)]
+struct Account {
+    id: Int,
+    note: String,
+}
+
+impl Eq[Account] {
+    fn eq(self: Account, other: Account) -> Bool {
+        self.id == other.id
+    }
+}
+
+// E1351: the derive and the `impl` both say what `debug()` is
+#[derive(Debug)]
+struct Secret {
+    text: String,
+}
+
+impl Debug[Secret] {
+    fn debug(self: Secret) -> String {
+        "Secret(..)"
+    }
+}
+
+fn main() -> Int {
+    0
+}
