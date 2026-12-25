@@ -237,8 +237,9 @@ Stable `run` flags include:
 - `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`; also with `--profile`
 - `--propagate-exit-code` (end with the [exit code of the program](#exit-codes))
 
-`run --profile` accepts none of the two sanitizers. When `aic run` is stopped, by a
-signal or a time limit, the program that it started is stopped too (Linux and macOS).
+`run --profile` accepts none of the two sanitizers. When `aic run` or `aic test`
+is stopped, by a signal or a time limit, the programs that it started are stopped too (Linux
+and macOS).
 
 Temporary folders: `run`, `build`, `test`, `patch`, `session merge` and the daemon write
 their temporary files to a folder `aicore-<command>-...` in the system's temporary folder

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::program_guard::Program;
+
 /// The most bytes that a program may write to one of its two outputs. A loop that
 /// prints would fill the memory long before its time is over.
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
@@ -70,7 +72,7 @@ pub(super) fn run(command: &mut Command, limit: Option<Duration>) -> Result<Outp
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
-    let mut child = command.spawn()?;
+    let mut child = Program::start(command)?;
     let stdout = Stream::new(child.stdout.take().expect("piped output"));
     let stderr = Stream::new(child.stderr.take().expect("piped output"));
 

@@ -166,6 +166,17 @@ fn a_test_folder_stays_on_request() {
     assert!(left[0].join("test_case.aic").is_file());
 }
 
+#[cfg(unix)]
+fn wait_until(case: &str, done: impl Fn() -> bool) {
+    use std::time::{Duration, Instant};
+
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(60), "{case}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Ctrl-C and a time limit reach `aic` and the programs that it started, but
 /// not the shell that removes the folder. Nobody can catch `KILL`.
 #[cfg(unix)]
@@ -173,15 +184,6 @@ fn a_test_folder_stays_on_request() {
 fn an_interrupted_command_removes_its_folders() {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
-    use std::time::{Duration, Instant};
-
-    fn wait_until(case: &str, done: impl Fn() -> bool) {
-        let started = Instant::now();
-        while !done() {
-            assert!(started.elapsed() < Duration::from_secs(60), "{case}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
 
     let project = Project::new(&[
         (
@@ -240,5 +242,56 @@ esac
         run.wait().expect("wait for aic");
 
         wait_until(&case, || project.left().is_empty());
+    }
+}
+
+/// The program started before the shell that stops it, and `aic test` had no such shell.
+#[cfg(unix)]
+#[test]
+fn a_program_ends_with_a_killed_command() {
+    let project = Project::new(&[
+        (
+            "waits.aic",
+            "import std.time;
+
+fn main() -> Int effects { time } capabilities { time } {
+    sleep_ms(120000);
+    0
+}
+",
+        ),
+        (
+            "tests/waits.aic",
+            "import std.time;
+
+#[test]
+fn waits() -> () effects { time } capabilities { time } { sleep_ms(120000); }
+",
+        ),
+    ]);
+    let folder = project.root.path().to_string_lossy().into_owned();
+    let is_running = || {
+        let output = Command::new("ps").args(["-axo", "args="]).output();
+        let output = output.expect("run ps");
+        let commands = String::from_utf8_lossy(&output.stdout);
+        // The arguments of `aic` and of the compiler do not start with the folder.
+        let mut commands = commands
+            .lines()
+            .map(|line| line.trim_start_matches("/private"));
+        commands.any(|command| command.starts_with(folder.trim_start_matches("/private")))
+    };
+    for args in [["run", "waits.aic"], ["test", "tests"]] {
+        for signal in ["KILL", "TERM"] {
+            let case = format!("{signal} to {args:?}");
+            let mut aic = project.command(&args).spawn().expect("run aic");
+            wait_until(&case, is_running);
+            let killed = Command::new("kill")
+                .args(["-s", signal, &aic.id().to_string()])
+                .status()
+                .expect("run kill");
+            assert!(killed.success(), "{case}");
+            aic.wait().expect("wait for aic");
+            wait_until(&case, || !is_running());
+        }
     }
 }

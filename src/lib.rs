@@ -57,6 +57,7 @@ pub mod parameter_modes;
 pub mod parser;
 pub mod patch_protocol;
 pub mod perf_gate;
+mod program_guard;
 mod program_tests;
 pub mod project;
 pub mod project_root;

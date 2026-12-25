@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 
 use serde::{Deserialize, Serialize};
+
+use crate::program_guard::Program;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxProfile {
@@ -171,7 +173,7 @@ pub fn run_with_policy(
         let mut command = Command::new(executable);
         command.args(args);
         apply_policy_env(&mut command, policy, trace_id);
-        return run_to_end(command);
+        return Ok(Program::start(&mut command)?.wait()?);
     }
 
     #[cfg(target_os = "linux")]
@@ -183,7 +185,7 @@ pub fn run_with_policy(
         command.arg(executable);
         command.args(args);
         apply_policy_env(&mut command, policy, trace_id);
-        return run_to_end(command);
+        return Ok(Program::start(&mut command)?.wait()?);
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -194,37 +196,6 @@ pub fn run_with_policy(
             "sandbox profiles require Linux `prlimit`; use --sandbox none on this platform"
         ))
     }
-}
-
-/// Runs `command` and waits for it. The program ends when this process ends
-/// first, for example because a time limit stopped it.
-fn run_to_end(mut command: Command) -> anyhow::Result<ExitStatus> {
-    let mut program = command.spawn()?;
-    let guard = spawn_guard(&program);
-    let status = program.wait();
-    if let Some(mut guard) = guard {
-        let _ = guard.kill();
-        let _ = guard.wait();
-    }
-    Ok(status?)
-}
-
-/// Starts a shell that stops `program` when the other end of its standard
-/// input closes. Only this process holds that end, so the system closes it
-/// whatever ends this process, also a signal that nobody can catch. Without a
-/// shell the program runs unguarded.
-fn spawn_guard(program: &Child) -> Option<Child> {
-    if !cfg!(unix) {
-        return None;
-    }
-    Command::new("/bin/sh")
-        .args(["-c", "read -r line; kill \"$0\""])
-        .arg(program.id().to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
 }
 
 fn apply_policy_env(command: &mut Command, policy: &SandboxPolicy, trace_id: Option<&str>) {
