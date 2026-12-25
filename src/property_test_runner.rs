@@ -1021,6 +1021,7 @@ mod tests {
         let report = run_file(
             r#"
 import std.iterator;
+import std.string;
 import std.vec;
 
 #[derive(Debug, Arbitrary)]
@@ -1031,13 +1032,12 @@ struct Line { name: String, size: Size, count: UInt8 }
 
 #[property(iterations = 20)]
 fn prop_lists_and_options(all: Vec[Int], one: Option[String], pair: (Vec[Bool], Char)) -> () {
-    assert(all.len() <= 8);
-    for item in all { assert(item >= -100 && item <= 100); };
+    assert(all.len() <= 8 && pair.0.len() <= 8);
 }
 
 #[property(iterations = 20)]
 fn prop_derived(line: Line, lines: Vec[Line], result: Result[Line, Size]) -> () {
-    assert(line.count <= 100u8);
+    assert(string.char_count(line.name) <= 12);
 }
 
 #[property]
@@ -1064,6 +1064,46 @@ fn prop_below(a: Int, b: Option[Int]) -> () {
         );
         let details = failure(&report, "prop_below");
         assert!(details.contains("shrunk={a: -20, b: Some(7)}"), "{details}");
+    }
+
+    #[test]
+    fn values_at_the_edges_shrink_to_small_ones() {
+        // Each run of this test has other seeds, because they depend on the path.
+        let report = run_file(
+            r#"
+import std.string;
+#[property(iterations = 1000)] fn prop_below(a: Int) -> () { assert(a < 100000); }
+#[property(iterations = 1000)] fn prop_above(a: Int) -> () { assert(a > -100000); }
+#[property(iterations = 1000)] fn prop_wide(a: Int128) -> () { assert(a > -100000i128); }
+#[property(iterations = 1000)] fn prop_float(a: Float) -> () { assert(a < 100000.0); }
+#[property(iterations = 1000)] fn prop_text(s: String) -> () { assert_eq(string.byte_length(s), string.char_count(s)); }
+#[property(iterations = 1000)]
+fn prop_sum(a: Int, b: Int) -> () {
+    assert_eq(a + b, b + a);
+}
+/// The large numbers hold, so -3 must not become one of them.
+#[property(iterations = 1000)] fn prop_small(a: Int) -> () { assert(a > -3 || a < -200); }
+"#,
+        );
+        assert_eq!((report.total, report.failed), (7, 7), "{report:#?}");
+        let shrunk = [
+            ("prop_below", "{a: 100000}"),
+            ("prop_above", "{a: -100000}"),
+            ("prop_wide", "{a: -100000}"),
+            ("prop_float", "{a: 100000.0}"),
+            ("prop_text", "{s: \"é\"}"),
+            ("prop_small", "{a: -3}"),
+        ];
+        for (name, values) in shrunk {
+            let details = failure(&report, name);
+            let shrunk = format!(" shrunk={values} failure=");
+            assert!(details.contains(&shrunk), "{details}");
+        }
+        // The report says which values make which operation of the file fail.
+        let details = failure(&report, "prop_sum");
+        assert!(details.contains("panic at 10:15: "), "{details}");
+        assert!(details.contains("Int addition overflows"), "{details}");
+        assert!(details.contains(" shrunk={a: "), "{details}");
     }
 
     #[test]
@@ -1151,7 +1191,7 @@ fn prop_long(x: Int) -> () effects { panic } {
 import std.testing;
 fn twice(x: Int) -> Int { x + x }
 #[property]
-fn prop_twice(x: Int) -> () effects { panic } { assert_eq(twice(x), x * 2); }
+fn prop_twice(x: Int32) -> () effects { panic } { assert_eq(twice(x as Int), (x as Int) * 2); }
 #[property]
 fn prop_main(x: Int) -> () effects { panic } { assert(main() + x < 60); }
 fn main() -> Int { twice(21) }
@@ -1267,8 +1307,8 @@ fn prop_fails(x: Int) -> () {
 import pg.math;
 
 #[property(iterations = 4)]
-fn prop_imported_module_works(x: Int) -> () {
-    assert_eq(add_one(x) - 1, x);
+fn prop_imported_module_works(x: Int32) -> () {
+    assert_eq(add_one(x as Int) - 1, x as Int);
 }
 "#,
         )

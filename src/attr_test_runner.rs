@@ -449,7 +449,7 @@ fn main() -> Int effects { io } capabilities { io } { print_int(total(Shop { mai
 #[test]
 fn after_main() -> () { assert_eq(again(1), 7); }
 #[property(iterations = 3)]
-fn prop_of_total(n: Int) -> () { assert_eq(total(Shop { main: n }), 2 * n); }
+fn prop_of_total(n: Int32) -> () { assert_eq(total(Shop { main: n as Int }), 2 * (n as Int)); }
 "#;
         let file = dir.path().join("main.aic");
         fs::write(&file, source).expect("write source");

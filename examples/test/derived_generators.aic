@@ -78,16 +78,17 @@ fn prop_the_order_of_the_lines_does_not_matter(lines: Vec[Line], last: Line) -> 
 }
 
 /// A recursive type: the values stay small, because deep in a value `aic test` chooses
-/// only the variant that ends.
+/// only the variant that ends. With `Int` numbers the property would fail: some values are
+/// at the edges of their type, and the sum of two such numbers does not fit into an `Int`.
 #[derive(Debug, Arbitrary)]
 enum Sum {
-    Number(Int),
+    Number(Int32),
     Add(Box[Sum], Box[Sum]),
 }
 
 fn value_of(sum: Sum) -> Int {
     match sum {
-        Number(n) => n,
+        Number(n) => n as Int,
         Add(left, right) => value_of(*left) + value_of(*right),
     }
 }

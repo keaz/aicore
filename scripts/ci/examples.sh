@@ -386,6 +386,7 @@ fmt_check_pass=(
   "examples/data/json_derive_invalid.aic"
   "examples/test/derived_generators.aic"
   "examples/test/derived_generators_invalid.aic"
+  "examples/test/edge_values.aic"
   "examples/core/trait_method_types.aic"
   "examples/core/trait_default_methods_invalid.aic"
   "examples/core/supertraits_invalid.aic"
@@ -618,6 +619,7 @@ run_pass=(
   "examples/crypto/secure_token.aic"
   "examples/test/std_testing_asserts.aic"
   "examples/test/derived_generators.aic"
+  "examples/test/edge_values.aic"
   "examples/data/bitwise_protocol.aic"
   "examples/data/binary_protocol.aic"
   "examples/data/buffer_untyped_literals.aic"
@@ -1766,6 +1768,10 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     python3 -m json.tool "$ARTIFACT_DIR/derived_generators_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/derived_generators_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/derived_generators_report.json"
+    "${AIC[@]}" test "examples/test" --filter "edge_values" --seed 123 --json >"$ARTIFACT_DIR/edge_values_report.json"
+    python3 -m json.tool "$ARTIFACT_DIR/edge_values_report.json" >/dev/null
+    grep -q '"failed": 0' "$ARTIFACT_DIR/edge_values_report.json"
+    grep -q '"total": 4' "$ARTIFACT_DIR/edge_values_report.json"
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

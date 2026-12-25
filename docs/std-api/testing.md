@@ -100,16 +100,38 @@ fn prop_more_parcels_cost_more(parcels: Vec[Parcel], one: Parcel) -> () effects 
 
 | Type | Values |
 |---|---|
-| `Int` and all signed integers | -100 to 100 |
-| unsigned integers | 0 to 100 |
-| `Float`, `Float32` | fractions from -10000 to 10000, never NaN or infinite |
+| `Int` and all signed integers | -100 to 100; about one of ten is at an edge of the type |
+| unsigned integers | 0 to 100; about one of ten is at an edge of the type |
+| `Float`, `Float32` | fractions from -10000 to 10000; about one of five is at an edge; never NaN or infinite |
 | `Bool`, `()` | all |
-| `Char` | the 95 printable characters of ASCII |
+| `Char` | the 95 printable characters of ASCII; about one of ten has two, three or four bytes, such as `é`, `€` and `😀` |
 | `String` | up to 12 of these characters |
 | `Vec[T]` | up to 8 items |
 | `Option[T]`, `Result[T, E]` | each variant |
 | tuples, `Box[T]` | by the parts |
 | a struct or enum | `#[derive(Arbitrary)]`, or an `impl` |
+
+The edges are the values where most mistakes are:
+
+- For an integer: the smallest and the largest value of its type, the numbers next to them, and the powers of two from 128 with the numbers next to them. This holds for each size, also for `Int128` and `UInt128`.
+- For a `Float`: `0.0`, `-0.0`, the largest number, the smallest numbers above 0, and whole numbers up to 2^53, each with both signs.
+
+So a property about a sum fails when the sum can overflow:
+
+```aic
+import std.testing;
+
+#[property]
+fn prop_order(a: Int, b: Int) -> () effects { panic } {
+    assert_eq(a + b, b + a);
+}
+```
+
+```text
+shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="AICore panic at 5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
+```
+
+The code has this fault for real callers too. When they never use such numbers, say so in the property: take a smaller type (`a: Int32`, and `a as Int` in the sum), or a type of your own whose generator calls `gen.int_in(-1000, 1000)`.
 
 A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic check` reports a parameter without `Arbitrary` as `E1258`, also a parameter whose type is a type parameter of the property.
 
@@ -119,7 +141,7 @@ Write an `impl` when a type allows only some values, or when a test needs other 
 
 | Method | Result |
 |---|---|
-| `gen.int_in(low, high)` | a number from `low` to `high`, with both ends; a wide range gives small numbers and its ends more often |
+| `gen.int_in(low, high)` | a number from `low` to `high`, with both ends; the ends come more often than other numbers, and a wide range also gives many small ones |
 | `gen.pick(count)` | a number from 0 to `count - 1` |
 | `gen.bool()` | `false` or `true` |
 
@@ -133,7 +155,7 @@ struct Range { low: Int, high: Int } invariant low <= high
 
 impl Arbitrary[Range] {
     fn arbitrary(gen: RefMut[Gen]) -> Range {
-        let low = Int::arbitrary(gen);
+        let low = gen.int_in(-1000, 1000);
         Range { low: low, high: low + gen.int_in(0, 50) }
     }
 }
@@ -148,7 +170,7 @@ impl Arbitrary[Range] {
 
 ### A failing property
 
-`aic test` looks for a simpler counterexample. It runs the property again with fewer and smaller choices, up to 2000 times. So the `shrunk` values have the shortest lists and the smallest numbers that it found, for each type, and they still keep what the generator promises:
+`aic test` looks for a simpler counterexample. It runs the property again with fewer and smaller choices, up to 2000 times. So the `shrunk` values have the shortest lists and the numbers nearest to 0 that it found, for each type, and they still keep what the generator promises. `assert(a < 100000)` can fail with the largest `Int` first, and the report shows `100000`:
 
 ```text
 iteration=3 seed=5164 counterexample={parcel: Parcel { size: Large, weight: 88, labels: ["k#", "9"] }} shrunk={parcel: Parcel { size: Small, weight: 51, labels: [] }} failure=status=1 ..
@@ -163,7 +185,7 @@ A generator that panics fails the property too, and the report has no values the
 
 The derive and the parameters of a property need no import. An `impl Arbitrary` needs `import std.testing;`.
 
-A complete example is `examples/test/derived_generators.aic`. `examples/test/derived_generators_invalid.aic` shows the errors.
+A complete example is `examples/test/derived_generators.aic`. `examples/test/edge_values.aic` has functions whose former mistakes only the edges show. `examples/test/derived_generators_invalid.aic` shows the errors.
 
 ## Example
 

@@ -295,7 +295,7 @@ impl Gen {
     /// the simplest one. For a recursive type it has to be one that ends, because a value
     /// with very many parts gets only zeros at last.
     fn pick(&mut self, count: Int) -> Int requires count > 0 {
-        aic_gen_int_in(&mut self, 0, count - 1)
+        aic_gen_pick(&mut self, count)
     }
 }
 
@@ -345,37 +345,60 @@ fn aic_gen_choose(gen: RefMut[Gen], last: UInt64, random: UInt64) -> UInt64 {
     choice
 }
 
-/// A random position in a range with `ups` numbers above the first one and `downs` below
-/// it. A long range gives small numbers and its ends more often than others, because most
-/// faults are there.
-fn aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64 {
-    let last = ups + downs;
-    let how = aic_gen_random(gen);
-    if last <= 1000u64 {
-        return how % (last + 1u64);
-    }
+/// A random number from 0 to `last`, each as likely as the others.
+fn aic_gen_random_to(gen: RefMut[Gen], last: UInt64) -> UInt64 {
     let number = aic_gen_random(gen);
-    let kind = how % 8u64;
-    if kind == 0u64 {
-        return ups;
-    }
-    if kind == 1u64 {
-        return last;
-    }
-    if kind < 4u64 {
-        return if last == 18446744073709551615u64 { number } else { number % (last + 1u64) };
-    }
-    let small = number >> ((how >> 8u64) % 64u64);
-    let is_down = (how >> 16u64) % 2u64 == 1u64;
-    if is_down && downs > 0u64 {
-        let down = if small < downs { small } else { downs };
-        return ups + down;
-    }
-    if small < ups { small } else { ups }
+    if last == 18446744073709551615u64 { number } else { number % (last + 1u64) }
 }
 
-/// `Gen::int_in`. The order of the choices: 0 or the number nearest to it, the numbers
-/// above that one up to `high`, and then those below it down to `low`.
+/// Whether the next value is a rare one, which is true for one of `count`.
+fn aic_gen_is_rare(gen: RefMut[Gen], count: UInt64) -> Bool {
+    aic_gen_random_to(gen, count - 1u64) == 0u64
+}
+
+/// `Gen::pick`: a number below `count`.
+fn aic_gen_pick(gen: RefMut[Gen], count: Int) -> Int {
+    let last = (count - 1).wrapping_to_u64();
+    let random = aic_gen_random_to(gen, last);
+    aic_gen_choose(gen, last, random).wrapping_to_int()
+}
+
+/// Chooses whether a number is below the simplest one. In a range with numbers on both
+/// sides this is a choice of its own, and the distance comes after it. So a simpler number
+/// is always nearer or on the other side, and never a large one in place of -1.
+fn aic_gen_is_down(gen: RefMut[Gen], ups: UInt64, downs: UInt64, random: Bool) -> Bool {
+    if ups == 0u64 || downs == 0u64 {
+        return downs > 0u64;
+    }
+    aic_gen_choose(gen, 1u64, if random { 1u64 } else { 0u64 }) == 1u64
+}
+
+/// A random position in a range with `ups` numbers above the first one and `downs` below
+/// it, which come after the `ups`. The ends come more often than other numbers, because
+/// most faults are there. A long range also gives many small numbers.
+fn aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64 {
+    let last = ups + downs;
+    let is_short = last <= 1000u64;
+    let how = aic_gen_random(gen);
+    let kind = how % 16u64;
+    let ends = if is_short { 1u64 } else { 2u64 };
+    if kind < ends {
+        return ups;
+    }
+    if kind < ends + ends {
+        return if downs == 0u64 { 0u64 } else { last };
+    }
+    if is_short || kind < 8u64 {
+        return aic_gen_random_to(gen, last);
+    }
+    let small = aic_gen_random(gen) >> ((how >> 8u64) % 64u64);
+    let is_down = (how >> 16u64) % 2u64 == 1u64 && downs > 0u64;
+    let limit = if is_down { downs } else { ups };
+    let distance = if small > limit { small % (limit + 1u64) } else { small };
+    if is_down && distance > 0u64 { ups + distance } else { distance }
+}
+
+/// `Gen::int_in`. The simplest number is 0, or the one nearest to it.
 fn aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int {
     let first = if low > 0 {
         low
@@ -387,11 +410,13 @@ fn aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int {
     let ups = high.wrapping_sub(first).wrapping_to_u64();
     let downs = first.wrapping_sub(low).wrapping_to_u64();
     let random = aic_gen_random_in(gen, ups, downs);
-    let choice = aic_gen_choose(gen, ups + downs, random);
-    if choice <= ups {
-        first.wrapping_add(choice.wrapping_to_int())
+    let is_random_down = random > ups;
+    let is_down = aic_gen_is_down(gen, ups, downs, is_random_down);
+    let distance = if is_random_down { random - ups } else { random };
+    if is_down {
+        first.wrapping_sub(aic_gen_choose(gen, downs, distance).wrapping_to_int())
     } else {
-        first.wrapping_sub((choice - ups).wrapping_to_int())
+        first.wrapping_add(aic_gen_choose(gen, ups, distance).wrapping_to_int())
     }
 }
 
@@ -413,24 +438,112 @@ fn aic_gen_one_more(gen: RefMut[Gen], count: Int, most: Int) -> Bool {
 
 /// `Bool::arbitrary`.
 fn aic_arbitrary_bool(gen: RefMut[Gen]) -> Bool {
-    aic_gen_int_in(gen, 0, 1) == 1
+    aic_gen_pick(gen, 2) == 1
 }
 
-/// The `arbitrary` of all integer types: from -100 to 100, or from 0 without a sign.
-fn aic_arbitrary_int(gen: RefMut[Gen], is_signed: Bool) -> Int {
-    aic_gen_int_in(gen, if is_signed { -100 } else { 0 }, 100)
+/// A random number at the edge of a type whose numbers go up to `last`, which has `bits`
+/// bits: `last`, the one before it, or a power of two from 128 with its neighbours.
+fn aic_gen_edge(gen: RefMut[Gen], bits: UInt64, last: UInt64) -> UInt64 {
+    let how = aic_gen_random(gen);
+    let number = how >> 8u64;
+    if bits < 8u64 || how % 2u64 == 0u64 {
+        return last - number % 2u64;
+    }
+    let power = 1u64 << (7u64 + number % (bits - 7u64));
+    power - 1u64 + (how >> 32u64) % 3u64
 }
 
-/// `Float::arbitrary`: a fraction from -10000 to 10000, never NaN or without an end.
-fn aic_arbitrary_float(gen: RefMut[Gen]) -> Float {
-    let whole = aic_gen_int_in(gen, -10000, 10000);
-    let part = aic_gen_int_in(gen, 1, 100);
-    whole.to_f64() / part.to_f64()
+/// The `arbitrary` of the integer types with up to 64 bits: from -100 to 100, or from 0
+/// without a sign, and about one of ten from the edges of the type. `bits` are the bits
+/// next to the sign. The result has the bits of the number, also for `UInt64`.
+fn aic_arbitrary_int(gen: RefMut[Gen], bits: UInt64, is_signed: Bool) -> Int {
+    let ups = 18446744073709551615u64 >> (64u64 - bits);
+    let downs = if is_signed { ups + 1u64 } else { 0u64 };
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let is_down = aic_gen_is_down(gen, ups, downs, is_random_down);
+    let last = if is_down { downs } else { ups };
+    let random = if aic_gen_is_rare(gen, 10u64) {
+        aic_gen_edge(gen, bits, last)
+    } else {
+        aic_gen_random_to(gen, 100u64)
+    };
+    let distance = aic_gen_choose(gen, last, random).wrapping_to_int();
+    if is_down { 0.wrapping_sub(distance) } else { distance }
+}
+
+/// `aic_arbitrary_int` for 128 bits. The distance from 0 is `number << shift`, plus `rest`
+/// in the places that this leaves free. So it takes three choices, and a smaller choice is
+/// always a smaller distance: without a `shift`, `number` is the whole distance.
+fn aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128 {
+    let is_random_down = aic_gen_random_to(gen, 1u64) == 1u64;
+    let is_down = aic_gen_is_down(gen, 1u64, if is_signed { 1u64 } else { 0u64 }, is_random_down);
+    let half = 1u128 << 127u128;
+    let last = if is_down { half } else if is_signed { half - 1u128 } else { half - 1u128 + half };
+    let random = if aic_gen_is_rare(gen, 10u64) {
+        aic_gen_wide_edge(gen, if is_signed { 127u64 } else { 128u64 }, last)
+    } else {
+        aic_gen_random_to(gen, 100u64) as UInt128
+    };
+    let mut shift = 0u64;
+    while random >> (shift as UInt128) > 18446744073709551615u128 {
+        shift += 1u64;
+    };
+    let shift = aic_gen_choose(gen, 64u64, shift) as UInt128;
+    let number = aic_gen_choose(gen, 18446744073709551615u64, (random >> shift).wrapping_to_u64());
+    let free = (1u128 << shift) - 1u128;
+    let rest = aic_gen_choose(gen, free.wrapping_to_u64(), (random & free).wrapping_to_u64());
+    let distance = ((number as UInt128) << shift) + (rest as UInt128);
+    let distance = if distance > last { last } else { distance };
+    if is_down { 0u128.wrapping_sub(distance) } else { distance }
+}
+
+/// `aic_gen_edge` for 128 bits.
+fn aic_gen_wide_edge(gen: RefMut[Gen], bits: UInt64, last: UInt128) -> UInt128 {
+    let how = aic_gen_random(gen);
+    let number = how >> 8u64;
+    if how % 2u64 == 0u64 {
+        return last - ((number % 2u64) as UInt128);
+    }
+    let power = 1u128 << ((7u64 + number % (bits - 7u64)) as UInt128);
+    power - 1u128 + (((how >> 32u64) % 3u64) as UInt128)
+}
+
+/// `Float::arbitrary`: a fraction from -10000 to 10000. About one of five is `0.0`, `-0.0`,
+/// a whole number up to 2^53, or the largest or one of the smallest numbers of the type.
+/// It is never NaN or infinite. The choice of the whole number goes up to 2^53, and the
+/// three after that are the numbers that no fraction gives.
+fn aic_arbitrary_float(gen: RefMut[Gen], is_wide: Bool) -> Float {
+    let most = 9007199254740992u64;
+    let is_down = aic_gen_pick(gen, 2) == 1;
+    let kind = if aic_gen_is_rare(gen, 5u64) { 1u64 + aic_gen_random_to(gen, 5u64) } else { 0u64 };
+    let random = match kind {
+        0u64 => aic_gen_random_to(gen, 10000u64),
+        1u64 | 2u64 => 0u64,
+        3u64 => aic_gen_edge(gen, 53u64, most),
+        _ => most + kind - 3u64,
+    };
+    let whole = aic_gen_choose(gen, most + 3u64, random);
+    let random = if kind == 0u64 { aic_gen_random_to(gen, 99u64) } else { 0u64 };
+    let part = aic_gen_choose(gen, 99u64, random) + 1u64;
+    let size = if whole <= most {
+        whole.to_f64() / part.to_f64()
+    } else if whole == most + 1u64 {
+        if is_wide { 2.2250738585072014e-308 } else { 1.1754943508222875e-38 }
+    } else if whole == most + 2u64 {
+        if is_wide { 5e-324 } else { 1.401298464324817e-45 }
+    } else {
+        if is_wide { 1.7976931348623157e308 } else { 3.4028234663852886e38 }
+    };
+    if is_down { -size } else { size }
 }
 
 /// `Char::arbitrary`: a letter, digit, space or sign of ASCII, with the letter `a` first.
+/// About one of ten has two, three or four bytes. Some of these are letters whose upper or
+/// lower case has another length. All have a picture, so that a report shows them.
 fn aic_arbitrary_char(gen: RefMut[Gen]) -> Char {
-    let at = aic_gen_int_in(gen, 0, 94);
+    let is_rare = aic_gen_is_rare(gen, 10u64);
+    let random = if is_rare { 95u64 + aic_gen_random_to(gen, 11u64) } else { aic_gen_random_to(gen, 94u64) };
+    let at = aic_gen_choose(gen, 106u64, random).wrapping_to_int();
     let code = if at < 26 {
         97 + at
     } else if at < 52 {
@@ -443,8 +556,23 @@ fn aic_arbitrary_char(gen: RefMut[Gen]) -> Char {
         58 + at - 78
     } else if at < 91 {
         91 + at - 85
-    } else {
+    } else if at < 95 {
         123 + at - 91
+    } else {
+        match at {
+            95 => 0xE9,
+            96 => 0xDF,
+            97 => 0x130,
+            98 => 0x3A3,
+            99 => 0x20AC,
+            100 => 0x4E2D,
+            101 => 0xFB01,
+            102 => 0x1E9E,
+            103 => 0x1F600,
+            104 => 0x10348,
+            105 => 0x1D7D8,
+            _ => 0x1D11E,
+        }
     };
     char.int_to_char(code).unwrap_or('a')
 }
@@ -474,7 +602,7 @@ fn aic_arbitrary_vec[T](gen: RefMut[Gen]) -> Vec[T] {
 /// soonest. Deep in a value of a recursive type only those are left.
 fn aic_arbitrary_variant(gen: RefMut[Gen], count: Int, simple: Int) -> Int {
     let ways = if gen.depth < 5 { count } else { simple };
-    aic_gen_int_in(gen, 0, ways - 1)
+    aic_gen_pick(gen, ways)
 }
 
 /// The compiler goes into a value of a recursive type (`step` is 1) or out of it (-1).

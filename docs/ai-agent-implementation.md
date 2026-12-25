@@ -790,6 +790,7 @@ Diagnostics:
   - `examples/test/replay_failure.aic`
   - `examples/test/mock_isolation_violation.aic`
   - `examples/test/derived_generators.aic`
+  - `examples/test/edge_values.aic`
 
 ### Deterministic incremental daemon (AG-T4)
 
@@ -1572,10 +1573,11 @@ User-facing rules: `docs/std-api/testing.md#property-tests`.
 - **Shrinking.** After a failure the program runs once more with `AIC_PROP_VALUES`. It prints its choices and the texts of the values (`property_choices`, `property_value`), and does not call the property. `aic_rt_test_report` writes them, because the test isolation drops all other output. `Shrinker` then deletes blocks of choices and does a binary search for each number. When that finds nothing more, it sets blocks to 0, for numbers that have to change together. `MAX_SHRINK_RUNS` (2000) limits the runs of the property; too low a limit gives a longer counterexample for some seeds. A list counts only when the generators work with it, and the choices that the program printed replace it, because a shorter list can lead to other parts.
 - **The report.** The property runs once more with the shrunk choices, so that `failure` belongs to `shrunk`. `without_backtrace` removes the lines of `aic_rt_print_backtrace`, and `HarnessCase.assertion` comes from the whole standard error. When a value shows only its type, `PropertyBinary::debug_hint` checks the program again with a function that calls `debug()` on that type: the help of the error is the hint, so it names the part without `Debug`.
 - **Parameters.** `check_property_params` (`src/typecheck/core_traits.rs`) reports a parameter without `Arbitrary` in each check (`E1258`), not only when `aic test` calls the generator. A parameter that has an error already gets no second one.
-- **A new generator in `std`** must ask `aic_gen_int_in` or `aic_gen_one_more` for each decision. A list asks "one more item?" before each item and not for its length first, so that deleting two choices next to each other deletes one item.
+- **Edge values.** Only the random source prefers edges (`aic_gen_edge`, `aic_gen_is_rare`); a choice does not say that its number is one. The choice of a number is its distance from the simplest number, so the binary search of the shrinker goes from the largest `Int` to `100000`. A range with numbers on both sides of the simplest one has a choice for the side before it. With one choice for both, the search would try 2^62 as a simpler number than -3. `aic_arbitrary_wide` splits a distance of 128 bits into `shift`, `number` and `rest`: with the shift 0 the search goes on in the small numbers. The choices of `aic_arbitrary_float` above 2^53 are the largest and the smallest numbers.
+- **A new generator in `std`** must ask `aic_gen_int_in`, `aic_gen_pick` or `aic_gen_one_more` for each decision. `aic_gen_pick` is for ways that are all the same, because `aic_gen_int_in` prefers the ends. A list asks "one more item?" before each item and not for its length first, so that deleting two choices next to each other deletes one item.
 - **Contracts of `std`.** `Gen::int_in` and `Gen::pick` are the first functions of `std` with `requires`. `verify_static_with_context` leaves out the notes `E4003` and `E4005` for modules of `std`, which would come with each program that imports `std.testing`.
 
-Verification: the unit tests in `src/property_test_runner.rs` (the shrinker without a program, properties with all kinds of types), `tests/arbitrary_tests.rs` (values, order, depth, `drop`, panics, errors). Examples: `examples/test/derived_generators.aic` and `examples/test/derived_generators_invalid.aic`.
+Verification: the unit tests in `src/property_test_runner.rs` (the shrinker without a program, properties with all kinds of types), `tests/arbitrary_tests.rs` (values, order, depth, `drop`, panics, errors). Examples: `examples/test/derived_generators.aic`, `examples/test/edge_values.aic` and `examples/test/derived_generators_invalid.aic`.
 
 ## Generic Maps (TRAIT-T7, #483)
 

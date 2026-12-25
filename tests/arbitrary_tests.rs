@@ -56,6 +56,120 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn most_numbers_are_small_and_some_are_at_the_edges_of_their_type() {
+    assert_lines(
+        r#"
+/// Whether 3000 values contain all of `wanted`, and how many of them are small ones.
+fn see[T: Arbitrary + Eq](name: String, wanted: Vec[T], is_small: Fn(T) -> Bool) -> ()
+effects { io } capabilities { io } {
+    let mut missing = wanted;
+    let mut small = 0;
+    for seed in 0..3000 {
+        let mut gen = seeded_gen(seed.wrapping_to_u64());
+        let value: T = T::arbitrary(&mut gen);
+        if is_small(value) { small += 1; };
+        let mut still: Vec[T] = [];
+        for item in missing { if item != value { still = vec.push(still, item); }; };
+        missing = still;
+    };
+    println_str(f"{name} {missing.len()} {small > 2610 && small < 2790}");
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    see::[Int8]("Int8", [127i8, 126i8, 0i8, -127i8, -128i8], |n: Int8| -> Bool { n >= -100i8 && n <= 100i8 });
+    see::[UInt8]("UInt8", [0u8, 127u8, 128u8, 129u8, 254u8, 255u8], |n: UInt8| -> Bool { n <= 100u8 });
+    see::[Int16](
+        "Int16",
+        [32767i16, 32766i16, -32767i16, -32768i16, 255i16, 256i16, 257i16, -127i16, -4096i16, 16385i16],
+        |n: Int16| -> Bool { n >= -100i16 && n <= 100i16 },
+    );
+    see::[Int32]("Int32", [2147483647i32, -2147483648i32], |n: Int32| -> Bool { n >= -100i32 && n <= 100i32 });
+    see::[Int](
+        "Int",
+        [9223372036854775807, 9223372036854775806, 0, -9223372036854775807, -9223372036854775808],
+        |n: Int| -> Bool { n >= -100 && n <= 100 },
+    );
+    see::[UInt64]("UInt64", [0u64, 18446744073709551614u64, 18446744073709551615u64], |n: UInt64| -> Bool { n <= 100u64 });
+    see::[Int128](
+        "Int128",
+        [
+            170141183460469231731687303715884105727i128,
+            170141183460469231731687303715884105726i128,
+            -170141183460469231731687303715884105727i128,
+            -170141183460469231731687303715884105728i128,
+        ],
+        |n: Int128| -> Bool { n >= -100i128 && n <= 100i128 },
+    );
+    see::[UInt128](
+        "UInt128",
+        [340282366920938463463374607431768211455u128, 340282366920938463463374607431768211454u128],
+        |n: UInt128| -> Bool { n <= 100u128 },
+    );
+    0
+}
+"#,
+        &[
+            "Int8 0 true",
+            "UInt8 0 true",
+            "Int16 0 true",
+            "Int32 0 true",
+            "Int 0 true",
+            "UInt64 0 true",
+            "Int128 0 true",
+            "UInt128 0 true",
+        ],
+    );
+}
+
+#[test]
+fn floats_and_texts_have_edges_too() {
+    assert_lines(
+        r#"
+fn text_of[T: Display](value: T) -> String { f"{value}" }
+
+fn edges[T: Arbitrary + Display](name: String, wanted: Vec[String]) -> ()
+effects { io, panic } capabilities { io } {
+    let mut missing = wanted;
+    for seed in 0..3000 {
+        let mut gen = seeded_gen(seed.wrapping_to_u64());
+        let text = text_of::[T](Arbitrary::arbitrary::[T](&mut gen));
+        assert(!string.contains(text, "inf") && !string.contains(text, "nan"));
+        let mut still: Vec[String] = [];
+        for item in missing { if item != text { still = vec.push(still, item); }; };
+        missing = still;
+    };
+    println_str(f"{name} {missing.debug()}");
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    edges::[Float]("Float", [
+        "0.0", "-0.0", "9007199254740992.0", "-9007199254740991.0", "1.7976931348623157e+308",
+        "-1.7976931348623157e+308", "2.2250738585072014e-308", "4.9406564584124654e-324",
+    ]);
+    edges::[Float32]("Float32", [
+        "0.0", "-0.0", "3.4028234663852886e+38", "-3.4028234663852886e+38", "1.1754943508222875e-38",
+        "1.4012984643248171e-45",
+    ]);
+    let mut whole = 0;
+    let mut wide = [0, 0, 0, 0, 0];
+    for seed in 0..3000 {
+        let mut gen = seeded_gen(seed.wrapping_to_u64());
+        let number = Float::arbitrary(&mut gen);
+        if number >= -10000.0 && number <= 10000.0 { whole += 1; };
+        let bytes = string.byte_length(f"{Char::arbitrary(&mut gen)}");
+        wide[bytes] = wide[bytes] + 1;
+    };
+    println_bool(whole > 2700);
+    let rare = wide[2] + wide[3] + wide[4];
+    println_bool(rare > 210 && rare < 390 && wide[2] > 50 && wide[3] > 50 && wide[4] > 50);
+    0
+}
+"#,
+        &["Float []", "Float32 []", "true", "true"],
+    );
+}
+
+#[test]
 fn values_stay_in_their_range_and_reach_all_of_it() {
     assert_lines(
         r#"
@@ -83,12 +197,21 @@ fn range[T: Arbitrary](name: String, number: Fn(T) -> Int) -> () effects { io } 
     println_str(f"{name} {seen.low} {seen.high}");
 }
 
+/// How many of 3000 numbers are `low`, others, and `high`.
+fn count(low: Int, high: Int, next: Fn(RefMut[Gen]) -> Int) -> (Int, Int, Int) effects { panic } {
+    let mut lows = 0;
+    let mut highs = 0;
+    for seed in 0..3000 {
+        let mut gen = seeded_gen(seed.wrapping_to_u64());
+        let number = next(&mut gen);
+        assert(number >= low && number <= high);
+        if number == low { lows += 1; };
+        if number == high { highs += 1; };
+    };
+    (lows, 3000 - lows - highs, highs)
+}
+
 fn main() -> Int effects { io, panic } capabilities { io } {
-    range::[Int]("Int", |n: Int| -> Int { n });
-    range::[Int8]("Int8", |n: Int8| -> Int { n as Int });
-    range::[Int128]("Int128", |n: Int128| -> Int { if n < 0i128 { -1 } else { 1 } });
-    range::[UInt8]("UInt8", |n: UInt8| -> Int { n as Int });
-    range::[UInt64]("UInt64", |n: UInt64| -> Int { n.wrapping_to_int() });
     range::[Bool]("Bool", |b: Bool| -> Int { if b { 1 } else { 0 } });
     range::[String]("String", |s: String| -> Int { string.char_count(s) });
     range::[Vec[()]]("Vec", |all: Vec[()]| -> Int { all.len() });
@@ -96,32 +219,37 @@ fn main() -> Int effects { io, panic } capabilities { io } {
         match b { None => 0, Some(false) => 1, Some(true) => 2 }
     });
     range::[Color]("Color", |c: Color| -> Int { match c { Red => 0, Green => 1, Blue => 2 } });
-    let mut gen = seeded_gen(7u64);
-    for _ in 0..3000 {
-        let number = Float::arbitrary(&mut gen);
-        assert(number >= -10000.0 && number <= 10000.0);
-        let narrow: Float32 = Arbitrary::arbitrary::[Float32](&mut gen);
-        assert(narrow == narrow);
-        let letter: Char = Char::arbitrary(&mut gen);
-        assert(letter >= ' ' && letter <= '~');
-        assert(gen.int_in(5, 5) == 5);
-        let small = gen.int_in(-9223372036854775808, -9223372036854775806);
-        assert(small <= -9223372036854775806);
+    // Both ends of `int_in` come often, and the ways of `pick` are all the same.
+    let ranges = [
+        (1, 500), (-250, 250), (-900, -401), (-20, 1000000),
+        (-9223372036854775808, 9223372036854775807),
+    ];
+    for range in ranges {
+        let (low, high) = range;
+        let (lows, others, highs) = count(low, high, |gen: RefMut[Gen]| -> Int { gen.int_in(low, high) });
+        println_bool(lows > 120 && highs > 120 && others > 1500);
     };
+    let (lows, _, highs) = count(0, 499, |gen: RefMut[Gen]| -> Int { gen.pick(500) });
+    println_bool(lows < 20 && highs < 20);
+    let mut gen = seeded_gen(7u64);
+    assert_eq(gen.int_in(5, 5), 5);
+    let small = gen.int_in(-9223372036854775808, -9223372036854775806);
+    assert(small <= -9223372036854775806);
     0
 }
 "#,
         &[
-            "Int -100 100",
-            "Int8 -100 100",
-            "Int128 -1 1",
-            "UInt8 0 100",
-            "UInt64 0 100",
             "Bool 0 1",
             "String 0 12",
             "Vec 0 8",
             "Option 0 2",
             "Color 0 2",
+            "true",
+            "true",
+            "true",
+            "true",
+            "true",
+            "true",
         ],
     );
 }
@@ -147,11 +275,18 @@ fn show[T: Arbitrary + Debug](choices: String) -> () effects { io } capabilities
 
 fn main() -> Int effects { io, panic } capabilities { io } {
     show::[(Int, Bool, Char, Float, String, Vec[Int], Option[Int], ())]("");
-    show::[Point]("5 101");
-    show::[Point]("100 200");
-    show::[Point]("-1");
-    show::[Vec[Int]]("1 3 1 103 0 9");
-    show::[Result[Int, Char]]("0 7");
+    // A number has its side first, and then its distance from 0.
+    show::[Point]("0 5 1 1");
+    show::[Point]("0 100000 1 100");
+    show::[Point]("-1 -1 0 -1");
+    show::[(Int8, UInt8, Int8, UInt16)]("0 200 200 1 200 200");
+    show::[(Int128, UInt128)]("1 0 7 3 5 4");
+    show::[(Int128, UInt128)]("1 64 -9223372036854775808 0 64 -1 -1");
+    show::[(Int128, Int128)]("1 64 -1 -1 0 64 -1 -1");
+    show::[(Float, Float, Float)]("0 3 1 1 0 0 1 100000");
+    show::[(Float, Float32)]("0 -1 0 1 -1");
+    show::[Vec[Int]]("1 0 3 1 1 3 0 9");
+    show::[Result[Int, Char]]("0 0 7");
     show::[Result[Int, Char]]("1 7");
     for i in 0..4 { show::[Shape](f"{i} 1 1 1 1 1"); };
     // The same seed makes the same values, and the choices of one run make them again.
@@ -165,12 +300,12 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     let mut again = gen_from_text(choices);
     let third: Vec[Point] = Arbitrary::arbitrary::[Vec[Point]](&mut again);
     assert_eq(first.debug(), third.debug());
-    // Wide ranges: the order is 0 or the nearest number, up, and then down.
-    for text in ["0", "10", "11", "31", "99"] {
+    // A range with both sides has the side and the distance too, other ranges only this.
+    for text in ["0", "0 10", "0 99", "1", "1 1", "1 20", "1 99"] {
         let mut gen = gen_from_text(text);
         println_int(gen.int_in(-20, 10));
     };
-    let mut gen = gen_from_text("0 1 4 0 1 -1");
+    let mut gen = gen_from_text("0 1 4 0 1 1 -1");
     println_str(f"{gen.int_in(3, 9)} {gen.int_in(3, 9)} {gen.pick(3)} {gen.bool()} {gen.bool()}");
     println_int(gen.int_in(-9223372036854775808, 9223372036854775807));
     0
@@ -179,17 +314,25 @@ fn main() -> Int effects { io, panic } capabilities { io } {
         &[
             "(0, false, 'a', 0.0, \"\", [], None, ())",
             "Point { x: 5, y: -1 }",
-            "Point { x: 100, y: -100 }",
-            "Point { x: -100, y: 0 }",
+            "Point { x: 100000, y: -100 }",
+            "Point { x: -9223372036854775808, y: 9223372036854775807 }",
+            "(127, 200, -128, 200)",
+            "(-7, 44)",
+            "(-170141183460469231731687303715884105728, 340282366920938463463374607431768211455)",
+            "(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727)",
+            "(1.5, -0.0, -100000.0)",
+            "(1.7976931348623157e+308, -3.4028234663852886e+38)",
             "[3, -3]",
             "Ok(7)",
             "Err('h')",
-            "Flat { at: Point { x: 1, y: 1 } }",
+            "Flat { at: Point { x: -1, y: -1 } }",
             "Empty",
-            "Deep(Some(Only(1, \"ba\")))",
+            "Deep(Some(Only(-1, \"b\")))",
             "Nested(Empty)",
             "0",
             "10",
+            "10",
+            "0",
             "-1",
             "-20",
             "-20",

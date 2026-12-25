@@ -1,0 +1,87 @@
+/// Property tests try the edges of a type too: the largest and smallest numbers, `-0.0`,
+/// and characters with more than one byte.
+///
+/// `aic test examples/test --filter edge_values --seed 123` runs the properties. Each
+/// function here had a mistake that small numbers and ASCII texts do not show.
+module examples.test.edge_values;
+
+import std.string;
+import std.testing;
+
+/// `(low + high) / 2` overflows for two large numbers.
+fn middle(low: Int, high: Int) -> Int requires low <= high {
+    if low < 0 && high >= 0 {
+        (low + high) / 2
+    } else {
+        low + (high - low) / 2
+    }
+}
+
+#[property]
+fn prop_the_middle_is_between(a: Int, b: Int) -> () effects { panic } {
+    let low = if a < b {
+        a
+    } else {
+        b
+    };
+    let high = if a < b {
+        b
+    } else {
+        a
+    };
+    let found = middle(low, high);
+    assert(found >= low && found <= high);
+}
+
+/// `0 - n` overflows for the smallest number, so its distance from 0 needs a type without
+/// a sign.
+fn distance(n: Int) -> UInt64 {
+    if n < 0 {
+        0u64.wrapping_sub(n.wrapping_to_u64())
+    } else {
+        n.wrapping_to_u64()
+    }
+}
+
+#[property]
+fn prop_a_distance_belongs_to_its_number(n: Int) -> () effects { panic } {
+    let back = distance(n).wrapping_to_int();
+    assert_eq(if n < 0 {
+        0.wrapping_sub(back)
+    } else {
+        back
+    }, n);
+}
+
+/// The number of columns of a table has to count characters and not bytes.
+fn padded(text: String, columns: Int) -> String {
+    let missing = columns - string.char_count(text);
+    if missing > 0 {
+        text + string.repeat(" ", missing)
+    } else {
+        text
+    }
+}
+
+#[property]
+fn prop_a_padded_text_fills_its_columns(text: String) -> () effects { panic } {
+    assert_eq(string.char_count(padded(text, 12)), 12);
+}
+
+/// The program never adds larger amounts, so the property does not need to try them. A type
+/// of its own says so, and its generator still tries both ends.
+#[derive(Debug)]
+struct Amount {
+    cents: Int,
+} invariant cents >= -1000000 && cents <= 1000000
+
+impl Arbitrary[Amount] {
+    fn arbitrary(gen: RefMut[Gen]) -> Amount {
+        Amount {cents: gen.int_in(-1000000, 1000000)}
+    }
+}
+
+#[property]
+fn prop_the_order_of_a_sum_does_not_matter(a: Amount, b: Amount) -> () effects { panic } {
+    assert_eq(a.cents + b.cents, b.cents + a.cents);
+}

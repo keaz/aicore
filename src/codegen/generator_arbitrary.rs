@@ -166,7 +166,9 @@ impl Generator<'_> {
             LType::Char => self.push_testing_call("aic_arbitrary_char", vec![], call, lines),
             LType::String => self.push_testing_call("aic_arbitrary_string", vec![], call, lines),
             LType::Float32 | LType::Float64 => {
-                let wide = ["double", gen_llvm.as_str(), ""];
+                let is_wide = i64::from(*ty == LType::Float64);
+                let more = format!(", i1 {is_wide}");
+                let wide = ["double", gen_llvm.as_str(), &more];
                 let made = self.push_testing_call("aic_arbitrary_float", vec![], wide, lines);
                 if *ty == LType::Float64 {
                     made
@@ -190,8 +192,8 @@ impl Generator<'_> {
         lines.push(format!("  ret {llvm_ty} {made}"));
     }
 
-    /// The numbers go from -100 to 100, and from 0 to 100 without a sign, so that they fit
-    /// into every type.
+    /// A number of an integer type. `std.testing` makes it with 64 bits, or with 128 for the
+    /// types that need them.
     fn push_arbitrary_number(
         &mut self,
         ty: &LType,
@@ -199,17 +201,20 @@ impl Generator<'_> {
         lines: &mut Vec<String>,
     ) -> String {
         let is_signed = i64::from(!is_unsigned_integer_type(ty));
-        let more = format!(", i1 {is_signed}");
-        let made =
-            self.push_testing_call("aic_arbitrary_int", vec![], ["i64", gen_llvm, &more], lines);
-        let bits = integer_width_bits(ty).unwrap_or(64);
+        let bits = i64::from(integer_width_bits(ty).unwrap_or(64));
+        if bits > 64 {
+            let call = ["i128", gen_llvm, &format!(", i1 {is_signed}")];
+            return self.push_testing_call("aic_arbitrary_wide", vec![], call, lines);
+        }
+        let more = format!(", i64 {}, i1 {is_signed}", bits - is_signed);
+        let call = ["i64", gen_llvm, &more];
+        let made = self.push_testing_call("aic_arbitrary_int", vec![], call, lines);
         if bits == 64 {
             return made;
         }
-        let cast = if bits < 64 { "trunc" } else { "sext" };
         let number = self.new_temp();
         lines.push(format!(
-            "  {number} = {cast} i64 {made} to {}",
+            "  {number} = trunc i64 {made} to {}",
             llvm_type(ty)
         ));
         number

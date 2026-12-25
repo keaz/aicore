@@ -485,7 +485,7 @@ fn a_test_can_have_a_declared_effect() {
         "app.main",
         "effect db;\n\nfn read() -> Int effects { db } capabilities { db } { 42 }\n\n\
          #[test]\nfn test_read() -> () effects { db } capabilities { db } {\n    assert_eq(read(), 42);\n}\n\n\
-         #[property(iterations = 3)]\nfn prop_read(n: Int) -> () effects { db } capabilities { db } {\n    assert_eq(read() + n, n + 42);\n}\n",
+         #[property(iterations = 3)]\nfn prop_read(n: UInt8) -> () effects { db } capabilities { db } {\n    assert_eq(read() + (n as Int), n as Int + 42);\n}\n",
     )]);
     let output = aic(&["test", &dir.path().to_string_lossy(), "--json"]);
     let text = String::from_utf8_lossy(&output.stdout);

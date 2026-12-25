@@ -8888,12 +8888,12 @@
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "aic_arbitrary_float(gen: RefMut[Gen]) -> Float"
+      "signature": "aic_arbitrary_float(gen: RefMut[Gen], is_wide: Bool) -> Float"
     },
     {
       "module": "std.testing",
       "kind": "fn",
-      "signature": "aic_arbitrary_int(gen: RefMut[Gen], is_signed: Bool) -> Int"
+      "signature": "aic_arbitrary_int(gen: RefMut[Gen], bits: UInt64, is_signed: Bool) -> Int"
     },
     {
       "module": "std.testing",
@@ -8931,6 +8931,11 @@
     {
       "module": "std.testing",
       "kind": "fn",
+      "signature": "aic_arbitrary_wide(gen: RefMut[Gen], is_signed: Bool) -> UInt128"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
       "signature": "aic_debug_text_intrinsic[T](value: T) -> String",
       "modes": {
         "value": "borrows"
@@ -8944,12 +8949,32 @@
     {
       "module": "std.testing",
       "kind": "fn",
+      "signature": "aic_gen_edge(gen: RefMut[Gen], bits: UInt64, last: UInt64) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
       "signature": "aic_gen_int_in(gen: RefMut[Gen], low: Int, high: Int) -> Int"
     },
     {
       "module": "std.testing",
       "kind": "fn",
+      "signature": "aic_gen_is_down(gen: RefMut[Gen], ups: UInt64, downs: UInt64, random: Bool) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_is_rare(gen: RefMut[Gen], count: UInt64) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
       "signature": "aic_gen_one_more(gen: RefMut[Gen], count: Int, most: Int) -> Bool"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_pick(gen: RefMut[Gen], count: Int) -> Int"
     },
     {
       "module": "std.testing",
@@ -8960,6 +8985,16 @@
       "module": "std.testing",
       "kind": "fn",
       "signature": "aic_gen_random_in(gen: RefMut[Gen], ups: UInt64, downs: UInt64) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_random_to(gen: RefMut[Gen], last: UInt64) -> UInt64"
+    },
+    {
+      "module": "std.testing",
+      "kind": "fn",
+      "signature": "aic_gen_wide_edge(gen: RefMut[Gen], bits: UInt64, last: UInt128) -> UInt128"
     },
     {
       "module": "std.testing",

@@ -36,7 +36,7 @@ fn never_ends() -> () { let _ = spin(6); }
 fn never_panics() -> () { let _ = spin(7); }
 
 #[property(iterations = 20)]
-fn never_ends_for_all(n: Int) -> () effects { panic } { assert(spin(n * n) == 0); }
+fn never_ends_for_all(n: Int32) -> () effects { panic } { assert(spin(n as Int * (n as Int)) == 0); }
 ";
 
 fn project() -> TempDir {

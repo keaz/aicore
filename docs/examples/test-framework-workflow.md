@@ -81,7 +81,7 @@ fn prop_generators_cover_all(
 }
 ```
 
-A parameter can have every type with the trait `Arbitrary`: also `Vec`, `Option`, tuples, and a struct or enum with `#[derive(Arbitrary)]`. [Property tests](../std-api/testing.md#property-tests) has the rules.
+A parameter can have every type with the trait `Arbitrary`: also `Vec`, `Option`, tuples, and a struct or enum with `#[derive(Arbitrary)]`. The values are mostly small, and some are at the edges of their type, so a sum of two `Int` parameters can overflow. [Property tests](../std-api/testing.md#property-tests) has the rules.
 
 ## Mock IO tests
 
@@ -111,6 +111,7 @@ cargo run --quiet --bin aic -- test examples/e7/property_framework --seed 123 --
 cargo run --quiet --bin aic -- test examples/test --seed 123 --json
 cargo run --quiet --bin aic -- test examples/test --filter std_testing --json
 cargo run --quiet --bin aic -- test examples/test --filter derived_generators --seed 123 --json
+cargo run --quiet --bin aic -- test examples/test --filter edge_values --seed 123 --json
 ```
 
 ## Run filtered subset
