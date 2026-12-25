@@ -596,6 +596,10 @@ For full local installation and verification steps, see:
 - **clang** in `PATH` — used to compile emitted LLVM IR + runtime C shim
 - **make** — for local CI orchestration
 - **python3** — used by docs/schema checks
+- **OpenSSL** 3 or 4 and **pkg-config** — only for programs that use `std.tls`
+- **z3** 5.5.0 — optional, only for `aic check --solver`
+
+Install commands for macOS and Linux are in the [setup guide](docs/local-machine-setup.md#1-prerequisites).
 
 ### Build
 
