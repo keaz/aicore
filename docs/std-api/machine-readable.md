@@ -28,7 +28,7 @@ Top-level shape:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "symbols": [
     {
       "module": "std.fs",
@@ -47,10 +47,10 @@ Top-level shape:
 
 Field contract:
 
-- `schema_version` (`u32`): currently `2`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown.
+- `schema_version` (`u32`): currently `3`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown. Versions `1` and `2` have constants and type aliases as functions with internal names (`__aic_const__E`); `--check` compares them under their own names.
 - `symbols` (`array`): sorted and deduplicated list of exported std API symbols.
 - `symbols[].module` (`string`): declared module path (for example `std.fs`).
-- `symbols[].kind` (`string`): one of `fn`, `struct`, `enum`, `trait`, `impl`.
+- `symbols[].kind` (`string`): one of `fn`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `effect`. The signature of a constant is `E: Float`, and the one of a type alias `BufferCountU32 = UInt32`.
 - `symbols[].signature` (`string`): normalized textual signature emitted by the snapshot renderer.
 - `symbols[].modes` (`object`, optional): the mode of each parameter that can hold a value with one owner, by parameter name. In an `impl` the name is `method.parameter`.
   - `borrows`: the caller keeps the value.
@@ -85,7 +85,7 @@ Behavior:
 Recommended CI assertions:
 
 1. baseline JSON parses into `StdApiSnapshot` shape.
-2. `schema_version == 2`.
+2. `schema_version == 3`.
 3. symbol tuples `(module, kind, signature)` are unique.
 4. compatibility check reports no breaking symbols.
 

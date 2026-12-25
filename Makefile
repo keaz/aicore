@@ -159,6 +159,7 @@ STD_AND_CLI_TESTS := \
 	http_server_streaming_execution_tests \
 	http_server_streaming_unit_tests \
 	impact_tests \
+	internal_names_tests \
 	map_backend_expansion_tests \
 	metrics_tests \
 	semantic_diff_cli_tests \

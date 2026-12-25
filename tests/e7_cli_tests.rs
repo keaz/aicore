@@ -10787,7 +10787,7 @@ fn std_compat_reports_a_parameter_that_is_taken_now() {
     // A baseline of the first schema version has no modes.
     let mut old: Value =
         serde_json::from_str(&fs::read_to_string(&reads).expect("read baseline")).expect("json");
-    assert_eq!(old["schema_version"], 2);
+    assert_eq!(old["schema_version"], 3);
     old["schema_version"] = 1.into();
     for symbol in old["symbols"].as_array_mut().expect("symbols") {
         symbol.as_object_mut().expect("symbol").remove("modes");

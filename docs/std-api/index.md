@@ -71,7 +71,7 @@ api.json
 
 ## Module coverage
 
-Current baseline snapshot (`schema_version: 1`) covers these modules:
+Current baseline snapshot (`schema_version: 3`) covers these modules:
 
 | Module |
 |---|
@@ -126,6 +126,8 @@ jq -r '.symbols | group_by(.kind)[] | "\(.[0].kind): \(length)"' docs/std-api-ba
 Documented signatures must match snapshot rendering rules from `src/std_policy.rs`:
 
 - Functions: `name[generics](params) -> Ret effects { ... }`
+- Constants: `NAME: Type`
+- Type aliases: `Name[generics] = Type`
 - Structs: `Name[generics] { field: Type, ... }`
 - Enums: `Name[generics] { Variant, Variant(Type), ... }`
 - Traits: `TraitName[generics];`

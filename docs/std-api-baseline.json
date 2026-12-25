@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "symbols": [
     {
       "module": "std.args",
@@ -257,21 +257,6 @@
       "module": "std.buffer",
       "kind": "enum",
       "signature": "BufferError { Underflow, Overflow, InvalidUtf8, InvalidInput }"
-    },
-    {
-      "module": "std.buffer",
-      "kind": "fn",
-      "signature": "__aic_type_alias__BufferCapacityU32() -> UInt32"
-    },
-    {
-      "module": "std.buffer",
-      "kind": "fn",
-      "signature": "__aic_type_alias__BufferCountU32() -> UInt32"
-    },
-    {
-      "module": "std.buffer",
-      "kind": "fn",
-      "signature": "__aic_type_alias__BufferOffsetU32() -> UInt32"
     },
     {
       "module": "std.buffer",
@@ -1120,6 +1105,21 @@
       "signature": "ByteBuffer { handle: Int }"
     },
     {
+      "module": "std.buffer",
+      "kind": "type",
+      "signature": "BufferCapacityU32 = UInt32"
+    },
+    {
+      "module": "std.buffer",
+      "kind": "type",
+      "signature": "BufferCountU32 = UInt32"
+    },
+    {
+      "module": "std.buffer",
+      "kind": "type",
+      "signature": "BufferOffsetU32 = UInt32"
+    },
+    {
       "module": "std.bytes",
       "kind": "enum",
       "signature": "BytesError { InvalidUtf8, InvalidInput, Io }"
@@ -1343,31 +1343,6 @@
       "module": "std.concurrent",
       "kind": "enum",
       "signature": "SelectResult[A, B] { First(A), Second(B), Timeout, Closed }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ConcurrencyCapacityU32() -> UInt32"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ConcurrencyCountU32() -> UInt32"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ConcurrencyHandleU32() -> UInt32"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ConcurrencyIndexU32() -> UInt32"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ConcurrencyPayloadIdU32() -> UInt32"
     },
     {
       "module": "std.concurrent",
@@ -2704,6 +2679,31 @@
       "module": "std.concurrent",
       "kind": "trait",
       "signature": "Sync[T];"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "type",
+      "signature": "ConcurrencyCapacityU32 = UInt32"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "type",
+      "signature": "ConcurrencyCountU32 = UInt32"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "type",
+      "signature": "ConcurrencyHandleU32 = UInt32"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "type",
+      "signature": "ConcurrencyIndexU32 = UInt32"
+    },
+    {
+      "module": "std.concurrent",
+      "kind": "type",
+      "signature": "ConcurrencyPayloadIdU32 = UInt32"
     },
     {
       "module": "std.config",
@@ -5899,13 +5899,13 @@
     },
     {
       "module": "std.math",
-      "kind": "fn",
-      "signature": "__aic_const__E() -> Float"
+      "kind": "const",
+      "signature": "E: Float"
     },
     {
       "module": "std.math",
-      "kind": "fn",
-      "signature": "__aic_const__PI() -> Float"
+      "kind": "const",
+      "signature": "PI: Float"
     },
     {
       "module": "std.math",
@@ -6031,31 +6031,6 @@
       "module": "std.net",
       "kind": "enum",
       "signature": "NetError { NotFound, PermissionDenied, Refused, Timeout, AddressInUse, InvalidInput, Io, ConnectionClosed, Cancelled }"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "__aic_type_alias__ByteCountU32() -> UInt32"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "__aic_type_alias__FrameLengthU32() -> UInt32"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "__aic_type_alias__NetPortU16() -> UInt16"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "__aic_type_alias__QueueDepthU32() -> UInt32"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "__aic_type_alias__RuntimeLimitU32() -> UInt32"
     },
     {
       "module": "std.net",
@@ -7385,6 +7360,31 @@
       "signature": "TcpSocket[T];"
     },
     {
+      "module": "std.net",
+      "kind": "type",
+      "signature": "ByteCountU32 = UInt32"
+    },
+    {
+      "module": "std.net",
+      "kind": "type",
+      "signature": "FrameLengthU32 = UInt32"
+    },
+    {
+      "module": "std.net",
+      "kind": "type",
+      "signature": "NetPortU16 = UInt16"
+    },
+    {
+      "module": "std.net",
+      "kind": "type",
+      "signature": "QueueDepthU32 = UInt32"
+    },
+    {
+      "module": "std.net",
+      "kind": "type",
+      "signature": "RuntimeLimitU32 = UInt32"
+    },
+    {
       "module": "std.numeric",
       "kind": "fn",
       "signature": "aic_numeric_bigint_add_intrinsic(lhs: String, rhs: String) -> Result[String, String]"
@@ -8019,11 +8019,6 @@
     {
       "module": "std.proc",
       "kind": "fn",
-      "signature": "__aic_type_alias__ProcExitStatus() -> Int32"
-    },
-    {
-      "module": "std.proc",
-      "kind": "fn",
       "signature": "aic_proc_current_pid_intrinsic() -> Result[Int, ProcError] effects { proc }"
     },
     {
@@ -8187,6 +8182,11 @@
       "module": "std.proc",
       "kind": "struct",
       "signature": "RunOptions { stdin: String, cwd: String, env: Vec[String], timeout_ms: Int }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "type",
+      "signature": "ProcExitStatus = Int32"
     },
     {
       "module": "std.rand",
@@ -9651,21 +9651,6 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "__aic_type_alias__TlsByteCountU32() -> UInt32"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "__aic_type_alias__TlsFrameLengthU32() -> UInt32"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "__aic_type_alias__TlsVersionCode() -> UInt8"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
       "signature": "aic_tls_accept_intrinsic(listener_handle: Int, verify_server: Bool, ca_cert_path: String, has_ca_cert_path: Bool, client_cert_path: String, has_client_cert_path: Bool, client_key_path: String, has_client_key_path: Bool, timeout_ms: Int) -> Result[Int, TlsError] effects { net }"
     },
     {
@@ -10460,6 +10445,21 @@
       "module": "std.tls",
       "kind": "struct",
       "signature": "TlsStream { handle: Int }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "type",
+      "signature": "TlsByteCountU32 = UInt32"
+    },
+    {
+      "module": "std.tls",
+      "kind": "type",
+      "signature": "TlsFrameLengthU32 = UInt32"
+    },
+    {
+      "module": "std.tls",
+      "kind": "type",
+      "signature": "TlsVersionCode = UInt8"
     },
     {
       "module": "std.traits",

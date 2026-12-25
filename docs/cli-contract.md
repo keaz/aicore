@@ -560,7 +560,7 @@ Ranking behavior:
 - candidate source is the workspace symbol index (`aic symbols`/`aic query` source data), not a full compile
 - performance budget is resolve/index only; `aic suggest --partial` must not trigger codegen, execution, or file writes
 - ordering is deterministic by match bucket, edit distance, name-length delta, kind priority, module, name, file, and span
-- fuzzy fallback is bounded; unmatched queries return an empty `candidates[]` array with exit `0`
+- fuzzy fallback is bounded by the length of the query: one edit up to 4 characters, two up to 7, three beyond; two neighbours in the wrong order are one edit. Unmatched queries return an empty `candidates[]` array with exit `0`
 
 ## `aic context` output modes
 

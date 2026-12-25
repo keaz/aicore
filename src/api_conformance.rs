@@ -17,6 +17,7 @@ use crate::package_workflow::read_manifest;
 use crate::parser;
 use crate::resolver::{self, FunctionInfo, Resolution};
 use crate::span::Span;
+use crate::suggest::{distance_limit, edit_distance};
 use crate::symbol_query::{self, SymbolKind, SymbolLocation, SymbolRecord};
 use crate::type_names::{self, shown_string};
 use crate::typecheck::{self, PreflightCallable};
@@ -326,6 +327,11 @@ impl FastContext {
                 continue;
             }
             let name = &type_names::shown_in(name, Some(module)).into_owned();
+            // Effect variables have names of their own in the compiler.
+            let written = |names: &BTreeSet<String>| {
+                let names = names.iter().map(|name| shown_string(name.clone()));
+                sorted_strings(names.collect())
+            };
             out.entry((
                 SymbolKind::Function.as_str().to_string(),
                 name.clone(),
@@ -336,15 +342,15 @@ impl FastContext {
                 name: name.clone(),
                 kind: SymbolKind::Function,
                 module: Some(module.clone()),
-                signature: render_function_signature(
+                signature: shown_string(render_function_signature(
                     Some(module.as_str()),
                     name,
                     info,
                     &self.type_strings,
-                ),
+                )),
                 location: external_location(),
-                effects: sorted_strings(info.effects.iter().cloned().collect()),
-                capabilities: sorted_strings(info.capabilities.iter().cloned().collect()),
+                effects: written(&info.effects),
+                capabilities: written(&info.capabilities),
                 generics: info.generics.clone(),
                 requires: None,
                 ensures: None,
@@ -951,10 +957,10 @@ fn score_candidate(partial: &str, symbol: &SuggestSymbol) -> Option<MatchScore> 
         });
     }
 
-    let distance = levenshtein_distance(&query_lower, &name_lower)
-        .min(levenshtein_distance(&query_lower, &qualified_lower));
-    let threshold = fuzzy_threshold(query.len(), symbol.name.len());
-    if distance <= threshold {
+    let distance =
+        edit_distance(&query_lower, &name_lower).min(edit_distance(&query_lower, &qualified_lower));
+    // As in the help of an error: three edits in a name of four letters are another name.
+    if distance <= distance_limit(query) {
         return Some(MatchScore {
             match_kind: SuggestMatchKind::Fuzzy,
             bucket: 5,
@@ -1081,15 +1087,6 @@ fn kind_priority(kind: SymbolKind) -> u8 {
     }
 }
 
-fn fuzzy_threshold(query_len: usize, candidate_len: usize) -> usize {
-    let max_len = query_len.max(candidate_len);
-    if max_len <= 4 {
-        2
-    } else {
-        3
-    }
-}
-
 fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
     let mut dp = vec![false; value.len() + 1];
     dp[0] = true;
@@ -1109,23 +1106,6 @@ fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
     }
 
     dp[value.len()]
-}
-
-fn levenshtein_distance(a: &str, b: &str) -> usize {
-    let a_chars = a.chars().collect::<Vec<_>>();
-    let b_chars = b.chars().collect::<Vec<_>>();
-    let mut prev = (0..=b_chars.len()).collect::<Vec<_>>();
-    let mut curr = vec![0usize; b_chars.len() + 1];
-
-    for (i, ca) in a_chars.iter().enumerate() {
-        curr[0] = i + 1;
-        for (j, cb) in b_chars.iter().enumerate() {
-            let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
-        }
-        std::mem::swap(&mut prev, &mut curr);
-    }
-    prev[b_chars.len()]
 }
 
 #[cfg(test)]

@@ -290,6 +290,8 @@ pub fn find_deprecated_api(module: &str, symbol: &str) -> Option<&'static Deprec
 
 /// The first version of the snapshot that has the parameter modes.
 pub const MODES_SCHEMA_VERSION: u32 = 2;
+/// The first version that has constants and type aliases under their own names.
+pub const NAMES_SCHEMA_VERSION: u32 = 3;
 
 /// What a function does with a parameter that can hold a unique value, from
 /// the caller's view: each mode allows less than the one before.
@@ -324,7 +326,7 @@ impl ApiMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StdApiSnapshot {
-    /// 1: without `modes`. 2: with them.
+    /// 1: without `modes`. 2: with them. 3: with the kinds `const` and `type`.
     pub schema_version: u32,
     pub symbols: Vec<StdApiSymbol>,
 }
@@ -350,9 +352,22 @@ impl StdApiSymbol {
         }
     }
 
-    /// The symbol without its modes, which are compared on their own.
+    /// The symbol without its modes, which are compared on their own. Before version 3, a
+    /// constant and a type alias were functions with internal names.
     fn declaration(&self) -> Self {
-        Self::new(&self.module, &self.kind, self.signature.clone())
+        let written = || {
+            let rest = &self.signature;
+            let (kind, sign, rest) = match ast::decode_internal_type_alias(rest) {
+                Some(rest) => ("type", " =", rest),
+                None => ("const", ":", ast::decode_internal_const(rest)?),
+            };
+            let (name, ty) = rest.split_once("() -> ")?;
+            Some((kind, format!("{name}{sign} {ty}")))
+        };
+        match written().filter(|_| self.kind == "fn") {
+            Some((kind, signature)) => Self::new(&self.module, kind, signature),
+            None => Self::new(&self.module, &self.kind, self.signature.clone()),
+        }
     }
 }
 
@@ -426,7 +441,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
 
         for item in &program.items {
             let (kind, signature) = match item {
-                ast::Item::Function(func) => ("fn", render_function_signature(func)),
+                ast::Item::Function(func) => render_function_item(func),
                 ast::Item::Struct(strukt) => ("struct", render_struct_signature(strukt)),
                 ast::Item::Enum(enm) => ("enum", render_enum_signature(enm)),
                 ast::Item::Trait(trait_def) => ("trait", render_trait_signature(trait_def)),
@@ -456,7 +471,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     }
 
     Ok(StdApiSnapshot {
-        schema_version: MODES_SCHEMA_VERSION,
+        schema_version: NAMES_SCHEMA_VERSION,
         symbols: symbols
             .into_iter()
             .map(|(symbol, modes)| StdApiSymbol { modes, ..symbol })
@@ -580,6 +595,19 @@ fn collect_std_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
     }
 
     Ok(())
+}
+
+/// The kind and the signature of a function, a constant or a type alias.
+fn render_function_item(func: &ast::Function) -> (&'static str, String) {
+    let ty = render_type(&func.ret_type);
+    if let Some(name) = ast::decode_internal_type_alias(&func.name) {
+        let generics = render_generics(&func.generics) + &render_where_clause(&func.generics);
+        return ("type", format!("{name}{generics} = {ty}"));
+    }
+    match ast::decode_internal_const(&func.name) {
+        Some(name) => ("const", format!("{name}: {ty}")),
+        None => ("fn", render_function_signature(func)),
+    }
 }
 
 fn render_function_signature(func: &ast::Function) -> String {
@@ -733,7 +761,7 @@ mod tests {
 
     use super::{
         collect_std_api_snapshot, compare_snapshots, find_deprecated_api, StdApiSnapshot,
-        StdApiSymbol, MODES_SCHEMA_VERSION,
+        StdApiSymbol, NAMES_SCHEMA_VERSION,
     };
 
     #[test]
@@ -820,12 +848,46 @@ mod tests {
             dir.path().join("time.aic"),
             r#"module std.time;
 fn now_ms() -> Int effects { time } { 0 }
+const LIMIT: Int = 3;
+type Stamp = Int;
+type Pairs[T] = Vec[T];
 "#,
         )
         .expect("write std file");
 
         let snapshot = collect_std_api_snapshot(dir.path()).expect("snapshot");
-        assert_eq!(snapshot.schema_version, MODES_SCHEMA_VERSION);
-        assert_eq!(snapshot.symbols.len(), 1);
+        assert_eq!(snapshot.schema_version, NAMES_SCHEMA_VERSION);
+        let found: Vec<_> = (snapshot.symbols.iter())
+            .map(|it| (it.kind.as_str(), it.signature.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("const", "LIMIT: Int"),
+                ("fn", "now_ms() -> Int effects { time }"),
+                ("type", "Pairs[T] = Vec[T]"),
+                ("type", "Stamp = Int"),
+            ]
+        );
+
+        // A baseline of an older version has the internal names.
+        let old = |signature: &str| StdApiSymbol::new("std.time", "fn", signature.to_string());
+        let baseline = StdApiSnapshot {
+            schema_version: 2,
+            symbols: vec![
+                old("__aic_const__LIMIT() -> Int"),
+                old("__aic_type_alias__Stamp() -> String"),
+                old("now_ms() -> Int effects { time }"),
+            ],
+        };
+        let report = compare_snapshots(&snapshot, &baseline);
+        let names = |found: &[StdApiSymbol]| -> Vec<String> {
+            found.iter().map(|it| it.signature.clone()).collect()
+        };
+        assert_eq!(names(&report.breaking), ["Stamp = String"]);
+        assert_eq!(
+            names(&report.additions),
+            ["Pairs[T] = Vec[T]", "Stamp = Int"]
+        );
     }
 }
