@@ -938,7 +938,7 @@ run_fail=(
   "examples/verify/method_contract_violation.aic:contract_violation{kind:requires,owner:Account::withdraw}"
   "examples/verify/quantifier_violation.aic:requires failed in total for \`price\` = -4"
   "examples/verify/contract_not_a_number.aic:contract_violation{kind:requires,owner:half}"
-  "examples/core/repeated_contract_clause_violation.aic:AICore panic at 9:70: contract_violation{kind:requires,owner:percent}"
+  "examples/core/repeated_contract_clause_violation.aic:AICore panic at 11:14: contract_violation{kind:requires,owner:percent}"
   "examples/core/integer_division_by_zero.aic:division_by_zero{op:div,type:Int}"
   "examples/core/integer_overflow_trap.aic:integer_overflow{op:add,type:UInt8}: UInt8 addition overflows"
 )
