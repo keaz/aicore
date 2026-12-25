@@ -99,8 +99,8 @@ A task runs its closure later, so the effects of the closure count for the funct
 Fixed-width wrappers are additive: legacy `Int` signatures remain available for runtime/backward compatibility.
 
 ```aic fragment
-fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
-fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
+fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
+fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn join_value[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn task_handle_u32[T](task: Task[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
@@ -108,22 +108,22 @@ fn scope_handle_u32(scope: Scope) -> Result[ConcurrencyHandleU32, ConcurrencyErr
 fn sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 fn receiver_handle_u32[T](rx: Receiver[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 
-fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E }
+fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency }
+fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn join_task(task: Task[Int]) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn timeout_task(task: Task[Int], timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn cancel_task(task: Task[Int]) -> Result[Bool, ConcurrencyError] effects { concurrency }
-fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency }
+fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn select_first(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency }
 fn select_first_u32(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelectionU32, ConcurrencyError] effects { concurrency }
 
-fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
-fn try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
-fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency }
+fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }
 fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }
 fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency }
@@ -144,12 +144,12 @@ fn take_payload_string_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[String
 fn take_payload_for_channel_u32[T](payload_id: ConcurrencyPayloadIdU32, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }
 fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }
 
-fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
-fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
-fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
-fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
-fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
-fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }
+fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
+fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }
@@ -158,32 +158,32 @@ fn select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[
 fn select_recv_int_u32(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency }
 fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency }
+fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn unlock_int(mutex: IntMutex, value: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency }
+fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn try_arc_clone[T](a: Arc[T]) -> Result[Arc[T], ConcurrencyError] effects { concurrency }
 fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]
 fn arc_get[T](a: Arc[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn arc_strong_count[T](a: Arc[T]) -> Int effects { concurrency }
 fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, ConcurrencyError] effects { concurrency }
-fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency }
+fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn atomic_load(a: AtomicInt) -> Int effects { concurrency }
 fn atomic_store(a: AtomicInt, value: Int) -> () effects { concurrency }
 fn atomic_add(a: AtomicInt, delta: Int) -> Int effects { concurrency }
 fn atomic_sub(a: AtomicInt, delta: Int) -> Int effects { concurrency }
 fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concurrency }
-fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency }
+fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn atomic_load_bool(a: AtomicBool) -> Bool effects { concurrency }
 fn atomic_store_bool(a: AtomicBool, value: Bool) -> () effects { concurrency }
 fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency }
-fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E }
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency }
 fn tl_get[T](tl: ThreadLocal[T]) -> T effects { concurrency }
 fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency }
 
-fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency }
+fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn try_lock[T](m: Mutex[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn lock_timeout[T](m: Mutex[T], ms: Int) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
@@ -193,7 +193,7 @@ fn unlock_guard[T](g: MutexGuard[T]) -> () effects { concurrency }
 fn clear_panic[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency }
+fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn read_lock[T](rw: RwLock[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 fn write_lock[T](rw: RwLock[T]) -> Result[MutexGuard[T], ConcurrencyError] effects { concurrency }
 fn close_rwlock[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }

@@ -46,16 +46,16 @@ struct RunOptions {
     timeout_ms: Int,
 }
 
-fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
+fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }
 fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc }
 fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
-fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env }
-fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env }
-fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env }
-fn current_pid() -> Result[UInt32, ProcError] effects { proc }
+fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { proc }
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
-fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env }
-fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env }
+fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
 ```
 
 Notes:
@@ -82,20 +82,20 @@ struct EnvEntry {
     value: String,
 }
 
-fn get(key: String) -> Result[String, EnvError] effects { env }
-fn set(key: String, value: String) -> Result[Bool, EnvError] effects { env }
-fn remove(key: String) -> Result[Bool, EnvError] effects { env }
-fn cwd() -> Result[String, EnvError] effects { env, fs }
-fn set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs }
-fn args() -> Vec[String] effects { env }
-fn arg_count() -> Int effects { env }
-fn arg_at(index: Int) -> Option[String] effects { env }
-fn all_vars() -> Vec[EnvEntry] effects { env }
-fn home_dir() -> Result[String, EnvError] effects { env, fs }
-fn temp_dir() -> Result[String, EnvError] effects { env, fs }
-fn os_name() -> String effects { env }
-fn arch() -> String effects { env }
-fn exit(code: Int32) -> () effects { env }
+fn get(key: String) -> Result[String, EnvError] effects { env } capabilities { env }
+fn set(key: String, value: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
+fn remove(key: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
+fn cwd() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs } capabilities { env, fs }
+fn args() -> Vec[String] effects { env } capabilities { env }
+fn arg_count() -> Int effects { env } capabilities { env }
+fn arg_at(index: Int) -> Option[String] effects { env } capabilities { env }
+fn all_vars() -> Vec[EnvEntry] effects { env } capabilities { env }
+fn home_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn temp_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn os_name() -> String effects { env } capabilities { env }
+fn arch() -> String effects { env } capabilities { env }
+fn exit(code: Int32) -> () effects { env } capabilities { env }
 ```
 
 Notes:

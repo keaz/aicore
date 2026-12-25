@@ -387,8 +387,10 @@ of `std` or a dependency):
 A call chain ends with the place that has the effect. That can be a function value (`"E": "apply -> f"`)
 or a `drop` method that runs at the end of a value (`"io": "quiet -> Lease::drop"`).
 
-`panic` and `diverge` need no capability, so only the effect fields name them. The same holds for an
-[effect variable](reference/effects.md#effects-in-function-types) such as `E`. A
+`required_capabilities` has less than `required_effects` when a function works on values it gets, see
+[Capabilities](reference/effects.md#capabilities). `panic`, `diverge` and an
+[effect variable](reference/effects.md#effects-in-function-types) such as `E` are no capabilities, so only the
+effect fields name them. A
 [declared effect](reference/effects.md#declared-effects) has the name that is right in the file of the
 function: `db`, or `storage.db` when the file sees two effects `db`.
 
@@ -620,7 +622,7 @@ Synthesis behavior:
 
 - emits an executable function skeleton carrying the declared signature/contracts/effects
 - formats the synthesized function artifact into the compiler's canonical source shape before returning it
-- mirrors `effects` into `capabilities` when capabilities are omitted in the spec, without `panic` and `diverge`
+- writes a `capabilities` clause only when the spec has one
 - emits a self-contained attribute-test fixture with at least one happy-path test and one failing contract test when supported by the spec
 - reports non-lowerable clauses in `notes[]` instead of forcing them into runnable artifacts
 - refuses a function type, a `dyn` type and a type hole in the signature, because the fixture needs a value of each type
@@ -932,7 +934,7 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `effects_changed`, `requires_changed`, `constant_type_changed`, `impl_removed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `impl_removed`)
   - `module`
   - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
   - `effect` instead, for a declared effect

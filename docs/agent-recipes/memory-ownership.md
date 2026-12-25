@@ -227,13 +227,13 @@ This program prints `drop inner`, `drop temporary`, `end of main`, `drop second`
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Job { name: String }
 
 impl Drop[Job] {
-    fn drop(self: Job) -> () effects { io } {
+    fn drop(self: Job) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.name}");
     }
 }

@@ -27,7 +27,7 @@ reserved for `--help` / `-h`.
 
 ```aic fragment
 fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError]
-fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env }
+fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } capabilities { env }
 ```
 
 `argv` is the arguments after the program name; `parse_env` passes

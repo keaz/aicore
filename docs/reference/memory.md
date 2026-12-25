@@ -59,11 +59,11 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 ```aic error=E1277
 import std.concurrent;
 
-fn finish(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+fn finish(tx: Sender[Int]) -> () effects { concurrency } {
     let _ = close_sender(tx);
 }
 
-fn report(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+fn report(tx: Sender[Int]) -> () effects { concurrency } {
     finish(tx);
     // E1277: 'finish' uses up 'tx'.
     let _ = send(tx, 1);
@@ -622,13 +622,13 @@ fn append_once(path: String, text: String) -> Result[Int, FsError] effects { fs 
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Job { name: String }
 
 impl Drop[Job] {
-    fn drop(self: Job) -> () effects { io } {
+    fn drop(self: Job) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.name}");
     }
 }
@@ -651,13 +651,13 @@ fn main() -> Int effects { io } capabilities { io } {
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Noisy { name: String }
 
 impl Drop[Noisy] {
-    fn drop(self: Noisy) -> () effects { io } {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.name}");
     }
 }
@@ -683,7 +683,7 @@ Only the owner of a value runs its `drop` method. A call in the program would ru
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Report { name: String, open: Bool }
@@ -702,7 +702,7 @@ impl Report {
 }
 
 impl Drop[Report] {
-    fn drop(self: Report) -> () effects { io } {
+    fn drop(self: Report) -> () effects { io } capabilities { io } {
         if self.open {
             self.finish();
         };
@@ -741,13 +741,13 @@ fn main() -> Int effects { io } capabilities { io } {
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Noisy { name: String }
 
 impl Drop[Noisy] {
-    fn drop(self: Noisy) -> () effects { io } {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.name}");
     }
 }
@@ -849,10 +849,10 @@ import std.concurrent;
 import std.io;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Door { id: Int }
 impl Drop[Door] {
-    fn drop(self: Door) -> () effects { io } { println_str(f"close {self.id}"); }
+    fn drop(self: Door) -> () effects { io } capabilities { io } { println_str(f"close {self.id}"); }
 }
 
 fn read(door: Door, index: Int) -> Int {

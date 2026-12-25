@@ -1,6 +1,6 @@
 # Capability-Safe Effects And Resource Protocols
 
-This guide defines capability authority for effects and the protocol checker behavior for lifecycle-sensitive resources.
+This guide says when a function needs a `capabilities` clause, and how the compiler checks the end of handles. The rules are in [Capabilities](reference/effects.md#capabilities).
 
 ## Capability Tokens
 
@@ -25,27 +25,26 @@ fn run() -> Int effects { fs, net } capabilities { fs, net } {
 }
 ```
 
-## Signature Threading Rules
+## Who needs the clause
 
-- Effects declare which side effects a function may perform.
-- Capabilities declare authority to perform those effects.
-- Capability requirements are enforced for direct and transitive call paths.
-- Missing capability authority emits `E2009` with deterministic call-path provenance.
-- `aic diag apply-fixes` provides deterministic capability insertion/upgrade fixes.
+- `effects { fs }` says that a function uses files. `capabilities { fs }` says that it can use every file.
+- A function needs a capability when it uses a function that has it. A missing one is `E2009`, with the call path.
+- A function that works only on values it gets needs none: `fs.file_read_line(file)` and `net.tcp_stream_send(stream, data)` have no clause.
+- A method of an `impl` cannot have a capability that its trait does not have (`E1108`).
+- `aic diag apply-fixes` writes missing clauses, and with `--warn-unused` it makes the ones smaller that are too large (`E2030`).
 
 ## Async, Higher-Order, And Modules
 
-- `async fn` follows the same effect+capability authority rules.
-- `await` does not erase capability obligations.
-- Higher-order calls rely on the called function signature and resolved call graph.
-- Module boundaries preserve the same authority contract: callers must thread required capabilities explicitly.
+- `async fn` follows the same rules, and `await` changes nothing.
+- The function that writes a closure, or the name of a function as a value, needs the capability. The one that calls the value needs only the effects.
+- The rules are the same over modules and packages.
 
-## Migration From Declaration-Only Effects
+## Old Programs
 
-1. Keep existing `effects { ... }` clauses.
-2. Add matching `capabilities { ... }` clauses.
-3. Run `aic suggest-effects` to find missing transitive authority.
-4. Run `aic diag apply-fixes --json` for deterministic one-pass remediation.
+Before #497 a function needed a capability for each of its effects, and a method needed none.
+
+1. Run `aic diag apply-fixes <file> --json`. It adds the clauses of methods, also in the trait.
+2. Run it again with `--warn-unused` to remove what a function does not need.
 
 ## Resource Protocol Diagnostics
 
@@ -67,6 +66,8 @@ Diagnostic catalog references:
 
 - `examples/verify/capability_protocol_ok.aic`
 - `examples/verify/capability_missing_invalid.aic`
+- `examples/core/capability_clause.aic`
+- `examples/core/capability_clause_invalid.aic`
 - `examples/verify/fs_protocol_ok.aic`
 - `examples/verify/fs_protocol_invalid.aic`
 - `examples/verify/net_proc_protocol_ok.aic`
@@ -91,6 +92,8 @@ Use this deterministic loop:
 <!-- docs-test:start -->
 aic check examples/verify/capability_protocol_ok.aic --json
 ! aic check examples/verify/capability_missing_invalid.aic --json
+aic check examples/core/capability_clause.aic --json
+! aic check examples/core/capability_clause_invalid.aic --json
 aic check examples/verify/fs_protocol_ok.aic --json
 ! aic check examples/verify/fs_protocol_invalid.aic --json
 aic check examples/verify/net_proc_protocol_ok.aic --json

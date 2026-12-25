@@ -15,7 +15,7 @@ Use `aic check --json` for machine-readable diagnostics.
 | `E2005` | transitive effect path missing | indirect calls reach effectful leaf | add effect on top-level caller or split pure/effectful paths |
 | `E2007` | unknown capability declaration | typo in capability name | use known taxonomy: `io, fs, net, time, rand, env, proc, concurrency` |
 | `E2008` | duplicate capability declaration | same capability listed twice | remove duplicates; canonical order is auto-normalized |
-| `E2009` | missing capability authority | effect declaration/call path lacks matching capability | add `capabilities { ... }` and thread authority through callers |
+| `E2009` | missing capability | the function uses one with a path, an address or a command, and has no clause for it | add `capabilities { ... }`, or take an open value such as a `FileHandle` |
 | `E2100` | missing imported module | module not available/imported | add valid `import` and ensure module exists |
 | `E2102` | symbol requires explicit import | symbol reachable only through module import | add explicit `import module.path;` |
 

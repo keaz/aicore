@@ -692,11 +692,15 @@ Notes:
   - *Decisions:* an effect belongs to its module, so equal names in two modules are two effects, and a caller imports the module of the effect. It needs the capability with its name. It does not include other effects, and the names of the language are taken (`E2022`). A function cannot be more visible than its effects (`E2023`).
   - *Checks:* the names in the clauses of methods and of trait methods are now checked too (`E2003`, `E2004`, `E2007`, `E2008`); before, a misspelt effect there passed `aic check`.
   - *Tools:* the fixes write the name that is right in the file and add the import; rename, hover, `aic context`, `aic doc`, `aic query --kind effect`, `aic suggest-effects`, `aic testgen` and the semantic diff know declared effects.
-  - *Limit:* methods need no `capabilities`, as before; 5.9 decides on that.
+  - *Limit:* methods need no `capabilities`, as before; 5.9 changed that.
   - Codes `E2021` to `E2024`. Example `examples/core/user_effects/` (prints 42 last; `src/main_invalid.aic` shows the errors).
-- **5.9** Until this lands, `capabilities { }` must repeat `effects { }` (`E2009`).
+- **5.9** `capabilities { fs }` says that a function can use every file, and one that works on a value has only `effects { fs }`. [ADR 0003](../adr/0003-capabilities.md) has the decision, and [Effects](../reference/effects.md#capabilities) the rules.
+  - *Part 1, the rule:* a function needs the clause when it uses a function that has it, also in a method, a closure, a function as a value and a `drop` method. In `std` 190 of 514 functions with effects have it. An `impl` cannot have more than its trait (`E1108`). A clause that is too large is a warning (`E2030`).
+  - *Changed programs:* in `examples/` 11 working files got a clause, all by `aic diag apply-fixes`. 88 functions in 71 files have a clause that is too large now.
+  - *Part 2, still open:* `Dir` and `ReadDir`, an open directory as a value, and `scratch_dir` for tests.
+  - Code `E2030`. Examples `examples/core/capability_clause.aic` (prints 42) and `capability_clause_invalid.aic`.
 
-5.1, 5.6, 5.7 and the 5.9 ADR can start any time after Wave 0.
+5.1, 5.6, 5.7 and 5.9 can start any time after Wave 0.
 
 After the memory steps, Waves 4 and 5 run in three lanes (decided on 2026-12-24):
 

@@ -4,6 +4,8 @@ This file is the agent-facing reference for the current IO runtime surface.
 Source of truth is the current repository state in `std/*.aic` and runtime lowering in the Rust code generator (`src/codegen/`, runtime C in `src/codegen/runtime/`).
 It includes the direct IO primitives plus the current control-plane modules used by app startup and request dispatch (`std.http_server`, `std.router`, and `std.config`).
 
+The signatures show both clauses. A function with `capabilities { .. }` asks its caller for the same capability. A function that works on a value, such as `file_read_line(file)`, has only the effect ([Capabilities](reference/effects.md#capabilities)).
+
 ## Scope
 
 Covered modules:
@@ -91,21 +93,21 @@ struct IoErrorContext {
     chain: String,
 }
 
-fn print_int(x: Int) -> () effects { io }
-fn print_str(x: String) -> () effects { io }
-fn print_float(x: Float) -> () effects { io }
-fn read_line() -> Result[String, IoError] effects { io }
-fn read_int() -> Result[Int, IoError] effects { io }
-fn read_char() -> Result[String, IoError] effects { io }
-fn prompt(message: String) -> Result[String, IoError] effects { io }
-fn eprint_str(x: String) -> () effects { io }
-fn eprint_int(x: Int) -> () effects { io }
-fn println_str(x: String) -> () effects { io }
-fn println_int(x: Int) -> () effects { io }
-fn print_bool(x: Bool) -> () effects { io }
-fn println_bool(x: Bool) -> () effects { io }
-fn flush_stdout() -> () effects { io }
-fn flush_stderr() -> () effects { io }
+fn print_int(x: Int) -> () effects { io } capabilities { io }
+fn print_str(x: String) -> () effects { io } capabilities { io }
+fn print_float(x: Float) -> () effects { io } capabilities { io }
+fn read_line() -> Result[String, IoError] effects { io } capabilities { io }
+fn read_int() -> Result[Int, IoError] effects { io } capabilities { io }
+fn read_char() -> Result[String, IoError] effects { io } capabilities { io }
+fn prompt(message: String) -> Result[String, IoError] effects { io } capabilities { io }
+fn eprint_str(x: String) -> () effects { io } capabilities { io }
+fn eprint_int(x: Int) -> () effects { io } capabilities { io }
+fn println_str(x: String) -> () effects { io } capabilities { io }
+fn println_int(x: Int) -> () effects { io } capabilities { io }
+fn print_bool(x: Bool) -> () effects { io } capabilities { io }
+fn println_bool(x: Bool) -> () effects { io } capabilities { io }
+fn flush_stdout() -> () effects { io } capabilities { io }
+fn flush_stderr() -> () effects { io } capabilities { io }
 fn panic(message: String) -> () effects { panic }  // aborts; needs no capability
 
 fn from_fs_error(err: FsError) -> IoError
@@ -170,33 +172,33 @@ struct FileHandle {
     handle: Int,
 }
 
-fn exists(path: String) -> Bool effects { fs }
-fn read_text(path: String) -> Result[String, FsError] effects { fs }
-fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }
-fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }
-fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }
-fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }
-fn delete(path: String) -> Result[Bool, FsError] effects { fs }
-fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs }
-fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs }
-fn temp_file(prefix: String) -> Result[String, FsError] effects { fs }
-fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs }
-fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs }
-fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }
-fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs }
-fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs }
-fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs }
-fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs }
+fn exists(path: String) -> Bool effects { fs } capabilities { fs }
+fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs }
+fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }
+fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs }
+fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
+fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
+fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }
 fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects { fs }
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs }
 fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs }
-fn mkdir(path: String) -> Result[Bool, FsError] effects { fs }
-fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs }
-fn rmdir(path: String) -> Result[Bool, FsError] effects { fs }
-fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs }
-fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs }
-fn read_symlink(path: String) -> Result[String, FsError] effects { fs }
-fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs }
+fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }
+fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 ```
 
 Notes:
@@ -227,20 +229,20 @@ struct EnvEntry {
     value: String,
 }
 
-fn get(key: String) -> Result[String, EnvError] effects { env }
-fn set(key: String, value: String) -> Result[Bool, EnvError] effects { env }
-fn remove(key: String) -> Result[Bool, EnvError] effects { env }
-fn cwd() -> Result[String, EnvError] effects { env, fs }
-fn set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs }
-fn args() -> Vec[String] effects { env }
-fn arg_count() -> Int effects { env }
-fn arg_at(index: Int) -> Option[String] effects { env }
-fn exit(code: Int32) -> () effects { env }
-fn all_vars() -> Vec[EnvEntry] effects { env }
-fn home_dir() -> Result[String, EnvError] effects { env, fs }
-fn temp_dir() -> Result[String, EnvError] effects { env, fs }
-fn os_name() -> String effects { env }
-fn arch() -> String effects { env }
+fn get(key: String) -> Result[String, EnvError] effects { env } capabilities { env }
+fn set(key: String, value: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
+fn remove(key: String) -> Result[Bool, EnvError] effects { env } capabilities { env }
+fn cwd() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn set_cwd(path: String) -> Result[Bool, EnvError] effects { env, fs } capabilities { env, fs }
+fn args() -> Vec[String] effects { env } capabilities { env }
+fn arg_count() -> Int effects { env } capabilities { env }
+fn arg_at(index: Int) -> Option[String] effects { env } capabilities { env }
+fn exit(code: Int32) -> () effects { env } capabilities { env }
+fn all_vars() -> Vec[EnvEntry] effects { env } capabilities { env }
+fn home_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn temp_dir() -> Result[String, EnvError] effects { env, fs } capabilities { env, fs }
+fn os_name() -> String effects { env } capabilities { env }
+fn arch() -> String effects { env } capabilities { env }
 ```
 
 Notes:
@@ -255,7 +257,7 @@ These modules are part of the current IO-adjacent surface and are used by server
 
 ```aic fragment
 // std.http_server
-fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net }
+fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net } capabilities { net }
 fn accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, ServerError] effects { net }
 fn read_request(conn: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Request, ServerError] effects { net }
 fn write_response(conn: TcpStream, response: ResponseView) -> Result[Int, ServerError] effects { net }
@@ -273,8 +275,8 @@ fn add_route(router: Router, method: String, pattern: String, route_id: Int) -> 
 fn match_route(router: Router, method: String, path: String) -> Result[Option[RouteMatch], RouterError]
 
 // std.config
-fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs }
-fn load_env_prefix(prefix: String) -> Map[String, String] effects { env }
+fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs }
+fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env }
 fn get_or_default(config: Map[String, String], key: String, fallback: String) -> String
 fn require(config: Map[String, String], key: String) -> Result[String, ConfigError]
 ```
@@ -326,13 +328,13 @@ enum LogLevel {
     Error,
 }
 
-fn log(level: LogLevel, message: String) -> () effects { io }
-fn debug(message: String) -> () effects { io }
-fn info(message: String) -> () effects { io }
-fn warn(message: String) -> () effects { io }
-fn error(message: String) -> () effects { io }
-fn set_level(level: LogLevel) -> () effects { io }
-fn set_json_output(enabled: Bool) -> () effects { io }
+fn log(level: LogLevel, message: String) -> () effects { io } capabilities { io }
+fn debug(message: String) -> () effects { io } capabilities { io }
+fn info(message: String) -> () effects { io } capabilities { io }
+fn warn(message: String) -> () effects { io } capabilities { io }
+fn error(message: String) -> () effects { io } capabilities { io }
+fn set_level(level: LogLevel) -> () effects { io } capabilities { io }
+fn set_json_output(enabled: Bool) -> () effects { io } capabilities { io }
 ```
 
 Notes:
@@ -383,16 +385,16 @@ struct RunOptions {
     timeout_ms: Int,
 }
 
-fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
+fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }
 fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc }
 fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
-fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env }
-fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env }
-fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env }
+fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
-fn current_pid() -> Result[UInt32, ProcError] effects { proc }
-fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env }
-fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env }
+fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { proc }
+fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
 ```
 
 Notes:
@@ -423,9 +425,9 @@ enum SignalError {
     Internal,
 }
 
-fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc }
-fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc }
-fn wait_for_signal() -> Result[Signal, SignalError] effects { proc }
+fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabilities { proc }
+fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } capabilities { proc }
+fn wait_for_signal() -> Result[Signal, SignalError] effects { proc } capabilities { proc }
 ```
 
 Notes:
@@ -500,10 +502,10 @@ struct AsyncRuntimePressureU32 {
     queue_limit: RuntimeLimitU32,
 }
 
-fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net }
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
-fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }
 fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -598,31 +600,31 @@ fn async_wait_any_int(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> Resu
 fn async_wait_any_int_u32(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> Result[AsyncIntSelectionU32, NetError] effects { net, concurrency, time }
 fn async_wait_any_string(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }
 fn async_wait_any_string_u32(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[AsyncStringSelectionU32, NetError] effects { net, concurrency, time }
-fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }
-fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }
-fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency }
+fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
 fn async_tcp_recv_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
-fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net }
 fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net }
-fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net }
 fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
 fn udp_recv_from_u32(socket: UdpSocket, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
 fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net }
-fn dns_lookup(host: String) -> Result[String, NetError] effects { net }
-fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }
-fn dns_reverse(addr: String) -> Result[String, NetError] effects { net }
+fn dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net }
+fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net }
+fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net }
 
 type NetPortU16 = UInt16
 fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError]
 fn net_u16_to_int(value: NetPortU16) -> Int
 fn net_format_host_port(host: String, port: NetPortU16) -> String
 fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetError]
-fn tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
-fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net }
-fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net }
+fn tcp_connect_host_port(host: String, port: NetPortU16, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }
+fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } capabilities { net }
+fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } capabilities { net }
 fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net }
 ```
 
@@ -747,7 +749,7 @@ fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig
 fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
-fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
+fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net }
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net }
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net }
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net }
@@ -775,12 +777,12 @@ fn tls_async_wait_any_int(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> 
 fn tls_async_wait_any_int_u32(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> Result[TlsAsyncIntSelectionU32, TlsError] effects { net, concurrency, time }
 fn tls_async_wait_any_string(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[TlsAsyncStringSelection, TlsError] effects { net, concurrency, time }
 fn tls_async_wait_any_string_u32(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[TlsAsyncStringSelectionU32, TlsError] effects { net, concurrency, time }
-fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency }
-fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency }
+fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency } capabilities { concurrency, net }
+fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency } capabilities { concurrency, net }
 fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency }
 fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
 fn tls_async_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency }
-fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency }
+fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } capabilities { concurrency, net }
 fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]
 fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
 fn tls_recv_exact_deadline_u32(stream: TlsStream, expected_bytes: TlsByteCountU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }
@@ -908,18 +910,18 @@ struct DateTime {
     offset_minutes: Int,
 }
 
-fn now_ms() -> Int effects { time }
-fn now() -> Int effects { time }
-fn monotonic_ms() -> Int effects { time }
-fn sleep_ms(ms: Int) -> () effects { time }
+fn now_ms() -> Int effects { time } capabilities { time }
+fn now() -> Int effects { time } capabilities { time }
+fn monotonic_ms() -> Int effects { time } capabilities { time }
+fn sleep_ms(ms: Int) -> () effects { time } capabilities { time }
 fn parse_rfc3339(text: String) -> Result[DateTime, TimeError] effects { time }
 fn parse_iso8601(text: String) -> Result[DateTime, TimeError] effects { time }
 fn format_rfc3339(value: DateTime) -> Result[String, TimeError] effects { time }
 fn format_iso8601(value: DateTime) -> Result[String, TimeError] effects { time }
-fn deadline_after_ms(timeout_ms: Int) -> Int effects { time }
-fn remaining_ms(deadline_ms: Int) -> Int effects { time }
-fn timeout_expired(deadline_ms: Int) -> Bool effects { time }
-fn sleep_until(deadline_ms: Int) -> () effects { time }
+fn deadline_after_ms(timeout_ms: Int) -> Int effects { time } capabilities { time }
+fn remaining_ms(deadline_ms: Int) -> Int effects { time } capabilities { time }
+fn timeout_expired(deadline_ms: Int) -> Bool effects { time } capabilities { time }
+fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }
 ```
 
 Notes:
@@ -931,14 +933,14 @@ Notes:
 ## `std.rand`
 
 ```aic fragment
-fn seed(seed_value: Int) -> () effects { rand }
-fn random_int() -> Int effects { rand }
-fn random_bool() -> Bool effects { rand }
-fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }
+fn seed(seed_value: Int) -> () effects { rand } capabilities { rand }
+fn random_int() -> Int effects { rand } capabilities { rand }
+fn random_bool() -> Bool effects { rand } capabilities { rand }
+fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand }
 
-fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }
-fn secure_int() -> Result[Int, RandError] effects { rand }
-fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand }
+fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand }
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand }
 ```
 
 Notes:
@@ -969,7 +971,7 @@ struct RetryResult[T] {
 }
 
 fn default_retry_config() -> RetryConfig
-fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E }
+fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } capabilities { rand, time }
 fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E }
 ```
 
@@ -1023,7 +1025,7 @@ fn new_pool[T, effect E](
     create: Fn() -> Result[T, PoolError] effects { E },
     health_check: Fn(T) -> Bool effects { E },
     destroy: Fn(T) -> () effects { E },
-) -> Result[Pool[T], PoolError] effects { concurrency, E }
+) -> Result[Pool[T], PoolError] effects { concurrency, E } capabilities { concurrency }
 
 fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concurrency }
 fn release[T](conn: PooledConn[T]) -> () effects { concurrency }
@@ -1170,7 +1172,7 @@ fn hex_decode(hex: String) -> Result[Bytes, CryptoError]
 fn base64_encode(data: Bytes) -> String
 fn base64_decode(b64: String) -> Result[Bytes, CryptoError]
 
-fn random_bytes(count: Int) -> Bytes effects { rand }
+fn random_bytes(count: Int) -> Bytes effects { rand } capabilities { rand }
 fn secure_eq(a: Bytes, b: Bytes) -> Bool
 ```
 

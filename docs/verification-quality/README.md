@@ -63,7 +63,7 @@ cargo test --locked --test e8_perf_tests
 - `examples/verify/fs_protocol_invalid.aic` (expected `E1277`)
 - `examples/verify/net_proc_protocol_ok.aic` (valid net/proc handle lifecycle)
 - `examples/verify/net_proc_protocol_invalid.aic` (expected `E1277`)
-- `examples/verify/capability_protocol_ok.aic` (valid effect+capability authority)
+- `examples/verify/capability_protocol_ok.aic` (who needs `capabilities`)
 - `examples/verify/capability_missing_invalid.aic` (expected `E2009`)
 - `examples/e8/concurrency-stress-plan.json` (deterministic seed/schedule source for concurrency replay)
 

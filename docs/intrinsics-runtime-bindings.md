@@ -25,7 +25,7 @@ Every `intrinsic fn` in `std` has exactly one backend lowering, of one of two ki
 
 No std function that the backend lowers has an AICore body: a declaration with a missing lowering, or with a signature its runtime binding does not expect, fails `aic check` with `E1315` instead of running a placeholder body, and `aic verify-intrinsics` reports it as `VI1002`/`VI1003`.
 
-User modules may declare intrinsics too, under the same `E1315` rules, but only std modules may call them (`E2102`). An intrinsic declaration needs no `capabilities`; the functions that call it carry the authority. Only files under a std root may declare `module std.*;` (`E1314`).
+User modules may declare intrinsics too, under the same `E1315` rules, but only std modules may call them (`E2102`). An intrinsic has no `capabilities`. In `std` the author of the function that calls it writes the clause, or leaves it out when the function works only on a value of the caller; `tests/std_capabilities.txt` has the decision for each function. Only files under a std root may declare `module std.*;` (`E1314`).
 
 Validate with:
 

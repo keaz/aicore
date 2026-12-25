@@ -39,7 +39,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - Drop rule: a function needs the effects of the `drop` methods that run in it, see [Effects of `drop` methods](#effects-of-drop-methods).
 - Trait rule: a method of an `impl` can have fewer effects than the method of the trait, but not more (`E1108`). Which of the two sets a call needs is in [Default method bodies](./generics.md#default-method-bodies).
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
-- Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`). A method needs the effects, but no `capabilities`: only free functions and the default bodies of trait methods are checked for them.
+- Capability rule: a function needs `capabilities { ... }` when it uses a function that has the clause, see [Capabilities](#capabilities).
 - Contract purity rule: `requires`, `ensures`, and struct `invariant` expressions are pure contexts; effectful calls inside them are rejected.
 - Async does not bypass effect accounting:
   - calling `async fn` still contributes the callee effect set
@@ -47,7 +47,74 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - A call that closes, joins or consumes a handle is the last use of it. A use afterwards is `E1277`:
   - `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_channel`, `file_close`, `wait` and the other closing functions take them over
   - `Sender[T]`, `Receiver[T]` and `Task[T]` are shared, and `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get; see [Ownership of resource handles](./memory.md#ownership-of-resource-handles)
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types) and [of `drop` methods](#effects-of-drop-methods), and `E2021`..`E2024` for [declared effects](#declared-effects).
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types) and [of `drop` methods](#effects-of-drop-methods), `E2021`..`E2024` for [declared effects](#declared-effects), and `E2009`, `E1108` and `E2030` for [capabilities](#capabilities).
+
+## Capabilities
+
+`effects { fs }` says that a function uses files. **`capabilities { fs }` says that it can use every file of the computer.** A function that works only on values it gets, such as an open file, has the effect and needs no capability (VERIFY-T11, #497):
+
+```aic
+import std.fs;
+import std.io;
+import std.string;
+
+// Any path is possible here.
+fn open(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
+    fs.open_read(path)
+}
+
+// Reads the file that the caller opened, and no other.
+fn first_line(file: FileHandle) -> String effects { fs } {
+    match fs.file_read_line(file) {
+        Ok(Some(line)) => line,
+        _ => "",
+    }
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let Ok(file) = open("/dev/null") else { return 1; };
+    print_int(string.len(first_line(file)));
+    0
+}
+```
+
+**A function needs a capability when it uses a function that has it** (`E2009`). It uses the function when it
+
+- calls it, by its name, as a method, through a bound or through a `dyn` value,
+- writes its name as a value,
+- does one of the two in a closure,
+- lets a value go whose [`drop` method](#effects-of-drop-methods) has the capability.
+
+The other rules:
+
+- **In `std` a function has the clause when it takes a path, an address or a command, or makes something from nothing**: `fs.read_text(path)`, `net.tcp_connect(addr, 100)`, `proc.run(command)`, `env.get(key)`, `time.now_ms()`, `rand.random_bool()`, `print_int(x)`, `concurrent.channel_int()`. The functions on a file, a socket, a process, a channel or a lock have none. A receive with a timeout reads the clock for itself, so it has the effect `time` and no `capabilities { time }`.
+- The functions of `std.io` on a `Reader` or a `Writer` have `capabilities { io }`. Everybody can write `Reader::ReadStdin`, so the value is no proof of a right.
+- **Methods follow the same rule**, also `drop` methods and default bodies. The clause of a default body is the one of the method in the trait.
+- **A method of an `impl` cannot have a capability that the method of the trait does not have** (`E1108`). So a trait without the clause says: each `impl` works with what it has inside.
+- **Who writes a closure needs the capability, and who calls it does not.** The closure carries the right with it, as an open file does. The same holds for the name of a function as a value. A `Fn` type has no `capabilities` clause (`E2019`).
+- **An `extern` function has no clause**, so each of its effects needs the capability at the caller. The same holds for an intrinsic outside of `std`.
+- For a [declared effect](#declared-effects) the author decides: the function that does the work has `capabilities { db }`, or it has only `effects { db }` when everybody may call it.
+- `panic` and `diverge` are no capabilities (`E2007`).
+- **A clause that is too large is valid.** `aic check --warn-unused` reports it (`E2030`), and the fix makes it smaller. It does not report the methods of traits and declared effects.
+
+```aic error=E2009
+import std.fs;
+
+fn is_there(path: String) -> Bool effects { fs } { fs.exists(path) }
+
+// Who writes the closure needs `capabilities { fs }`, not `ask`.
+fn checker(path: String) -> (Fn() -> Bool effects { fs }) { || fs.exists(path) }
+
+fn ask(check: Fn() -> Bool effects { fs }) -> Bool effects { fs } { check() }
+
+fn main() -> Int { 0 }
+```
+
+`aic diag apply-fixes` writes the missing clauses, also the one in the trait.
+
+**The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. Use `aic run --sandbox-config` for code that you do not trust.
+
+A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.aic` runs, and `examples/core/capability_clause_invalid.aic` shows the errors.
 
 ## Declared effects
 
@@ -72,7 +139,7 @@ fn main() -> Int effects { db, io } capabilities { db, io } {
 
 - `effect db;` stands at the top level of a file, with `pub` or `pub(crate)` before it if needed. It has a name and nothing else (`E2021`). `effect` is a word of the language only there, so a function or a variable can have the name `effect`.
 - Every rule on this page treats a declared effect like one of the language: `E2001`, `E2005`, contracts (`E2002`), `extern` functions, methods and trait methods. It is allowed in a `total fn`, because it does not say how control leaves a function.
-- It needs the capability with its name: `capabilities { db }` (`E2009`).
+- It is a capability too. When a function has `capabilities { db }`, each function that uses it needs the clause (`E2009`).
 - A declared effect does not include another one. A function that writes to the database over the network has `effects { db, net }`. The effect `db` alone says that a function touches the database, and `aic check` does not know how.
 - The compiler cannot see on its own that a function has a declared effect. It comes from the clauses of the functions that do the work: give them `effects { db }`, and the rules carry it to every caller.
 - The names of the language cannot be declared again (`E2022`). Two declarations of one name in a module are `E1100`. Effects have a namespace of their own, so a function or a type can have the name of an effect.
@@ -126,7 +193,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **The effects count where the value is called**, and not where a closure is written. `click` needs `io`, because it calls `act`. A function that only returns a closure with `io` does not.
 - A closure has no clause of its own (`E2019`). Its effects come from its body, as its return type can.
 - A function with effects can be a value like every other one. Its clause is a part of the type of the value.
-- A call of a value follows the rules for a call by name: `E2001`, the capability (`E2009`), and contracts, which can call only pure values (`E2002`). A `total fn` cannot call a value at all (`E2013`), because no type says that a function ends.
+- A call of a value follows the rules for a call by name: `E2001`, and contracts, which can call only pure values (`E2002`). It needs no capability. A `total fn` cannot call a value at all (`E2013`), because no type says that a function ends.
 - `panic` and `diverge` are effects here too: a closure that calls `panic(..)` is not pure.
 
 **Fewer effects fit.** A value can go where its type allows more effects than the value has: into a parameter, a `let` with a type, an assignment, a field, a result, behind a `Ref`, and into a part of a literal whose type is known, such as `Some(|x| x)` for `Option[Fn(Int) -> Int effects { io }]`. **Inside of a type the effects must be equal.** A finished `Vec[Fn() -> Int]` is no `Vec[Fn() -> Int effects { io }]`, as a `Vec[UInt8]` is no `Vec[Int]`. So the type of a collection decides which functions it takes: `vec.push(v, f)` with an `f` that prints needs a `v` of the second type, and the error has the fix for the `let` of `v`. The same holds for the parameters and the result of a `Fn` type: `Fn(Fn() -> Int) -> Int` and `Fn(Fn() -> Int effects { io }) -> Int` are two types.
@@ -138,7 +205,7 @@ The paths of an `if` or a `match`, the `break` values of a `loop` and the elemen
 ```aic
 import std.io;
 
-fn printer(prefix: Int) -> (Fn(Int) -> Int effects { io }) {
+fn printer(prefix: Int) -> (Fn(Int) -> Int effects { io }) capabilities { io } {
     |x| { print_int(prefix + x); x }
 }
 
@@ -148,7 +215,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 ```
 
-A `Fn` type has no `capabilities` clause. Whoever calls the value needs the capability for each of its effects.
+A `Fn` type has no `capabilities` clause. `printer` needs the capability, because it writes the closure. Whoever calls the value needs only the effects, see [Capabilities](#capabilities).
 
 `E2016` has a fix that adds the effects to the type of a parameter or a `let` in the same file. When the function does not have them itself yet, a second run of `aic diag apply-fixes` adds its clause.
 
@@ -186,7 +253,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - The variable can stand in the `effects` of the function and in the `Fn` types of its signature and body, alone or beside other names: `effects { concurrency, E }`. In the function it is an effect like others: a call of `f` needs it.
 - A call never writes it. `each::[Int](items, f)` has one type argument. The compiler takes the smallest set that fits: all effects of the arguments whose types name `E`, without the names that stand beside `E` there.
 - Two arguments can need two values, because inside of a type the effects must be equal: `a: Option[Fn() -> Int effects { E }]` and `b: Option[Fn() -> Int effects { E }]` with `io` in one and nothing in the other. That is `E2017`.
-- It is no capability (`E2019`). The caller knows what `E` is, and needs the capability.
+- It is no capability (`E2019`). The function that makes the argument has the capability.
 - Some parameter type must use it, otherwise no call can say what it is (`E2020`). The associated type of a bound can say it too: `S: Source[Item = Fn(Int) -> Int effects { E }]`.
 - A method and a method of a trait can have effect variables. The method of the `impl` has the same number of them, and they go by their place, not by their name.
 - Structs, enums, traits, `impl` heads and `type` aliases have none (`E2019`). A field has fixed effects, or the type parameter of the struct is the whole function type: `Holder[Fn() -> Int effects { db }]`.
@@ -205,7 +272,7 @@ No call in the program names a [`drop` method](memory.md#ownership-of-resource-h
 ```aic error=E2001
 import std.io;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Lease { id: Int }
 impl Drop[Lease] {
     fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.id) }
@@ -255,7 +322,7 @@ A clause solves it, as for a call: `fn quiet() -> Int effects { io } capabilitie
 ```aic error=E2018
 import std.io;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 trait Named { fn id(self: Self) -> Int; }
 struct Lease { number: Int }
 impl Drop[Lease] {
@@ -279,7 +346,7 @@ The checker cannot see inside C code, so an `extern` declaration must state its 
 - Every `extern "C" fn` declaration needs an `effects { ... }` clause. A declaration without one reports `E2010`.
 - `effects { }` (empty) declares a pure C function, such as `abs`. It is a trusted claim, like the effects on an `intrinsic fn`: the compiler cannot verify it, so only use it for functions with no observable side effects.
 - Extern effects use the same names as other functions (`E2003` for an unknown name, `E2004` for a duplicate).
-- `capabilities`, `requires` and `ensures` stay off extern declarations (`E1066`). Authority belongs to the callers: the direct-call rule (`E2001`), the transitive rule (`E2005`), the capability rule (`E2009`) and contract purity (`E2002`) apply to an extern call exactly as to any other call.
+- `capabilities`, `requires` and `ensures` stay off extern declarations (`E1066`). Authority belongs to the callers: the direct-call rule (`E2001`), the transitive rule (`E2005`), the [capability rule](#capabilities) (`E2009`) and contract purity (`E2002`) apply to an extern call exactly as to any other call.
 - `unsafe` still marks the call boundary (`E2122`); it does not waive effects.
 
 Design note: the alternative was one implicit `ffi` effect on every extern call. Declared per-function effects were chosen because they reuse the existing effect and capability names, let a pure C helper stay callable from pure code, and tell callers what the foreign code actually does (`io`, `fs`, `net`, ...) instead of one opaque bucket.
@@ -306,7 +373,7 @@ Two effects describe how control can leave a function instead of what it touches
 - `panic`: the function may panic on purpose. A panic ends the task that it comes from, or the program when that is `main`, and releases everything on its way ([Panics](memory.md#panics)). `std.panic.catch` stops it earlier, but does not remove the effect: a function with `panic.catch(|| io.panic("no"))` declares `panic` too. `std.io.panic(msg)` has `effects { panic }`, so every function that can reach an explicit panic declares it, through the direct-call (`E2001`) and transitive (`E2005`) rules. A function that can fail no longer needs `io` for it, so it can stay otherwise pure.
 - `diverge`: the function may never return. A `loop` (or `while true`) that no `break`, `return` or `?` can leave requires `diverge` (`E2001` at the loop and on the function), and callers inherit it like any other effect. Loops inside closures count for the closure, and a `break` of a nested loop does not leave the outer one.
 
-Neither effect needs a capability. Both are rejected in contracts like any other effect (`E2002`).
+Neither effect is a capability. Both are rejected in contracts like any other effect (`E2002`).
 
 `unreachable(msg)` is a builtin for code that must never run: it needs no import, never returns (so it fits any expected type, for example a `match` arm) and panics with `msg` when it does run. It has the `panic` effect. The machine-applicable fix for a non-exhaustive `match` adds arms that call it (DIAG-T2, #465); see `aic diag apply-fixes` in `docs/cli-contract.md`.
 

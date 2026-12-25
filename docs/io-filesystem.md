@@ -51,17 +51,17 @@ Runtime maps host errors to `FsError` as follows:
 ## API Surface
 
 ```aic fragment
-fn exists(path: String) -> Bool effects { fs }
-fn read_text(path: String) -> Result[String, FsError] effects { fs }
-fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }
-fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs }
-fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }
-fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs }
-fn delete(path: String) -> Result[Bool, FsError] effects { fs }
-fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs }
-fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs }
-fn temp_file(prefix: String) -> Result[String, FsError] effects { fs }
-fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs }
+fn exists(path: String) -> Bool effects { fs } capabilities { fs }
+fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs }
+fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs }
+fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
+fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 ```
 
 Notes:
@@ -77,7 +77,7 @@ Notes:
 
 ## Effect Enforcement
 
-Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability.
+Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability. The functions that take a path have `capabilities { fs }`. The ones that take a `FileHandle` have none, so a function that only reads an open file has only `effects { fs }`.
 
 ```aic error=E2001,E2009
 import std.fs;

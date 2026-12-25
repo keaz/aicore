@@ -69,10 +69,10 @@ struct AsyncRuntimePressure {
 ### API
 
 ```aic fragment
-fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net }
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net }
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net }
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
-fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net }
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net }
 fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -136,22 +136,22 @@ fn async_wait_many_int(ops: Vec[AsyncIntOp], timeout_ms: Int) -> Result[AsyncInt
 fn async_wait_many_string(ops: Vec[AsyncStringOp], timeout_ms: Int) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }
 fn async_wait_any_int(op1: AsyncIntOp, op2: AsyncIntOp, timeout_ms: Int) -> Result[AsyncIntSelection, NetError] effects { net, concurrency, time }
 fn async_wait_any_string(op1: AsyncStringOp, op2: AsyncStringOp, timeout_ms: Int) -> Result[AsyncStringSelection, NetError] effects { net, concurrency, time }
-fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency }
-fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }
-fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency }
+fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net }
+fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net }
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
 fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency }
 
-fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net }
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net }
 fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net }
-fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net }
 fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net }
 fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net }
 
-fn dns_lookup(host: String) -> Result[String, NetError] effects { net }
-fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }
-fn dns_reverse(addr: String) -> Result[String, NetError] effects { net }
+fn dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net }
+fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net }
+fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net }
 ```
 
 ### Runtime Behavior
@@ -220,13 +220,13 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net }
 ### API
 
 ```aic fragment
-fn now_ms() -> Int effects { time }
-fn monotonic_ms() -> Int effects { time }
-fn sleep_ms(ms: Int) -> () effects { time }
-fn deadline_after_ms(timeout_ms: Int) -> Int effects { time }
-fn remaining_ms(deadline_ms: Int) -> Int effects { time }
-fn timeout_expired(deadline_ms: Int) -> Bool effects { time }
-fn sleep_until(deadline_ms: Int) -> () effects { time }
+fn now_ms() -> Int effects { time } capabilities { time }
+fn monotonic_ms() -> Int effects { time } capabilities { time }
+fn sleep_ms(ms: Int) -> () effects { time } capabilities { time }
+fn deadline_after_ms(timeout_ms: Int) -> Int effects { time } capabilities { time }
+fn remaining_ms(deadline_ms: Int) -> Int effects { time } capabilities { time }
+fn timeout_expired(deadline_ms: Int) -> Bool effects { time } capabilities { time }
+fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time }
 ```
 
 ### Runtime Behavior
@@ -250,15 +250,15 @@ fn sleep_until(deadline_ms: Int) -> () effects { time }
 enum RandError { InvalidInput, Unavailable, Internal }
 
 // Pseudo-random: fast, seedable, reproducible. Not for secrets.
-fn seed(seed_value: Int) -> () effects { rand }
-fn random_int() -> Int effects { rand }
-fn random_bool() -> Bool effects { rand }
-fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand }
+fn seed(seed_value: Int) -> () effects { rand } capabilities { rand }
+fn random_int() -> Int effects { rand } capabilities { rand }
+fn random_bool() -> Bool effects { rand } capabilities { rand }
+fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand }
 
 // Secure: the operating system's cryptographically secure generator.
-fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand }
-fn secure_int() -> Result[Int, RandError] effects { rand }
-fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand }
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand }
+fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand }
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand }
 ```
 
 ### Secure functions
@@ -322,8 +322,8 @@ struct RetryResult[T] {
 
 ```aic fragment
 fn default_retry_config() -> RetryConfig
-fn retry[T](config: RetryConfig, operation: Fn() -> Result[T, String]) -> RetryResult[T] effects { time, rand }
-fn with_timeout[T](timeout_ms: Int, operation: Fn() -> T) -> Result[T, String] effects { time }
+fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } capabilities { rand, time }
+fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E }
 ```
 
 ### Runtime Behavior

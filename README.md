@@ -291,7 +291,7 @@ fn load_and_log(path: String) -> Result[String, FsError] effects { fs, io } capa
 }
 ```
 
-**Standard effects:** `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, plus the control effects `panic` (the function may panic) and `diverge` (it may never return), which need no capability ([Effects](docs/reference/effects.md)).
+**Standard effects:** `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, plus the control effects `panic` (the function may panic) and `diverge` (it may never return), which are no capabilities ([Effects](docs/reference/effects.md)).
 
 **Key rules:**
 - Callee effects must be a subset of caller declared effects
@@ -300,11 +300,25 @@ fn load_and_log(path: String) -> Result[String, FsError] effects { fs, io } capa
 - Contracts (`requires`, `ensures`) are checked in pure mode
 - `await` does not erase effect obligations
 
-AICore also supports **capability authority** for fine-grained effect provenance:
+**Capabilities** say who can reach everything. A function that opens a file by its path needs `capabilities { fs }`, and so does its caller (`E2009`). A function that works on an open file does not ([Capabilities](docs/reference/effects.md#capabilities)):
 
 ```aic
-fn write_config(path: String) -> () effects { fs } capabilities { fs } {
-    // A caller must declare `capabilities { fs }` too (E2009 otherwise)
+import std.fs;
+
+fn count_lines(path: String) -> Int effects { fs } capabilities { fs } {
+    match fs.open_read(path) {
+        Ok(file) => rest_of(file),
+        Err(_) => 0,
+    }
+}
+
+// The signature says that this function cannot open another file.
+fn rest_of(file: FileHandle) -> Int effects { fs } {
+    let mut count = 0;
+    while let Ok(Some(_)) = fs.file_read_line(file) {
+        count = count + 1;
+    }
+    count
 }
 ```
 
@@ -549,7 +563,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Pattern matching | Works | Exhaustiveness and reachability over nested patterns, ranges, `@` bindings, or-patterns, guards. | – |
 | `check` and `build` agreement | Partial | `if`/`match` branches such as `None` or `Err(e)` take their type from the other branches, also at the end of a block (`Some(v) => { let y = v + 1; Ok(y) }`). A test builds every example and test program that passes `aic check`. One gap is known: generic functions that call each other with a type that grows at each step pass the check and fail the build (`E5037`, see [Types](docs/reference/types.md)). | [#445](https://github.com/keaz/aicore/issues/445) |
 | Integer arithmetic | Works | Overflow and division by zero panic; `wrapping_*`, `checked_*` and `saturating_*` choose another policy. | – |
-| Effects and capabilities | Partial | `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, `panic`, `diverge`; transitive checking; `total fn`; effects of the program (`effect db;`, [Effects](docs/reference/effects.md#declared-effects)); declared effects on `extern` functions. No effect polymorphism. | VERIFY-T6 [#492](https://github.com/keaz/aicore/issues/492), VERIFY-T11 [#497](https://github.com/keaz/aicore/issues/497) |
+| Effects and capabilities | Partial | `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, `panic`, `diverge`; transitive checking; `total fn`; effects of the program (`effect db;`, [Effects](docs/reference/effects.md#declared-effects)); declared effects on `extern` functions; effects in function types with effect variables; `capabilities` only for functions that can reach everything. No value for an open directory yet. | VERIFY-T6 [#492](https://github.com/keaz/aicore/issues/492), VERIFY-T11 [#497](https://github.com/keaz/aicore/issues/497) |
 | Contracts | Partial | `requires`, `ensures` and `invariant` on functions, methods and structs, checked at run time; an interval-based static verifier removes some checks and rejects calls that always break a `requires`. `aic check --solver` proves more clauses and calls with `z3`, or shows arguments that break them. `old(e)`, `forall` and `exists`, and `invariant` and `decreases` for loops and recursion. No contracts on trait methods. | VERIFY-T5 [#491](https://github.com/keaz/aicore/issues/491), VERIFY-T9 [#494](https://github.com/keaz/aicore/issues/494) |
 | Memory | Partial | Hybrid reference counting with copy-on-write: strings, vectors, closures and everything that contains them are freed with their last copy, a last use hands its reference over, and user `Drop` methods run once. A value with a resource handle has one owner: moves are checked through calls, fields, containers, closures, branches and loops, and the owner closes the handle once, wherever it lives. A type with a `drop` method has one owner in the same way. A function borrows a parameter that it only reads. Some limits belong to the model ([list](docs/reference/memory.md#limits-that-stay)). The production gate for memory is not finished. See [Memory](docs/reference/memory.md#what-is-freed-and-when). | item 3.17 of the [execution plan](docs/prod-readiness/execution-plan.md) |
 | References and borrows | Partial | `&x` and `&mut x` lend a place until the last use of the reference. `*r` reads the value and, through a `RefMut`, changes it in the place of the caller. A reference is a parameter or a local name only: it cannot be stored, returned or kept over an `await` (`E1332`). | MEM-T4 [#472](https://github.com/keaz/aicore/issues/472) |

@@ -34,4 +34,6 @@ This emits deterministic edit plans for missing declared effects/capabilities di
 aic diag apply-fixes examples/e7/suggest_effects_demo.aic --json
 ```
 
+`required_capabilities` names what the function uses without a value for it. A function on an open file has `fs` in `required_effects` only.
+
 After apply mode, rerun `aic suggest-effects ...`; `suggestions` should be empty for fixed functions.

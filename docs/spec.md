@@ -355,7 +355,8 @@ fn bad2(a: Int16) -> Int8 { a }    // rejected: narrowing
 ## 5. Effect system
 
 - Default function effect set is empty (pure).
-- Known effects: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge`, which need no capability ([Effects](reference/effects.md)).
+- Known effects: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, and the control effects `panic` and `diverge`, which are no capabilities ([Effects](reference/effects.md)).
+- `capabilities { fs }` says that a function can use every file, and one that works on an open file does without it ([Capabilities](reference/effects.md#capabilities)).
 - Calls require callee effects to be subset of caller declared effects.
 - Async calls participate in the same explicit effect accounting and transitive effect analysis.
 - Effect declarations are canonicalized to deterministic sorted signatures.

@@ -63,5 +63,5 @@ Expected output:
 ## What to remember
 - Functions are pure by default.
 - The caller must declare all effects required by callees, including transitive paths.
-- The caller must also carry the matching capabilities.
+- `capabilities { fs }` says that a function can use every file. A function that only works on a file it gets needs no such clause ([Capabilities](../reference/effects.md#capabilities)).
 - Contracts are checked statically when possible and enforced at runtime when obligations remain.

@@ -6,7 +6,7 @@ This runbook documents the effect rules and the check that no handle is used aft
 
 - Functions are pure by default.
 - Declared effects must include all direct and transitive callee effects.
-- Declared capabilities must authorize all declared/transitive effects.
+- A function that uses one with a capability needs the capability too ([Capabilities](../reference/effects.md#capabilities)).
 - Unknown/duplicate effects are rejected.
 - Unknown/duplicate capabilities are rejected.
 - Using a handle after a call that closed, joined or consumed it is `E1277`.
