@@ -66,6 +66,7 @@ pub use drop_effects::{drop_effects, has_drop_with_effects, DropEffects, DropPoi
 pub use intrinsics::known_summary;
 pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
 pub use must_end::{ending_methods, MUST_END};
+pub(crate) use must_end::{names_with, with_article};
 pub use no_share::{check_no_share, NO_SHARE};
 pub use report::{render_share_report, share_report, KeptBy, ShareEntry};
 
@@ -2336,7 +2337,11 @@ impl<'w, 'a> Walker<'w, 'a> {
                     "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
                 );
                 if param.is_some_and(|kept| self.analysis.can_stop_keeping(kept)) {
-                    format!("{help}. When '{name}' only has to read the value, remove what keeps it there: its owner releases it at the end of its scope")
+                    let owner = match self.duty(&ty) {
+                        Holds::Yes => "its owner ends it later",
+                        _ => "its owner releases it at the end of its scope",
+                    };
+                    format!("{help}. When '{name}' only has to read the value, remove what keeps it there: {owner}")
                 } else {
                     help
                 }

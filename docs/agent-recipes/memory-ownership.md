@@ -296,6 +296,7 @@ fn pay(id: Int) -> Result[Int, String] {
 fn main() -> Int { 0 }
 ```
 
+- When a value has states, such as an open and a closed connection, put the state into the type: `struct Conn[S]`, `impl Conn[Open] { .. }`. A call in the wrong state is then `E1214` with the way to the right one. See [States of a value](../reference/memory.md#states-of-a-value).
 - Do what can fail first, and begin the transaction after it. Then there is no path to repair.
 - `for t in open { t.rollback(); }` ends all values of a `Vec`. To stop earlier, take them out with `vec.take_at` and end the rest.
 - `E2026` means that nobody can check the end there: in a closure that captures the value, a `dyn` value, a task, or a function such as `vec.pop` that drops a value. End the value before, and pass on data.

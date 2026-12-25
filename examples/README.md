@@ -20,6 +20,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `verify/must_end.aic` - a transaction that every path has to commit or roll back, `#[must_end(commit, rollback)]`; `verify/must_end_invalid.aic` shows each way to lose one, and `verify/must_end_list_invalid.aic` wrong attributes
+- `verify/conn_states.aic` - a connection with its state in the type, `Conn[Open]`, so `send` before `login` does not compile; `verify/conn_states_invalid.aic` calls in the wrong state, and `verify/conn_protocol_invalid.aic` uses a connection after its end or never closes it
 - `core/drop_on_panic.aic` - a panic in a task: `drop` runs for everything that the task owns, `join_value` returns `Panic`, and the program goes on
 - `core/catch_panic.aic` - `panic.catch` runs a closure and returns the message of its panic, and `clear_panic` opens a lock that a panic marked; `core/catch_panic_invalid.aic` and `core/catch_panic_reference_invalid.aic` show the errors
 - `core/catch_many_panics.aic` - 10,000 panics in one program that leave no memory behind

@@ -1,0 +1,91 @@
+// A connection that is used after its end, and connections that nobody closes
+// (VERIFY-T10, #495). `conn_states.aic` has the correct program, and
+// `conn_states_invalid.aic` calls in the wrong state: the compiler looks for lost values
+// when the types are right.
+module verify.conn_protocol_invalid;
+
+struct Closed {
+}
+
+struct Open {
+}
+
+#[must_end(open, close)]
+struct Conn[S] {
+    id: Int,
+}
+
+impl Conn[Closed] {
+    fn open(self) -> Conn[Open] {
+        Conn {id: self.id}
+    }
+}
+
+impl Conn[Open] {
+    fn send(self, text: String) -> Result[Int, String] {
+        if text == "" {
+            Err("nothing to send")
+        } else {
+            Ok(self.id)
+        }
+    }
+
+    fn close(self) -> () {
+        ()
+    }
+}
+
+fn conn_to(id: Int) -> Conn[Closed] {
+    Conn {id: id}
+}
+
+// E1277: `close` took the connection.
+fn used_after_close() -> Result[Int, String] {
+    let conn = conn_to(1).open();
+    conn.close();
+    conn.send("hello")
+}
+
+// E1277: `open` took the closed connection, so it cannot be opened again.
+fn opened_twice() -> () {
+    let closed = conn_to(1);
+    let first = closed.open();
+    let second = closed.open();
+    first.close();
+    second.close();
+}
+
+fn finish(conn: Conn[Open]) -> () {
+    conn.close();
+}
+
+// E1277: the function closed it.
+fn used_after_a_function_closed_it() -> Result[Int, String] {
+    let conn = conn_to(1).open();
+    finish(conn);
+    conn.send("hello")
+}
+
+// E2025: the connection stays open when `send` fails.
+fn left_open_by_an_error() -> Result[Int, String] {
+    let conn = conn_to(1).open();
+    let sent = conn.send("")?;
+    conn.close();
+    Ok(sent)
+}
+
+// E2025: nobody closes it.
+fn left_open() -> Int {
+    let conn = conn_to(1).open();
+    conn.id
+}
+
+// E2025: a listed method starts the way, too. Help: write `conn.open().close();`.
+fn never_opened() -> Int {
+    let conn = conn_to(1);
+    conn.id
+}
+
+fn main() -> Int {
+    0
+}

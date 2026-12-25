@@ -69,18 +69,26 @@ impl Checker<'_> {
         if let Some(trait_name) = self.impl_method_traits.get(&symbol).cloned() {
             return self.report_crate_hidden_trait(&trait_name, span);
         }
-        let Some(module) = self.function_module_by_symbol.get(&symbol).cloned() else {
+        let Some((module, visibility)) = self.hidden_method(symbol, name) else {
             return false;
         };
-        let key = (module, name.to_string());
-        let Some(info) = self.resolution.module_function_infos.get(&key) else {
-            return false;
-        };
-        if !name.contains("::") || self.function_is_accessible_from_current(&key.0, info) {
-            return false;
-        }
-        let diagnostic = self.inaccessible_function_diagnostic(&key.0, name, info.visibility, span);
+        let diagnostic = self.inaccessible_function_diagnostic(&module, name, visibility, span);
         self.diagnostics.push(diagnostic);
         true
+    }
+
+    /// The module and the visibility of an inherent method that this module cannot use.
+    fn hidden_method(&self, symbol: ir::SymbolId, name: &str) -> Option<(String, Visibility)> {
+        let module = self.function_module_by_symbol.get(&symbol)?;
+        let key = (module.clone(), name.to_string());
+        let info = self.resolution.module_function_infos.get(&key)?;
+        let is_hidden =
+            name.contains("::") && !self.function_is_accessible_from_current(module, info);
+        is_hidden.then(|| (key.0, info.visibility))
+    }
+
+    /// Whether this module can call the inherent method `name` (`Type::method`).
+    pub(super) fn can_call_method(&self, symbol: ir::SymbolId, name: &str) -> bool {
+        self.hidden_method(symbol, name).is_none()
     }
 }

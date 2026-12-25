@@ -264,7 +264,7 @@ error[E2025]: 't' is lost here: a 'Transaction' must be ended with `commit` or `
       help: end 't' on this path too: `match limit(amount) { Ok(value) => value, Err(error) => { t.rollback(); return Err(error); } }`
 ```
 
-**The list.** Each name is a method of the type that takes `self`; anything else in the list is `E2027`. The call takes the value over, so a use afterwards is `E1277`, and the value has [one owner](#ownership-of-resource-handles) everywhere. A method with `&mut self`, and one with `self` that is not in the list, leaves the value open. So a method that returns a changed value (`fn note(self, text: String) -> Transaction`) has to be in the list too: it ends the old value, and the caller gets the duty for the new one. The help shows the last method of the list, so write the one that gives up there.
+**The list.** Each name is a method of the type that takes `self`; anything else in the list is `E2027`. The call takes the value over, so a use afterwards is `E1277`, and the value has [one owner](#ownership-of-resource-handles) everywhere. A method with `&mut self`, and one with `self` that is not in the list, leaves the value open. So a method that returns a changed value (`fn note(self, text: String) -> Transaction`) has to be in the list too: it ends the old value, and the caller gets the duty for the new one. At least one method has to end the value for good: when each of them returns the next value with a duty, no program could use the type, and the list is `E2027`. The help shows the last method of the list, so write the one that gives up there.
 
 **What passes the duty on.** Returning a value, storing it in a field, a `Vec` or an enum, and passing it to a function that [takes it over](#ownership-of-resource-handles). That function then has to end it on all of its paths. A function that only reads its parameter leaves the duty to its caller. When one `impl` of a trait method takes a parameter over, a call through the trait gives the value away, so every `impl` of the method has to end it.
 
@@ -291,9 +291,52 @@ A `Map` and a `Set` cannot store such a value (`E1362`), and functions that copy
 
 **Panics.** A panic between `begin` and `commit` calls none of the listed methods, and neither does `exit`. The parts of the value are released as always: a handle in it closes, and `drop` methods of its parts run. So a transaction that holds its connection is safe, because the server rolls back when the connection closes. A value without such a part gets no end at all. When an open end would do harm, put a part with a `drop` method into the value.
 
-**States.** The attribute counts for the types that have a listed method. With `struct Conn[S]` and `impl Conn[Open] { fn close(self) .. }`, a `Conn[Open]` must be ended, and a `Conn[Closed]` without such a method needs nothing.
-
 The attribute changes no generated code. See [`examples/verify/must_end.aic`](../../examples/verify/must_end.aic); [`must_end_invalid.aic`](../../examples/verify/must_end_invalid.aic) and [`must_end_list_invalid.aic`](../../examples/verify/must_end_list_invalid.aic) show the errors.
+
+### States of a value
+
+A type parameter can say in which state a value is. An `impl` block for one state has the methods of this state, and a method that changes the state takes the old value and returns the new one:
+
+```aic
+struct Closed {}
+struct Open {}
+
+#[must_end(open, close)]
+struct Conn[S] { id: Int }
+
+impl Conn[Closed] {
+    fn open(self) -> Conn[Open] { Conn { id: self.id } }
+}
+
+impl Conn[Open] {
+    fn send(self, x: Int) -> Int { self.id + x }
+    fn close(self) -> () { () }
+}
+
+fn main() -> Int {
+    let conn: Conn[Closed] = Conn { id: 1 };
+    let conn = conn.open();
+    let sent = conn.send(41);
+    conn.close();
+    sent - 42
+}
+```
+
+- **A method in the wrong state** is `E1214`, and the help names the methods that lead to the right one. With `c: Conn[Closed]`, `c.send(1)` gives:
+
+  ```text
+  error[E1214]: 'send' is a method of 'Conn[Open]', and 'c' is a 'Conn[Closed]'
+        help: call `c.open()` first, which returns a 'Conn[Open]'
+  ```
+
+- **The old value after a change of the state** is `E1277`, when the method is in the list. So write `open` into the list too. Without `#[must_end(..)]` the old value stays usable, because nothing says that it is used up.
+- **A state has a duty when it has a listed method.** Here a `Conn[Closed]` has one, `open`, and its help shows the whole way: `c.open().close();`. A state without a listed method, such as a `Conn[Done]` that `close` returns, can go away.
+- **A method that can fail** returns the value with the error when the caller goes on with it: `fn login(self) -> Result[Conn[Ready], (Conn[Open], String)]`. With only a message in the error, the old value is gone, and the caller has nothing to end.
+- **A function for one state** says so in its type: `fn send_all(conn: Conn[Open])`. In `fn show[S](conn: Conn[S])` only the methods of `impl[S] Conn[S]` can be called.
+
+The state is a part of the type, so the compiler has to know it: a variable cannot be open on one path and closed on the other, and a `Vec` has values of one state. A `dyn` value cannot have a duty (`E2026`). Use an enum with one variant for each state where the state is known only at run time.
+
+See [`examples/verify/conn_states.aic`](../../examples/verify/conn_states.aic). [`conn_states_invalid.aic`](../../examples/verify/conn_states_invalid.aic) has calls in the wrong state, and [`conn_protocol_invalid.aic`](../../examples/verify/conn_protocol_invalid.aic) has uses after the end and connections that nobody closes.
 
 ## Ownership of data
 

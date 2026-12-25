@@ -578,6 +578,221 @@ fn connect() -> Conn[Closed] { Conn { name: "db", state: Closed {} } }
     assert_eq!(found[0].help, [help]);
 }
 
+/// Every error of a program as `CODE message` with its help.
+fn with_help(source: &str) -> Vec<(String, Vec<String>)> {
+    let (_, found) = errors(source);
+    let texts = found
+        .into_iter()
+        .map(|error| (format!("{} {}", error.code, error.message), error.help));
+    texts.collect()
+}
+
+#[test]
+fn a_method_of_another_state_names_the_way_to_it() {
+    const MAIL: &str = r#"
+struct New {}
+struct Dialed {}
+struct Ready {}
+struct Gone {}
+#[must_end(dial, login, quit)]
+struct Mail[S] { id: Int }
+impl Mail[New] {
+    fn dial(self, host: String) -> Result[Mail[Dialed], String] { Ok(Mail { id: self.id }) }
+}
+impl Mail[Dialed] {
+    async fn login(self) -> Mail[Ready] { Mail { id: self.id } }
+    fn quit(self) -> () { () }
+}
+impl Mail[Ready] {
+    fn send(self, text: String) -> Int { self.id }
+    fn rename(&mut self, id: Int) -> () { self.id = id; }
+    fn quit(self) -> Mail[Gone] { Mail { id: self.id } }
+}
+impl Mail[Gone] { fn total(self) -> Int { self.id } fn days(self) -> Int { 1 } }
+struct Office { mail: Mail[New] }
+"#;
+    let await_login = "call `await m.login()` first, which returns a 'Mail[Ready]'";
+    let two_steps = "call `dial` and then `login` first, which returns a 'Mail[Ready]'";
+    let cases = [
+        (
+            "fn f(m: Mail[Dialed]) -> Int { m.send(\"a\") }",
+            "'send' is a method of 'Mail[Ready]', and 'm' is a 'Mail[Dialed]'",
+            await_login,
+        ),
+        (
+            "fn f(m: Mail[Dialed]) -> Int { Mail::send(m, \"a\") }",
+            "'send' is a method of 'Mail[Ready]', and 'm' is a 'Mail[Dialed]'",
+            await_login,
+        ),
+        (
+            "fn f(m: Mail[Dialed]) -> () { let mut n = m; n.rename(1) }",
+            "'rename' is a method of 'Mail[Ready]', and 'n' is a 'Mail[Dialed]'",
+            "call `await n.login()` first, which returns a 'Mail[Ready]'",
+        ),
+        (
+            "fn f(o: Office) -> Int { o.mail.send(\"a\") }",
+            "'send' is a method of 'Mail[Ready]', and 'o.mail' is a 'Mail[New]'",
+            two_steps,
+        ),
+        (
+            "fn f(all: Vec[Mail[New]]) -> Int { all[0].send(\"a\") }",
+            "'send' is a method of 'Mail[Ready]', and this value is a 'Mail[New]'",
+            two_steps,
+        ),
+        (
+            "fn f(m: Mail[New]) -> () { let _ = m.quit(); }",
+            "'quit' is a method of 'Mail[Dialed]' and 'Mail[Ready]', and 'm' is a 'Mail[New]'",
+            "call `m.dial(..)` first, which returns a 'Result[Mail[Dialed], String]'",
+        ),
+        (
+            "fn f(m: Mail[Ready]) -> () { let _ = m.login(); }",
+            "'login' is a method of 'Mail[Dialed]', and 'm' is a 'Mail[Ready]'",
+            "`login` turns a 'Mail[Dialed]' into a 'Mail[Ready]', so this value does not need it",
+        ),
+        (
+            "fn f(m: Mail[Gone]) -> Int { m.send(\"a\") }",
+            "'send' is a method of 'Mail[Ready]', and 'm' is a 'Mail[Gone]'",
+            "call 'send' before `quit`: no method of a 'Mail[Gone]' leads back to a 'Mail[Ready]'",
+        ),
+        (
+            "fn f[S](m: Mail[S]) -> Int { m.send(\"a\") }",
+            "'send' is a method of 'Mail[Ready]', and 'm' is a 'Mail[S]'",
+            "a function for every 'Mail[S]' can only call the methods that each of them has: take a 'Mail[Ready]' instead",
+        ),
+        (
+            "fn g(m: Mail[Ready]) -> () { let _ = m.quit(); }\nfn f(m: Mail[Dialed]) -> () { g(m) }",
+            "argument 1 to 'g' expected 'Mail[Ready]', found 'Mail[Dialed]'",
+            await_login,
+        ),
+    ];
+    for (body, message, help) in cases {
+        let found = with_help(&format!("{MAIL}{body}"));
+        let wanted = (format!("E1214 {message}"), vec![help.to_string()]);
+        assert_eq!(found, [wanted], "{body}");
+    }
+
+    // No way leads from one to the other, and a type without `#[must_end(..)]` has states too.
+    let pair = r#"
+struct Red {}
+struct Blue {}
+struct Lamp[C] { id: Int }
+impl Lamp[Red] { fn warm(self) -> Int { self.id } fn hot(self) -> Int { 1 } }
+impl Lamp[Blue] { fn cold(self) -> Int { self.id } }
+struct Meters { n: Int }
+struct Feet { n: Int }
+impl Feet { fn half(self) -> Int { self.n / 2 } }
+fn f(l: Lamp[Red]) -> Int { l.cold() }
+fn g(m: Meters) -> Int { Feet::half(m) }
+"#;
+    let found = with_help(pair);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let cold = "E1214 'cold' is a method of 'Lamp[Blue]', and 'l' is a 'Lamp[Red]'";
+    assert_eq!(found[0].0, cold);
+    assert_eq!(found[0].1, ["a 'Lamp[Red]' has only `hot` and `warm`"]);
+    // Two types are no states of one another.
+    let half = "E1214 argument 1 to 'Feet::half' expected 'Feet', found 'Meters'";
+    assert_eq!(found[1].0, half);
+}
+
+/// With `open` in the list, a closed connection has a duty as well. The help ends it for
+/// good, and not with a call that returns the next duty.
+#[test]
+fn the_help_goes_through_the_states_to_the_end() {
+    const JOB: &str = r#"
+struct Idle {}
+struct Busy {}
+#[must_end(start, stop)]
+struct Job[S] { id: Int }
+impl Job[Idle] { fn start(self) -> Job[Busy] { Job { id: self.id } } }
+impl Job[Busy] { fn stop(self) -> () { () } }
+#[must_end(open, close)]
+struct Door[S] { id: Int }
+impl Door[Idle] { fn open(self) -> Result[Door[Busy], String] { Ok(Door { id: self.id }) } }
+impl Door[Busy] { fn close(self) -> Int { self.id } }
+fn job() -> Job[Idle] { Job { id: 1 } }
+"#;
+    let cases = [
+        (
+            "fn f() -> () { let j = job(); }",
+            "'j' is lost here: a 'Job[Idle]' must be ended with `start`",
+            "write `j.start().stop();` before, or give 'j' to a function that ends it",
+        ),
+        (
+            "fn f(n: Int) -> Result[Int, String] { let j = job(); let m = number(n)?; j.start().stop(); Ok(m) }",
+            "'j' is lost here: a 'Job[Idle]' must be ended with `start`",
+            "end 'j' on this path too: `match number(n) { Ok(value) => value, Err(error) => { j.start().stop(); return Err(error); } }`",
+        ),
+        (
+            "fn f() -> () { let d: Door[Idle] = Door { id: 1 }; }",
+            "'d' is lost here: a 'Door[Idle]' must be ended with `open`",
+            "write `match d.open() { Ok(value) => { let _ = value.close(); }, Err(_) => () };` before, or give 'd' to a function that ends it",
+        ),
+    ];
+    for (body, message, help) in cases {
+        let found = with_help(&format!("{JOB}{body}"));
+        let wanted = (format!("E2025 {message}"), vec![help.to_string()]);
+        assert_eq!(found, [wanted], "{body}");
+    }
+    // The code of the help is right.
+    let good = r#"
+fn f() -> () { let j = job(); j.start().stop(); }
+fn g(n: Int) -> Result[Int, String] {
+    let j = job();
+    let m = match number(n) { Ok(value) => value, Err(error) => { j.start().stop(); return Err(error); } };
+    j.start().stop();
+    Ok(m)
+}
+fn h() -> () {
+    let d: Door[Idle] = Door { id: 1 };
+    match d.open() { Ok(value) => { let _ = value.close(); }, Err(_) => () };
+}
+"#;
+    assert_eq!(shown(&format!("{JOB}{good}")), Vec::<String>::new());
+}
+
+#[test]
+fn one_of_the_listed_methods_ends_a_value_for_good() {
+    const STATES: &str = "struct Open {}\nstruct Closed {}\nstruct Done {}\n";
+    let endless = [
+        (
+            "#[must_end(note)] struct A { id: Int }\nimpl A { fn note(self) -> A { A { id: 1 } } }",
+            "an 'A' for good: `note` returns an 'A', which must be ended again",
+            "let one of them return `()`",
+        ),
+        (
+            "#[must_end(open, close)] struct A[S] { id: Int }\nimpl A[Closed] { fn open(self) -> A[Open] { A { id: 1 } } }\nimpl A[Open] { fn close(self) -> A[Closed] { A { id: 1 } } }",
+            "an 'A[Closed]' for good: `open` returns an 'A[Open]', and `close` returns an 'A[Closed]', which must be ended again",
+            "let one of them return `()`, or a last state without a method in the list, such as `A[Done]`",
+        ),
+        (
+            "#[must_end(go)] struct A[S] { id: Int }\nimpl[S] A[S] { fn go(self) -> Result[A[S], (A[S], Int)] { Ok(A { id: 1 }) } }",
+            "an 'A[S]' for good: `go` returns a 'Result[A[S], Tuple[A[S], Int]]', which must be ended again",
+            "let one of them return `()`, or a last state without a method in the list, such as `A[Done]`",
+        ),
+    ];
+    for (source, message, help) in endless {
+        let found = with_help(&format!("{STATES}{source}"));
+        let wanted = format!("E2027 nothing ends {message}");
+        assert_eq!(found, [(wanted, vec![help.to_string()])], "{source}");
+    }
+    // One way out is enough, and an `Option`, a `Vec` or an enum can be without a value.
+    let good = r#"
+#[must_end(note, close)] struct A { id: Int }
+impl A { fn note(self) -> A { A { id: 1 } } fn close(self) -> Int { 1 } }
+#[must_end(next)] struct B { id: Int }
+impl B { fn next(self) -> Option[B] { None } }
+#[must_end(split)] struct C { id: Int }
+impl C { fn split(self) -> Vec[C] { [] } }
+enum Step[T] { Again(T), End }
+#[must_end(step)] struct D { id: Int }
+impl D { fn step(self) -> Step[D] { End } }
+#[must_end(open, close)] struct E[S] { id: Int }
+impl E[Closed] { fn open(self) -> Result[E[Open], E[Closed]] { Ok(E { id: 1 }) } }
+impl E[Open] { fn close(self) -> E[Done] { E { id: 1 } } }
+"#;
+    assert_eq!(shown(&format!("{STATES}{good}")), Vec::<String>::new());
+}
+
 #[test]
 fn a_listed_method_ends_the_values_in_the_fields() {
     check(&[

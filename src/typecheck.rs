@@ -49,6 +49,7 @@ mod old_values;
 mod projections;
 mod quantifiers;
 mod references;
+mod states;
 mod supertraits;
 mod trait_methods;
 mod unused_results;
@@ -8881,6 +8882,31 @@ impl<'a> Checker<'a> {
                                 &generic_bindings,
                                 &generic_set,
                             );
+                            let error = Diagnostic::error(
+                                "E1214",
+                                if is_list {
+                                    format!(
+                                        "the elements of this list have type '{expected}', found '{observed_ty}'"
+                                    )
+                                } else {
+                                    format!(
+                                        "argument {} to '{}' expected '{}', found '{}'",
+                                        param_idx + 1,
+                                        rendered_path,
+                                        expected,
+                                        observed_ty
+                                    )
+                                },
+                                self.file,
+                                args[*arg_idx].span,
+                            );
+                            let error = self.explain_state(
+                                error,
+                                (&rendered_path, &sig),
+                                (param_idx, &args[*arg_idx]),
+                                expected,
+                                &observed_ty,
+                            );
                             self.push_type_mismatch_at(
                                 expected,
                                 &observed_ty,
@@ -8889,24 +8915,7 @@ impl<'a> Checker<'a> {
                                     function: sig.symbol,
                                     index: param_idx,
                                 }),
-                                Diagnostic::error(
-                                    "E1214",
-                                    if is_list {
-                                        format!(
-                                            "the elements of this list have type '{expected}', found '{observed_ty}'"
-                                        )
-                                    } else {
-                                        format!(
-                                            "argument {} to '{}' expected '{}', found '{}'",
-                                            param_idx + 1,
-                                            rendered_path,
-                                            expected,
-                                            observed_ty
-                                        )
-                                    },
-                                    self.file,
-                                    args[*arg_idx].span,
-                                ),
+                                error,
                             );
                         }
                         if contains_unresolved_type(expected) {

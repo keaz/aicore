@@ -1,0 +1,137 @@
+// A connection with three states. The state is a type parameter, and each `impl` block has
+// the methods of one state, so `send` before `login` does not compile. A method that
+// changes the state takes the old value and returns the new one. `#[must_end(..)]` lists
+// these methods and `close`: the old value cannot be used again, and no path can forget to
+// close the connection. `conn_states_invalid.aic` and `conn_protocol_invalid.aic` show the
+// errors (VERIFY-T10, #495).
+module verify.conn_states;
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Closed {
+}
+
+struct Open {
+}
+
+struct Ready {
+}
+
+#[must_end(open, login, close)]
+struct Conn[S] {
+    host: String,
+    log: Vec[String],
+}
+
+fn conn_to(host: String) -> Conn[Closed] {
+    Conn {host: host, log: []}
+}
+
+impl Conn[Closed] {
+    // The error has no connection, so its caller has nothing to close.
+    fn open(self) -> Result[Conn[Open], String] {
+        if string.len(self.host) == 0 {
+            Err("no host")
+        } else {
+            Ok(Conn {host: self.host, log: vec.push(self.log, "open")})
+        }
+    }
+}
+
+impl Conn[Open] {
+    // The error gives the connection back, and its caller goes on with it.
+    fn login(self, user: String) -> Result[Conn[Ready], (Conn[Open], String)] {
+        if user == "guest" {
+            Err((self, "guest cannot log in"))
+        } else {
+            Ok(Conn {host: self.host, log: vec.push(self.log, f"login {user}")})
+        }
+    }
+
+    // `()` has no duty, so this is the end.
+    fn close(self) -> () {
+        ()
+    }
+}
+
+impl Conn[Ready] {
+    // `&mut self` keeps the state.
+    fn send(&mut self, text: String) -> () {
+        self.log = vec.push(self.log, f"send {text}");
+    }
+
+    fn close(self) -> Vec[String] {
+        vec.push(self.log, "close")
+    }
+}
+
+// A method for every state.
+impl[S] Conn[S] {
+    fn steps(self) -> Int {
+        vec.vec_len(self.log)
+    }
+}
+
+// Each way out ends the connection.
+fn mail(host: String, user: String, text: String) -> Result[Vec[String], String] {
+    let conn = conn_to(host).open()?;
+    let mut ready = match conn.login(user) {
+        Ok(ready) => ready,
+        Err(conn, error) => {
+            conn.close();
+            return Err(error);
+        },
+    };
+    ready.send(text);
+    Ok(ready.close())
+}
+
+// Only a connection with a login can come in here, and the caller keeps it.
+fn is_used(conn: Conn[Ready]) -> Bool {
+    conn.steps() > 2
+}
+
+fn two_mails(ready: Conn[Ready]) -> Bool {
+    let mut conn = ready;
+    let before = is_used(conn);
+    conn.send("one");
+    conn.send("two");
+    let after = is_used(conn);
+    let log = conn.close();
+    !before && after && vec.vec_len(log) == 5
+}
+
+fn show(result: Result[Vec[String], String]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(log) => {
+            let steps = string.join(log, ", ");
+            print_str(f"{steps}\n");
+        },
+        Err(error) => print_str(f"error: {error}\n"),
+    };
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    show(mail("mail.test", "ada", "hello"));
+    show(mail("mail.test", "guest", "hello"));
+    show(mail("", "ada", "hello"));
+    let conn = match conn_to("mail.test").open() {
+        Ok(conn) => conn,
+        Err(_) => return 1,
+    };
+    let done = match conn.login("ada") {
+        Ok(ready) => two_mails(ready),
+        Err(conn, _) => {
+            conn.close();
+            false
+        },
+    };
+    if done {
+        print_str("42\n");
+        0
+    } else {
+        1
+    }
+}

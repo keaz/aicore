@@ -155,7 +155,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **Every type parameter is declared, and named by the header.** `impl Shape[Stack[T]]` without `[T]` is `E1352`, and the fix adds it. `impl[T, U] Stack[T]` is `E1352` too, because nothing says what `U` is.
 - **Type parameters of a method** come after those of the block: `Stack::with::[Int, Bool](numbers, true)`. A method cannot declare a name of the block again (`E1111`).
 - **Blocks without type arguments.** In `impl Stack { fn get[T](self: Stack[T], n: Int) -> T { .. } }` each method declares what it needs. This form stays valid.
-- **One instance.** `impl Stack[Int]` is for this instance. `impl Stack[Int]` and `impl Stack[String]` can both have a method `total`.
+- **One instance.** `impl Stack[Int]` is for this instance. `impl Stack[Int]` and `impl Stack[String]` can both have a method `total`. A call on another instance is `E1214`, and the error names the instances that have the method. So a type parameter can say in which [state](./memory.md#states-of-a-value) a value is.
 - **Traits with several type parameters** take any types: `impl[T] Convert[Stack[T], T]`.
 - **Methods for all types** need a trait: `impl[T] T { .. }` is `E1106`.
 - Everything else works as for other blocks: default bodies, supertraits, `dyn` values, `async` methods and [core traits](./core-traits.md). A block `impl[T] Drop[Lease[T]]` has rules of its own, see [Memory](./memory.md#what-is-freed-and-when).

@@ -50,9 +50,10 @@ Control flow:
 | `E1277` | a use after one of the listed methods ended the value |
 | `E2025` | a path that loses the value: the end of a scope, `return`, `?`, `break`, `continue`, a new value in its place |
 | `E2026` | the value goes to a place where nobody can check its end |
-| `E2027` | the list or its place is wrong |
+| `E2027` | the list or its place is wrong, or no listed method ends a value for good |
+| `E1214` | a method of another state: `c.send(1)` for a `Conn[Closed]`, when `send` is in `impl Conn[Open]` |
 
-A handle of `std` has no such duty, because its owner closes it at the end of the scope. A panic calls none of the listed methods. [Values that must be ended](../reference/memory.md#values-that-must-be-ended) has all rules.
+A handle of `std` has no such duty, because its owner closes it at the end of the scope. A panic calls none of the listed methods. [Values that must be ended](../reference/memory.md#values-that-must-be-ended) has all rules, and [States of a value](../reference/memory.md#states-of-a-value) shows a connection with states.
 
 ## Valid and Invalid Examples
 
@@ -63,10 +64,11 @@ aic check examples/verify/file_protocol.aic --json
 aic check examples/verify/generic_channel_protocol_ok.aic --json
 aic check examples/verify/used_up_values.aic --json
 aic check examples/verify/must_end.aic --json
+aic check examples/verify/conn_states.aic --json
 aic check examples/verify/capability_protocol_ok.aic --json
 ```
 
-Invalid transitions (`E1277`, `E2009`, `E2025`-`E2027`):
+Invalid transitions (`E1214`, `E1277`, `E2009`, `E2025`-`E2027`):
 
 ```bash
 aic check examples/verify/file_protocol_invalid.aic --json
@@ -75,6 +77,8 @@ aic check examples/verify/net_proc_protocol_invalid.aic --json
 aic check examples/verify/used_up_values_invalid.aic --json
 aic check examples/verify/must_end_invalid.aic --json
 aic check examples/verify/must_end_list_invalid.aic --json
+aic check examples/verify/conn_states_invalid.aic --json
+aic check examples/verify/conn_protocol_invalid.aic --json
 aic check examples/verify/capability_missing_invalid.aic --json
 ```
 

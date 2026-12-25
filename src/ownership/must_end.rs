@@ -32,6 +32,9 @@ pub const MUST_END: &str = "must_end";
 /// makes.
 const PROPERTY_TEST: &str = "property";
 
+/// The most methods in a row that a help text shows for the end of one value.
+const MAX_ENDINGS: usize = 3;
+
 /// The longest expression that a help text repeats.
 const MAX_SHOWN_EXPRESSION: usize = 80;
 
@@ -75,7 +78,7 @@ pub(super) struct Ending {
     /// The type arguments in the head of its `impl`, and the type parameters there.
     args: Vec<String>,
     params: BTreeSet<String>,
-    returns_nothing: bool,
+    returns: String,
     takes_only_self: bool,
     is_async: bool,
 }
@@ -215,7 +218,7 @@ impl<'a> Analysis<'a> {
                         symbol: method.symbol,
                         args: type_args(&target),
                         params: generic_names(&def.generics).into_iter().collect(),
-                        returns_nothing: self.type_of_id(method.ret_type) == "()",
+                        returns: self.type_of_id(method.ret_type),
                         takes_only_self: method.params.len() == 1,
                         is_async: method.is_async,
                     });
@@ -263,6 +266,15 @@ impl<'a> Analysis<'a> {
             })
         };
         protocol.listed.iter().filter_map(ending_named).collect()
+    }
+
+    /// What the method `ending` returns for a value of type `ty`.
+    fn returned_by(&self, ending: &Ending, ty: &str, generics: &BTreeSet<String>) -> String {
+        let args = type_args(&self.expand(ty));
+        let mut found = BTreeMap::new();
+        self.args_match(&ending.args, &ending.params, &mut found, &args, generics);
+        let (params, args): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        self.substitute(&ending.returns, &params, &args)
     }
 
     /// Whether a value of `ty` itself must be ended, not only a part of it.
@@ -666,20 +678,21 @@ pub(super) fn duties_in(step: &str, part: &Duties) -> Duties {
 /// `commit` or `rollback`, each in backticks.
 fn names_of(endings: &[&Ending]) -> String {
     let names: Vec<_> = endings.iter().map(|it| it.method.as_str()).collect();
-    names_with_or(&names)
+    names_with("or", &names)
 }
 
-fn names_with_or(names: &[&str]) -> String {
+/// The names in backticks, with `word` before the last one.
+pub(crate) fn names_with(word: &str, names: &[&str]) -> String {
     let shown: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
     match shown.split_last() {
         Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        Some((last, rest)) => format!("{} {word} {last}", rest.join(", ")),
         None => String::new(),
     }
 }
 
 /// `a 'Transaction'` or `an 'Order'`.
-fn with_article(ty: &str) -> String {
+pub(crate) fn with_article(ty: &str) -> String {
     let short = last_segment(base_of(ty));
     let article = match short.starts_with(['A', 'E', 'I', 'O', 'U']) {
         true => "an",
@@ -690,7 +703,7 @@ fn with_article(ty: &str) -> String {
 
 /// The place as the receiver of a method call: `(*b).commit()`.
 fn as_receiver(place: &str) -> String {
-    match place.starts_with('*') {
+    match place.starts_with('*') || place.starts_with("await ") {
         true => format!("({place})"),
         false => place.to_string(),
     }
@@ -723,7 +736,7 @@ fn loses_element(intrinsic: &str) -> bool {
 }
 
 impl Walker<'_, '_> {
-    fn duty(&self, ty: &str) -> Holds {
+    pub(super) fn duty(&self, ty: &str) -> Holds {
         match self.analysis.follows_duties {
             true => self.analysis.duty(ty, &self.generics),
             false => Holds::No,
@@ -1396,20 +1409,33 @@ impl Walker<'_, '_> {
     }
 
     /// The code that ends the value `name` of type `ty`, with the last method of the
-    /// list: the one that gives up by convention.
+    /// list: the one that gives up by convention. After a method that returns a value
+    /// to end, such as `open`, this one is next: `c.open().close();`.
     fn code_to_end(&self, name: &str, ty: &str) -> Option<String> {
+        self.code_with_calls(name, ty, 1)
+    }
+
+    fn code_with_calls(&self, name: &str, ty: &str, count: usize) -> Option<String> {
         let ty = self.analysis.expand(ty);
-        if let Some(ending) = self.analysis.endings_of(&ty, &self.generics).last() {
-            let call = ending.call(name);
-            return Some(match ending.returns_nothing {
-                true => format!("{call};"),
-                false => format!("let _ = {call};"),
-            });
+        let endings = self.analysis.endings_of(&ty, &self.generics);
+        if let Some(last) = endings.last() {
+            if let Some(ending) = endings.iter().rev().find(|it| self.is_final(it, &ty)) {
+                let call = ending.call(name);
+                return Some(match ending.returns.as_str() {
+                    "()" => format!("{call};"),
+                    _ => format!("let _ = {call};"),
+                });
+            }
+            let next = self.analysis.returned_by(last, &ty, &self.generics);
+            let is_short = count < MAX_ENDINGS;
+            return is_short
+                .then(|| self.code_with_calls(&last.call(name), &next, count + 1))
+                .flatten();
         }
         let args = type_args(&ty);
         match (short_name(&ty), args.as_slice()) {
             ("Option", [value]) => {
-                let end = self.code_to_end("value", value)?;
+                let end = self.code_with_calls("value", value, count)?;
                 let end = end.trim_end_matches(';');
                 Some(match end.starts_with("let ") {
                     true => format!("match {name} {{ Some(value) => {{ {end}; }}, None => () }};"),
@@ -1417,7 +1443,7 @@ impl Walker<'_, '_> {
                 })
             }
             ("Result", [value, error]) if !self.duty(error).any() => {
-                let end = self.code_to_end("value", value)?;
+                let end = self.code_with_calls("value", value, count)?;
                 let end = end.trim_end_matches(';');
                 Some(match end.starts_with("let ") {
                     true => format!("match {name} {{ Ok(value) => {{ {end}; }}, Err(_) => () }};"),
@@ -1425,11 +1451,17 @@ impl Walker<'_, '_> {
                 })
             }
             ("Vec", [value]) => {
-                let end = self.code_to_end("value", value)?;
+                let end = self.code_with_calls("value", value, count)?;
                 Some(format!("for value in {name} {{ {end} }}"))
             }
             _ => None,
         }
+    }
+
+    /// Whether nothing is left to end after this method of a value of type `ty`.
+    fn is_final(&self, ending: &Ending, ty: &str) -> bool {
+        let returned = self.analysis.returned_by(ending, ty, &self.generics);
+        self.duty(&returned) != Holds::Yes
     }
 
     fn lose(&mut self, lost: &[(Place, Owed)], exit: Exit<'_>) {
@@ -1576,8 +1608,10 @@ impl Walker<'_, '_> {
         let is_whole = self.must_be_ended(ty);
         let calls: Vec<_> = endings.iter().map(|it| it.call(name)).collect();
         let calls: Vec<_> = calls.iter().map(String::as_str).collect();
+        let can_end = endings.iter().any(|it| self.is_final(it, ty));
         let how = match (is_whole, code) {
-            (true, _) => format!("call {}", names_with_or(&calls)),
+            (true, Some(code)) if !can_end => format!("write `{code}`"),
+            (true, _) => format!("call {}", names_with("or", &calls)),
             (false, Some(code)) => format!("write `{code}`"),
             (false, None) => match variant {
                 Some(variant) => format!("end the value in the `{variant}` of '{name}'"),

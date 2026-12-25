@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::ast::Attribute;
-use crate::ownership::{ending_methods, MUST_END};
+use crate::ownership::{ending_methods, with_article, MUST_END};
 use crate::span::Span;
 use crate::suggest;
 
@@ -16,19 +16,48 @@ enum Listed<'a> {
     Missing,
 }
 
+/// A type with listed methods, such as `Conn[Open]`.
+struct State {
+    ty: String,
+    generics: Vec<ir::GenericParam>,
+    /// The listed methods, each with what it returns.
+    returns: Vec<(String, String)>,
+    /// Whether one of them can be the last one.
+    has_end: bool,
+}
+
+/// Whether a program can end a value of type `ty`. A `Result` can be the side without a
+/// value to end. So can an `Option`, a `Vec` and an enum, and nothing is said about them.
+fn can_end(ty: &str, states: &[State]) -> bool {
+    let key = impl_type_key(ty);
+    let mut states_of_ty = states
+        .iter()
+        .filter(|state| types_of_impl(&state.ty, &state.generics, &key).is_some());
+    if let Some(state) = states_of_ty.next() {
+        return state.has_end || states_of_ty.any(|state| state.has_end);
+    }
+    let args = extract_generic_args(ty).unwrap_or_default();
+    let mut args = args.iter();
+    match base_type_name(ty) {
+        "Result" => args.any(|ty| can_end(ty, states)),
+        "Tuple" | "Box" => args.all(|ty| can_end(ty, states)),
+        _ => true,
+    }
+}
+
 /// Whether the call of `method` takes its receiver by value.
-fn takes_self(method: &ir::Function) -> bool {
+pub(super) fn takes_self(method: &ir::Function) -> bool {
     let receiver = method.params.first();
     receiver.is_some_and(|param| param.name == "self" && !param.mutable_receiver)
 }
 
-fn name_of_method(method: &ir::Function) -> &str {
+pub(super) fn name_of_method(method: &ir::Function) -> &str {
     method.name.rsplit("::").next().unwrap_or(&method.name)
 }
 
 impl Checker<'_> {
     /// The type that an `impl` block is for.
-    fn target_of_impl(&self, def: &ir::ImplDef) -> Option<String> {
+    pub(super) fn target_of_impl(&self, def: &ir::ImplDef) -> Option<String> {
         let target = match def.is_inherent {
             true => def.target.as_ref(),
             false => def.trait_args.first(),
@@ -102,7 +131,7 @@ impl Checker<'_> {
                 "`drop` ends a value by itself, and `#[must_end(..)]` says that the program has to do it: remove one of the two",
             );
         }
-        let methods: Vec<&ir::Function> = (program.items.iter())
+        let defs: Vec<&ir::ImplDef> = (program.items.iter())
             .filter_map(|item| match item {
                 ir::Item::Impl(def) => Some(def),
                 _ => None,
@@ -111,9 +140,11 @@ impl Checker<'_> {
                 let target = self.target_of_impl(def);
                 target.is_some_and(|it| Self::unqualified_name(base_type_name(&it)) == base)
             })
-            .flat_map(|def| &def.methods)
             .collect();
+        let methods: Vec<&ir::Function> = defs.iter().flat_map(|def| &def.methods).collect();
         let listed: Vec<_> = ending_methods(attrs).collect();
+        let names: Vec<_> = listed.iter().map(|(name, _)| *name).collect();
+        let known_errors = self.diagnostics.len();
         for (method, span) in listed {
             let named = methods.iter().filter(|it| name_of_method(it) == method);
             let found = named.fold(Listed::Missing, |found, it| match (found, takes_self(it)) {
@@ -159,6 +190,63 @@ impl Checker<'_> {
                 }
             }
         }
+        if self.diagnostics.len() == known_errors {
+            self.check_states_end(name, attr.span, &defs, &names);
+        }
+    }
+
+    /// Reports a state from which every listed method only leads to another value that
+    /// must be ended: no program could use the type.
+    fn check_states_end(&mut self, name: &str, span: Span, defs: &[&ir::ImplDef], listed: &[&str]) {
+        let mut states: Vec<State> = Vec::new();
+        for def in defs {
+            let Some(ty) = self.target_of_impl(def) else {
+                continue;
+            };
+            let ends = def
+                .methods
+                .iter()
+                .filter(|method| takes_self(method) && listed.contains(&name_of_method(method)));
+            let returns = ends.filter_map(|method| {
+                let ty = self.types.get(&method.ret_type)?;
+                Some((name_of_method(method).to_string(), self.normalize_type(ty)))
+            });
+            let returns: Vec<_> = returns.collect();
+            if !returns.is_empty() {
+                let generics = def.generics.clone();
+                states.push(State {
+                    ty,
+                    generics,
+                    returns,
+                    has_end: false,
+                });
+            }
+        }
+        while let Some(index) = states.iter().position(|state| {
+            let mut returns = state.returns.iter();
+            !state.has_end && returns.any(|(_, ty)| can_end(ty, &states))
+        }) {
+            states[index].has_end = true;
+        }
+        let Some(state) = states.iter().find(|state| !state.has_end) else {
+            return;
+        };
+        let leads = states.iter().filter(|state| !state.has_end);
+        let leads = leads.flat_map(|state| &state.returns);
+        let leads: Vec<_> = leads
+            .map(|(method, ty)| format!("`{method}` returns {}", with_article(ty)))
+            .collect();
+        let message = format!(
+            "nothing ends {} for good: {}, which must be ended again",
+            with_article(&state.ty),
+            leads.join(", and ")
+        );
+        let mut help = "let one of them return `()`".to_string();
+        if extract_generic_args(&state.ty).is_some() {
+            help +=
+                &format!(", or a last state without a method in the list, such as `{name}[Done]`");
+        }
+        self.report_must_end(span, message, help);
     }
 
     fn report_must_end(&mut self, span: Span, message: String, help: impl Into<String>) {

@@ -1,0 +1,81 @@
+// Calls in the wrong state of a connection. The state is a type parameter, so the compiler
+// knows it, and the help names the method that leads to the right one (VERIFY-T10, #495).
+// `conn_states.aic` has the correct program.
+module verify.conn_states_invalid;
+
+struct Closed {
+}
+
+struct Open {
+}
+
+struct Ready {
+}
+
+#[must_end(open, login, close)]
+struct Conn[S] {
+    id: Int,
+}
+
+impl Conn[Closed] {
+    fn open(self) -> Conn[Open] {
+        Conn {id: self.id}
+    }
+}
+
+impl Conn[Open] {
+    fn login(self, user: String) -> Result[Conn[Ready], String] {
+        Ok(Conn {id: self.id})
+    }
+
+    fn close(self) -> () {
+        ()
+    }
+}
+
+impl Conn[Ready] {
+    fn send(self, text: String) -> Int {
+        self.id
+    }
+
+    fn close(self) -> () {
+        ()
+    }
+}
+
+// E1214: there is no login yet. Help: call `conn.login(..)` first.
+fn before_the_login(conn: Conn[Open]) -> Int {
+    let id = conn.send("hello");
+    conn.close();
+    id
+}
+
+// E1214: two steps are missing. Help: call `open` and then `login` first.
+fn before_the_start(conn: Conn[Closed]) -> Int {
+    conn.send("hello")
+}
+
+// E1214: a second login.
+fn after_the_login(conn: Conn[Ready]) -> () {
+    let _ = conn.login("ada");
+}
+
+// E1214: a parameter for one state.
+fn send_all(conn: Conn[Ready]) -> Int {
+    let id = conn.send("all");
+    conn.close();
+    id
+}
+
+fn passes_the_wrong_state(conn: Conn[Open]) -> Int {
+    send_all(conn)
+}
+
+// E1214: `S` can be any state.
+fn in_every_state[S](conn: Conn[S]) -> Int {
+    conn.send("hello")
+}
+
+fn main() -> Int {
+    0
+}
