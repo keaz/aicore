@@ -5,6 +5,7 @@ use aicore::ast::Attribute;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::driver::{diagnostics_pretty, has_errors};
 use aicore::ir_builder;
+use aicore::package_workflow::is_part_of_package;
 use aicore::parser;
 use aicore::project_root::{find_manifest_root, project_dir};
 use aicore::property_test_runner::run_property_tests_with_settings;
@@ -206,9 +207,12 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
 
     for entry in entries {
         let path = entry.path();
+        if !is_part_of_package(&path) {
+            continue;
+        }
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            if should_skip_dir(&path) {
+            if is_test_dir(&path) {
                 continue;
             }
             collect_aic_files_recursive(&path, out)?;
@@ -219,16 +223,10 @@ fn collect_aic_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Re
     Ok(())
 }
 
-fn should_skip_dir(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|part| part.to_str()) else {
-        return false;
-    };
-    matches!(
-        name,
-        ".git" | "target" | ".aic-cache" | ".aic-checkpoints" | ".aic-replay" | ".aic-sessions"
-        // The folders of tests and of the fixtures of `aic test`.
-            | "tests" | "run-pass" | "compile-fail" | "golden"
-    )
+/// A folder of tests or of the fixtures of `aic test`.
+fn is_test_dir(path: &Path) -> bool {
+    let name = path.file_name().and_then(|part| part.to_str());
+    matches!(name, Some("tests" | "run-pass" | "compile-fail" | "golden"))
 }
 
 fn is_aic_file(path: &Path) -> bool {

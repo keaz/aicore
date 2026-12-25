@@ -8529,9 +8529,11 @@ fn a_build_does_not_change_the_published_package() {
     // `.aic/` keeps a copy of each program, with its name. One looks like a source.
     run(&["build", "util/src/main.aic", "-o", "util/tool"]);
     run(&["build", "util/src/main.aic", "-o", "util/src/tool.aic"]);
+    let object = ["--artifact", "obj", "-o", "util/main.o"];
+    run(&[&["build", "util/src/main.aic"], &object[..]].concat());
+    // One program is next to its copy, and of one only the copy is left.
     fs::remove_file(util.join("tool")).expect("remove a program");
-    fs::remove_file(util.join("src/tool.aic")).expect("remove a program");
-    assert!(util.join(".aic").exists() && util.join("src/.aic").exists());
+    assert!(util.join(".aic").exists() && util.join("src/tool.aic").exists());
     run(&["pkg", "publish", "util", "--registry", "after"]);
 
     // The index has the checksum, so it is the same too.
@@ -8561,6 +8563,38 @@ fn a_build_does_not_change_the_published_package() {
         .filter_map(|name| Some(name.split_once('/')?.1))
         .collect();
     assert_eq!(names, ["aic.toml", "src/main.aic"]);
+
+    // A file with the name of a program and another content is no program of `aic build`.
+    fs::write(util.join("main.o"), "notes").expect("write a file");
+    run(&["pkg", "publish", "util", "--registry", "notes"]);
+    let notes = files_below(&dir.path().join("notes/packages/util/1.0.0"));
+    assert_eq!(notes.get("main.o"), Some(&b"notes".to_vec()));
+}
+
+/// The copy of a program in `.aic/` can have the name of a source file.
+#[test]
+fn coverage_and_checkpoints_leave_out_what_a_build_wrote() {
+    let dir = tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    write_pkg_project(&app, "app", "1.0.0", "app", "fn main() -> Int { 0 }");
+    let run = |args: &[&str]| {
+        let output = run_aic_in_dir(&app, args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let checkpoint = || {
+        let created = run(&["checkpoint", "create", "--project", ".", "--json"]);
+        let created: Value = serde_json::from_str(&created).expect("checkpoint json");
+        let entry = &created["checkpoint"];
+        (entry["file_count"].clone(), entry["digest"].clone())
+    };
+    let before = (run(&["coverage", "."]), checkpoint());
+    assert_eq!(before.1 .0, json!(2));
+
+    run(&["build", "src/main.aic", "-o", "tool.aic"]);
+    assert_eq!(checkpoint(), before.1);
+    fs::remove_file(app.join("tool.aic")).expect("remove a program");
+    assert_eq!((run(&["coverage", "."]), checkpoint()), before);
 }
 
 #[test]

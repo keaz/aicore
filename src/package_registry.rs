@@ -1132,7 +1132,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path) -> Result<(), Diagnostic> {
             continue;
         };
 
-        if !is_part_of_package(name) {
+        if !is_part_of_package(&src_path) {
             continue;
         }
 

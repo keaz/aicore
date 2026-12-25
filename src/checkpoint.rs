@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cli_contract::CLI_CONTRACT_VERSION;
+use crate::package_workflow::is_part_of_package;
 use crate::semantic_diff::{self, SemanticDiffReport};
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
@@ -729,12 +730,11 @@ fn collect_checkpointable_paths_from(
 
     for entry in entries {
         let path = entry.path();
-        let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+        if !is_part_of_package(&path) {
+            continue;
+        }
 
         if path.is_dir() {
-            if should_skip_dir(name) {
-                continue;
-            }
             collect_checkpointable_paths_from(root, &path, out)?;
             continue;
         }
@@ -745,13 +745,6 @@ fn collect_checkpointable_paths_from(
         }
     }
     Ok(())
-}
-
-fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        ".git" | "target" | ".aic-cache" | CHECKPOINTS_DIR_NAME
-    )
 }
 
 fn should_capture_file(path: &Path) -> bool {

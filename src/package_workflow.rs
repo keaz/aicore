@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
@@ -1303,15 +1303,15 @@ fn collect_checksum_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> any
     entries.sort_by_key(|e| e.path());
     for entry in entries {
         let path = entry.path();
+        if !is_part_of_package(&path) {
+            continue;
+        }
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
 
         if path.is_dir() {
-            if !is_part_of_package(name) {
-                continue;
-            }
             collect_checksum_files(root, &path, out)?;
             continue;
         }
@@ -1401,20 +1401,40 @@ fn replace_dir(scratch: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether an entry with this name in the folder of a package belongs to the package.
-/// The others are of git, or `aic` writes them. The checksum, a published package, an
-/// installed one and the cache have to agree on this, so all of them ask here.
-pub(crate) fn is_part_of_package(name: &str) -> bool {
-    !matches!(
+/// Whether a file or folder in the folder of a package belongs to the package. The others
+/// are of git, or `aic` writes them. The checksum, a published package, an installed one
+/// and the cache have to agree on this, so all of them ask here.
+pub fn is_part_of_package(path: &Path) -> bool {
+    let name = path.file_name().and_then(OsStr::to_str);
+    let is_other = matches!(
         name,
-        ".git"
-            | "target"
-            | ".aic"
-            | CACHE_DIR_NAME
-            | ".aic-checkpoints"
-            | ".aic-replay"
-            | ".aic-sessions"
-    )
+        Some(
+            ".git"
+                | "target"
+                | ".aic"
+                | CACHE_DIR_NAME
+                | ".aic-checkpoints"
+                | ".aic-replay"
+                | ".aic-sessions"
+        )
+    );
+    !is_other && !is_build_output(path)
+}
+
+/// Whether `aic build` wrote the file: it keeps a copy in the folder `.aic` next to it.
+fn is_build_output(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let Ok(kinds) = fs::read_dir(dir.join(".aic").join("artifacts")) else {
+        return false;
+    };
+    let Ok(content) = fs::read(path) else {
+        return false;
+    };
+    let hash = format!("{:x}", Sha256::digest(content));
+    let mut kinds = kinds.filter_map(Result::ok);
+    kinds.any(|kind| kind.path().join(&hash).join(name).is_file())
 }
 
 /// Whether `copy_tree(src, dst)` would change nothing.
@@ -1422,9 +1442,11 @@ fn is_copy_of(src: &Path, dst: &Path) -> std::io::Result<bool> {
     let names = |dir: &Path| -> std::io::Result<BTreeSet<OsString>> {
         let mut names = BTreeSet::new();
         for entry in fs::read_dir(dir)? {
-            names.insert(entry?.file_name());
+            let entry = entry?;
+            if is_part_of_package(&entry.path()) {
+                names.insert(entry.file_name());
+            }
         }
-        names.retain(|name| is_part_of_package(&name.to_string_lossy()));
         Ok(names)
     };
     let found = names(src)?;
@@ -1451,14 +1473,10 @@ fn copy_tree(src: &Path, dst: &Path) -> anyhow::Result<()> {
     entries.sort_by_key(|e| e.path());
     for entry in entries {
         let src_path = entry.path();
-        let name = src_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        if !is_part_of_package(name) {
+        if !is_part_of_package(&src_path) {
             continue;
         }
-        let dst_path = dst.join(name);
+        let dst_path = dst.join(entry.file_name());
         if src_path.is_dir() {
             copy_tree(&src_path, &dst_path)?;
         } else {
