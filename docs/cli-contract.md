@@ -282,6 +282,18 @@ Stable `test` flags include:
 - `--json`
 - `--update-golden`
 - `--check-golden`
+- `--timeout <SECONDS>` (default 60, 0 for no limit)
+
+Time limit:
+
+- `--timeout` is the most time for one run of a test program. The time of the compiler does not count.
+  A property test runs its program once for each set of values, and each run has the limit.
+- A test that takes longer is stopped and fails, also one with `#[should_panic]`. `details` says
+  `the test did not end within 60s and was stopped` and shows the start of what the program wrote.
+  For a property test it has the values too; the runner does not look for smaller ones.
+- A test that writes more than 64 MiB to one of its outputs is stopped and fails too.
+- A process that the test started and did not wait for goes on. When it keeps the output of the test open,
+  the runner waits for it until the limit; the result is the one of the test.
 
 Replay contract:
 
@@ -643,7 +655,7 @@ Generation behavior:
 - `effect-coverage` (function) emits a `run-pass` fixture that calls the function with its effects and, for a target with effects, a `compile-fail` fixture without them
 - tests of a private target cannot be in a module of their own. Without `--emit-dir` the artifact has the kind `module-tests`: test functions to add to the file in `path_hint`. With `--emit-dir` the command fails and names `pub(crate)`
 - when a test fails now, because the function breaks its own `ensures` clause, a note names the test, the clause and the arguments: change the function and not the test
-- when a target does not end after 20,000 steps of the compiler for the arguments of a test, a note names the test and the arguments: the test may run for ever
+- when a target does not end after 20,000 steps of the compiler for the arguments of a test, a note names the test and the arguments: the test may run for ever, and `aic test` stops it after its `--timeout`
 - a note names each condition that has no test, each arm that the search did not reach, and code that the compiler cannot run itself
 - `--solver` (with `boundary`) asks `z3` for arguments with which the function breaks a contract, and adds a test for each. Without `z3` the command fails with the text of `E4009`
 - a type parameter is `Int`. The command fails for a parameter that is a function, a reference that can write, or a type with a `drop` method, and for functions that are `async`, `unsafe` or `extern`
@@ -862,11 +874,13 @@ Usage:
 ```bash
 aic coverage [path]
 aic coverage [path] --check --min 80 --report target/coverage.json
+aic coverage [path] --timeout 10
 ```
 
 The command runs what `aic test` runs (attribute tests, property tests and `run-pass` fixtures) and
 reports the functions of `path` that the tests call. `path` is a file or a folder, by default the
 current folder. The tests are those of the package of `path`, or of `path` itself without a package.
+`--timeout` is the time limit of `aic test`; the calls of a test that is stopped count.
 
 JSON payload:
 

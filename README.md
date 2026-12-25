@@ -659,7 +659,7 @@ aic check <file> [--json]   # Type/effect check with structured diagnostics
 aic fmt <file>              # Deterministic formatting from IR; keeps comments
 aic build <file> -o <out>   # Compile to native binary via LLVM
 aic run <file>              # Build and execute
-aic test <dir> [--json]     # Run built-in test harness
+aic test <dir> [--json]     # Run built-in test harness (--timeout <SECONDS> per test)
 aic ir <file> --emit json   # Emit canonical IR
 aic ir-migrate <ir.json>    # Migrate legacy IR to current schema
 aic migrate <path>          # Source + IR migration planning

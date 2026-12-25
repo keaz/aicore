@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::codegen::{
@@ -17,6 +18,13 @@ use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
+
+mod run;
+
+pub(crate) use run::RunError;
+
+/// How many seconds a test program may run, when nobody says it.
+pub const DEFAULT_TIMEOUT: u64 = 60;
 
 /// The C function that a function of a test program calls first.
 const CALL_MARK: &str = "aic_test_called";
@@ -52,9 +60,35 @@ impl CallRecorder {
     }
 }
 
-pub(crate) fn frontend_options(recorder: Option<&CallRecorder>) -> FrontendOptions {
-    FrontendOptions {
-        offline: recorder.is_some_and(|recorder| recorder.offline),
+/// How `aic test` and `aic coverage` run the test programs.
+#[derive(Debug, Clone)]
+pub struct RunSettings {
+    /// Collects the functions that the programs call.
+    pub recorder: Option<CallRecorder>,
+    /// How long a program may run. `None` for as long as it wants.
+    pub time_limit: Option<Duration>,
+}
+
+impl RunSettings {
+    /// A program may run for `seconds`, or with 0 as long as it wants.
+    pub fn with_timeout(seconds: u64) -> Self {
+        Self {
+            recorder: None,
+            time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
+        }
+    }
+
+    pub(crate) fn frontend_options(&self) -> FrontendOptions {
+        let recorder = self.recorder.as_ref();
+        FrontendOptions {
+            offline: recorder.is_some_and(|recorder| recorder.offline),
+        }
+    }
+}
+
+impl Default for RunSettings {
+    fn default() -> Self {
+        Self::with_timeout(DEFAULT_TIMEOUT)
     }
 }
 
@@ -63,6 +97,7 @@ pub(crate) fn frontend_options(recorder: Option<&CallRecorder>) -> FrontendOptio
 pub(crate) struct TestProgram {
     exe: PathBuf,
     calls: Option<Calls>,
+    time_limit: Option<Duration>,
 }
 
 /// The program writes the position in `functions` of each function that it
@@ -82,11 +117,11 @@ impl TestProgram {
         source: &Path,
         work: &Path,
         name: &str,
-        recorder: Option<&CallRecorder>,
+        settings: &RunSettings,
     ) -> anyhow::Result<Self> {
         let mut lowered = front.lowered();
         let mut link = LinkOptions::default();
-        let calls = match recorder {
+        let calls = match &settings.recorder {
             Some(recorder) => {
                 let file = work.join("calls.txt");
                 let functions = mark_functions(front, source, &mut lowered);
@@ -120,7 +155,11 @@ impl TestProgram {
             ArtifactKind::Exe,
             options,
         )?;
-        Ok(Self { exe, calls })
+        Ok(Self {
+            exe,
+            calls,
+            time_limit: settings.time_limit,
+        })
     }
 
     pub(crate) fn command(&self) -> Command {
@@ -128,8 +167,8 @@ impl TestProgram {
     }
 
     /// Runs `command`, which is one of this program.
-    pub(crate) fn output(&self, command: &mut Command) -> std::io::Result<Output> {
-        let output = command.output()?;
+    pub(crate) fn output(&self, command: &mut Command) -> Result<Output, RunError> {
+        let output = run::run(command, self.time_limit);
         if let Some(calls) = &self.calls {
             // There is no file when the program called none of the functions.
             let text = fs::read_to_string(&calls.file).unwrap_or_default();
@@ -138,7 +177,7 @@ impl TestProgram {
             let mut all = calls.recorder.called.lock().expect("called functions");
             all.extend(called.cloned());
         }
-        Ok(output)
+        output
     }
 }
 

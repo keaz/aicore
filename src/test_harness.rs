@@ -10,7 +10,7 @@ use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::parser;
-use crate::test_program::{frontend_options, CallRecorder, TestProgram};
+use crate::test_program::{RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,22 +123,14 @@ pub struct ReplayMetadata {
 }
 
 pub fn run_harness(root: &Path, mode: HarnessMode) -> anyhow::Result<HarnessReport> {
-    run_harness_with_golden_mode(root, mode, GoldenMode::Legacy)
+    run_harness_with_settings(root, mode, GoldenMode::Legacy, &RunSettings::default())
 }
 
-pub fn run_harness_with_golden_mode(
+pub fn run_harness_with_settings(
     root: &Path,
     mode: HarnessMode,
     golden_mode: GoldenMode,
-) -> anyhow::Result<HarnessReport> {
-    run_harness_with_recorder(root, mode, golden_mode, None)
-}
-
-pub fn run_harness_with_recorder(
-    root: &Path,
-    mode: HarnessMode,
-    golden_mode: GoldenMode,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let root = root.to_path_buf();
     let mut files = Vec::new();
@@ -166,7 +158,7 @@ pub fn run_harness_with_recorder(
         }
 
         let result = match category.as_str() {
-            "run-pass" => run_pass_case(&file, recorder),
+            "run-pass" => run_pass_case(&file, settings),
             "compile-fail" => compile_fail_case(&file),
             "golden" => golden_case(&file, golden_mode),
             _ => continue,
@@ -215,19 +207,19 @@ fn classify(path: &Path) -> Option<String> {
     None
 }
 
-fn run_pass_case(path: &Path, recorder: Option<&CallRecorder>) -> anyhow::Result<String> {
+fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> {
     let source = fs::read_to_string(path)?;
     let expected = parse_expect_line(&source, "// expect:")
         .ok_or_else(|| anyhow::anyhow!("missing `// expect:` in {}", path.display()))?;
 
-    let front = run_frontend_with_options(path, frontend_options(recorder))?;
+    let front = run_frontend_with_options(path, settings.frontend_options())?;
     let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
     if has_errors(&diagnostics) {
         anyhow::bail!("expected run-pass but got diagnostics: {diagnostics:#?}")
     }
 
     let work = WorkDir::new("harness")?;
-    let program = TestProgram::compile(&front, path, work.path(), "run-pass-bin", recorder)?;
+    let program = TestProgram::compile(&front, path, work.path(), "run-pass-bin", settings)?;
 
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");

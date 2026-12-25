@@ -299,6 +299,7 @@
         "src/synthesize.rs",
         "src/test_harness.rs",
         "src/test_program.rs",
+        "src/test_program/run.rs",
         "src/testgen.rs",
         "src/testgen/render.rs",
         "src/testgen/search.rs",

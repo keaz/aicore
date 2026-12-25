@@ -10,7 +10,7 @@ mod coverage;
 mod profile;
 
 use aicore::api_conformance;
-use aicore::attr_test_runner::run_attribute_tests;
+use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::checkpoint;
 use aicore::cli_contract::{
     contract_json, EXIT_DIAGNOSTIC_ERROR, EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
@@ -54,7 +54,7 @@ use aicore::perf_gate::{
 };
 use aicore::project::init_project;
 use aicore::project_root::{find_project_root, project_dir};
-use aicore::property_test_runner::run_property_tests;
+use aicore::property_test_runner::run_property_tests_with_settings;
 use aicore::release_ops::{
     check_compatibility_policy, check_lts_policy, compatibility_policy,
     effective_source_date_epoch, evaluate_selfhost_compiler_mode, generate_provenance,
@@ -75,7 +75,8 @@ use aicore::suggest_contracts::{self, SuggestContractsResponse};
 use aicore::symbol_query;
 use aicore::synthesize;
 use aicore::telemetry;
-use aicore::test_harness::{run_harness_with_golden_mode, GoldenMode, HarnessMode, ReplayMetadata};
+use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode, ReplayMetadata};
+use aicore::test_program::{RunSettings, DEFAULT_TIMEOUT};
 use aicore::testgen;
 use aicore::toolchain::install_std;
 use aicore::type_names::shown_string;
@@ -289,6 +290,9 @@ enum Command {
         report: Option<PathBuf>,
         #[arg(long)]
         offline: bool,
+        /// The most seconds for each run of a test program; 0 for no limit.
+        #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
+        timeout: u64,
     },
     Metrics {
         #[arg(default_value = "src/main.aic")]
@@ -445,6 +449,9 @@ enum Command {
         update_golden: bool,
         #[arg(long, conflicts_with = "update_golden")]
         check_golden: bool,
+        /// The most seconds for each run of a test program; 0 for no limit.
+        #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
+        timeout: u64,
     },
     Testgen {
         #[arg(long, value_enum)]
@@ -1940,8 +1947,10 @@ fn run_cli() -> anyhow::Result<i32> {
             min,
             report,
             offline,
+            timeout,
         } => {
-            let report_result = coverage::build_report(&input, resolve_test_seed(None), offline);
+            let seed = resolve_test_seed(None);
+            let report_result = coverage::build_report(&input, seed, offline, timeout);
             let mut coverage_report = match report_result {
                 Ok(coverage_report) => coverage_report,
                 Err(err) => {
@@ -2854,6 +2863,7 @@ fn run_cli() -> anyhow::Result<i32> {
             json,
             update_golden,
             check_golden,
+            timeout,
         } => {
             let mut effective_path = path.clone();
             let mut effective_mode = mode;
@@ -2891,21 +2901,25 @@ fn run_cli() -> anyhow::Result<i32> {
                 replay_mock_io_capture,
             );
             let report_result = (|| -> anyhow::Result<aicore::test_harness::HarnessReport> {
-                let mut report = run_harness_with_golden_mode(
+                let settings = RunSettings::with_timeout(timeout);
+                let mut report = run_harness_with_settings(
                     &effective_path,
                     effective_mode.to_harness_mode(),
                     golden_mode,
+                    &settings,
                 )?;
                 if matches!(effective_mode, TestModeArg::All) {
-                    let attr_report = run_attribute_tests(
+                    let attr_report = run_attribute_tests_with_settings(
                         &effective_path,
                         effective_filter.as_deref(),
                         test_seed,
+                        &settings,
                     )?;
-                    let prop_report = run_property_tests(
+                    let prop_report = run_property_tests_with_settings(
                         &effective_path,
                         effective_filter.as_deref(),
                         test_seed,
+                        &settings,
                     )?;
 
                     if attr_report.total > 0 {

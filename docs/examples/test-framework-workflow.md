@@ -51,6 +51,14 @@ Anywhere else these attributes, like an unknown one (`#[tset]`), are `E1376`:
 `aic check` refuses the file, and `aic test` has a failed case
 `<file>::<attributes>`.
 
+A test may run for 60 seconds. Then `aic test` stops it, and it fails with
+`the test did not end within 60s and was stopped`. `--timeout <SECONDS>` sets
+another limit, and `--timeout 0` none. `examples/test/endless_loop.aic` shows it:
+
+```bash
+! cargo run --quiet --bin aic -- test examples/test/endless_loop.aic --timeout 2
+```
+
 ## Property tests
 
 ```aic

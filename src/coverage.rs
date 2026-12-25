@@ -2,14 +2,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use aicore::ast::Attribute;
-use aicore::attr_test_runner::run_attribute_tests_with_recorder;
+use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::driver::{diagnostics_pretty, has_errors};
 use aicore::ir_builder;
 use aicore::parser;
 use aicore::project_root::{find_manifest_root, project_dir};
-use aicore::property_test_runner::run_property_tests_with_recorder;
-use aicore::test_harness::{run_harness_with_recorder, GoldenMode, HarnessMode};
-use aicore::test_program::{declared_functions, CallRecorder, FunctionId, FunctionIds};
+use aicore::property_test_runner::run_property_tests_with_settings;
+use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode};
+use aicore::test_program::{
+    declared_functions, CallRecorder, FunctionId, FunctionIds, RunSettings,
+};
 use serde::{Deserialize, Serialize};
 
 pub const COVERAGE_REPORT_SCHEMA_VERSION: &str = "2.0";
@@ -68,7 +70,12 @@ pub struct CoverageReport {
 
 /// Runs the tests of the package of `input`, or of `input` without a package,
 /// and reports which functions of `input` they call.
-pub fn build_report(input: &Path, seed: u64, offline: bool) -> anyhow::Result<CoverageReport> {
+pub fn build_report(
+    input: &Path,
+    seed: u64,
+    offline: bool,
+    timeout: u64,
+) -> anyhow::Result<CoverageReport> {
     let mut sources = Vec::new();
     for file in collect_source_files(input)? {
         let functions = functions_of_file(&file)?;
@@ -79,7 +86,11 @@ pub fn build_report(input: &Path, seed: u64, offline: bool) -> anyhow::Result<Co
 
     let recorder = CallRecorder::new(offline);
     let root = find_manifest_root(input).unwrap_or_else(|| input.to_path_buf());
-    let tests = run_tests(project_dir(&root), seed, &recorder)?;
+    let settings = RunSettings {
+        recorder: Some(recorder.clone()),
+        ..RunSettings::with_timeout(timeout)
+    };
+    let tests = run_tests(project_dir(&root), seed, &settings)?;
     let called = recorder.called();
 
     let mut files = Vec::with_capacity(sources.len());
@@ -117,13 +128,12 @@ pub fn build_report(input: &Path, seed: u64, offline: bool) -> anyhow::Result<Co
 }
 
 /// Runs what `aic test` runs in `root`, except the fixtures that run nothing.
-fn run_tests(root: &Path, seed: u64, recorder: &CallRecorder) -> anyhow::Result<CoverageTests> {
-    let recorder = Some(recorder);
+fn run_tests(root: &Path, seed: u64, settings: &RunSettings) -> anyhow::Result<CoverageTests> {
     let golden = GoldenMode::Legacy;
     let reports = [
-        run_harness_with_recorder(root, HarnessMode::RunPass, golden, recorder)?,
-        run_attribute_tests_with_recorder(root, None, seed, recorder)?,
-        run_property_tests_with_recorder(root, None, seed, recorder)?,
+        run_harness_with_settings(root, HarnessMode::RunPass, golden, settings)?,
+        run_attribute_tests_with_settings(root, None, seed, settings)?,
+        run_property_tests_with_settings(root, None, seed, settings)?,
     ];
     let cases = reports.iter().flat_map(|report| &report.cases);
     let failed = cases.clone().filter(|case| !case.passed);

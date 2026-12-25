@@ -1,0 +1,16 @@
+module examples.test.endless_loop;
+
+/// Counts down in steps of `step`. With a step of 0 it never ends.
+fn count_down(start: Int, step: Int) -> Int {
+    let mut left = start;
+    while left > 0 {
+        left -= step;
+    };
+    left
+}
+
+// `aic test --timeout 2` stops this test after two seconds.
+#[test]
+fn test_count_down_without_a_step() -> () {
+    assert_eq(count_down(3, 0), 0);
+}

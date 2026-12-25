@@ -1003,6 +1003,7 @@ fn cli_help_snapshots_are_stable() {
         "--json",
         "--update-golden",
         "--check-golden",
+        "--timeout",
     ] {
         assert!(
             test_help_text.contains(flag),

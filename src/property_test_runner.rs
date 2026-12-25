@@ -11,6 +11,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::{Arc, Mutex};
 
 use crate::diagnostics::{Diagnostic, Severity};
@@ -19,7 +20,7 @@ use crate::effects::every_effect_clause;
 use crate::project_root::package_cache_root;
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
-use crate::test_program::{frontend_options, CallRecorder, TestProgram};
+use crate::test_program::{RunError, RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 const PROPERTY_CATEGORY: &str = "property-test";
@@ -76,11 +77,11 @@ struct PropertyBinary {
     program: TestProgram,
 }
 
-#[derive(Debug, Clone)]
-struct PropertyRunFailure {
-    status_code: Option<i32>,
-    stdout: String,
-    stderr: String,
+#[derive(Debug)]
+enum PropertyRunFailure {
+    Exited(Output),
+    /// The program did not run, or it was stopped.
+    NoResult(RunError),
 }
 
 pub fn run_property_tests(
@@ -88,14 +89,14 @@ pub fn run_property_tests(
     filter: Option<&str>,
     seed: u64,
 ) -> anyhow::Result<HarnessReport> {
-    run_property_tests_with_recorder(root, filter, seed, None)
+    run_property_tests_with_settings(root, filter, seed, &RunSettings::default())
 }
 
-pub fn run_property_tests_with_recorder(
+pub fn run_property_tests_with_settings(
     root: &Path,
     filter: Option<&str>,
     seed: u64,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
     collect_aic_files(root, &mut files)?;
@@ -152,7 +153,7 @@ pub fn run_property_tests_with_recorder(
     for _ in 0..worker_count {
         let queue = Arc::clone(&queue);
         let results = Arc::clone(&results);
-        let recorder = recorder.cloned();
+        let settings = settings.clone();
         handles.push(std::thread::spawn(move || loop {
             let next = {
                 let mut lock = queue.lock().expect("queue lock poisoned");
@@ -163,7 +164,7 @@ pub fn run_property_tests_with_recorder(
                 break;
             };
 
-            let (passed, details) = match run_property_case(&case, seed, recorder.as_ref()) {
+            let (passed, details) = match run_property_case(&case, seed, &settings) {
                 Ok(details) => (true, details),
                 Err(err) => (false, err.to_string()),
             };
@@ -223,7 +224,7 @@ pub fn run_property_tests_with_recorder(
 fn run_property_case(
     case: &PropertyCase,
     seed: u64,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<String> {
     if let Some(message) = &case.discovery_error {
         anyhow::bail!("property discovery failed: {message}");
@@ -231,7 +232,7 @@ fn run_property_case(
 
     let source = fs::read_to_string(&case.file)?;
     let transformed = transform_source_for_property_case(&source, case)?;
-    let binary = compile_property_case(&case.file, &transformed, recorder)?;
+    let binary = compile_property_case(&case.file, &transformed, settings)?;
 
     let case_seed = compute_case_seed(seed, &case.file, &case.name);
 
@@ -246,7 +247,11 @@ fn run_property_case(
             continue;
         };
         let found = run.values(&from_seed);
-        let shrunk = found.as_ref().map(|found| run.shrink(found));
+        let shrunk = match failure {
+            PropertyRunFailure::Exited(_) => found.as_ref().map(|found| run.shrink(found)),
+            // Each smaller value could take as long again.
+            PropertyRunFailure::NoResult(_) => found.clone(),
+        };
         anyhow::bail!(
             "iteration={iteration} seed={} counterexample={} shrunk={} failure={}",
             run.seed,
@@ -265,14 +270,14 @@ fn run_property_case(
 fn compile_property_case(
     file: &Path,
     transformed: &str,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<PropertyBinary> {
     let work = create_harness_temp_dir(file, "aicore-property-test")?;
 
     let test_file = work.path().join("property_case.aic");
     fs::write(&test_file, transformed)?;
 
-    let front = run_frontend_with_options(&test_file, frontend_options(recorder))?;
+    let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
     if has_errors(&front.diagnostics) {
         anyhow::bail!(
             "property test typecheck failed: {}",
@@ -280,7 +285,7 @@ fn compile_property_case(
         );
     }
 
-    let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", recorder)?;
+    let program = TestProgram::compile(&front, file, work.path(), "property-test-bin", settings)?;
 
     Ok(PropertyBinary {
         _work: work,
@@ -320,9 +325,17 @@ impl PropertyRun<'_> {
 
     fn shrink(&self, found: &PropertyValues) -> PropertyValues {
         let mut best = found.clone();
+        let mut is_stopped = false;
         let shrinker = Shrinker::new(&found.choices, |choices: &[u64]| {
+            if is_stopped {
+                return None;
+            }
             let source = choices_text(choices);
-            self.check(&source).err()?;
+            if let PropertyRunFailure::NoResult(_) = self.check(&source).err()? {
+                // This is another failure, and the next one could take as long.
+                is_stopped = true;
+                return None;
+            }
             best = self.values(&source)?;
             Some(best.choices.clone())
         });
@@ -361,16 +374,8 @@ impl PropertyRun<'_> {
 
         match self.program.output(&mut command) {
             Ok(output) if output.status.success() => Ok(output.stdout),
-            Ok(output) => Err(PropertyRunFailure {
-                status_code: output.status.code(),
-                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-            }),
-            Err(err) => Err(PropertyRunFailure {
-                status_code: None,
-                stdout: String::new(),
-                stderr: err.to_string(),
-            }),
+            Ok(output) => Err(PropertyRunFailure::Exited(output)),
+            Err(error) => Err(PropertyRunFailure::NoResult(error)),
         }
     }
 }
@@ -437,12 +442,17 @@ fn render_errors(diagnostics: &[Diagnostic]) -> String {
 }
 
 fn format_failure(failure: &PropertyRunFailure) -> String {
-    let status = failure
-        .status_code
+    let output = match failure {
+        PropertyRunFailure::Exited(output) => output,
+        PropertyRunFailure::NoResult(error) => return error.to_string(),
+    };
+    let status = output
+        .status
+        .code()
         .map(|code| code.to_string())
         .unwrap_or_else(|| "signal".to_string());
-    let stdout = truncate_text(&failure.stdout, 256);
-    let stderr = truncate_text(&failure.stderr, 256);
+    let stdout = truncate_text(&String::from_utf8_lossy(&output.stdout), 256);
+    let stderr = truncate_text(&String::from_utf8_lossy(&output.stderr), 256);
     format!("status={status} stdout={stdout:?} stderr={stderr:?}")
 }
 

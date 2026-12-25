@@ -1757,6 +1757,11 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     python3 -m json.tool "$ARTIFACT_DIR/derived_generators_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/derived_generators_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/derived_generators_report.json"
+    if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
+      echo "expected endless_loop example to fail but passed" >&2
+      exit 1
+    fi
+    grep -q 'the test did not end within 2s and was stopped' "$ARTIFACT_DIR/endless_loop_report.json"
     if "${AIC[@]}" test "examples/test" --filter "replay_failure" --seed 777 --json >"$ARTIFACT_DIR/replay_failure_report.json"; then
       echo "expected replay_failure example to fail but passed" >&2
       exit 1

@@ -4,11 +4,12 @@ Arguments:
   [PATH]  [default: .]
 
 Options:
-      --mode <MODE>  [default: all] [possible values: all, run-pass, compile-fail, golden]
-      --filter <FILTER>
-      --seed <N>
-      --replay <ID_OR_ARTIFACT>
-      --json
-      --update-golden
-      --check-golden
-  -h, --help         Print help
+      --mode <MODE>              [default: all] [possible values: all, run-pass, compile-fail, golden]
+      --filter <FILTER>          
+      --seed <N>                 
+      --replay <ID_OR_ARTIFACT>  
+      --json                     
+      --update-golden            
+      --check-golden             
+      --timeout <SECONDS>        The most seconds for each run of a test program; 0 for no limit [default: 60]
+  -h, --help                     Print help

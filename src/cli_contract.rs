@@ -172,7 +172,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "coverage",
         description: "Run the tests and report the functions that they call",
-        stable_flags: &["--check", "--min", "--report", "--offline"],
+        stable_flags: &["--check", "--min", "--report", "--offline", "--timeout"],
         output_modes: &["json"],
     },
     CommandContract {
@@ -320,6 +320,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--json",
             "--update-golden",
             "--check-golden",
+            "--timeout",
         ],
         output_modes: &["text", "json"],
     },

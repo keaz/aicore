@@ -12,7 +12,7 @@ use crate::effects::every_effect_clause;
 use crate::project_root::package_cache_root;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
-use crate::test_program::{frontend_options, CallRecorder, TestProgram};
+use crate::test_program::{RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
@@ -48,14 +48,14 @@ pub fn run_attribute_tests(
     filter: Option<&str>,
     seed: u64,
 ) -> anyhow::Result<HarnessReport> {
-    run_attribute_tests_with_recorder(root, filter, seed, None)
+    run_attribute_tests_with_settings(root, filter, seed, &RunSettings::default())
 }
 
-pub fn run_attribute_tests_with_recorder(
+pub fn run_attribute_tests_with_settings(
     root: &Path,
     filter: Option<&str>,
     seed: u64,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<HarnessReport> {
     let mut files = Vec::new();
     collect_aic_files(root, &mut files)?;
@@ -116,7 +116,7 @@ pub fn run_attribute_tests_with_recorder(
     for _ in 0..worker_count {
         let queue = Arc::clone(&queue);
         let results = Arc::clone(&results);
-        let recorder = recorder.cloned();
+        let settings = settings.clone();
         handles.push(std::thread::spawn(move || loop {
             let next = {
                 let mut lock = queue.lock().expect("queue lock poisoned");
@@ -127,7 +127,7 @@ pub fn run_attribute_tests_with_recorder(
                 break;
             };
 
-            let (passed, details) = match run_attribute_case(&case, seed, recorder.as_ref()) {
+            let (passed, details) = match run_attribute_case(&case, seed, &settings) {
                 Ok(details) => (true, details),
                 Err(err) => (false, err.to_string()),
             };
@@ -204,7 +204,7 @@ fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase>
 fn run_attribute_case(
     case: &AttributeTestCase,
     seed: u64,
-    recorder: Option<&CallRecorder>,
+    settings: &RunSettings,
 ) -> anyhow::Result<String> {
     if !case.attribute_errors.is_empty() {
         anyhow::bail!("{}", diagnostics_pretty(&case.attribute_errors));
@@ -221,13 +221,13 @@ fn run_attribute_case(
     let test_file = work.path().join("test_case.aic");
     fs::write(&test_file, transformed)?;
 
-    let front = run_frontend_with_options(&test_file, frontend_options(recorder))?;
+    let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
 
     if has_errors(&front.diagnostics) {
         anyhow::bail!("attribute test typecheck failed: {:#?}", front.diagnostics);
     }
 
-    let program = TestProgram::compile(&front, &case.file, work.path(), "attr-test-bin", recorder)?;
+    let program = TestProgram::compile(&front, &case.file, work.path(), "attr-test-bin", settings)?;
 
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");

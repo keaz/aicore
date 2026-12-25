@@ -94,6 +94,7 @@ examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E200
 examples/e7/property_framework/properties.aic E1218 # checked by `aic test examples/e7/property_framework`
 examples/e7/scaffold_examples/tests/generated_tests.aic E1218 # checked by `aic test examples/e7/scaffold_examples`
 examples/e7/task_cli_tooling/tests/task_cli_tests.aic E1218,E4003 # `aic test` file of the task_cli_tooling project
+examples/test/endless_loop.aic E1218 # `aic test` time limit demonstration
 examples/test/mock_io.aic E1218 # `aic test` mock I/O demonstration
 examples/test/mock_isolation_violation.aic E1218 # `aic test` mock isolation failure demonstration
 examples/test/replay_failure.aic E1218 # `aic test` replay failure demonstration
