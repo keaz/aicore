@@ -37,7 +37,7 @@ impl Drop[Session] {
 }
 
 // Nobody thought of an order for zero people.
-fn share(request: Request) -> ResponseView {
+fn share(request: Request) -> ResponseView effects { io } capabilities { io } {
     let parts = string.split(request.path, "/");
     let session = Session { people: string.parse_int(parts[2]).unwrap_or(1) };
     text_response(200, f"{100 / session.people} for each")
@@ -45,7 +45,7 @@ fn share(request: Request) -> ResponseView {
 
 // One client after the other. A real server gives each connection to a task, see
 // `benchmarks/memory/soak_server.aic`.
-fn serve(listener: TcpListener, connections: Int) -> Int effects { net } capabilities { net } {
+fn serve(listener: TcpListener, connections: Int) -> Int effects { io, net } capabilities { io, net } {
     let mut answered = 0;
     for _ in 0..connections {
         let Ok(connection) = accept(listener, TIMEOUT_MS) else { break; };

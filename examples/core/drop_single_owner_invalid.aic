@@ -25,7 +25,7 @@ struct Desk {
     lease: Lease,
 }
 
-fn archive(lease: Lease) -> Int {
+fn archive(lease: Lease) -> Int effects { io } capabilities { io } {
     let kept = vec.vec_of(lease);
     kept.len
 }
@@ -36,7 +36,7 @@ fn after_a_new_owner() -> Int {
     first.id + second.id // E1277: `second` owns the lease
 }
 
-fn after_a_branch(done: Bool) -> Int {
+fn after_a_branch(done: Bool) -> Int effects { io } capabilities { io } {
     let lease = Lease {id: 2};
     let archived = if done {
         archive(lease)
@@ -46,7 +46,7 @@ fn after_a_branch(done: Bool) -> Int {
     archived + lease.id // E1277: `lease` moved on one of the branches
 }
 
-fn in_a_loop() -> Int {
+fn in_a_loop() -> Int effects { io } capabilities { io } {
     let lease = Lease {id: 3};
     let mut total = 0;
     while total < 3 {
@@ -61,6 +61,6 @@ fn because_of_a_part() -> Int {
     desk.number + moved.number // E1277: `lease` in `desk` has the `drop` method
 }
 
-fn main() -> Int {
+fn main() -> Int effects { io } capabilities { io } {
     after_a_new_owner() + after_a_branch(true) + in_a_loop() + because_of_a_part()
 }

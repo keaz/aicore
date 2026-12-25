@@ -61,7 +61,7 @@ fn archive(lease: Lease) -> Int effects { io } capabilities { io } {
 }
 
 // The lease moves out on one branch. On the other one it is dropped here.
-fn renew(id: Int, valid: Bool) -> Option[Lease] {
+fn renew(id: Int, valid: Bool) -> Option[Lease] effects { io } capabilities { io } {
     let lease = Lease {id: id};
     if valid {
         Some(lease)

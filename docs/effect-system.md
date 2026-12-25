@@ -62,7 +62,7 @@ Diagnostics:
 - `E2009`: missing capability authority for declared/transitive effects.
 - `E2010`: `extern` declaration without an `effects { ... }` clause (callers inherit extern effects; see `docs/reference/effects.md`).
 - `E2012`..`E2015`: a `total fn` breaks a totality rule (see `docs/reference/effects.md`).
-- `E2016`..`E2020`: effects in function types and effect variables (see `docs/reference/effects.md`).
+- `E2016`..`E2020`: effects in function types, effect variables, and the effects of `drop` methods that a `dyn` value would hide (see `docs/reference/effects.md`).
 - `E2021`..`E2024`: a wrong `effect` declaration, a name of the language, an effect that callers cannot name, and one that no function has.
 
 Examples:
@@ -71,4 +71,5 @@ Examples:
 - Invalid capability usage: `examples/verify/capability_missing_invalid.aic`
 - Invalid protocol usage: `examples/verify/file_protocol_invalid.aic`
 - Effects in function types: `examples/core/effect_polymorphism.aic` (valid) and `examples/core/effect_polymorphism_invalid.aic` (the errors)
+- Effects of `drop` methods: `examples/core/drop_effects.aic` (valid) and `examples/core/drop_effects_invalid.aic` (the errors)
 - Extern effects: `examples/core/extern_effects.aic` (valid) and `examples/core/extern_effects_pure_caller_invalid.aic` (`E2001`)

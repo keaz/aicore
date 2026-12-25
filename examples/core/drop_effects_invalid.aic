@@ -1,0 +1,76 @@
+module examples.core.drop_effects_invalid;
+
+// The errors about the effects of `drop` methods (VERIFY-T6, #492). `aic check`
+// reports each marked line.
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+trait Named {
+    fn number(self: Self) -> Int;
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_int(self.id);
+    }
+}
+
+impl Named[Lease] {
+    fn number(self: Lease) -> Int {
+        self.id
+    }
+}
+
+struct Pair {
+    first: Lease,
+    second: Lease,
+}
+
+fn local() -> Int {
+    let lease = Lease {id: 1}; // E2001: `lease` goes away here
+    lease.id
+}
+
+fn first() -> Lease {
+    let pair = Pair {first: Lease {id: 1}, second: Lease {id: 2}}; // E2001: the second lease goes away
+    pair.first
+}
+
+fn renew(lease: Lease) -> Lease {
+    let mut current = lease;
+    current = Lease {id: 2}; // E2001: the old lease goes away
+    current
+}
+
+fn swallow[T](value: T) -> Int {
+    let kept = [value];
+    kept.len()
+}
+
+fn with_a_lease(lease: Lease) -> Int {
+    swallow(lease) // E2001: `swallow` lets the lease go
+}
+
+fn call(f: Fn() -> Int) -> Int {
+    f()
+}
+
+fn in_a_closure(lease: Lease) -> Int {
+    call(|| lease.id) // E2016: the closure owns the lease
+}
+
+fn hide(lease: Lease) -> dyn Named {
+    lease // E2018: no method of `Named` has the effect `io`
+}
+
+fn main() -> Int {
+    0
+}

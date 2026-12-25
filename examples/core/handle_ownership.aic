@@ -38,12 +38,12 @@ fn visit(s: Session, page: String) -> Int {
 
 // Keeps the session in a vector: it takes the session over and closes it when
 // it returns.
-fn archive(s: Session) -> Int {
+fn archive(s: Session) -> Int effects { io } capabilities { io } {
     let kept = vec.vec_of(s);
     kept.len
 }
 
-// The result moves out to the caller. The other session closes here.
+// The result moves out to the caller, who still owns the other session.
 fn newest(p: Pair) -> Session {
     p.right
 }

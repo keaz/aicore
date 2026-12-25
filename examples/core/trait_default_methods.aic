@@ -117,7 +117,8 @@ trait Drop[T] {
 
 trait Resource[T] {
     fn key(&self) -> Int;
-    fn keep_if(self: T, wanted: Bool) -> Option[T] {
+    // Without `wanted`, the `drop` method of the value runs here.
+    fn keep_if(self: T, wanted: Bool) -> Option[T] effects { io } capabilities { io } {
         if wanted {
             Some(self)
         } else {

@@ -36,6 +36,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - duplicate capability names are rejected
   - accepted capability sets are sorted deterministically
 - Direct-call rule: callee declared effects must be a subset of caller declared effects. For a function value they are in [its type](#effects-in-function-types).
+- Drop rule: a function needs the effects of the `drop` methods that run in it, see [Effects of `drop` methods](#effects-of-drop-methods).
 - Trait rule: a method of an `impl` can have fewer effects than the method of the trait, but not more (`E1108`). Which of the two sets a call needs is in [Default method bodies](./generics.md#default-method-bodies).
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
 - Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`). A method needs the effects, but no `capabilities`: only free functions and the default bodies of trait methods are checked for them.
@@ -46,7 +47,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - A call that closes, joins or consumes a handle is the last use of it. A use afterwards is `E1277`:
   - `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_channel`, `file_close`, `wait` and the other closing functions take them over
   - `Sender[T]`, `Receiver[T]` and `Task[T]` are shared, and `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get; see [Ownership of resource handles](./memory.md#ownership-of-resource-handles)
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), and `E2021`..`E2024` for [declared effects](#declared-effects).
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types) and [of `drop` methods](#effects-of-drop-methods), and `E2021`..`E2024` for [declared effects](#declared-effects).
 
 ## Declared effects
 
@@ -196,6 +197,79 @@ fn main() -> Int effects { io } capabilities { io } {
 `iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
 
 `examples/core/effect_polymorphism.aic` runs, and `examples/core/effect_polymorphism_invalid.aic` shows the errors.
+
+## Effects of `drop` methods
+
+No call in the program names a [`drop` method](memory.md#ownership-of-resource-handles). The owner of the value runs it, so **a function needs the effects of every `drop` method that runs in it** (#492). `E2001` stands at the place, with the name of the variable and the type that has the method:
+
+```aic error=E2001
+import std.io;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Lease { id: Int }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.id) }
+}
+
+fn quiet() -> Int {
+    let g = Lease { id: 1 };    // 'g' goes away in 'quiet', and the `drop` method of 'Lease' requires `io`
+    g.id
+}
+
+fn main() -> Int { quiet() - 1 }
+```
+
+A clause solves it, as for a call: `fn quiet() -> Int effects { io } capabilities { io }`. The other way is to give the value away, for example as the result.
+
+| In the function | Does it run `drop`? |
+|---|---|
+| `fn desk(l: Lease) -> Int { l.id }` reads a parameter | No, the caller keeps the value. |
+| `let g = l;` or `Some(l)` for a parameter `l`, and the function only reads the result | No, that is a second name for the value of the caller. |
+| `let v = [l];`, `vec.push(v, l)`, or anything else that [takes the parameter over](memory.md#ownership-of-resource-handles) | Yes, when nothing takes `v` over. |
+| `fn make() -> Lease { Lease { id: 1 } }` returns the value | No, the caller gets it. |
+| A local that nothing takes over, `let _ = make();`, `make().id` | Yes. |
+| `slot = make();` | Yes, for the old value, unless it moved before. |
+| `let p = make_pair(); p.a` as the result | Yes, for the other parts of `p`. |
+| `fn first(p: Pair) -> Lease { p.a }` | No, the caller keeps the other parts of `p`. |
+| `for l in v { .. }` | Yes, for the items that the body does not give away. |
+| `if keep { Some(l) } else { None }` | Yes, on the path that does not keep `l`. |
+| `Ok(pair(make(), read()?))` | Yes, for the value of `make()` when `read()` fails. `let n = read()?; Ok(pair(make(), n))` runs none. |
+| `async fn desk(l: Lease) -> Int { l.id }` | Yes, an `async fn` owns its parameters. |
+
+- **The parts of a value count**: a field, a payload, an element, and what an `Option`, a `Vec`, a `Box`, a lock, a task or the receiver of a channel has inside.
+- **The method of the `impl` counts**, not the one of the trait. An `impl` can have [fewer effects than its trait](#semantics-and-rules).
+- **Behind a type parameter the caller needs the effects.** `fn swallow[T](x: T) -> Int { let kept = [x]; kept.len() }` needs none, because `T` has none. The compiler knows that the function lets a `T` go, so a call with a `Lease` needs `io`. The same holds for `S::Item` of a type parameter `S`, and for functions of `std` such as `vec.clear`.
+- **A method of a trait stands for all its implementations.** With `d: dyn Shelf` or `[T: Shelf]`, the caller gives an argument away when one of them takes it over. Where another one only reads it, the value goes away after the call, so the caller needs the effects.
+- **A default body has its clause in the trait.** An `impl` that inherits the method cannot add effects, so `E2001` stands at the `impl` and names the method of the trait.
+- **A `total` function** cannot let a value go when its `drop` method has `panic` or `diverge` (`E2012`).
+- **A panic does not count.** It releases everything on its way and can come from nearly every line.
+- **A handle of `std` does not count.** The end of a `FileHandle` closes it without an effect, as the end of a `String` releases its memory. Only written `drop` methods count.
+
+**A function value and a `dyn` value hide the type of what they own**, so their own types show the effects:
+
+- A closure that owns a value has the effects of its `drop` method, also when its body does not use them. `Fn() -> Int` does not take such a closure (`E2016`).
+- A named function that is used as a value owns its arguments, also the ones that it only reads. So `desk` of the table has the type `Fn(Lease) -> Int effects { io }` in `Some(make()).map(desk)`, although a call `desk(l)` needs no effect.
+- A value can become a `dyn` value only when a method of the trait, or of one of its supertraits, declares the effects of its `drop` method. Otherwise it is `E2018`.
+
+```aic error=E2018
+import std.io;
+
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Named { fn id(self: Self) -> Int; }
+struct Lease { number: Int }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.number) }
+}
+impl Named[Lease] { fn id(self: Lease) -> Int { self.number } }
+
+fn hide(l: Lease) -> dyn Named { l }    // nothing in `dyn Named` says that its end needs `io`
+
+fn main() -> Int { 0 }
+```
+
+**Limit:** a function that gets such a function value or `dyn` value, never calls it and lets it go runs the `drop` method without the effect in its own clause. The effect is in the type of its parameter then. To need it in the clause too would be wrong for nearly every function with a callback.
+
+`examples/core/drop_effects.aic` runs, and `examples/core/drop_effects_invalid.aic` shows the errors.
 
 ## Foreign (`extern`) functions
 

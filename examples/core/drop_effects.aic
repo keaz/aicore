@@ -1,0 +1,84 @@
+module examples.core.drop_effects;
+
+// The effects of `drop` methods (VERIFY-T6, #492). Whoever lets a value go runs its
+// `drop` method and needs the effects of the method. The rules are in
+// `docs/reference/effects.md`. The program prints 42 last.
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io };
+}
+
+// A method that shows in `dyn Named` what the end of a value can do.
+trait Named {
+    fn name(self: Self) -> String effects { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"end of lease {self.id}");
+    }
+}
+
+impl Named[Lease] {
+    fn name(self: Lease) -> String {
+        f"lease {self.id}"
+    }
+}
+
+// No effects: the function makes the value and gives it to the caller.
+fn make(id: Int) -> Lease {
+    Lease {id: id}
+}
+
+// No effects: the function only reads the value, and the caller keeps it.
+fn number(lease: Lease) -> Int {
+    lease.id
+}
+
+// No effects: both leases go back.
+fn swap(pair: (Lease, Lease)) -> (Lease, Lease) {
+    let (first, second) = pair;
+    (second, first)
+}
+
+// `io`: the old lease goes away.
+fn renew(lease: Lease) -> Lease effects { io } capabilities { io } {
+    let mut current = lease;
+    let next = make(current.id + 1);
+    current = next;
+    current
+}
+
+// No effects: a `T` has none. The call in `work` with a `Lease` needs `io`.
+fn count_with[T](items: Vec[T], last: T) -> Int {
+    let all = vec.push(items, last);
+    all.len()
+}
+
+// `io` is in the type of the result, because the closure owns the lease.
+fn reader(lease: Lease) -> (Fn() -> Int effects { io }) {
+    || lease.id
+}
+
+// `io`: the leases of its variables end here, before the caller goes on.
+fn work() -> Int effects { io } capabilities { io } {
+    let (second, first) = swap((make(1), make(2)));
+    let renewed = renew(first);
+    println_int(number(renewed) + number(second));
+    println_int(count_with([make(10)], make(11)));
+    let read = reader(make(20));
+    let named: dyn Named = make(30);
+    println_str(named.name());
+    read() + 22
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(work());
+    0
+}

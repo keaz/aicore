@@ -1808,6 +1808,20 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Never print the type string: `Diagnostic` turns it into source form, and other output uses `fn_effects::in_source_form`.
 - Verification: `tests/function_effects_tests.rs`, catalog rows `E2016`, `E2017`, `E2019` and `E2020`, `examples/core/effect_polymorphism.aic` (prints 42 last) and `examples/core/effect_polymorphism_invalid.aic`.
 
+## Effects of `drop` Methods (VERIFY-T6, #492)
+
+- Rules: `docs/reference/effects.md` ("Effects of `drop` methods"). A function needs the effects of every written `drop` that can run in it without a panic.
+- Order in the driver: check, ownership analysis, then `typecheck::drop_effects::add_drop_effects`. It does nothing in a program whose `drop` methods have no effects (`ownership::has_drop_with_effects`).
+- Finding the places: `src/ownership/drop_effects.rs` walks each function with the moves and the summaries of the ownership analysis. `Value` says whether an expression is a new value, a place, or nothing that can end. `Facts` says which `drop` methods and which type parameters a type can have inside, and `remains` leaves out the parts that moved. A change to what the ownership analysis moves, takes over or returns changes the effects too.
+- Early exits: `hold` keeps the finished operands of a call or a literal, and `release` ends that. A `?`, `return`, `break` or `continue` in a later operand lets them go (`Ending::EarlyExit`).
+- Generic functions: `Ends` has what a function lets go of its type parameters, and a call fills them in (`end_in_call`). `finished` are iterators without a next item, which can be empty (`ends_empty`). `in_methods` are values that only the implementation with a certain `self` type lets go.
+- Calls through a trait: the moves of the caller are those of all implementations together, so `left_by` adds what the implementations leave that do not take the argument.
+- Counting: when each function, closure and function value declares the effects of its places (`DropEffects::are_declared`), the first check stays, and `FirstCheck::add_calls_of` adds the calls of the `drop` methods to it. Otherwise the places go into a second check, because the effects of a closure change its type. This check repeats the result of the first one for each function where nothing changes (`FirstCheck`, `repeat_first_check`). That works only while a function depends on others by their signatures alone, so a program with errors or type holes is checked in full. New state that `check_function` leaves for a later step has to go into `FirstCheck`.
+- Speed: `TypesWithDrops` leaves out each function whose types name no type with such a `drop` method, and the body of a loop is walked again only while its state changes (`Walked`). A type can also come from an explicit type argument (`call_type_args`).
+- Errors: `E2001` for a function (`report_drop`), a help line of `E2016` for a closure or a function value (`explain_drops`), `E2018` for a `dyn` value (`check_boxed`), `E2012` for a `total` function.
+- Limits: a function that lets a closure or a `dyn` value go without a call to it needs no effect, and the value `None` of a parameter counts as a full one (`o.unwrap_or(make())`).
+- Verification: `tests/drop_effects_tests.rs` (one of the tests compares with a run), catalog row `E2018`, `examples/core/drop_effects.aic` (prints 42 last) and `examples/core/drop_effects_invalid.aic`.
+
 ## Indexing, List Literals and Std Method Syntax (SYNTAX-T8, #455)
 
 - Language surface: `v[i]`, `m[k]`, `s[i]`, `b[i]`, `[a, b, c]`, and `value.f(args)` on std collections. Rules: `docs/reference/expressions.md`.

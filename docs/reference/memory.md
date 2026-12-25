@@ -477,6 +477,7 @@ Examples: [`references.aic`](../../examples/core/references.aic), [`change_behin
   - a `Drop` impl for a handle type itself (`impl Drop[Map[String, Int]]`) works the same way: `drop` runs for the owner, and the handle is closed after it when it is still open. `Async` and `Set` cannot have one
   - every other type is `E1375`: a primitive type, `String`, `Vec`, `Option`, `Result`, a tuple, `Fn`, a `dyn` type, and the structs of `std`. Put the value into a struct of your program, `struct Owner { value: .. }`, and implement `Drop` for the struct. An alias of your struct is fine
   - only the owner runs `drop`: a call in the program is `E1374`, see [Calling `drop`](#calling-drop)
+  - a `drop` method can have effects. The function that lets the value go needs them (`E2001`), see [Effects of `drop` methods](./effects.md#effects-of-drop-methods)
 - Resource handle pattern:
 
 ```aic

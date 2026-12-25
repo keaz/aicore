@@ -42,7 +42,7 @@ impl Drop[Work] {
     }
 }
 
-fn main() -> Int {
+fn main() -> Int effects { io } capabilities { io } {
     let batch = Batch {items: [1, 2, 3]};
     batch.items.len
 }
