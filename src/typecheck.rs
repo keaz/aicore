@@ -5195,21 +5195,26 @@ impl<'a> Checker<'a> {
     fn check_capability_authority(&mut self) {
         let user_functions = self.user_function_entries();
         // An intrinsic declaration has no body and cannot list capabilities
-        // (E2121); its callers carry the authority.
-        let intrinsics = self
+        // (E2121); its callers carry the authority. The function for the contract of a
+        // trait method has no body either, and the method needs no capabilities.
+        let without_body = self
             .program
             .items
             .iter()
             .filter_map(|item| match item {
-                ir::Item::Function(func) if func.is_intrinsic => Some(func.symbol),
+                ir::Item::Function(func)
+                    if func.is_intrinsic || func.default_method == ir::DefaultMethod::Contract =>
+                {
+                    Some(func.symbol)
+                }
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
 
         for (function_name, function_key) in &user_functions {
             let symbol = self.fn_sig_for_key(function_key).and_then(|it| it.symbol);
-            let is_intrinsic = symbol.is_some_and(|it| intrinsics.contains(&it));
-            if self.is_std_function(function_key) || is_intrinsic {
+            let has_no_body = symbol.is_some_and(|it| without_body.contains(&it));
+            if self.is_std_function(function_key) || has_no_body {
                 continue;
             }
             // An extern declaration cannot hold capabilities (E1066); its

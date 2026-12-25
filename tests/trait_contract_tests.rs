@@ -304,6 +304,18 @@ fn check_and_build_give_the_same_answer() {
     }
 }
 
+/// A contract changes nothing about the effects: a method without a body needs no
+/// capabilities.
+#[test]
+fn a_contract_asks_for_no_capabilities() {
+    let source = "import std.io;
+        trait Report { fn size(self: Self) -> Int effects { io } ensures result > 0; }
+        struct One { n: Int }
+        impl Report[One] { fn size(self: One) -> Int effects { io } { print_int(self.n); 1 } }
+        fn main() -> Int { 0 }";
+    assert_eq!(errors(source), Vec::<String>::new());
+}
+
 #[test]
 fn an_impl_can_require_less_than_its_trait() {
     for (of_trait, of_impl) in [
