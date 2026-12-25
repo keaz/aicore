@@ -65,6 +65,7 @@ make init
 - `make memory-soak`
 - `make memory-speed`
 - `make agent-tasks-check`
+- `make solver-check`
 
 `make examples-check` runs `aic check` on every `*.aic` file under `examples/`
 (`scripts/ci/examples-check-all.py`). A file must pass, or be listed with the
@@ -79,6 +80,11 @@ also for the memory gates. In `scripts/ci/examples.sh`, `expect_...` starts a
 check with `in_parallel`, and `finish_jobs` waits for all of them and prints
 what failed. An example must not write a file, or listen on a port, that
 another example uses.
+
+`make solver-check` runs the tests of `aic check --solver` that need the program
+`z3` in the version that `src/contracts/solver/z3.rs` names. Without it, the last
+line of the output (and of `make ci`) says `NOT RUN`. The Linux workflow installs
+`z3` and sets `AIC_REQUIRE_Z3=1`, which makes a missing `z3` an error.
 
 `make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
 has a `main` function with `aic run --check-leaks`. It fails when a program

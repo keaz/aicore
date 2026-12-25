@@ -340,6 +340,8 @@ check_pass=(
   "examples/verify/contract_not_a_number.aic"
   "examples/verify/contract_exits.aic"
   "examples/verify/checked_calls.aic"
+  "examples/verify/solver_proofs.aic"
+  "examples/verify/solver_counterexamples.aic"
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
@@ -353,6 +355,8 @@ fmt_check_pass=(
   "examples/core/repeated_contract_clause_violation.aic"
   "examples/verify/checked_calls.aic"
   "examples/verify/checked_calls_invalid.aic"
+  "examples/verify/solver_proofs.aic"
+  "examples/verify/solver_counterexamples.aic"
   "examples/core/unit_values.aic"
   "examples/core/try_error_types.aic"
   "examples/core/try_error_type_widening_invalid.aic"
@@ -773,6 +777,8 @@ run_pass=(
   "examples/verify/method_contracts.aic"
   "examples/verify/checked_calls.aic"
   "examples/verify/contract_exits.aic"
+  "examples/verify/solver_proofs.aic"
+  "examples/verify/solver_counterexamples.aic"
 )
 run_fail=(
   "examples/contracts_abs_fail.aic:ensures failed"

@@ -189,7 +189,7 @@ total fn sum_to(n: Int) -> Int requires n >= 0 && n <= 1000 {
 Limits of the current rules, each tracked by a later roadmap item:
 
 - Recursion and other loops need a termination measure (`decreases`, VERIFY-T4, #490).
-- A call to a function with a `requires` the compiler cannot prove stays a run-time check, so total code cannot call it until call-site verification (VERIFY-T3, #489).
+- A function checks its `requires` clauses at run time, unless the compiler proves them for each argument. The check stays when `aic check --solver` proves a call, so total code cannot call such a function. An `Option` or a `Result` as the return type is another way to say that an argument is wrong.
 - In std only the `Option` and `Result` methods that take no closure are `total` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`). Collection and string functions are backed by runtime intrinsics, which cannot be marked `total`, so total code works on integers, `Bool`, `Char`, `Option`, `Result`, and user structs and enums.
 - Allocation failure and stack exhaustion still stop the program.
 

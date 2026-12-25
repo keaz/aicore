@@ -929,7 +929,7 @@ Check mode behavior:
 
 `--json`, `--sarif`, and `--show-holes` are mutually exclusive for `aic check`.
 
-`aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses.
+`aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses. In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
 
 `aic check --report-shares` adds a report of the places where a value of a data type gets a second owner (see "Ownership of data" in `docs/reference/memory.md`). It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 

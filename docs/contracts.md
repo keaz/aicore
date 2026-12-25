@@ -14,11 +14,12 @@ Pipeline:
    - proven true => compile-time discharge note
    - unknown => emit residual-obligation note and keep runtime checks
 3. Check the calls: one that always breaks a `requires` clause is a compile-time error.
-4. Lower `requires`/`ensures` to runtime asserts:
+4. With `aic check --solver`, ask the program `z3` about the clauses and calls that are still open. This removes no check.
+5. Lower `requires`/`ensures` to runtime asserts:
    - `requires` runs once at function entry
-   - `ensures` runs on every explicit `return` and implicit function exit
-5. Struct invariants are enforced on construction by rewriting struct literals through synthesized invariant-check helper constructors.
-6. Runtime assert failure calls `aic_rt_panic` with structured message text.
+   - `ensures` runs at each exit: the end of the body, each `return`, and each `?` that returns `None` or an error
+6. Struct invariants are enforced on construction by rewriting struct literals through synthesized invariant-check helper constructors.
+7. Runtime assert failure calls `aic_rt_panic` with structured message text.
 
 Diagnostics:
 
@@ -28,8 +29,10 @@ Diagnostics:
 - `E4004`: statically false struct invariant.
 - `E4005`: obligation discharged statically (note severity).
 - `E4006`: a call that always breaks a `requires` clause.
+- `E4007`, `E4008`, `E4009`: from `aic check --solver`; see [the reference](reference/contracts.md).
 
 Reference example:
 
 - `examples/verify/range_proofs.aic` (mixed discharged and residual obligations)
 - `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic` (calls against `requires`)
+- `examples/verify/solver_proofs.aic`, `examples/verify/solver_counterexamples.aic` (`aic check --solver`)

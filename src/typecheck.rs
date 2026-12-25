@@ -19103,7 +19103,7 @@ impl Checker<'_> {
                 span,
                 "its `ensures` clause is checked at run time and panics when it does not hold"
                     .to_string(),
-                "the compiler could not prove the postcondition; state it as a range the prover handles, or remove it until static verification (VERIFY-T3, #489) lands",
+                "the compiler could not prove the clause; state it as limits of an integer, or remove `total`. A proof by `aic check --solver` does not remove the check",
             );
         }
     }
@@ -19293,7 +19293,7 @@ impl Checker<'_> {
                             "'{}' checks its `requires` clause at run time and panics when the call does not satisfy it",
                             rendered
                         ),
-                        "call-site verification of `requires` comes with VERIFY-T3 (#489); until then call a total function whose `requires` the compiler proves, or remove `total`",
+                        "the check stays, also when each call is right; call a function that returns an `Option` or a `Result` instead of a `requires` clause, or remove `total`",
                     );
                 }
             }

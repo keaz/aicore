@@ -1,0 +1,27 @@
+module examples.solver_counterexamples;
+
+import std.io;
+
+// This program passes `aic check`, and `main` runs without a panic. But for other
+// arguments two contracts are not true. `aic check --solver` finds such arguments
+// and reports them as errors: `E4007` for the call and `E4008` for the result.
+
+fn average(total: Int, count: Int) -> Int requires count > 0 {
+    total / count
+}
+
+// Nobody checks that there are people.
+fn share(total: Int, people: Int) -> Int {
+    average(total, people)
+}
+
+// A `percent` above 100 makes the price negative.
+fn reduced(price: Int, percent: Int) -> Int requires price >= 0 requires percent >= 0 ensures result >= 0 {
+    price - price / 100 * percent
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(share(90, 3));
+    print_int(reduced(500, 20));
+    0
+}

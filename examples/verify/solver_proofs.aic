@@ -1,0 +1,75 @@
+module examples.solver_proofs;
+
+import std.io;
+
+// `aic check` keeps the clauses of this file as checks at run time, because they
+// need more than the limits of one value. `aic check --solver` proves them all: it
+// follows the conditions, the calls and the parts of structs and enums.
+
+struct Account {
+    balance: Int,
+    limit: Int,
+} invariant balance <= limit
+
+// Each way through the function has another reason.
+fn largest(a: Int, b: Int, c: Int) -> Int ensures result >= a && result >= b && result >= c {
+    let first = if a > b {
+        a
+    } else {
+        b
+    };
+    if first > c {
+        return first;
+    };
+    c
+}
+
+fn middle(low: Int, high: Int) -> Int requires low >= 0 requires low <= high ensures result >= low && result <= high {
+    low + (high - low) / 2
+}
+
+fn average(total: Int, count: Int) -> Int requires count > 0 {
+    total / count
+}
+
+// The condition makes the call right.
+fn average_or_zero(total: Int, count: Int) -> Int {
+    if count > 0 {
+        average(total, count)
+    } else {
+        0
+    }
+}
+
+fn first_positive(a: Option[Int], b: Int) -> Option[Int] ensures result == None || result != Some(0) {
+    match a {
+        Some(value) if value > 0 => Some(value),
+        _ => if b > 0 {
+            Some(b)
+        } else {
+            None
+        },
+    }
+}
+
+// The invariant is true for each account that this function makes.
+fn opened(first: Int, limit: Int) -> Account {
+    if first <= limit {
+        Account {balance: first, limit: limit}
+    } else {
+        Account {balance: limit, limit: limit}
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(largest(3, 9, 4));
+    print_int(middle(2, 9));
+    print_int(average_or_zero(10, 0));
+    let account = opened(50, 40);
+    print_int(account.balance);
+    match first_positive(Some(-1), 7) {
+        Some(value) => print_int(value),
+        None => print_int(0),
+    };
+    0
+}

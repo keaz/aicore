@@ -2,12 +2,13 @@
 //!
 //! The tests that need `z3` are ignored; `make solver-check` runs them.
 
+use std::path::Path;
 use std::process::Command;
 
 use aicore::contracts::check_with_solver;
 use aicore::diagnostics::Severity;
 use aicore::driver::run_frontend;
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 const FUNCTIONS: &str = r#"
 import std.io;
@@ -318,40 +319,60 @@ fn a_closure_has_no_error_for_its_calls() {
     );
 }
 
-/// Runs `aic check --solver` with a `PATH` that has only `z3` with this text, or
-/// nothing.
-fn check_with_z3(z3: Option<&str>) -> (String, Option<i32>) {
-    let dir = tempdir().expect("tempdir");
-    let path = dir.path().join("bin");
-    std::fs::create_dir(&path).expect("bin");
-    if let Some(text) = z3 {
-        let program = path.join("z3");
-        std::fs::write(&program, format!("#!/bin/sh\n{text}\n")).expect("write z3");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&program, mode).expect("mode");
-        }
+/// Says the right version when `aic` asks for it, and else reads the question.
+#[cfg(unix)]
+const READ_QUESTION: &str = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi
+while read -r line; do :; done"#;
+
+/// A program with an open `ensures` clause, in a folder of its own.
+struct Program {
+    dir: TempDir,
+}
+
+impl Program {
+    fn new() -> Self {
+        let dir = tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("bin")).expect("bin");
+        let program = Self { dir };
+        program.set_clause("result > 0");
+        program
     }
-    let file = dir.path().join("solver.aic");
-    let source = "fn f(x: Int) -> Int ensures result > 0 { x }\nfn main() -> Int { 0 }\n";
-    std::fs::write(&file, source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
-        .args(["check", "--solver"])
-        .arg(&file)
-        .env("PATH", &path)
-        .output()
-        .expect("run aic");
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    (stdout, output.status.code())
+
+    fn set_clause(&self, clause: &str) {
+        let source =
+            format!("fn f(x: Int) -> Int ensures {clause} {{ x }}\nfn main() -> Int {{ 0 }}\n");
+        std::fs::write(self.dir.path().join("main.aic"), source).expect("write source");
+    }
+
+    /// Runs `aic check --solver` with a `PATH` that has only `z3` with this text, or
+    /// nothing.
+    fn check(&self, z3: Option<&str>) -> (String, Option<i32>) {
+        let path = self.dir.path().join("bin");
+        if let Some(text) = z3 {
+            let program = path.join("z3");
+            std::fs::write(&program, format!("#!/bin/sh\n{text}\n")).expect("write z3");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(&program, mode).expect("mode");
+            }
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+            .args(["check", "--solver", "main.aic"])
+            .current_dir(self.dir.path())
+            .env("PATH", &path)
+            .output()
+            .expect("run aic");
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (stdout, output.status.code())
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn a_missing_or_different_solver_is_an_error() {
-    let version = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi"#;
-    let broken = format!("{version}\nwhile read -r line; do :; done\necho '(error \"no\")'");
+    let broken = format!("{READ_QUESTION}\necho '(error \"no\")'");
     for (z3, expected) in [
         (None, "no program `z3` in `PATH`; it must be z3 5.5.0"),
         (
@@ -363,7 +384,7 @@ fn a_missing_or_different_solver_is_an_error() {
             "`z3` gave no answer, but `(error \"no\")`",
         ),
     ] {
-        let (stdout, code) = check_with_z3(z3);
+        let (stdout, code) = Program::new().check(z3);
         let expected =
             format!("error[E4009]: `aic check --solver` cannot use the solver: {expected}");
         assert!(stdout.contains(&expected), "{stdout}");
@@ -375,14 +396,100 @@ fn a_missing_or_different_solver_is_an_error() {
 #[cfg(unix)]
 #[test]
 fn a_wrong_example_is_not_an_error() {
-    let z3 = r#"if [ "$1" = --version ]; then echo "Z3 version 5.5.0 - 64 bit"; exit; fi
-while read -r line; do :; done
-echo sat
-echo '((v0 5))'"#;
-    let (stdout, code) = check_with_z3(Some(z3));
+    let z3 = format!("{READ_QUESTION}\necho sat\necho '((v0 5))'");
+    let (stdout, code) = Program::new().check(Some(&z3));
     assert!(
         stdout.contains("a run with `x = 5` did not confirm the solver"),
         "{stdout}"
     );
     assert_eq!(code, Some(0), "{stdout}");
+}
+
+/// In a project, `z3` answers each question once. A file with an answer is not
+/// more than an answer of `z3`: a damaged one is asked again, and a run checks an
+/// example from it.
+#[cfg(unix)]
+#[test]
+fn a_project_keeps_the_answers() {
+    let program = Program::new();
+    let log = program.dir.path().join("log");
+    let z3 = format!("{READ_QUESTION}\necho >> '{}'\necho unsat", log.display());
+    let answers = program.dir.path().join(".aic-cache/solver");
+    let check = |expected: &str, questions: usize| {
+        let (stdout, code) = program.check(Some(&z3));
+        assert!(stdout.contains(expected), "{stdout}");
+        assert_eq!(code, Some(0), "{stdout}");
+        let asked = std::fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(asked.lines().count(), questions, "{stdout}");
+    };
+    let damage_answers = || {
+        let files = std::fs::read_dir(&answers).expect("answers");
+        let files = files.map(|file| file.expect("file").path());
+        let files = files.collect::<Vec<_>>();
+        assert!(!files.is_empty());
+        for file in files {
+            std::fs::write(file, "uns").expect("write answer");
+        }
+    };
+    let proof = "ensures contract for 'f' is proved by the solver";
+    // A file outside of a project has no place for the answers.
+    check(proof, 1);
+    check(proof, 2);
+    assert!(!program.dir.path().join(".aic-cache").exists());
+    let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
+    std::fs::write(program.dir.path().join("aic.toml"), manifest).expect("write manifest");
+    check(proof, 3);
+    check(proof, 3);
+    damage_answers();
+    check(proof, 4);
+    check(proof, 4);
+    program.set_clause("result > 1");
+    check(proof, 5);
+    program.set_clause("result > 0");
+    check(proof, 5);
+    std::fs::remove_dir_all(&answers).expect("remove answers");
+    let wrong = format!("{READ_QUESTION}\necho sat\necho '((v0 5))'");
+    program.check(Some(&wrong));
+    check("a run with `x = 5` did not confirm the solver", 5);
+}
+
+/// The examples say what `aic check --solver` finds, and the kept answers give the
+/// same output.
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
+fn the_examples_show_a_proof_and_a_counterexample() {
+    for (name, code, errors, proofs) in [
+        ("solver_proofs", 0, vec![], 8),
+        (
+            "solver_counterexamples",
+            1,
+            vec![
+                "error[E4007]: 'average' requires `count > 0`, but `count` is `-1` here for `total = 0` and `people = -1`",
+                "error[E4008]: 'reduced' can return a value that breaks `result >= 0`: `-1` for `price = 100` and `percent = 101`",
+            ],
+            2,
+        ),
+    ] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("examples/verify/{name}.aic"));
+        let project = tempdir().expect("tempdir");
+        std::fs::copy(example, project.path().join("main.aic")).expect("copy example");
+        let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
+        std::fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
+        let check = || {
+            let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+                .args(["check", "--solver", "main.aic"])
+                .current_dir(project.path())
+                .output()
+                .expect("run aic");
+            assert_eq!(output.status.code(), Some(code), "{name}");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let first = check();
+        assert!(project.path().join(".aic-cache/solver").exists(), "{name}");
+        assert_eq!(check(), first, "{name}");
+        let found = first.lines().filter(|it| it.starts_with("error["));
+        assert_eq!(found.collect::<Vec<_>>(), errors, "{first}");
+        let proved = first.lines().filter(|it| it.starts_with("note[E4005]"));
+        assert_eq!(proved.count(), proofs, "{first}");
+    }
 }

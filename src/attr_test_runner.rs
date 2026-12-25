@@ -9,7 +9,7 @@ use crate::driver::{
     diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput,
 };
 use crate::effects::every_effect_clause;
-use crate::project_root::find_manifest_root;
+use crate::project_root::package_cache_root;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{frontend_options, CallRecorder, TestProgram};
@@ -281,10 +281,6 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
     let base = package_cache_root(case_file).unwrap_or_else(std::env::temp_dir);
     let parent = base.join("harness").join(prefix);
     Ok(WorkDir::create_in(&parent, prefix)?)
-}
-
-fn package_cache_root(file: &Path) -> Option<PathBuf> {
-    find_manifest_root(file).map(|root| root.join(".aic-cache"))
 }
 
 fn transform_source_for_test(source: &str, test_name: &str) -> anyhow::Result<String> {

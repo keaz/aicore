@@ -9,7 +9,10 @@
 //! - There are some, and a run of the function with these arguments breaks the
 //!   clause too ([`evaluate`]): the program has an error.
 //! - In all other cases the clause stays a check at run time.
+//!
+//! In a project, `z3` answers each question once: [`Solver`] keeps the answers.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -17,6 +20,7 @@ use self::evaluate::{first_broken, Broken};
 use self::program::{Data, TypedProgram};
 use self::terms::{Answer, Example, Term};
 use self::walk::{Obligation, Questions};
+use self::z3::Solver;
 use super::intervals::{
     prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState, TypeNames,
 };
@@ -113,13 +117,15 @@ pub(super) struct BrokenExample {
 }
 
 /// Checks the contracts of `functions` that the interval verifier left open, and
-/// their calls. The error is a message about `z3`.
+/// their calls. `answers` is the folder for the answers of `z3`. The error is a
+/// message about `z3`.
 pub(super) fn check<'p>(
     program: &'p ir::Program,
     checked: &'p TypecheckOutput,
     functions: &[&'p ir::Function],
+    answers: Option<PathBuf>,
 ) -> Result<Vec<Finding<'p>>, String> {
-    z3::find()?;
+    let solver = Solver::find(answers)?;
     let types: &dyn TypeNames = &program.types;
     let is_proved = |contract: Contract, clause: &ir::Expr| {
         let func = match contract {
@@ -171,7 +177,7 @@ pub(super) fn check<'p>(
         })
     });
     let jobs = jobs.collect::<Vec<_>>();
-    let verdicts = in_parallel(&jobs, |job| job.verdict(&program));
+    let verdicts = in_parallel(&jobs, |job| job.verdict(&program, &solver));
     let findings = jobs.iter().zip(verdicts).map(|(job, verdict)| {
         Ok(Finding {
             func: job.func,
@@ -220,14 +226,14 @@ struct Job<'p, 'q> {
 }
 
 impl<'p> Job<'p, '_> {
-    fn verdict(&self, program: &TypedProgram<'p>) -> Result<Verdict, String> {
+    fn verdict(&self, program: &TypedProgram<'p>, solver: &Solver) -> Result<Verdict, String> {
         let Obligation {
             is_open, is_broken, ..
         } = *self.obligation;
         if is_open == Term::Bool(false) {
             return Ok(Verdict::Proved);
         }
-        let mut gave_up = match z3::answer(&self.terms.query(&[is_open], None))? {
+        let mut gave_up = match solver.answer(&self.terms.query(&[is_open], None))? {
             Answer::Never => return Ok(Verdict::Proved),
             answer => answer == Answer::Unknown,
         };
@@ -235,7 +241,7 @@ impl<'p> Job<'p, '_> {
         let mut unconfirmed = None;
         if !facts.contains(&Term::Bool(false)) {
             for limit in LIMITS {
-                match z3::answer(&self.terms.query(&facts, limit))? {
+                match solver.answer(&self.terms.query(&facts, limit))? {
                     Answer::Never => {}
                     Answer::Unknown => gave_up = true,
                     Answer::Example(example) => {
@@ -254,7 +260,7 @@ impl<'p> Job<'p, '_> {
         let mut needs_invariants = false;
         if unconfirmed.is_none() && !gave_up && self.invariants != Term::Bool(true) {
             let facts = self.terms.query(&facts[..2], None);
-            needs_invariants = matches!(z3::answer(&facts)?, Answer::Example(_));
+            needs_invariants = matches!(solver.answer(&facts)?, Answer::Example(_));
         }
         let unknown = self.terms.unknowns_in(is_open).next();
         Ok(Verdict::Open(match (unknown, unconfirmed) {

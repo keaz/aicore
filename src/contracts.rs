@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
 use crate::driver::{sort_diagnostics, FrontendOutput};
 use crate::ir;
 use crate::ownership::MovedParts;
+use crate::project_root::package_cache_root;
 use crate::span::Span;
 
 mod calls;
@@ -178,7 +180,8 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
             _ => {}
         }
     }
-    let findings = solver::check(&front.ir, &front.typecheck, &functions);
+    let answers = package_cache_root(Path::new(&front.file)).map(|cache| cache.join("solver"));
+    let findings = solver::check(&front.ir, &front.typecheck, &functions, answers);
     let mut diagnostics = Vec::new();
     match findings {
         Ok(findings) => {

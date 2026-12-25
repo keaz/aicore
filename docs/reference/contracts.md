@@ -163,6 +163,29 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
 
+In a project (a folder with `aic.toml`), `z3` answers each question once. The answers are in `.aic-cache/solver/`, so a second check of the same program starts no question. A question contains only what matters for its clause, so a change in one function leaves the answers for the others. You can delete the folder at any time; leave `.aic-cache/` out of version control.
+
+The answers do not depend on the computer or on time: the questions have fixed seeds and a fixed number of steps, and only one version of `z3` is right (`E4009`).
+
+Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `aic check`; with `--solver`, the first one has only proofs, and the second one has two errors.
+
+## What is proved, and what stays a check
+
+| Clause | `aic check` and `aic build` | `aic check --solver` also | At run time |
+|---|---|---|---|
+| `requires` of a function | true for each argument: `E4005`; never true: `E4001`; else `E4003` | nothing | a check when the function starts, unless the interval verifier proved the clause |
+| `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
+| `ensures` | proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
+| `invariant` | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause |
+
+Only the interval verifier removes a check, and it runs in each `aic build`. A proof by the solver never does, for these reasons:
+
+- `aic build` works without `z3`, and the same source must give the same program everywhere.
+- A proof about one call says nothing about the other callers. The check in the function is for all of them, also for calls through a function value.
+- The solver follows much more of the language than the interval verifier. If it is wrong about a rule, the program still stops at the broken clause.
+
+So a clause of a `total` function needs a proof by the interval verifier: a check that stays can panic (`E2015`).
+
 ## Diagnostic mapping
 
 - `E2002`: a contract with an effect, or one that changes a value

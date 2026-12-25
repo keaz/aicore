@@ -627,7 +627,15 @@ Notes:
 
 Notes:
 
-- **5.1** `safe_div(10, 0)` against `requires b != 0` passes `aic check` today and fails only at run time. z3 runs as a program of its own, and only with `aic check --solver`, so there is no cargo feature. A proof of the solver never removes a run-time check.
+- **5.1** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
+  - *In each `aic check` and `aic build`:* several `requires` clauses that are never true together are `E4001`, and a call that always breaks a clause is `E4006`: `safe_div(10, 0)` against `requires b != 0` passed `aic check` before and failed only at run time.
+  - *With `aic check --solver`:* the program `z3` (version 5.5.0, or `E4009`) gets the clauses and calls that are still open. A clause is proved (`E4005`), broken with an example (`E4007` for a call, `E4008` for a result or an invariant), or it stays open (`E4003`) with the reason. It knows integers, `Bool`, structs, tuples, enums, `match`, `?`, `mut` names, loops over a range, and small functions behind a call.
+  - *No false error:* the compiler runs the function with the arguments of each example before it reports it. *No lost check:* a proof by the solver removes no check at run time. The table is in `docs/reference/contracts.md`.
+  - *Wrong results found on the way, all fixed:* `ensures` was not checked when a `?` left the function; a local with the name of a parameter, constant or function changed what a clause said; `result` inside of an `if` in a clause passed `aic check` and failed to build.
+  - *Tests:* `tests/contract_proof_tests.rs` and `tests/contract_data_proof_tests.rs` compare each verdict about random functions with real runs. `make solver-check` runs the tests that need `z3`; without `z3`, its last line says `NOT RUN`.
+  - *Time* (load average about 80): a generated program with 1,500 functions, 500 `ensures` clauses and 500 calls with two `requires` clauses each: `frontend.verify` 3 ms before, 16 ms now; an example without contracts 0.15 ms before, 0.18 ms now; one with several 0.17 ms before, 0.42 ms now. `--solver` asks 2,000 questions about the generated program in 11 s, and needs 0.7 s when the answers are in `.aic-cache/solver/`.
+  - *Limits:* the solver does not know `Float`, strings, containers, bit operations, closures, `dyn`, functions with effects, and what a loop writes. It does not count on the invariant of an argument, because `json.decode_with` can make a value that breaks it. A `total` function needs a proof by the interval verifier.
+  - Codes `E4006` to `E4009`. Examples `examples/verify/checked_calls.aic`, `checked_calls_invalid.aic`, `contract_exits.aic`, `solver_proofs.aic` and `solver_counterexamples.aic`.
 - **5.2** Unblocks `total` functions from 2.3.
 - **5.6** Using a function that has effects as a value reports `E1283` today.
 - **5.7** A program declares effects of its own: `pub effect db;`. [Effects](../reference/effects.md#declared-effects) has the rules.

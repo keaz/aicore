@@ -43,6 +43,12 @@ pub fn find_manifest_root(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The directory for files that the compiler can make again, or `None` for a path
+/// outside any project.
+pub fn package_cache_root(path: &Path) -> Option<PathBuf> {
+    find_manifest_root(path).map(|root| root.join(".aic-cache"))
+}
+
 /// The directory to open for a project root: an empty root is the working
 /// directory.
 pub fn project_dir(root: &Path) -> &Path {

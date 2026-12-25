@@ -110,6 +110,25 @@ jobs:
       - name: Example runs
         run: make examples-run
 
+      # The zip of this release needs a newer glibc than the runner can have. The
+      # wheel has the same program for older systems.
+      - name: Install z3
+        env:
+          Z3_WHEEL: z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl
+          Z3_SHA256: fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/$Z3_WHEEL"
+          echo "$Z3_SHA256  $Z3_WHEEL" | sha256sum --check
+          unzip -j "$Z3_WHEEL" '*/bin/z3' -d z3
+          chmod +x z3/z3
+          echo "$RUNNER_TEMP/z3" >> "$GITHUB_PATH"
+
+      - name: Solver checks
+        env:
+          AIC_REQUIRE_Z3: "1"
+        run: make solver-check
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 

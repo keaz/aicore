@@ -9,7 +9,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::driver::{has_errors, run_frontend_with_options};
 use crate::effects::every_effect_clause;
-use crate::project_root::find_manifest_root;
+use crate::project_root::package_cache_root;
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{frontend_options, CallRecorder, TestProgram};
@@ -278,9 +278,6 @@ fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<Wor
     Ok(WorkDir::create_in(&parent, prefix)?)
 }
 
-fn package_cache_root(file: &Path) -> Option<PathBuf> {
-    find_manifest_root(file).map(|root| root.join(".aic-cache"))
-}
 fn run_property_binary(
     program: &TestProgram,
     args: &Value,
