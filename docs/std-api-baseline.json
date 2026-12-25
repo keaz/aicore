@@ -4565,6 +4565,11 @@
     {
       "module": "std.io",
       "kind": "fn",
+      "signature": "aic_io_is_terminal_intrinsic(stream: Int) -> Bool effects { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
       "signature": "aic_io_mock_reader_install_intrinsic(serialized_lines: String) -> Result[Bool, IoError] effects { io }"
     },
     {
@@ -5020,12 +5025,27 @@
     {
       "module": "std.io",
       "kind": "fn",
+      "signature": "stderr_is_terminal() -> Bool effects { io } capabilities { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
       "signature": "stderr_writer() -> Writer"
     },
     {
       "module": "std.io",
       "kind": "fn",
+      "signature": "stdin_is_terminal() -> Bool effects { io } capabilities { io }"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
       "signature": "stdin_reader() -> Reader"
+    },
+    {
+      "module": "std.io",
+      "kind": "fn",
+      "signature": "stdout_is_terminal() -> Bool effects { io } capabilities { io }"
     },
     {
       "module": "std.io",

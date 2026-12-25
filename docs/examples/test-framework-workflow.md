@@ -165,5 +165,6 @@ PY
 - Failing runs emit replay metadata (`replay_id`, artifact path, seed/time/mock profile/trace id) and persist an artifact under `.aic-replay/`.
 - Test runner sets deterministic defaults for tests (`AIC_TEST_SEED`, `AIC_TEST_TIME_MS`) and can run with mocked IO isolation (`AIC_TEST_NO_REAL_IO`, `AIC_TEST_IO_CAPTURE`).
 - In mock isolation mode, accidental real `fs`/`net`/`proc` side effects are rejected with structured diagnostics.
+- `io.stdin_is_terminal()`, `io.stdout_is_terminal()` and `io.stderr_is_terminal()` are `false` in this mode, also when a person runs `aic test` in a terminal.
 - `fs.scratch_dir()` works in this mode: it gives the test a new, empty directory that goes away at the end ([One directory only](../io-filesystem.md#one-directory-only)).
 - CI reference example: `scripts/ci/examples.sh`.

@@ -21,6 +21,7 @@ impl<'a> Generator<'a> {
             "println_bool" | "aic_io_println_bool_intrinsic" => "println_bool",
             "flush_stdout" | "aic_io_flush_stdout_intrinsic" => "flush_stdout",
             "flush_stderr" | "aic_io_flush_stderr_intrinsic" => "flush_stderr",
+            "aic_io_is_terminal_intrinsic" => "io_is_terminal",
             "aic_io_write_stdout_intrinsic" => "io_write_stdout",
             "aic_io_write_stderr_intrinsic" => "io_write_stderr",
             "aic_io_file_read_line_intrinsic" => "io_file_read_line",
@@ -90,6 +91,9 @@ impl<'a> Generator<'a> {
             "println_bool" if self.sig_matches_shape(name, &["Bool"], "()") => Some(
                 self.gen_io_bool_void_call("aic_rt_println_bool", args, "println_bool", span, fctx),
             ),
+            "io_is_terminal" if self.sig_matches_shape(name, &["Int"], "Bool") => {
+                Some(self.gen_io_is_terminal_call(args, span, fctx))
+            }
             "flush_stdout" if self.sig_matches_shape(name, &[], "()") => Some(
                 self.gen_io_flush_call("aic_rt_flush_stdout", args, "flush_stdout", span, fctx),
             ),
@@ -1009,6 +1013,44 @@ impl<'a> Generator<'a> {
         Some(Value {
             ty: LType::Unit,
             repr: None,
+        })
+    }
+
+    fn gen_io_is_terminal_call(
+        &mut self,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [stream] = args else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                "aic_io_is_terminal_intrinsic expects one argument",
+                self.file,
+                span,
+            ));
+            return None;
+        };
+        let stream = self.gen_expr(stream, fctx)?;
+        if stream.ty != LType::Int {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                "aic_io_is_terminal_intrinsic expects Int",
+                self.file,
+                args[0].span,
+            ));
+            return None;
+        }
+        let raw = self.new_temp();
+        fctx.lines.push(format!(
+            "  {raw} = call i64 @aic_rt_io_is_terminal(i64 {})",
+            stream.repr.unwrap_or_else(|| "0".to_string())
+        ));
+        let value = self.new_temp();
+        fctx.lines.push(format!("  {value} = icmp ne i64 {raw}, 0"));
+        Some(Value {
+            ty: LType::Bool,
+            repr: Some(value),
         })
     }
 

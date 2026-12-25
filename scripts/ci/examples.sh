@@ -275,6 +275,7 @@ check_pass=(
   "examples/core/capability_clause.aic"
   "examples/io/scoped_directory.aic"
   "examples/io/tls_certificate_text.aic"
+  "examples/io/terminal_prompt.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
   "examples/core/catch_panic.aic"
@@ -493,6 +494,7 @@ fmt_roundtrip=(
   "examples/core/capability_clause.aic"
   "examples/io/scoped_directory.aic"
   "examples/io/tls_certificate_text.aic"
+  "examples/io/terminal_prompt.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
   "examples/core/catch_panic.aic"
@@ -810,6 +812,7 @@ run_pass=(
   "examples/core/capability_clause.aic"
   "examples/io/scoped_directory.aic"
   "examples/io/tls_certificate_text.aic"
+  "examples/io/terminal_prompt.aic"
   "examples/core/drop_single_owner.aic"
   "examples/core/drop_on_panic.aic"
   "examples/core/catch_panic.aic"
@@ -1109,7 +1112,8 @@ expect_run_success() {
 
 check_run_success() {
   local file="$1"
-  if ! "${AIC[@]}" run "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+  # An example that reads must not wait for the person who started this script.
+  if ! "${AIC[@]}" run "$file" </dev/null >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
     echo "expected run success but failed: $file" >&2
     cat "$EXAMPLE_OUT" >&2 || true
     cat "$EXAMPLE_ERR" >&2 || true
@@ -1666,6 +1670,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/core/capability_clause.aic" "42"
     expect_run_value "examples/io/scoped_directory.aic" "42"
     expect_run_value "examples/io/tls_certificate_text.aic" "42"
+    expect_run_value "examples/io/terminal_prompt.aic" "0"
     expect_run_value "examples/core/drop_single_owner.aic" "42"
     expect_run_value "examples/core/drop_on_panic.aic" "42"
     expect_run_value "examples/core/catch_panic.aic" "42"

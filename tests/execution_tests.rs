@@ -4044,6 +4044,89 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// A pipe is no terminal, and each stream has its own answer. Python opens the
+/// pseudo-terminal, because `std` of Rust has no function for one.
+#[cfg(unix)]
+#[test]
+fn exec_streams_know_whether_they_are_a_terminal() {
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("main.aic");
+    let program = r#"
+import std.io;
+import std.vec;
+
+fn answer(is_terminal: Bool) -> String { if is_terminal { "terminal" } else { "no" } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    if io.stdin_is_terminal() { print_str("prompt> "); };
+    let input = answer(io.stdin_is_terminal());
+    let output = answer(io.stdout_is_terminal());
+    println_str(f"{input} {output} {answer(io.stderr_is_terminal())}");
+    let found = io.stdin_is_terminal() || io.stdout_is_terminal() || io.stderr_is_terminal();
+    let _ = io.install_mock_reader(io.mock_reader_from_lines(["line"]));
+    println_str(answer(io.stdin_is_terminal()));
+    if found { 10 } else { 0 }
+}
+"#;
+    std::fs::write(&source, program).expect("write source");
+    let exe = dir.path().join("main");
+    let built = Command::new(support::aic())
+        .arg("build")
+        .args([&source, Path::new("-o"), &exe])
+        .current_dir(dir.path())
+        .output()
+        .expect("build");
+    assert!(built.status.success(), "{built:?}");
+
+    let piped = Command::new(&exe)
+        .stdin(Stdio::piped())
+        .output()
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), "no no no\nno\n");
+
+    // The arguments: the redirections of the shell, and the program.
+    let terminal = r#"
+import os, pty, sys
+child, fd = pty.fork()
+if child == 0:
+    os.execvp("sh", ["sh", "-c", '"$0" ' + sys.argv[1], sys.argv[2]])
+text = b""
+while True:
+    try:
+        part = os.read(fd, 4096)
+    except OSError:
+        break
+    if not part:
+        break
+    text += part
+os.waitpid(child, 0)
+sys.stdout.write(text.decode().replace("\r\n", "\n"))
+"#;
+    let result = dir.path().join("result");
+    let in_terminal = |redirections: &str| {
+        let output = Command::new("python3")
+            .args(["-c", terminal, redirections])
+            .arg(&exe)
+            .current_dir(dir.path())
+            .output()
+            .expect("run in a pseudo-terminal");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(in_terminal(""), "prompt> terminal terminal terminal\nno\n");
+    assert_eq!(in_terminal("</dev/null"), "no terminal terminal\nno\n");
+    assert_eq!(in_terminal("2>&-"), "prompt> terminal terminal no\nno\n");
+    assert_eq!(in_terminal(">result"), "");
+    let written = std::fs::read_to_string(&result).expect("read the output");
+    assert_eq!(written, "prompt> terminal no terminal\nno\n");
+    // `aic test` runs a test without real input and output. A person can sit at the
+    // terminal then too. The program prints nothing, and the exit code has the answer.
+    assert_eq!(
+        in_terminal("; echo $?; AIC_TEST_NO_REAL_IO=1 \"$0\"; echo $?"),
+        "prompt> terminal terminal terminal\nno\n10\n0\n"
+    );
+}
+
 /// C functions stop at a zero byte. The rest of the text must not go away without an error.
 #[test]
 fn exec_a_text_with_a_zero_byte_is_never_cut() {

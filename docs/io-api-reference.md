@@ -108,6 +108,9 @@ fn print_bool(x: Bool) -> () effects { io } capabilities { io }
 fn println_bool(x: Bool) -> () effects { io } capabilities { io }
 fn flush_stdout() -> () effects { io } capabilities { io }
 fn flush_stderr() -> () effects { io } capabilities { io }
+fn stdin_is_terminal() -> Bool effects { io } capabilities { io }
+fn stdout_is_terminal() -> Bool effects { io } capabilities { io }
+fn stderr_is_terminal() -> Bool effects { io } capabilities { io }
 fn panic(message: String) -> () effects { panic }  // aborts; needs no capability
 
 fn from_fs_error(err: FsError) -> IoError
@@ -125,6 +128,7 @@ fn io_error(context: IoErrorContext) -> IoError
 Notes:
 
 - `prompt` writes the message, flushes stdout, then reads one line.
+- `stdin_is_terminal`, `stdout_is_terminal` and `stderr_is_terminal` tell a person at a terminal from a pipe, a file or `/dev/null`, so that a program prints its prompt for a person only. In `aic test` the answer is always `false`, and so it is for input from `install_mock_reader`. For WebAssembly the host answers ([LLVM backend](llvm-backend.md#webassembly-runtime-strategy---target-wasm32)). Line editing and history are not in `std`.
 - `read_char` expects a single UTF-8 scalar value from one input line.
 - Existing `Result[..., IoError]` APIs are unchanged; context chaining is opt-in via `from_*_error_with_context(...)`.
 - Context chain format is append-only and flattened as text (for example: `open config -> fs.NotFound -> io.EndOfInput -> bootstrap`).

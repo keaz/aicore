@@ -3754,6 +3754,28 @@ void aic_rt_println_bool(int64_t value) {
     }
 }
 
+/* `stream` is 0, 1 or 2, as the numbers of the system. A test without real input and output has
+ * no terminal, and neither has input that the test wrote. */
+int64_t aic_rt_io_is_terminal(int64_t stream) {
+    if (stream < 0 || stream > 2 || aic_rt_mock_no_real_io()) {
+        return 0;
+    }
+    if (stream == 0) {
+        (void)pthread_mutex_lock(&aic_rt_mock_lock);
+        aic_rt_mock_load_stdin_from_env_locked();
+        int is_written = aic_rt_mock_stdin_initialized;
+        (void)pthread_mutex_unlock(&aic_rt_mock_lock);
+        if (is_written) {
+            return 0;
+        }
+    }
+#ifdef _WIN32
+    return _isatty((int)stream) != 0;
+#else
+    return isatty((int)stream) == 1;
+#endif
+}
+
 void aic_rt_flush_stdout(void) {
     if (!aic_rt_mock_no_real_io()) {
         fflush(stdout);

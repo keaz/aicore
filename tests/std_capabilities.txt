@@ -278,6 +278,9 @@ std.io [io]
   read_line
   read_stream
   read_stream_optional
+  stderr_is_terminal
+  stdin_is_terminal
+  stdout_is_terminal
   stream_copy
   write_stderr_stream
   write_stdout_stream

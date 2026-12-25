@@ -597,6 +597,21 @@ intrinsic fn aic_io_print_bool_intrinsic(x: Bool) -> () effects { io };
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_io_println_bool_intrinsic(x: Bool) -> () effects { io };
 
+/// Tells whether a stream is a terminal: 0 is standard input, 1 the output and
+/// 2 the error output.
+///
+/// ## Example
+/// ```aic
+/// // Use `stdin_is_terminal`, `stdout_is_terminal` or `stderr_is_terminal`.
+/// ```
+///
+/// ## Effects
+/// `io`.
+///
+/// ## Errors
+/// None. The answer for another number is `false`.
+intrinsic fn aic_io_is_terminal_intrinsic(stream: Int) -> Bool effects { io };
+
 /// `aic_io_flush_stdout_intrinsic` in `std.io`.
 ///
 /// ## Example
@@ -1864,6 +1879,73 @@ fn flush_stdout() -> () effects { io } capabilities { io } {
 /// Returns module-defined error variants when the operation fails.
 fn flush_stderr() -> () effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic()
+}
+
+/// Tells whether standard input is a terminal, so that a person can type an
+/// answer. It is `false` for a pipe, a file, an empty device and a closed stream, in
+/// `aic test`, and after `install_mock_reader`.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     if io.stdin_is_terminal() { io.println_str("Type a sum:"); };
+///     0
+/// }
+/// ```
+///
+/// ## Effects
+/// `io`, with the capability `io`.
+///
+/// ## Errors
+/// None.
+fn stdin_is_terminal() -> Bool effects { io } capabilities { io } {
+    aic_io_is_terminal_intrinsic(0)
+}
+
+/// Tells whether standard output is a terminal, for example to print colors only
+/// for a person. It is `false` for a pipe, a file, an empty device and a closed
+/// stream, and in `aic test`.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+///
+/// fn heading(text: String) -> String effects { io } capabilities { io } {
+///     if io.stdout_is_terminal() { f"== {text} ==" } else { text }
+/// }
+/// ```
+///
+/// ## Effects
+/// `io`, with the capability `io`.
+///
+/// ## Errors
+/// None.
+fn stdout_is_terminal() -> Bool effects { io } capabilities { io } {
+    aic_io_is_terminal_intrinsic(1)
+}
+
+/// Tells whether the error output is a terminal, for example to show progress
+/// only to a person. It is `false` for a pipe, a file, an empty device and a closed
+/// stream, and in `aic test`.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+///
+/// fn progress(done: Int) -> () effects { io } capabilities { io } {
+///     if io.stderr_is_terminal() { io.eprint_str(f"{done} files"); };
+/// }
+/// ```
+///
+/// ## Effects
+/// `io`, with the capability `io`.
+///
+/// ## Errors
+/// None.
+fn stderr_is_terminal() -> Bool effects { io } capabilities { io } {
+    aic_io_is_terminal_intrinsic(2)
 }
 
 /// Abort execution with panic message.

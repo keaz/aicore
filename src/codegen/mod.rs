@@ -1896,6 +1896,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_io_file_write_str_intrinsic",
     "aic_io_flush_stderr_intrinsic",
     "aic_io_flush_stdout_intrinsic",
+    "aic_io_is_terminal_intrinsic",
     "aic_io_mock_reader_install_intrinsic",
     "aic_io_mock_writer_take_stderr_intrinsic",
     "aic_io_mock_writer_take_stdout_intrinsic",

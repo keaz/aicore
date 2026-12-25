@@ -1,0 +1,29 @@
+// Adds numbers. A person at a terminal gets a prompt; a pipe gets only the sum:
+//
+//     aic run examples/io/terminal_prompt.aic
+//     printf '40\n2\n' | aic run examples/io/terminal_prompt.aic
+import std.io;
+
+fn next_number(is_person: Bool) -> Option[Int] effects { io } capabilities { io } {
+    if is_person {
+        print_str("number> ");
+        flush_stdout();
+    };
+    match io.read_int() {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let is_person = io.stdin_is_terminal() && io.stdout_is_terminal();
+    if is_person {
+        println_str("Type numbers, and an empty line for the sum.");
+    };
+    let mut sum = 0;
+    while let Some(value) = next_number(is_person) {
+        sum = sum + value;
+    };
+    println_int(sum);
+    0
+}
