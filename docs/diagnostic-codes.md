@@ -15,7 +15,7 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E1085`, `E1283`, `E1292`, `E2006`, `E6007`.
+- Retired: `E1085`, `E1283`, `E1292`, `E1336`, `E2006`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
@@ -200,7 +200,7 @@ Recent core-language additions:
 - `E1333`: an argument overlaps with what the same call can change through a `RefMut` argument.
 - `E1334`: a binding goes out of scope while a reference to it is still used.
 - `E1335`: `&mut` of a part of a struct with an `invariant`, which a change through the reference would not check.
-- `E1336`: reference to the field `handle` of a file, socket, channel or another handle type of `std`.
+- `E1336` (retired): a reference to the field `handle` of a file, socket, channel or another handle type of `std`. A program cannot use the field at all now, see `E2102`.
 - `E1280`: closure parameter type must be explicit.
 - `E1281`: closure body type does not match declared closure return type.
 - `E1282`: generic function value cannot be used without specialization.
@@ -210,7 +210,7 @@ Recent core-language additions:
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
 - `E2100`: import names a module that does not resolve to any file.
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
-- `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic.
+- `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic. Also what `std` keeps for itself: a literal of a handle type (`FileHandle { handle: 0 }`), a use of its number, of the memory of a `Vec` or of a payload number, and a change of `v.len`. `aic diag apply-fixes` changes a match arm `Err(_) => FileHandle { handle: 0 }` in `main` to `Err(_) => return 1`.
 - `E2103`: module import cycle (including a module importing itself).
 - `E2104`: ambiguous name: an unqualified enum variant declared by several enums, a callable exported by several imported modules, a method that several visible traits, several bounds of a type parameter or several supertraits of a `dyn` trait have, a type, trait or constant that two imports declare, or a short module alias that several imports end in (`util` for `import a.util; import b.util;`), reported where the alias is used. The imports themselves and full-path calls (`a.util.f()`) are not ambiguous.
 - `E2105`: one module name declared by more than one file.
@@ -374,7 +374,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1333` | An argument overlaps with a `RefMut` argument. | Read the value into a variable before the call. |
 | `E1334` | A reference outlives its place. | Declare the variable before the reference, or use the value. |
 | `E1335` | `&mut` of a part of a struct with an `invariant`. | Lend the whole struct: `&mut value`. |
-| `E1336` | Reference to the field `handle` of a handle type of `std`. | Read the number first, `let id = value.handle;`, or lend the whole value: `&value`. |
+| `E1336` (retired) | Reference to the field `handle` of a handle type of `std`. | See `E2102`. |
 | `E1337` | Type arguments that grow at each step of a recursive type. | Refer to the type with the same type parameters. |
 | `E1338` | `*` on a value that is neither a `Box` nor a reference. | Remove the `*`. |
 | `E1340` | A closure with a captured `RefMut` runs in `panic.catch`. | Read the value before the closure, return the new value from it, and assign it after `catch`. A closure that only reads it can capture a `Ref`: `let value = &*r;`. |

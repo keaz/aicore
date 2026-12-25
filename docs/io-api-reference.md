@@ -169,7 +169,7 @@ struct FsMetadata {
 }
 
 struct FileHandle {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 fn exists(path: String) -> Bool effects { fs } capabilities { fs }
@@ -369,7 +369,7 @@ enum ProcError {
     UnknownProcess,
 }
 
-struct ProcHandle { handle: Int }
+struct ProcHandle { pub(crate) handle: Int }
 type ProcExitStatus = Int32
 
 struct ProcResult {
@@ -457,25 +457,34 @@ struct UdpPacket {
 }
 
 struct TcpListener {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct TcpStream {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct UdpSocket {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 trait TcpSocket[T]; // TcpListener and TcpStream
 
+struct AsyncAcceptOp {
+    pub(crate) handle: Int,
+}
+
 struct AsyncIntOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct AsyncStringOp {
-    handle: Int,
+    pub(crate) handle: Int,
+}
+
+struct AsyncAcceptSelection {
+    index: Int,
+    stream: TcpStream,
 }
 
 struct AsyncIntSelection {
@@ -539,7 +548,6 @@ fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, 
 fn tcp_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
 fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
-fn tcp_stream(handle: Int) -> TcpStream
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -582,7 +590,12 @@ fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result
 fn tcp_stream_set_recv_buffer_size_u32(stream: TcpStream, size_bytes: ByteCountU32) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net }
-fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency }
+fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
+fn async_cancel_accept(op: AsyncAcceptOp) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] effects { net, concurrency }
+fn async_wait_many_accept(ops: Vec[AsyncAcceptOp], timeout_ms: Int) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time }
+fn async_wait_any_accept(op1: AsyncAcceptOp, op2: AsyncAcceptOp, timeout_ms: Int) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time }
 fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
 fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
 fn async_tcp_recv_submit_u32(stream: TcpStream, max_bytes: ByteCountU32, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
@@ -631,7 +644,7 @@ fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), N
 Notes:
 
 - `TcpListener`, `TcpStream` and `UdpSocket` have one owner, which closes them. See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
-- `tcp_stream(handle)` makes the owner of a connection from the plain id that an async accept returns. Call it once for each id.
+- The field `handle` of these types belongs to `std` (`E2102`), and there is no function that makes a socket out of a number. A program cannot use a socket that it inherits from the process that started it.
 - The tables of files, processes, sockets and TLS streams grow as needed.
 - Runtime handle limits are configurable at process start (invalid/out-of-range values fall back to defaults):
   - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`, `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_TLS_HANDLES` (default: no fixed limit)
@@ -714,7 +727,7 @@ struct TlsConfig {
 }
 
 struct TlsStream {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct TlsAsyncIntSelection {
@@ -1056,7 +1069,7 @@ enum BufferError {
 }
 
 struct ByteBuffer {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 type BufferCapacityU32 = UInt32

@@ -649,7 +649,7 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
-Done, the issues are still open: 5.2, 5.3 and 5.6. Parts 1 and 2 of 3 are done: 5.4.
+Done, the issues are still open: 5.2, 5.3, 5.6 and 5.8. Parts 1 and 2 of 3 are done: 5.4.
 
 Notes:
 
@@ -709,6 +709,17 @@ Notes:
   - *Tools:* the fixes write the name that is right in the file and add the import; rename, hover, `aic context`, `aic doc`, `aic query --kind effect`, `aic suggest-effects`, `aic testgen` and the semantic diff know declared effects.
   - *Limit:* methods need no `capabilities`, as before; 5.9 changed that.
   - Codes `E2021` to `E2024`. Example `examples/core/user_effects/` (prints 42 last; `src/main_invalid.aic` shows the errors).
+- **5.8** Programs declare the protocol of a value, and only `std` makes handles. [Memory](../reference/memory.md#values-that-must-be-ended) has the rules.
+  - *Shared values:* `close_sender`, `close_receiver`, the joins and `cancel_task` use up the variable that they get, also through a helper function, in one branch or in a part of a struct. A use afterwards is `E1277`. The table with 63 functions behind `E2006`, which saw only a variable in the same function, is gone.
+  - *Values that must be ended:* `#[must_end(commit, rollback)]` before a struct or an enum names the methods that end a value. A path that loses one is `E2025` with the code to write, a place where nobody can check the end is `E2026` (a closure, a task, a channel, a `dyn` value), and a wrong list is `E2027`. The attribute changes no generated code.
+  - *States:* `Conn[Closed]` and `Conn[Open]` are types with their own methods. The error for a call in the wrong state names the way to the right one, and the help of `E2025` goes through the states to the end.
+  - *Closed handles:* no program can write `FileHandle { handle: 0 }`, or read, change or match the number of a handle (`E2102`). The same holds for `Vec.ptr` and `Vec.cap`, and `Vec.len` is read-only. `aic diag apply-fixes` writes `return 1` for an arm in `main`. JSON, `default`, the derives, `extern` functions, casts and intrinsics gave no handle and are tested.
+  - *Accepts:* `async_accept_submit` returns an `AsyncAcceptOp`, whose result is the `TcpStream`. Before, the result was a number, and `net.tcp_stream(number)` made a stream of any number. That function is gone.
+  - *Also closed:* the functions of `std.concurrent` that read a stored value by its number were public. A program could read a text as a `Vec` with them.
+  - *Decisions:* an error at once and no time with a warning, because each such program worked with a handle that nobody had opened. A handle that several tasks use is in an `Arc`, and one that a task gets for good goes through a channel, instead of a second name. No type of `std` has `#[must_end(..)]`, because their owners close them.
+  - *Limits:* a panic calls no method of `#[must_end(..)]`. A program cannot take over a socket that its parent process opened. A folder `std` in a project counts as a part of the library.
+  - *Tests:* `tests/must_end_tests.rs`, `tests/std_fields_tests.rs` (reads the closed types from the sources of `std`) and `tests/ownership_tests.rs`.
+  - Codes `E2025` to `E2027`; `E2006` and `E1336` are retired. Examples `examples/verify/used_up_values.aic`, `must_end.aic` and `conn_states.aic`, `examples/io/shared_listener.aic`, and `used_up_values_invalid.aic`, `must_end_invalid.aic`, `must_end_list_invalid.aic`, `conn_states_invalid.aic`, `conn_protocol_invalid.aic` and `forged_handles_invalid.aic` in `examples/verify/`.
 - **5.9** `capabilities { fs }` says that a function can use every file, and one that works on a value has only `effects { fs }`. [ADR 0003](../adr/0003-capabilities.md) has the decision, and [Effects](../reference/effects.md#capabilities) the rules.
   - *Part 1, the rule:* a function needs the clause when it uses a function that has it, also in a method, a closure, a function as a value and a `drop` method. In `std` 190 of 514 functions with effects have it. An `impl` cannot have more than its trait (`E1108`). A clause that is too large is a warning (`E2030`).
   - *Changed programs:* in `examples/` 11 working files got a clause, all by `aic diag apply-fixes`. 88 functions in 71 files have a clause that is too large now.

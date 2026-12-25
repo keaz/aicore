@@ -30,7 +30,7 @@ enum ProcError {
     UnknownProcess,
 }
 
-struct ProcHandle { handle: Int }
+struct ProcHandle { pub(crate) handle: Int }
 type ProcExitStatus = Int32
 
 struct ProcResult {

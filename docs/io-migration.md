@@ -137,10 +137,10 @@ Behavior that did not change: a copy of a value on another thread is independent
 A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the last one closes the channel or lock. See [Channels and Locks Close Themselves](io-concurrency-runtime.md#channels-and-locks-close-themselves). Every program still compiles, and a close call by hand is still correct. Three things behave differently:
 
 - **A receiver whose senders are all gone gets `Closed`.** Before, it waited for ever. The same is true for a sender without receivers.
-- **An id does not keep the object open.** A program that stores only `tx.handle` and later makes `Sender { handle: id }` from it has to store the `Sender` itself.
+- **Only a copy keeps the object open.** A program that kept the number of a channel has to keep the `Sender` itself, see [section 11](#11-only-std-makes-handles).
 - **A guard that goes out of scope gives its lock back.** Before, the lock stayed taken.
 
-`std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them. `Pool.handle` is an id without other numbers in it.
+`std.pool` no longer has the internal functions `encode_pool_handle`, `pool_request_handle`, `pool_manager_handle`, `pool_acquire_timeout_ms` and `timeout_field_base`, and `std.concurrent` no longer has `channel_handle_or_zero`. No program needs them.
 
 ### 9. Sockets, processes and routers have one owner
 
@@ -149,21 +149,21 @@ A `Sender`, `Receiver`, `Mutex[T]` or `RwLock[T]` now counts its copies, and the
 | Before | Now |
 |---|---|
 | `fn serve(listener: Int)`, `fn talk(stream: Int)` | `fn serve(listener: TcpListener)`, `fn talk(stream: TcpStream)`; UDP uses `UdpSocket` |
-| `Err(_) => 0` as the handle after a failure | `?`, `let Ok(l) = tcp_listen(addr) else { ... };`, or `Err(_) => TcpListener { handle: 0 }` |
-| `if listener > 0` | `if listener.handle > 0`, or handle the `Err` |
+| `Err(_) => 0` as the handle after a failure | `?`, or `let Ok(l) = tcp_listen(addr) else { return 1; };` |
+| `if listener > 0` | handle the `Err`: a `TcpListener` is always a listener |
 | `let b = a;`, then both names are used | use one name. `E1277` shows the place where the value moved |
-| a socket captured by the closure of a task and used outside too | read `let id = listener.handle;` before the closure and use `TcpListener { handle: id }` in it |
+| a socket captured by the closure of a task and used outside too | put it into an `Arc`: `try_arc_new(listener)`, a `try_arc_clone` for the closure, and `arc_get` on each side |
 | `for s in streams { tcp_close(s); }` | still correct: the loop takes the streams. Without it, the `Vec` closes them |
-| `async_wait_int(op, ms)` returns the accepted connection | it still returns an `Int`. Use `tcp_stream(id)` once to make the owner, or `http_server.async_accept_wait(op, ms)`, which returns a `TcpStream` |
+| `async_wait_int(op, ms)` returns the accepted connection | `async_wait_accept(op, ms)` returns it as a `TcpStream` |
 | `TcpReader { handle: h, ... }`, `reader.handle`, `WriteTcp(h)` | `TcpReader { stream: s, ... }`, `reader.stream`, `WriteTcp(s)`. The reader or writer owns the stream |
 | `byte_stream_from_tcp(h)` for every call | call it once and keep the `ByteStream`, which owns the stream |
 | `tls_connect(h, host, cfg)`, `tls_upgrade(h, host, cfg)` | the same with a `TcpStream`. The call takes it over, also when the handshake fails |
 | `let h: UInt32 = spawn(cmd)?` | `let p = spawn(cmd)?`, a `ProcHandle` |
 | `kill(h)`, then `wait(h)` | only `kill(p)`: it takes the handle over |
 | `current_pid()` returns a `ProcHandle` | it returns a `UInt32` |
-| `proc_handle_from_int`, `proc_handle_to_int` | `proc_pid_from_int` for process numbers; `p.handle` for the id of a handle |
+| `proc_handle_from_int`, `proc_handle_to_int` | `proc_pid_from_int` for process numbers. The number of a handle belongs to `std` |
 | `add(router, ...)` in a loop that goes on after an error | `add_route(router, ...)`, which leaves the router with its owner. `add` takes it over and returns it only on success |
-| `ResponseBodyWriter { conn: server, ... }` | `ResponseBodyWriter { conn: server.handle, ... }`. The writer does not own the connection |
+| `ResponseBodyWriter { conn: server, ... }` | the writer that `begin_streaming_response(server, ...)` returns. It does not own the connection |
 
 Behavior that changes without an error:
 
@@ -178,7 +178,7 @@ Behavior that changes without an error:
 `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` count their copies as channels and locks do, and the last copy ends the object. See [Tasks, Atomics and Thread-Locals End by Themselves](io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves). Every program still compiles, and joins and `close_pool` by hand are still correct. These things behave differently:
 
 - **A task that nobody joins drops its result at its end.** Before, the result and the thread stayed until the program ended. A `spawn(...)` whose result nobody uses is fine now, also in a loop.
-- **An id does not keep the object.** A program that stores only `task.handle`, `counter.handle` or `pool.handle` and makes the value from it later has to store the value itself. `Task { handle: id }` still works while an owner exists.
+- **Only a copy keeps the object.** A program that kept the number of a task, a counter or a pool has to keep the value itself, see [section 11](#11-only-std-makes-handles).
 - **A pool closes when its last `Pool` goes away.** Before, it stayed open, and its manager ran until the program ended. A function that opens a pool for others has to return the `Pool`.
 - **There can be any number of tasks, scopes, atomics and thread-locals.** Before, at most 128 tasks existed at the same time, also those that were done and not joined. A program that relied on the error `Io` to slow itself down can set `AIC_RT_LIMIT_CONC_TASKS=128`.
 - **`tl_get` of a thread-local that does not exist** ends the program with a panic. Before, it called itself for ever.
@@ -191,11 +191,36 @@ Behavior that changes without an error:
 
   | Before | Now |
   |---|---|
-  | `let id = match async_accept_submit(l, 50) { Ok(op) => op.handle, Err(_) => 0 };`, later `async_wait_int(AsyncIntOp { handle: id }, 1000)` | `let op = match async_accept_submit(l, 50) { Ok(op) => op, Err(_) => AsyncIntOp { handle: 0 } };`, later `async_wait_int(op, 1000)` |
+  | `let id = match async_accept_submit(l, 50) { Ok(op) => op.handle, Err(_) => 0 };`, later `async_wait_int(AsyncIntOp { handle: id }, 1000)` | `let Ok(op) = async_accept_submit(l, 50) else { return 1; };`, later `async_wait_accept(op, 1000)` |
 
-- **The numbers of `std.tls` are other ones.** `op.handle` of an operation of `std.tls` has a mark now, so it is 2^61 or more. A program that prints it, stores it or compares it with a fixed number sees the difference. Whether two copies name the same operation is still `a.handle == b.handle`.
 - **A future that is dropped while it waits** no longer waits for its operation.
 - **A cancelled read of a TLS stream takes no data from it.** Before, data that came at the same moment could be lost. The next `tls_recv` gets it.
+
+### 11. Only `std` makes handles
+
+A program can no longer make a handle out of a number, and it can no longer read or change the number of one (#495). Before, `TcpStream { handle: 3 }` named whatever had the number 3: a program could write to a connection of another part, or use a socket after its close. Now a literal and every use of the field are `E2102`, and the message names the functions that make such a value. This is an error at once, without a time of warnings.
+
+The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `Router`, `ByteBuffer`, `Map`, `Set`, all types of `std.concurrent` with a `handle`, the async operations, `Pool`, `PooledConn` and `ResponseBodyWriter`. `MutexGuard.value` stays open. A `Vec` keeps `ptr` and `cap` for itself, and `len` can only be read.
+
+`aic diag apply-fixes main.aic` changes an arm of a `match` in `main` from `Err(_) => TcpStream { handle: 0 }` to `Err(_) => return 1`. The rest needs a decision:
+
+| Before | Now |
+|---|---|
+| `match open_read(path) { Ok(f) => f, Err(_) => FileHandle { handle: 0 } }` in a function | `let Ok(f) = open_read(path) else { return 1; };`, or return the `Result` with `?` |
+| `fn unwrap(r: Result[FileHandle, FsError]) -> FileHandle` with a handle `0` for an error | remove it, and use `let Ok(f) = ... else` in the caller |
+| `if stream.handle > 0 { ... }` | not needed: a `TcpStream` always comes from a connection. Keep an `Option[TcpStream]` when there can be none |
+| `let id = listener.handle;` and `TcpListener { handle: id }` in a task | an `Arc`: `let shared = try_arc_new(listener)?; let mine = try_arc_clone(shared)?;`, and in the task `let Ok(listener) = arc_get(mine) else { return 0; };` |
+| `ProcHandle { handle: id }` in a task that calls `wait`, and any other call that takes the handle over | send the handle through a channel: `send(tx, process)`, and `recv(rx)` in the task |
+| `Sender { handle: tx.handle }`, and the same for a lock, task or pool | a copy: `let other = tx;` |
+| `a.handle == b.handle` | give the values a name or an index of your own |
+| `let id = async_wait_int(op, ms)?; let conn = tcp_stream(id);` after `async_accept_submit` | `let conn = async_wait_accept(op, ms)?;`. The operation is an `AsyncAcceptOp`, with `async_poll_accept`, `async_cancel_accept`, `async_wait_many_accept` and `async_wait_any_accept` |
+| `match await async_accept_submit(l, ms) { Ok(id) => tcp_stream(id), ... }` | `await async_accept_submit(l, ms)` returns the `TcpStream` |
+| `tcp_stream(3)` for a socket that the process got from the process that started it | not possible any more. Open the connection in the program |
+| `store_payload_for_channel`, `take_payload_for_channel` and the other functions of `std.concurrent` for payload numbers | `send` and `recv`. A payload that was read with another type than it was stored with was a memory error |
+| `v.len = 0`, `Vec { ptr: ..., len: ..., cap: ... }` | `vec.clear(v)`, `vec.new_vec()`, `vec.new_vec_with_capacity(n)` |
+| `&x.handle` (`E1336`, retired) | `E2102`, as every use of the field |
+
+A project with a folder `std` of its own can still use these fields there, because the folder counts as a part of the library. Tests of a module of `std` need this; other programs should not do it.
 
 ## Diagnostic Migration Map
 
@@ -203,6 +228,7 @@ Behavior that changes without an error:
 |---|---|---|
 | `E2001` | direct undeclared effect use | declare missing effects on function |
 | `E2005` | transitive undeclared effect path | declare effect at call-chain root |
+| `E2102` | a literal of a handle type, or a use of a field that belongs to `std` | see [Only `std` makes handles](#11-only-std-makes-handles) |
 | `E6001` | deprecated std API usage | move to the replacement API that the help names (`std.time.now_ms`, `std.concurrent.try_spawn`) |
 | `E6002` | std API compatibility check failure | update baseline only for intentional additive API changes |
 

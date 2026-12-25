@@ -181,7 +181,7 @@ The sections below intentionally separate `Current behavior` from `Target behavi
   - `E1277` reports the use of a value with a resource handle or a `drop` method after it, or a part of it, moved.
   - `E1278` reports moves attempted while a reference to the value is still used.
   - `E1327` reports a move out of something that keeps the value, and `E1328` a generic function that would copy such a value.
-  - `E1332` reports a reference that gets away from its place, `E1333` an argument that overlaps with a `RefMut` argument, `E1334` a place that ends before its reference, `E1335` a `&mut` that would get around an `invariant`, and `E1336` a reference to the number of a handle.
+  - `E1332` reports a reference that gets away from its place, `E1333` an argument that overlaps with a `RefMut` argument, `E1334` a place that ends before its reference, and `E1335` a `&mut` that would get around an `invariant`.
 
 ### Minimal test matrix template
 

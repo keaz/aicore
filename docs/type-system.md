@@ -35,7 +35,7 @@
   - a borrow, read, assignment, move or end of a place that conflicts with a reference that is used later is rejected (`E1263`, `E1264`, `E1265`, `E1278`, `E1334`)
   - an argument may not overlap with a `RefMut` argument of the same call (`E1333`)
   - a reference is a parameter or a local name; it cannot be stored, returned, kept by a closure, held across `await` or sent to a thread (`E1332`)
-  - `&mut` of a part of a struct with an `invariant` is rejected (`E1335`), and so is a reference to the `handle` field of a `std` handle (`E1336`)
+  - `&mut` of a part of a struct with an `invariant` is rejected (`E1335`)
   - assignment to immutable binding is rejected (`E1266`)
   - a write through a `Ref` is rejected (`E1298`)
   - borrow target must be a local variable or a part of one, also an element of a `Vec` (`E1268`)
@@ -243,7 +243,7 @@ Type-focused status:
   - Current: trait bounds are marker-only.
   - Target: trait method signatures + impl method conformance + bounded method resolution (static dispatch MVP).
 - `#137` borrow checker completeness
-  - Current: flow-sensitive borrow checks for fields, loops, closures and arguments (`E1263`-`E1269`, `E1332`-`E1336`), and flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`). References cannot be stored or returned, so a signature needs no lifetimes.
+  - Current: flow-sensitive borrow checks for fields, loops, closures and arguments (`E1263`-`E1269`, `E1332`-`E1335`), and flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`). References cannot be stored or returned, so a signature needs no lifetimes.
 - `#157` deterministic drop ordering
   - Current: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
   - A panic cleans up in the same way, from the function that panics to the closest `panic.catch`, or to the start of the task or of `main`.

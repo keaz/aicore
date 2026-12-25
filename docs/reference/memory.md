@@ -78,14 +78,19 @@ A copy that was made before (`let other = tx;`) stays valid, as the copies in ot
 
 **What you still end yourself.** Join a task when its work matters, because the program does not wait for tasks when `main` returns. No other type needs a close call. Calling one early is allowed; for a type with one owner it takes the handle over.
 
-**Second names.** A handle literal such as `TcpListener { handle: listener.handle }` makes a second name for a resource that something else owns. It never closes the resource, and it does not keep it open. Writing the field, `l.handle = id`, does the same as `l = TcpListener { handle: id }`: the old value goes, and `l` is a second name. Use one when a task works with a socket that stays with its owner:
+**Only `std` makes handles.** The number in a handle belongs to `std`. A program cannot write a literal such as `FileHandle { handle: 0 }`, and it cannot read, change or match the field: each of these is `E2102`. So every handle of a program comes from a function such as `open_read` or `tcp_listen`. After a failure there is no value to go on with: return the `Result`, or leave with `let Ok(file) = open_read(path) else { return 1; };`. The same holds for the memory of a `Vec` (`ptr`, `cap`, and a change of `len`) and for the number of a channel, lock, task or pool.
+
+**One handle in several tasks.** Put it into an `Arc`, and give each task an owner of its own:
 
 ```aic fragment
-let id = listener.handle;
-let task = try_spawn(|| -> Int { serve(TcpListener { handle: id }) })?;
+let shared = try_arc_new(listener)?;
+let mine = try_arc_clone(shared)?;
+let task = try_spawn(|| -> Int { serve(mine) })?;
 ```
 
-**When the owner goes away while another thread uses the handle,** the resource closes at once, and no operation waits for ever:
+`serve` takes an `Arc[TcpListener]`, and `let Ok(listener) = arc_get(mine) else { ... };` gives it a name for the listener, which closes when the last `Arc` goes away. The `Arc` keeps the handle, so a call that takes it over, such as `tcp_close` or `proc.wait`, is `E1327`. To hand a handle over for good, send it through a channel: `recv` returns it to the other task, which owns it then. [`examples/io/shared_listener.aic`](../../examples/io/shared_listener.aic) shows both.
+
+**When the owner goes away while an operation still waits,** for example a receive that `async_tcp_recv_submit` started, the resource closes at once, and no operation waits for ever:
 
 | Operation that waits | It returns |
 |---|---|
@@ -94,7 +99,7 @@ let task = try_spawn(|| -> Int { serve(TcpListener { handle: id }) })?;
 | `proc.wait` | the exit status: the process runs on, and the thread that waits gets the result |
 | a file operation | its result, then the file closes |
 
-Every later call through a second name fails with the error for an invalid handle (`InvalidInput` for sockets, `UnknownProcess` for processes), also when another resource has the place in the table by then. A second name can never reach a resource that was opened later.
+No operation can reach a resource that was opened later, also when it has the place of the old one in the table of the runtime.
 
 **A panic releases everything on its way.** `drop` methods run, handles close and memory goes back, see [Panics](#panics).
 
@@ -536,7 +541,7 @@ What can be lent:
 - A local name, a parameter, a constant, and a field, a tuple element, the contents of a box or an element of a `Vec` in one of them: `&x`, `&p.x`, `&t.0`, `&*b`, `&*r`, `&v[i]`, `&mut team.users[i].name`. Anything else is `E1268`: give the value a name first. An entry of a `Map` and a slice `v[a..b]` have no place of their own.
 - `&mut` needs a `let mut` binding, `self` in a `&mut self` method, or a `RefMut` (`E1267`).
 - `&mut` of a part of a struct with an `invariant` is `E1335`: an assignment and a `&mut self` call check the invariant, and a change through the reference could not. Lend the whole struct.
-- `&x.handle` for a file, socket, channel or another handle type of `std` is `E1336`. The number also tells whether `x` owns the resource. Read it first (`let id = x.handle;`), or lend `x`.
+- `&mut v.len` is `E2102`, as `v.len = 3` is: only `std` changes the length of a `Vec`. `&v.len` is fine.
 
 A borrow ends at the last use of the reference, not at the end of its scope:
 
@@ -1002,7 +1007,8 @@ These limits belong to the model. No later version is planned to remove them.
 | The signature does not show whether a function takes a parameter, so a change of the body can break its callers. | Look at the mode, see [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter). |
 | A copy that nobody meant is no error. It costs time and memory when the value changes later. | `aic check --report-shares`, and [`#[no_share]`](#no_share) where a copy would be too slow. |
 | A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
-| The compiler does not check [second names](#what-is-freed-and-when), such as `TcpListener { handle: id }`. | Use one only while the owner exists. Later calls return an error, and never reach another resource. |
+| A program cannot use a socket, file or process that it inherits from the process that started it: no function makes a handle out of a number. | Open the resource in the program, for example connect to an address that the other process passes on. |
+| A folder `std` in the project counts as a part of the standard library, so its modules can make handles. | Use such a folder only to replace or test a module of `std`. |
 | The compiler does not see what C code does. | A function called through `extern "C"` must not free its arguments or keep them. `--asan` finds many mistakes. |
 | Freed memory goes back to the allocator of the system, which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
 
@@ -1032,7 +1038,6 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1333`: an argument that overlaps with a `RefMut` argument of the same call
 - `E1334`: a place that ends while a reference to it is still used
 - `E1335`: `&mut` of a part of a struct with an `invariant`
-- `E1336`: reference to the number (`handle`) of a handle type of `std`
 - `E1340`: a closure with a captured `RefMut` runs in `panic.catch`
 - `E1341`: the closure for `panic.catch` changes a captured variable
 - `E1342`: `drop` of a trait `Drop` has a default body or another form than `fn drop(self: T) -> ();`; as a warning, `drop` is in an `impl` without the trait
@@ -1044,6 +1049,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1373`: `#[no_share]` on something that is not a function with a body
 - `E1374`: a call of the `drop` method of a `Drop` implementation
 - `E1375`: a `Drop` implementation for a type that cannot have one
+- `E2102`: a literal of a handle type of `std`, or a use of a field that belongs to `std`
 - `E2025`: a value of a type with `#[must_end(..)]` is lost before a method of the list ended it
 - `E2026`: such a value goes to a place where nobody can check its end
 - `E2027`: `#[must_end(..)]` at a wrong place, with a name that is no method that ends a value, or on a type with a `drop` method

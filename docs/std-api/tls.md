@@ -192,7 +192,7 @@ import std.bytes;
 fn main() -> Int effects { net } capabilities { net } {
     let listener = match tcp_listen("127.0.0.1:0") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let addr = match tcp_local_addr(listener) {
         Ok(v) => v,
@@ -200,11 +200,11 @@ fn main() -> Int effects { net } capabilities { net } {
     };
     let client = match tcp_connect(addr, 3000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
     let server = match tcp_accept(listener, 3000) {
         Ok(h) => h,
-        Err(_) => TcpStream { handle: 0 },
+        Err(_) => return 1,
     };
 
     // Each byte stream owns its socket and closes it at the end of `main`.
@@ -252,7 +252,7 @@ fn none_string() -> Option[String] { None() }
 fn main() -> Int effects { net } capabilities { net } {
     let listener = match tcp_listen("127.0.0.1:9443") {
         Ok(h) => h,
-        Err(_) => TcpListener { handle: 0 },
+        Err(_) => return 1,
     };
     let cfg = TlsConfig {
         verify_server: false,

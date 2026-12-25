@@ -27,25 +27,34 @@ struct UdpPacket {
 }
 
 struct TcpListener {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct TcpStream {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct UdpSocket {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 trait TcpSocket[T]; // TcpListener and TcpStream
 
+struct AsyncAcceptOp {
+    pub(crate) handle: Int,
+}
+
 struct AsyncIntOp {
-    handle: Int,
+    pub(crate) handle: Int,
 }
 
 struct AsyncStringOp {
-    handle: Int,
+    pub(crate) handle: Int,
+}
+
+struct AsyncAcceptSelection {
+    index: Int,
+    stream: TcpStream,
 }
 
 struct AsyncIntSelection {
@@ -95,7 +104,6 @@ fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, 
 fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
 fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
-fn tcp_stream(handle: Int) -> TcpStream
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net }
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }
@@ -123,7 +131,12 @@ fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result
 fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
 fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net }
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net }
-fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
+fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency }
+fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency }
+fn async_cancel_accept(op: AsyncAcceptOp) -> Result[Bool, NetError] effects { net, concurrency }
+fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] effects { net, concurrency }
+fn async_wait_many_accept(ops: Vec[AsyncAcceptOp], timeout_ms: Int) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time }
+fn async_wait_any_accept(op1: AsyncAcceptOp, op2: AsyncAcceptOp, timeout_ms: Int) -> Result[AsyncAcceptSelection, NetError] effects { net, concurrency, time }
 fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency }
 fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency }
 fn async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency }
@@ -157,7 +170,7 @@ fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabil
 ### Runtime Behavior
 
 - TCP and UDP sockets close with their owner. `tcp_close` and `udp_close` close one early and take it over.
-- `tcp_stream(handle)` makes the owner of a connection from the plain id that an async accept operation returns.
+- `async_wait_accept(op, ms)` returns the connection of an async accept as a `TcpStream`. There is no function that makes a socket out of a number.
 - Runtime handle ceilings are process-start configurable:
   - `AIC_RT_LIMIT_FS_FILES`, `AIC_RT_LIMIT_PROC_HANDLES`
   - `AIC_RT_LIMIT_NET_HANDLES`, `AIC_RT_LIMIT_NET_ASYNC_OPS`, `AIC_RT_LIMIT_NET_ASYNC_QUEUE`, `AIC_RT_LIMIT_NET_ASYNC_WORKERS`

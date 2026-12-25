@@ -29,15 +29,8 @@ Prefer handle APIs for multi-line workflows.
 ```aic
 import std.fs;
 
-fn unwrap_handle(v: Result[FileHandle, FsError]) -> FileHandle {
-    match v {
-        Ok(handle) => handle,
-        Err(_) => FileHandle { handle: 0 },
-    }
-}
-
 fn process() -> Int effects { fs } capabilities { fs } {
-    let reader = unwrap_handle(open_read("in.txt"));
+    let Ok(reader) = open_read("in.txt") else { return 1; };
     let first = file_read_line(reader);
     let _line = first;
     let _closed = file_close(reader);

@@ -73,7 +73,8 @@ Treat error enums as control-flow boundaries, not exceptions.
 
 - Close every `FileHandle` with `file_close`.
 - Sockets, listeners, TLS streams and routers close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
-- Give a task its own stream by moving it into the closure. For a listener that several tasks use, keep the owner and give each task a second name: `TcpListener { handle: id }`.
+- Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.aic`). When the task has to close the socket or wait for a process, send the value to it through a channel.
+- A program cannot make a handle (`FileHandle { handle: 0 }`) or read its number: `E2102`. After a failure, return the `Result`, or leave with `let Ok(file) = open_read(path) else { return 1; };`.
 - Use `default_tls_config()` unless a ticket explicitly requires unsafe override mode.
 - Unsafe override mode must be explicit via `unsafe_insecure_tls_config(...)` and is auditable via `AIC_TLS_POLICY_UNSAFE` warning output.
 - A `ProcHandle` that goes away lets the process run on. Call `wait` for the exit status or `kill` to stop it. Both take the handle over, so call only one of them.

@@ -90,7 +90,7 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 
     let pool: Pool[Conn] = match pool_result {
         Ok(p) => p,
-        Err(_) => Pool { handle: 0 },
+        Err(_) => return 1,
     };
 
     let acquired: Result[PooledConn[Conn], PoolError] = acquire(pool);
@@ -141,8 +141,8 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
 
 ## Channel Usage
 
-- A pool has a manager task. `Pool.handle` is the id of a lock that holds the request
-  channel, and all copies of the `Pool` own this lock. When the last copy goes away, the
+- A pool has a manager task. A lock holds the request channel, and
+  all copies of the `Pool` own this lock. When the last copy goes away, the
   channel closes, and the manager destroys every connection and ends.
 - `close_pool(...)` closes the pool early, for all copies, and waits for the manager.
   Without it, `destroy` can still run a short time after the last `Pool` is gone. So call

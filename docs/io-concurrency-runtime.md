@@ -70,25 +70,25 @@ type ConcurrencyCountU32 = UInt32;
 
 enum GuardKind { MutexGuardKind, RwLockWriteGuardKind }
 
-struct Task[T] { handle: Int }
-struct Scope { handle: Int }
-struct Sender[T] { handle: Int }
-struct Receiver[T] { handle: Int }
+struct Task[T] { pub(crate) handle: Int }
+struct Scope { pub(crate) handle: Int }
+struct Sender[T] { pub(crate) handle: Int }
+struct Receiver[T] { pub(crate) handle: Int }
 enum SelectResult[A, B] { First(A), Second(B), Timeout, Closed }
 struct IntTaskSelection { task_index: Int, value: Int }
 struct IntTaskSelectionU32 { task_index: ConcurrencyIndexU32, value: Int }
-struct IntChannel { handle: Int }
+struct IntChannel { pub(crate) handle: Int }
 struct IntChannelSelection { channel_index: Int, value: Int }
 struct IntChannelSelectionU32 { channel_index: ConcurrencyIndexU32, value: Int }
-struct IntMutex { handle: Int }
-struct Arc[T] { handle: Int }
-struct AtomicInt { handle: Int }
-struct AtomicBool { handle: Int }
-struct ThreadLocal[T] { handle: Int }
-struct Mutex[T] { handle: Int }
-struct MutexGuard[T] { handle: Int, guard_kind: GuardKind, value: T }
-struct RwLock[T] { handle: Int }
-struct IntRwLock { handle: Int }
+struct IntMutex { pub(crate) handle: Int }
+struct Arc[T] { pub(crate) handle: Int }
+struct AtomicInt { pub(crate) handle: Int }
+struct AtomicBool { pub(crate) handle: Int }
+struct ThreadLocal[T] { pub(crate) handle: Int }
+struct Mutex[T] { pub(crate) handle: Int }
+struct MutexGuard[T] { pub(crate) handle: Int, pub(crate) guard_kind: GuardKind, value: T }
+struct RwLock[T] { pub(crate) handle: Int }
+struct IntRwLock { pub(crate) handle: Int }
 ```
 
 ## API
@@ -139,10 +139,6 @@ fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T
 fn select_any_u32[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(ConcurrencyIndexU32, T), ChannelError] effects { concurrency, env }
 fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
-fn store_payload_for_channel_u32[T](value: T) -> Result[ConcurrencyPayloadIdU32, ChannelError] effects { concurrency }
-fn take_payload_string_u32(payload_id: ConcurrencyPayloadIdU32) -> Result[String, ChannelError] effects { concurrency }
-fn take_payload_for_channel_u32[T](payload_id: ConcurrencyPayloadIdU32, hint: Receiver[T]) -> Result[T, ChannelError] effects { concurrency }
-fn store_payload_for_channel[T](value: T) -> Result[Int, ChannelError] effects { concurrency }
 
 fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
@@ -253,11 +249,10 @@ shows this.
 - The number of channels, locks and `Arc` values has no fixed limit. Set
   `AIC_RT_LIMIT_CONC_CHANNELS`, `AIC_RT_LIMIT_CONC_MUTEXES` or
   `AIC_RT_LIMIT_CONC_ARCS` to get the error `Io` when more are open at the same time.
-- `handle` is an id. Reading it makes no owner, and neither does
-  `Sender { handle: id }`: keep the `Sender` itself. An id of a closed object is
-  refused, also when another object uses its slot: the channel operations return
-  `Closed`. An id that was never issued gives `NotFound` (`Closed` for the `try_*`
-  functions).
+- The field `handle` belongs to `std` (`E2102`). To use a channel or lock at another
+  place, keep a copy of the `Sender`, `Receiver` or lock itself. A copy that was made
+  before the close is refused, also when another object uses the slot: the channel
+  operations return `Closed`.
 - `IntChannel`, `IntMutex` and `IntRwLock` have one owner, which closes them.
 
 ## Tasks, Atomics and Thread-Locals End by Themselves
@@ -277,10 +272,6 @@ shows this.
 
 - The result of a task goes to one `join`. Every later one, and a `cancel_value_task`,
   gets `NotFound`.
-- `Task { handle: id }` is a second name and no owner. When the last owner is gone, a
-  join through a second name gets `NotFound`, also while the task still runs. A join that
-  waited already when the last owner went away gets the result. `select_first` does not
-  wait in this sense, because it asks each task again and again.
 - The thread-local values of a task are dropped before a join of the task returns.
 - **The program does not wait for tasks.** When `main` returns, tasks that still run
   end at once, in the middle of their work, and no `drop` method runs for them. Join
@@ -292,12 +283,13 @@ shows this.
   so the system sets a limit, often a few thousand. `try_spawn` returns `Io` then. Set
   `AIC_RT_LIMIT_CONC_TASKS` to get that error earlier; it counts the tasks whose result
   is not joined or dropped yet.
-- `tl_get` of a thread-local that does not exist, for example `ThreadLocal { handle: 0 }`,
-  panics, because it has no error to return.
+- `tl_get` of a thread-local that does not exist, such as the result of the deprecated
+  `thread_local` after a failure, panics, because it has no error to return.
 
 ## Async Operations End by Themselves
 
-`AsyncIntOp` and `AsyncStringOp` of `std.net` and `std.tls`, and `AsyncFsTextOp`,
+`AsyncAcceptOp` of `std.net`, `AsyncIntOp` and `AsyncStringOp` of `std.net` and
+`std.tls`, and `AsyncFsTextOp`,
 `AsyncFsBytesOp` and `AsyncFsBoolOp` of `std.fs` count their copies as `Task[T]` does. A
 program does not have to wait for an operation. The last copy ends it, and never waits:
 
@@ -316,14 +308,8 @@ program does not have to wait for an operation. The last copy ends it, and never
   data then.
 - Data that goes back keeps its place in the stream, also when several receives give
   theirs back in another order. A receive that waits already gets it within about 50 ms.
-- `AsyncStringOp { handle: id }` is a second name and no owner. When the last owner is
-  gone, a wait through a second name gets `NotFound` (`ProtocolError` for `std.tls`),
-  also when a send still runs. A wait that started before that gets the result.
-- The operations of `std.fs` have no such exception: without an owner, every wait gets
-  `InvalidInput`, also one that started earlier. Give the thread that waits a copy of
-  the operation.
-- The number in `op.handle` only names the operation. Do not compute with it: that of
-  `std.tls` is 2,305,843,009,213,693,952 (2^61) or more.
+- Give a thread that waits a copy of the operation. The number inside of it belongs to
+  `std` (`E2102`).
 - A future that is dropped while it waits cancels its operation, also a send, and does
   not wait for it.
 - When `main` returns, operations that still run end at once. `--check-leaks` reports
@@ -474,12 +460,11 @@ Legacy-to-preferred mapping:
 - `channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
 - `buffered_channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
 - `channel_int_buffered(cap)` -> `try_buffered_channel::[Int](cap)`
-- `send_int(ch, value, timeout)` -> `send(Sender { handle: ch.handle }, value)` (or migrate producer to typed sender)
-- `recv_int(ch, timeout)` -> `recv_timeout(Receiver { handle: ch.handle }, timeout)` (or migrate consumer to typed receiver)
-- `try_send_int(ch, value)` -> `try_send(Sender { handle: ch.handle }, value)`
-- `try_recv_int(ch)` -> `try_recv(Receiver { handle: ch.handle })`
-- `select_recv_int(ch1, ch2, timeout)` -> `select2(Receiver { handle: ch1.handle }, Receiver { handle: ch2.handle }, timeout)`
-
+- `send_int(ch, value, timeout)` -> `send(tx, value)`, with the `Sender[Int]` of the new channel
+- `recv_int(ch, timeout)` -> `recv_timeout(rx, timeout)`, with its `Receiver[Int]`
+- `try_send_int(ch, value)` -> `try_send(tx, value)`
+- `try_recv_int(ch)` -> `try_recv(rx)`
+- `select_recv_int(ch1, ch2, timeout)` -> `select2(rx1, rx2, timeout)`
 - `close_channel(ch)` -> nothing: the channel [closes itself](#channels-and-locks-close-themselves). To close it early, `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 - `mutex_int` / `lock_int` / `unlock_int` -> `try_new_mutex(value)` / `lock(m)` / `unlock_guard(g)`
 - `close_mutex(m)` -> nothing, or `close_lock(m)` to close it early
@@ -503,7 +488,6 @@ Sunset policy:
 
 - Generic task scheduler:
   - Runtime uses one host thread for each task. The tables of handles and payloads grow as needed. All tables can be used by several threads at the same time; see [Objects and Threads](#objects-and-threads).
-  - Fixed-width wrapper surfaces expose those non-negative domains as `ConcurrencyHandleU32` and `ConcurrencyPayloadIdU32`.
   - `try_spawn(f)` executes closure `f` on a dedicated worker thread and returns `Task[T]`.
   - `join(task)` / `join_value(task)` block until completion and return the result of the closure itself, without a copy.
   - `try_spawn_named(name, f)` behaves like `try_spawn`, additionally attaching best-effort OS thread names on supported platforms.
@@ -527,8 +511,7 @@ Sunset policy:
   - Capacity must be positive and within runtime limits.
 - Generic channel payload transport:
   - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the last receiver goes away.
-  - Channel runtime transports payload IDs across thread boundaries.
-  - `ConcurrencyPayloadIdU32` wrappers provide the fixed-width view; legacy `Int` payload-id paths remain for ABI parity.
+  - Channel runtime transports payload IDs across thread boundaries. Only `std` can use such an ID (`E2102`): a program that reads one with another type than it was stored with would take the memory of one type for the other.
   - `recv[T]`/`try_recv[T]`/`recv_timeout[T]` move the value out of its payload slot.
   - On send failure paths, staged payloads are dropped to avoid payload-slot leaks.
   - `send_bytes`/`try_send_bytes` and `recv_bytes`/`try_recv_bytes`/`recv_bytes_timeout` do the same as the generic functions with `Bytes`.
@@ -555,7 +538,7 @@ Sunset policy:
 - Fixed-width phase-1 wrappers:
   - `*_u32` capacity wrappers migrate non-negative queue/capacity arguments to `ConcurrencyCapacityU32`.
   - `select_first_u32` / `select_recv_int_u32` / `select_any_u32` migrate selection indices to `ConcurrencyIndexU32`.
-  - Handle/payload/counter domains now expose additive aliases: `ConcurrencyHandleU32`, `ConcurrencyPayloadIdU32`, and `ConcurrencyCountU32`.
+  - `ConcurrencyCountU32` is the type of counters.
   - `arc_strong_count_u32` provides the fixed-width Arc strong-count surface.
   - Legacy `Int` signatures remain available for compatibility/runtime parity.
 - Scalar taxonomy artifact for this wave: `docs/io-fixed-width-taxonomy-wave2.md`.

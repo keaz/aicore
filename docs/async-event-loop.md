@@ -30,7 +30,8 @@ Windows coverage in this document is intentionally low-level: the supported subs
 
 `std/net.aic` now exposes:
 
-- `async_accept_submit(listener, timeout_ms) -> Result[AsyncIntOp, NetError]`
+- `async_accept_submit(listener, timeout_ms) -> Result[AsyncAcceptOp, NetError]`
+- `async_wait_accept(op, timeout_ms) -> Result[TcpStream, NetError]`, and `async_cancel_accept`, `async_poll_accept`, `async_wait_many_accept` and `async_wait_any_accept`
 - `async_tcp_send_submit(handle, payload) -> Result[AsyncIntOp, NetError]`
 - `async_tcp_recv_submit(handle, max_bytes, timeout_ms) -> Result[AsyncStringOp, NetError]`
 - `async_wait_int(op, timeout_ms) -> Result[Int, NetError]`
@@ -94,7 +95,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 
 `std/http_server.aic` now exposes:
 
-- `async_accept_submit(listener, timeout_ms) -> Result[AsyncIntOp, NetError]`
+- `async_accept_submit(listener, timeout_ms) -> Result[AsyncAcceptOp, NetError]`
 - `async_accept_wait(op, timeout_ms) -> Result[TcpStream, NetError]`
 - `async_accept(listener, timeout_ms) -> Result[TcpStream, NetError]`
 - `async_read_request(conn, max_bytes, timeout_ms) -> Result[Request, ServerError]`
@@ -104,6 +105,7 @@ Windows coverage in this document is intentionally low-level: the supported subs
 Language-level bridge:
 
 - `await` now also accepts submit results directly:
+  - `await Result[AsyncAcceptOp, NetError] -> Result[TcpStream, NetError]`
   - `await Result[AsyncIntOp, NetError] -> Result[Int, NetError]`
   - `await Result[AsyncStringOp, NetError] -> Result[Bytes, NetError]`
   - `await Result[AsyncIntOp, TlsError] -> Result[Int, TlsError]`
@@ -135,7 +137,7 @@ Language-level bridge:
 ## Wrapper Semantics
 
 - `async_accept`, `async_tcp_send`, and `async_tcp_recv` are thin wrappers over submit + wait:
-  - `async_accept(listener, timeout_ms)` = `async_accept_submit(listener, timeout_ms)` then `async_wait_int(op, timeout_ms)`
+  - `async_accept(listener, timeout_ms)` = `async_accept_submit(listener, timeout_ms)` then `async_wait_accept(op, timeout_ms)`
   - `async_tcp_send(handle, payload, timeout_ms)` = `async_tcp_send_submit(handle, payload)` then `async_wait_int(op, timeout_ms)`
   - `async_tcp_recv(handle, max_bytes, timeout_ms)` = `async_tcp_recv_submit(handle, max_bytes, timeout_ms)` then `async_wait_string(op, timeout_ms)`
   - When the wait times out, the wrapper cancels the operation, because the caller has no handle for it. A result that came at the last moment still counts. After a send that timed out, the peer can have a part of the data. `tls_async_send` and `tls_async_recv` do the same.
@@ -173,14 +175,13 @@ Example:
 ```aic
 import std.net;
 
-// The result of the operation is an id. `tcp_stream` makes its owner.
+// The result of the operation is the connection, and its new owner closes it.
 async fn accept_socket(listener: TcpListener) -> Result[TcpStream, NetError] effects { net, concurrency } capabilities { net, concurrency } {
-    match await async_accept_submit(listener, 2000) {
-        Ok(id) => Ok(tcp_stream(id)),
-        Err(err) => Err(err),
-    }
+    await async_accept_submit(listener, 2000)
 }
 ```
+
+A connection always comes from a function of `std`, such as `tcp_connect` or an accept. There is no function that makes one out of a number (`tcp_stream(id)` is gone), so a program cannot use a socket that it inherits from the process that started it.
 
 ## Runtime Architecture
 
