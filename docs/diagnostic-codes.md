@@ -97,7 +97,7 @@ Recent core-language additions:
 - `E1350`: a wrong supertrait in a trait declaration: a cycle, the trait itself, a supertrait named twice, a wrong number of type arguments, or a first type argument that is not the type of the trait. An unknown supertrait is `E1259`, and a private one of another module is `E2102`.
 - `E1351`: two `impl` blocks fit one type, such as `impl[T: Shape] Describe[T]` and `impl Describe[Square]` for a `Square` with `Shape`. It names the type and both places. Two methods with one name for one type, in blocks of the type itself, get it too. See [Overlaps](reference/generics.md#overlaps).
 - `E1352`: the header of an `impl` names a type parameter that the block does not declare (`impl Shape[Stack[T]]`; the machine-applicable fix adds `[T]` after `impl`), or it declares one that the header does not name (`impl[T, U] Stack[T]`).
-- `E1353`: an `impl` for all types of a trait that the compiler itself uses, `Drop` or one of `std.traits` (`impl[T: Shape] Eq[T]`), or an `impl` of `Drop` with a bound that the declaration of the struct does not have.
+- `E1353`: an `impl` for all types of a trait that the compiler itself uses, `Drop` or a core trait (`impl[T: Shape] Eq[T]`), or an `impl` of `Drop` with a bound that the declaration of the struct does not have.
 - `E1279`: `return` outside a function or closure body (contract expressions, constant initializers).
 - `E1291`: `==`/`!=` on a type without `Eq` (see [Core Traits](reference/core-traits.md)), or a generic call that instantiates a compared type parameter with such a type. The help names the field, payload or type argument that has none.
 - `E1292` (retired): a `Map` stored only `String`, `Bytes`, `Int`, `UInt64` and `Bool`. See `E1361` and `E1362`.
@@ -150,6 +150,7 @@ Recent core-language additions:
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
+- `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.
 - `E1370`: a trait used in a `dyn` type is not object-safe (trait generics, a method without a `self: Self` receiver, a generic or `&mut self` method, or `Self` outside the receiver). The supertraits count too. An unknown trait in a `dyn` type is `E1228` with a "did you mean" hint.
 - `E1371`: `total` written before `async fn`, `extern` or `intrinsic`, or on a trait method signature. `total` is a contextual keyword that marks `fn` and `unsafe fn` declarations (free functions and impl methods) only; the fix removes it.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value. Each place is reported, with what keeps the value and the later use (see [Memory](reference/memory.md#ownership-of-data)). The functions it calls are not checked.
@@ -164,7 +165,7 @@ Recent core-language additions:
 - `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1, or a trait names an unknown supertrait.
 - `E1260`: `?` operand is not `Result[T, E]`.
 - `E1261`: `?` used outside a function body or in a function without a `Result` return type.
-- `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function). The error types must be identical: an integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too; convert with `map_err` first.
+- `E1262`: `?` error type mismatch (`Result[_, E1]` in `Result[_, E2]` function) without an `impl IntoError[E1, E2]` (see [Error conversion](reference/core-traits.md#error-conversion)). An integer error type that would only widen (`Int8` to `Int`, `Int64` to `Int`) and a concrete error for a `dyn Trait` error type are rejected too. Write the `impl` that the help shows, or convert with `map_err` first.
 - `E1263`: conflicting mutable borrow (`&mut x` or a `&mut self` method call while a reference to an overlapping place is still used).
 - `E1264`: immutable borrow or read of a place while a `RefMut` to an overlapping place is still used.
 - `E1265`: assignment while a reference to an overlapping place is still used; also a `match` guard that changes the matched value, when that value has a resource handle or a `drop` method.
@@ -352,12 +353,13 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1350` | Wrong supertrait in a trait declaration. | Break the cycle: put the methods that both traits need into a third trait. Name each supertrait once, and write all its type arguments with the type itself first: `Convert[T, Int]`. |
 | `E1351` | Two `impl` blocks fit one type. | Remove one, give one a bound that the type does not have, or put the special case into a struct of its own. |
 | `E1352` | Type parameter of an `impl` that is not declared, or that the header does not name. | Write `impl[T] Shape[Stack[T]]`; `aic diag apply-fixes` adds the `[T]`. Remove a parameter that the header does not need, or give it to the method. |
-| `E1353` | `Drop` or a trait of `std.traits` for all types. | Write the `impl` for a struct or enum. For `Drop` with a bound, add the bound to the struct: `struct Lease[T: Show]`. |
+| `E1353` | `Drop` or a core trait for all types. | Write the `impl` for a struct or enum. For `Drop` with a bound, add the bound to the struct: `struct Lease[T: Show]`. |
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |
 | `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |
 | `E1362` | A `Map` or `Set` should keep a value with one owner, or a reference. | Keep the values in a `Vec` and store the index of each value in the map. |
+| `E1365` | `IntoError` between two types that are not of the program. | Convert the error with `map_err` before `?`, or return a struct or enum of the program as the error. |
 | `E1370` | Trait in `dyn` is not object-safe. | Use `self: Self` receivers, no generic or `&mut self` methods, no trait generics. |
 | `E1371` | `total` before `async fn`, `extern`, `intrinsic`, or on a trait method signature. | Remove `total`; it marks `fn` and `unsafe fn` only. |
 | `E1372` | A `#[no_share]` function needs a second owner of a value. | Read the value before something keeps it, or build the second value; remove `#[no_share]` when a copy is fine. |

@@ -3,11 +3,11 @@ module examples.core.try_error_types;
 import std.io;
 import std.result;
 
-// `?` returns the error value unchanged, so the operand's error type must
+// Without an `impl IntoError` for the two types, the operand's error type must
 // be the enclosing function's error type exactly. An `Int8` error does not
 // widen to `Int` through `?` (E1262). Convert the error first with
 // `map_err`, or match and return `Err(e)`: a returned `Err` payload widens
-// where its type is fixed.
+// where its type is fixed. `error_conversion.aic` shows `IntoError`.
 
 fn digit(code: Int) -> Result[Int, Int8] {
     if code >= 0 && code <= 9 {

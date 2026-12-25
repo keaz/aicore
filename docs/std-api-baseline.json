@@ -10077,6 +10077,11 @@
     {
       "module": "std.traits",
       "kind": "trait",
+      "signature": "IntoError[E, Target];"
+    },
+    {
+      "module": "std.traits",
+      "kind": "trait",
       "signature": "Ord[T];"
     },
     {

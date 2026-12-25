@@ -550,6 +550,11 @@ Notes:
   - *Runtime:* one map for all types, with a hash index. The five kinds of entries, the short strings inside of entries and `AIC_RT_DISABLE_MAP_SSO` are gone. An operation of a large map took O(n) before.
   - *Memory:* a map owns its keys and values, and `insert` takes them over. In the API baseline, the key and value of `map.insert` and `set.add` change from "borrows" to "takes"; this breaks no program, because a type with one owner could never be stored. When a second thread can reach a map, the storage of its entries is marked as shared (see 4.9), and values go in and out without a copy.
   - Codes `E1361` (no `Hash` or `Eq`) and `E1362` (one owner, or a reference); `E1292` is retired. New function `map.clear`. Examples `examples/data/generic_map_keys.aic` (prints 42 last) and `examples/data/generic_map_keys_invalid.aic`.
+- **4.8** `x?` converts an error with `impl IntoError[E, Target]` of `std.traits`. [Error conversion](../reference/core-traits.md#error-conversion) has the rules.
+  - *Checks:* `?` runs the method of the `impl` for exactly the two error types. Without one, `E1262` shows the `impl` to write. A program without such an `impl` means the same as before.
+  - *Decisions:* one step only, no widening and no `dyn` by itself. The trait has the error as `self`, so a generic function can ask for a conversion with a supertrait: `trait IntoApp[E]: IntoError[E, AppError] {}`. One of the two types has to be a struct or enum of the program. `std` has no `impl`, because its conversions lose the reason of an error (`FsError.NotFound` becomes `IoError.EndOfInput`).
+  - *Also fixed:* the early exit of `?` checks `ensures`. Before, a function could return an error through `?` that its `ensures` rules out.
+  - Code `E1365`; `E1366` is not used. Examples `examples/core/error_conversion.aic` (prints 42 last) and `examples/core/error_conversion_invalid.aic`.
 - **4.9** Follows the thread rules of ADR 0002, which replace the concurrency rule of ADR 0001: blocks with one owner are handed over, and `Arc[T]` shares with atomic counts. Done:
   - *Values between threads.* `send`, `try_new_mutex`, `unlock_guard` and the closure of a task take their value. A block with one owner is handed over, and a block with several owners is copied. `try_arc_new` marks the blocks of its value as shared between threads, and `arc_get` returns the shared value. Only marked blocks use atomic operations. Rules: [Values that cross threads](../reference/memory.md#values-that-cross-threads).
   - *Constructors.* Every constructor of `std.concurrent` has a form that returns a `Result`: `try_channel`, `try_spawn`, `try_arc_new` and so on. The old forms keep their signature and are deprecated (`E6001`), because a change of their result would break every program that uses threads. The functions for `Int` only are deprecated too. Table: [migration guide](../io-migration.md#7-stdconcurrent-constructors-that-return-a-result).
@@ -645,7 +650,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1358`-`E1360` | [#482] derive (4.6) |
 | `E1361`-`E1362` | [#483] generic map keys (4.7) |
 | `E1363`-`E1364` | [#484] concurrency payloads (4.9) |
-| `E1365`-`E1366` | [#485] error conversion (4.8) |
+| `E1365`-`E1366` | [#485] error conversion (4.8); `E1366` is not used |
 | `E1367`-`E1369` | [#494] refinement types and newtypes (5.4) |
 | `E1370` | [#466] parse errors (2.2): `dyn` object safety, split from `E1214` |
 | `E1371` | [#487] `total` on a declaration that cannot be total (2.3) |

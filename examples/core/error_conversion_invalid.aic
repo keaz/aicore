@@ -1,0 +1,57 @@
+module examples.core.error_conversion_invalid;
+
+import std.traits;
+
+// `?` converts an error only with an `impl IntoError` for exactly the two types,
+// and one of them must be a struct or enum of the program. See
+// `error_conversion.aic` for the working forms.
+
+struct ReadError {
+    line: Int,
+}
+
+enum LoadError {
+    Read(ReadError),
+}
+
+enum AppError {
+    Load(LoadError),
+}
+
+impl IntoError[ReadError, LoadError] {
+    fn into_error(self: ReadError) -> LoadError {
+        Read(self)
+    }
+}
+
+impl IntoError[LoadError, AppError] {
+    fn into_error(self: LoadError) -> AppError {
+        Load(self)
+    }
+}
+
+// Two conversions make no third one.
+fn two_steps(r: Result[Int, ReadError]) -> Result[Int, AppError] {
+    Ok(r?) // E1262
+}
+
+// The `impl` converts the other way.
+fn backwards(r: Result[Int, AppError]) -> Result[Int, LoadError] {
+    Ok(r?) // E1262
+}
+
+// The bounds of a type parameter say what it can do.
+fn unknown[E](r: Result[Int, E]) -> Result[Int, AppError] {
+    Ok(r?) // E1262
+}
+
+// This `impl` would change `?` in every module of the program.
+impl IntoError[Int, String] { // E1365
+    fn into_error(self: Int) -> String {
+        f"code {self}"
+    }
+}
+
+fn main() -> Int {
+    0
+}

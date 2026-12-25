@@ -22,8 +22,8 @@
 - Guarded arms do not satisfy exhaustiveness coverage.
 - Tuple projections use numeric field syntax (`.0`, `.1`, ...).
 - `await` requires `Async[T]` and is valid only inside `async fn`.
-- Result propagation `expr?` requires `expr: Result[T, E]` and enclosing return type `Result[U, E]`.
-- `?` never performs implicit error conversion; mismatched `E` types are diagnostics.
+- Result propagation `expr?` requires `expr: Result[T, E]` and enclosing return type `Result[U, E]`, or `Result[U, F]` with an `impl IntoError[E, F]` (see [Error conversion](reference/core-traits.md#error-conversion)).
+- `?` converts an error only through such an `impl`, in one step; other mismatched error types are `E1262`.
 - Borrow expressions produce references, the address of a place (see [References](reference/memory.md#references)):
   - `&x` => `Ref[T]`
   - `&mut x` => `RefMut[T]`

@@ -356,7 +356,7 @@ async fn main() -> Int effects { io } capabilities { io } {
 
 ### Error Handling
 
-AICore uses `Result[T, E]` for error handling with a `?` propagation operator — no exceptions, no implicit conversions.
+AICore uses `Result[T, E]` for error handling with a `?` propagation operator — no exceptions, and an error converts only through an `impl` that says how.
 
 ```aic
 import std.fs;
@@ -381,7 +381,7 @@ fn load_config(path: String) -> Result[Config, FsError] effects { fs } capabilit
 ```
 
 - `expr?` on a `Result[T, E]` needs an enclosing return type `Result[U, E]`; on an `Option[T]` it needs `Option[U]`
-- No implicit error conversion — mismatched `E` types are compile-time errors
+- `impl IntoError[ParseError, AppError]` lets `?` convert this error; without it, mismatched `E` types are compile-time errors ([Error conversion](docs/reference/core-traits.md#error-conversion))
 - Combined with `Option[T]` for total absence of null
 
 ### Mutability and Borrow Discipline
@@ -554,7 +554,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | References and borrows | Partial | `&x` and `&mut x` lend a place until the last use of the reference. `*r` reads the value and, through a `RefMut`, changes it in the place of the caller. A reference is a parameter or a local name only: it cannot be stored, returned or kept over an `await` (`E1332`). | MEM-T4 [#472](https://github.com/keaz/aicore/issues/472) |
 | Panics | Partial | A panic prints a structured message, runs `drop` methods and closes handles on its way, and ends its task: `join_value` returns `Err(Panic)`. In `main` it ends the program. `panic.catch` lets a program go on after it, and `http_server.serve_requests` answers a request whose handler panics with status 500. No cleanup on Windows and WebAssembly, where every panic ends the program. | – |
 | Async and concurrency | Works | `async fn`, `await`, `Async[T]`, runtime-backed async I/O for net, TLS and fs; tasks, channels, locks and `Arc`, which close themselves and have no fixed limit. A value goes to another thread without a copy when nothing else uses its storage, and `Arc` shares one value between threads ([rules](docs/reference/memory.md#values-that-cross-threads)). | – |
-| Error handling | Partial | `Result`, `Option` and `?` on both. No automatic error conversion for `?`. | TRAIT-T9 [#485](https://github.com/keaz/aicore/issues/485) |
+| Error handling | Works | `Result`, `Option` and `?` on both. `?` converts an error with an `impl IntoError` for the two types ([rules](docs/reference/core-traits.md#error-conversion)). | – |
 | Standard library | Partial | IO, filesystem, networking, HTTP, TLS, JSON, regex, collections, time, random numbers (including OS-secure `secure_*`), `std.args`, `std.testing`. `Map` and `Set` take every key with `Hash` and `Eq`. | – |
 | Diagnostics | Works | Stable codes, JSON and SARIF output, "did you mean" suggestions, `aic diag apply-fixes` (missing imports, missing match arms, effects), per-code `aic explain` text from [`docs/errors/catalog.md`](docs/errors/catalog.md). | – |
 | Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` emits placeholder `assert(true)` tests. | VERIFY-T12 [#496](https://github.com/keaz/aicore/issues/496) |

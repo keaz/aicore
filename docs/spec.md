@@ -105,7 +105,7 @@ intrinsic fn aic_fs_exists_intrinsic(path: String) -> Bool effects { fs };
 - Intrinsic declarations may declare effects and are serialized in IR/JSON with `is_intrinsic` and `intrinsic_abi` metadata.
 - Calls to `async fn` produce `Async[T]` values that must be consumed with `await`.
 - `await` is only valid inside `async fn`.
-- Result propagation uses postfix `?` and requires explicit `Result[_, E]` compatibility.
+- Result propagation uses postfix `?`. The error type is the one of the enclosing function, or an `impl IntoError[E, Target]` of `std.traits` converts it.
 - Bindings are immutable unless declared with `let mut`.
 - Generic function parameters are inferred from call arguments.
 - Generic parameters may include explicit trait bounds: `T: TraitA + TraitB`.

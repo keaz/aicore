@@ -1,6 +1,6 @@
 # Core Traits (`std.traits`)
 
-`std.traits` declares the traits behind the operators and the interpolation. The compiler implements them for the types of the language and of `std`; a program implements them for its own structs and enums. [Core Traits](../reference/core-traits.md) in the language reference has every rule and its reason.
+`std.traits` declares the traits behind the operators, the interpolation and `?`. The compiler implements the first six for the types of the language and of `std`; a program implements them for its own structs and enums. `IntoError` has only the `impl`s of the program. [Core Traits](../reference/core-traits.md) in the language reference has every rule and its reason.
 
 ## Signatures
 
@@ -12,10 +12,11 @@
 | `Display[T]` | `fn display(self: T) -> String` | `f"{x}"` |
 | `Debug[T]` | `fn debug(self: T) -> String` | |
 | `Clone[T]` | `fn clone(self: T) -> T` | |
+| `IntoError[E, Target]` | `fn into_error(self: E) -> Target` | `?` on an error of another type than the function returns ([Error conversion](../reference/core-traits.md#error-conversion)) |
 
 `enum Ordering { Less, Equal, Greater }` is the result of `cmp`.
 
-All methods are pure and only borrow their operands.
+All methods are pure. They only borrow their operands, except `into_error`, which takes the error over.
 
 ## Built-in implementations
 

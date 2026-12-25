@@ -1,8 +1,8 @@
-# Core Traits: Equality, Order, Hash, Text and Clone
+# Core Traits: Equality, Order, Hash, Text, Clone and Error Conversion
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Generics](./generics.md), [Memory and Mutability](./memory.md)
 
-The module `std.traits` declares six traits that the language itself uses. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
+The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
 
 | Trait | Method | Used by |
 |---|---|---|
@@ -153,6 +153,57 @@ Comparing, hashing and formatting only borrow their operands. They make no secon
 
 A struct or enum needs `impl Debug` to be shown inside a `debug()` text.
 
+## Error conversion
+
+`x?` on a `Result` returns the error of `x` from the function. When the function returns another error type, an `impl IntoError` says how the error converts:
+
+```aic
+import std.traits;
+
+enum ParseError { Empty, TooLong(Int) }
+struct RangeError { value: Int, max: Int }
+enum AppError { Input(ParseError), Range(String) }
+
+impl IntoError[ParseError, AppError] {
+    fn into_error(self: ParseError) -> AppError { Input(self) }
+}
+
+impl IntoError[RangeError, AppError] {
+    fn into_error(self: RangeError) -> AppError { Range(f"{self.value} is more than {self.max}") }
+}
+
+fn parse(text: String) -> Result[Int, ParseError] {
+    if text == "" { Err(Empty) } else { Ok(1) }
+}
+
+fn limit(value: Int, max: Int) -> Result[Int, RangeError] {
+    if value > max { Err(RangeError { value: value, max: max }) } else { Ok(value) }
+}
+
+fn load(text: String) -> Result[Int, AppError] {
+    let value = parse(text)?;
+    Ok(limit(value, 40)?)
+}
+```
+
+The trait is `trait IntoError[E, Target] { fn into_error(self: E) -> Target; }`. Here `parse(text)?` means `match parse(text) { Ok(v) => v, Err(e) => return Err(e.into_error()) }`.
+
+- **Only an `impl` converts.** `?` uses the `impl` for exactly the two error types. Without one the error is `E1262`, and the help shows the `impl` to write. Numbers do not widen, and a value does not become a `dyn Trait`. Equal error types never convert.
+- **One step.** `?` never combines two conversions. With `impl`s from `A` to `B` and from `B` to `C`, an `A` in a function that returns `C` is `E1262`.
+- **The two types choose the method.** One error type can have an `impl` for each of several targets. `?` always runs the method of the `impl` for its two types, also when the error type has an inherent method `into_error`.
+- **No import at the `?`.** Only the module with the `impl` needs `import std.traits;`.
+- **One of the two types belongs to the program** (`E1365`). The source or the target has to be a struct or enum of the program or of a package that it uses. Otherwise one `impl IntoError[Int, String]` would change `?` in modules that know nothing about it. The outer type counts: `Vec[AppError]` is a type of `std`, and `Option[AppError]` a type of the language. An alias stands for its type.
+- **For many errors at once.** `impl[E: Display] IntoError[E, AppError]` converts every type with `Display`. An `impl` for a single error type next to it is an overlap (`E1351`) when that type has `Display`.
+- **Type parameters.** A generic function asks for the conversion with a trait of its own: `trait IntoApp[E]: IntoError[E, AppError] {}` and `fn run[E: IntoApp](r: Result[Int, E])`. `?` on an error of the type `E` then works (see [Supertraits](./generics.md#supertraits)).
+- **Unknown types.** While a part of the error type is not known, `?` gives it the error type of the function, as without a conversion.
+- **Effects and totality.** `into_error` has no effects. In a [`total` function](./effects.md#total-functions) the method has to be `total` too.
+- **Memory.** `into_error` takes the error over. The early exit is like an explicit `return`: the locals are dropped, and `ensures` is checked for the converted error.
+- **`Option`.** `?` on an `Option` returns `None` and converts nothing. Use `value.ok_or(error)?` in a function that returns a `Result`.
+
+`std` has no `impl IntoError` for its own error types. A conversion between them can lose the reason: `from_fs_error` of `std.io` turns `FsError.NotFound` into `IoError.EndOfInput`. Such a conversion stays visible in the program: `read_text(path).map_err(from_fs_error)?`. A program can write an `impl` for its own error type that keeps the reason: `impl IntoError[FsError, AppError]`.
+
+[`error_conversion.aic`](../../examples/core/error_conversion.aic) is a runnable program, and [`error_conversion_invalid.aic`](../../examples/core/error_conversion_invalid.aic) shows the errors.
+
 ## Diagnostics
 
 | Code | Meaning |
@@ -165,5 +216,7 @@ A struct or enum needs `impl Debug` to be shown inside a `debug()` text.
 | `E1231`, `E1232` | The operands have different types. |
 | `E1356` | An `impl` of a core trait for a type that is not a struct or enum of the program. |
 | `E1357` | A method of an `impl` takes a value with one owner over. |
+| `E1262` | `?` on an error of another type, without an `impl IntoError` for the two types. |
+| `E1365` | An `impl IntoError` between two types that are not structs or enums of the program. |
 
 [`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules.

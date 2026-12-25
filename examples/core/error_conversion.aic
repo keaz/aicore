@@ -1,0 +1,114 @@
+module examples.core.error_conversion;
+
+import std.io;
+import std.string;
+import std.traits;
+import std.vec;
+
+// A program reads a list of settings. Each step has an error type of its own, and
+// the function that uses all steps returns one error type. `IntoError` of
+// `std.traits` says once how each error converts, and `?` uses it.
+
+enum ParseError {
+    Empty,
+    NotANumber(String),
+}
+
+struct RangeError {
+    value: Int,
+    max: Int,
+}
+
+enum ConfigError {
+    Parse(ParseError),
+    Range(String),
+    Missing(Int),
+}
+
+impl IntoError[ParseError, ConfigError] {
+    fn into_error(self: ParseError) -> ConfigError {
+        Parse(self)
+    }
+}
+
+// The conversion can compute the new error.
+impl IntoError[RangeError, ConfigError] {
+    fn into_error(self: RangeError) -> ConfigError {
+        Range(f"{self.value} is more than {self.max}")
+    }
+}
+
+fn parse(text: String) -> Result[Int, ParseError] {
+    if string.is_empty(text) {
+        return Err(Empty);
+    };
+    match string.parse_int(text) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(NotANumber(text)),
+    }
+}
+
+fn limit(value: Int, max: Int) -> Result[Int, RangeError] {
+    if value > max {
+        Err(RangeError {value: value, max: max})
+    } else {
+        Ok(value)
+    }
+}
+
+fn entry(lines: Vec[String], index: Int) -> Result[String, ConfigError] {
+    match vec.get(lines, index) {
+        Some(text) => Ok(text),
+        None => Err(Missing(index)),
+    }
+}
+
+// Three error types: the first `?` returns its error unchanged, the other two
+// convert it.
+fn setting(lines: Vec[String], index: Int) -> Result[Int, ConfigError] {
+    let text = entry(lines, index)?;
+    let value = parse(text)?;
+    let checked = limit(value, 40)?;
+    Ok(checked)
+}
+
+// A generic function asks for the conversion with a trait of its own.
+trait IntoConfig[E]: IntoError[E, ConfigError];
+
+impl IntoConfig[ParseError];
+
+impl IntoConfig[RangeError];
+
+fn sum[E: IntoConfig](results: Vec[Result[Int, E]]) -> Result[Int, ConfigError] {
+    let mut total = 0;
+    for result in results {
+        total = total + result?;
+    };
+    Ok(total)
+}
+
+fn show(result: Result[Int, ConfigError]) -> String {
+    match result {
+        Ok(value) => f"value {value}",
+        Err(Parse(Empty)) => "nothing to parse",
+        Err(Parse(NotANumber(text))) => f"'{text}' is not a number",
+        Err(Range(why)) => why,
+        Err(Missing(index)) => f"no line {index}",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let lines = ["12", "", "many", "99"];
+    for index in 0..=4 {
+        println_str(show(setting(lines, index)));
+    };
+    println_str(show(sum([parse("20"), parse("x")])));
+    println_str(show(sum([limit(20, 40), limit(50, 40)])));
+
+    let total = match sum([parse("30"), parse("12")]) {
+        Ok(value) => value,
+        Err(_) => 0,
+    };
+    print_int(total);
+    0
+}

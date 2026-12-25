@@ -1,7 +1,7 @@
 module examples.core.try_error_type_widening_invalid;
 
-// `?` returns the operand's error value unchanged, so its error type must
-// be the enclosing function's error type exactly. Each marked line passed
+// Without an `impl IntoError`, the error type of the operand must be the
+// enclosing function's error type exactly. Each marked line passed
 // `aic check` before, and `aic build` then failed with E5022; now
 // `aic check` reports E1262. See `try_error_types.aic` for the fixes.
 
