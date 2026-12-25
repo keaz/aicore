@@ -60,8 +60,9 @@ class Coverage:
 
 
 def has_doc_comment_before(lines: list[str], index: int) -> bool:
+    # An attribute such as `#[derive(..)]` can be between the doc comment and the item.
     i = index - 1
-    while i >= 0 and lines[i].strip() == "":
+    while i >= 0 and (lines[i].strip() == "" or lines[i].lstrip().startswith("#[")):
         i -= 1
     return i >= 0 and lines[i].lstrip().startswith("///")
 

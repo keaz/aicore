@@ -36,6 +36,7 @@ mod generator_control_flow;
 mod generator_convert;
 mod generator_core;
 mod generator_crypto_web;
+mod generator_derives;
 mod generator_dyn;
 mod generator_fs_env;
 mod generator_io;

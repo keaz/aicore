@@ -223,6 +223,24 @@ fn core_functions_exist_only_when_used() {
     assert_eq!(twice.matches("define internal i1 @aic_eq_").count(), 1);
 }
 
+/// Nobody can choose keys with one hash when all parts of a key get the seed of the
+/// maps. An `impl Hash` gives the hash that everybody knows.
+#[test]
+fn a_derived_hash_has_the_seed_of_the_maps() {
+    let llvm = |hash: &str| {
+        checked_llvm(&format!(
+            "import std.map; import std.traits; {hash}
+            fn main() -> Int {{ map.size(map.insert(map.new_map(), Id(\"a\"), 1)) }}"
+        ))
+    };
+    let derived = llvm("#[derive(Hash)] struct Id(String);");
+    assert!(derived.contains("call i64 @aic_rt_map_text_hash("));
+    assert!(!derived.contains("call i64 @aic_rt_string_hash("));
+    let written =
+        llvm("struct Id(String); impl Hash[Id] { fn hash(self: Id) -> UInt64 { self.0.hash() } }");
+    assert!(written.contains("call i64 @aic_rt_string_hash("));
+}
+
 /// The LLVM IR of `source` with the callees that the checker chose.
 fn checked_llvm(source: &str) -> String {
     let dir = tempdir().expect("tempdir");

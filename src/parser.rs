@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use crate::ast::*;
+use crate::derive::{self, DERIVE};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::lexer::{
     lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
@@ -802,13 +803,11 @@ impl<'a> Parser<'a> {
         let known = || {
             TEST_ATTRIBUTES
                 .iter()
-                .chain([&NO_SHARE])
+                .chain([&NO_SHARE, &DERIVE])
                 .chain(WEB_ATTRIBUTES)
         };
         let near = suggest::closest_name(name, known().copied());
-        let help = if name == "derive" {
-            "`#[derive(..)]` is not supported yet: write an `impl` block for each trait".to_string()
-        } else if let Some(near) = &near {
+        let help = if let Some(near) = &near {
             format!("did you mean `#[{near}]`?")
         } else {
             let names = known().map(|name| format!("`{name}`")).collect::<Vec<_>>();
@@ -877,15 +876,102 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Reports `E1358` for a `#[derive(..)]` that is not a list of known traits before
+    /// a struct or an enum.
+    fn validate_derives(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let known = || {
+            let names: Vec<_> = derive::known_names()
+                .map(|name| format!("`{name}`"))
+                .collect();
+            names.join(", ")
+        };
+        let mut seen = BTreeSet::new();
+        for attr in attrs.iter().filter(|attr| attr.name == DERIVE) {
+            if !matches!(target, AttributeTarget::Struct | AttributeTarget::Enum) {
+                let label = self.attribute_target_label(target);
+                self.report_derive(
+                    attr.span,
+                    format!("`#[derive(..)]` is not supported on {label}"),
+                    "write `#[derive(..)]` before a struct or an enum".to_string(),
+                );
+                continue;
+            }
+            if attr.args.is_empty() {
+                self.report_derive(
+                    attr.span,
+                    "`#[derive(..)]` names no trait".to_string(),
+                    format!("write `#[derive(Eq, Debug)]`; the traits are {}", known()),
+                );
+            }
+            for arg in &attr.args {
+                let (name, span) = match arg {
+                    AttributeArg::Positional(value) => match &value.kind {
+                        AttributeValueKind::Ident(name) => (Some(name.as_str()), value.span),
+                        _ => (None, value.span),
+                    },
+                    AttributeArg::Named { span, .. } => (None, *span),
+                };
+                let Some(name) = name else {
+                    self.report_derive(
+                        span,
+                        "`#[derive(..)]` takes names of traits".to_string(),
+                        format!("write `#[derive(Eq, Debug)]`; the traits are {}", known()),
+                    );
+                    continue;
+                };
+                if !derive::known_names().any(|known| known == name) {
+                    self.report_unknown_derive(name, span, known());
+                } else if !seen.insert(name) {
+                    self.report_derive(
+                        span,
+                        format!("`{name}` is derived twice"),
+                        format!("remove one `{name}`"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn report_derive(&mut self, span: Span, message: String, help: String) {
+        self.diagnostics
+            .push(Diagnostic::error("E1358", message, self.file, span).with_help(help));
+    }
+
+    fn report_unknown_derive(&mut self, name: &str, span: Span, known: String) {
+        let near = match name {
+            // The names of these traits in Rust.
+            "PartialEq" => Some("Eq".to_string()),
+            "PartialOrd" => Some("Ord".to_string()),
+            _ => suggest::closest_name(name, derive::known_names()),
+        };
+        let help = match &near {
+            Some(near) => format!("did you mean `{near}`?"),
+            None => {
+                format!("the traits are {known}; write an `impl` block for a trait of the program")
+            }
+        };
+        self.report_derive(span, format!("cannot derive `{name}`"), help);
+        if let (Some(near), Some(diagnostic)) = (near, self.diagnostics.last_mut()) {
+            diagnostic.suggested_fixes.push(SuggestedFix {
+                message: format!("replace '{name}' with `{near}`"),
+                replacement: Some(near),
+                start: Some(span.start),
+                end: Some(span.end),
+            });
+        }
+    }
+
     fn validate_attributes(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         // `parse_trait` checks this when it knows whether the method has a body.
         if target != AttributeTarget::TraitMethod {
             self.validate_no_share(attrs, target);
         }
         self.validate_test_attributes(attrs, target);
+        self.validate_derives(attrs, target);
         for (index, attr) in attrs.iter().enumerate() {
             if !WEB_ATTRIBUTES.contains(&attr.name.as_str()) {
-                if attr.name != NO_SHARE && !TEST_ATTRIBUTES.contains(&attr.name.as_str()) {
+                let name = attr.name.as_str();
+                if ![NO_SHARE, DERIVE].contains(&name) && !TEST_ATTRIBUTES.contains(&name) {
                     self.report_unknown_attribute(attr);
                 }
                 continue;
@@ -8636,8 +8722,8 @@ fn create_user(
                 "did you mean `#[no_share]`?",
             ),
             (
-                "#[derive(Eq)] struct A { n: Int }",
-                "write an `impl` block for each trait",
+                "#[derived(Eq)] struct A { n: Int }",
+                "did you mean `#[derive]`?",
             ),
             (
                 "#[inline] fn a() -> () { }",
@@ -8702,6 +8788,77 @@ fn create_user(
             let (_, diagnostics) = parse(src, "test.aic");
             assert!(diagnostics.is_empty(), "{src}: {diagnostics:#?}");
         }
+    }
+
+    #[test]
+    fn a_derive_is_a_list_of_known_traits_before_a_struct_or_enum() {
+        let known = "`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone`";
+        let place = "write `#[derive(..)]` before a struct or an enum";
+        let cases = [
+            ("#[derive] struct A { n: Int }", "names no trait", known),
+            ("#[derive()] enum A { B }", "names no trait", known),
+            (
+                "#[derive(Eq, Eq)] struct A { n: Int }",
+                "`Eq` is derived twice",
+                "remove one `Eq`",
+            ),
+            (
+                "#[derive(Eq)] #[derive(Ord, Eq)] struct A { n: Int }",
+                "`Eq` is derived twice",
+                "remove one `Eq`",
+            ),
+            (
+                "#[derive(Debg)] struct A { n: Int }",
+                "cannot derive `Debg`",
+                "did you mean `Debug`?",
+            ),
+            (
+                "#[derive(PartialOrd)] struct A { n: Int }",
+                "cannot derive `PartialOrd`",
+                "did you mean `Ord`?",
+            ),
+            (
+                "#[derive(Shape)] struct A { n: Int }",
+                "cannot derive `Shape`",
+                "write an `impl` block for a trait of the program",
+            ),
+            (
+                "#[derive(\"Eq\")] struct A { n: Int }",
+                "takes names of traits",
+                known,
+            ),
+            (
+                "#[derive(only = Eq)] struct A { n: Int }",
+                "takes names of traits",
+                known,
+            ),
+            ("#[derive(Eq)] fn a() -> () { }", "on a function", place),
+            ("#[derive(Eq)] trait A[T] { }", "on a trait", place),
+            ("#[derive(Eq)] impl A { }", "on an impl block", place),
+            ("#[derive(Eq)] type A = Int;", "on a type alias", place),
+            ("enum A { #[derive(Eq)] B }", "on an enum variant", place),
+            (
+                "struct A { #[derive(Eq)] n: Int }",
+                "on a struct field",
+                place,
+            ),
+        ];
+        for (src, message, help) in cases {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let [found] = &diagnostics[..] else {
+                panic!("{src}: {diagnostics:#?}");
+            };
+            assert_eq!(found.code, "E1358", "{src}");
+            assert!(found.message.contains(message), "{src}: {found:#?}");
+            assert!(found.help.join(" ").contains(help), "{src}: {found:#?}");
+        }
+        let (_, diagnostics) = parse(cases[4].0, "test.aic");
+        let fix = &diagnostics[0].suggested_fixes[0];
+        assert_eq!(fix.replacement.as_deref(), Some("Debug"));
+        assert_eq!((fix.start, fix.end), (Some(9), Some(13)));
+        let src = "#[derive(Eq, Ord, Hash)] #[derive(Display, Debug, Clone)] struct A(Int);";
+        let (_, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     }
 
     #[test]

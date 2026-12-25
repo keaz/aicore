@@ -14,6 +14,9 @@ pub(super) struct CoreNeeds {
     methods: BTreeSet<String>,
     /// The type parameters whose type decides.
     params: BTreeSet<String>,
+    /// Whether a type without type arguments that derives the trait has it. The check
+    /// of its own declaration says whether the derive is right.
+    trusts_derives: bool,
 }
 
 /// The core traits that a function needs for its type parameters.
@@ -47,7 +50,7 @@ impl Checker<'_> {
 
     /// See `ir::Program::core_impls`. `methods` has the implementations of all traits.
     pub(super) fn collect_core_impls(&self, methods: &ir::TraitMethodImpls) -> CoreImpls {
-        let mut impls = CoreImpls::default();
+        let mut impls = CoreImpls::new(self.derives.clone());
         for core in CoreTrait::ALL {
             if self.core_trait_of(core.name()) != Some(core) {
                 continue;
@@ -84,8 +87,31 @@ impl Checker<'_> {
         gap
     }
 
+    /// Why a type with a part of the type `ty` cannot derive the trait. A type
+    /// parameter is no reason: its type decides at each use.
+    pub(super) fn part_gap(&self, core: CoreTrait, ty: &str) -> Option<String> {
+        let mut needs = CoreNeeds {
+            trusts_derives: true,
+            ..CoreNeeds::default()
+        };
+        self.core_gap(core, ty, &mut needs, &mut BTreeSet::new())
+    }
+
     /// How to give a type of the program the trait.
-    fn suggested_impl(&self, core: CoreTrait, ty: &str) -> String {
+    fn suggestion(&self, core: CoreTrait, ty: &str) -> String {
+        let written = self.suggested_impl(core, ty);
+        if self.derive_refusal(core, ty).is_some() {
+            return written;
+        }
+        let base = Self::unqualified_name(base_type_name(ty));
+        format!(
+            "write `#[derive({})]` before the declaration of '{base}', or {written}",
+            core.name()
+        )
+    }
+
+    /// The `impl` that gives a type of the program the trait.
+    pub(super) fn suggested_impl(&self, core: CoreTrait, ty: &str) -> String {
         let import = if self.module_is_imported_in_current_scope(MODULE) {
             String::new()
         } else {
@@ -168,36 +194,67 @@ impl Checker<'_> {
             }
             None => {}
         }
-        if core != CoreTrait::Eq {
+        let is_derived = self.is_derived(core, ty);
+        if core != CoreTrait::Eq && !is_derived {
             return Some(if is_of_program {
-                format!("'{ty}' has no `{name}`: {}", self.suggested_impl(core, ty))
+                format!("'{ty}' has no `{name}`: {}", self.suggestion(core, ty))
             } else {
                 format!("'{ty}' has no `{name}`")
             });
         }
-        let parts: Vec<(String, String)> = match (structure, choice) {
-            (Some(info), _) => {
-                // The number of a resource says nothing about its content.
-                if !is_of_program && info.fields.contains_key("handle") {
-                    return Some(format!("'{ty}' has no `{name}`"));
+        if is_derived && needs.trusts_derives && args.is_empty() {
+            return None;
+        }
+        let parts: Vec<(String, String)> =
+            match (structure, choice) {
+                (Some(info), _) => {
+                    // The number of a resource says nothing about its content.
+                    if !is_of_program && info.fields.contains_key("handle") {
+                        return Some(format!("'{ty}' has no `{name}`"));
+                    }
+                    let fields = info.fields.iter();
+                    let fields = fields.map(|(field, ty)| (format!("field '{base}.{field}'"), *ty));
+                    self.applied_parts(ty, &info.generics, fields)
                 }
-                let fields = info.fields.iter();
-                let fields = fields.map(|(field, ty)| (format!("field '{base}.{field}'"), *ty));
-                self.applied_parts(ty, &info.generics, fields)
-            }
-            (None, Some(info)) => {
-                let variants = info.variants.iter();
-                let payloads = variants.filter_map(|(variant, payload)| {
-                    Some((format!("variant '{base}::{variant}'"), (*payload)?))
-                });
-                self.applied_parts(ty, &info.generics, payloads)
-            }
-            (None, None) => return Some(format!("'{ty}' has no `{name}`")),
-        };
+                (None, Some(info)) => {
+                    let mut parts = Vec::new();
+                    for (variant, payload) in &info.variants {
+                        let Some(payload) = *payload else {
+                            continue;
+                        };
+                        let shown = format!("variant '{base}::{variant}'");
+                        let fields = self.fields_of_variant(base, variant, payload);
+                        match fields {
+                            Some(fields) => parts.extend(fields.iter().map(|(field, ty)| {
+                                (format!("field '{field}' of the {shown}"), *ty)
+                            })),
+                            None => parts.push((shown, payload)),
+                        }
+                    }
+                    self.applied_parts(ty, &info.generics, parts.into_iter())
+                }
+                (None, None) => return Some(format!("'{ty}' has no `{name}`")),
+            };
         parts.into_iter().find_map(|(part, part_ty)| {
             let reason = self.core_gap(core, &part_ty, needs, visited)?;
             Some(format!("{part}: {reason}"))
         })
+    }
+
+    /// The fields of a variant such as `Move { x: Int }`, which are in a struct of
+    /// their own.
+    fn fields_of_variant(
+        &self,
+        enum_name: &str,
+        variant: &str,
+        payload: ir::TypeId,
+    ) -> Option<&BTreeMap<String, ir::TypeId>> {
+        let name = crate::ast::struct_variant_payload_name(enum_name, variant);
+        let payload = base_type_name(self.types.get(&payload)?);
+        if Self::unqualified_name(payload) != name {
+            return None;
+        }
+        Some(&self.core_struct(&name)?.fields)
     }
 
     /// Whether an `impl` of the program gives `ty` the trait. `None` without one for
@@ -214,7 +271,10 @@ impl Checker<'_> {
             let ir::Item::Impl(def) = &self.program.items[item] else {
                 continue;
             };
-            let mut own = CoreNeeds::default();
+            let mut own = CoreNeeds {
+                trusts_derives: needs.trusts_derives,
+                ..CoreNeeds::default()
+            };
             let mut visited = visited.clone();
             let bounds = (def.generics.iter().zip(&types))
                 .flat_map(|(param, ty)| param.bounds.iter().map(move |bound| (bound, ty)));

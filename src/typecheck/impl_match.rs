@@ -179,6 +179,11 @@ impl ImplHead {
         found
     }
 
+    /// Whether the first type is the struct or enum `base` with any type arguments.
+    pub(super) fn is_for(&self, base: &str) -> bool {
+        matches!(self.types.first(), Some(Type::Named(name, _)) if name == base)
+    }
+
     /// Whether it is an `impl[T] Trait[T]`, for types of all kinds.
     pub(super) fn is_blanket(&self) -> bool {
         self.trait_name.is_some() && matches!(self.types.first(), Some(Type::Var(_)))

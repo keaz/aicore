@@ -6,6 +6,7 @@ use crate::ast::{
     DEREF_FIELD, DISCARD_BINDING,
 };
 use crate::core_traits::{CoreImpls, CoreTrait};
+use crate::derive::Derives;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::effect_names::{EffectIndex, EffectNames};
 use crate::ir;
@@ -22,6 +23,7 @@ mod bound_calls;
 mod branch_types;
 mod constants;
 mod core_traits;
+mod derives;
 mod early_exit;
 mod effect_names;
 mod generic_parts;
@@ -745,6 +747,7 @@ struct Checker<'a> {
     function_names_by_symbol: BTreeMap<ir::SymbolId, String>,
     /// Structs whose `invariant` is checked at run time on construction.
     invariant_structs: BTreeSet<String>,
+    derives: Derives,
     /// Set while the body of a `total fn` is checked.
     total: Option<TotalContext>,
     /// Calls between total functions, for the recursion check.
@@ -1572,6 +1575,7 @@ impl<'a> Checker<'a> {
                     _ => None,
                 })
                 .collect(),
+            derives: Derives::of(program),
             total: None,
             total_call_edges: Vec::new(),
         }
@@ -1612,16 +1616,24 @@ impl<'a> Checker<'a> {
                     }
                 }
                 ir::Item::Struct(strukt) => {
+                    let before = self.diagnostics.len();
                     self.enter_type_params(&strukt.generics);
                     self.check_generic_param_bounds(&strukt.generics, strukt.span);
                     self.report_recursive_type(&strukt.name, strukt.span);
                     self.check_struct_invariant(strukt);
+                    if self.diagnostics.len() == before {
+                        self.check_struct_derives(strukt);
+                    }
                 }
                 ir::Item::Enum(enm) => {
+                    let before = self.diagnostics.len();
                     self.enter_type_params(&enm.generics);
                     self.check_generic_param_bounds(&enm.generics, enm.span);
                     self.report_recursive_type(&enm.name, enm.span);
                     self.check_enum_definition(enm);
+                    if self.diagnostics.len() == before {
+                        self.check_enum_derives(index, enm);
+                    }
                 }
                 // `type_names::separate` and the resolver check it.
                 ir::Item::Effect(_) => {}

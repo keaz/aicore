@@ -109,7 +109,7 @@ pub(super) fn bool_value(repr: String) -> Value {
     }
 }
 
-fn without_module(name: &str) -> &str {
+pub(super) fn without_module(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
@@ -162,18 +162,8 @@ impl<'a> Generator<'a> {
                 })
             }
             CoreTrait::Display | CoreTrait::Debug => {
-                let function = self.core_text_fn(&value.ty);
-                let text = self.new_temp();
-                fctx.lines.push(format!(
-                    "  {text} = call {} @{function}({})",
-                    llvm_type(&LType::String),
-                    slot_operand(&value, &value.ty)
-                ));
-                let text = Value {
-                    ty: LType::String,
-                    repr: Some(text),
-                };
-                Some(self.temp_value(text, fctx))
+                let function = self.text_fn(CoreTrait::Debug, &value.ty);
+                Some(self.gen_text_call(&function, &value, fctx))
             }
             CoreTrait::Clone => {
                 if !self.clone_runs_code(&value.ty) {
@@ -375,7 +365,9 @@ impl<'a> Generator<'a> {
                     let parts = args.iter().map(|arg| self.parse_type_repr(arg, span));
                     parts.collect::<Option<Vec<_>>>()
                 }
-                None if core == CoreTrait::Eq => Some(self.parts_of(ty)),
+                None if core == CoreTrait::Eq || self.is_derived(core, ty) => {
+                    Some(self.parts_of(ty))
+                }
                 _ => None,
             };
             let has = |part: &LType| self.has_trait(name, Some(core), part, open);
@@ -473,7 +465,7 @@ impl<'a> Generator<'a> {
         name
     }
 
-    fn push_part(
+    pub(super) fn push_part(
         &mut self,
         ty: &LType,
         value: &str,
@@ -1110,13 +1102,35 @@ impl<'a> Generator<'a> {
 
     // Debug
 
-    /// The function that returns the text of a `T` as a `String`.
-    fn core_text_fn(&mut self, ty: &LType) -> String {
-        let key = format!("{ty:?}");
+    /// Calls a function of [`text_fn`](Self::text_fn).
+    pub(super) fn gen_text_call(
+        &mut self,
+        function: &str,
+        value: &Value,
+        fctx: &mut FnCtx,
+    ) -> Value {
+        let text = self.new_temp();
+        fctx.lines.push(format!(
+            "  {text} = call {} @{function}({})",
+            llvm_type(&LType::String),
+            slot_operand(value, &value.ty)
+        ));
+        let text = Value {
+            ty: LType::String,
+            repr: Some(text),
+        };
+        self.temp_value(text, fctx)
+    }
+
+    /// The function that returns a text of a `T` as a `String`: the one of `Debug`, or
+    /// the derived `Display` of an enum.
+    pub(super) fn text_fn(&mut self, core: CoreTrait, ty: &LType) -> String {
+        let method = core.method();
+        let key = format!("{method} {ty:?}");
         if let Some(name) = self.core_text_fns.get(&key) {
             return name.clone();
         }
-        let name = format!("aic_debug_text_{}", self.core_text_fns.len());
+        let name = format!("aic_{method}_text_{}", self.core_text_fns.len());
         self.core_text_fns.insert(key, name.clone());
         let string = llvm_type(&LType::String);
         let mut lines = vec![
@@ -1135,7 +1149,10 @@ impl<'a> Generator<'a> {
                 "%slot",
             ),
         ];
-        self.push_debug(ty, "%v", &mut lines);
+        match core {
+            CoreTrait::Display => self.push_variant_name(ty, &mut lines),
+            _ => self.push_debug(ty, "%v", &mut lines),
+        }
         self.push_text_call("finish", "", &mut lines);
         // `finish` leaves the text as a `String`.
         lines.extend([
@@ -1177,13 +1194,13 @@ impl<'a> Generator<'a> {
         format!("getelementptr inbounds ([{size} x i8], [{size} x i8]* {name}, i64 0, i64 0)")
     }
 
-    fn push_text(&mut self, text: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_text(&mut self, text: &str, lines: &mut Vec<String>) {
         let ptr = self.text_constant(text);
         self.push_text_call("add", &format!("i8* {ptr}, i64 {}", text.len()), lines);
     }
 
     /// Adds the text of `repr` to `%text`.
-    fn push_debug(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
+    pub(super) fn push_debug(&mut self, ty: &LType, repr: &str, lines: &mut Vec<String>) {
         let llvm_ty = llvm_type(ty);
         match ty {
             LType::Unit => self.push_text("()", lines),
@@ -1258,8 +1275,9 @@ impl<'a> Generator<'a> {
             let ptr = self.push_part(&LType::String, &data, 0, lines);
             let len = self.push_part(&LType::String, &data, 1, lines);
             self.push_text_call("add_quoted", &format!("i8* {ptr}, i64 {len}, i64 1"), lines);
+        } else if let (false, LType::Struct(layout)) = (is_named(ty, "Tuple"), ty) {
+            self.push_debug_struct(layout, "%v", lines);
         } else if let LType::Struct(layout) = ty {
-            // A tuple.
             for (index, part_ty) in field_parts(layout) {
                 self.push_text(if index == 0 { "(" } else { ", " }, lines);
                 let part = self.push_part(ty, "%v", index, lines);
@@ -1267,26 +1285,7 @@ impl<'a> Generator<'a> {
             }
             self.push_text(")", lines);
         } else if let LType::Enum(layout) = ty {
-            // `Option` or `Result`.
-            let variants = layout.variants.iter().enumerate();
-            let all: Vec<_> = variants
-                .map(|(index, variant)| (index, variant.payload.clone().unwrap_or(LType::Unit)))
-                .collect();
-            self.push_tag_switch(&llvm_type(ty), &all, lines);
-            for (index, variant) in layout.variants.iter().enumerate() {
-                lines.push(format!("variant_{index}:"));
-                match &variant.payload {
-                    Some(payload_ty) => {
-                        self.push_text(&format!("{}(", variant.name), lines);
-                        let part = self.push_part(ty, "%v", index + 1, lines);
-                        self.push_debug(payload_ty, &part, lines);
-                        self.push_text(")", lines);
-                    }
-                    None => self.push_text(&variant.name, lines),
-                }
-                lines.push("  br label %done".to_string());
-            }
-            lines.push("done:".to_string());
+            self.push_debug_enum(layout, lines);
         } else {
             self.refuse_core(CoreTrait::Debug, ty);
         }

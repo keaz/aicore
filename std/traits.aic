@@ -48,6 +48,7 @@ module std.traits;
 ///     }
 /// }
 /// ```
+#[derive(Ord, Hash, Debug, Clone)]
 enum Ordering {
     /// The first value comes before the second one.
     Less,

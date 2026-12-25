@@ -263,7 +263,7 @@ impl Checker<'_> {
         self.diagnostics.push(error);
     }
 
-    fn file_of_item(&self, item: usize) -> String {
+    pub(super) fn file_of_item(&self, item: usize) -> String {
         let module = self.module_name_for_item(item);
         let file = self.module_files.and_then(|files| files.get(&module));
         file.map_or(self.entry_file, String::as_str).to_string()

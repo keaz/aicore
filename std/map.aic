@@ -2,8 +2,9 @@
 ///
 /// A key type needs `Hash` and `Eq` (`std.traits`). Integers, `Bool`, `Char`,
 /// `String`, `Bytes`, and tuples and lists of them have both. A struct or enum
-/// needs an `impl Hash`. A value can be of any type that is data: a struct, a
-/// `Vec`, a function value or a `dyn` value, but not a resource handle.
+/// needs `#[derive(Hash)]` or an `impl Hash`. A value can be of any type that is
+/// data: a struct, a `Vec`, a function value or a `dyn` value, but not a resource
+/// handle.
 ///
 /// ## Order
 /// `keys`, `values` and `entries` return the entries in ascending key order when

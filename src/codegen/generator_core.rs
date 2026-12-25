@@ -5250,11 +5250,23 @@ impl<'a> Generator<'a> {
             return None;
         };
         let value = self.gen_expr(arg, fctx)?;
+        self.gen_display_of(value, span, fctx)
+    }
+
+    pub(super) fn gen_display_of(
+        &mut self,
+        value: Value,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
         if value.ty == LType::String {
             return Some(self.share_value(value, fctx));
         }
         if let Some(text) = self.gen_core_display(&value, fctx) {
             return Some(text);
+        }
+        if self.is_derived(crate::core_traits::CoreTrait::Display, &value.ty) {
+            return self.gen_derived_display(&value, span, fctx);
         }
         let repr = value
             .repr

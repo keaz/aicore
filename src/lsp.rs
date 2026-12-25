@@ -180,6 +180,12 @@ struct AttributeCompletion {
 
 const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
     AttributeCompletion {
+        name: "derive",
+        snippet: "derive(${1:Eq, Debug})]",
+        detail: "core traits of a struct or enum by its parts",
+        documentation: "Gives a struct or enum the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` by its fields or payloads. Use `#[derive(Ord, Debug)]`.",
+    },
+    AttributeCompletion {
         name: "get",
         snippet: "get(\"${1:/path}\")]",
         detail: "route attribute on a handler function",
@@ -5275,7 +5281,7 @@ fn attribute_hover_markdown(name: &str) -> String {
     }
 
     format!(
-        "```aic\n#[{}]\n```\n\nAICore source attribute. Unknown attributes are preserved in the AST/IR; framework-specific validation applies only to recognized attributes.",
+        "```aic\n#[{}]\n```\n\nThe compiler does not know this attribute (`E1376`).",
         name
     )
 }
@@ -6546,7 +6552,7 @@ fn compute(x: Int) -> Int {
     fn completion_offers_every_attribute_that_the_parser_knows() {
         let offered = ATTRIBUTE_COMPLETIONS.iter().map(|item| item.name);
         let known = crate::parser::TEST_ATTRIBUTES.iter();
-        let known = known.chain([&crate::ownership::NO_SHARE]);
+        let known = known.chain([&crate::ownership::NO_SHARE, &crate::derive::DERIVE]);
         let known = known.chain(crate::parser::WEB_ATTRIBUTES).copied();
         assert_eq!(
             offered.collect::<BTreeSet<_>>(),
