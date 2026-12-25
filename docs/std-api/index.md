@@ -91,7 +91,7 @@ Current baseline snapshot (`schema_version: 3`) covers these modules:
 | `std.iterator` |
 | `std.json` |
 | `std.map` |
-| `std.math` |
+| [`std.math`](math.md) |
 | `std.net` |
 | `std.numeric` |
 | `std.option` |

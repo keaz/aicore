@@ -3848,6 +3848,21 @@ fn diagnostics_json_and_sarif_outputs_are_structured() {
 }
 
 #[test]
+fn the_error_about_a_float_remainder_names_the_function() {
+    let dir = tempdir().expect("tempdir");
+    for (operands, has_help) in [("5.5 % 2.0", true), ("5 % 2.0", false), ("true % 2", false)] {
+        let source = format!("fn main() -> Int {{ let rest = {operands}; 0 }}\n");
+        let file = dir.path().join("main.aic");
+        fs::write(&file, source).expect("write program");
+        let output = run_aic(&["check", &file.to_string_lossy()]);
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text);
+        assert!(text.contains("E1230"), "{text}");
+        assert_eq!(text.contains("`math.rem(a, b)`"), has_help, "{text}");
+    }
+}
+
+#[test]
 fn sarif_bitwise_bool_type_error_includes_logical_operator_hint() {
     let project = tempdir().expect("project");
     fs::create_dir_all(project.path().join("src")).expect("mkdir src");

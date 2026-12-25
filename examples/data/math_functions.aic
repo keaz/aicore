@@ -1,0 +1,54 @@
+module examples.data.math_functions;
+
+// `std.math` over the numbers of a calculator: logarithms, angles, the remainder of
+// floats, and rounding of numbers that no `Int` can hold.
+import std.io;
+import std.math;
+
+fn degrees(radians: Float64) -> Float64 {
+    radians * 180.0 / math.PI
+}
+
+// Interest that is added at each moment, for `years` at the rate `rate`.
+fn grown(money: Float64, rate: Float64, years: Float64) -> Float64 {
+    money * math.exp(rate * years)
+}
+
+// The number of digits before the point.
+fn digits(x: Float64) -> Int {
+    math.floor(math.log10(math.abs_float(x))) + 1
+}
+
+fn describe(x: Float64) -> String {
+    if math.is_nan(x) {
+        "not a number"
+    } else if math.is_infinite(x) {
+        "infinite"
+    } else {
+        f"{x}"
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // 3 to the right and 3 up: 45 degrees.
+    let angle = math.round_float(degrees(math.atan2(3.0, 3.0)));
+    let length = math.hypot(3.0, 4.0);
+    println_str(f"angle {angle}, length {length}");
+
+    let after = grown(100.0, 0.05, 10.0);
+    println_str(f"{digits(after)} digits, largest {math.max_float(after, 1000.0)}");
+
+    // `round` gives the nearest `Int`, and `round_float` keeps the number.
+    println_str(f"{math.round(1e30)} {math.round_float(1e30) == 1e30}");
+
+    // `%` is for integers.
+    let rest = math.rem(5.5, 2.0);
+    println_str(f"rest {rest}, whole {math.trunc(5.5 / 2.0)}");
+
+    println_str(describe(math.log(-1.0)));
+    println_str(describe(math.exp(1000.0)));
+    println_str(describe(math.cbrt(27.0)));
+
+    println_int(math.round(angle - length + rest + 0.5));
+    0
+}

@@ -5940,12 +5940,47 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "acos(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_abs_float_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
       "kind": "fn",
       "signature": "aic_math_abs_intrinsic(x: Int) -> Int"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_acos_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_asin_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_atan2_intrinsic(y: Float, x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_atan_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_cbrt_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_ceil_float_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5960,7 +5995,37 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_cosh_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_exp_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_floor_float_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_floor_intrinsic(x: Float) -> Int"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_hypot_intrinsic(x: Float, y: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_log10_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_log2_intrinsic(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5970,7 +6035,17 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_max_float_intrinsic(a: Float, b: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_max_intrinsic(a: Int, b: Int) -> Int"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_min_float_intrinsic(a: Float, b: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -5985,6 +6060,16 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_rem_intrinsic(x: Float, y: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_round_float_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_round_intrinsic(x: Float) -> Int"
     },
     {
@@ -5995,7 +6080,47 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "aic_math_sinh_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "aic_math_sqrt_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_tan_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_tanh_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "aic_math_trunc_intrinsic(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "asin(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "atan(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "atan2(y: Float, x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "cbrt(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -6005,7 +6130,22 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "ceil_float(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "cos(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "cosh(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "exp(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -6015,7 +6155,37 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "floor_float(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "hypot(x: Float, y: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "is_infinite(x: Float) -> Bool"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "is_nan(x: Float) -> Bool"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "log(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "log10(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "log2(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -6025,7 +6195,17 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "max_float(a: Float, b: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "min(a: Int, b: Int) -> Int"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "min_float(a: Float, b: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -6035,7 +6215,17 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "rem(x: Float, y: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "round(x: Float) -> Int"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "round_float(x: Float) -> Float"
     },
     {
       "module": "std.math",
@@ -6045,7 +6235,27 @@
     {
       "module": "std.math",
       "kind": "fn",
+      "signature": "sinh(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
       "signature": "sqrt(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "tan(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "tanh(x: Float) -> Float"
+    },
+    {
+      "module": "std.math",
+      "kind": "fn",
+      "signature": "trunc(x: Float) -> Float"
     },
     {
       "module": "std.net",

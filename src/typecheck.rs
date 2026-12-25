@@ -13328,7 +13328,7 @@ impl<'a> Checker<'a> {
                     }
                     lhs_norm
                 } else {
-                    let error = Diagnostic::error(
+                    let mut error = Diagnostic::error(
                         "E1230",
                         format!(
                             "operator '%' requires integer operands, found '{}' and '{}'",
@@ -13337,6 +13337,11 @@ impl<'a> Checker<'a> {
                         self.file,
                         span,
                     );
+                    if lhs_float.is_some() && rhs_float.is_some() {
+                        error = error.with_help(
+                            "`math.rem(a, b)` of `std.math` is the remainder of two `Float` values",
+                        );
+                    }
                     self.diagnostics.push(self.with_numbers_in(lhs, rhs, error));
                     "<?>".to_string()
                 }

@@ -6955,6 +6955,30 @@ fn unit_std_math_public_apis_delegate_to_runtime_intrinsics() {
         "aic_math_cos_intrinsic",
         1,
     );
+    let unary = [
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "exp",
+        "log10",
+        "log2",
+        "cbrt",
+        "trunc",
+        "floor_float",
+        "ceil_float",
+        "round_float",
+    ];
+    let binary = ["atan2", "hypot", "rem", "min_float", "max_float"];
+    for (names, count) in [(&unary[..], 1), (&binary[..], 2)] {
+        for name in names {
+            let intrinsic = format!("aic_math_{name}_intrinsic");
+            assert_delegate_call(&math_source, "std/math.aic", name, &intrinsic, count);
+        }
+    }
 }
 
 #[test]

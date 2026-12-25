@@ -2443,7 +2443,7 @@ impl<'a> Generator<'a> {
             "log" | "aic_math_log_intrinsic" => "log",
             "sin" | "aic_math_sin_intrinsic" => "sin",
             "cos" | "aic_math_cos_intrinsic" => "cos",
-            _ => return None,
+            _ => return self.gen_math_float_call(name, args, span, fctx),
         };
 
         match canonical {
@@ -2482,6 +2482,36 @@ impl<'a> Generator<'a> {
             }
             "cos" if self.sig_matches_unary_float_to_float(name) => {
                 Some(self.gen_math_unary_float_call(name, "aic_rt_math_cos", args, span, fctx))
+            }
+            _ => None,
+        }
+    }
+
+    /// The functions of `std.math` that take and return only floats, and whose name in the
+    /// runtime follows from their own. All of them are declared with `Float`.
+    fn gen_math_float_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Option<Value>> {
+        let function = match name.strip_prefix("aic_math_") {
+            Some(rest) => rest.strip_suffix("_intrinsic")?,
+            None => name,
+        };
+        let runtime_fn = format!("aic_rt_math_{function}");
+        match function {
+            "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "log10"
+            | "log2" | "cbrt" | "trunc" | "floor_float" | "ceil_float" | "round_float"
+                if self.sig_matches_unary_float_to_float(name) =>
+            {
+                Some(self.gen_math_unary_float_call(name, &runtime_fn, args, span, fctx))
+            }
+            "atan2" | "hypot" | "rem" | "min_float" | "max_float"
+                if self.sig_matches_binary_float_to_float(name) =>
+            {
+                Some(self.gen_math_binary_float_call(name, &runtime_fn, args, span, fctx))
             }
             _ => None,
         }

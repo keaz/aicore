@@ -112,7 +112,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
 - Arithmetic:
   - `+ - * /` require two operands of the same numeric type: the same integer type (width and signedness: `Int8 + Int16` is rejected), or the same float type (`E1230` otherwise)
-  - `%` requires two operands of the same integer type, of any width (`E1230` for floats)
+  - `%` requires two operands of the same integer type, of any width (`E1230` for floats, whose remainder is [`math.rem`](../std-api/math.md))
   - Integer `+`, `-`, `*`, unary `-` and their compound forms panic with `integer_overflow{op:<add|sub|mul|neg>,type:<T>}: <T> <operation> overflows` when the result does not fit the type; literal-only operations that always overflow are `E1320`. `x.wrapping_add(y)`, `x.checked_add(y)` (`Option[T]`), `x.saturating_add(y)` and the `sub`/`mul`/`neg` (and `checked_div`/`checked_rem`) variants choose another policy (misuse is `E1321`). Details, the checks the compiler removes, and shifts: [Integer Arithmetic and Overflow](./integer-arithmetic.md).
   - Integer division and remainder are defined on every platform and for every integer width:
     - `/` truncates toward zero; `%` has the sign of the dividend (`-7 / 2 == -3`, `-7 % 2 == -1`)

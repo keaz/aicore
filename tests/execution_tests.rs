@@ -3884,6 +3884,96 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// The functions of `std.math` over the C library give what Rust gives, bit by bit.
+#[test]
+fn exec_math_float_functions_equal_the_ones_of_the_system() {
+    type Unary = (&'static str, fn(f64) -> f64);
+    type Binary = (&'static str, fn(f64, f64) -> f64);
+    let unary: [Unary; 15] = [
+        ("tan", f64::tan),
+        ("asin", f64::asin),
+        ("acos", f64::acos),
+        ("atan", f64::atan),
+        ("sinh", f64::sinh),
+        ("cosh", f64::cosh),
+        ("tanh", f64::tanh),
+        ("exp", f64::exp),
+        ("log10", f64::log10),
+        ("log2", f64::log2),
+        ("cbrt", f64::cbrt),
+        ("trunc", f64::trunc),
+        ("floor_float", f64::floor),
+        ("ceil_float", f64::ceil),
+        ("round_float", f64::round),
+    ];
+    let least = |a: f64, b: f64| match a == b {
+        true => f64::from_bits(a.to_bits() | b.to_bits()),
+        false => a.min(b),
+    };
+    let most = |a: f64, b: f64| match a == b {
+        true => f64::from_bits(a.to_bits() & b.to_bits()),
+        false => a.max(b),
+    };
+    let binary: [Binary; 5] = [
+        ("atan2", f64::atan2),
+        ("hypot", f64::hypot),
+        ("rem", |x, y| x % y),
+        ("min_float", least),
+        ("max_float", most),
+    ];
+    let special = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0];
+    let others = [0.5, -2.5, 3.0, 1000.0, 1e300, -1e30, 710.0, 5e-324];
+    let values: Vec<f64> = special.into_iter().chain(others).collect();
+    let text = |value: f64| match value {
+        it if it.is_nan() => "nan".to_string(),
+        it if it.is_infinite() && it > 0.0 => "inf".to_string(),
+        it if it.is_infinite() => "-inf".to_string(),
+        it => format!("{it:?}"),
+    };
+    let mut calls = Vec::new();
+    for x in &values {
+        for (name, function) in unary {
+            calls.push((format!("{name}({})", text(*x)), text(function(*x))));
+        }
+        for y in &values {
+            for (name, function) in binary {
+                let call = format!("{name}({}, {})", text(*x), text(*y));
+                calls.push((call, text(function(*x, *y))));
+            }
+        }
+    }
+    let checks = calls
+        .iter()
+        .map(|(call, result)| format!("    check({call:?}, math.{call}, {result});\n"));
+    let source = format!(
+        r#"import std.io;
+import std.math;
+fn check(call: String, found: Float, expected: Float) -> () effects {{ io }} capabilities {{ io }} {{
+    let is_same = found == expected && 1.0 / found == 1.0 / expected;
+    if !is_same && !(math.is_nan(found) && math.is_nan(expected)) {{
+        println_str(f"{{call}}: {{found}}, not {{expected}}");
+    }};
+}}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    let zero = 0.0;
+    let nan = zero / zero;
+    let inf = 1.0 / zero;
+{}    let ten = math.log10(1000.0) == 3.0 && math.exp(1.0) == math.E;
+    let rest = math.rem(5.5, 2.0) == 1.5 && math.rem(-17.0, 5.0) == -2.0;
+    let whole = math.round_float(1e30) == 1e30 && math.floor(1e30) == 9223372036854775807;
+    let is = math.is_infinite(inf) && math.is_infinite(-inf) && !math.is_infinite(nan);
+    let not = !math.is_infinite(1.7e308) && !math.is_nan(inf) && !math.is_nan(-0.0);
+    println_str(f"{{ten}} {{rest}} {{whole}} {{is}} {{not}}");
+    0
+}}
+"#,
+        checks.collect::<String>()
+    );
+    let (code, stdout, stderr) = compile_and_run(&source);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "true true true true true\n");
+}
+
 #[test]
 fn exec_math_ops_are_deterministic() {
     let src = r#"

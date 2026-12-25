@@ -3949,6 +3949,93 @@ double aic_rt_math_cos(double x) {
     return cos(x);
 }
 
+double aic_rt_math_tan(double x) {
+    return tan(x);
+}
+
+double aic_rt_math_asin(double x) {
+    return asin(x);
+}
+
+double aic_rt_math_acos(double x) {
+    return acos(x);
+}
+
+double aic_rt_math_atan(double x) {
+    return atan(x);
+}
+
+double aic_rt_math_sinh(double x) {
+    return sinh(x);
+}
+
+double aic_rt_math_cosh(double x) {
+    return cosh(x);
+}
+
+double aic_rt_math_tanh(double x) {
+    return tanh(x);
+}
+
+double aic_rt_math_exp(double x) {
+    return exp(x);
+}
+
+double aic_rt_math_log10(double x) {
+    return log10(x);
+}
+
+double aic_rt_math_log2(double x) {
+    return log2(x);
+}
+
+double aic_rt_math_cbrt(double x) {
+    return cbrt(x);
+}
+
+double aic_rt_math_trunc(double x) {
+    return trunc(x);
+}
+
+double aic_rt_math_floor_float(double x) {
+    return floor(x);
+}
+
+double aic_rt_math_ceil_float(double x) {
+    return ceil(x);
+}
+
+double aic_rt_math_round_float(double x) {
+    return round(x);
+}
+
+double aic_rt_math_atan2(double y, double x) {
+    return atan2(y, x);
+}
+
+double aic_rt_math_hypot(double x, double y) {
+    return hypot(x, y);
+}
+
+double aic_rt_math_rem(double x, double y) {
+    return fmod(x, y);
+}
+
+// C leaves open which of two zeros `fmin` and `fmax` give.
+double aic_rt_math_min_float(double a, double b) {
+    if (a == b) {
+        return signbit(a) ? a : b;
+    }
+    return fmin(a, b);
+}
+
+double aic_rt_math_max_float(double a, double b) {
+    if (a == b) {
+        return signbit(a) ? b : a;
+    }
+    return fmax(a, b);
+}
+
 #if defined(__linux__) && defined(__SIZEOF_INT128__)
 /* On some processors LLVM calls this function for a checked `Int128` product. It is in the
  * library of LLVM, and not in that of GCC, which Linux systems link. Unsigned products need
