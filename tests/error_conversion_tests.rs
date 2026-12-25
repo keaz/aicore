@@ -519,7 +519,7 @@ fn main() -> Int { 0 }
         fn main() -> Int { 0 }\n";
     assert_errors(
         effects,
-        &[("E1108", "fn into_error", &["effects mismatch"])],
+        &[("E1108", "fn into_error", &["the trait does not declare: io"])],
     );
 }
 
