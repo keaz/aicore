@@ -946,7 +946,11 @@ fn aic_files(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            if recursive {
+            // Tests that run at the same time change caches such as `.aic-cache`.
+            let is_cache = path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+            if recursive && !is_cache {
                 aic_files(&path, true, out);
             }
         } else if path.extension().is_some_and(|ext| ext == "aic") {
