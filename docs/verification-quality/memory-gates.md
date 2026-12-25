@@ -33,6 +33,33 @@ The first six are part of `make ci`.
 - GitHub starts the nightly workflow only for the files on `main`. `gh workflow run nightly-fuzz.yml` starts it at once. Each run has new random programs, because the first seed depends on the number of the run.
 - To read the result: `gh run list --workflow nightly-fuzz.yml`, and `gh run view ID --log-failed` for a red one.
 
+### Full runs on a local machine
+
+`scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT` does all steps of the nightly workflow in a clean checkout and ends with `GREEN` or `RED`. A full run is one call on Linux and one on macOS, with 50,000 programs each. Take seeds that no run had: the nightly job uses 100,000 times the number of its run, so local runs start at 900,000,000.
+
+```bash
+scripts/ci/nightly-local.sh main 900150000 50000
+```
+
+For the Linux half on a Mac, [Lima](https://lima-vm.io) starts a machine with 4 processors, 8 GB of memory, clang and valgrind. It sees no files of the Mac, and the ports of its test servers stay inside:
+
+```bash
+limactl start --name=aicore-linux scripts/ci/nightly-linux-vm.yaml
+git bundle create - main | limactl shell --workdir / aicore-linux bash -c 'cat > ~/aicore.bundle'
+limactl shell --workdir / aicore-linux
+```
+
+In the machine, install Rust with [rustup](https://rustup.rs), then:
+
+```bash
+git clone --branch main ~/aicore.bundle ~/aicore
+cd ~/aicore
+scripts/ci/nightly-local.sh main 900100000 50000
+```
+
+- **It does not replace GitHub.** On a Mac with an Apple processor the machine is Linux on ARM (`aarch64`), and the runners of GitHub are `x86_64`.
+- A half needs about five hours of processor time (60,000 programs, 0.28 s each), so more than an hour on four free processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
+
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
 
 ## The reference build
