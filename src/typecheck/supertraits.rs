@@ -510,9 +510,7 @@ impl Checker<'_> {
                 let message =
                     format!("type '{ty}' does not satisfy trait bound '{param}: {bound}'");
                 let reason = self.missing_trait_help(bound, ty);
-                let help = reason.unwrap_or_else(|| {
-                    format!("add `impl {bound}[{ty}]` or use a type that implements '{bound}'")
-                });
+                let help = reason.unwrap_or_else(|| self.how_to_satisfy(bound, ty));
                 let error = Diagnostic::error("E1258", message, self.file, def.span);
                 self.diagnostics.push(error.with_help(help));
             }
@@ -520,7 +518,7 @@ impl Checker<'_> {
     }
 
     /// Why `ty` does not have a trait with rules of its own, such as `Eq` or `Send`.
-    fn missing_trait_help(&self, name: &str, ty: &str) -> Option<String> {
+    pub(super) fn missing_trait_help(&self, name: &str, ty: &str) -> Option<String> {
         (self.marker_trait_failure_reason(name, ty)).or_else(|| self.core_bound_failure(name, ty))
     }
 
@@ -550,12 +548,12 @@ impl Checker<'_> {
                 own.name
             ),
             None => {
-                let end = match info.is_some_and(|info| info.methods.is_empty()) {
-                    true => ";",
-                    false => " { .. }",
-                };
-                let args = missing.args.join(", ");
-                format!("add `impl {}[{args}]{end}`", missing.name)
+                let is_single = missing.args.len() == 1;
+                let of_block = is_single.then(|| self.help_for_unmet_impl(&missing.name, ty));
+                let own = || self.impl_to_write(&missing.name, &missing.args);
+                of_block
+                    .flatten()
+                    .unwrap_or_else(|| format!("add {}", own()))
             }
         };
         self.diagnostics

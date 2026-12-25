@@ -766,6 +766,50 @@ fn main() -> Int { Stack { items: [1] }.total() + impls.sums.Total { n: 2 }.twic
     assert_eq!(shown, expected, "{found:#?}");
 }
 
+/// The help of a bound that a type lacks names what a block with type parameters needs.
+#[test]
+fn the_help_names_the_bound_of_the_block_that_would_fit() {
+    let source = r##"
+import std.traits;
+trait Shape[T] { fn area(self: T) -> Int; }
+trait Describe[T] { fn describe(self: T) -> Int; }
+trait Mark[T];
+trait Solid[T]: Describe { fn height(self: T) -> Int { 1 } }
+struct Sq { side: Int }
+struct NoEq { f: Fn(Int) -> Int }
+struct Stack[T] { item: T }
+struct Held[T: Describe] { v: T }
+impl[T: Shape] Describe[T] { fn describe(self: T) -> Int { self.area() } }
+impl[T: Shape] Shape[Stack[T]] { fn area(self: Stack[T]) -> Int { self.item.area() } }
+impl[T: Eq] Mark[Stack[T]];
+impl Solid[Sq];
+fn need[T: Describe](x: T) -> Int { x.describe() }
+fn mark[T: Mark](x: T) -> Int { 1 }
+fn shape[T: Shape](x: T) -> Int { 1 }
+fn a(x: Sq) -> Int { need(x) }
+fn b(x: Stack[Stack[Sq]]) -> Int { need(x) }
+fn c(x: Stack[NoEq]) -> Int { mark(x) }
+fn d() -> Int { mark(3) + shape(3) }
+fn e[U](x: Stack[U]) -> Int { need(x) }
+fn f(x: Held[Sq]) -> Int { 1 }
+fn main() -> Int { 0 }
+"##;
+    let found = diagnostics(source);
+    let helps: Vec<_> = found.iter().map(|it| it.help.join("\n")).collect();
+    let block = "`impl[T: Shape] Describe[T]` is for";
+    let expected = [
+        format!("{block} 'Sq' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Sq] {{ .. }}`"),
+        format!("{block} 'Sq' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Sq] {{ .. }}`"),
+        format!("{block} 'Stack[Stack[Sq]]' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Stack[Stack[Sq]]] {{ .. }}`"),
+        "`impl[T: Eq] Mark[Stack[T]]` is for 'Stack[NoEq]' when 'NoEq' has `Eq`: field 'NoEq.f': 'Fn[Int, Int]' has no `Eq`; or write `impl Mark[Stack[NoEq]];`".to_string(),
+        "add `impl Mark[Int];`, or use a type that implements 'Mark'".to_string(),
+        "add `impl Shape[Int] { .. }`, or use a type that implements 'Shape'".to_string(),
+        format!("{block} 'Stack[U]' when 'U' has `Shape`: add the bound to 'U' (`U: Shape`)"),
+        format!("struct 'Held' requires 'T: Describe'; {block} 'Sq' when 'Sq' has `Shape`: add `impl Shape[Sq] {{ .. }}`; or write `impl Describe[Sq] {{ .. }}`"),
+    ];
+    assert_eq!(helps, expected, "{found:#?}");
+}
+
 /// `impl Trait[Type];` says that a type has a trait. A type has no use for it.
 #[test]
 fn an_impl_of_a_type_has_a_block() {

@@ -247,7 +247,7 @@ impl Checker<'_> {
                 } else if self.type_params_in_scope.contains(ty) {
                     format!("add the bound to '{ty}' (`{ty}: {bound}`)")
                 } else {
-                    format!("add `impl {bound}[{ty}];` or use a type that implements '{bound}'")
+                    self.how_to_satisfy(bound, ty)
                 };
                 let message =
                     format!("type '{ty}' does not satisfy trait bound '{generic}: {bound}'");

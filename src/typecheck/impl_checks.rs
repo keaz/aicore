@@ -8,6 +8,14 @@ use super::*;
 /// The word that a block starts with.
 const IMPL: &str = "impl";
 
+/// A type parameter as the program writes it: `T: Shape + Named`.
+fn shown_param(param: &ir::GenericParam) -> String {
+    match &param.bounds[..] {
+        [] => param.name.clone(),
+        bounds => format!("{}: {}", param.name, bounds.join(" + ")),
+    }
+}
+
 impl Checker<'_> {
     /// Reports `E1352` for the type parameters of the `impl` with the index `item`,
     /// and returns the names that it should declare. They are in scope then, so
@@ -68,10 +76,7 @@ impl Checker<'_> {
             1 => ("type parameter", "it"),
             _ => ("type parameters", "them"),
         };
-        let known = def.generics.iter().map(|param| match &param.bounds[..] {
-            [] => param.name.clone(),
-            bounds => format!("{}: {}", param.name, bounds.join(" + ")),
-        });
+        let known = def.generics.iter().map(shown_param);
         let all: Vec<_> = known.chain(missing.iter().cloned()).collect();
         let mut error = Diagnostic::error(
             "E1352",
@@ -115,6 +120,67 @@ impl Checker<'_> {
         }
         let args: Vec<_> = def.trait_args.iter().map(text).collect();
         format!("{}[{}]", def.trait_name, args.join(", "))
+    }
+
+    /// How `ty` gets the trait `name`, which it does not have.
+    pub(super) fn how_to_satisfy(&self, name: &str, ty: &str) -> String {
+        self.help_for_unmet_impl(name, ty).unwrap_or_else(|| {
+            let own = self.impl_to_write(name, &[ty.to_string()]);
+            format!("add {own}, or use a type that implements '{name}'")
+        })
+    }
+
+    /// What is missing for `ty` to have the trait `name` by a block with type
+    /// parameters. `None` when no such block has a head for it.
+    pub(super) fn help_for_unmet_impl(&self, name: &str, ty: &str) -> Option<String> {
+        let (header, mut bound, mut of) = self.unmet_impl(name, ty)?;
+        // The bound can miss for the same reason.
+        let mut seen = BTreeSet::from([(name.to_string(), ty.to_string())]);
+        while seen.insert((bound.clone(), of.clone())) {
+            let Some((_, next, next_of)) = self.unmet_impl(&bound, &of) else {
+                break;
+            };
+            (bound, of) = (next, next_of);
+        }
+        let what = if self.type_params_in_scope.contains(&of) {
+            format!("add the bound to '{of}' (`{of}: {bound}`)")
+        } else if let Some(reason) = self.missing_trait_help(&bound, &of) {
+            reason
+        } else {
+            format!(
+                "add {}",
+                self.impl_to_write(&bound, std::slice::from_ref(&of))
+            )
+        };
+        let mut help = format!("`{header}` is for '{ty}' when '{of}' has `{bound}`: {what}");
+        // An `impl` cannot be for a type parameter of a function.
+        if !self.contains_type_variable(ty) {
+            let own = self.impl_to_write(name, &[ty.to_string()]);
+            help.push_str(&format!("; or write {own}"));
+        }
+        Some(help)
+    }
+
+    /// The `impl` that gives `args` the trait `name`, without its methods.
+    pub(super) fn impl_to_write(&self, name: &str, args: &[String]) -> String {
+        let info = self.lookup_trait_info(name).map(|(_, info)| info);
+        let has_all = info.is_some_and(|info| info.methods.values().all(|it| it.has_default));
+        let end = if has_all { ";" } else { " { .. }" };
+        format!("`impl {name}[{}]{end}`", args.join(", "))
+    }
+
+    /// The header of an `impl` of the trait `name` whose head is for `ty`, with the
+    /// first bound that does not hold and the type that misses it.
+    fn unmet_impl(&self, name: &str, ty: &str) -> Option<(String, String, String)> {
+        self.impl_table.of_trait(name).find_map(|head| {
+            let (of, bound) = self.missing_bound_of_impl(head.item, ty)??;
+            let Some(ir::Item::Impl(def)) = self.program.items.get(head.item) else {
+                return None;
+            };
+            let params: Vec<_> = def.generics.iter().map(shown_param).collect();
+            let header = format!("impl[{}] {}", params.join(", "), self.impl_shown(def));
+            Some((header, bound, of))
+        })
     }
 
     /// Reports `E1351` for each earlier `impl` that is for a type of the `impl` with

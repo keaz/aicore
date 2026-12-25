@@ -13032,9 +13032,8 @@ impl<'a> Checker<'a> {
                 {
                     format!("{kind} '{type_name}' requires '{param}: {bound_trait}'; {reason}")
                 } else {
-                    format!(
-                        "{kind} '{type_name}' requires '{param}: {bound_trait}'; add `impl {bound_trait}[{arg_norm}]` or use a type that implements '{bound_trait}'"
-                    )
+                    let how = self.how_to_satisfy(bound_trait, &arg_norm);
+                    format!("{kind} '{type_name}' requires '{param}: {bound_trait}'; {how}")
                 };
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -25412,7 +25411,7 @@ mod struct_enum_bound_tests {
             found[0]
                 .help
                 .iter()
-                .any(|help| help.contains("add `impl Show[Bool]`")),
+                .any(|help| help.contains("add `impl Show[Bool] { .. }`")),
             "{found:#?}"
         );
         // Tuple structs and enum constructors, with and without explicit
