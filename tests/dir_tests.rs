@@ -759,3 +759,28 @@ fn main() -> Int effects { fs, io } capabilities { fs, io } {
         assert!(violations.contains(operation), "{violations}");
     }
 }
+
+/// The system stops at a zero byte, so it would use another file, program or address.
+#[test]
+fn a_name_with_a_zero_byte_is_refused_everywhere() {
+    assert_steps(
+        r#"let secret = f"{base}/secret.txt";
+    let cut = f"{secret}\0.txt";
+    println_str(text(fs.read_text(cut)));
+    println_str(done(fs.write_text(cut, "x")));
+    println_str(done(fs.append_text(cut, "x")));
+    println_str(first_line(fs.open_read(cut)));
+    println_str(count(fs.list_dir(f"{base}/other\0/x")));
+    println_str(done(fs.copy(cut, f"{base}/copy.txt")));
+    println_str(done(fs.move(cut, f"{base}/moved.txt")));
+    println_str(done(fs.create_symlink(cut, f"{base}/link")));
+    println_str(done(fs.delete(cut)));
+    println_str(if fs.exists(cut) { "yes" } else { "no" });
+    println_str(if fs.metadata(cut).is_ok() { "yes" } else { "no" });
+    println_str(match env.set_cwd(f"{base}\0/x") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
+    println_str(match env.set("AIC_A", "a\0b") { Ok(_) => "ok", Err(e) => match e { InvalidInput => "invalid", _ => "other" } });
+    println_str(text(fs.read_text(secret)));"#,
+        "invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; invalid; no; no; \
+         invalid; invalid; SECRET",
+    );
+}

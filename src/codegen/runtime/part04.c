@@ -2776,7 +2776,7 @@ int64_t aic_rt_net_tcp_listen(const char* addr_ptr, int64_t addr_len, int64_t ad
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    char* addr = aic_rt_fs_copy_slice(addr_ptr, addr_len);
+    char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
     if (addr == NULL) {
         return 6;
     }
@@ -2918,7 +2918,7 @@ int64_t aic_rt_net_tcp_connect(
     if (timeout_ms < 0) {
         return 6;
     }
-    char* addr = aic_rt_fs_copy_slice(addr_ptr, addr_len);
+    char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
     if (addr == NULL) {
         return 6;
     }
@@ -3683,7 +3683,7 @@ int64_t aic_rt_net_udp_bind(const char* addr_ptr, int64_t addr_len, int64_t addr
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    char* addr = aic_rt_fs_copy_slice(addr_ptr, addr_len);
+    char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
     if (addr == NULL) {
         return 6;
     }
@@ -3784,7 +3784,7 @@ int64_t aic_rt_net_udp_send_to(
         return 6;
     }
 
-    char* addr = aic_rt_fs_copy_slice(addr_ptr, addr_len);
+    char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
     if (addr == NULL) {
         return 6;
     }
@@ -3966,7 +3966,7 @@ static int64_t aic_rt_net_dns_collect_lookup_all(
         return 6;
     }
 
-    char* host = aic_rt_fs_copy_slice(host_ptr, host_len);
+    char* host = aic_rt_fs_copy_name(host_ptr, host_len);
     if (host == NULL || host[0] == '\0') {
         free(host);
         return 6;
@@ -4106,7 +4106,7 @@ int64_t aic_rt_net_dns_reverse(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char* addr = aic_rt_fs_copy_slice(addr_ptr, addr_len);
+    char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
     if (addr == NULL || addr[0] == '\0') {
         free(addr);
         return 6;
@@ -4320,7 +4320,7 @@ static int64_t aic_rt_tls_copy_optional_string(
     if (len < 0 || (len > 0 && ptr == NULL)) {
         return 5;
     }
-    char* copy = aic_rt_fs_copy_slice(ptr, len);
+    char* copy = aic_rt_fs_copy_name(ptr, len);
     if (copy == NULL) {
         return 5;
     }

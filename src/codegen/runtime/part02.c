@@ -19,7 +19,7 @@ int64_t aic_rt_fs_metadata(
     if (out_size != NULL) {
         *out_size = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -58,7 +58,7 @@ int64_t aic_rt_fs_walk_dir(
     if (out_count != NULL) {
         *out_count = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -143,9 +143,9 @@ int64_t aic_rt_fs_temp_file(
         return 4;
     }
 
-    char* prefix = aic_rt_fs_copy_slice(prefix_ptr, prefix_len);
+    char* prefix = aic_rt_fs_copy_name(prefix_ptr, prefix_len);
     if (prefix == NULL && prefix_len > 0) {
-        return 5;
+        return 4;
     }
     const char* effective_prefix = (prefix != NULL && prefix[0] != '\0') ? prefix : "aic_";
 
@@ -216,9 +216,9 @@ int64_t aic_rt_fs_temp_dir(
         return 4;
     }
 
-    char* prefix = aic_rt_fs_copy_slice(prefix_ptr, prefix_len);
+    char* prefix = aic_rt_fs_copy_name(prefix_ptr, prefix_len);
     if (prefix == NULL && prefix_len > 0) {
-        return 5;
+        return 4;
     }
     const char* effective_prefix = (prefix != NULL && prefix[0] != '\0') ? prefix : "aic_";
 
@@ -288,7 +288,7 @@ int64_t aic_rt_fs_read_bytes(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -357,7 +357,7 @@ int64_t aic_rt_fs_write_bytes(
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -402,7 +402,7 @@ int64_t aic_rt_fs_append_bytes(
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -444,7 +444,7 @@ static int64_t aic_rt_fs_open_file_mode(
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -609,7 +609,7 @@ int64_t aic_rt_fs_file_close(int64_t handle) {
 int64_t aic_rt_fs_mkdir(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
     AIC_RT_SANDBOX_BLOCK_FS("mkdir", 2);
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -633,7 +633,7 @@ int64_t aic_rt_fs_mkdir(const char* path_ptr, int64_t path_len, int64_t path_cap
 int64_t aic_rt_fs_mkdir_all(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
     AIC_RT_SANDBOX_BLOCK_FS("mkdir_all", 2);
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -688,7 +688,7 @@ int64_t aic_rt_fs_mkdir_all(const char* path_ptr, int64_t path_len, int64_t path
 int64_t aic_rt_fs_rmdir(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
     AIC_RT_SANDBOX_BLOCK_FS("rmdir", 2);
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -756,7 +756,7 @@ int64_t aic_rt_fs_list_dir(
     if (out_count != NULL) {
         *out_count = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -824,8 +824,8 @@ int64_t aic_rt_fs_create_symlink(
     (void)target_cap;
     (void)link_cap;
     AIC_RT_SANDBOX_BLOCK_FS("create_symlink", 2);
-    char* target = aic_rt_fs_copy_slice(target_ptr, target_len);
-    char* link_path = aic_rt_fs_copy_slice(link_ptr, link_len);
+    char* target = aic_rt_fs_copy_name(target_ptr, target_len);
+    char* link_path = aic_rt_fs_copy_name(link_ptr, link_len);
     if (target == NULL || link_path == NULL) {
         free(target);
         free(link_path);
@@ -880,7 +880,7 @@ int64_t aic_rt_fs_read_symlink(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -935,7 +935,7 @@ int64_t aic_rt_fs_read_symlink(
 int64_t aic_rt_fs_set_readonly(const char* path_ptr, int64_t path_len, int64_t path_cap, int64_t readonly) {
     (void)path_cap;
     AIC_RT_SANDBOX_BLOCK_FS("set_readonly", 2);
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -1415,7 +1415,7 @@ int64_t aic_rt_env_get(
         *out_len = 0;
     }
 
-    char* key = aic_rt_fs_copy_slice(key_ptr, key_len);
+    char* key = aic_rt_fs_copy_name(key_ptr, key_len);
     if (aic_rt_env_invalid_name(key)) {
         free(key);
         return 3;
@@ -1452,8 +1452,8 @@ int64_t aic_rt_env_set(
     if (value_len < 0 || (value_len > 0 && value_ptr == NULL)) {
         return 3;
     }
-    char* key = aic_rt_fs_copy_slice(key_ptr, key_len);
-    char* value = aic_rt_fs_copy_slice(value_ptr, value_len);
+    char* key = aic_rt_fs_copy_name(key_ptr, key_len);
+    char* value = aic_rt_fs_copy_name(value_ptr, value_len);
     if (aic_rt_env_invalid_name(key) || value == NULL) {
         free(key);
         free(value);
@@ -1474,7 +1474,7 @@ int64_t aic_rt_env_set(
 
 int64_t aic_rt_env_remove(const char* key_ptr, int64_t key_len, int64_t key_cap) {
     (void)key_cap;
-    char* key = aic_rt_fs_copy_slice(key_ptr, key_len);
+    char* key = aic_rt_fs_copy_name(key_ptr, key_len);
     if (aic_rt_env_invalid_name(key)) {
         free(key);
         return 3;
@@ -1526,7 +1526,7 @@ int64_t aic_rt_env_cwd(char** out_ptr, int64_t* out_len) {
 
 int64_t aic_rt_env_set_cwd(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (aic_rt_fs_invalid_input_path(path)) {
         free(path);
         return 3;

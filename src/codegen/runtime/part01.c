@@ -9259,6 +9259,15 @@ static char* aic_rt_fs_copy_slice(const char* ptr, int64_t len) {
     return out;
 }
 
+/* A path, a command or another name for the system as a C string. NULL for one with a zero
+ * byte: the system would stop there and use another file. */
+static char* aic_rt_fs_copy_name(const char* ptr, int64_t len) {
+    if (ptr != NULL && len > 0 && memchr(ptr, '\0', (size_t)len) != NULL) {
+        return NULL;
+    }
+    return aic_rt_fs_copy_slice(ptr, len);
+}
+
 static int aic_rt_fs_invalid_input_path(const char* path) {
     return path == NULL || path[0] == '\0';
 }
@@ -9482,7 +9491,7 @@ int64_t aic_rt_fs_exists(const char* path_ptr, int64_t path_len, int64_t path_ca
         (void)aic_rt_sandbox_violation("fs", "exists", 2);
         return 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 0;
     }
@@ -9558,7 +9567,7 @@ int64_t aic_rt_fs_read_text(
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -9608,7 +9617,7 @@ int64_t aic_rt_fs_write_text(
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -9640,7 +9649,7 @@ int64_t aic_rt_fs_append_text(
     if (content_len < 0 || (content_len > 0 && content_ptr == NULL)) {
         return 4;
     }
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }
@@ -9669,8 +9678,8 @@ int64_t aic_rt_fs_copy(
     (void)from_cap;
     (void)to_cap;
     AIC_RT_SANDBOX_BLOCK_FS("copy", 2);
-    char* from_path = aic_rt_fs_copy_slice(from_ptr, from_len);
-    char* to_path = aic_rt_fs_copy_slice(to_ptr, to_len);
+    char* from_path = aic_rt_fs_copy_name(from_ptr, from_len);
+    char* to_path = aic_rt_fs_copy_name(to_ptr, to_len);
     if (from_path == NULL || to_path == NULL) {
         free(from_path);
         free(to_path);
@@ -9748,8 +9757,8 @@ int64_t aic_rt_fs_move(
     (void)from_cap;
     (void)to_cap;
     AIC_RT_SANDBOX_BLOCK_FS("move", 2);
-    char* from_path = aic_rt_fs_copy_slice(from_ptr, from_len);
-    char* to_path = aic_rt_fs_copy_slice(to_ptr, to_len);
+    char* from_path = aic_rt_fs_copy_name(from_ptr, from_len);
+    char* to_path = aic_rt_fs_copy_name(to_ptr, to_len);
     if (from_path == NULL || to_path == NULL) {
         free(from_path);
         free(to_path);
@@ -9773,7 +9782,7 @@ int64_t aic_rt_fs_move(
 int64_t aic_rt_fs_delete(const char* path_ptr, int64_t path_len, int64_t path_cap) {
     (void)path_cap;
     AIC_RT_SANDBOX_BLOCK_FS("delete", 2);
-    char* path = aic_rt_fs_copy_slice(path_ptr, path_len);
+    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
     if (path == NULL) {
         return 4;
     }

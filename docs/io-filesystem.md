@@ -44,7 +44,7 @@ Runtime maps host errors to `FsError` as follows:
 - `NotFound`: missing path/file (`ENOENT`, Windows file/path-not-found)
 - `PermissionDenied`: ACL/permission failures (`EACCES`, `EPERM`, Windows access denied)
 - `AlreadyExists`: destination/resource already exists (`EEXIST`)
-- `InvalidInput`: invalid path/input (`EINVAL`, empty path)
+- `InvalidInput`: invalid path/input (`EINVAL`, empty path, a path with a zero byte)
 - `Io`: any other IO failure
 
 `Timeout` and `Cancelled` are only produced by the async filesystem submit/wait/control APIs. The synchronous APIs return the other five variants.

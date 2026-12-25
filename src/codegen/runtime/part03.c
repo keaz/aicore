@@ -2997,7 +2997,7 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
     if (out_handle != NULL) {
         *out_handle = 0;
     }
-    char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
+    char* command = aic_rt_fs_copy_name(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
         free(command);
         return 3;
@@ -3210,7 +3210,7 @@ int64_t aic_rt_proc_run(
     AIC_RT_CLEAR_OUT(out_stdout_ptr);
     AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run", 2);
-    char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
+    char* command = aic_rt_fs_copy_name(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
         free(command);
         return 3;
@@ -3245,8 +3245,8 @@ int64_t aic_rt_proc_pipe(
     AIC_RT_CLEAR_OUT(out_stdout_ptr);
     AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("pipe", 2);
-    char* left = aic_rt_fs_copy_slice(left_ptr, left_len);
-    char* right = aic_rt_fs_copy_slice(right_ptr, right_len);
+    char* left = aic_rt_fs_copy_name(left_ptr, left_len);
+    char* right = aic_rt_fs_copy_name(right_ptr, right_len);
     if (left == NULL || right == NULL || left[0] == '\0' || right[0] == '\0') {
         free(left);
         free(right);
@@ -3296,9 +3296,9 @@ int64_t aic_rt_proc_run_with(
     AIC_RT_CLEAR_OUT(out_stdout_ptr);
     AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run_with", 2);
-    char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
+    char* command = aic_rt_fs_copy_name(command_ptr, command_len);
     char* stdin_text = aic_rt_fs_copy_slice(stdin_ptr, stdin_len);
-    char* cwd = aic_rt_fs_copy_slice(cwd_ptr, cwd_len);
+    char* cwd = aic_rt_fs_copy_name(cwd_ptr, cwd_len);
     if (command == NULL || stdin_text == NULL || cwd == NULL || command[0] == '\0' || env_len < 0) {
         free(command);
         free(stdin_text);
@@ -3351,7 +3351,7 @@ int64_t aic_rt_proc_run_timeout(
     AIC_RT_CLEAR_OUT(out_stdout_ptr);
     AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("run_timeout", 2);
-    char* command = aic_rt_fs_copy_slice(command_ptr, command_len);
+    char* command = aic_rt_fs_copy_name(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
         free(command);
         return 3;
@@ -5797,13 +5797,9 @@ static int aic_rt_dir_is_guarded(int dir) {
     return aic_rt_dir_is_refusal(errno) && !aic_rt_dir_has(dir, "/") && aic_rt_dir_is_refusal(errno);
 }
 
-/* The name as a C string, or NULL for one that no file can have. A zero byte would end
- * the name early. */
+/* The name as a C string, or NULL for one that no file can have. */
 static char* aic_rt_dir_name(const char* ptr, int64_t len) {
-    if (ptr == NULL || len <= 0 || memchr(ptr, '\0', (size_t)len) != NULL) {
-        return NULL;
-    }
-    return aic_rt_fs_copy_slice(ptr, len);
+    return len > 0 ? aic_rt_fs_copy_name(ptr, len) : NULL;
 }
 
 /* Starts an operation in a directory: the caller leaves `out_slot` and frees `out_name`
