@@ -60,6 +60,17 @@ stopped too. `examples/test/endless_loop.aic` shows the first case:
 ! cargo run --quiet --bin aic -- test examples/test/endless_loop.aic --timeout 2
 ```
 
+The tests of a file are one program, which `aic test` compiles one time. Each test
+is a process of its own: a test that panics, runs too long or calls `exit` does
+not stop the others, and none of them sees a variable that another one has set.
+A test with a type error fails alone. `--jobs <N>` limits how many programs
+`aic test` compiles or runs at the same time; without it, that is the number of
+cores. `examples/test/one_process_for_each_test.aic` has such tests:
+
+```bash
+cargo run --quiet --bin aic -- test examples/test/one_process_for_each_test.aic --jobs 2
+```
+
 ## Property tests
 
 ```aic

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,7 @@ use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
 use crate::formatter::format_program;
 use crate::ir_builder;
 use crate::parser;
+use crate::test_jobs::run_all;
 use crate::test_program::{RunSettings, TestProgram};
 use crate::work_dir::WorkDir;
 
@@ -148,22 +150,29 @@ pub fn run_harness_with_settings(
         replay: None,
     };
 
-    for file in files {
-        let category = classify(&file);
-        let Some(category) = category else {
-            continue;
-        };
-        if !mode_matches(mode, &category) {
-            continue;
-        }
+    let files = files.into_iter().filter_map(|file| {
+        let category = classify(&file).filter(|category| mode_matches(mode, category))?;
+        Some((file, category))
+    });
+    let results = Mutex::new(Vec::new());
+    run_all(
+        files.enumerate(),
+        settings.jobs,
+        |(index, (file, category))| {
+            let result = match category.as_str() {
+                "run-pass" => run_pass_case(&file, settings),
+                "compile-fail" => compile_fail_case(&file),
+                _ => golden_case(&file, golden_mode),
+            };
+            let mut results = results.lock().expect("results of the fixtures");
+            results.push((index, file, category, result));
+            Vec::new()
+        },
+    )?;
+    let mut results = results.into_inner().expect("results of the fixtures");
+    results.sort_by_key(|(index, ..)| *index);
 
-        let result = match category.as_str() {
-            "run-pass" => run_pass_case(&file, settings),
-            "compile-fail" => compile_fail_case(&file),
-            "golden" => golden_case(&file, golden_mode),
-            _ => continue,
-        };
-
+    for (_, file, category, result) in results {
         let (passed, details) = match result {
             Ok(msg) => (true, msg),
             Err(err) => (false, err.to_string()),
@@ -219,7 +228,15 @@ fn run_pass_case(path: &Path, settings: &RunSettings) -> anyhow::Result<String> 
     }
 
     let work = WorkDir::new("harness")?;
-    let program = TestProgram::compile(&front, path, None, work.path(), "run-pass-bin", settings)?;
+    let program = TestProgram::compile(
+        &front,
+        path,
+        None,
+        Vec::new(),
+        work.path(),
+        "run-pass-bin",
+        settings,
+    )?;
 
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");

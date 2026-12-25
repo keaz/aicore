@@ -779,14 +779,24 @@ Diagnostics:
 - Example:
   - `examples/vscode/debugger_launch_demo.aic`
 
+### One program for the tests of a file (PG-T3, #541)
+
+- `test_suite::build` compiles one program for the cases of a file. The attribute runner and the property runner each call it, because a property needs more imports. `main` compares the number of the test with that of each case and runs the statements of this case (`Case::call`). The C function `case_of_test_runner` gives the number: a constructor reads `AIC_TEST_CASE` and removes it, so the test does not see it.
+- One process for each test. Never run two tests in one process: a panic ends it, and the mocks, the environment and the seed are state of the process.
+- An error in a test must not reach the other tests. An error at a test function, or at its case in `main`, belongs to this test, and `Builder::build` tries the program again without the function. Its lines stay, so the other lines keep their numbers. A test that calls a function that is left out gets an error too, and shows that of the called test. An error at another place is the result of each test. For this, the compiler has to report the misuse of a generic function at the call and not in its body; it does (`E1291`, `E1361`).
+- `test_suite::run_files` gives the programs and their runs to `test_jobs::run_all`. The runs of a program come before the next program, so that its folder goes away soon. `--jobs` (`RunSettings::jobs`) is the limit for both kinds of jobs, and for the fixtures.
+- `aic coverage` uses the same programs. Some runs of a program can write the list of called functions at the same time, so `TestProgram::output` reads only whole lines.
+- Tests: `src/test_suite.rs`, `src/test_jobs.rs`, `tests/test_programs_tests.rs`. Example: `examples/test/one_process_for_each_test.aic`.
+
 ### Built-in fixture harness (E7-T5)
 
 - Harness modules:
   - `src/test_harness.rs`
   - `src/attr_test_runner.rs`
   - `src/property_test_runner.rs`
+  - `src/test_suite.rs` and `src/test_jobs.rs`; see [One program for the tests of a file](#one-program-for-the-tests-of-a-file-pg-t3-541)
 - Command:
-  - `aic test [path] --mode all|run-pass|compile-fail|golden [--filter <pattern>] [--seed <n>] [--replay <id|artifact>] [--json]`
+  - `aic test [path] --mode all|run-pass|compile-fail|golden [--filter <pattern>] [--seed <n>] [--replay <id|artifact>] [--timeout <seconds>] [--jobs <n>] [--json]`
 - Fixture categories discovered by directory segment:
   - `run-pass`
   - `compile-fail`
@@ -2250,7 +2260,7 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 ### Attributes and the Test Runner
 
 - An attribute that nothing reads is `E1376` (`report_unknown_attribute` and `validate_test_attributes` in `src/parser.rs`). The known names are `TEST_ATTRIBUTES`, `NO_SHARE`, `DERIVE` and `WEB_ATTRIBUTES`; a new attribute has to be in one of these lists and in `ATTRIBUTE_COMPLETIONS` (`src/lsp.rs`), which a unit test compares with them. `derive` has its own checks (see [Derive](#derive-trait-t6-482)). Before, `#[tset]` did nothing without a message.
-- `aic test` finds its tests in the tokens of a file (`TestFile`, `src/test_functions.rs`), for `#[test]` and for `#[property]`. It does not use the syntax tree, so the tests of a file with a syntax error fail with that error and do not disappear. `TestFile::runnable` changes the text of the file for the run: it removes the attributes of the tests, adds their effects, the assertions and the imports, and renames its `main`. All of it goes by the places of tokens, so a line break, a comment or a string cannot change what runs.
+- `aic test` finds its tests in the tokens of a file (`TestFile`, `src/test_functions.rs`), for `#[test]` and for `#[property]`. It does not use the syntax tree, so the tests of a file with a syntax error fail with that error and do not disappear. `TestFile::runnable` changes the text of the file for the run: it removes the attributes of the tests and those with `E1376`, adds their effects, the assertions and the imports, and renames its `main`. All of it goes by the places of tokens, so a line break, a comment or a string cannot change what runs.
 - A panic has the position in the file of the user. `TestFile::runnable` returns an `EditedSource` (`src/codegen/edited_source.rs`), which knows where each piece of the text comes from, and `emit_llvm_of_edited_source` uses it for all positions, also for the `PanicInfo` of `std.panic`. The added assertions report the place of their call: the caller stores it in `@aic_test_caller` right before the call, and the assertion takes it from there first. Called through a function value, they report no position. Tests: `a_position_does_not_depend_on_what_the_runner_adds`, `a_failed_assertion_has_the_position_of_its_call`, `positions_are_the_ones_of_the_original`.
 - Each line of a test file keeps its number in the program that `TestFile` makes, because an error of the checker in that program has a position too. So imports go on the line of the `module`, or before the first line, and removed attributes become spaces. The assertions of a file without `import std.testing` are functions at its end with the same names, unless the file has its own.
 - Before, both runners read the file line by line. They did not run `#[test] fn a() ..` on one line, `#[test]` before `pub(crate) fn`, before another attribute or before a block comment, and reported nothing. A one-line test with a block or a struct literal in its body did not compile, because the effects went before the last `{` of the line.

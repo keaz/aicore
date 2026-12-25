@@ -121,7 +121,7 @@ Reasoning metadata notes:
 | `aic lsp` | Language-server mode for editors/agents | JSON-RPC over stdio |
 | `aic debug dap [--adapter <path>]` | Debug adapter bridge | DAP process bridge |
 | `aic daemon` | Incremental check/build JSON-RPC server | JSON-RPC over stdio with stable `error.data.kind` taxonomy |
-| `aic test [path] [--timeout <SECONDS>] [--json]` | Fixture + attribute/property test harness; a test that runs longer than 60 seconds, or the given limit, is stopped and fails | Text/JSON harness report |
+| `aic test [path] [--timeout <SECONDS>] [--jobs <N>] [--json]` | Fixture + attribute/property test harness; a test that runs longer than 60 seconds, or the given limit, is stopped and fails | Text/JSON harness report |
 | `aic contract --json` | CLI protocol negotiation/compatibility | Contract JSON |
 | `aic release ...` | Manifest/SBOM/provenance/policy/LTS/security ops | Text/JSON release outputs |
 | `aic run [input] ...` | Compile and execute with sandbox/runtime options | Program output + exit status |

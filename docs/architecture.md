@@ -69,7 +69,7 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 - `aic run`: build pipeline + sandboxed process execution (`src/sandbox.rs`)
 - `aic run --profile`: profiled build/execute pipeline with deterministic profile report JSON (`src/profile.rs`)
 - `aic doc`: frontend + doc rendering (`src/docgen.rs`)
-- `aic test`: fixture harness (`src/test_harness.rs`)
+- `aic test`: fixture harness (`src/test_harness.rs`), `#[test]` and `#[property]` functions (`src/attr_test_runner.rs`, `src/property_test_runner.rs`); `src/test_suite.rs` makes one program for the tests of a file, and `src/test_jobs.rs` has the threads
 - `aic lsp`: language server endpoint (`src/lsp.rs`)
 - `aic daemon`: incremental daemon endpoint (`src/daemon.rs`)
 - `aic release ...`: reproducibility/SBOM/provenance/policy/security flows (`src/release_ops.rs`)

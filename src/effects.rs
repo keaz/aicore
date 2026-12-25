@@ -42,18 +42,11 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
 ];
 
 /// `effects { .. } capabilities { .. }` with every name of the language and the
-/// declared effects of a test, for the functions that a test runner writes around
-/// it. `signature` is the text of the test up to its body.
-pub fn every_effect_clause(signature: &str) -> String {
-    let (tokens, _) = lex(signature, "");
-    let mut clause = (tokens.iter()).skip_while(|it| !matches!(it.kind, TokenKind::KwEffects));
-    let open = clause.find(|it| matches!(it.kind, TokenKind::LBrace));
-    let close = clause.find(|it| matches!(it.kind, TokenKind::RBrace));
-    let names = match (open, close) {
-        (Some(open), Some(close)) => &signature[open.span.end..close.span.start],
-        _ => "",
-    };
-    let names: Vec<&str> = names.split(',').map(str::trim).collect();
+/// declared effects of some tests, for the function that a test runner writes around
+/// them. A signature is the text of a test up to its body.
+pub fn every_effect_clause<'a>(signatures: impl IntoIterator<Item = &'a str>) -> String {
+    let signatures = signatures.into_iter().map(declared_effects);
+    let names: BTreeSet<&str> = signatures.flatten().collect();
     let is_declared = |name: &&&str| !name.is_empty() && !KNOWN_EFFECTS.contains(*name);
     let with_declared = |of_language: &[&str]| {
         let declared = names.iter().filter(is_declared);
@@ -65,6 +58,19 @@ pub fn every_effect_clause(signature: &str) -> String {
         with_declared(KNOWN_EFFECTS),
         with_declared(KNOWN_CAPABILITIES)
     )
+}
+
+/// The names in the `effects { ... }` clause of a function signature.
+fn declared_effects(signature: &str) -> Vec<&str> {
+    let (tokens, _) = lex(signature, "");
+    let mut clause = (tokens.iter()).skip_while(|it| !matches!(it.kind, TokenKind::KwEffects));
+    let open = clause.find(|it| matches!(it.kind, TokenKind::LBrace));
+    let close = clause.find(|it| matches!(it.kind, TokenKind::RBrace));
+    let names = match (open, close) {
+        (Some(open), Some(close)) => &signature[open.span.end..close.span.start],
+        _ => "",
+    };
+    names.split(',').map(str::trim).collect()
 }
 
 /// Adds `effect` to the `effects { ... }` clause of a function signature
@@ -212,7 +218,8 @@ mod tests {
 
     #[test]
     fn the_function_around_a_test_has_the_declared_effects_of_the_test() {
-        let of = |rest: &str| every_effect_clause(&format!("fn prop(n: Int) -> (){rest}"));
+        let signature = |rest: &str| format!("fn prop(n: Int) -> (){rest}");
+        let of = |rest: &str| every_effect_clause([signature(rest).as_str()]);
         let clauses = |declared: &str| {
             let of_language = |names: &[&str]| names.join(", ") + declared;
             let effects = of_language(KNOWN_EFFECTS);
@@ -222,6 +229,14 @@ mod tests {
         assert_eq!(of(""), clauses(""));
         let rest = " effects { a.db, io } capabilities { a.db, io } requires positive(n)";
         assert_eq!(of(rest), clauses(", a.db"));
+        // One function around more than one test.
+        let tests = [
+            signature(rest),
+            signature(""),
+            signature(" effects { b, a.db }"),
+        ];
+        let of_all = every_effect_clause(tests.iter().map(String::as_str));
+        assert_eq!(of_all, clauses(", a.db, b"));
     }
 
     #[test]

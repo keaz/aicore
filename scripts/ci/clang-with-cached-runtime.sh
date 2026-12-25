@@ -25,7 +25,7 @@ for argument in "$@"; do
     -o) is_output=1 ;;
     */runtime.c) runtime="$argument" ;;
     -f*-prefix-map=*) paths+=("$argument") ;;
-    -l* | -L* | -Wl,* | *.ll | *.o | *.a) ;;
+    -l* | -L* | -Wl,* | *.ll | *.c | *.o | *.a) ;;
     *) flags+=("$argument") ;;
   esac
 done

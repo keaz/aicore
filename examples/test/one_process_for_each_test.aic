@@ -1,0 +1,44 @@
+module examples.test.one_process_for_each_test;
+
+import std.env;
+import std.testing;
+
+/// Marks the process. The result says whether it had the mark already.
+fn mark() -> Bool effects { env } capabilities { env } {
+    let had_mark = match env.get("AIC_EXAMPLE_MARK") {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    let _ = env.set("AIC_EXAMPLE_MARK", "1");
+    had_mark
+}
+
+// These tests are one program, but each one has a process of its own. So none of them
+// finds the mark of another.
+#[test]
+fn test_first_mark() -> () effects { env, panic } capabilities { env } {
+    assert(!mark());
+    assert(mark());
+}
+
+#[test]
+fn test_second_mark() -> () effects { env, panic } capabilities { env } {
+    assert(!mark());
+}
+
+#[test]
+#[should_panic]
+fn test_panic_ends_only_this_test() -> () effects { panic } {
+    assert_eq(1, 2);
+}
+
+#[test]
+fn test_exit_ends_only_this_test() -> () effects { env } capabilities { env } {
+    env.exit(0i32);
+}
+
+#[property(iterations = 5)]
+fn prop_no_value_has_the_mark(n: Int) -> () effects { env, panic } capabilities { env } {
+    let _ = n;
+    assert(!mark());
+}

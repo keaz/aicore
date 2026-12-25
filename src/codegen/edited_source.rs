@@ -63,7 +63,7 @@ impl EditedSource {
     }
 
     /// The offset in the original of the text at `offset`.
-    fn original_offset(&self, offset: usize) -> Option<usize> {
+    pub(crate) fn original_offset(&self, offset: usize) -> Option<usize> {
         if offset >= self.own_text {
             return None;
         }

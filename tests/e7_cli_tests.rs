@@ -1010,6 +1010,7 @@ fn cli_help_snapshots_are_stable() {
         "--update-golden",
         "--check-golden",
         "--timeout",
+        "--jobs <N>",
     ] {
         assert!(
             test_help_text.contains(flag),

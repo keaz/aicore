@@ -322,6 +322,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--update-golden",
             "--check-golden",
             "--timeout",
+            "--jobs",
         ],
         output_modes: &["text", "json"],
     },

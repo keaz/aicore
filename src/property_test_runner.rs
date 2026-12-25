@@ -6,23 +6,20 @@
 //! [`Shrinker`] looks for a shorter list with smaller numbers that still fails. So it needs
 //! to know nothing about the types, and a smaller value keeps what its generator promises.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::{Arc, Mutex};
 
-use crate::codegen::EditedSource;
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::driver::{has_errors, run_frontend_with_options};
-use crate::effects::every_effect_clause;
-use crate::project_root::{package_cache_root, path_in_project};
+use crate::driver::run_frontend_with_options;
+use crate::project_root::path_in_project;
 use crate::test_functions::{TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
-use crate::test_program::{RunError, RunSettings, TestProgram};
-use crate::work_dir::WorkDir;
+use crate::test_program::{RunError, RunSettings};
+use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
 
 const PROPERTY_CATEGORY: &str = "property-test";
 const DEFAULT_ITERATIONS: usize = 100;
@@ -53,6 +50,8 @@ fn env_truthy(name: &str, default: bool) -> bool {
 struct PropertyCase {
     file: PathBuf,
     name: String,
+    /// The position in the test functions of the file.
+    function: usize,
     iterations: usize,
     params: Vec<PropertyParam>,
     discovery_error: Option<String>,
@@ -71,13 +70,6 @@ struct PropertyValues {
     /// The choices that make them.
     choices: Vec<u64>,
     texts: Vec<String>,
-}
-
-#[derive(Debug)]
-struct PropertyBinary {
-    // The folder of `program` goes away with this value.
-    work: WorkDir,
-    program: TestProgram,
 }
 
 /// A property that failed or that cannot run.
@@ -165,49 +157,21 @@ pub fn run_property_tests_with_settings(
         return Ok(report);
     }
 
-    let worker_count = std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(1)
-        .min(discovered.len())
-        .max(1);
-
-    let queue = Arc::new(Mutex::new(VecDeque::from(discovered)));
-    let results = Arc::new(Mutex::new(
-        Vec::<(PropertyCase, Result<String, CaseFailure>)>::new(),
-    ));
-
-    let mut handles = Vec::new();
-    for _ in 0..worker_count {
-        let queue = Arc::clone(&queue);
-        let results = Arc::clone(&results);
-        let settings = settings.clone();
-        handles.push(std::thread::spawn(move || loop {
-            let next = {
-                let mut lock = queue.lock().expect("queue lock poisoned");
-                lock.pop_front()
-            };
-
-            let Some(case) = next else {
-                break;
-            };
-
-            let result = run_property_case(&case, seed, &settings);
-
-            let mut lock = results.lock().expect("results lock poisoned");
-            lock.push((case, result));
-        }));
+    let mut files: BTreeMap<PathBuf, Vec<PropertyCase>> = BTreeMap::new();
+    let mut finished = Vec::new();
+    for case in discovered {
+        if let Some(message) = &case.discovery_error {
+            let error = anyhow::anyhow!("property discovery failed: {message}");
+            finished.push((case, Err(error.into())));
+        } else {
+            files.entry(case.file.clone()).or_default().push(case);
+        }
     }
-
-    for handle in handles {
-        handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("property test worker thread panicked"))?;
-    }
-
-    let mut finished = {
-        let mut lock = results.lock().expect("results lock poisoned");
-        std::mem::take(&mut *lock)
+    let build = |file: &Path, cases: &[PropertyCase]| build_programs(file, cases, settings);
+    let run = |case: &PropertyCase, program: &CaseProgram| {
+        run_property_case(case, program, seed, settings)
     };
+    finished.extend(run_files(files, settings.jobs, build, run)?);
     finished.sort_by(|lhs, rhs| {
         lhs.0
             .file
@@ -248,22 +212,15 @@ pub fn run_property_tests_with_settings(
 
 fn run_property_case(
     case: &PropertyCase,
+    program: &CaseProgram,
     seed: u64,
     settings: &RunSettings,
 ) -> Result<String, CaseFailure> {
-    if let Some(message) = &case.discovery_error {
-        return Err(anyhow::anyhow!("property discovery failed: {message}").into());
-    }
-
-    let source = fs::read_to_string(&case.file)?;
-    let transformed = transform_source_for_property_case(&source, case);
-    let binary = compile_property_case(&case.file, &transformed, settings)?;
-
     let case_seed = compute_case_seed(seed, &case.file, &case.name);
 
     for iteration in 0..case.iterations {
         let run = PropertyRun {
-            program: &binary.program,
+            program,
             seed: case_seed.wrapping_add(iteration as u64),
             arguments: case.params.len(),
         };
@@ -287,7 +244,7 @@ fn run_property_case(
             _ => failure,
         };
         let hint = shrunk.as_ref().and_then(|values| {
-            let hint = binary.debug_hint(&transformed.text, &case.params, values, settings)?;
+            let hint = debug_hint(program, case, values, settings)?;
             Some(format!(" hint={hint}"))
         });
         return Err(CaseFailure {
@@ -314,76 +271,73 @@ fn run_property_case(
     ))
 }
 
-fn compile_property_case(
+/// The program of each case, or why the case cannot run.
+fn build_programs(
     file: &Path,
-    transformed: &EditedSource,
+    cases: &[PropertyCase],
     settings: &RunSettings,
-) -> anyhow::Result<PropertyBinary> {
-    let work = create_harness_temp_dir(file, "aicore-property-test")?;
-
-    let test_file = work.path().join("property_case.aic");
-    fs::write(&test_file, &transformed.text)?;
-
-    let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
-    if has_errors(&front.diagnostics) {
-        anyhow::bail!(
-            "property test typecheck failed: {}",
-            render_errors(&front.diagnostics)
-        );
-    }
-
-    let program = TestProgram::compile(
-        &front,
+) -> Vec<Result<CaseProgram, Result<String, CaseFailure>>> {
+    let calls = cases.iter().map(|case| Case {
+        function: case.function,
+        call: call_of_property(case),
+    });
+    let options = SuiteOptions {
         file,
-        Some(transformed),
-        work.path(),
-        "property-test-bin",
+        imports: &["std.io", "std.env", "std.testing"],
+        folder: "aicore-property-test",
+        keeps_folder: false,
         settings,
-    )?;
-
-    Ok(PropertyBinary { work, program })
+    };
+    let programs = test_suite::build(&calls.collect::<Vec<_>>(), &options);
+    let programs = programs.into_iter().map(|program| {
+        program.map_err(|error| {
+            let details = match error {
+                BuildError::Diagnostics(diagnostics) => format!(
+                    "property test typecheck failed: {}",
+                    render_errors(&diagnostics)
+                ),
+                BuildError::Other(error) => error,
+            };
+            let stderr = String::new();
+            Err(CaseFailure { details, stderr })
+        })
+    });
+    programs.collect()
 }
 
-impl PropertyBinary {
-    /// How the first value that shows only its type gets a text. The compiler knows which
-    /// part of the type has no `Debug`, and what to write there.
-    fn debug_hint(
-        &self,
-        transformed: &str,
-        params: &[PropertyParam],
-        values: &PropertyValues,
-        settings: &RunSettings,
-    ) -> Option<String> {
-        let shown = params.iter().zip(&values.texts);
-        let is_hidden = |text: &str| text.starts_with('<') && text.ends_with('>');
-        let hidden = { shown }.filter(|(_, text)| is_hidden(text));
-        let functions: String = hidden
-            .enumerate()
-            .map(|(index, (PropertyParam { ty, .. }, _))| {
-                format!("fn property_shown_{index}(it: {ty}) -> String {{ it.debug() }}\n")
-            })
-            .collect();
-        if functions.is_empty() {
-            return None;
-        }
-        let file = self.work.path().join("property_hint.aic");
-        fs::write(&file, format!("{transformed}{functions}")).ok()?;
-        let front = run_frontend_with_options(&file, settings.frontend_options()).ok()?;
-        let mut errors = { front.diagnostics.iter() }.filter(|it| it.severity == Severity::Error);
-        let reason = errors.find_map(|it| it.help.first())?;
-        Some(format!("no `Debug` shows a value: {reason}"))
+/// How the first value that shows only its type gets a text. The compiler knows which part
+/// of the type has no `Debug`, and what to write there.
+fn debug_hint(
+    program: &CaseProgram,
+    case: &PropertyCase,
+    values: &PropertyValues,
+    settings: &RunSettings,
+) -> Option<String> {
+    let shown = case.params.iter().zip(&values.texts);
+    let is_hidden = |text: &str| text.starts_with('<') && text.ends_with('>');
+    let hidden = { shown }.filter(|(_, text)| is_hidden(text));
+    let functions: String = hidden
+        .enumerate()
+        .map(|(index, (PropertyParam { ty, .. }, _))| {
+            format!("fn property_shown_{index}(it: {ty}) -> String {{ it.debug() }}\n")
+        })
+        .collect();
+    if functions.is_empty() {
+        return None;
     }
-}
-
-fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<WorkDir> {
-    let base = package_cache_root(case_file).unwrap_or_else(std::env::temp_dir);
-    let parent = base.join("harness").join(prefix);
-    Ok(WorkDir::create_in(&parent, prefix)?)
+    // The other properties of the program can look for a hint at the same time.
+    let name = format!("property_hint_{}.aic", case.function);
+    let file = program.folder().join(name);
+    fs::write(&file, format!("{}{functions}", program.text())).ok()?;
+    let front = run_frontend_with_options(&file, settings.frontend_options()).ok()?;
+    let mut errors = { front.diagnostics.iter() }.filter(|it| it.severity == Severity::Error);
+    let reason = errors.find_map(|it| it.help.first())?;
+    Some(format!("no `Debug` shows a value: {reason}"))
 }
 
 /// The runs of the program with one seed.
 struct PropertyRun<'a> {
-    program: &'a TestProgram,
+    program: &'a CaseProgram,
     seed: u64,
     /// The number of parameters of the property.
     arguments: usize,
@@ -683,7 +637,7 @@ fn without_end_zeros(mut choices: Vec<u64>) -> Vec<u64> {
 fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
     let tests = TestFile::new(source);
     let mut out = Vec::new();
-    for test in tests.functions() {
+    for (function, test) in tests.functions().iter().enumerate() {
         let TestKind::Property { iterations } = test.kind else {
             continue;
         };
@@ -700,6 +654,7 @@ fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
         out.push(PropertyCase {
             file: file.to_path_buf(),
             name: test.name.clone(),
+            function,
             iterations: iterations.unwrap_or(DEFAULT_ITERATIONS),
             params,
             discovery_error,
@@ -802,48 +757,40 @@ fn split_top_level(raw: &str, delimiter: char) -> Vec<String> {
     parts
 }
 
-fn transform_source_for_property_case(source: &str, case: &PropertyCase) -> EditedSource {
-    let tests = TestFile::new(source);
-    let mut program = tests.runnable(&["std.io", "std.env", "std.testing"]);
-    let test = tests.functions().iter().find(|it| it.name == case.name);
-    let every_effect = every_effect_clause(test.map_or("", |it| it.signature.as_str()));
+/// The statements that run a property with values from its generators.
+fn call_of_property(case: &PropertyCase) -> String {
     let mut values = String::new();
     for (index, PropertyParam { ty, .. }) in case.params.iter().enumerate() {
         values.push_str(&format!(
-            "    let property_value_{index}: {ty} = testing.Arbitrary::arbitrary::[{ty}](&mut property_gen);\n"
+            "        let property_value_{index}: {ty} = testing.Arbitrary::arbitrary::[{ty}](&mut property_gen);\n"
         ));
     }
     let count = case.params.len();
-    let shown = |index| format!("        testing.property_value(property_value_{index});\n");
+    let shown = |index| format!("            testing.property_value(property_value_{index});\n");
     let shown: String = (0..count).map(shown).collect();
     let args: Vec<_> = (0..count)
         .map(|it| format!("property_value_{it}"))
         .collect();
     let args = args.join(", ");
-    program.text.push_str(&format!(
-        r#"
-fn main() -> Int {every_effect} {{
-    let property_source = match env.get("AIC_PROP_SOURCE") {{
-        Ok(text) => text,
-        Err(_) => "",
-    }};
-    let property_is_shown = match env.get("AIC_PROP_VALUES") {{
-        Ok(_) => true,
-        Err(_) => false,
-    }};
-    let mut property_gen = testing.gen_from_text(property_source);
+    format!(
+        r#"        let property_source = match env.get("AIC_PROP_SOURCE") {{
+            Ok(text) => text,
+            Err(_) => "",
+        }};
+        let property_is_shown = match env.get("AIC_PROP_VALUES") {{
+            Ok(_) => true,
+            Err(_) => false,
+        }};
+        let mut property_gen = testing.gen_from_text(property_source);
 {values}
-    if property_is_shown {{
-        testing.property_choices(&property_gen);
-{shown}        return 0;
-    }};
-    {}({args});
-    0
-}}
+        if property_is_shown {{
+            testing.property_choices(&property_gen);
+{shown}            return 0;
+        }};
+        {}({args});
 "#,
         case.name
-    ));
-    program
+    )
 }
 
 /// A failure must come back on another machine, and when the path is written in

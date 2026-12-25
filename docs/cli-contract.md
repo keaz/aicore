@@ -240,7 +240,7 @@ Environment toggles:
 - `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
 - `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
 - `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths, and `AIC_TSAN=1` enables ThreadSanitizer there.
-- `AIC_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, with the generated program `test_case.aic`. They are in `.aic-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
+- `AIC_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.aic-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
 
 Stable `pkg` flags include:
 
@@ -285,6 +285,15 @@ Stable `test` flags include:
 - `--update-golden`
 - `--check-golden`
 - `--timeout <SECONDS>` (default 60, 0 for no limit)
+- `--jobs <N>` (how many programs to compile or run at the same time; default: the number of cores)
+
+Test programs:
+
+- `aic test` compiles one program for the `#[test]` functions of a file, and one for its `#[property]`
+  functions. It starts the program one time for each test. So a panic, a time limit, a mock, `exit` or a
+  changed environment variable affects one test only.
+- A test with an error of the compiler fails with it, and the other tests of the file run. A test that
+  calls it fails too. An error outside of the tests is the result of each test in the file.
 
 Time limit:
 

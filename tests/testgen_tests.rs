@@ -483,7 +483,7 @@ fn hidden(content: &str) -> String {
 }
 
 /// The tests of `content` that fail in a program with `code`. One program runs them
-/// all, because `aic test` compiles a program for each.
+/// all, and so many mutants need only one program for each round.
 fn failing(code: &str, content: &str) -> Vec<String> {
     let tests = tests_in(content);
     let runs = tests

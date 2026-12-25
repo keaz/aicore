@@ -13,4 +13,5 @@ Options:
       --update-golden            
       --check-golden             
       --timeout <SECONDS>        The most seconds for each run of a test program; 0 for no limit [default: 60]
+      --jobs <N>                 How many programs to compile or run at the same time; without it, as many as the machine has cores
   -h, --help                     Print help

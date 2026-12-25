@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io::{BufRead, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 use std::time::Instant;
@@ -76,6 +77,7 @@ use aicore::symbol_query;
 use aicore::synthesize;
 use aicore::telemetry;
 use aicore::test_harness::{run_harness_with_settings, GoldenMode, HarnessMode, ReplayMetadata};
+use aicore::test_jobs::default_jobs;
 use aicore::test_program::{RunSettings, DEFAULT_TIMEOUT};
 use aicore::testgen;
 use aicore::toolchain::install_std;
@@ -459,6 +461,10 @@ enum Command {
         /// The most seconds for each run of a test program; 0 for no limit.
         #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
         timeout: u64,
+        /// How many programs to compile or run at the same time; without it, as many as
+        /// the machine has cores.
+        #[arg(long, value_name = "N")]
+        jobs: Option<NonZeroUsize>,
     },
     Testgen {
         #[arg(long, value_enum)]
@@ -2888,6 +2894,7 @@ fn run_cli() -> anyhow::Result<i32> {
             update_golden,
             check_golden,
             timeout,
+            jobs,
         } => {
             let mut effective_path = path.clone();
             let mut effective_mode = mode;
@@ -2925,7 +2932,10 @@ fn run_cli() -> anyhow::Result<i32> {
                 replay_mock_io_capture,
             );
             let report_result = (|| -> anyhow::Result<aicore::test_harness::HarnessReport> {
-                let settings = RunSettings::with_timeout(timeout);
+                let settings = RunSettings {
+                    jobs: jobs.unwrap_or_else(default_jobs),
+                    ..RunSettings::with_timeout(timeout)
+                };
                 let mut report = run_harness_with_settings(
                     &effective_path,
                     effective_mode.to_harness_mode(),

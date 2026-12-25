@@ -1,0 +1,532 @@
+//! One program for the tests of a file (#541).
+//!
+//! The `main` of the program runs the test with the number in [`CASE_VARIABLE`], so the
+//! runner compiles the file one time and starts the program one time for each test. A
+//! panic, a time limit or an `exit` ends only the process of its own test.
+//!
+//! An error in one test must not stop the others, so the program leaves out each test with
+//! an error. An error at another place is the result of all tests.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+use crate::codegen::EditedSource;
+use crate::diagnostics::Diagnostic;
+use crate::driver::{has_errors, run_frontend_with_options};
+use crate::effects::every_effect_clause;
+use crate::project_root::package_cache_root;
+use crate::test_functions::TestFile;
+use crate::test_jobs::run_all;
+use crate::test_program::{RunError, RunSettings, TestProgram};
+use crate::work_dir::WorkDir;
+
+/// The number of the test that the program runs.
+const CASE_VARIABLE: &str = "AIC_TEST_CASE";
+
+/// `main` asks this C function for the number. The prefix `aic_` is one of the compiler. The variable is gone before the program
+/// starts, so a test sees the same environment as every other program.
+const SELECTED: &str = "case_of_test_runner";
+const SELECTED_RUNTIME: &str = "#include <stdint.h>
+#include <stdlib.h>
+
+static int64_t selected = -1;
+
+__attribute__((constructor)) static void select_case_of_test_runner(void) {
+    const char* text = getenv(\"AIC_TEST_CASE\");
+    if (text != NULL) {
+        selected = strtoll(text, NULL, 10);
+        unsetenv(\"AIC_TEST_CASE\");
+    }
+}
+
+int64_t case_of_test_runner(void) {
+    return selected;
+}
+";
+
+/// A test for [`build`].
+pub(crate) struct Case {
+    /// The position in [`TestFile::functions`].
+    pub(crate) function: usize,
+    /// The statements of `main` that run the test.
+    pub(crate) call: String,
+}
+
+/// How to build the programs of a file.
+pub(crate) struct SuiteOptions<'a> {
+    pub(crate) file: &'a Path,
+    /// The modules that the calls need.
+    pub(crate) imports: &'a [&'a str],
+    /// The start of the name of the folder for the files of the program.
+    pub(crate) folder: &'a str,
+    pub(crate) keeps_folder: bool,
+    pub(crate) settings: &'a RunSettings,
+}
+
+/// Why a test has no program.
+#[derive(Debug, Clone)]
+pub(crate) enum BuildError {
+    Diagnostics(Vec<Diagnostic>),
+    Other(String),
+}
+
+#[derive(Debug)]
+struct Suite {
+    program: TestProgram,
+    text: String,
+    work: WorkDir,
+}
+
+/// The program of a file, for one of its tests.
+#[derive(Debug, Clone)]
+pub(crate) struct CaseProgram {
+    suite: Arc<Suite>,
+    number: usize,
+}
+
+impl CaseProgram {
+    pub(crate) fn command(&self) -> Command {
+        let mut command = self.suite.program.command();
+        command.env(CASE_VARIABLE, self.number.to_string());
+        command
+    }
+
+    /// Runs `command`, which is one of this program.
+    pub(crate) fn output(&self, command: &mut Command) -> Result<Output, RunError> {
+        self.suite.program.output(command)
+    }
+
+    /// The source of the program.
+    pub(crate) fn text(&self) -> &str {
+        &self.suite.text
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        self.suite.work.path()
+    }
+}
+
+/// Builds the programs for `cases`, which are tests of the file. The results have the
+/// order of the cases.
+pub(crate) fn build(
+    cases: &[Case],
+    options: &SuiteOptions,
+) -> Vec<Result<CaseProgram, BuildError>> {
+    let source = match fs::read_to_string(options.file) {
+        Ok(source) => source,
+        Err(error) => {
+            let error = BuildError::Other(error.to_string());
+            return cases.iter().map(|_| Err(error.clone())).collect();
+        }
+    };
+    let mut builder = Builder {
+        tests: TestFile::new(&source),
+        cases,
+        options,
+        broken: BTreeMap::new(),
+        results: cases.iter().map(|_| None).collect(),
+    };
+    builder.build();
+    let results = builder.results.into_iter();
+    let results = results.map(|it| it.expect("each case has a result"));
+    results.collect()
+}
+
+/// A folder for the changed copy of `file`. The packages of the file are known there.
+pub(crate) fn harness_folder(file: &Path, prefix: &str) -> std::io::Result<WorkDir> {
+    let base = package_cache_root(file).unwrap_or_else(std::env::temp_dir);
+    WorkDir::create_in(&base.join("harness").join(prefix), prefix)
+}
+
+struct Builder<'a> {
+    tests: TestFile<'a>,
+    cases: &'a [Case],
+    options: &'a SuiteOptions<'a>,
+    /// What is wrong in a test function.
+    broken: BTreeMap<usize, Vec<Diagnostic>>,
+    results: Vec<Option<Result<CaseProgram, BuildError>>>,
+}
+
+/// Why there is no program for some tests.
+enum Fault {
+    /// These functions have errors.
+    InTests(BTreeMap<usize, Vec<Diagnostic>>),
+    Elsewhere(BuildError),
+}
+
+impl Builder<'_> {
+    /// Builds the program, without the tests that have an error.
+    fn build(&mut self) {
+        let mut group = (0..self.cases.len()).collect::<Vec<_>>();
+        let mut left_out = BTreeSet::new();
+        while !group.is_empty() {
+            match self.attempt(&group, &left_out) {
+                Ok(suite) => {
+                    let suite = Arc::new(suite);
+                    for (number, case) in group.drain(..).enumerate() {
+                        let suite = Arc::clone(&suite);
+                        self.results[case] = Some(Ok(CaseProgram { suite, number }));
+                    }
+                }
+                Err(Fault::Elsewhere(error)) => {
+                    for case in group.drain(..) {
+                        self.results[case] = Some(Err(error.clone()));
+                    }
+                }
+                Err(Fault::InTests(errors)) => {
+                    left_out.extend(errors.keys());
+                    self.broken.extend(errors);
+                    group.retain(|case| {
+                        let errors = self.errors_of(self.cases[*case].function);
+                        let is_right = errors.is_none();
+                        if let Some(errors) = errors {
+                            self.results[*case] = Some(Err(BuildError::Diagnostics(errors)));
+                        }
+                        is_right
+                    });
+                }
+            }
+        }
+    }
+
+    /// The errors of the test `function`, and of the tests that it calls.
+    fn errors_of(&self, function: usize) -> Option<Vec<Diagnostic>> {
+        let mut errors = self.broken.get(&function)?.clone();
+        for (other, of_other) in &self.broken {
+            if *other != function && self.tests.names(function, *other) {
+                errors.extend(of_other.iter().cloned());
+            }
+        }
+        Some(errors)
+    }
+
+    /// Builds the program for the cases of `group` without the functions `left_out`.
+    fn attempt(&self, group: &[usize], left_out: &BTreeSet<usize>) -> Result<Suite, Fault> {
+        let other = |error: String| Fault::Elsewhere(BuildError::Other(error));
+        let (program, calls) = self.program(group, left_out);
+        let options = self.options;
+        let work = harness_folder(options.file, options.folder);
+        let mut work = work.map_err(|error| other(error.to_string()))?;
+        if options.keeps_folder {
+            work.keep();
+        }
+        let file = work.path().join("test_case.aic");
+        fs::write(&file, &program.text).map_err(|error| other(error.to_string()))?;
+        let frontend = options.settings.frontend_options();
+        let front = run_frontend_with_options(&file, frontend);
+        let front = front.map_err(|error| other(error.to_string()))?;
+        if has_errors(&front.diagnostics) {
+            let mut found: BTreeMap<usize, Vec<Diagnostic>> = BTreeMap::new();
+            for diagnostic in &front.diagnostics {
+                let function = self.function_at(diagnostic, &file, &program, &calls);
+                if let Some(function) = function.filter(|it| !left_out.contains(it)) {
+                    found.entry(function).or_default().push(diagnostic.clone());
+                }
+            }
+            found.retain(|_, diagnostics| has_errors(diagnostics));
+            return Err(match found.is_empty() {
+                true => Fault::Elsewhere(BuildError::Diagnostics(front.diagnostics)),
+                false => Fault::InTests(found),
+            });
+        }
+        let runtime = work.path().join("cases.c");
+        fs::write(&runtime, SELECTED_RUNTIME).map_err(|error| other(error.to_string()))?;
+        let compiled = TestProgram::compile(
+            &front,
+            options.file,
+            Some(&program),
+            vec![runtime],
+            work.path(),
+            "test-bin",
+            options.settings,
+        );
+        Ok(Suite {
+            program: compiled.map_err(|error| other(error.to_string()))?,
+            text: program.text,
+            work,
+        })
+    }
+
+    /// The text of the program, and where `main` calls each function.
+    fn program(
+        &self,
+        group: &[usize],
+        left_out: &BTreeSet<usize>,
+    ) -> (EditedSource, Vec<(Range<usize>, usize)>) {
+        let mut program = self.tests.runnable(self.options.imports, left_out);
+        let functions = group.iter().map(|case| self.cases[*case].function);
+        let signatures = functions.map(|it| self.tests.functions()[it].signature.as_str());
+        program.text.push_str(&format!(
+            "\nextern \"C\" fn {SELECTED}() -> Int effects {{ }};\nfn main() -> Int {} {{\n",
+            every_effect_clause(signatures)
+        ));
+        let mut calls = Vec::new();
+        for (number, case) in group.iter().enumerate() {
+            let Case { function, call } = &self.cases[*case];
+            let start = program.text.len();
+            program.text.push_str(&format!(
+                "    if unsafe {{ {SELECTED}() }} == {number} {{\n{call}    }};\n"
+            ));
+            calls.push((start..program.text.len(), *function));
+        }
+        program.text.push_str("    0\n}\n");
+        (program, calls)
+    }
+
+    /// The test function with the text that `diagnostic` is about.
+    fn function_at(
+        &self,
+        diagnostic: &Diagnostic,
+        file: &Path,
+        program: &EditedSource,
+        calls: &[(Range<usize>, usize)],
+    ) -> Option<usize> {
+        let span = diagnostic.spans.first()?;
+        if Path::new(&span.file) != file {
+            return None;
+        }
+        let call = calls.iter().find(|(range, _)| range.contains(&span.start));
+        if let Some((_, function)) = call {
+            return Some(*function);
+        }
+        let offset = program.original_offset(span.start)?;
+        let mut functions = self.tests.functions().iter();
+        functions.position(|it| it.range.contains(&offset))
+    }
+}
+
+enum Job<C> {
+    Build(PathBuf, Vec<C>),
+    Run(C, CaseProgram),
+}
+
+/// Builds the programs of `files` and runs their tests. `build` gives the program of each
+/// case, or the result of a case that cannot run.
+pub(crate) fn run_files<C: Send, R: Send>(
+    files: BTreeMap<PathBuf, Vec<C>>,
+    at_once: NonZeroUsize,
+    build: impl Fn(&Path, &[C]) -> Vec<Result<CaseProgram, R>> + Sync,
+    run: impl Fn(&C, &CaseProgram) -> R + Sync,
+) -> anyhow::Result<Vec<(C, R)>> {
+    let results = Mutex::new(Vec::new());
+    let finish = |case, result| {
+        let mut results = results.lock().expect("results of the tests");
+        results.push((case, result));
+    };
+    let jobs = files
+        .into_iter()
+        .map(|(file, cases)| Job::Build(file, cases));
+    run_all(jobs, at_once, |job| match job {
+        Job::Build(file, cases) => {
+            let programs = build(&file, &cases);
+            let mut jobs = Vec::new();
+            for (case, program) in cases.into_iter().zip(programs) {
+                match program {
+                    Ok(program) => jobs.push(Job::Run(case, program)),
+                    Err(result) => finish(case, result),
+                }
+            }
+            jobs
+        }
+        Job::Run(case, program) => {
+            let result = run(&case, &program);
+            finish(case, result);
+            Vec::new()
+        }
+    })?;
+    Ok(results.into_inner().expect("results of the tests"))
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::diagnostics::Severity;
+
+    /// What [`build`] gives for all tests of a file: the number of the program of each
+    /// test, or the messages of the errors.
+    fn programs(source: &str) -> Vec<(String, Result<usize, Vec<String>>)> {
+        let folder = tempdir().expect("tempdir");
+        let file = folder.path().join("tests.aic");
+        fs::write(&file, source).expect("write tests");
+        let tests = TestFile::new(source);
+        let cases = tests.functions().iter().enumerate();
+        let cases = cases.map(|(function, test)| Case {
+            function,
+            call: format!("        {}();\n", test.name),
+        });
+        let options = SuiteOptions {
+            file: &file,
+            imports: &["std.io"],
+            folder: "aicore-suite-test",
+            keeps_folder: false,
+            settings: &RunSettings::default(),
+        };
+        let mut suites: Vec<Arc<Suite>> = Vec::new();
+        let results = build(&cases.collect::<Vec<_>>(), &options);
+        let results = results.into_iter().map(|result| match result {
+            Ok(CaseProgram { suite, .. }) => {
+                let known = suites.iter().position(|it| Arc::ptr_eq(it, &suite));
+                Ok(known.unwrap_or_else(|| {
+                    suites.push(suite);
+                    suites.len() - 1
+                }))
+            }
+            Err(BuildError::Other(error)) => Err(vec![error]),
+            Err(BuildError::Diagnostics(diagnostics)) => {
+                let errors = diagnostics.into_iter();
+                let errors = errors.filter(|it| it.severity == Severity::Error);
+                Err(errors.map(|it| it.message).collect())
+            }
+        });
+        let names = tests.functions().iter().map(|it| it.name.clone());
+        names.zip(results).collect()
+    }
+
+    fn assert_programs(source: &str, expected: &[(&str, Result<usize, &[&str]>)]) {
+        let found = programs(source);
+        assert_eq!(found.len(), expected.len(), "{found:#?}");
+        for ((name, found), (expected_name, expected)) in found.iter().zip(expected) {
+            assert_eq!(name, expected_name);
+            match (found, expected) {
+                (Ok(found), Ok(expected)) => assert_eq!(found, expected, "{name}"),
+                (Err(found), Err(expected)) => {
+                    assert_eq!(found.len(), expected.len(), "{name}: {found:#?}");
+                    let mut pairs = found.iter().zip(expected.iter());
+                    assert!(
+                        pairs.all(|(it, part)| it.contains(part)),
+                        "{name}: {found:#?}"
+                    );
+                }
+                _ => panic!("{name}: {found:#?} and not {expected:#?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn all_tests_of_a_file_have_one_program() {
+        let tests = (0..8).map(|it| format!("#[test] fn t{it}() {{ assert_eq({it}, {it}); }}\n"));
+        let found = programs(&tests.collect::<String>());
+        assert_eq!(found.len(), 8);
+        assert!(found.iter().all(|(_, it)| *it == Ok(0)), "{found:#?}");
+    }
+
+    #[test]
+    fn only_a_test_with_an_error_has_no_program() {
+        assert_programs(
+            r#"fn half(n: Int) -> Int requires n > 1 { n / 2 }
+#[test] fn first() { assert_eq(half(4), 2); }
+#[test]
+fn wrong_type() -> () requires match 1 { 1 => true, _ => false } {
+    let n: Int = "text";
+}
+#[test] fn calls_a_wrong_test() { wrong_type(); }
+#[test] fn has_a_parameter(n: Int) { assert_eq(n, n); }
+#[test] fn breaks_a_contract() { let _ = half(1); }
+#[test] #[should_panic] fn may_break_a_contract() { let _ = half(1); }
+#[test] fn no_expression() { let n = ; }
+/// The last one.
+#[test] fn last() { assert_eq(half(6), 3); }
+"#,
+            &[
+                ("first", Ok(0)),
+                ("wrong_type", Err(&["expected type 'Int', found 'String'"])),
+                (
+                    "calls_a_wrong_test",
+                    Err(&["wrong_type", "expected type 'Int', found 'String'"]),
+                ),
+                ("has_a_parameter", Err(&["has_a_parameter"])),
+                ("breaks_a_contract", Err(&["'half' requires `n > 1`"])),
+                ("may_break_a_contract", Ok(0)),
+                ("no_expression", Err(&["expression"])),
+                ("last", Ok(0)),
+            ],
+        );
+    }
+
+    #[test]
+    fn an_error_outside_of_the_tests_is_one_of_each_test() {
+        let error: Result<usize, &[&str]> = Err(&["expected type 'Int', found 'String'"]);
+        assert_programs(
+            "fn helper() -> Int { let n: Int = \"text\"; n }
+#[test] fn first() { assert_eq(1, 1); }
+#[test] fn second() { assert_eq(2, 2); }
+#[test] fn third() { assert_eq(3, 3); }
+",
+            &[("first", error), ("second", error), ("third", error)],
+        );
+    }
+
+    #[test]
+    fn the_program_keeps_the_lines_of_the_file() {
+        let source = r#"
+#[test]
+fn test_addition() -> () {
+    assert_eq(1 + 1, 2);
+    assert_ne(1, 2);
+}
+#[test]
+fn left_out() -> () {
+    assert(false);
+}
+#[test]
+fn stays() -> () { assert(true); }
+"#;
+        let folder = tempdir().expect("tempdir");
+        let settings = RunSettings::default();
+        let options = SuiteOptions {
+            file: &folder.path().join("tests.aic"),
+            imports: &["std.io"],
+            folder: "aicore-suite-test",
+            keeps_folder: false,
+            settings: &settings,
+        };
+        let case = |function, name: &str| Case {
+            function,
+            call: format!("        {name}();\n"),
+        };
+        let cases = [
+            case(0, "test_addition"),
+            case(1, "left_out"),
+            case(2, "stays"),
+        ];
+        let builder = Builder {
+            tests: TestFile::new(source),
+            cases: &cases,
+            options: &options,
+            broken: BTreeMap::new(),
+            results: Vec::new(),
+        };
+        let (program, calls) = builder.program(&[0, 2], &BTreeSet::from([1]));
+        let text = &program.text;
+        assert!(
+            !text.contains("#[test]") && !text.contains("left_out"),
+            "{text}"
+        );
+        for name in ["fn assert(", "fn assert_eq[T](", "fn assert_ne[T]("] {
+            assert!(text.contains(name), "{text}");
+        }
+        let line = |text: &str, part: &str| text.lines().position(|it| it.contains(part));
+        for part in ["    assert_ne(1, 2);", "{ assert(true); }"] {
+            assert_eq!(line(text, part), line(source, part), "{text}");
+        }
+        assert!(text.contains(
+            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic, diverge }"
+        ));
+        // Assertions panic, so the test function gets the `panic` effect.
+        assert!(text.contains("fn test_addition() -> () effects { io, panic }"));
+        let calls = calls
+            .iter()
+            .map(|(range, function)| (&text[range.clone()], *function));
+        let calls = calls.collect::<Vec<_>>();
+        assert!(calls[0].0.contains("test_addition();") && calls[0].1 == 0);
+        assert!(calls[1].0.contains("stays();") && calls[1].1 == 2);
+        assert!(calls[1].0.contains("== 1 {"), "{calls:?}");
+    }
+}

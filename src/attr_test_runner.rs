@@ -1,20 +1,18 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
 use crate::driver::{
-    diagnostics_pretty, has_errors, run_frontend_with_options, FrontendOptions, FrontendOutput,
+    diagnostics_pretty, run_frontend_with_options, FrontendOptions, FrontendOutput,
 };
-use crate::effects::every_effect_clause;
-use crate::project_root::package_cache_root;
 use crate::test_functions::{attribute_errors, TestFile, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
-use crate::test_program::{RunSettings, TestProgram};
-use crate::work_dir::WorkDir;
+use crate::test_program::RunSettings;
+use crate::test_suite::{
+    self, harness_folder, run_files, BuildError, Case, CaseProgram, SuiteOptions,
+};
 
 const ATTRIBUTE_CATEGORY: &str = "attribute-test";
 /// The case of a file with attributes that do nothing.
@@ -39,6 +37,8 @@ fn env_truthy(name: &str, default: bool) -> bool {
 struct AttributeTestCase {
     file: PathBuf,
     name: String,
+    /// The position in the test functions of the file.
+    function: usize,
     should_panic: bool,
     /// The errors to report in place of a run.
     attribute_errors: Vec<Diagnostic>,
@@ -104,50 +104,21 @@ pub fn run_attribute_tests_with_settings(
         return Ok(report);
     }
 
-    let worker_count = std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(1)
-        .min(discovered.len())
-        .max(1);
-
-    let queue = Arc::new(Mutex::new(VecDeque::from(discovered)));
-    let results = Arc::new(Mutex::new(Vec::<(AttributeTestCase, bool, String)>::new()));
-
-    let mut handles = Vec::new();
-    for _ in 0..worker_count {
-        let queue = Arc::clone(&queue);
-        let results = Arc::clone(&results);
-        let settings = settings.clone();
-        handles.push(std::thread::spawn(move || loop {
-            let next = {
-                let mut lock = queue.lock().expect("queue lock poisoned");
-                lock.pop_front()
-            };
-
-            let Some(case) = next else {
-                break;
-            };
-
-            let (passed, details) = match run_attribute_case(&case, seed, &settings) {
-                Ok(details) => (true, details),
-                Err(err) => (false, err.to_string()),
-            };
-
-            let mut lock = results.lock().expect("results lock poisoned");
-            lock.push((case, passed, details));
-        }));
+    let mut files: BTreeMap<PathBuf, Vec<AttributeTestCase>> = BTreeMap::new();
+    let mut finished = Vec::new();
+    for case in discovered {
+        if case.attribute_errors.is_empty() {
+            files.entry(case.file.clone()).or_default().push(case);
+        } else {
+            let errors = diagnostics_pretty(&case.attribute_errors);
+            finished.push((case, Err(errors)));
+        }
     }
-
-    for handle in handles {
-        handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("attribute test worker thread panicked"))?;
-    }
-
-    let mut finished = {
-        let mut lock = results.lock().expect("results lock poisoned");
-        std::mem::take(&mut *lock)
+    let build = |file: &Path, cases: &[AttributeTestCase]| build_programs(file, cases, settings);
+    let run = |case: &AttributeTestCase, program: &CaseProgram| {
+        run_attribute_case(case, program, seed).map_err(|error| error.to_string())
     };
+    finished.extend(run_files(files, settings.jobs, build, run)?);
     finished.sort_by(|lhs, rhs| {
         lhs.0
             .file
@@ -155,7 +126,9 @@ pub fn run_attribute_tests_with_settings(
             .then(lhs.0.name.cmp(&rhs.0.name))
     });
 
-    for (case, passed, details) in finished {
+    for (case, result) in finished {
+        let passed = result.is_ok();
+        let details = result.unwrap_or_else(|error| error);
         report.total += 1;
         *report
             .by_category
@@ -186,57 +159,60 @@ pub fn run_attribute_tests_with_settings(
 }
 
 fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase> {
-    let case = |name: &str, should_panic, attribute_errors| AttributeTestCase {
+    let case = |name: &str, function, should_panic, attribute_errors| AttributeTestCase {
         file: file.to_path_buf(),
         name: name.to_string(),
+        function,
         should_panic,
         attribute_errors,
     };
     let errors = attribute_errors(source, &file.to_string_lossy());
-    let errors = (!errors.is_empty()).then(|| case(ATTRIBUTES_CASE, false, errors));
+    let errors = (!errors.is_empty()).then(|| case(ATTRIBUTES_CASE, 0, false, errors));
     let tests = TestFile::new(source);
-    let tests = tests.functions().iter().filter_map(|test| match test.kind {
-        TestKind::Test { should_panic } => Some(case(&test.name, should_panic, Vec::new())),
+    let tests = tests.functions().iter().enumerate();
+    let tests = tests.filter_map(|(index, test)| match test.kind {
+        TestKind::Test { should_panic } => Some(case(&test.name, index, should_panic, Vec::new())),
         TestKind::Property { .. } => None,
     });
     errors.into_iter().chain(tests).collect()
 }
 
+/// The program of each case, or why the case cannot run.
+fn build_programs(
+    file: &Path,
+    cases: &[AttributeTestCase],
+    settings: &RunSettings,
+) -> Vec<Result<CaseProgram, Result<String, String>>> {
+    let calls = cases.iter().map(|case| Case {
+        function: case.function,
+        call: format!("        {}();\n", case.name),
+    });
+    let options = SuiteOptions {
+        file,
+        imports: &["std.io"],
+        folder: "aicore-attr-test",
+        keeps_folder: env_truthy("AIC_TEST_KEEP_HARNESS", false),
+        settings,
+    };
+    let programs = test_suite::build(&calls.collect::<Vec<_>>(), &options);
+    let programs = programs.into_iter().map(|program| {
+        program.map_err(|error| {
+            Err(match error {
+                BuildError::Diagnostics(diagnostics) => {
+                    format!("attribute test typecheck failed: {diagnostics:#?}")
+                }
+                BuildError::Other(error) => error,
+            })
+        })
+    });
+    programs.collect()
+}
+
 fn run_attribute_case(
     case: &AttributeTestCase,
+    program: &CaseProgram,
     seed: u64,
-    settings: &RunSettings,
 ) -> anyhow::Result<String> {
-    if !case.attribute_errors.is_empty() {
-        anyhow::bail!("{}", diagnostics_pretty(&case.attribute_errors));
-    }
-    let source = fs::read_to_string(&case.file)?;
-    let transformed = transform_source_for_test(&source, &case.name);
-
-    let mut work = create_harness_temp_dir(&case.file, "aicore-attr-test")?;
-
-    if env_truthy("AIC_TEST_KEEP_HARNESS", false) {
-        work.keep();
-    }
-
-    let test_file = work.path().join("test_case.aic");
-    fs::write(&test_file, &transformed.text)?;
-
-    let front = run_frontend_with_options(&test_file, settings.frontend_options())?;
-
-    if has_errors(&front.diagnostics) {
-        anyhow::bail!("attribute test typecheck failed: {:#?}", front.diagnostics);
-    }
-
-    let program = TestProgram::compile(
-        &front,
-        &case.file,
-        Some(&transformed),
-        work.path(),
-        "attr-test-bin",
-        settings,
-    )?;
-
     let mut command = program.command();
     command.env("AIC_TEST_MODE", "1");
     command.env("AIC_TEST_SEED", seed.to_string());
@@ -285,24 +261,6 @@ fn run_attribute_case(
     Ok("passed".to_string())
 }
 
-fn create_harness_temp_dir(case_file: &Path, prefix: &str) -> anyhow::Result<WorkDir> {
-    let base = package_cache_root(case_file).unwrap_or_else(std::env::temp_dir);
-    let parent = base.join("harness").join(prefix);
-    Ok(WorkDir::create_in(&parent, prefix)?)
-}
-
-fn transform_source_for_test(source: &str, test_name: &str) -> EditedSource {
-    let tests = TestFile::new(source);
-    let test = tests.functions().iter().find(|it| it.name == test_name);
-    let signature = test.map_or("", |it| it.signature.as_str());
-    let mut program = tests.runnable(&["std.io"]);
-    program.text.push_str(&format!(
-        "\nfn main() -> Int {} {{\n    {test_name}();\n    0\n}}\n",
-        every_effect_clause(signature)
-    ));
-    program
-}
-
 /// Whether `aic test` runs functions of a file with this text.
 pub(crate) fn has_test_functions(source: &str) -> bool {
     !TestFile::new(source).functions().is_empty()
@@ -315,7 +273,7 @@ pub(crate) fn check_test_file(
     source: &str,
     options: FrontendOptions,
 ) -> anyhow::Result<FrontendOutput> {
-    let work = create_harness_temp_dir(file, "aicore-test-check")?;
+    let work = harness_folder(file, "aicore-test-check")?;
     let test_file = work.path().join("test_case.aic");
     fs::write(&test_file, TestFile::new(source).checkable())?;
     run_frontend_with_options(&test_file, options)
@@ -336,7 +294,7 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::{discover_attribute_tests, run_attribute_tests, transform_source_for_test};
+    use super::{discover_attribute_tests, run_attribute_tests};
 
     #[test]
     fn discovers_test_and_should_panic_attributes() {
@@ -425,32 +383,6 @@ fn main() -> Int { let z = 0; 2 / z }
             let message = format!("AICore panic{position}");
             assert!(details.contains(&message), "{name}: {details}");
         }
-    }
-
-    #[test]
-    fn transform_adds_the_assertions_and_a_main() {
-        let source = r#"
-#[test]
-fn test_addition() -> () {
-    assert_eq(1 + 1, 2);
-    assert_ne(1, 2);
-    assert(true);
-}
-"#;
-
-        let transformed = transform_source_for_test(source, "test_addition").text;
-        assert!(!transformed.contains("#[test]"));
-        for name in ["fn assert(", "fn assert_eq[T](", "fn assert_ne[T]("] {
-            assert!(transformed.contains(name), "{transformed}");
-        }
-        // Each line of the file keeps its number.
-        let line = |text: &str| text.lines().position(|it| it == "    assert(true);");
-        assert_eq!(line(&transformed), line(source));
-        assert!(transformed.contains(
-            "fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency, panic, diverge }"
-        ));
-        // Assertions panic, so the test function gets the `panic` effect.
-        assert!(transformed.contains("fn test_addition() -> () effects { io, panic }"));
     }
 
     #[test]

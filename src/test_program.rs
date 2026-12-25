@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,7 @@ use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
+use crate::test_jobs::default_jobs;
 
 mod run;
 
@@ -67,6 +69,8 @@ pub struct RunSettings {
     pub recorder: Option<CallRecorder>,
     /// How long a program may run. `None` for as long as it wants.
     pub time_limit: Option<Duration>,
+    /// How many programs the runner compiles or runs at the same time.
+    pub jobs: NonZeroUsize,
 }
 
 impl RunSettings {
@@ -75,6 +79,7 @@ impl RunSettings {
         Self {
             recorder: None,
             time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
+            jobs: default_jobs(),
         }
     }
 
@@ -111,17 +116,21 @@ struct Calls {
 
 impl TestProgram {
     /// Compiles `front` to `name` in `work`. The entry file of `front` may be a
-    /// changed copy of the test file `source`.
+    /// changed copy of the test file `source`. The program also has the C files `parts`.
     pub(crate) fn compile(
         front: &FrontendOutput,
         source: &Path,
         edited: Option<&EditedSource>,
+        parts: Vec<PathBuf>,
         work: &Path,
         name: &str,
         settings: &RunSettings,
     ) -> anyhow::Result<Self> {
         let mut lowered = front.lowered();
-        let mut link = LinkOptions::default();
+        let mut link = LinkOptions {
+            objects: parts,
+            ..LinkOptions::default()
+        };
         let calls = match &settings.recorder {
             Some(recorder) => {
                 let file = work.join("calls.txt");
@@ -174,7 +183,9 @@ impl TestProgram {
         if let Some(calls) = &self.calls {
             // There is no file when the program called none of the functions.
             let text = fs::read_to_string(&calls.file).unwrap_or_default();
-            let positions = text.lines().filter_map(|line| line.parse::<usize>().ok());
+            // A run of another test can be about to write the last line.
+            let lines = text.split_inclusive('\n');
+            let positions = lines.filter_map(|line| line.strip_suffix('\n')?.parse::<usize>().ok());
             let called = positions.filter_map(|position| calls.functions.get(position));
             let mut all = calls.recorder.called.lock().expect("called functions");
             all.extend(called.cloned());

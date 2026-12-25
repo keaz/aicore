@@ -183,6 +183,7 @@ STD_AND_CLI_TESTS := \
 	trait_contract_tests \
 	newtype_tests \
 	trait_method_tests \
+	test_programs_tests \
 	work_dir_tests
 
 test-std-and-cli:

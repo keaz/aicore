@@ -431,6 +431,7 @@ fmt_check_pass=(
   "examples/test/derived_generators_invalid.aic"
   "examples/test/edge_values.aic"
   "examples/test/condition_values.aic"
+  "examples/test/one_process_for_each_test.aic"
   "examples/core/trait_method_types.aic"
   "examples/core/trait_default_methods_invalid.aic"
   "examples/core/supertraits_invalid.aic"
@@ -690,6 +691,7 @@ run_pass=(
   "examples/test/derived_generators.aic"
   "examples/test/edge_values.aic"
   "examples/test/condition_values.aic"
+  "examples/test/one_process_for_each_test.aic"
   "examples/data/bitwise_protocol.aic"
   "examples/data/binary_protocol.aic"
   "examples/data/buffer_untyped_literals.aic"
@@ -1910,6 +1912,9 @@ PY
     python3 -m json.tool "$ARTIFACT_DIR/condition_values_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/condition_values_report.json"
     grep -q '"total": 3' "$ARTIFACT_DIR/condition_values_report.json"
+    "${AIC[@]}" test "examples/test" --filter "one_process_for_each_test" --jobs 2 --json >"$ARTIFACT_DIR/one_process_report.json"
+    grep -q '"failed": 0' "$ARTIFACT_DIR/one_process_report.json"
+    grep -q '"total": 5' "$ARTIFACT_DIR/one_process_report.json"
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

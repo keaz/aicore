@@ -3,6 +3,9 @@
 //! The tokens say what a test is. So line breaks, comments and strings do not
 //! matter, and a file with a syntax error keeps its tests: they fail with it.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
+
 use crate::codegen::EditedSource;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Token, TokenKind};
@@ -17,6 +20,8 @@ pub(crate) struct TestFunction {
     pub(crate) kind: TestKind,
     /// From `fn` to the last token before the body, without comments.
     pub(crate) signature: String,
+    /// The function in the file, with its attributes.
+    pub(crate) range: Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,9 +132,34 @@ impl<'a> TestFile<'a> {
 
     /// The file with functions that a new `main` can call: without the attributes of
     /// the tests, except those that can panic, with the effects of the assertions,
-    /// and with another name for its own `main`.
-    pub(crate) fn runnable(&self, imports: &[&str]) -> EditedSource {
-        self.with_assertions(imports, self.edits.iter())
+    /// and with another name for its own `main`. It has none of the tests `left_out`, and
+    /// no attribute that does nothing: `aic test` reports each of these as one failure.
+    pub(crate) fn runnable(&self, imports: &[&str], left_out: &BTreeSet<usize>) -> EditedSource {
+        let left_out = left_out.iter().map(|it| &self.functions[*it].range);
+        let left_out = left_out.map(|range| Edit {
+            start: range.start,
+            end: range.end,
+            // The other lines keep their numbers.
+            text: "\n".repeat(self.source[range.clone()].matches('\n').count()),
+        });
+        let mut left_out = left_out.collect::<Vec<_>>();
+        for error in attribute_errors(self.source, "") {
+            let Some(span) = error.spans.first() else {
+                continue;
+            };
+            let (start, end) = (span.start, span.end);
+            let mut others = self.edits.iter().chain(&left_out);
+            if !others.any(|it| it.start < end && start < it.end) {
+                let text = self.blank(start, end);
+                left_out.push(Edit { start, end, text });
+            }
+        }
+        let is_left_out = |edit: &&Edit| {
+            let mut ranges = left_out.iter();
+            ranges.any(|it| it.start <= edit.start && edit.end <= it.end)
+        };
+        let edits = self.edits.iter().filter(|edit| !is_left_out(edit));
+        self.with_assertions(imports, edits.chain(&left_out))
     }
 
     /// The file with the assertions that a test can call.
@@ -146,6 +176,7 @@ impl<'a> TestFile<'a> {
     /// Reads the attributes at `index` and the function they belong to.
     fn read_attributes(&mut self, mut index: usize) -> usize {
         let mut attributes = Vec::new();
+        let first = index;
         while matches!(self.kind(index), TokenKind::Hash) {
             let start = index;
             let mut depth = 0usize;
@@ -195,20 +226,55 @@ impl<'a> TestFile<'a> {
         // The compiler lets a `#[should_panic]` function break contracts.
         let is_kept = kind == TestKind::Test { should_panic: true };
         for TestAttribute { start, end, .. } in attributes.iter().filter(|_| !is_kept) {
-            let blank = |letter| if letter == '\n' { '\n' } else { ' ' };
-            self.edits.push(Edit {
-                start: *start,
-                end: *end,
-                text: self.source[*start..*end].chars().map(blank).collect(),
-            });
+            let text = self.blank(*start, *end);
+            let (start, end) = (*start, *end);
+            self.edits.push(Edit { start, end, text });
         }
         let (body, signature) = self.read_signature(index);
         self.functions.push(TestFunction {
             name,
             kind,
             signature,
+            range: self.tokens[first].span.start..self.function_end(body),
         });
         body
+    }
+
+    /// The end of the function whose signature ends before the token at `index`. The
+    /// expressions of its contracts can have blocks too.
+    fn function_end(&self, mut index: usize) -> usize {
+        let mut depth = 0usize;
+        while !matches!(self.kind(index), TokenKind::Eof) {
+            match self.kind(index) {
+                TokenKind::LBrace | TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+                TokenKind::RBrace => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 && starts_item(self.kind(index + 1)) {
+                        return self.tokens[index].span.end;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        self.source.len()
+    }
+
+    /// Whether the text of the test at `index` has the name of the test at `other`.
+    pub(crate) fn names(&self, index: usize, other: usize) -> bool {
+        let (Range { start, end }, name) =
+            (&self.functions[index].range, &self.functions[other].name);
+        let first = self.tokens.partition_point(|it| it.span.start < *start);
+        let tokens = self.tokens[first..].iter();
+        let mut tokens = tokens.take_while(|it| it.span.start < *end);
+        tokens.any(|it| matches!(&it.kind, TokenKind::Ident(it) if it == name))
+    }
+
+    /// Spaces for the text from `start` to `end`.
+    fn blank(&self, start: usize, end: usize) -> String {
+        let blank = |letter| if letter == '\n' { '\n' } else { ' ' };
+        self.source[start..end].chars().map(blank).collect()
     }
 
     /// The attribute of the tokens from `start` to `end`, when it is one of a test.
@@ -386,6 +452,22 @@ impl<'a> TestFile<'a> {
             program.push_helpers(missing.map(|(_, function)| *function));
         }
         program
+    }
+}
+
+/// Whether an item, or the end of the file, starts with a token of this kind. After a
+/// block, no expression goes on with one.
+fn starts_item(kind: &TokenKind) -> bool {
+    match kind {
+        TokenKind::Eof | TokenKind::Hash | TokenKind::Ident(_) => true,
+        TokenKind::KwModule | TokenKind::KwImport => true,
+        TokenKind::KwPub | TokenKind::KwPriv | TokenKind::KwCrate => true,
+        TokenKind::KwAsync | TokenKind::KwUnsafe => true,
+        TokenKind::KwExtern | TokenKind::KwIntrinsic | TokenKind::KwFn => true,
+        TokenKind::KwType | TokenKind::KwConst => true,
+        TokenKind::KwStruct | TokenKind::KwEnum => true,
+        TokenKind::KwTrait | TokenKind::KwImpl => true,
+        _ => false,
     }
 }
 
