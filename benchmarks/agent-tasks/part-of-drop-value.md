@@ -21,13 +21,13 @@ import std.io;
 import std.map;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Batch { name: String, rows: Map[String, Int] }
 
 impl Drop[Batch] {
-    fn drop(self: Batch) -> () effects { io } {
+    fn drop(self: Batch) -> () effects { io } capabilities { io } {
         println_str(f"{self.name} ends with {map.size(self.rows)} rows");
     }
 }
@@ -92,13 +92,13 @@ import std.io;
 import std.map;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Batch { name: String, rows: Map[String, Int] }
 
 impl Drop[Batch] {
-    fn drop(self: Batch) -> () effects { io } {
+    fn drop(self: Batch) -> () effects { io } capabilities { io } {
         println_str(f"{self.name} ends with {map.size(self.rows)} rows");
     }
 }
@@ -123,13 +123,13 @@ import std.io;
 import std.map;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Batch { name: String, rows: Map[String, Int] }
 
 impl Drop[Batch] {
-    fn drop(self: Batch) -> () effects { io } {
+    fn drop(self: Batch) -> () effects { io } capabilities { io } {
         println_str(f"{self.name} ends with {map.size(self.rows)} rows");
     }
 }

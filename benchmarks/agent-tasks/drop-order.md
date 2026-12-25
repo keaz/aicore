@@ -27,13 +27,13 @@ done
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Lease { name: String }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"close {self.name}");
     }
 }
@@ -98,13 +98,13 @@ done
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Lease { name: String }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"close {self.name}");
     }
 }
@@ -137,13 +137,13 @@ fn transfer(from: String, to: String) -> () effects { io } capabilities { io } {
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Lease { name: String }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"close {self.name}");
     }
 }
@@ -172,13 +172,13 @@ fn transfer(from: String, to: String) -> () effects { io } capabilities { io } {
 import std.io;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Lease { name: String }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"close {self.name}");
     }
 }

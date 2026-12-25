@@ -30,13 +30,13 @@ import std.string;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Upload { name: String, parts: Int }
 
 impl Drop[Upload] {
-    fn drop(self: Upload) -> () effects { io } {
+    fn drop(self: Upload) -> () effects { io } capabilities { io } {
         println_str(f"abort {self.name}");
     }
 }
@@ -99,13 +99,13 @@ import std.string;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Upload { name: String, complete: Bool }
 
 impl Drop[Upload] {
-    fn drop(self: Upload) -> () effects { io } {
+    fn drop(self: Upload) -> () effects { io } capabilities { io } {
         if !self.complete {
             println_str(f"abort {self.name}");
         };
@@ -135,13 +135,13 @@ import std.string;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Upload { name: String, complete: Bool }
 
 impl Drop[Upload] {
-    fn drop(self: Upload) -> () effects { io } {
+    fn drop(self: Upload) -> () effects { io } capabilities { io } {
         println_str(f"abort {self.name}");
     }
 }
@@ -167,13 +167,13 @@ import std.string;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Upload { name: String, complete: Bool }
 
 impl Drop[Upload] {
-    fn drop(self: Upload) -> () effects { io } {
+    fn drop(self: Upload) -> () effects { io } capabilities { io } {
         if !self.complete {
             println_str(f"abort {self.name}");
         };
