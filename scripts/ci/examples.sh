@@ -360,6 +360,7 @@ check_pass=(
   "examples/verify/trait_contracts.aic"
   "examples/verify/newtypes.aic"
   "examples/verify/refinement_types.aic"
+  "examples/verify/refinement_facts.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
   "examples/verify/loops_and_recursion.aic"
@@ -393,6 +394,7 @@ fmt_check_pass=(
   "examples/verify/newtypes.aic"
   "examples/verify/newtypes_invalid.aic"
   "examples/verify/refinement_types.aic"
+  "examples/verify/refinement_facts.aic"
   "examples/verify/refinement_types_invalid.aic"
   "examples/verify/refinement_values_invalid.aic"
   "examples/verify/solver_proofs.aic"
@@ -422,6 +424,7 @@ fmt_check_pass=(
   "examples/test/derived_generators.aic"
   "examples/test/derived_generators_invalid.aic"
   "examples/test/edge_values.aic"
+  "examples/test/condition_values.aic"
   "examples/core/trait_method_types.aic"
   "examples/core/trait_default_methods_invalid.aic"
   "examples/core/supertraits_invalid.aic"
@@ -677,6 +680,7 @@ run_pass=(
   "examples/test/std_testing_asserts.aic"
   "examples/test/derived_generators.aic"
   "examples/test/edge_values.aic"
+  "examples/test/condition_values.aic"
   "examples/data/bitwise_protocol.aic"
   "examples/data/binary_protocol.aic"
   "examples/data/buffer_untyped_literals.aic"
@@ -874,6 +878,7 @@ run_pass=(
   "examples/verify/trait_contracts.aic"
   "examples/verify/newtypes.aic"
   "examples/verify/refinement_types.aic"
+  "examples/verify/refinement_facts.aic"
   "examples/verify/contract_exits.aic"
   "examples/verify/solver_proofs.aic"
   "examples/verify/solver_counterexamples.aic"
@@ -1737,6 +1742,7 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     expect_run_value "examples/verify/trait_contracts.aic" "14"
     expect_run_value "examples/verify/newtypes.aic" "[1,3]"
     expect_run_value "examples/verify/refinement_types.aic" "a value breaks its condition"
+    expect_run_value "examples/verify/refinement_facts.aic" "43"
     if [[ "${#wave1_numeric_run_smoke[@]}" -gt 0 ]]; then
       for f in "${wave1_numeric_run_smoke[@]}"; do
         expect_run_success "$f"
@@ -1868,6 +1874,10 @@ PY
     python3 -m json.tool "$ARTIFACT_DIR/edge_values_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/edge_values_report.json"
     grep -q '"total": 4' "$ARTIFACT_DIR/edge_values_report.json"
+    "${AIC[@]}" test "examples/test" --filter "condition_values" --seed 123 --json >"$ARTIFACT_DIR/condition_values_report.json"
+    python3 -m json.tool "$ARTIFACT_DIR/condition_values_report.json" >/dev/null
+    grep -q '"failed": 0' "$ARTIFACT_DIR/condition_values_report.json"
+    grep -q '"total": 3' "$ARTIFACT_DIR/condition_values_report.json"
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

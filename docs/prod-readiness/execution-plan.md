@@ -649,7 +649,7 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
-Done, the issues are still open: 5.2, 5.3, 5.6 and 5.8. Parts 1 and 2 of 3 are done: 5.4.
+Done, the issues are still open: 5.2, 5.3, 5.4, 5.6 and 5.8.
 
 Notes:
 
@@ -679,14 +679,17 @@ Notes:
   - *Tools:* `aic doc` shows the clauses in the trait, and `aic impact`, rename and the unused warnings know them.
   - *Limits:* the compiler does not compare clauses that use a constant of a generic `impl` (`Pair[A]::MAX`); they get the note. The frozen self-host compiler still refuses contracts in a trait (`E1089`).
   - Codes `E4015` to `E4017`. Examples `examples/verify/trait_contracts.aic` (prints 14 last) and `examples/verify/trait_contracts_invalid.aic`.
-- **5.4** Part 1, newtypes: `newtype UserId = Int;` is a type of its own, see [Newtypes](../reference/types.md#newtypes). What the solver and the interval verifier learn from the condition of a value is part 3.
+- **5.4** Part 1, newtypes: `newtype UserId = Int;` is a type of its own, see [Newtypes](../reference/types.md#newtypes).
   - *Also new:* `let UserId(n) = id;` for each tuple struct, and tuple structs in constants and field defaults with the invariant computed by `aic check` (`const HTTP: Port = Port(80);`, `E1317` when it is false).
   - *Decisions:* the value is private to the module unless the declaration says `= pub Int`. The JSON of a newtype is its value (`4`); that of `struct UserId(Int);` stays `{"0": 4}`.
   - Examples `examples/verify/newtypes.aic` and `examples/verify/newtypes_invalid.aic`. Tests `tests/newtype_tests.rs`.
   - *Part 2, refinement types:* `type Port = Int where 1 <= self && self <= 65535;`, see [Refinement types](../reference/types.md#refinement-types). Each `Port` is an `Int`. `Port(0)` is `E4006`, `Port(n)` checks the condition at run time, and `Port::try_new(n)` gives an `Option[Port]`. A `newtype` can have a condition too.
   - *Decisions of part 2:* the type has the core traits of its base without a derive. Its JSON is the bare value, and a false condition is `Err(InvalidInput)`. Type arguments stay invariant: a `Vec[Port]` is no `Vec[Int]`. Only a number, `Bool`, `Char` and `String` can have a condition; a value with parts takes a struct with an `invariant`.
-  - *Left for part 3:* the condition of an argument is no fact for the verifiers yet, so `Port(port - 1)` after `if port > 1` keeps its check, a `total fn` cannot call `Port(n)` or `Port::try_new(n)`, and property tests need an `impl Arbitrary[Port]` of the program. `aic diff --semantic` does not compare conditions, as it does not compare the invariants of structs.
-  - Examples `examples/verify/refinement_types.aic`, `refinement_types_invalid.aic` and `refinement_values_invalid.aic`. Tests `tests/newtype_tests/refinements.rs`.
+  - *Part 3, facts:* the verifiers count on the condition of each value. `Port(port - 1)` below `if port > 1` has no check, `100 / port` and `port + 1` have no guard, and a `total fn` can have all of them and call `Port::try_new`. Properties and `aic testgen` make values from the condition, and `aic diff --semantic` compares conditions.
+  - *Decisions of part 3:* the compiler knows conditions that compare `self` with constants; the solver knows the whole condition of an argument. The invariant of a struct with fields stays no fact about an argument, because a panic can leave one that is false.
+  - *Defect found and fixed:* `Port(n)` or a struct literal inside of a `requires`, `ensures` or `invariant` clause had no check.
+  - *Limits:* a `total fn` cannot call `try_new` of a type whose condition calls a function or can overflow.
+  - Examples `examples/verify/refinement_types.aic`, `refinement_facts.aic`, `examples/test/condition_values.aic`, `examples/verify/refinement_types_invalid.aic` and `refinement_values_invalid.aic`. Tests `tests/newtype_tests/` and `tests/contract_condition_proof_tests.rs`.
 - **5.5** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
   - *Before:* `aic testgen` wrote `assert(true)`, called a copy of the target, and read only clauses with one parameter and one number. A target that broke its `ensures` clause passed.
   - *Now:* the compiler runs the target with many arguments, one change at a time and a fixed number of steps, and keeps the arguments at the edges: of clauses with several parameters, fields and calls, of each `if` and loop, and of each arm of a `match`. The tests call the real target and assert each `ensures` clause, or expect the panic.

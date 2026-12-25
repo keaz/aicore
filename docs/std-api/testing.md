@@ -71,6 +71,15 @@ runner renames `assert`, `assert_eq` and `assert_ne` calls to built-in helpers
 that report only `assert_eq failed: left != right`, and the file fails a plain
 `aic check` with `E1218`.
 
+Two limits of positions:
+
+- `aic test` checks a copy of the test file with its own code added. An error
+  of the check, such as a wrong type, names this temporary file, and its
+  position is the one in the copy. `aic check` on the test file gives the
+  position in the file.
+- A failed `assert` that the test calls through a function value
+  (`let check = assert; check(false)`) has no position.
+
 ## Property tests
 
 `aic test` runs a function with `#[property]` many times (100, or `#[property(iterations = N)]`), each time with other arguments. A parameter can have every type with the trait `Arbitrary`:
@@ -110,10 +119,13 @@ fn prop_more_parcels_cost_more(parcels: Vec[Parcel], one: Parcel) -> () effects 
 | `Option[T]`, `Result[T, E]` | each variant |
 | tuples, `Box[T]` | by the parts |
 | a struct or enum | `#[derive(Arbitrary)]`, or an `impl` |
+| a [refinement type](../reference/types.md#refinement-types) | those that the condition allows, when it compares `self` with constants; else an `impl` |
+| a newtype with such a condition | the same, with `#[derive(Arbitrary)]` |
 
 The edges are the values where most mistakes are:
 
 - For an integer: the smallest and the largest value of its type, the numbers next to them, and the powers of two from 128 with the numbers next to them. This holds for each size, also for `Int128` and `UInt128`.
+- For a type with a condition: the first and the last value that it allows. A `Port` of 1 to 65535 is 1 or 65535 in some runs. A failure is shown with the simplest value that the condition allows.
 - For a `Float`: `0.0`, `-0.0`, the largest number, the smallest numbers above 0, and whole numbers up to 2^53, each with both signs.
 
 So a property about a sum fails when the sum can overflow:
@@ -161,7 +173,7 @@ impl Arbitrary[Range] {
 }
 ```
 
-- A struct with an `invariant` needs such an `impl`. A derive is `E1360`.
+- A struct with an `invariant` needs such an `impl`. A derive is `E1360`. A type with a condition that calls a function or calculates (`self % 2 == 0`) needs one too.
 - 0 is the simplest choice. Give the simplest way the number 0: `match gen.pick(3) { 0 => .., 1 => .., _ => .. }`. In the generator of a recursive type, the way 0 has to end, because after 2000 choices all others are 0. For a derive, the simplest variant is the one that needs the fewest other enums, and the first of these in the declaration. The values of a recursive type with a derive have at most five levels.
 - A generator should decide everything with its `gen`, so that the same choices give the same value again.
 - `requires` protects both methods: `gen.int_in(5, 1)` is `E4006`.
@@ -185,7 +197,7 @@ A generator that panics fails the property too, and the report has no values the
 
 The derive and the parameters of a property need no import. An `impl Arbitrary` needs `import std.testing;`.
 
-A complete example is `examples/test/derived_generators.aic`. `examples/test/edge_values.aic` has functions whose former mistakes only the edges show. `examples/test/derived_generators_invalid.aic` shows the errors.
+A complete example is `examples/test/derived_generators.aic`. `examples/test/edge_values.aic` has functions whose former mistakes only the edges show. `examples/test/condition_values.aic` has values of types with a condition. `examples/test/derived_generators_invalid.aic` shows the errors.
 
 ## Example
 

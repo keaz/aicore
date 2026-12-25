@@ -1,0 +1,50 @@
+/// Property tests with values of types with a condition.
+///
+/// `aic test examples/test --filter condition_values --seed 123` makes only values that the
+/// condition allows. The first and the last one are among them.
+module examples.test.condition_values;
+
+import std.testing;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+type Even = Int where self % 2 == 0;
+
+#[derive(Debug, Arbitrary)]
+newtype Percent = pub Int where 0 <= self && self <= 100;
+
+/// The values of a condition that calculates need a generator.
+impl Arbitrary[Even] {
+    fn arbitrary(gen: RefMut[Gen]) -> Even {
+        Even(2 * gen.int_in(-500, 500))
+    }
+}
+
+fn next(port: Port) -> Port {
+    if port == 65535 {
+        Port(1)
+    } else {
+        Port(port + 1)
+    }
+}
+
+fn share(whole: Even, part: Percent) -> Int {
+    whole * part.0 / 100
+}
+
+#[property]
+fn prop_the_next_port_is_another_one(port: Port) -> () effects { panic } {
+    assert_ne(next(port) as Int, port as Int);
+}
+
+#[property]
+fn prop_two_halves_are_the_whole(whole: Even) -> () effects { panic } {
+    assert_eq(whole / 2 + whole / 2, whole as Int);
+}
+
+#[property]
+fn prop_a_share_is_not_larger(whole: Even, part: Percent) -> () effects { panic } {
+    if whole >= 0 {
+        assert(share(whole, part) <= whole);
+    };
+}

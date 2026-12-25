@@ -147,13 +147,38 @@ fn main() -> Int { Port(0) }
 
 **The condition** has the type `Bool` (`E1203`) and no effects (`E2002`). It can call functions and use constants. When no value fulfills it, it is `E4004`. The base is a number, `Bool`, `Char` or `String` (`E1367`). For a value with parts, take a struct with an `invariant`. The whole condition stands in one place: a refinement type cannot be the base of another one.
 
+**What the compiler knows.** Each `Port` fulfills its condition at each time, so the [verifiers](./contracts.md) count on it:
+
+- A check that is always true is left out: `Port(port - 1)` below `if port > 1`, also in a loop. So are the guards of an operation that cannot fail: `100 / port` needs no check for zero, and `port + 1` none for an overflow.
+- So a [total function](./effects.md#total-functions) can make such values and calculate with them. It can call `Port::try_new` when the condition only compares and calculates with operators that cannot fail (`self % 2 == 0`). A condition that calls a function or has `self + 1` can panic, so then `try_new` is not `total` (`E2013`).
+- A clause such as `requires port >= 1` is proved for each `Port` (`E4005`).
+- The compiler knows a condition that compares `self` with constants, with `&&`, `||` and `!`. Of other ones, such as `self % 2 == 0`, it knows only what the code around `Even(n)` asks in the same way: `if n % 2 == 0 { Even(n) }`. `aic check --solver` counts on the whole condition of an argument.
+- This holds only for a value of the type. An `Int` that was a `Port` before, or an `Int` in a field, has no condition.
+
+```aic
+import std.io;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+total fn below(port: Port) -> Port { if port > 1 { Port(port - 1) } else { port } }
+
+total fn share(port: Port) -> Int { 100 / port + port }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{below(Port(80))} {below(Port(1))} {share(Port(50))}");
+    0
+}
+```
+
+**In tests.** A [property](../std-api/testing.md#property-tests) can have a parameter with such a type, and `aic testgen` makes tests with the first and the last value that the condition allows. `aic diff --semantic` reports a change of the condition.
+
 **Traits.** A refinement type has the [core traits](./core-traits.md) of its base without a derive: `Port` can be the key of a map. An `impl` of one of them is `E1356`, and `#[derive(..)]` is `E1358`. `debug()` shows the type, `Port(80)`, and `display()` and `f"{port}"` only the number. The hash of a `Port` is not the one of its number. An `impl Port { .. }` and the traits of the program are allowed.
 
 **A newtype with a condition** has both: `newtype Percent = Int where 0 <= self && self <= 100;` is no `Int`, and never above 100. It has `Percent(n)`, `Percent::try_new(n)` and the same checks. Its value is private to the module like the one of each newtype, and then `try_new` is private too. `= pub Int where ..` opens both.
 
 `type Count = Int;` without a condition is no new type but another name for `Int`.
 
-[`refinement_types.aic`](../../examples/verify/refinement_types.aic) is a complete program. [`refinement_types_invalid.aic`](../../examples/verify/refinement_types_invalid.aic) and [`refinement_values_invalid.aic`](../../examples/verify/refinement_values_invalid.aic) show what the check finds.
+[`refinement_types.aic`](../../examples/verify/refinement_types.aic) is a complete program, and [`refinement_facts.aic`](../../examples/verify/refinement_facts.aic) has total functions with such values. [`refinement_types_invalid.aic`](../../examples/verify/refinement_types_invalid.aic) and [`refinement_values_invalid.aic`](../../examples/verify/refinement_values_invalid.aic) show what the check finds.
 
 ## Number literals
 

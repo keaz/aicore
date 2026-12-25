@@ -1,0 +1,59 @@
+/// What the compiler knows from the condition of a type.
+///
+/// Each `Port` fulfills its condition at each time. So a `total fn`, which cannot panic, can
+/// make such values and calculate with them. Without the types, each of these functions
+/// would need a check at run time, and `aic check` would report `E2015`.
+module examples.verify.refinement_facts;
+
+import std.io;
+import std.option;
+
+type Port = Int where 1 <= self && self <= 65535;
+
+type Even = Int where self % 2 == 0;
+
+newtype Percent = pub Int where 0 <= self && self <= 100;
+
+/// The condition of `Port` gives `65535`, and the `if` gives the rest.
+total fn next(port: Port) -> Port {
+    if port < 65535 {
+        Port(port + 1)
+    } else {
+        Port(1)
+    }
+}
+
+/// A `Port` is never 0.
+total fn connections_for_each(port: Port) -> Int {
+    1000000 / port
+}
+
+total fn rest(part: Percent) -> Percent {
+    Percent(100 - part.0)
+}
+
+/// Each value of `port` in the loop is a `Port` too.
+total fn after(port: Port, steps: Int) -> Port {
+    let mut now = port;
+    for i in 0..steps {
+        now = next(now);
+    };
+    now
+}
+
+/// `try_new` asks the condition, and a value that breaks it is `None`.
+total fn half(number: Int) -> Int {
+    match Even::try_new(number) {
+        Some(even) => even / 2,
+        None => 0,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(next(Port(65535)));
+    println_int(connections_for_each(Port(8000)));
+    println_int(rest(Percent(30)).0);
+    println_int(half(9) + half(10));
+    println_int(after(Port(65533), 45));
+    0
+}

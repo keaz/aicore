@@ -95,7 +95,8 @@ fn main() -> Int effects { io } capabilities { io } {
 - **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it or make a new value.
 - **`Clone`, `Deserialize` and `Arbitrary` for a type with `#[must_end(..)]`** are `E1360`: they would make a value that nobody ends (see [Values that must be ended](memory.md#values-that-must-be-ended)).
 - **`Serialize` next to an `impl Deserialize`**, or the other way round, is `E1360`: one reads what the other writes. Write both.
-- **`Arbitrary` for a struct with an `invariant` or a newtype with a condition** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
+- **`Arbitrary` for a type with a condition.** A [refinement type](./types.md#refinement-types) has it without a derive, and a newtype with one, when the condition only compares `self` with constants: `1 <= self && self <= 65535`. The values are the ones that it allows, and the edges are its ends. For another condition, such as `self % 2 == 0`, write an `impl` (`E1258`, `E1359`, `E1360`).
+- **`Arbitrary` for a struct with an `invariant`** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
 - **Total functions.** A derived trait is total when the methods of its parts are.
 - **Keys from outside.** A derived `Hash` is protected in a map, and an `impl Hash` is not (see [Maps and Sets](maps-and-sets.md#keys-from-outside)).
 

@@ -53,7 +53,7 @@ fn main() -> Int {
 - Struct `invariant` applies to struct declarations. It is checked at runtime on every struct literal, and again after a place assignment or a `&mut self` method call changes a part of the struct (see [Statements](./statements.md)). `whole.part.set(0)` checks the invariant of `whole` when the method has returned, because the method does not know the structs around its receiver.
   - A struct that `json.decode_with` reads from a text is checked too. There a false invariant is `Err(InvalidInput)` and no panic.
   - A field that the invariant reads must still be there then: if it had one owner and moved out of the struct, the assignment or the call is `E1277`.
-- The condition of a [refinement type](./types.md#refinement-types) (`type Port = Int where 1 <= self;`) is an invariant too: it is checked when `Port(n)` makes a value, and nothing changes the value later. A violation has the kind `invariant`, too.
+- The condition of a [refinement type](./types.md#refinement-types) (`type Port = Int where 1 <= self;`) is an invariant too: it is checked when `Port(n)` makes a value, and nothing changes the value later. A violation has the kind `invariant`, too. The verifiers [count on it](./types.md#refinement-types) for each value of the type.
 - Type rules:
   - `requires` must have type `Bool` (`E1200`)
   - `ensures` must have type `Bool` (`E1201`)
@@ -414,7 +414,7 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 
 - After a call, the solver knows the `requires` and `ensures` clauses of the function. It also looks into the body when this is short and has no loop, no closure and no recursion. An `ensures` clause says what callers can count on when the body is longer.
 - After a loop, the solver knows its invariants and that its condition is false. So `while i < n invariant sum == i * i && i <= n { .. }` proves `ensures result == n * n`, when the function returns `sum`. A value that the loop changes and that no invariant names is unknown.
-- An invariant of a struct is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
+- An invariant of a struct is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact. The condition of a [refinement type](./types.md#refinement-types) or a newtype is a fact, because no code changes such a value: `fn f(port: Port)` counts on `1 <= port`.
 - A part of an argument that has no role in an example is `..` or `_`: `Account { balance: -1, .. }`.
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
@@ -433,19 +433,19 @@ Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counte
 | `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
 | `requires` of an `impl` against its trait | broken by values that the trait allows: `E4015`; proved: nothing; else `E4016` | the same for the clauses with `E4016` | no check of its own: the method checks its clauses |
 | `ensures` | proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
-| `invariant` of a struct | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause |
+| `invariant` of a struct | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `aic build` proved it for this literal |
 | the condition of a type | true for each value: `E4005`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
-| the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above |
+| the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above, unless `aic build` proved the condition there |
 | `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `aic build` proved the clause |
 | `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `aic build` proved it |
 
-Only the interval verifier and the proofs about loops and recursion remove a check, and they run in each `aic build`. A proof by the solver never does, for these reasons:
+Only the interval verifier and the proofs about loops, recursion and values with a condition remove a check, and they run in each `aic build`. A proof by the solver never does, for these reasons:
 
 - `aic build` works without `z3`, and the same source must give the same program everywhere.
 - A proof about one call says nothing about the other callers. The check in the function is for all of them, also for calls through a function value.
 - The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
-So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant`, when the compiler proves the clause at this place. There, the check stays and cannot fail.
+So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant` or a value of a type with a condition, when the compiler proves the clause at this place. The called function still checks its clause, and the check cannot fail there.
 
 ## Diagnostic mapping
 
