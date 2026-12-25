@@ -425,6 +425,53 @@ fn closure() -> Int { let f = |t: Txn| t.id; f(Txn { id: 1 }) }
     ]);
 }
 
+/// A call through a trait gives an argument away when one implementation takes it over.
+/// So each of them has to, and the one that does not has the error, not its callers.
+#[test]
+fn every_implementation_of_a_method_ends_what_one_of_them_ends() {
+    let source = r#"
+struct A { n: Int }
+struct B { n: Int }
+trait Sink { fn put(self, t: Txn) -> Int; }
+impl Sink[A] { fn put(self, t: Txn) -> Int { t.commit() } }
+impl Sink[B] { fn put(self, t: Txn) -> Int { t.id } }
+fn boxed(s: dyn Sink) -> Int { s.put(Txn { id: 1 }) }
+fn direct(id: Int) -> Int { A { n: 1 }.put(Txn { id: id }) + B { n: 1 }.put(Txn { id: id }) }
+
+trait Eat[T] { fn eat(self: T, t: Txn) -> Int { t.id } }
+impl Eat[A] { fn eat(self: A, t: Txn) -> Int { t.commit() } }
+impl Eat[B] {}
+fn bound[T: Eat](s: T) -> Int { s.eat(Txn { id: 1 }) }
+
+trait Stop[T] { fn stop(self: T, t: Txn) -> Int effects { panic }; }
+impl Stop[A] { fn stop(self: A, t: Txn) -> Int effects { panic } { t.commit() } }
+impl Stop[B] { fn stop(self: B, t: Txn) -> Int effects { panic } { panic("no") } }
+fn stops(b: B) -> Int effects { panic } { b.stop(Txn { id: 1 }) }
+
+trait Look[T] { fn look(self: T, t: Txn) -> Int; }
+impl Look[A] { fn look(self: A, t: Txn) -> Int { t.id } }
+impl Look[B] { fn look(self: B, t: Txn) -> Int { t.id + 1 } }
+fn reads[T: Look](s: T) -> Int { let t = Txn { id: 1 }; s.look(t) + t.commit() }
+fn forgets[T: Look](s: T) -> Int { s.look(Txn { id: 1 }) }
+"#;
+    let (_, found) = errors(source);
+    let shown: Vec<_> = found.iter().map(|error| error.message.as_str()).collect();
+    assert_eq!(found.len(), 3, "{shown:#?}");
+    let notes: Vec<_> = found
+        .iter()
+        .filter_map(|error| error.spans.get(1))
+        .filter_map(|span| span.label.as_deref())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "'B::put' has to end 't': 'A::put' takes it over, so a call through the trait gives it away",
+            "'B::eat' has to end 't': 'A::eat' takes it over, so a call through the trait gives it away",
+        ]
+    );
+    assert!(shown[2].starts_with("this value is lost"), "{shown:#?}");
+}
+
 /// The help is code with the names of the program.
 #[test]
 fn the_help_shows_the_code_that_ends_the_value() {
@@ -595,7 +642,38 @@ fn value() -> Int { let f = look; f(Txn { id: 1 }) }
 "#,
             &[
                 "E2026 nobody can check that the closure ends 't': a 'Txn' must be ended with",
-                "E2026 'look' only reads 't', but a call of a function value gives the value away",
+                "E2026 'look' does not end its argument 't', and a call through a function value gives the argument away: a 'Txn' must be ended with `commit` or `rollback` @ look:",
+            ],
+        ),
+        (
+            "functions as values in a function without such a value of its own",
+            r#"
+struct Way { end: Fn(Txn) -> Int }
+fn look(t: Txn) -> Int { t.id }
+fn ends(t: Txn) -> Int { t.commit() }
+fn apply(end: Fn(Txn) -> Int, id: Int) -> Int { end(Txn { id: id }) }
+fn argument(id: Int) -> Int { apply(look, id) + apply(ends, id) + apply(Txn::commit, id) }
+fn method(id: Int) -> Int { apply(Txn::read, id) }
+fn returned() -> Fn(Txn) -> Int { look }
+fn branch(id: Int, all: Bool) -> Int { apply(if all { ends } else { look }, id) }
+fn stored() -> Way { Way { end: look } }
+fn prints(t: Txn) -> Int effects { io } capabilities { io } { println_int(t.id); t.id }
+fn show(end: Fn(Txn) -> Int effects { io }) -> Int { 1 }
+fn effectful() -> Int { show(prints) }
+fn left(p: Pair) -> Txn { p.left }
+fn part() -> Fn(Pair) -> Txn { left }
+fn whole(p: Pair) -> Pair { p }
+fn all() -> Fn(Pair) -> Pair { whole }
+fn closure(id: Int) -> Int { apply(|t: Txn| -> Int { let n = look(t); n + t.commit() }, id) }
+"#,
+            &[
+                "'look' does not end its argument 't'",
+                "'Txn::read' does not end its argument 'self'",
+                "'look' does not end its argument 't'",
+                "'look' does not end its argument 't'",
+                "'look' does not end its argument 't'",
+                "'prints' does not end its argument 't'",
+                "'left' does not end its argument 'p', and a call through a function value gives the argument away: it can hold a 'Txn'",
             ],
         ),
         (

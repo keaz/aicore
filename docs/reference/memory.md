@@ -266,7 +266,7 @@ error[E2025]: 't' is lost here: a 'Transaction' must be ended with `commit` or `
 
 **The list.** Each name is a method of the type that takes `self`; anything else in the list is `E2027`. The call takes the value over, so a use afterwards is `E1277`, and the value has [one owner](#ownership-of-resource-handles) everywhere. A method with `&mut self`, and one with `self` that is not in the list, leaves the value open. So a method that returns a changed value (`fn note(self, text: String) -> Transaction`) has to be in the list too: it ends the old value, and the caller gets the duty for the new one. The help shows the last method of the list, so write the one that gives up there.
 
-**What passes the duty on.** Returning a value, storing it in a field, a `Vec` or an enum, and passing it to a function that [takes it over](#ownership-of-resource-handles). That function then has to end it on all of its paths. A function that only reads its parameter leaves the duty to its caller.
+**What passes the duty on.** Returning a value, storing it in a field, a `Vec` or an enum, and passing it to a function that [takes it over](#ownership-of-resource-handles). That function then has to end it on all of its paths. A function that only reads its parameter leaves the duty to its caller. When one `impl` of a trait method takes a parameter over, a call through the trait gives the value away, so every `impl` of the method has to end it.
 
 **What loses a value (`E2025`).** The end of a scope, `return`, `?`, `break` and `continue`; a new value in the place of the old one; a statement or `let _ =` that throws a result away; a `match` arm whose pattern gives the value no name, such as `Ok(_)` or `_`; and one path of a function that does not end the value when the others do. A path that panics is no error.
 
@@ -280,6 +280,7 @@ error[E2025]: 't' is lost here: a 'Transaction' must be ended with `commit` or `
 |---|---|
 | a closure that captures the value, because it can run never or two times | Give the value to the closure as an argument, or make it inside. |
 | a `dyn` value | Use the type itself, or a type parameter with the trait as a bound. |
+| a function that does not end its argument, used as a value (`run(look)`), because a call through a function value gives the argument away | Use a closure that calls the function and ends the value. |
 | a `Task`, a channel, an `Arc`, a lock or a thread-local | End the value in its thread, and send data. |
 | a call of an `async fn` that is not awaited at once | Write `await later(t)`. |
 | a generic function that drops a value of its type parameter, such as `vec.pop`, `vec.clear` or `unwrap_or` | Use `vec.take_at`, a `for` loop or a `match`. |

@@ -99,6 +99,20 @@ pub(super) enum OwnedParam {
     Parts(BTreeSet<Vec<String>>),
 }
 
+impl OwnedParam {
+    /// Whether the function owns the part `path` of the parameter, or something in it.
+    fn owns(&self, path: &[String]) -> bool {
+        match self {
+            OwnedParam::No => false,
+            OwnedParam::Whole => true,
+            OwnedParam::Parts(parts) => {
+                let mut parts = parts.iter();
+                parts.any(|part| part.starts_with(path) || path.starts_with(part))
+            }
+        }
+    }
+}
+
 /// Where code loses a value.
 #[derive(Clone, Copy)]
 pub(super) enum Exit<'e> {
@@ -439,13 +453,34 @@ impl<'a> Analysis<'a> {
         })
     }
 
+    /// The implementations of the trait method that `symbol` implements, with it; for
+    /// another function only itself.
+    fn implementations_beside(&self, symbol: ir::SymbolId) -> Vec<ir::SymbolId> {
+        let mut methods = self.trait_methods.values();
+        let of_trait = methods.find(|it| it.contains(&symbol));
+        of_trait.cloned().unwrap_or_else(|| vec![symbol])
+    }
+
+    /// Another implementation of the same trait method that takes the parameter at
+    /// `index` over, when this one does not.
+    fn taker_beside(&self, symbol: ir::SymbolId, index: usize) -> Option<&FnInfo<'a>> {
+        let takes = |symbol: &ir::SymbolId| {
+            let summary = self.summaries.get(symbol);
+            summary.is_some_and(|it| it.takes(index) || it.returned.contains_key(&index))
+        };
+        if takes(&symbol) {
+            return None;
+        }
+        let siblings = self.implementations_beside(symbol);
+        let taker = siblings.iter().find(|it| takes(it))?;
+        self.functions.get(taker)
+    }
+
     /// How the function owns its parameters: a method of a trait owns those that any
     /// implementation takes, because a call through the trait gives them away.
     fn owned_params(&self, info: &FnInfo) -> Vec<OwnedParam> {
         let func = info.func;
-        let symbol = func.symbol;
-        let of_trait = self.trait_methods.values().find(|it| it.contains(&symbol));
-        let siblings = of_trait.cloned().unwrap_or_else(|| vec![symbol]);
+        let siblings = self.implementations_beside(func.symbol);
         let is_property = func.attrs.iter().any(|attr| attr.name == PROPERTY_TEST);
         let owns_all = func.is_async || info.drops || is_property;
         let owned = |index: usize| {
@@ -477,16 +512,28 @@ impl<'a> Analysis<'a> {
         if parts.iter().any(|(_, ty)| has_duty(ty)) {
             return true;
         }
-        let mut params = func.params.iter();
-        if params.any(|param| self.types.get(&param.ty).is_some_and(|ty| has_duty(ty))) {
+        let has_param = |func: &ir::Function| {
+            let mut params = func.params.iter();
+            params.any(|param| self.types.get(&param.ty).is_some_and(|ty| has_duty(ty)))
+        };
+        if has_param(func) {
             return true;
         }
         let mut found = false;
         visit_block(&func.body, &mut |expr| {
             let ty = self.checked.expr_types.get(&expr.node);
-            found = found || ty.is_some_and(|ty| has_duty(ty));
+            let value = || self.function_value(expr);
+            found = found
+                || ty.is_some_and(|ty| has_duty(ty))
+                || value().is_some_and(|value| has_param(value.func));
         });
         found
+    }
+
+    /// The function that `expr` names without a call.
+    fn function_value(&self, expr: &ir::Expr) -> Option<&FnInfo<'a>> {
+        let symbol = self.checked.value_symbols.get(&expr.node)?;
+        self.functions.get(symbol)
     }
 
     /// Follows the duties, after the summaries are final: finds the functions with an
@@ -500,12 +547,19 @@ impl<'a> Analysis<'a> {
         }
         self.follows_duties = true;
         let order = self.call_order();
-        let mut pending: BTreeSet<_> = (self.tracked.iter())
-            .filter(|symbol| {
-                let func = self.functions[symbol].func;
-                known_summary(&func.name).is_none() && self.touches_duties(func)
-            })
-            .map(|symbol| (order.group_of(*symbol), *symbol))
+        let followed = self.functions.iter().filter(|(_, info)| {
+            let func = info.func;
+            let has_body = !func.is_intrinsic && !func.is_extern;
+            has_body && known_summary(&func.name).is_none() && self.touches_duties(func)
+        });
+        let followed: Vec<_> = followed.map(|(symbol, _)| *symbol).collect();
+        // One that only names a function with such a parameter was not looked at before.
+        let known: BTreeSet<_> = self.tracked.iter().copied().collect();
+        let new = followed.iter().filter(|symbol| !known.contains(symbol));
+        self.tracked.extend(new);
+        let followed = followed.into_iter();
+        let mut pending: BTreeSet<_> = followed
+            .map(|symbol| (order.group_of(symbol), symbol))
             .collect();
         let mut readers: BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> = BTreeMap::new();
         self.summaries_read.take();
@@ -1030,13 +1084,10 @@ impl Walker<'_, '_> {
         match self.roots[unit.root].kind {
             RootKind::Local | RootKind::Temporary => true,
             RootKind::MutableSelf | RootKind::Captured => false,
-            RootKind::Param(index) => match self.owned_params.get(index) {
-                Some(OwnedParam::Whole) => true,
-                Some(OwnedParam::Parts(parts)) => parts
-                    .iter()
-                    .any(|part| part.starts_with(&unit.path) || unit.path.starts_with(part)),
-                Some(OwnedParam::No) | None => false,
-            },
+            RootKind::Param(index) => {
+                let owned = self.owned_params.get(index);
+                owned.is_some_and(|owned| owned.owns(&unit.path))
+            }
         }
     }
 
@@ -1471,7 +1522,17 @@ impl Walker<'_, '_> {
         let help = self.help_for_lost(unit, (name, ty), exit, code);
         let kind = self.roots[unit.root].kind;
         let since = match kind {
-            RootKind::Param(_) => format!("{} takes '{name}' over", self.body_name()),
+            RootKind::Param(index) => {
+                let body = self.body_name();
+                let symbol = self.info.func.symbol;
+                match self.analysis.taker_beside(symbol, index) {
+                    Some(taker) => format!(
+                        "{body} has to end '{name}': '{}' takes it over, so a call through the trait gives it away",
+                        taker.func.name
+                    ),
+                    None => format!("{body} takes '{name}' over"),
+                }
+            }
             _ => format!("'{name}' gets its value here"),
         };
         let ended = self.state.moved.iter().find(|(moved, _)| {
@@ -1793,6 +1854,24 @@ impl Walker<'_, '_> {
         false
     }
 
+    /// A method that has to end an argument, because another implementation of the
+    /// trait does, has the error itself.
+    pub(super) fn leave_to_methods(&mut self, callee: &Callee, types: &[String], flows: &[Flow]) {
+        if self.state.owed.is_empty() {
+            return;
+        }
+        for (index, flow) in flows.iter().enumerate() {
+            let has_duty = types.get(index).is_some_and(|ty| self.duty(ty).any());
+            let mut targets = callee.targets.iter();
+            if has_duty
+                && !callee.summary.takes(index)
+                && targets.any(|target| self.analysis.taker_beside(*target, index).is_some())
+            {
+                self.forget_duties(std::slice::from_ref(flow));
+            }
+        }
+    }
+
     /// One error is enough for the arguments of a call that `refuse_lost_arguments`
     /// reported.
     pub(super) fn forget_duties(&mut self, flows: &[Flow]) {
@@ -1923,42 +2002,29 @@ impl Walker<'_, '_> {
     }
 
     /// A function that is used as a value: a call through it gives every argument
-    /// away, also one that the function only reads.
-    pub(super) fn refuse_function_value(&mut self, expr: &ir::Expr, name: &str) {
-        let ty = self.expr_type(expr);
-        if !self.analysis.follows_duties || base_of(&ty) != "Fn" {
+    /// away, also one that the function only reads or of which it returns a part. The
+    /// checker lets no generic function be a value.
+    pub(super) fn refuse_function_value(&mut self, expr: &ir::Expr) {
+        if !self.analysis.follows_duties {
             return;
         }
-        let mut given = type_args(&ty);
-        given.pop();
-        for symbol in self.analysis.function_named(name).to_vec() {
-            let info = &self.analysis.functions[&symbol];
-            self.analysis.summaries_read.borrow_mut().insert(symbol);
-            let owned = self.analysis.owned_params(info);
-            let params: Vec<_> = info.func.params.iter().map(|it| it.name.clone()).collect();
-            let generics = generic_names(&info.func.generics);
-            let mut bindings = BTreeMap::new();
-            for (param, found) in info.func.params.iter().zip(&given) {
-                unify(&self.type_of_id(param.ty), found, &generics, &mut bindings);
+        let Some(info) = self.analysis.function_value(expr) else {
+            return;
+        };
+        let owned = self.analysis.owned_params(info);
+        for (param, owned) in info.func.params.iter().zip(owned) {
+            let ty = self.type_of_id(param.ty);
+            let mut left = self.duties_of(&ty);
+            left.retain(|unit| !owned.owns(unit));
+            if left.is_empty() || param.mutable_receiver {
+                continue;
             }
-            let lost = self.analysis.lost_type_params.get(&symbol);
-            let lost = lost.into_iter().flat_map(BTreeMap::keys);
-            let lost: BTreeSet<_> = lost.filter_map(|param| bindings.get(param)).collect();
-            let lost = lost.into_iter().find(|ty| self.duty(ty).any()).cloned();
-            for ((param, ty), owned) in params.iter().zip(&given).zip(owned) {
-                if owned == OwnedParam::No && self.duty(ty).any() {
-                    let message = format!(
-                        "'{name}' only reads '{param}', but a call of a function value gives the value away"
-                    );
-                    let help = format!("use a closure that calls '{name}' and ends the value");
-                    self.uncheckable(ty, message, expr.span, help);
-                }
-            }
-            if let Some(ty) = lost {
-                let message = format!("'{name}' does not end every value that it gets");
-                let help = "use a closure that ends the value".to_string();
-                self.uncheckable(&ty, message, expr.span, help);
-            }
+            let (name, param) = (&info.func.name, &param.name);
+            let message = format!(
+                "'{name}' does not end its argument '{param}', and a call through a function value gives the argument away"
+            );
+            let help = format!("use a closure that calls '{name}' and ends the value");
+            self.uncheckable(&ty, message, expr.span, help);
         }
     }
 

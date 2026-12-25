@@ -3257,6 +3257,7 @@ impl<'w, 'a> Walker<'w, 'a> {
 
     fn eval(&mut self, expr: &ir::Expr, want: Want) -> Flow {
         self.here = expr.span;
+        self.refuse_function_value(expr);
         match &expr.kind {
             ir::ExprKind::Int(..)
             | ir::ExprKind::Float(..)
@@ -3264,12 +3265,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             | ir::ExprKind::Char(_)
             | ir::ExprKind::String(_)
             | ir::ExprKind::Unit => Flow::default(),
-            ir::ExprKind::Var(name) => {
-                if self.lookup(name).is_none() {
-                    self.refuse_function_value(expr, name);
-                }
-                self.eval_place(expr)
-            }
+            ir::ExprKind::Var(_) => self.eval_place(expr),
             ir::ExprKind::FieldAccess { base, field } => {
                 if self.place_of(expr).is_some() {
                     return self.eval_place(expr);
@@ -4171,6 +4167,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if self.refuse_lost_arguments(expr, callee, &types, &duties) {
             self.forget_duties(&flows);
         }
+        self.leave_to_methods(callee, &types, &flows);
         self.use_up_arguments(callee, operands);
         if is_never(&result_ty) {
             self.state.unreachable = true;

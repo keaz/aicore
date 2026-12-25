@@ -94,6 +94,19 @@ fn dropped_by_a_function(open: Vec[Transaction]) -> Vec[Transaction] {
     vec.pop(open)
 }
 
+fn id_of(t: Transaction) -> Int {
+    t.id
+}
+
+fn with_new(use_it: Fn(Transaction) -> Int) -> Int {
+    use_it(Transaction {id: 4})
+}
+
+// E2026: `id_of` only reads its argument, and nobody else can end it.
+fn passed_as_a_function() -> Int {
+    with_new(id_of)
+}
+
 // E1277: `commit` ended it.
 fn used_after_the_end() -> Int {
     let t = Transaction {id: 1};
