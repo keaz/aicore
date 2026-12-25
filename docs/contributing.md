@@ -31,6 +31,7 @@ make init
 ## Required Quality Bar
 
 - Deliver complete behavior for the scoped change.
+- Add only language features. What a package can do belongs into a package; see [the capability boundary](./prod-readiness/service-and-p2p-capability-boundary.md#the-rule).
 - Do not leave incomplete or fake success paths in touched code.
 - Update tests for both positive and failure paths.
 - Update docs/spec/reference when behavior changes.

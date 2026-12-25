@@ -17,6 +17,19 @@ This file defines mandatory execution rules for autonomous agents working in thi
 - Never ship "fake" success paths (constant return values, no-op implementations, unreachable code pretending to be implemented).
 - If implementation is partial, keep the issue open and explicitly report remaining work.
 
+## Non-Negotiable Rule: Language Features Only
+
+The language contains only language features. Nothing that belongs to a library goes into the compiler (`src/`), the C runtime, `std/` or the tools.
+
+- A change may add a feature of the language, the compiler or the tools, or a basic part of `std`. A part of `std` is basic when the language itself needs it, or when a package cannot provide it because it needs the compiler, the runtime or the operating system, or when it is a data type that programs of every kind use.
+- Everything else is a package: web frameworks and their annotations, HTTP and other application protocols, sessions, templates, database clients, pools, retry policies, configuration loaders, loggers, and clients for products and services.
+- The compiler and the runtime never name a package, a framework or a product, and never generate code for one.
+- When a package cannot be written, find the general feature that is missing and add only that. The feature must be useful for packages that have nothing to do with the first one. The issue names the gap, not the library.
+- An issue that adds a module to `std`, an attribute, an intrinsic function or a command says in its text why a package cannot do it.
+- Examples and tests may show a protocol or a client. They stay in `examples/` and `tests/`.
+
+Parts from before this rule are removed by #553, #554, #555 and #556. Fix defects in them, but do not extend them. The details are in `docs/prod-readiness/service-and-p2p-capability-boundary.md`.
+
 ## Issue Implementation Workflow (Required)
 
 Use this sequence for every issue. Do not mark the issue as Done until all steps are complete:

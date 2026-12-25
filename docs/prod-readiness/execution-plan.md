@@ -210,11 +210,15 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.5 | Per-code `aic explain` text | [#467] | S | – |
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
-| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.12 |
+| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.16 |
 | 2.9 | A function says what it changes | [#549] | M | 5.8, 5.9 |
 | 2.10 | An ignored result is an error | [#550] | S | – |
 | 2.11 | Contracts and tests that say nothing are reported | [#551] | S | – |
 | 2.12 | The right answer for a wrong name or a foreign form | [#552] | S | [#535], [#544], [#545] |
+| 2.13 | No web framework in the compiler | [#553] | S | – |
+| 2.14 | HTTP and routing are packages | [#554] | L | 2.13 |
+| 2.15 | Pools and retry policies are packages | [#555] | M | 2.13 |
+| 2.16 | Configuration and logs are packages | [#556] | S | 2.13 |
 
 Notes:
 
@@ -239,6 +243,7 @@ Notes:
 - **2.10** [Proposal 2](agent-features-proposal.md#2-no-value-is-lost-in-silence). `E6008` becomes an error with an automatic fix (`found = found.push(n);`). A `Result` that nobody uses is an error too, also from a call with effects. `let _ = ..` is the only way to ignore a value on purpose. An unused variable is a warning by default.
 - **2.11** Part (a) of [proposal 3](agent-features-proposal.md#3-contracts-are-tried-without-a-test-and-weak-ones-show-it). A clause that is true for each result, a test without a check, a check of constants and a check of a value with itself are reported. Today such a clause gets the note "discharged at compile time". Part (b), the made-up values, comes after the release.
 - **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `aic diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
+- **2.13 to 2.16** Added on 2026-12-26 by a decision of the user: the language contains only language features. The rule is in `AGENTS.md`, and [the capability boundary](service-and-p2p-capability-boundary.md#the-rule) says what may be in `std`. They remove attributes, a command and modules, so they come before the first release. Where the packages live is to be decided before 2.14.
 
 2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7. 2.9 to 2.12 can run in parallel after the items they need. 2.8 is the last one.
 
@@ -884,3 +889,7 @@ The roadmap's exit criteria and the waves that meet them:
 [#550]: https://github.com/keaz/aicore/issues/550
 [#551]: https://github.com/keaz/aicore/issues/551
 [#552]: https://github.com/keaz/aicore/issues/552
+[#553]: https://github.com/keaz/aicore/issues/553
+[#554]: https://github.com/keaz/aicore/issues/554
+[#555]: https://github.com/keaz/aicore/issues/555
+[#556]: https://github.com/keaz/aicore/issues/556

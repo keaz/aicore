@@ -4,6 +4,27 @@ This document records the current assessment of AICore's suitability for real-wo
 
 The goal is to keep AICore focused on low-level language/runtime capabilities while leaving protocol stacks, frameworks, and service integrations to external libraries.
 
+## The Rule
+
+The language contains only language features. Nothing that belongs to a library goes into the compiler, the C runtime, `std` or the tools. This is a rule of the project since 2026-12-26; `AGENTS.md` has the form that every change follows.
+
+A part of `std` is basic, and may stay, when one of these is true:
+
+1. The language itself needs it, such as `std.option` or `std.iterator`.
+2. A package cannot provide it, because it needs the compiler, the runtime or the operating system, such as `std.net` or `std.fs`.
+3. It is a data type or an algorithm that programs of every kind use, such as `std.map` or `std.json`.
+
+Everything else is a package. When a package cannot be written, the missing general feature is the work for the core, not the package.
+
+Some parts are older than the rule. These issues remove them:
+
+| Part | Issue |
+|---|---|
+| The annotations of a web framework in the compiler, `aic web-gen` | [#553](https://github.com/keaz/aicore/issues/553) |
+| `std.router`, `std.http_server`, `std.http` and their C code | [#554](https://github.com/keaz/aicore/issues/554) |
+| `std.pool`, `std.retry`, `std.secure_errors` | [#555](https://github.com/keaz/aicore/issues/555) |
+| `std.config`, `std.log` | [#556](https://github.com/keaz/aicore/issues/556) |
+
 ## Summary
 
 Current repository evidence indicates that AICore already has enough low-level runtime surface on Linux/macOS to support:
@@ -50,10 +71,8 @@ These are low-level capabilities that should be available in the language/runtim
 ### Service-operability primitives
 
 - process execution
-- environment and config loading primitives
+- reading the environment
 - monotonic and wall-clock time
-- retry/backoff primitives
-- connection/resource pooling primitives
 - runtime pressure and backpressure introspection
 
 ### Interop substrate
@@ -72,8 +91,15 @@ These are important for real-world software, but they should not become built-in
 - JSON schema validation, OpenAPI, and endpoint generation
 - auth/session middleware
 - tracing/logging middleware
-- higher-level HTTP clients and servers with framework ergonomics
+- HTTP clients and servers
 - HTTP/2, WebSocket, SSE, gRPC, and framework-specific protocols
+
+### Service helpers
+
+- connection and resource pools
+- retry policies
+- configuration loaders
+- loggers
 
 ### Database ecosystem
 
