@@ -603,3 +603,86 @@ fn main() -> Int { 0 }
         ],
     );
 }
+
+/// `Job::run` may read a file. `Fixed` does not, and `Loud` only prints.
+const JOBS: &str = r#"
+import std.io;
+
+trait Job[T] {
+    fn run(self: T) -> Int effects { fs, io };
+    fn twice(self: T) -> Int effects { fs, io } capabilities { fs, io } { self.run() * 2 }
+}
+trait Task { fn go(self) -> Int effects { fs, io }; }
+struct Fixed { n: Int }
+struct Loud { n: Int }
+impl Job[Fixed] { fn run(self: Fixed) -> Int { self.n } }
+impl Job[Loud] { fn run(self: Loud) -> Int effects { io } { println_int(self.n); self.n } }
+impl Task[Fixed] { fn go(self) -> Int { self.n + 1 } }
+"#;
+
+#[test]
+fn an_impl_may_have_fewer_effects_than_its_trait() {
+    // A call that knows the type needs only the effects of its method.
+    let main = r#"
+fn silent() -> Int { Fixed { n: 1 }.run() + Fixed::run(Fixed { n: 2 }) }
+fn as_value() -> Int { let run: Fn(Fixed) -> Int = Fixed::run; run(Fixed { n: 3 }) }
+fn loud() -> Int effects { io } capabilities { io } { Loud { n: 4 }.run() }
+fn any[J: Job](job: J) -> Int effects { fs, io } capabilities { fs, io } { job.run() }
+fn dynamic(task: dyn Task) -> Int effects { fs, io } capabilities { fs, io } { task.go() }
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    println_int(silent() + as_value() + loud());
+    println_int(any(Fixed { n: 5 }) + any(Loud { n: 6 }) + dynamic(Fixed { n: 7 }));
+    println_int(Fixed { n: 8 }.twice());
+    0
+}
+"#;
+    assert_lines(&format!("{JOBS}{main}"), &["4", "10", "6", "19", "16"]);
+}
+
+#[test]
+fn a_call_that_knows_only_the_trait_needs_its_effects() {
+    let main = r#"
+fn any[J: Job](job: J) -> Int { job.run() }
+fn dynamic(task: dyn Task) -> Int { task.go() }
+fn inherited() -> Int { Fixed { n: 1 }.twice() }
+fn main() -> Int { any(Fixed { n: 1 }) + dynamic(Fixed { n: 1 }) + inherited() }
+"#;
+    let mut found: Vec<_> = (diagnostics(&format!("{JOBS}{main}")).iter())
+        .filter(|it| it.message.starts_with("calling "))
+        .map(|it| format!("{} {}", it.code, it.message))
+        .collect();
+    found.sort();
+    let expected = [
+        "E2001 calling 'Fixed::twice' requires undeclared effects: fs, io",
+        "E2001 calling 'Job::run' requires undeclared effects: fs, io",
+        "E2001 calling 'dyn Task.go' requires undeclared effects: fs, io",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn an_impl_with_more_effects_than_its_trait_is_an_error() {
+    let source = r#"
+effect ledger;
+trait Job[T] { fn run(self: T) -> Int effects { io }; }
+trait Pure[T] { fn get(self: T) -> Int; }
+struct A { n: Int }
+impl Job[A] { fn run(self: A) -> Int effects { io, net, ledger } { self.n } }
+impl Pure[A] { fn get(self: A) -> Int effects { panic } { self.n } }
+fn main() -> Int { 0 }
+"#;
+    let job = "method 'Job.run' does not match trait signature: it has effects that the trait does not declare: ledger, net";
+    let pure = "method 'Pure.get' does not match trait signature: it has effects that the trait does not declare: panic";
+    assert_errors(
+        source,
+        &[
+            ("E1108", "fn run(self: A)", job),
+            ("E1108", "fn get(self: A)", pure),
+        ],
+    );
+    let help = &diagnostics(source)[0].help;
+    assert_eq!(
+        help[..],
+        ["declare `ledger, net` in the method of the trait too, or do without it here"]
+    );
+}

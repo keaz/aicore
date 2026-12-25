@@ -76,7 +76,7 @@ Recent core-language additions:
 - `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
 - `E1106`: inherent `impl` for an undeclared type, for a type of the language, or for a type parameter (`impl[T] T { .. }`).
 - `E1107`: duplicate method in a trait, or a trait impl that is missing a trait method without a default body.
-- `E1108`: trait impl method whose signature or receiver differs from the trait, or a method defined twice in one impl.
+- `E1108`: trait impl method whose signature or receiver differs from the trait, one with an effect that the trait does not declare, or a method defined twice in one impl.
 - `E1109`: trait impl method that the trait does not declare.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1074`: a closure with `-> T` needs a block body).
 - `E1103`: an `impl` names something that is neither a trait nor a type, or an `impl` without a block names no trait.

@@ -11,6 +11,17 @@ trait Price[T] {
     fn label(self: T) -> String;
 }
 
+trait Count[T] {
+    fn count(self: T) -> Int;
+}
+
+// E1108: who calls `count` through the trait does not expect that it reads a file.
+impl Count[Int] {
+    fn count(self: Self) -> Int effects { fs } {
+        self
+    }
+}
+
 impl Pick[Int] {
     fn choose[V](self: Self, first: V, second: V) -> V {
         first

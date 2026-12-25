@@ -2,7 +2,7 @@ import std.io;
 import std.string;
 
 // Methods of traits: type parameters of their own, `Self`, aliases in a signature,
-// and several traits with one method name.
+// several traits with one method name, and an `impl` with fewer effects.
 type Cents = Int;
 
 trait Pick[T] {
@@ -17,6 +17,11 @@ trait Price[T] {
 
 trait Convert[T, U] {
     fn convert(self: T) -> U;
+}
+
+trait Save[T] {
+    // Returns how many copies there are.
+    fn save(self: T) -> Int effects { fs };
 }
 
 // A supertrait names the type arguments that a bound means.
@@ -63,6 +68,13 @@ impl Price[Item] {
     }
 }
 
+// This method writes no file, so it has fewer effects than the trait allows.
+impl Save[Item] {
+    fn save(self: Self) -> Int {
+        1
+    }
+}
+
 impl Convert[Item, Int] {
     fn convert(self: Self) -> Int {
         self.cents
@@ -105,7 +117,9 @@ fn main() -> Int effects { io } capabilities { io } {
     println_str(pick_label(item));
     println_str(price_label(item));
     println_str(text_of(item));
-    // 13 + 12 + 12 + 5 = 42.
-    print_int(picked(item) + number_of(item) + item.price() + text_of(item).len() + 1);
+    // `main` does not need the effect `fs`, because the type of `item` is known here.
+    let copies = item.save();
+    // 13 + 12 + 12 + 4 + 1 = 42.
+    print_int(picked(item) + number_of(item) + item.price() + text_of(item).len() + copies);
     0
 }

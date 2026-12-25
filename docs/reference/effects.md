@@ -34,6 +34,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - duplicate capability names are rejected
   - accepted capability sets are sorted deterministically
 - Direct-call rule: callee declared effects must be a subset of caller declared effects.
+- Trait rule: a method of an `impl` can have fewer effects than the method of the trait, but not more (`E1108`). Which of the two sets a call needs is in [Default method bodies](./generics.md#default-method-bodies).
 - Transitive rule: call-graph closure is analyzed; if caller can reach an effect transitively, that effect must be declared on the caller.
 - Capability authority rule: caller must declare matching `capabilities { ... }` for declared and transitive effects. `panic` and `diverge` grant no authority, so they need no capability (`capabilities { panic }` is `E2007`). A method needs the effects, but no `capabilities`: only free functions and the default bodies of trait methods are checked for them.
 - Contract purity rule: `requires`, `ensures`, and struct `invariant` expressions are pure contexts; effectful calls inside them are rejected.

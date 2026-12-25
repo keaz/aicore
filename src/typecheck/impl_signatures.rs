@@ -50,15 +50,18 @@ impl Checker<'_> {
                 self.check_type_of_constant(&def.trait_name, declared, method, &of_trait);
                 continue;
             }
-            let Some(reason) = self.signature_difference(def, declared, method, &of_trait) else {
+            let same = "match the trait method's parameters, return type, and modifiers";
+            let difference = (self.signature_difference(def, declared, method, &of_trait))
+                .map(|reason| (reason, same.to_string()))
+                .or_else(|| self.more_effects(declared, method));
+            let Some((reason, help)) = difference else {
                 continue;
             };
             let message = format!(
                 "method '{}.{name}' does not match trait signature: {reason}",
                 def.trait_name
             );
-            let error = Diagnostic::error("E1108", message, self.file, method.span)
-                .with_help("match the trait method's parameters, return type, and modifiers");
+            let error = Diagnostic::error("E1108", message, self.file, method.span).with_help(help);
             self.diagnostics.push(error);
         }
     }
@@ -165,19 +168,33 @@ impl Checker<'_> {
                 "return type mismatch: expected '{expected}', found '{found}'"
             ));
         }
-        let effects: BTreeSet<_> = found.effects.iter().cloned().collect();
-        if declared.effects != effects {
-            let list = |effects: &BTreeSet<String>| {
-                let effects: Vec<_> = effects.iter().cloned().collect();
-                effects.join(", ")
-            };
-            return Some(format!(
-                "effects mismatch: expected '{{ {} }}', found '{{ {} }}'",
-                list(&declared.effects),
-                list(&effects)
-            ));
-        }
         None
+    }
+
+    /// The effects of the method `found` of an `impl` that the trait does not
+    /// declare, and what to do. A caller that knows only the trait expects those of
+    /// the trait, so fewer are right.
+    fn more_effects(
+        &self,
+        declared: &FunctionInfo,
+        found: &ir::Function,
+    ) -> Option<(String, String)> {
+        let more: Vec<_> = (found.effects.iter())
+            .filter(|it| !declared.effects.contains(*it))
+            .collect();
+        if more.is_empty() {
+            return None;
+        }
+        let more = self.effect_names(more);
+        let reason = format!(
+            "it has effects that the trait does not declare: {}",
+            more.list_of_program()
+        );
+        let help = format!(
+            "declare `{}` in the method of the trait too, or do without it here",
+            more.list()
+        );
+        Some((reason, help))
     }
 
     /// The types as the code writes them, when `found` is another type than
