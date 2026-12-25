@@ -25,11 +25,14 @@
    and nested_tuple_index. Whitespace and comments (trivia) may appear
    between any two tokens.
 
-   Contextual keywords: `total`, `as`, `Fn` and `self` are ordinary
-   identifiers. They have a special meaning only where this grammar
-   writes them in quotes: `total` directly before `fn` or `unsafe fn`,
-   `as` after an operand, `Fn` before `(` in a type, and `self` as a
-   method receiver.
+   Contextual keywords: `total`, `as`, `Fn`, `self`, `effect`,
+   `decreases`, `forall` and `exists` are ordinary identifiers. They have
+   a special meaning only where this grammar writes them in quotes:
+   `total` directly before `fn` or `unsafe fn`, `as` after an operand,
+   `Fn` before `(` in a type, `self` as a method receiver, `effect` before
+   a name at the start of an item, `decreases` between the clauses of a
+   function or a `while` loop, and `forall` and `exists` before a name and
+   `in`. `old(e)` in an `ensures` clause has the form of a call.
 
    Restrictions this grammar does not express
    -------------------------------------------
@@ -122,10 +125,13 @@ attribute_value    = string | int | "-" int | "true" | "false" | ident ;
 
 (* `total` before `async`, `extern` or `intrinsic` is an error (E1371). *)
 function_item      = "total"? "unsafe"? function_decl
-                   | "async" function_decl
+                   | "async" async_decl
                    | extern_decl
                    | intrinsic_decl ;
 function_decl      = "fn" ident signature effects_clause? capabilities_clause?
+                     contract* ( measure contract* )? block ;
+(* An `async fn` has no `decreases` clause (E4011). *)
+async_decl         = "fn" ident signature effects_clause? capabilities_clause?
                      contract* block ;
 signature          = fn_generics? "(" param_list? ")" "->" return_type
                    | "[" fn_where_list "]" "(" param_list? ")" "->" return_type where_clause ;
@@ -158,9 +164,12 @@ effects_clause     = "effects" "{" effect_list? "}" ;
 capabilities_clause = "capabilities" "{" effect_list? "}" ;
 effect_list        = module_path ( "," module_path )* ","? ;
 contract           = "requires" head_expr | "ensures" head_expr ;
+measure            = "decreases" head_expr ;
 
 (* Methods, in `impl` and `trait` blocks, may take a receiver first. *)
 method_decl        = "fn" ident method_signature effects_clause? capabilities_clause?
+                     contract* ( measure contract* )? block ;
+async_method_decl  = "fn" ident method_signature effects_clause? capabilities_clause?
                      contract* block ;
 method_signature   = fn_generics? "(" method_params? ")" "->" return_type
                    | "[" fn_where_list "]" "(" method_params? ")" "->" return_type where_clause ;
@@ -221,7 +230,8 @@ impl_head          = generics? module_path type_args?
 impl_member        = attribute* ( visibility? ( impl_method | const_decl ) | impl_type ) ;
 (* Only an `impl` of a trait can have a type (E1084). *)
 impl_type          = "type" ident "=" type ";" ;
-impl_method        = ( "total" "unsafe"? | "async"? "unsafe"? ) method_decl ;
+impl_method        = "total"? "unsafe"? method_decl
+                   | "async" "unsafe"? async_method_decl ;
 
 (* `effect` is a name except before another name at the start of an item or in the
    type parameters of a function. *)
@@ -330,7 +340,7 @@ index              = expr_nb | open_range ;
 open_range         = binary_expr ".." | ".." binary_expr? | "..=" binary_expr ;
 
 primary_expr       = simple_primary | paren_expr | list_literal | block_like_expr ;
-simple_primary     = literal | path_expr | struct_literal ;
+simple_primary     = literal | path_expr | struct_literal | quantifier ;
 (* `null` is reserved: the parser rejects it (E1051). *)
 literal            = int | float | string | template | char | "true" | "false" ;
 (* `util.f` and `util.LIMIT` are a `postfix_expr`, like the field of a value. *)
@@ -342,13 +352,17 @@ paren_expr         = "(" ")" | "(" expr ")"
 list_literal       = "[" ( expr_nb ( "," expr_nb )* ","? )? "]" ;
 struct_literal     = type_path "{" ( field_init ( "," field_init )* ","? )? "}" ;
 field_init         = ident ":" expr ;
+quantifier         = ( "forall" | "exists" ) ( ident | "_" ) "in" scrutinee block ;
 
 block_like_expr    = keyword_block | labeled_loop | block ;
 keyword_block      = if_expr | match_expr | while_expr | loop_expr | for_expr | unsafe_block ;
 if_expr            = "if" condition block else_clause? ;
 else_clause        = "else" ( block | if_expr ) ;
 condition          = head_expr | "let" pattern "=" scrutinee ;
-while_expr         = "while" condition block ;
+(* The other loops have no clauses (E4011). *)
+while_expr         = "while" head_expr loop_invariant* ( measure loop_invariant* )? block
+                   | "while" "let" pattern "=" scrutinee block ;
+loop_invariant     = "invariant" head_expr ;
 loop_expr          = "loop" block ;
 for_expr           = "for" ( ident | "_" ) "in" scrutinee block ;
 labeled_loop       = label ":" ( while_expr | loop_expr | for_expr ) ;
@@ -410,7 +424,7 @@ head_expr          = head_binary ( range_op head_binary )? ;
 scrutinee          = head_expr ;
 head_binary        = head_operand ( binary_op head_operand )* ;
 head_operand       = prefix_op* ( literal | path_expr | paren_expr | list_literal
-                                | keyword_block | labeled_loop )
+                                | quantifier | keyword_block | labeled_loop )
                      postfix_op* ( "as" type )* ;
 
 (* An expression statement that follows a block-like statement: it does
@@ -459,7 +473,8 @@ keyword            = "module" | "import" | "async" | "extern" | "intrinsic" | "u
                    | "await" ;
 (* Keywords with no syntax: the parser rejects them. *)
 reserved_word      = "null" ;
-contextual_keyword = "total" | "as" | "Fn" | "self" | "effect" ;
+contextual_keyword = "total" | "as" | "Fn" | "self" | "effect" | "decreases" | "forall"
+                   | "exists" ;
 
 (* Any spelling that is not a keyword. A lone `_` is the token "_", and
    `__x` is "_" followed by `_x`. *)

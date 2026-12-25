@@ -66,13 +66,25 @@ const VALUE_TOKENS: &[(&str, &str)] = &[
 ///   (`Parser::at_total_modifier`);
 /// - `as` starts a cast after an operand (`Parser::parse_cast`);
 /// - `Fn` before `(` starts a function type (`Parser::parse_type`);
-/// - `self` without `: Type` is a method receiver (`Parser::parse_params`).
-const CONTEXTUAL_KEYWORDS: &[&str] = &["total", "as", "Fn", "self", "effect"];
+/// - `self` without `: Type` is a method receiver (`Parser::parse_params`);
+/// - `effect` before a name declares an effect (`Parser::at_effect_declaration`);
+/// - `decreases` starts a clause of a function or a `while` loop (`Parser::at_decreases`);
+/// - `forall` and `exists` before `x in` start a quantifier (`Parser::at_quantifier`).
+const CONTEXTUAL_KEYWORDS: &[&str] = &[
+    "total",
+    "as",
+    "Fn",
+    "self",
+    "effect",
+    "decreases",
+    "forall",
+    "exists",
+];
 
 /// Number of generated programs that must parse.
-const GENERATED_PROGRAMS: usize = 2000;
+const GENERATED_PROGRAMS: usize = 4000;
 /// Upper bound on generation attempts, rejected candidates included.
-const MAX_ATTEMPTS: usize = 6000;
+const MAX_ATTEMPTS: usize = 12000;
 /// Maximum number of nested rule expansions in a generated program.
 const MAX_DEPTH: usize = 34;
 const SEED: u64 = 0x5EED_A1C0_2026_0475;

@@ -56,6 +56,7 @@ primary_expr   = literal
                | if_expr
                | labeled_loop
                | while_expr
+               | quantifier
                | loop_expr
                | for_expr
                | break_expr
@@ -72,7 +73,10 @@ if_expr        = "if" ("let" pattern "=")? expr block ("else" (block | if_expr))
 block_expr     = block ;
 labeled_loop   = label ":" (while_expr | loop_expr | for_expr) ;
 label          = "'" ident ;
-while_expr     = "while" ("let" pattern "=")? expr block ;
+while_expr     = "while" expr loop_clause* block
+               | "while" "let" pattern "=" expr block ;
+loop_clause    = "invariant" expr | "decreases" expr ;   (* at most one `decreases` *)
+quantifier     = ("forall" | "exists") (ident | "_") "in" expr block ;
 loop_expr      = "loop" block ;
 for_expr       = "for" ident "in" expr block ;     (* no bare struct literal before a block, see below *)
 break_expr     = "break" label? expr? ;
@@ -132,7 +136,8 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
 - `await call(x)` waits for the result of an `async fn`, inside another `async fn`. It can stand wherever an expression can: `await a() + await b()`, an argument, a struct or list literal, `f"{await name()}"`. The parts of the expression that ran before it keep their values while the function waits.
 - `if` requires a `Bool` condition (`E1219`) and both branches must have the same type (`E1220`). For integers of different types see [Integers of different types](types.md#integers-of-different-types), and for values that become a `dyn Trait` value see [Dyn trait objects](dyn-trait-objects.md).
   - A branch that fixes only part of its type (`if c { Err("bad") } else { Ok(1) }`, `None`, or the same in `match` arms) takes the rest from the other branches or from the expected type, in either order. This also holds for a branch or arm whose body is a block that ends in such a constructor (`Some(v) => { let y = v + 1; Ok(y) }`): the block's tail gets the type of the whole `if` or `match`.
-- `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`).
+- `while` requires a `Bool` condition (`E1273`). A `while` loop always has type `()`, so `break` with a value cannot leave it (`E1274`). Between the condition and the block, `invariant i` says what is always true there, and `decreases d` which number gets smaller, so the loop ends ([Loops](./contracts.md#loops)).
+- `forall x in values { c }` is `true` when `c` is `true` for each value, and `exists x in values { c }` when it is for one of them. `values` is what a `for` loop accepts ([Quantifiers](./contracts.md#quantifiers)).
 - `loop` and `break` are typed together: all breaks in one loop must agree on one break type (`E1274`). They give each other their types like the branches of an `if`.
 - `continue` and `break` are valid only inside loops (`E1276`, `E1275`).
 - Loop labels: `'name: while ...`, `'name: loop ...` and `'name: for ...` name a loop. `break 'name` leaves that loop and `continue 'name` starts its next iteration (the next element for `for`, the condition for `while`), from any depth of nested loops. `break 'name value` gives a labeled `loop` its value, and it is typed together with the loop's other breaks (`E1274` on a mismatch). `while` and `for` loops have type `()`, so a break with a value cannot target them (`E1274`). A label that no enclosing loop has is `E1307`; a nested loop may not reuse an enclosing loop's label (`E1308`); a label not followed by `while`, `loop` or `for`, or without its `:`, is `E1306`. Labels do not reach into closures (`E1275`/`E1276`). Without a label, `break` and `continue` apply to the innermost loop. `'a'` is still a character literal: a quote followed by a name and no closing quote is a label.

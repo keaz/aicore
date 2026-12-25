@@ -28,6 +28,8 @@ These names are contextual keywords. They are ordinary identifiers except in one
 - `total` directly before `fn` or `unsafe fn` marks a total function.
 - `as` after an operand starts a cast.
 - `Fn` before `(` in a type starts a function type.
+- `decreases` between the clauses of a function or of a `while` loop starts a [measure](./contracts.md#loops).
+- `forall` and `exists` before a name and `in` start a [quantifier](./contracts.md#quantifiers).
 - `effect` before a name at the start of an item declares an [effect](./effects.md#declared-effects). In the type parameters of a function or method (`[T, effect E]`) it declares an [effect variable](./effects.md#effect-variables).
 - An `effects` clause after a `Fn` type belongs to that type, except where the type is what a function returns: `fn f() -> Fn() -> Int effects { io }` gives the clause to `f`. Write `-> (Fn() -> Int effects { io })` to give it to the type.
 - `self` without `: Type` as the first method parameter is the receiver. A `,` separates it from the next parameter, as between any two parameters: `fn plus(self, n: Int)`. A missing `,` is `E1024` with a fix that inserts it.
@@ -170,6 +172,7 @@ highest
 - `while`, `loop`, `for`, `break`, `continue` and `return` are expressions. `loop` gives the value of `break value`.
 - `if let PATTERN = value { .. } else { .. }` and `while let PATTERN = value { .. }` match one pattern.
 - A loop label is written `'name:` before `while`, `loop` or `for` (`E1306` elsewhere). `break 'name` and `continue 'name` refer to it.
+- `forall x in values { condition }` and `exists x in values { condition }` give a `Bool` ([Quantifiers](./contracts.md#quantifiers)). A `while` loop can have `invariant` and `decreases` clauses between its condition and its block ([Loops](./contracts.md#loops)).
 - A block follows the *head* of an `if`, `while`, `for`, `match`, `if let` or `while let`, and a contract. The `{` after a name in a head starts that block: `if ready {}` tests `ready` and has an empty block, and `for i in items {}` has an empty body. Elsewhere, `ready {}` is an empty struct literal. An `if`, a `match`, a loop or an `unsafe` block can stand in a head, because a keyword starts it: `requires match x { None => true, Some(n) => n > 0 }`.
 - A struct literal in a head must be in parentheses: `if p == (Point { x: 1, y: 2 }) { .. }`, `match (Flags {}) { .. }`. Inside other brackets, as in `if check(Flags {}) { .. }`, it needs none. `for tag in User { tags: [1] }.tags { .. }` is `E1377`, with a fix that adds the parentheses. The compiler still accepts `p == Point { x: 1, y: 2 }` in an `if` or `while` condition, a `match` scrutinee and a contract, and `aic fmt` adds the parentheses.
 - Before [#520](https://github.com/keaz/aicore/issues/520), `Flags {}` without parentheses was a struct literal in an `if` or `while` condition, a `match` scrutinee and a contract. Code such as `if Flags {}.on { .. }` is now a parse error: write `if (Flags {}).on { .. }`.

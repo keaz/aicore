@@ -2,7 +2,7 @@
 
 See also: [Effects](./effects.md), [Statements](./statements.md), [Types](./types.md)
 
-This page documents function/struct contracts as parsed (`src/parser.rs`), type-checked (`src/typecheck.rs`), statically verified (`verify_static` in `src/contracts.rs`), and lowered to runtime checks (`lower_runtime_asserts` in `src/contracts.rs`).
+This page documents the contracts of functions, structs and loops as parsed (`src/parser.rs`), type-checked (`src/typecheck.rs`), statically verified (`verify_static` in `src/contracts.rs`), and lowered to runtime checks (`lower_runtime_asserts` in `src/contracts.rs`).
 
 ## Grammar
 
@@ -10,15 +10,18 @@ This page documents function/struct contracts as parsed (`src/parser.rs`), type-
 requires_clause   = "requires" expr ;
 ensures_clause    = "ensures" expr ;
 invariant_clause  = "invariant" expr ;
+decreases_clause  = "decreases" expr ;
 
 fn_decl           = ... "->" type where_clause? effects_clause? capabilities_clause?
-                    (requires_clause | ensures_clause)* block ;
+                    (requires_clause | ensures_clause | decreases_clause)* block ;
 trait_method      = ... "->" type where_clause? effects_clause? capabilities_clause?
                     (requires_clause | ensures_clause)* (";" | block) ;
 struct_decl       = "struct" ident ... "{" ... "}" invariant_clause? ;
+while_expr        = "while" expr (invariant_clause | decreases_clause)* block ;
+quantifier        = ("forall" | "exists") (ident | "_") "in" expr block ;
 ```
 
-Contract clauses come after the `effects` and `capabilities` clauses, in any order, and each kind may repeat. A struct has at most one `invariant`.
+Contract clauses come after the `effects` and `capabilities` clauses, in any order. `requires` and `ensures` may repeat, and so may the `invariant` of a loop. A struct has at most one `invariant`, and a function or a loop at most one `decreases`.
 
 ## Example
 
@@ -77,9 +80,149 @@ fn main() -> Int {
   - `ensures`: inserted at each exit, one per clause that is not discharged: at the end of the body, at each `return`, and at each `?` that returns `None` or an error. A `return` or `?` in a closure leaves the closure, so the clauses of the function do not apply there.
   - A clause names the parameters, constants and functions that the head of the function sees. A local with the same name in the body does not change the clause.
   - struct invariant checks: struct literal rewrites through synthesized helper functions (`__aic_invariant_ctor_<Struct>`), and a second function that only says whether the invariant holds (`__aic_invariant_holds_<Struct>`), for JSON decoding
-- Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
+- Lowered runtime contract failures use a deterministic panic message keyed by contract kind and owner: `contract_violation{kind:<requires|ensures|invariant|loop_invariant|decreases>,owner:<owner>}: <kind> failed in <owner>`. The owner of a free function is its name; the owner of a method is `Type::method` (for example `contract_violation{kind:requires,owner:Acct::withdraw}`); the owner of an invariant is the struct name (`contract_violation{kind:invariant,owner:Acct}`).
 - Struct literals inside methods go through the same invariant helpers as struct literals in free functions.
 - Extern declarations cannot carry contracts (`E1066`).
+
+## Values from before the call
+
+`old(e)` in an `ensures` clause is the value of `e` when the function starts. A clause can say with it what a `&mut self` method or a function with a `RefMut` changes:
+
+```aic
+import std.vec;
+
+struct Queue { items: Vec[Int] }
+
+impl Queue {
+    fn put(&mut self, item: Int) -> ()
+        ensures self.items.len() == old(self.items.len()) + 1
+        ensures self.items[self.items.len() - 1] == item
+    {
+        self.items = self.items.push(item);
+    }
+}
+
+fn bump(count: RefMut[Int]) -> Int ensures *count == old(*count) + 1 && result == old(*count) {
+    let before = *count;
+    *count = before + 1;
+    before
+}
+
+fn main() -> Int {
+    let mut queue = Queue { items: [] };
+    queue.put(4);
+    let mut count = 0;
+    bump(&mut count) + queue.items.len() - 1
+}
+```
+
+- The program works `e` out once, after the `requires` clauses and before the body. So `ensures b == 0 || result == old(a / b)` panics for `b == 0`: put such a condition into a `requires` clause, or inside of the brackets.
+- Without `old`, a name in a clause has its value from the end of the function. A parameter that cannot change is the same in both.
+- `old` keeps a copy. `E4010` refuses a value that has no copy: one with a single owner (a resource handle, a `Map`, a `Set`, a type with a `drop` method) and a reference. Keep a part of it, as in `old(m.size())` or `old(*r)`.
+- `E4010` also refuses `result` and names that the clause itself binds inside of `old`, an `old` in another one, and `old` outside of `ensures`. In all other places, `old` is an ordinary name.
+
+## Quantifiers
+
+`forall x in values { condition }` is `true` when the condition is `true` for each value, and `exists x in values { condition }` when it is for one of them:
+
+```aic
+import std.vec;
+
+fn is_sorted(items: Vec[Int]) -> Bool {
+    forall i in 1..items.len() { items[i - 1] <= items[i] }
+}
+
+fn index_of(items: Vec[Int], wanted: Int) -> Int
+    ensures result >= 0 || !exists x in items { x == wanted }
+    ensures result < 0 || items[result] == wanted
+{
+    for i in 0..items.len() {
+        if items[i] == wanted { return i; }
+    };
+    -1
+}
+
+fn main() -> Int { if is_sorted([1, 2, 5]) { index_of([4, 7], 7) - 1 } else { 1 } }
+```
+
+- The values are a range or everything that a `for` loop accepts. `forall` over nothing is `true`, and `exists` over nothing is `false`.
+- A quantifier is an ordinary expression of type `Bool`. It works in each clause and in each body. Its cost is that of a loop, and it stops at the first value that decides.
+- The condition is a block of type `Bool` (`E4014`). `return`, `break`, `continue` and `?` cannot leave it (`E4014`).
+- `forall` and `exists` are words of the language only before a name and `in`. Everywhere else they are ordinary names.
+- The interval verifier proves a quantifier over a range when the condition follows from the limits of the range: `requires n > 0 && n < 100 ensures forall i in 0..n { i + n > 0 }`. All others stay checks at run time.
+
+## Loops
+
+A `while` loop can have clauses between its condition and its body:
+
+```aic
+import std.vec;
+
+fn position(sorted: Vec[Int], wanted: Int) -> Int {
+    let mut low = 0;
+    let mut high = sorted.len();
+    while low < high invariant 0 <= low && high <= sorted.len() decreases high - low {
+        let middle = low + (high - low) / 2;
+        if sorted[middle] < wanted { low = middle + 1; } else { high = middle; }
+    }
+    low
+}
+
+fn main() -> Int { position([2, 3, 5, 7], 5) - 2 }
+```
+
+- `invariant i` is true each time before the loop looks at its condition: when the loop starts, after each pass, and after `continue`. It says nothing after a `break`. When it is false, the program panics with `contract_violation{kind:loop_invariant,owner:position}`.
+- `decreases d` names the *measure*, a number that gets smaller, so the loop ends. Each time a pass starts, `d` must be 0 or more, and smaller than in the pass before. Else the program panics with `contract_violation{kind:decreases,owner:position}`. The measure has type `Int`, or a smaller integer type such as `UInt8` (`E4011` for others, such as `UInt`).
+- Both only read, like all clauses (`E2002`). They see the names of the loop, but not `result` and `old`: keep the value from before the loop in a `let`.
+- `for`, `loop` and `while let` have no clauses (`E4011`). A `for` loop over a range always ends.
+
+## Recursion
+
+`decreases d` in the head of a function is the measure of its calls. When a call leads back into the function, the measure of the new call must be smaller than that of the running one, and the measure of the running one must be 0 or more:
+
+```aic
+fn gcd(a: Int, b: Int) -> Int requires a >= 0 && b >= 0 decreases b {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+fn is_even(n: Int) -> Bool requires n >= 0 decreases n { if n == 0 { true } else { is_odd(n - 1) } }
+
+fn is_odd(n: Int) -> Bool requires n >= 0 decreases n { if n == 0 { false } else { is_even(n - 1) } }
+
+fn main() -> Int { if is_even(10) { gcd(48, 18) - 6 } else { 1 } }
+```
+
+- When functions call each other in a circle and one has a `decreases` clause, all of them need one (`E4011`). Their measures are compared with each other. A clause on a function that no call leads back to is a warning (`E4011`).
+- The compiler sees calls by name, in the body and in its closures. It does not see calls through a function value or a `dyn` value, and calls inside of `requires` and `ensures` clauses do not count.
+- The first call from outside can have any measure, also a negative one. Only a call that goes on needs 0 or more.
+- An `async fn` and a method of a trait have no `decreases` clause (`E4011`).
+- A check at run time costs one comparison for each call. A call whose measure is proved costs nothing, and a tail call stays one.
+
+## Proofs about loops and recursion
+
+`aic check` and `aic build` prove what they can about these clauses, and leave out the checks of the proved ones (`E4005`). The compiler follows each way through the function. It knows integers as sums, such as `high - low - 1`, and the conditions on the way: of `if`, `while`, `match`, `&&`, `||`, `requires` and the invariants themselves. A clause that is wrong on each way is an error:
+
+```aic error=E4013
+fn count(n: Int) -> Int {
+    let mut i = 0;
+    while i < n decreases n - i { n; }
+    i
+}
+
+fn main() -> Int { count(0) }
+```
+
+```text
+error[E4013]: the measure `n - i` does not get smaller in this loop
+```
+
+- After the first pass, the compiler knows about a name that the loop changes only what the invariants say, and simple limits that it finds itself: `i` that starts at 0 and only grows is 0 or more.
+- A clause that can panic is never proved. `decreases 10 - i` needs a lower limit for `i`, because `10 - i` does not fit into an `Int` for each `i`. Add `invariant i >= 0`, or a `requires` clause.
+- What needs a product of two names, a value from a vector or the result of a longer function stays a check at run time, with the note `E4003`. `aic check --solver` proves more of them.
+
+A `total` function can have `while` loops and recursion when the compiler proves their measures. See [Total functions](./effects.md#total-functions).
+
+Examples: `examples/verify/loops_and_recursion.aic` and `examples/verify/old_and_quantifiers.aic`; `examples/verify/loops_and_recursion_invalid.aic` and `examples/verify/old_and_quantifiers_invalid.aic` show the errors.
 
 ## Calls
 
@@ -175,6 +318,7 @@ error[E4015]: 'Small::drain' requires `liters > 0`, but the trait method 'Tank::
 - **An `impl` keeps the promise.** An `ensures` clause of the trait that the body breaks is `E4002`, also with own `ensures` clauses. The clause counts for every call that the method allows, also for arguments that only the `impl` allows. The message names the trait method.
 - **A call can rely only on the contract that it knows.** A call through a bound or on a `dyn` value must fulfill the `requires` clauses of the trait (`E4006`, with `--solver` also `E4007`), because another type can be behind it. A call on a value of a known type must fulfill those of its `impl`: `Large {}.fill(0)` above is right.
 - **At run time a method checks its own contract**, once, for each kind of call. So a value that only the `impl` allows is no panic there, also when the call came through the trait. The panic has the owner `Type::method`: `contract_violation{kind:requires,owner:Small::fill}`. Its place is the clause, or the head of the method when the trait is in another file. A default body belongs to the trait, so there the owner is `Trait::method`.
+- A clause of a trait can have [old values](#values-from-before-the-call) and [quantifiers](#quantifiers): `ensures self.left() == old(self.left()) - n`. A trait method has no `decreases` clause (`E4011`); write it at the methods of the `impl` blocks.
 - The names in a clause mean what they mean in the module of the trait. A clause can use private functions and constants of that module, and an `impl` in another module takes the clause over. In a clause of a trait, `self` is any type with the trait: it can call the methods of the trait, but it cannot read a field (`E1229`).
 - The type checker checks a clause once, with the trait, also when no `impl` exists (`E1200`, `E1201`, `E2002`).
 - A `total fn` in an `impl` must prove the `ensures` clauses of the trait too (`E2015`), and it can count on the `requires` clauses that it takes over.
@@ -186,7 +330,7 @@ Examples: `examples/verify/trait_contracts.aic` and `examples/verify/trait_contr
 
 ## The solver
 
-`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, and about each place that makes or changes a struct with an `invariant`.
+`aic check --solver` goes further than the interval verifier: it asks the program `z3` about each `ensures` clause that has the note `E4003`, about each call of a function with `requires` clauses, about each place that makes or changes a struct with an `invariant`, and about each clause of a loop and each measure that has the note `E4003`.
 
 ```aic
 fn largest(a: Int, b: Int) -> Int ensures result >= a && result >= b {
@@ -206,7 +350,7 @@ error[E4007]: 'take' requires `count >= 0`, but `count` is `-4` here for `n = -1
 ```
 
 - **Proved** (`E4005`): no argument breaks the clause. The check at run time stays, because `aic build` does not use the solver: the same source gives the same program with and without `z3`.
-- **Broken** (`E4007` for a call, `E4008` for an `ensures` clause or an invariant): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
+- **Broken** (`E4007` for a call, `E4008` for an `ensures` clause or an invariant of a struct, `E4012` for an invariant of a loop, `E4013` for a measure): the message shows arguments that break the clause. Before the compiler reports an example, it runs the function with these arguments, so an example is always right.
 - **Open** (`E4003`): the clause stays a check at run time, and the note says what the solver does not know, for example "the value of `k`".
 
 The solver knows integers, `Bool`, structs, tuples, enums, `Option` and `Result`, with their parts, `match`, `?` and the changes of `mut` names:
@@ -234,7 +378,8 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 ```
 
 - After a call, the solver knows the `requires` and `ensures` clauses of the function. It also looks into the body when this is short and has no loop, no closure and no recursion. An `ensures` clause says what callers can count on when the body is longer.
-- An invariant is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
+- After a loop, the solver knows its invariants and that its condition is false. So `while i < n invariant sum == i * i && i <= n { .. }` proves `ensures result == n * n`, when the function returns `sum`. A value that the loop changes and that no invariant names is unknown.
+- An invariant of a struct is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
 - A part of an argument that has no role in an example is `..` or `_`: `Account { balance: -1, .. }`.
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.
@@ -253,15 +398,17 @@ Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counte
 | `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
 | `requires` of an `impl` against its trait | broken by values that the trait allows: `E4015`; proved: nothing; else `E4016` | the same for the clauses with `E4016` | no check of its own: the method checks its clauses |
 | `ensures` | proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
-| `invariant` | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause |
+| `invariant` of a struct | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause |
+| `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `aic build` proved the clause |
+| `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `aic build` proved it |
 
-Only the interval verifier removes a check, and it runs in each `aic build`. A proof by the solver never does, for these reasons:
+Only the interval verifier and the proofs about loops and recursion remove a check, and they run in each `aic build`. A proof by the solver never does, for these reasons:
 
 - `aic build` works without `z3`, and the same source must give the same program everywhere.
 - A proof about one call says nothing about the other callers. The check in the function is for all of them, also for calls through a function value.
-- The solver follows much more of the language than the interval verifier. If it is wrong about a rule, the program still stops at the broken clause.
+- The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
-So a clause of a `total` function needs a proof by the interval verifier: a check that stays can panic (`E2015`).
+So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`.
 
 ## Diagnostic mapping
 
@@ -275,6 +422,11 @@ So a clause of a `total` function needs a proof by the interval verifier: a chec
 - `E4007`: a call that can break a `requires` clause, with an example (`--solver`)
 - `E4008`: an `ensures` clause or an invariant that can be false, with an example (`--solver`)
 - `E4009`: `--solver` without `z3` 5.5.0
+- `E4010`: `old` at a wrong place, or of a value that it cannot keep
+- `E4011`: a wrong `decreases` clause, a missing one in a circle of calls, or a clause at a loop that has none; a warning for a `decreases` clause without use
+- `E4012`: an `invariant` of a loop that is not `Bool`, that is always false when the loop starts or after a pass, or that can be false, with an example (`--solver`)
+- `E4013`: a measure that never gets smaller, or that can stay the same or be negative, with an example (`--solver`)
+- `E4014`: a condition of `forall` or `exists` that is not `Bool`, or that a jump leaves
 - `E4015`: an `impl` that requires more than its trait
 - `E4016`: an `impl` that perhaps requires more than its trait (note)
 - `E4017`: a `requires` clause on `drop` of the trait `Drop`

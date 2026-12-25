@@ -261,10 +261,10 @@ The checker accepts a total function only when every part of its body is known t
 |---|---|
 | It does not declare `panic` or `diverge`, and calls no function that has either. | `E2012` |
 | It calls only `total` functions and methods, enum variant and struct constructors, casts, and the integer `wrapping_*`/`checked_*`/`saturating_*` and conversion methods. Closures, function values, trait and `dyn` methods and functions without `total` are rejected. | `E2013` |
-| Its loops are `for i in a..b` or `for i in a..=b` (the counter only grows toward an end fixed at the start). `while`, `loop` and `for` over an iterator are rejected, and so is recursion: a call that leads back to the caller through total functions. | `E2014` |
+| Its loops are `for i in a..b` or `for i in a..=b` (the counter only grows toward an end fixed at the start), or `while` loops with a `decreases` clause that the compiler proves. The same holds for recursion, a call that leads back to the caller through total functions: each function needs a proved `decreases` clause. `loop` and `for` over an iterator are rejected. See [Contracts](./contracts.md#loops). | `E2014` |
 | No operation can trap: integer `+`, `-`, `*`, unary `-` and `op=` must provably fit their type; `/` and `%` need a divisor that cannot be zero (and, for signed types, cannot be `-1` while the dividend can be the minimum); no indexing or element assignment; no call to a function whose `requires` stays a run-time check; no own `ensures` that stays a run-time check; no struct with an `invariant` that is constructed or changed, also by a `&mut self` method on a part of it; no `assert`; no [constant of a trait](./generics.md#associated-constants) that an `impl` with type parameters computes with arithmetic, because its value is not known before the program runs. | `E2015` |
 
-Overflow and division are proven with the facts code generation uses to drop checks: integer literals, the declared type of a local or parameter (`UInt8` is `0..=255`), a cast of a local (`b as Int`), division or remainder by a literal, and `requires` bounds on parameters that the body never rebinds or assigns (`requires n >= 0 && n <= 1000`). A mutable binding, a field and a call result count with their type's full range. Write `wrapping_*`, `checked_*` or `saturating_*` when no such bound exists.
+Overflow and division are proven with the facts code generation uses to drop checks: integer literals, the declared type of a local or parameter (`UInt8` is `0..=255`), a cast of a local (`b as Int`), division or remainder by a literal, and `requires` bounds on parameters that the body never rebinds or assigns (`requires n >= 0 && n <= 1000`). The compiler also uses the conditions on the way to the operation, and the invariants of loops: `i += 1` is fine below `while i < n`, and `a % b` after `if b <= 0 { return a; }`. A field and a call result count with their type's full range. Write `wrapping_*`, `checked_*` or `saturating_*` when no such bound exists.
 
 ```aic
 total fn clamp(x: Int, lo: Int, hi: Int) -> Int {
@@ -278,11 +278,21 @@ total fn sum_to(n: Int) -> Int requires n >= 0 && n <= 1000 {
     };
     total
 }
+
+total fn gcd(a: Int, b: Int) -> Int decreases b {
+    if b <= 0 { a } else { gcd(b, if a < 0 { 0 } else { a % b }) }
+}
+
+total fn count_to(n: Int) -> Int {
+    let mut i = 0;
+    while i < n invariant i >= 0 decreases n - i { i += 1; }
+    i
+}
 ```
 
 Limits of the current rules, each tracked by a later roadmap item:
 
-- Recursion and other loops need a termination measure (`decreases`, VERIFY-T4, #490).
+- A measure that only a check at run time could confirm is not enough, also when `aic check --solver` proves it.
 - A function checks its `requires` clauses at run time, unless the compiler proves them for each argument. The check stays when `aic check --solver` proves a call, so total code cannot call such a function. An `Option` or a `Result` as the return type is another way to say that an argument is wrong.
 - In std only the `Option` and `Result` methods that take no closure are `total` (`unwrap_or`, `is_some`, `is_none`, `ok_or`, `or`, `zip`, `is_ok`, `is_err`, `ok`, `err`). Collection and string functions are backed by runtime intrinsics, which cannot be marked `total`, so total code works on integers, `Bool`, `Char`, `Option`, `Result`, and user structs and enums.
 - Allocation failure and stack exhaustion still stop the program.
