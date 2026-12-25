@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::target::{Item, Target};
+use crate::contracts::old::old_values;
 use crate::contracts::solver::evaluate::Value;
 use crate::ir;
 use crate::lexer;
@@ -80,6 +81,19 @@ impl Target<'_> {
         };
         let call = format!("{callee}({})", names.join(", "));
         let clauses = func.ensures_clauses();
+        // `old(e)` becomes a name for the value of `e` before the call.
+        let is_free = |name: &String| func.params.iter().all(|param| param.name != *name);
+        let free_names = (1..).map(|number| format!("old_{number}")).filter(is_free);
+        let old = clauses.iter().flat_map(|clause| old_values(clause));
+        let old = old.zip(free_names).collect::<Vec<_>>();
+        if has_assertions {
+            lines.extend(old.iter().map(|(old, name)| {
+                let value = self.clause(old.value.span, &[]);
+                format!("let {name} = {value};")
+            }));
+        }
+        let names_of_old = old.into_iter().map(|(old, name)| (old.expr.span, name));
+        let names_of_old = names_of_old.collect::<Vec<_>>();
         let returns_unit = self.program.name_with_id(func.ret_type, &self.type_args) == "()";
         lines.push(match clauses.is_empty() || !has_assertions {
             true if returns_unit => format!("{call};"),
@@ -88,22 +102,31 @@ impl Target<'_> {
         });
         if has_assertions {
             let clauses = clauses.iter();
-            lines.extend(clauses.map(|clause| format!("assert({});", self.clause(clause.span))));
+            let clauses = clauses.map(|clause| self.clause(clause.span, &names_of_old));
+            lines.extend(clauses.map(|clause| format!("assert({clause});")));
         }
         lines
     }
 
-    /// A clause of the target with the name of the receiver in the test.
-    pub(super) fn clause(&self, span: Span) -> String {
+    /// A clause of the target with the name of the receiver in the test. `names` are the
+    /// names of parts of the clause.
+    pub(super) fn clause(&self, span: Span, names: &[(Span, String)]) -> String {
         let text = self.text(span);
         let (tokens, _) = lexer::lex(text, "");
         let mut clause = String::new();
         let mut copied = 0;
         for token in tokens {
             let Span { start, end } = token.span;
-            if text.get(start..end) == Some("self") {
+            let mut parts = names.iter();
+            let part = parts.find(|(part, _)| part.start == span.start + start);
+            let (name, end) = match part {
+                Some((part, name)) => (name.as_str(), part.end - span.start),
+                None if text.get(start..end) == Some("self") => (RECEIVER, end),
+                None => continue,
+            };
+            if start >= copied {
                 clause.push_str(&text[copied..start]);
-                clause.push_str(RECEIVER);
+                clause.push_str(name);
                 copied = end;
             }
         }

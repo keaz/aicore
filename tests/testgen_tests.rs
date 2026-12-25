@@ -55,6 +55,54 @@ impl Shelf {
     },
     Target {
         strategy: TestgenStrategy::Boundary,
+        name: "function pay",
+        code: "struct Purse { coins: Int, spent: Int } invariant coins >= 0
+impl Purse {
+    fn pay(&mut self, old_1: Int) -> Int requires old_1 > 0 && old_1 <= self.coins
+        ensures self.coins == old(self.coins) - old_1 && old(self.spent) == result
+        ensures self.spent == old(self.spent + old_1) {
+        let before = self.spent;
+        self.coins -= old_1;
+        self.spent += old_1;
+        before
+    }
+}",
+        mutants: &[
+            ("self.coins -= old_1", "self.coins = 0"),
+            ("self.spent += old_1", "self.spent = old_1"),
+            ("        before\n", "        self.spent\n"),
+            ("        before\n", "        before + 1\n"),
+            ("old_1 <= self.coins", "old_1 < self.coins"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function sum",
+        code: "fn sum(n: Int) -> Int requires n >= 0 && n <= 9
+    ensures result * 2 == n * (n + 1) ensures forall i in 0..=n { i <= result }
+    decreases n { if n == 0 { 0 } else { n + sum(n - 1) } }",
+        mutants: &[
+            ("{ 0 } else", "{ 1 } else"),
+            ("n + sum", "1 + sum"),
+            ("&& n <= 9", "&& n < 9"),
+            ("sum(n - 1)", "sum(n - 2)"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
+        name: "function ten",
+        code: "fn ten(n: Int) -> Int requires n >= 0 ensures result >= n && result >= 10 {
+    let mut i = n;
+    while i < 10 invariant i >= n decreases 10 - i { i += 1; }
+    i
+}",
+        mutants: &[
+            ("while i < 10", "while i < 9"),
+            ("    i\n}", "    i - 1\n}"),
+        ],
+    },
+    Target {
+        strategy: TestgenStrategy::Boundary,
         name: "function clamp",
         code: "fn clamp(n: Int, low: Int, high: Int) -> Int requires low <= high
     ensures result >= low && result <= high && (n < low || n > high || result == n) {
