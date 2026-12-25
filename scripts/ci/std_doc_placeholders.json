@@ -15,7 +15,7 @@
   "json": 148,
   "log": 51,
   "map": 48,
-  "net": 539,
+  "net": 511,
   "option": 17,
   "panic": 1,
   "path": 41,
@@ -31,7 +31,7 @@
   "set": 34,
   "signal": 28,
   "time": 107,
-  "tls": 409,
+  "tls": 345,
   "url": 42,
   "vec": 224
 }

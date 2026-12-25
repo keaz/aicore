@@ -2739,8 +2739,9 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains(
         "static int64_t aic_rt_net_socket_close(int64_t handle, int kind_a, int kind_b) {\n    AicNetSlot* slot = (AicNetSlot*)aic_rt_slot_enter(&aic_rt_net_sockets, handle);"
     ));
-    assert!(runtime_c_source()
-        .contains("(slot->kind != kind_a && slot->kind != kind_b) || !aic_rt_slot_end(slot)"));
+    assert!(runtime_c_source().contains(
+        "    if (!aic_rt_slot_end(slot)) {\n        (void)aic_rt_net_socket_leave(slot);\n        return 8;\n    }"
+    ));
     assert!(runtime_c_source().contains(
         "static int aic_rt_net_socket_give_away(AicNetSlot* slot) {\n    if (!aic_rt_slot_end(slot)) {\n        return 0;\n    }\n    aic_rt_slot_wait_alone(slot);"
     ));
@@ -3813,10 +3814,10 @@ int main(void) {
     let output = std::process::Command::new(dir.path().join("harness"))
         .output()
         .expect("run harness");
-    // 8 is ConnectionClosed, and 6 is InvalidInput.
+    // 8 is ConnectionClosed.
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "accept 8\nreceive 8\nasync 8\nqueued 8\nlate 6\n",
+        "accept 8\nreceive 8\nasync 8\nqueued 8\nlate 8\n",
         "{:?}",
         output.status
     );
