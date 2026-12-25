@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_of_edited_source, ArtifactKind,
-    CodegenOptions, CompileOptions, EditedSource, LinkOptions,
+    CodegenOptions, CompileOptions, EditedSource, LinkOptions, OptimizationLevel,
 };
 use crate::driver::{FrontendOptions, FrontendOutput};
 use crate::ir;
@@ -71,6 +71,8 @@ pub struct RunSettings {
     pub time_limit: Option<Duration>,
     /// How many programs the runner compiles or runs at the same time.
     pub jobs: NonZeroUsize,
+    /// How much clang optimizes the programs.
+    pub opt_level: OptimizationLevel,
 }
 
 impl RunSettings {
@@ -80,6 +82,7 @@ impl RunSettings {
             recorder: None,
             time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
             jobs: default_jobs(),
+            opt_level: OptimizationLevel::O0,
         }
     }
 
@@ -156,6 +159,7 @@ impl TestProgram {
         .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
         let exe = work.join(name);
         let options = CompileOptions {
+            opt_level: settings.opt_level,
             link,
             ..CompileOptions::default()
         };

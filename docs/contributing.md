@@ -162,6 +162,7 @@ Wave 5D examples:
 - LLVM execution tests:
   - `make test-exec`
   - Direct cargo equivalent: `cargo test --locked --test execution_tests`. Tests run in parallel with the libtest default thread count and need no `RUST_MIN_STACK`: the test helpers compile on a thread with the CLI's 64 MiB stack. `make test-exec EXEC_TEST_THREADS=1` runs them one at a time.
+  - `make test-exec-levels` runs the tests of this file twice, with programs at `-O0` and at `-O1`. `EXEC_TEST_LEVELS=1` names other levels.
 - Tests of std modules and of single commands:
   - `make test-std-and-cli`
 - CLI/LSP and harness integration:

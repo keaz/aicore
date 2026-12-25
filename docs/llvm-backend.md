@@ -188,7 +188,7 @@ Artifact behavior:
 
 ## Optimization Levels (`[PERF-T1]`)
 
-`aic build` now supports optimization-level selection:
+`aic build`, `aic run` and `aic test` have the same options for the optimization level. Without them it is `O0`:
 
 - `--opt-level <LEVEL>` where `<LEVEL>` is `0|1|2|3` or `O0|O1|O2|O3`
 - short form: `-O0`, `-O1`, `-O2`, `-O3`
@@ -205,11 +205,17 @@ cargo run --quiet --bin aic -- build examples/core/opt_levels_demo.aic --release
 
 # explicit max optimization
 cargo run --quiet --bin aic -- build examples/core/opt_levels_demo.aic --release -O3
+
+# run a program, and tests, with the code of a release
+cargo run --quiet --bin aic -- run examples/core/opt_levels_demo.aic --release
+cargo run --quiet --bin aic -- test examples/test/edge_values.aic --release
 ```
 
 Validation references:
 
 - `tests/e7_cli_tests.rs` (flag propagation + release default)
+- `tests/run_options_tests.rs` (the levels of `aic run` and `aic test`)
+- `make test-exec-levels` (all execution tests at `-O0` and at `-O1`; the CI job `execution-levels` runs it on Linux and macOS)
 - `tests/execution_tests.rs` (semantic equivalence across O0..O3 + O2 vs O0 speed check)
 - `examples/core/opt_levels_demo.aic`
 

@@ -24,7 +24,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -38,6 +38,7 @@ help:
 	@echo "  make test-unit     Run unit tests"
 	@echo "  make test-golden   Run parser/formatter golden tests"
 	@echo "  make test-exec     Run LLVM execution tests"
+	@echo "  make test-exec-levels Run them with programs at -O0 and at -O1 (EXEC_TEST_LEVELS)"
 	@echo "  make test-std-and-cli Run the tests of std modules and of single commands"
 	@echo "  make test-e7       Run E7 CLI + LSP integration tests"
 	@echo "  make test-e8       Run E8 verification/fuzz/diff/matrix/perf tests"
@@ -128,6 +129,14 @@ test-unit:
 	$(CARGO) test --locked --test repo_hygiene_tests
 	$(CARGO) test --locked --test diagnostic_catalog_tests
 
+# The same tests for more than one level of `-O`: some faults show only at one of them.
+EXEC_TEST_LEVELS ?= 0 1
+test-exec-levels:
+	for level in $(EXEC_TEST_LEVELS); do \
+		echo "programs at -O$$level"; \
+		AIC_EXEC_TEST_OPT_LEVEL=$$level $(CARGO) test --locked --test execution_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",) || exit 1; \
+	done
+
 test-golden:
 	$(CARGO) test --locked --test golden_tests
 	$(CARGO) test --locked --test formatter_tests
@@ -188,6 +197,7 @@ STD_AND_CLI_TESTS := \
 	newtype_tests \
 	trait_method_tests \
 	test_programs_tests \
+	run_options_tests \
 	work_dir_tests
 
 test-std-and-cli:

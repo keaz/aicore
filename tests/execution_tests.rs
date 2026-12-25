@@ -1,12 +1,12 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use aicore::codegen::{
-    compile_with_clang, compile_with_clang_artifact, compile_with_clang_artifact_with_options,
-    ArtifactKind, CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
+    compile_with_clang_artifact, compile_with_clang_artifact_with_options, ArtifactKind,
+    CodegenOptions, CodegenOutput, CompileOptions, LinkOptions, OptimizationLevel,
 };
 use aicore::diagnostics::Diagnostic;
 use aicore::driver::{has_errors, run_on_compiler_stack, FrontendOutput};
@@ -42,6 +42,22 @@ fn emit_llvm_with_resolution_and_options(
         codegen::emit_llvm_with_resolution_and_options(program, resolution, file, options)
     })
     .expect("spawn compiler thread")
+}
+
+/// `make test-exec-levels` runs these tests for more than one level.
+fn level_of_tests() -> OptimizationLevel {
+    match std::env::var("AIC_EXEC_TEST_OPT_LEVEL") {
+        Ok(level) => level.parse().expect("AIC_EXEC_TEST_OPT_LEVEL"),
+        Err(_) => OptimizationLevel::O0,
+    }
+}
+
+fn compile_with_clang(llvm_ir: &str, exe: &Path, work: &Path) -> anyhow::Result<PathBuf> {
+    let options = CompileOptions {
+        opt_level: level_of_tests(),
+        ..CompileOptions::default()
+    };
+    compile_with_clang_artifact_with_options(llvm_ir, exe, work, ArtifactKind::Exe, options)
 }
 
 fn compile_and_run_with_setup_and_args_and_input<F>(

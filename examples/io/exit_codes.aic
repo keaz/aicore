@@ -1,0 +1,34 @@
+module examples.io.exit_codes;
+
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// The exit codes of this program, as `grep` has them: a script can tell "not found" from
+// a wrong command line. `aic run --propagate-exit-code` ends with the same codes.
+fn not_found() -> Int {
+    1
+}
+
+fn wrong_command_line() -> Int {
+    2
+}
+
+/// Looks for a word in a text. Both are arguments of the program, after its own path.
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let arguments = env.args();
+    match (vec.get(arguments, 1), vec.get(arguments, 2)) {
+        (Some(word), Some(text)) => if string.contains(text, word) {
+            println_str(f"found {word}");
+            0
+        } else {
+            println_str(f"{word} is not in the text");
+            not_found()
+        },
+        _ => {
+            eprint_str("usage: exit_codes <word> <text>\n");
+            wrong_command_line()
+        },
+    }
+}

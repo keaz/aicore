@@ -14,4 +14,6 @@ Options:
       --check-golden             
       --timeout <SECONDS>        The most seconds for each run of a test program; 0 for no limit [default: 60]
       --jobs <N>                 How many programs to compile or run at the same time; without it, as many as the machine has cores
+      --release                  Optimize the program: `-O2`, when there is no `-O`
+  -O, --opt-level <LEVEL>        How much to optimize the program: 0, 1, 2 or 3; without `--release`, 0 is the default
   -h, --help                     Print help

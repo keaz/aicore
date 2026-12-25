@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use aicore::cli_contract::{EXIT_DIAGNOSTIC_ERROR, EXIT_OK};
+use aicore::cli_contract::EXIT_DIAGNOSTIC_ERROR;
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, OptimizationLevel,
@@ -15,6 +15,8 @@ use aicore::sandbox::{run_with_policy, SandboxPolicy};
 use aicore::telemetry;
 use aicore::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
+
+use crate::RunEnd;
 
 pub const PROFILE_REPORT_SCHEMA_VERSION: &str = "1.0";
 pub const PROFILE_TOP_FUNCTION_LIMIT: usize = 10;
@@ -42,16 +44,13 @@ pub struct ProfileReport {
 pub struct RunProfileOptions<'a> {
     pub input: &'a Path,
     pub offline: bool,
+    pub opt_level: OptimizationLevel,
     pub args: &'a [String],
     pub policy: &'a SandboxPolicy,
     pub output_path: &'a Path,
 }
 
-pub struct RunProfileOutcome {
-    pub exit_code: i32,
-}
-
-pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfileOutcome> {
+pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
     let project_root = find_project_root(options.input);
     let link = crate::resolve_native_link_options(&project_root)?;
     let work = WorkDir::new("run-profile")?;
@@ -66,9 +65,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
     let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
-        return Ok(RunProfileOutcome {
-            exit_code: EXIT_DIAGNOSTIC_ERROR,
-        });
+        return Ok(RunEnd::NotStarted(EXIT_DIAGNOSTIC_ERROR));
     }
 
     let mut samples = vec![
@@ -100,9 +97,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
         Ok(output) => output,
         Err(diags) => {
             print!("{}", diagnostics_pretty(&diags));
-            return Ok(RunProfileOutcome {
-                exit_code: EXIT_DIAGNOSTIC_ERROR,
-            });
+            return Ok(RunEnd::NotStarted(EXIT_DIAGNOSTIC_ERROR));
         }
     };
     samples.push(phase_timing(
@@ -118,7 +113,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
         ArtifactKind::Exe,
         CompileOptions {
             debug_info: false,
-            opt_level: OptimizationLevel::O0,
+            opt_level: options.opt_level,
             target_triple: None,
             static_link: false,
             link,
@@ -163,13 +158,7 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunProfile
     let report = build_report(&options, samples);
     write_report(options.output_path, &report)?;
 
-    Ok(RunProfileOutcome {
-        exit_code: if status.success() {
-            EXIT_OK
-        } else {
-            EXIT_DIAGNOSTIC_ERROR
-        },
-    })
+    Ok(RunEnd::Program(status))
 }
 
 fn build_report(

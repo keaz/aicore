@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
 use std::time::Instant;
 
 mod coverage;
@@ -83,7 +83,7 @@ use aicore::testgen;
 use aicore::toolchain::install_std;
 use aicore::type_names::shown_string;
 use aicore::work_dir::WorkDir;
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_MAX_ERRORS: usize = 20;
@@ -383,15 +383,8 @@ enum Command {
         static_link: bool,
         #[arg(long)]
         debug_info: bool,
-        #[arg(long)]
-        release: bool,
-        #[arg(
-            short = 'O',
-            long = "opt-level",
-            value_name = "LEVEL",
-            value_parser = parse_opt_level
-        )]
-        opt_level: Option<OptimizationLevel>,
+        #[command(flatten)]
+        level: LevelArgs,
         #[arg(long)]
         offline: bool,
         #[arg(long)]
@@ -465,6 +458,8 @@ enum Command {
         /// the machine has cores.
         #[arg(long, value_name = "N")]
         jobs: Option<NonZeroUsize>,
+        #[command(flatten)]
+        level: LevelArgs,
     },
     Testgen {
         #[arg(long, value_enum)]
@@ -515,32 +510,61 @@ enum Command {
         #[command(subcommand)]
         command: ReleaseCommand,
     },
-    Run {
-        #[arg(default_value = "src/main.aic")]
-        input: PathBuf,
-        #[arg(long)]
-        offline: bool,
-        #[arg(long, value_enum, default_value = "none")]
-        sandbox: SandboxProfileArg,
-        #[arg(long)]
-        sandbox_config: Option<PathBuf>,
-        #[arg(long)]
-        profile: bool,
-        #[arg(long, default_value = "profile.json", requires = "profile")]
-        profile_output: PathBuf,
-        #[arg(long)]
-        check_leaks: bool,
-        #[arg(long)]
-        asan: bool,
-        #[arg(long, conflicts_with = "asan")]
-        tsan: bool,
-        /// Borrow nothing and hand nothing over, so that every copy of a value
-        /// is counted. The memory gates compare a program with this build of it.
-        #[arg(long, hide = true)]
-        count_every_copy: bool,
-        #[arg(last = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
+    Run(RunArgs),
+}
+
+#[derive(Debug, Args)]
+struct RunArgs {
+    #[arg(default_value = "src/main.aic")]
+    input: PathBuf,
+    #[arg(long)]
+    offline: bool,
+    #[command(flatten)]
+    level: LevelArgs,
+    /// End with the exit code of the program, or with 128 and the number of the signal that
+    /// ended it. Without this option, 1 stands for each program that does not end with 0.
+    #[arg(long)]
+    propagate_exit_code: bool,
+    #[arg(long, value_enum, default_value = "none")]
+    sandbox: SandboxProfileArg,
+    #[arg(long)]
+    sandbox_config: Option<PathBuf>,
+    #[arg(long)]
+    profile: bool,
+    #[arg(long, default_value = "profile.json", requires = "profile")]
+    profile_output: PathBuf,
+    #[arg(long)]
+    check_leaks: bool,
+    #[arg(long)]
+    asan: bool,
+    #[arg(long, conflicts_with = "asan")]
+    tsan: bool,
+    /// Borrow nothing and hand nothing over, so that every copy of a value
+    /// is counted. The memory gates compare a program with this build of it.
+    #[arg(long, hide = true)]
+    count_every_copy: bool,
+    #[arg(last = true, allow_hyphen_values = true)]
+    args: Vec<String>,
+}
+
+// How much clang optimizes a program. A comment with `///` would become the first line of
+// the help of each command with these options.
+#[derive(Debug, Clone, Copy, Args)]
+struct LevelArgs {
+    /// Optimize the program: `-O2`, when there is no `-O`.
+    #[arg(long)]
+    release: bool,
+    /// How much to optimize the program: 0, 1, 2 or 3; without `--release`, 0 is the default.
+    #[arg(short = 'O', long = "opt-level", value_name = "LEVEL")]
+    opt_level: Option<OptimizationLevel>,
+}
+
+impl LevelArgs {
+    /// The level that the user asks for.
+    fn chosen(self) -> Option<OptimizationLevel> {
+        let release = self.release.then_some(OptimizationLevel::O2);
+        self.opt_level.or(release)
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1076,19 +1100,6 @@ fn parse_positive_usize(value: &str) -> Result<usize, String> {
         Err("value must be greater than 0".to_string())
     } else {
         Ok(parsed)
-    }
-}
-
-fn parse_opt_level(value: &str) -> Result<OptimizationLevel, String> {
-    let normalized = value.trim().to_ascii_lowercase();
-    match normalized.as_str() {
-        "0" | "o0" => Ok(OptimizationLevel::O0),
-        "1" | "o1" => Ok(OptimizationLevel::O1),
-        "2" | "o2" => Ok(OptimizationLevel::O2),
-        "3" | "o3" => Ok(OptimizationLevel::O3),
-        _ => Err(format!(
-            "invalid optimization level `{value}`; expected one of: 0, 1, 2, 3, O0, O1, O2, O3"
-        )),
     }
 }
 
@@ -2439,8 +2450,7 @@ fn run_cli() -> anyhow::Result<i32> {
             target,
             static_link,
             debug_info,
-            release,
-            opt_level,
+            level,
             offline,
             verify_hash,
             manifest,
@@ -2452,8 +2462,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 target,
                 static_link,
                 debug_info,
-                release,
-                opt_level,
+                level,
                 offline,
                 &verify_hash,
                 &manifest,
@@ -2475,8 +2484,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     target,
                     static_link,
                     debug_info,
-                    release,
-                    opt_level,
+                    level,
                     offline,
                     verify_hash,
                     manifest,
@@ -2489,11 +2497,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 .unwrap_or_else(|| host_target_label().to_string());
             let target_triple = target.map(|entry| entry.clang_triple().to_string());
             let wasm_target = target.map(BuildTarget::is_wasm).unwrap_or(false);
-            let effective_opt_level = opt_level.unwrap_or(if release {
-                OptimizationLevel::O2
-            } else {
-                OptimizationLevel::O0
-            });
+            let effective_opt_level = level.chosen().unwrap_or_default();
 
             if wasm_target && artifact != BuildArtifact::Exe {
                 eprintln!("--target wasm32 currently supports --artifact exe only");
@@ -2908,11 +2912,13 @@ fn run_cli() -> anyhow::Result<i32> {
             check_golden,
             timeout,
             jobs,
+            level,
         } => {
             let mut effective_path = path.clone();
             let mut effective_mode = mode;
             let mut effective_filter = filter;
             let mut effective_seed = seed;
+            let mut opt_level = level.chosen();
             let mut replay_trace_id: Option<String> = None;
             let mut replay_time_ms: Option<String> = None;
             let mut replay_mock_no_real_io: Option<bool> = None;
@@ -2924,6 +2930,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 effective_mode = loaded.mode;
                 effective_filter = loaded.filter;
                 effective_seed = Some(loaded.seed);
+                opt_level = opt_level.or(Some(loaded.opt_level));
                 replay_trace_id = loaded.trace_id;
                 replay_time_ms = Some(loaded.time_ms);
                 replay_mock_no_real_io = Some(loaded.mock_no_real_io);
@@ -2947,6 +2954,7 @@ fn run_cli() -> anyhow::Result<i32> {
             let report_result = (|| -> anyhow::Result<aicore::test_harness::HarnessReport> {
                 let settings = RunSettings {
                     jobs: jobs.unwrap_or_else(default_jobs),
+                    opt_level: opt_level.unwrap_or_default(),
                     ..RunSettings::with_timeout(timeout)
                 };
                 let mut report = run_harness_with_settings(
@@ -3575,108 +3583,121 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
             }
         },
-        Command::Run {
-            input,
-            offline,
-            sandbox,
-            sandbox_config,
-            profile,
-            profile_output,
-            check_leaks,
-            asan,
-            tsan,
-            count_every_copy,
-            args,
-        } => {
-            let profile_policy = sandbox.to_profile().policy();
-            let policy = if let Some(config_path) = sandbox_config {
-                load_sandbox_policy(&config_path)?
-            } else {
-                profile_policy
-            };
-
-            if !cfg!(target_os = "linux") && policy.limits.is_some() {
-                eprintln!(
-                    "sandbox profile '{}' requires Linux `prlimit`; use --sandbox none",
-                    policy.profile
-                );
-                return Ok(EXIT_USAGE_ERROR);
-            }
-
-            if profile && check_leaks {
-                eprintln!("--check-leaks is not supported with --profile");
-                return Ok(EXIT_USAGE_ERROR);
-            }
-            for (is_set, flag) in [
-                (asan, "--asan"),
-                (tsan, "--tsan"),
-                (count_every_copy, "--count-every-copy"),
-            ] {
-                if profile && is_set {
-                    eprintln!("{flag} is not supported with --profile");
-                    return Ok(EXIT_USAGE_ERROR);
-                }
-            }
-
-            if profile {
-                let outcome = profile::run_profiled(profile::RunProfileOptions {
-                    input: &input,
-                    offline,
-                    args: &args,
-                    policy: &policy,
-                    output_path: &profile_output,
-                })?;
-                outcome.exit_code
-            } else {
-                let runtime = RuntimeInstrumentationOptions {
-                    check_leaks,
-                    asan: asan || (!tsan && env_flag_enabled("AIC_RUN_ASAN")),
-                    tsan,
-                };
-                let work = WorkDir::new("run")?;
-                let out = work.path().join("aicore_run_bin");
-                let build_code =
-                    build_file(&input, &out, &work, offline, count_every_copy, runtime)?;
-                if build_code != EXIT_OK {
-                    build_code
-                } else {
-                    let trace_id = telemetry::current_trace_id();
-                    let execute_started = Instant::now();
-                    let status = run_with_policy(&out, &args, &policy, Some(&trace_id))?;
-                    let attrs = std::collections::BTreeMap::from([
-                        (
-                            "input".to_string(),
-                            serde_json::json!(input.display().to_string()),
-                        ),
-                        (
-                            "profile".to_string(),
-                            serde_json::json!(policy.profile.clone()),
-                        ),
-                    ]);
-                    telemetry::emit_phase(
-                        "run",
-                        "execute",
-                        if status.success() { "ok" } else { "error" },
-                        execute_started.elapsed(),
-                        attrs.clone(),
-                    );
-                    telemetry::emit_metric(
-                        "run",
-                        "exit_code",
-                        status.code().unwrap_or(-1) as f64,
-                        attrs,
-                    );
-                    if status.success() {
-                        EXIT_OK
-                    } else {
-                        EXIT_DIAGNOSTIC_ERROR
-                    }
-                }
-            }
+        Command::Run(options) => {
+            exit_code_of_run(run_program(&options), options.propagate_exit_code)?
         }
     };
 
     Ok(exit)
+}
+
+/// How `aic run` ended.
+enum RunEnd {
+    /// `aic` has this exit code, because it could not start the program.
+    NotStarted(i32),
+    Program(ExitStatus),
+}
+
+/// The exit code of `aic run`. When it is the one of the program, a failure of `aic`
+/// needs a line that tells it apart.
+fn exit_code_of_run(end: anyhow::Result<RunEnd>, is_of_program: bool) -> anyhow::Result<i32> {
+    let code = match &end {
+        Ok(RunEnd::Program(status)) if is_of_program => return Ok(exit_code_of_program(*status)),
+        Ok(RunEnd::Program(status)) if status.success() => EXIT_OK,
+        Ok(RunEnd::Program(_)) => EXIT_DIAGNOSTIC_ERROR,
+        Ok(RunEnd::NotStarted(code)) => *code,
+        Err(_) => EXIT_INTERNAL_ERROR,
+    };
+    if is_of_program {
+        eprintln!("aic run: exit code {code} is from `aic`, not from the program");
+    }
+    end.map(|_| code)
+}
+
+/// The exit code of a program. For one that a signal ended, it is the same as in a shell.
+fn exit_code_of_program(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        eprintln!("aic run: signal {signal} ended the program");
+        return 128 + signal;
+    }
+    status.code().unwrap_or(EXIT_DIAGNOSTIC_ERROR)
+}
+
+fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
+    let policy = match &options.sandbox_config {
+        Some(config_path) => load_sandbox_policy(config_path)?,
+        None => options.sandbox.to_profile().policy(),
+    };
+    if !cfg!(target_os = "linux") && policy.limits.is_some() {
+        eprintln!(
+            "sandbox profile '{}' requires Linux `prlimit`; use --sandbox none",
+            policy.profile
+        );
+        return Ok(RunEnd::NotStarted(EXIT_USAGE_ERROR));
+    }
+    let not_with_profile = [
+        (options.check_leaks, "--check-leaks"),
+        (options.asan, "--asan"),
+        (options.tsan, "--tsan"),
+        (options.count_every_copy, "--count-every-copy"),
+    ];
+    for (is_set, flag) in not_with_profile {
+        if options.profile && is_set {
+            eprintln!("{flag} is not supported with --profile");
+            return Ok(RunEnd::NotStarted(EXIT_USAGE_ERROR));
+        }
+    }
+    let opt_level = options.level.chosen().unwrap_or_default();
+    if options.profile {
+        return profile::run_profiled(profile::RunProfileOptions {
+            input: &options.input,
+            offline: options.offline,
+            opt_level,
+            args: &options.args,
+            policy: &policy,
+            output_path: &options.profile_output,
+        });
+    }
+
+    let runtime = RuntimeInstrumentationOptions {
+        check_leaks: options.check_leaks,
+        asan: options.asan || (!options.tsan && env_flag_enabled("AIC_RUN_ASAN")),
+        tsan: options.tsan,
+    };
+    let work = WorkDir::new("run")?;
+    let out = work.path().join("aicore_run_bin");
+    let build_code = build_file(options, opt_level, &out, &work, runtime)?;
+    if build_code != EXIT_OK {
+        return Ok(RunEnd::NotStarted(build_code));
+    }
+    let trace_id = telemetry::current_trace_id();
+    let execute_started = Instant::now();
+    let status = run_with_policy(&out, &options.args, &policy, Some(&trace_id))?;
+    let attrs = BTreeMap::from([
+        (
+            "input".to_string(),
+            serde_json::json!(options.input.display().to_string()),
+        ),
+        (
+            "profile".to_string(),
+            serde_json::json!(policy.profile.clone()),
+        ),
+    ]);
+    telemetry::emit_phase(
+        "run",
+        "execute",
+        if status.success() { "ok" } else { "error" },
+        execute_started.elapsed(),
+        attrs.clone(),
+    );
+    telemetry::emit_metric(
+        "run",
+        "exit_code",
+        status.code().unwrap_or(-1) as f64,
+        attrs,
+    );
+    Ok(RunEnd::Program(status))
 }
 
 fn run_debug_dap(adapter: Option<PathBuf>, args: &[String]) -> anyhow::Result<i32> {
@@ -4790,6 +4811,7 @@ struct TestReplayArtifact {
     mode: String,
     filter: Option<String>,
     seed: u64,
+    opt_level: OptimizationLevel,
     time_ms: String,
     mock_no_real_io: bool,
     mock_io_capture: bool,
@@ -4804,6 +4826,7 @@ struct LoadedTestReplayArtifact {
     mode: TestModeArg,
     filter: Option<String>,
     seed: u64,
+    opt_level: OptimizationLevel,
     time_ms: String,
     mock_no_real_io: bool,
     mock_io_capture: bool,
@@ -4886,6 +4909,7 @@ fn load_test_replay_artifact(
         mode,
         filter: artifact.filter,
         seed: artifact.seed,
+        opt_level: artifact.opt_level,
         time_ms: artifact.time_ms,
         mock_no_real_io: artifact.mock_no_real_io,
         mock_io_capture: artifact.mock_io_capture,
@@ -4981,6 +5005,7 @@ fn persist_test_replay_artifact(
     mode.as_str().hash(&mut hasher);
     filter.hash(&mut hasher);
     seed.hash(&mut hasher);
+    report.opt_level.as_str().hash(&mut hasher);
     for case in report.cases.iter().filter(|case| !case.passed) {
         case.file.hash(&mut hasher);
         case.details.hash(&mut hasher);
@@ -5000,6 +5025,7 @@ fn persist_test_replay_artifact(
         mode: mode.as_str().to_string(),
         filter,
         seed,
+        opt_level: report.opt_level,
         time_ms: current_time_ms_string(),
         mock_no_real_io: std::env::var("AIC_TEST_NO_REAL_IO")
             .ok()
@@ -5132,8 +5158,11 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
     };
 
     println!(
-        "aic test: total={} passed={} failed={}",
-        report.total, report.passed, failed_display
+        "aic test: total={} passed={} failed={} level={}",
+        report.total,
+        report.passed,
+        failed_display,
+        report.opt_level.as_str()
     );
     if !report.by_category.is_empty() {
         println!("categories:");
@@ -5165,13 +5194,14 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
     }
 }
 fn build_file(
-    input: &Path,
+    options: &RunArgs,
+    opt_level: OptimizationLevel,
     output: &Path,
     work: &WorkDir,
-    offline: bool,
-    count_every_copy: bool,
     runtime: RuntimeInstrumentationOptions,
 ) -> anyhow::Result<i32> {
+    let input = options.input.as_path();
+    let offline = options.offline;
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_with_options(input, FrontendOptions { offline })?;
@@ -5182,7 +5212,7 @@ fn build_file(
     }
 
     let mut lowered = front.lowered();
-    if count_every_copy {
+    if options.count_every_copy {
         lowered.ownership.count_every_copy();
     }
     let llvm = match emit_llvm_with_resolution_and_options(
@@ -5205,7 +5235,7 @@ fn build_file(
         ArtifactKind::Exe,
         CompileOptions {
             debug_info: false,
-            opt_level: OptimizationLevel::O0,
+            opt_level,
             target_triple: None,
             static_link: false,
             link,
@@ -5570,8 +5600,7 @@ fn build_request_supports_controlled_selfhost_default(
     target: Option<BuildTarget>,
     static_link: bool,
     debug_info: bool,
-    release: bool,
-    opt_level: Option<OptimizationLevel>,
+    level: LevelArgs,
     offline: bool,
     verify_hash: &Option<String>,
     manifest: &Option<PathBuf>,
@@ -5580,8 +5609,7 @@ fn build_request_supports_controlled_selfhost_default(
         && target.is_none()
         && !static_link
         && !debug_info
-        && !release
-        && opt_level.is_none()
+        && level.chosen().is_none()
         && !offline
         && verify_hash.is_none()
         && manifest.is_none()
@@ -5635,8 +5663,7 @@ fn run_selfhost_build(
     target: Option<BuildTarget>,
     static_link: bool,
     debug_info: bool,
-    release: bool,
-    opt_level: Option<OptimizationLevel>,
+    level: LevelArgs,
     offline: bool,
     verify_hash: Option<String>,
     manifest: Option<PathBuf>,
@@ -5645,7 +5672,7 @@ fn run_selfhost_build(
         eprintln!("self-host compiler build mode currently supports --artifact exe only");
         return Ok(EXIT_USAGE_ERROR);
     }
-    if target.is_some() || static_link || debug_info || release || opt_level.is_some() || offline {
+    if target.is_some() || static_link || debug_info || level.chosen().is_some() || offline {
         eprintln!(
             "self-host compiler build mode does not support --target, --static-link, --debug-info, --release, --opt-level, or --offline"
         );

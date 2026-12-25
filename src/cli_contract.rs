@@ -252,7 +252,14 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "build",
         description: "Build executable/object/static-library artifacts",
-        stable_flags: &["--artifact", "--compiler-mode", "--debug-info", "--offline"],
+        stable_flags: &[
+            "--artifact",
+            "--compiler-mode",
+            "--debug-info",
+            "--release",
+            "--opt-level",
+            "--offline",
+        ],
         output_modes: &["text"],
     },
     CommandContract {
@@ -278,6 +285,9 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         description: "Build and execute entry program",
         stable_flags: &[
             "--offline",
+            "--release",
+            "--opt-level",
+            "--propagate-exit-code",
             "--sandbox",
             "--sandbox-config",
             "--profile",
@@ -323,6 +333,8 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--check-golden",
             "--timeout",
             "--jobs",
+            "--release",
+            "--opt-level",
         ],
         output_modes: &["text", "json"],
     },

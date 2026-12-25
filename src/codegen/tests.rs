@@ -640,6 +640,27 @@ fn sanitizers_check_every_function_that_the_program_defines() {
 }
 
 #[test]
+fn an_optimization_level_has_one_text() {
+    for level in [
+        OptimizationLevel::O0,
+        OptimizationLevel::O1,
+        OptimizationLevel::O2,
+        OptimizationLevel::O3,
+    ] {
+        let text = level.as_str();
+        for form in [text, &text[1..], &text.to_lowercase(), &format!(" {text} ")] {
+            assert_eq!(form.parse(), Ok(level), "{form}");
+        }
+        // The reports and the replay files have the same text.
+        assert_eq!(serde_json::to_value(level).expect("JSON"), text);
+    }
+    for wrong in ["", "O", "4", "-1", "s", "O11"] {
+        let error = wrong.parse::<OptimizationLevel>().expect_err(wrong);
+        assert!(error.contains(&format!("`{wrong}`")), "{error}");
+    }
+}
+
+#[test]
 fn optimization_levels_map_to_expected_clang_flags() {
     assert_eq!(OptimizationLevel::O0.clang_flag(), "-O0");
     assert_eq!(OptimizationLevel::O1.clang_flag(), "-O1");

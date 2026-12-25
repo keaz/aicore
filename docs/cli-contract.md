@@ -62,7 +62,14 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `2`: command-line usage error (argument parsing/conflicting flags)
 - `3`: internal/tooling failure (unexpected IO/process/runtime error)
 
-`aic run` returns `1` for every program that does not end with exit code 0, whatever its own exit code or signal was. To see the exit code of the program, build it with `aic build` and start it yourself.
+`aic run` returns `1` for every program that does not end with exit code 0, whatever its own exit code or signal was. With `--propagate-exit-code` it returns the exit code of the program:
+
+| What happened | Exit code | Text on the standard error |
+|---|---|---|
+| The program ended with an exit code, also after a panic (`1`) | the same one | what the program writes |
+| A signal ended the program | 128 and the number of the signal, as in a shell: 134 for `SIGABRT`, 139 for `SIGSEGV` on Linux and macOS | `` aic run: signal 6 ended the program `` |
+| The program has an error or could not start | `1`, `2` or `3`, as in the list above | `` aic run: exit code 1 is from `aic`, not from the program `` |
+| The command line is wrong | `2` | `error:` and `Usage:` |
 
 ## Stable commands
 
@@ -225,6 +232,9 @@ Stable `run` flags include:
 - `--asan` (compile/run with AddressSanitizer: the generated code and the runtime)
 - `--tsan` (compile/run with ThreadSanitizer, which reports data races; not together with `--asan`)
 
+- `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`; also with `--profile`
+- `--propagate-exit-code` (end with the [exit code of the program](#exit-codes))
+
 `run --profile` accepts none of the two sanitizers. When `aic run` is stopped, by a
 signal or a time limit, the program that it started is stopped too (Linux and macOS).
 
@@ -286,6 +296,9 @@ Stable `test` flags include:
 - `--check-golden`
 - `--timeout <SECONDS>` (default 60, 0 for no limit)
 - `--jobs <N>` (how many programs to compile or run at the same time; default: the number of cores)
+- `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`
+
+The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
 
 Test programs:
 

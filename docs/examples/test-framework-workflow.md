@@ -71,6 +71,13 @@ cores. `examples/test/one_process_for_each_test.aic` has such tests:
 cargo run --quiet --bin aic -- test examples/test/one_process_for_each_test.aic --jobs 2
 ```
 
+Test programs are not optimized. `--release`, or `-O1` to `-O3`, runs the tests with
+the code that a release has. The report names the level:
+
+```bash
+cargo run --quiet --bin aic -- test examples/test/edge_values.aic --release
+```
+
 ## Property tests
 
 ```aic

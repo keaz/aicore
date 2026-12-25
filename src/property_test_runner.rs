@@ -145,6 +145,7 @@ pub fn run_property_tests_with_settings(
     let mut report = HarnessReport {
         root: root.to_string_lossy().to_string(),
         mode: HarnessMode::All,
+        opt_level: settings.opt_level,
         total: 0,
         passed: 0,
         failed: 0,

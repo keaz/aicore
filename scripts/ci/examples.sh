@@ -379,6 +379,7 @@ check_pass=(
 )
 # Files that must already be in `aic fmt` canonical form.
 fmt_check_pass=(
+  "examples/io/exit_codes.aic"
   "examples/e7/suggest_contracts_demo.aic"
   "examples/core/formatter_comments.aic"
   "examples/core/extern_effects.aic"
@@ -689,6 +690,7 @@ run_pass=(
   "examples/io/subprocess_pipeline.aic"
   "examples/io/ffi_string_view_return_demo"
   "examples/io/cli_flags.aic"
+  "examples/io/exit_codes.aic"
   "examples/crypto/pg_scram_auth.aic"
   "examples/crypto/secure_token.aic"
   "examples/test/std_testing_asserts.aic"
@@ -1233,6 +1235,19 @@ check_run_exit_code() {
   fi
 }
 
+# The exit code of the program, also when it says that something is wrong.
+expect_program_exit_code() {
+  local expected="$1"
+  local got=0
+  shift
+  "${AIC[@]}" run --propagate-exit-code "$@" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || got=$?
+  if [[ "$got" != "$expected" ]] || grep -q "is from \`aic\`" "$EXAMPLE_ERR"; then
+    echo "unexpected exit code for $*: expected '$expected' got '$got'" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2
+    exit 1
+  fi
+}
+
 expect_build_artifact() {
   in_parallel check_build_artifact "$@"
 }
@@ -1547,6 +1562,14 @@ if "${AIC[@]}" run "examples/io/cli_flags.aic" -- --times >"$EXAMPLE_OUT" 2>"$EX
   exit 1
 fi
 grep -q "error: --times needs a value" "$EXAMPLE_ERR"
+expect_program_exit_code 0 "examples/io/exit_codes.aic" -- key "a key"
+expect_program_exit_code 1 "examples/io/exit_codes.aic" -- key "a lock"
+expect_program_exit_code 2 "examples/io/exit_codes.aic" --release
+optimized_out="$("${AIC[@]}" run "examples/core/opt_levels_demo.aic" -O1 | tr -d '\r' | tail -n 1)"
+if [[ "$optimized_out" != "42" ]]; then
+  echo "unexpected output for examples/core/opt_levels_demo.aic with -O1: got '$optimized_out'" >&2
+  exit 1
+fi
     expect_run_value "examples/io/worker_pool.aic" "42"
     expect_run_value "examples/io/maps_in_threads.aic" "2042000"
     expect_run_value "examples/io/maps_between_threads.aic" "500 500 1000 500"
@@ -1921,6 +1944,9 @@ PY
     "${AIC[@]}" test "examples/test" --filter "one_process_for_each_test" --jobs 2 --json >"$ARTIFACT_DIR/one_process_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/one_process_report.json"
     grep -q '"total": 5' "$ARTIFACT_DIR/one_process_report.json"
+    "${AIC[@]}" test "examples/test" --filter "edge_values" --release --json >"$ARTIFACT_DIR/optimized_tests_report.json"
+    grep -q '"failed": 0' "$ARTIFACT_DIR/optimized_tests_report.json"
+    grep -q '"opt_level": "O2"' "$ARTIFACT_DIR/optimized_tests_report.json"
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

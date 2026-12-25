@@ -313,6 +313,34 @@ jobs:
             target/e8/rest-runtime-soak-report-*.json
           if-no-files-found: ignore
 
+  # A fault in the generated code can show at one level of `-O` only.
+  execution-levels:
+    name: Execution Tests at -O0 and -O1 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install clang (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Execution tests at both levels
+        run: make test-exec-levels
+
   selfhost-bootstrap:
     name: Self-Host Bootstrap (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -553,6 +581,7 @@ jobs:
       - tests-linux-full
       - memory-linux
       - execution-matrix
+      - execution-levels
       - selfhost-bootstrap
       - cross-platform-build
       - vscode-extension
@@ -564,6 +593,7 @@ jobs:
           echo "tests-linux-full=${{ needs.tests-linux-full.result }}"
           echo "memory-linux=${{ needs.memory-linux.result }}"
           echo "execution-matrix=${{ needs.execution-matrix.result }}"
+          echo "execution-levels=${{ needs.execution-levels.result }}"
           echo "selfhost-bootstrap=${{ needs.selfhost-bootstrap.result }}"
           echo "cross-platform-build=${{ needs.cross-platform-build.result }}"
           echo "vscode-extension=${{ needs.vscode-extension.result }}"
@@ -572,6 +602,7 @@ jobs:
           [[ "${{ needs.tests-linux-full.result }}" == "success" ]]
           [[ "${{ needs.memory-linux.result }}" == "success" ]]
           [[ "${{ needs.execution-matrix.result }}" == "success" ]]
+          [[ "${{ needs.execution-levels.result }}" == "success" ]]
           [[ "${{ needs.selfhost-bootstrap.result }}" == "success" ]]
           [[ "${{ needs.cross-platform-build.result }}" == "success" ]]
           [[ "${{ needs.vscode-extension.result }}" == "success" ]]

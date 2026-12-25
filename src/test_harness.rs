@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::codegen::ArtifactKind;
+use crate::codegen::{ArtifactKind, OptimizationLevel};
 use crate::driver::{has_errors, run_frontend, run_frontend_with_options};
 use crate::formatter::format_program;
 use crate::ir_builder;
@@ -103,6 +103,8 @@ pub fn parse_assertion_failure(output: &str) -> Option<AssertionFailure> {
 pub struct HarnessReport {
     pub root: String,
     pub mode: HarnessMode,
+    /// How much clang optimized the test programs.
+    pub opt_level: OptimizationLevel,
     pub total: usize,
     pub passed: usize,
     pub failed: usize,
@@ -142,6 +144,7 @@ pub fn run_harness_with_settings(
     let mut report = HarnessReport {
         root: root.to_string_lossy().to_string(),
         mode,
+        opt_level: settings.opt_level,
         total: 0,
         passed: 0,
         failed: 0,

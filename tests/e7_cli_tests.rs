@@ -977,6 +977,9 @@ fn cli_help_snapshots_are_stable() {
     let run_help_text = String::from_utf8_lossy(&run_help.stdout);
     for flag in [
         "--profile",
+        "--release",
+        "--opt-level <LEVEL>",
+        "--propagate-exit-code",
         "--profile-output <PROFILE_OUTPUT>",
         "--check-leaks",
         "--asan",
@@ -1011,6 +1014,8 @@ fn cli_help_snapshots_are_stable() {
         "--check-golden",
         "--timeout",
         "--jobs <N>",
+        "--release",
+        "--opt-level <LEVEL>",
     ] {
         assert!(
             test_help_text.contains(flag),

@@ -5,6 +5,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use anyhow::Context;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -2333,13 +2334,30 @@ pub struct CodegenOptions {
     pub debug_info: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OptimizationLevel {
     #[default]
     O0,
     O1,
     O2,
     O3,
+}
+
+impl std::str::FromStr for OptimizationLevel {
+    type Err = String;
+
+    /// Reads the value of `-O`, with or without the letter: `1` or `O1`.
+    fn from_str(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "0" | "o0" => Ok(OptimizationLevel::O0),
+            "1" | "o1" => Ok(OptimizationLevel::O1),
+            "2" | "o2" => Ok(OptimizationLevel::O2),
+            "3" | "o3" => Ok(OptimizationLevel::O3),
+            _ => Err(format!(
+                "invalid optimization level `{value}`; expected one of: 0, 1, 2, 3, O0, O1, O2, O3"
+            )),
+        }
+    }
 }
 
 impl OptimizationLevel {
