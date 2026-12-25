@@ -12,6 +12,7 @@ use crate::derive::Derives;
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, SuggestedFix};
 use crate::effect_names::{EffectIndex, EffectNames};
 use crate::ir;
+use crate::lexer::{self, TokenKind};
 use crate::match_usefulness;
 use crate::package_loader::{source_text, Sources, ON_DISK};
 use crate::parser::is_destructured_temporary;
@@ -5531,29 +5532,21 @@ impl<'a> Checker<'a> {
     /// in strings and in comments. A clause that is left belongs to the function, and
     /// not to the type of a parameter.
     fn own_text(signature: &str) -> String {
-        let text = signature.as_bytes();
-        let mut own = text.to_vec();
+        let mut own = " ".repeat(signature.len());
         let mut depth = 0usize;
-        let mut ends_with = None;
-        for (index, &byte) in text.iter().enumerate() {
-            match ends_with {
-                Some(end) => {
-                    if byte == end && (end == b'\n' || text[index - 1] != b'\\') {
-                        ends_with = None;
-                    }
+        for token in lexer::lex(signature, "").0 {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+                TokenKind::String(_) | TokenKind::Template(_) | TokenKind::Char(_) => {}
+                _ if depth == 0 => {
+                    let at = token.span.start..token.span.end;
+                    own.replace_range(at.clone(), &signature[at]);
                 }
-                None => match byte {
-                    b'"' => ends_with = Some(b'"'),
-                    b'/' if text.get(index + 1) == Some(&b'/') => ends_with = Some(b'\n'),
-                    b'(' | b'[' => depth += 1,
-                    b')' | b']' => depth = depth.saturating_sub(1),
-                    _ if depth == 0 => continue,
-                    _ => {}
-                },
+                _ => {}
             }
-            own[index] = b' ';
         }
-        String::from_utf8(own).unwrap_or_else(|_| signature.to_string())
+        own
     }
 
     fn find_effect_clause(signature: &str) -> Option<(usize, usize)> {
@@ -19644,6 +19637,7 @@ mod tests {
 
     use super::{
         await_bridge_submit_type, check, extract_generic_args, merge_types, split_top_level,
+        Checker,
     };
 
     fn error_codes(src: &str) -> Vec<String> {
@@ -19658,6 +19652,16 @@ mod tests {
             .filter(|d| matches!(d.severity, Severity::Error))
             .map(|d| d.code)
             .collect()
+    }
+
+    #[test]
+    fn the_own_text_of_a_signature_has_no_literals_and_no_types() {
+        let signature = r#"fn f(g: Fn() -> () effects { io }, c: Char) -> Bool /* effects { a } */ requires c != '"' && f"{g("effects")}" == "" effects { fs }"#;
+        let own = Checker::own_text(signature);
+        assert_eq!(own.len(), signature.len());
+        let at = signature.rfind("effects { fs }").expect("clause");
+        assert_eq!(own.find("effects"), Some(at), "{own}");
+        assert_eq!(&own[at..], "effects { fs }");
     }
 
     #[test]

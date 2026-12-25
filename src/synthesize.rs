@@ -14,6 +14,7 @@ use crate::default_values::{self, default_value};
 use crate::diagnostics::Diagnostic;
 use crate::formatter::format_program;
 use crate::ir_builder;
+use crate::lexer::{self, TokenKind};
 use crate::machine_paths::normalize_separators_path;
 use crate::parser;
 use crate::scaffold::{self, FnScaffoldOptions, ParamSpec};
@@ -660,34 +661,20 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
     ))
 }
 
+/// The tokens of `source` from `start` on, with their places. A bracket in a string or in a
+/// comment is no token.
+fn tokens_from(source: &str, start: usize) -> impl Iterator<Item = (usize, TokenKind)> {
+    let tokens = lexer::lex(&source[start..], "").0.into_iter();
+    tokens.map(move |token| (start + token.span.start, token.kind))
+}
+
 fn find_spec_body_start(source: &str, start: usize) -> anyhow::Result<usize> {
-    let mut paren_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-
-    for (offset, ch) in source[start..].char_indices() {
-        let idx = start + offset;
-        if in_string {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-
-        match ch {
-            '"' => in_string = true,
-            '(' => paren_depth += 1,
-            ')' => paren_depth = paren_depth.saturating_sub(1),
-            '[' => bracket_depth += 1,
-            ']' => bracket_depth = bracket_depth.saturating_sub(1),
-            '{' if paren_depth == 0 && bracket_depth == 0 => return Ok(idx),
+    let mut depth = 0usize;
+    for (at, kind) in tokens_from(source, start) {
+        match kind {
+            TokenKind::LParen | TokenKind::LBracket => depth += 1,
+            TokenKind::RParen | TokenKind::RBracket => depth = depth.saturating_sub(1),
+            TokenKind::LBrace if depth == 0 => return Ok(at),
             _ => {}
         }
     }
@@ -721,31 +708,13 @@ fn find_clause(header: &str, keyword: &str) -> Option<usize> {
 
 fn find_matching_brace(source: &str, open_brace: usize) -> anyhow::Result<usize> {
     let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-
-    for (offset, ch) in source[open_brace..].char_indices() {
-        let idx = open_brace + offset;
-        if in_string {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-
-        match ch {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
+    for (at, kind) in tokens_from(source, open_brace) {
+        match kind {
+            TokenKind::LBrace => depth += 1,
+            TokenKind::RBrace => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    return Ok(idx);
+                    return Ok(at);
                 }
             }
             _ => {}
@@ -909,7 +878,10 @@ fn parse_spec_body(
 }
 
 fn strip_line_comment(line: &str) -> &str {
-    line.split_once("//").map(|(head, _)| head).unwrap_or(line)
+    let comments = lexer::lex_with_comments(line, "").1;
+    comments
+        .first()
+        .map_or(line, |comment| &line[..comment.span.start])
 }
 
 fn parse_braced_clause(
@@ -2816,7 +2788,23 @@ mod tests {
     use crate::ir_builder;
     use crate::parser;
 
-    use super::{format_text, synthesize_from_spec};
+    use super::{
+        find_matching_brace, find_spec_body_start, format_text, strip_line_comment,
+        synthesize_from_spec,
+    };
+
+    #[test]
+    fn a_bracket_in_a_literal_or_in_a_comment_ends_no_spec() {
+        let spec = r#"spec fn f(c: Char /* { */) -> Bool { // }
+            requires c != '"' && f"{pad("}")}" != "}"
+        } fn"#;
+        let open = find_spec_body_start(spec, "spec fn f".len()).expect("start");
+        assert!(spec[open..].starts_with("{ // }"), "{open}");
+        let close = find_matching_brace(spec, open).expect("end");
+        assert_eq!(&spec[close..], "} fn");
+        assert!(find_matching_brace(&spec[..close], open).is_err());
+        assert_eq!(strip_line_comment(r#"a != "//" // b"#), r#"a != "//" "#);
+    }
 
     fn write_spec_project(root: &std::path::Path, spec_body: &str) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");

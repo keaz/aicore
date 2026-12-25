@@ -547,9 +547,17 @@ char_char          = ? any character except "'", "\" and a line break ? ;
 label              = "'" ( ascii_letter | "_" ) ident_char* ;
 
 (* `f"x = {x}"` or `$"x = {x}"`. The text between `{` and the matching
-   `}` is lexed and parsed on its own as one expr; braces inside strings
-   and chars there do not count. `{{`, `}}`, `\{` and `\}` are literal
-   braces. *)
+   `}` is lexed and parsed on its own as one expr. It can have strings,
+   chars, comments, braces and templates; the quotes and braces in them
+   end nothing: `f"[{repeat("-", 3)}]"`. `{{`, `}}`, `\{` and `\}` are
+   literal braces. A line break and a `//` comment cannot stand between
+   the braces, and at most 50 templates can be inside of each other
+   (E1001).
+
+   Only between the braces, a string or a template can have
+   `\"` in the place of each of its two quotes: `f"{repeat(\"-\", 3)}"`.
+   Then `"` and `\\` cannot stand in it. Raw and multiline strings always
+   have plain quotes. *)
 template           = ( "f" | "$" ) '"' template_part* '"' ;
 template_part      = template_char | escape | "\" "{" | "\" "}" | "{{" | "}}"
                    | "{" expr "}" ;

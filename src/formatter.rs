@@ -3837,6 +3837,17 @@ mod tests {
     }
 
     #[test]
+    fn f_strings_with_quotes_in_their_expressions_round_trip() {
+        let src = "fn f(n: Int) -> String {\n    let a = f\"[{pad(\"-\", n)}] {pad(\\\"}\\\", 3)} {'\"'}\";\n    $\"{f\"{a}\"} {f\\\"{a}\\\"}\" + f\"{\"x\"}\"\n}\n";
+        assert_eq!(fmt(src), src);
+        // Without the text of the source, each string has plain quotes.
+        let (program, diagnostics) = parse(src, "main.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let written = format_program(&build(&program.expect("program")));
+        assert_eq!(written, src.replace("\\\"", "\"").replace('$', "f"));
+    }
+
+    #[test]
     fn tuple_and_unit_structs_round_trip() {
         let src = "struct Meters(Int);\n\npub struct Pair[T](T, pub T);\n\nstruct Origin;\n\nfn f(p: Pair[Int], o: Origin) -> Int {\n    let m = Meters(2);\n    let z = Origin;\n    match p {\n        Pair(a, b) => a + b + m.0,\n    }\n}\n";
         assert_eq!(fmt(src), src);

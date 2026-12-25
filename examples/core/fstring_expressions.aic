@@ -1,0 +1,30 @@
+module examples.core.fstring_expressions;
+
+import std.io;
+import std.string;
+import std.vec;
+
+// The code between the braces of an f-string is code like any other: its
+// strings, chars and f-strings have their own quotes and braces.
+
+enum Shape {
+    Square(Int),
+    Named(String),
+}
+
+fn label(shape: Shape) -> String {
+    f"<{match shape { Square(side) => f"{side} x {side}", Named(name) => name + "}" }}>"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let words = ["one", "two"];
+    // A string between the braces.
+    println_str(f"[{string.repeat("-", 3)}]");
+    // The quotes of a string there can also be written as in the text.
+    println_str(f"[{string.repeat(\"-\", 3)}]");
+    // Outside of the braces `\"` is a quote of the text, and `{{` a brace.
+    println_str(f"\"{string.join(words, "\", \"")}\" {{{words.len()}}}");
+    println_str($"{label(Square(2))} {label(Named("a"))} {if words.len() == 2 { '}' } else { '"' }}");
+    println_str(f"{r"C:\"}{"a\\b"} {f"{f"{1 + 1}"}"} {/* " } */ words[0]}");
+    0
+}

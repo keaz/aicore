@@ -5,7 +5,8 @@ use crate::ast::*;
 use crate::derive::{self, DERIVE};
 use crate::diagnostics::{Diagnostic, SuggestedFix};
 use crate::lexer::{
-    lex, FloatLiteralSuffixToken, IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
+    end_of_expression, lex, lex_template_expression, template_text_start, FloatLiteralSuffixToken,
+    IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
 };
 use crate::ownership::{MUST_END, NO_SHARE};
 use crate::span::Span;
@@ -5787,7 +5788,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_template_literal(&mut self, raw: &str, token_span: Span) -> Option<Expr> {
-        let content_offset = token_span.start.saturating_add(2);
+        let content_offset = token_span.start + template_text_start(token_span, raw);
         let mut template = String::new();
         let mut literal = String::new();
         let mut args = Vec::new();
@@ -5819,60 +5820,7 @@ impl<'a> Parser<'a> {
                     literal.clear();
 
                     let expr_start = cursor + ch.len_utf8();
-                    let mut depth = 0usize;
-                    let mut idx = expr_start;
-                    let mut in_string = false;
-                    let mut in_char = false;
-                    let mut escaped = false;
-                    let mut closing = None;
-
-                    while idx < raw.len() {
-                        let next = raw[idx..]
-                            .chars()
-                            .next()
-                            .expect("template interpolation cursor");
-                        let step = next.len_utf8();
-
-                        if in_string {
-                            if escaped {
-                                escaped = false;
-                            } else if next == '\\' {
-                                escaped = true;
-                            } else if next == '"' {
-                                in_string = false;
-                            }
-                            idx += step;
-                            continue;
-                        }
-
-                        if in_char {
-                            if escaped {
-                                escaped = false;
-                            } else if next == '\\' {
-                                escaped = true;
-                            } else if next == '\'' {
-                                in_char = false;
-                            }
-                            idx += step;
-                            continue;
-                        }
-
-                        match next {
-                            '"' => in_string = true,
-                            '\'' => in_char = true,
-                            '{' => depth += 1,
-                            '}' => {
-                                if depth == 0 {
-                                    closing = Some(idx);
-                                    break;
-                                }
-                                depth -= 1;
-                            }
-                            _ => {}
-                        }
-                        idx += step;
-                    }
-
+                    let closing = end_of_expression(raw, expr_start);
                     let Some(expr_end) = closing else {
                         self.diagnostics.push(Diagnostic::error(
                             "E1001",
@@ -5938,7 +5886,7 @@ impl<'a> Parser<'a> {
 
     /// Parses the expression between two braces. `offset` is its place in the file.
     fn parse_template_expr_fragment(&mut self, expr_src: &str, offset: usize) -> Option<Expr> {
-        let (mut tokens, lex_diags) = lex(expr_src, self.file);
+        let (mut tokens, lex_diags) = lex_template_expression(expr_src, self.file);
         for diag in lex_diags {
             self.diagnostics.push(Self::shift_diagnostic(diag, offset));
         }
@@ -5949,15 +5897,22 @@ impl<'a> Parser<'a> {
         let mut parser = Parser::new(self.file, tokens);
         parser.for_counter = self.for_counter;
         parser.tuple_binding_counter = self.tuple_binding_counter;
+        parser.in_ensures = self.in_ensures;
 
         let expr = parser.parse_expr();
         if expr.is_some() && !parser.at_kind(|k| matches!(k, TokenKind::Eof)) {
-            parser.diagnostics.push(Diagnostic::error(
+            let error = Diagnostic::error(
                 "E1001",
                 "expected end of interpolation expression",
                 self.file,
                 parser.current_span(),
-            ));
+            );
+            // `f"{a", "b}"`: the text behind the braces looks like a string.
+            let is_text = parser.at_kind(|k| matches!(k, TokenKind::String(_)));
+            parser.diagnostics.push(match is_text {
+                true => error.with_help("is a `}` missing before this quote?"),
+                false => error,
+            });
         }
 
         self.diagnostics.extend(parser.diagnostics);
@@ -5988,7 +5943,7 @@ impl<'a> Parser<'a> {
         index: usize,
         token_span: Span,
     ) -> Option<(char, usize)> {
-        let content_offset = token_span.start.saturating_add(2);
+        let content_offset = token_span.start + template_text_start(token_span, raw);
         let mut chars = raw[index..].chars();
         let slash = chars.next()?;
         if slash != '\\' {

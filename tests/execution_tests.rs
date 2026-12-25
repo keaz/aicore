@@ -3220,6 +3220,42 @@ fn exec_fstring_forms_build_and_run_without_std_string() {
     }
 }
 
+#[test]
+fn exec_fstring_expressions_have_quotes_and_braces_of_their_own() {
+    let src = r##"
+import std.io;
+import std.string;
+
+fn pick(c: Char, s: String) -> String { if c == '"' { s } else { f"<{c}{s}>" } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let x = "x";
+    println_str(f"[{string.repeat("-", 3)}]");
+    println_str(f"[{string.repeat(\"-\", 3)}]");
+    println_str($"[{string.repeat("-", 3)}|{string.repeat(\"+\", 2)}]");
+    println_str(f"a {f"b {f"c {x}"}"} {"}"} {"{"} \"{x}\" {{ {'"'} {'\''} {'}'}");
+    println_str(f"a {f\"b {f\"c {x}\"} {\"q\"}\"} {$\"{"p"}\"}");
+    println_str(f"{pick('"', "in \"quotes\"")} {pick('z', r#"raw "y" }"#)} {pick('z', """m "y" }""")}");
+    println_str(f"{ /* } " */ x } {if x == "x" { "{" } else { "}" }}");
+    println_str(f"{"t\te"} {\"t\te\"} {\"\u{41}\"} {""}{\"\"}{x}\u{7D} {pick('é', "é")}é");
+    0
+}
+"##;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "[---]",
+        "[---]",
+        "[---|++]",
+        "a b c x } { \"x\" { \" ' }",
+        "a b c x q p",
+        "in \"quotes\" <zraw \"y\" }> <zm \"y\" }>",
+        "x {",
+        "t\te t\te A x} <éé>é",
+    ];
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
 /// The program from #507: no `main`, so it only builds as an object or
 /// library. `m_ok` lets a C harness check the text `m` builds.
 const FSTRING_LET_OBJECT_SOURCE: &str = r#"

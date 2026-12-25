@@ -90,7 +90,7 @@ struct_init    = path "{" (struct_field ("," struct_field)* ","?)? "}" ;   (* al
 struct_field   = ident ":" expr ;
 
 literal        = int | float | string | template_string | char | "true" | "false" ;
-template_string = "f" string ;                      (* `f"{x}"` interpolation *)
+template_string = ("f" | "$") '"' (text | "{" expr "}")* '"' ;   (* `f"{x}"`; see docs/grammar.ebnf *)
 int            = (decimal_int | hex_int | binary_int | octal_int) int_suffix? ;
 int_suffix     = "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" ;
 decimal_int    = digit (digit | "_")* ;
@@ -109,6 +109,7 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
   - `<`, `<=`, `>`, `>=` order strings byte-wise, which for UTF-8 is Unicode code point order (`"apple" < "banana"`, `"é" > "z"`); `string.compare(a, b)` returns the same order as a negative, zero or positive `Int`
   - interpolation `f"{x}"` shows `String`, integer (every width, unsigned values in full), float, `Bool` and `Char` values; a struct or enum needs `impl Display` from `std.traits`, and a type without it is `E1204` (see [Core Traits](./core-traits.md))
   - the text of a float is the shortest one that reads back as the same number: `0.3`, `2.0`, `0.30000000000000004` for `0.1 + 0.2`. A `Float32` of `0.1` is `0.1`. Below 0.0001 and from 1e16 on it has an exponent: `1e-05`, `1e+16`. The others are `NaN`, `inf` and `-inf`. `float_to_string`, `print_float`, `.debug()` and JSON write the same text, and `std.string.parse_float` reads the text of each finite number back
+  - the expression in an interpolation can have strings with quotes, chars and f-strings: `f"[{string.repeat("-", 3)}]"` (see [Syntax](./syntax.md#literals-and-comments))
   - interpolation needs no import: an f-string builds and runs whether or not the file imports `std.string` or `std.vec`, in any position (`let`, annotated or not, a tail, an argument, a closure body)
   - lengths and indexes: `string.len` and `string.byte_count` count bytes of the UTF-8 encoding; `substring`, `char_at`, `s[i]` and string slices count characters, whose total is `string.char_count`
 - Arithmetic:

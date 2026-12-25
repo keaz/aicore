@@ -23,7 +23,7 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{run_frontend_with_sources, FrontendOptions, FrontendOutput};
 use crate::effects::KNOWN_EFFECTS;
 use crate::ir;
-use crate::lexer::{lex, TokenKind};
+use crate::lexer::{lex, tokens_in_template, TokenKind};
 use crate::machine_paths::canonical_machine_path_buf;
 use crate::ownership;
 use crate::package_loader::{resolve_entry_path, Sources};
@@ -144,12 +144,11 @@ impl Source {
             match &token.kind {
                 TokenKind::Ident(name) if name == word => words.push(token.span.start),
                 TokenKind::Template(_) => {
-                    let span = token.span;
-                    let places = code_of_template(&text[span.start..span.end]);
-                    words.extend(places.into_iter().flat_map(|(from, to)| {
-                        let range = span.start + from..span.start + to;
-                        range.filter(|start| has_word_at(text, *start, word))
-                    }));
+                    let names = tokens_in_template(text, token).into_iter();
+                    let names = names.filter(
+                        |token| matches!(&token.kind, TokenKind::Ident(name) if name == word),
+                    );
+                    words.extend(names.map(|token| token.span.start));
                 }
                 TokenKind::KwModule | TokenKind::KwImport => fixed.push((
                     until(|kind| matches!(kind, TokenKind::Semi)),
@@ -214,38 +213,6 @@ impl Source {
         }
         segments
     }
-}
-
-/// The parts of `f"..{code}.."` that are code.
-fn code_of_template(text: &str) -> Vec<(usize, usize)> {
-    let bytes = text.as_bytes();
-    let mut parts = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 2,
-            b'{' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-            b'{' => {
-                let start = at + 1;
-                let mut depth = 1;
-                let mut in_text = false;
-                at = start;
-                while at < bytes.len() && depth > 0 {
-                    match bytes[at] {
-                        b'\\' => at += 1,
-                        b'"' => in_text = !in_text,
-                        b'{' if !in_text => depth += 1,
-                        b'}' if !in_text => depth -= 1,
-                        _ => {}
-                    }
-                    at += 1;
-                }
-                parts.push((start, at.min(bytes.len())));
-            }
-            _ => at += 1,
-        }
-    }
-    parts
 }
 
 /// A function of the program: an item, or a method of one.
@@ -2675,7 +2642,7 @@ mod tests {
              fn main() -> Int {\n\
              \x20   let p = P { x: 1, y: 2 }; // x\n\
              \x20   let x = p.x + other(3);\n\
-             \x20   let text = f\"x {x} {p.x + x}\";\n\
+             \x20   let text = f\"x {x} {p.x + x} {\"x}\"} {\\\"x\\\"} {f\"x {x}\"}\";\n\
              \x20   let twice = |y: Int| y + x;\n\
              \x20   if text == \"x\" { return 1; };\n\
              \x20   let x = x + add(1, x: x);\n\
@@ -2686,7 +2653,7 @@ mod tests {
             project.changed_lines("src/main.aic", "let ^x = p.x", "v"),
             [
                 "main.aic: let v = p.x + other(3);",
-                "main.aic: let text = f\"x {v} {p.x + v}\";",
+                "main.aic: let text = f\"x {v} {p.x + v} {\"x}\"} {\\\"x\\\"} {f\"x {v}\"}\";",
                 "main.aic: let twice = |y: Int| y + v;",
                 "main.aic: let x = v + add(1, x: v);",
             ]
@@ -2708,7 +2675,7 @@ mod tests {
                 "main.aic: struct P { v: Int, y: Int }",
                 "main.aic: let p = P { v: 1, y: 2 }; // x",
                 "main.aic: let x = p.v + other(3);",
-                "main.aic: let text = f\"x {x} {p.v + x}\";",
+                "main.aic: let text = f\"x {x} {p.v + x} {\"x}\"} {\\\"x\\\"} {f\"x {x}\"}\";",
                 "main.aic: match p { P { v: x, y } => x + y + twice(x) } + x",
             ]
         );

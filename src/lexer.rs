@@ -1,6 +1,11 @@
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
+mod templates;
+
+pub(crate) use templates::{end_of_expression, template_text_start, tokens_in_template};
+pub use templates::{lex_template_expression, template_expressions};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
@@ -249,14 +254,7 @@ pub fn lex(source: &str, file: &str) -> (Vec<Token>, Vec<Diagnostic>) {
 /// Lexes `source` like [`lex`] and also returns every line comment, in source
 /// order.
 pub fn lex_with_comments(source: &str, file: &str) -> (Vec<Token>, Vec<Comment>, Vec<Diagnostic>) {
-    let mut lexer = Lexer {
-        source,
-        file,
-        offset: 0,
-        diagnostics: Vec::new(),
-        tokens: Vec::new(),
-        comments: Vec::new(),
-    };
+    let mut lexer = Lexer::new(source, file);
     lexer.run();
     (lexer.tokens, lexer.comments, lexer.diagnostics)
 }
@@ -268,9 +266,23 @@ struct Lexer<'a> {
     diagnostics: Vec<Diagnostic>,
     tokens: Vec<Token>,
     comments: Vec<Comment>,
+    /// The source is an expression of an f-string, where a string can stand between `\"`.
+    in_template: bool,
 }
 
 impl<'a> Lexer<'a> {
+    fn new(source: &'a str, file: &'a str) -> Self {
+        Self {
+            source,
+            file,
+            offset: 0,
+            diagnostics: Vec::new(),
+            tokens: Vec::new(),
+            comments: Vec::new(),
+            in_template: false,
+        }
+    }
+
     fn run(&mut self) {
         while let Some(c) = self.peek() {
             match c {
@@ -294,10 +306,12 @@ impl<'a> Lexer<'a> {
                     });
                 }
                 '/' if self.peek_next() == Some('*') => self.lex_block_comment(),
-                'f' if self.peek_next() == Some('"') => self.lex_template_string(),
+                'f' | '$' if self.peek_next() == Some('"') || self.at_escaped_quote(1) => {
+                    self.lex_template_string()
+                }
+                '\\' if self.at_escaped_quote(0) => self.lex_escaped_string(),
                 // `r"..."`, `r#"..."#`: raw strings.
                 'r' if self.raw_string_hashes().is_some() => self.lex_raw_string(),
-                '$' if self.peek_next() == Some('"') => self.lex_template_string(),
                 'a'..='z' | 'A'..='Z' => self.lex_ident_or_keyword(),
                 '_' => {
                     let start = self.offset;
@@ -981,46 +995,6 @@ impl<'a> Lexer<'a> {
             TokenKind::String(dedent_multiline(&out)),
             Span::new(start, self.offset),
         );
-    }
-
-    fn lex_template_string(&mut self) {
-        let start = self.offset;
-        self.bump(); // template prefix
-        self.bump(); // opening quote
-
-        let content_start = self.offset;
-        let mut terminated = false;
-        while let Some(c) = self.peek() {
-            match c {
-                '"' => {
-                    terminated = true;
-                    break;
-                }
-                '\\' => {
-                    self.bump();
-                    if self.peek().is_none() {
-                        break;
-                    }
-                    self.bump();
-                }
-                '\n' => break,
-                _ => self.bump(),
-            }
-        }
-
-        if !terminated {
-            self.error(
-                "E0006",
-                "unterminated template string literal",
-                Span::new(start, self.offset),
-            );
-            return;
-        }
-
-        let content_end = self.offset;
-        self.bump(); // closing quote
-        let raw = self.source[content_start..content_end].to_string();
-        self.push(TokenKind::Template(raw), Span::new(start, self.offset));
     }
 
     fn lex_char(&mut self) {

@@ -146,6 +146,7 @@
         "src/ir_builder/try_new.rs",
         "src/last_use.rs",
         "src/lexer.rs",
+        "src/lexer/templates.rs",
         "src/loop_clauses.rs",
         "src/mangle.rs",
         "src/match_usefulness.rs",

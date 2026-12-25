@@ -445,6 +445,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 - Prefix `f"..."` or `$"..."` activates interpolation
 - Interpolated values can be `String`, any integer or float type, `Bool` or `Char`; other types are `E1204` (format them yourself)
+- The code between the braces is any expression, also with strings: `f"[{string.repeat("-", 3)}]"`
 - Literal braces are escaped with `\{` and `\}`
 
 ### Visibility and Access Control

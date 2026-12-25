@@ -8,6 +8,7 @@ All notable changes to the AICore VS Code extension are documented in this file.
 
 - TextMate grammar coverage for AICore attributes (`#[...]`), char literals, template strings, and newer language keywords.
 - Highlighting and a snippet for effect declarations (`effect db;`).
+- Highlighting of strings, chars, comments, braces and other f-strings between the braces of an f-string, also of strings between `\"`; and of raw strings, multiline strings and block comments.
 - Snippets for route/extractor/validation attributes and corrected attribute-test function snippets.
 
 ## [0.1.3] - 2026-03-01

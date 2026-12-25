@@ -22,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use aicore::diagnostics::Severity;
-use aicore::lexer::{lex, Token, TokenKind};
+use aicore::lexer::{lex, lex_template_expression, template_expressions, Token, TokenKind};
 use aicore::parser::parse;
 
 const GRAMMAR_PATH: &str = "docs/grammar.ebnf";
@@ -843,60 +843,6 @@ impl Recognizer {
     }
 }
 
-/// The text of each `{expr}` hole of a template token, found the way
-/// `Parser::parse_template_literal` finds it.
-fn template_holes(raw: &str) -> Vec<String> {
-    let chars: Vec<(usize, char)> = raw.char_indices().collect();
-    let next = |i: usize| chars.get(i + 1).map(|&(_, c)| c);
-    let mut holes = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        match chars[i].1 {
-            '\\' if next(i) == Some('u') => {
-                while i < chars.len() && chars[i].1 != '}' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            '\\' => i += 2,
-            '{' | '}' if next(i) == Some(chars[i].1) => i += 2,
-            '{' => {
-                let start = chars[i].0 + 1;
-                let (mut depth, mut in_string, mut in_char, mut escaped) = (0, false, false, false);
-                let mut k = i + 1;
-                while k < chars.len() {
-                    let c = chars[k].1;
-                    if in_string || in_char {
-                        if escaped {
-                            escaped = false;
-                        } else if c == '\\' {
-                            escaped = true;
-                        } else if (in_string && c == '"') || (in_char && c == '\'') {
-                            in_string = false;
-                            in_char = false;
-                        }
-                    } else {
-                        match c {
-                            '"' => in_string = true,
-                            '\'' => in_char = true,
-                            '{' => depth += 1,
-                            '}' if depth == 0 => break,
-                            '}' => depth -= 1,
-                            _ => {}
-                        }
-                    }
-                    k += 1;
-                }
-                let end = chars.get(k).map_or(raw.len(), |&(offset, _)| offset);
-                holes.push(raw[start..end].trim().to_string());
-                i = k + 1;
-            }
-            _ => i += 1,
-        }
-    }
-    holes
-}
-
 fn line_column(source: &str, offset: usize) -> (usize, usize) {
     let before = &source[..offset.min(source.len())];
     let line = before.matches('\n').count() + 1;
@@ -934,8 +880,9 @@ fn recognize_source(recognizer: &Recognizer, source: &str) -> Result<(), String>
         let TokenKind::Template(raw) = &token.kind else {
             continue;
         };
-        for hole in template_holes(raw) {
-            let (hole_tokens, _) = lex(&hole, "hole.aic");
+        for hole in template_expressions(raw) {
+            let hole = &raw[hole];
+            let (hole_tokens, _) = lex_template_expression(hole, "hole.aic");
             let kinds: Vec<TokenKind> = hole_tokens
                 .into_iter()
                 .map(|t| t.kind)
@@ -1061,6 +1008,7 @@ const TEMPLATE_SAMPLES: &[&str] = &[
     "f\"value {x}\"",
     "$\"{{braces}} {x + 1}\"",
     "f\"\\{escaped\\} {x.y}\"",
+    "f\"{f(\"-\", '}')} {f(\\\"-\\\")} {f\"{x}\"}\"",
 ];
 const LABEL_SAMPLES: &[&str] = &["'outer"];
 const TUPLE_INDEX_SAMPLES: &[&str] = &["0", "1"];
@@ -1723,11 +1671,4 @@ fn ebnf_reader_reads_postfix_operators_and_special_sequences() {
     ]);
     assert_eq!(grammar.rule("program").body, expected);
     assert_eq!(grammar.rule("b").body, Node::Term("'".into()));
-}
-
-#[test]
-fn template_holes_follow_the_parser() {
-    assert_eq!(template_holes("a {x} b"), vec!["x"]);
-    assert_eq!(template_holes("{{x}} \\{y\\} {f(\"}\")}"), vec!["f(\"}\")"]);
-    assert_eq!(template_holes("\\u{41} { {1} }"), vec!["{1}"]);
 }

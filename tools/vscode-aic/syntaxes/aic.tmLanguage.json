@@ -52,6 +52,29 @@
         {
           "name": "comment.line.double-slash.aic",
           "match": "//.*$"
+        },
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.aic",
+      "begin": "/\\*",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.begin.aic"
+        }
+      },
+      "end": "\\*/",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.end.aic"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#block-comment"
         }
       ]
     },
@@ -102,7 +125,7 @@
     },
     "template-string": {
       "name": "string.interpolated.aic",
-      "begin": "[f$]\"",
+      "begin": "(?<![A-Za-z0-9_])[f$]\"",
       "beginCaptures": {
         "0": {
           "name": "punctuation.definition.string.begin.aic"
@@ -116,8 +139,38 @@
       },
       "patterns": [
         {
+          "include": "#template-text"
+        }
+      ]
+    },
+    "escaped-template-string": {
+      "name": "string.interpolated.aic",
+      "begin": "(?<![A-Za-z0-9_])[f$]\\\\\"",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.begin.aic"
+        }
+      },
+      "end": "\\\\\"",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.string.end.aic"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-text"
+        }
+      ]
+    },
+    "template-text": {
+      "patterns": [
+        {
           "name": "constant.character.escape.aic",
-          "match": "\\\\(?:[\"\\\\/bfnrt{}]|u\\{[0-9A-Fa-f]+\\}|u[0-9A-Fa-f]{4})"
+          "match": "\\{\\{|\\}\\}|\\\\[{}]"
+        },
+        {
+          "include": "#escape"
         },
         {
           "name": "meta.interpolation.aic",
@@ -135,30 +188,102 @@
           },
           "patterns": [
             {
-              "include": "#keywords"
-            },
-            {
-              "include": "#types"
-            },
-            {
-              "include": "#numbers"
-            },
-            {
-              "include": "#operators"
+              "include": "#template-code"
             }
           ]
         }
       ]
     },
+    "template-code": {
+      "patterns": [
+        {
+          "include": "#escaped-template-string"
+        },
+        {
+          "include": "#escaped-string"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#template-code"
+            }
+          ]
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "string": {
+      "patterns": [
+        {
+          "name": "string.quoted.other.raw.aic",
+          "begin": "(?<![A-Za-z0-9_])r(#*)\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.aic"
+            }
+          },
+          "end": "\"\\1",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.aic"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.triple.aic",
+          "begin": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.aic"
+            }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.aic"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.aic",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.aic"
+            }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.aic"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        }
+      ]
+    },
+    "escaped-string": {
       "name": "string.quoted.double.aic",
-      "begin": "\"",
+      "begin": "\\\\\"",
       "beginCaptures": {
         "0": {
           "name": "punctuation.definition.string.begin.aic"
         }
       },
-      "end": "\"",
+      "end": "\\\\\"",
       "endCaptures": {
         "0": {
           "name": "punctuation.definition.string.end.aic"
@@ -166,14 +291,17 @@
       },
       "patterns": [
         {
-          "name": "constant.character.escape.aic",
-          "match": "\\\\(?:[\"\\\\/bfnrt{}]|u\\{[0-9A-Fa-f]+\\}|u[0-9A-Fa-f]{4})"
+          "include": "#escape"
         }
       ]
     },
+    "escape": {
+      "name": "constant.character.escape.aic",
+      "match": "\\\\(?:[\"'\\\\nrt0]|u\\{[0-9A-Fa-f]{1,6}\\})"
+    },
     "char": {
       "name": "constant.character.aic",
-      "match": "'(?:\\\\(?:['\"\\\\/bfnrt]|u\\{[0-9A-Fa-f]+\\}|u[0-9A-Fa-f]{4})|[^'\\\\])'"
+      "match": "'(?:\\\\(?:['\"\\\\nrt0]|u\\{[0-9A-Fa-f]{1,6}\\})|[^'\\\\])'"
     },
     "declaration-function": {
       "patterns": [
