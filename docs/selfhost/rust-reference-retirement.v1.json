@@ -103,6 +103,7 @@
         "src/const_eval/exact_int.rs",
         "src/contracts.rs",
         "src/contracts/calls.rs",
+        "src/contracts/failed_elements.rs",
         "src/contracts/inherit.rs",
         "src/contracts/intervals.rs",
         "src/contracts/linear.rs",

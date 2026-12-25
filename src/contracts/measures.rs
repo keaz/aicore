@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::failed_elements::name_failed_elements;
 use super::rounds::{examine, Answer, Answers, Question, Scope};
 use super::{contract_message, discharge_note, intern_type, residual_note, text, with_place};
 use super::{IdAlloc, SourceFiles};
@@ -531,6 +532,7 @@ impl Checks {
                 block.stmts.retain_mut(|stmt| match stmt {
                     ir::Stmt::Assert { expr, message, .. } => {
                         *message = contract_message("loop_invariant", name);
+                        name_failed_elements(expr, message, alloc);
                         !self.proved.contains(&expr.node)
                     }
                     _ => true,

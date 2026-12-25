@@ -1,0 +1,20 @@
+module examples.verify.quantifier_violation;
+
+import std.io;
+import std.vec;
+
+// The last price is not above 0, so the program panics. The message names the value:
+// contract_violation{kind:requires,owner:total}: requires failed in total for `price` = -4
+fn total(prices: Vec[Int]) -> Int requires forall price in prices { price > 0 } {
+    let mut sum = 0;
+    for price in prices {
+        sum += price;
+    };
+    sum
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(total([3, 9]));
+    println_int(total([3, 9, -4]));
+    0
+}

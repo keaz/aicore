@@ -39,6 +39,7 @@ PANICKING = {
     "examples/e5/panic_line_map.aic",
     "examples/verify/contract_not_a_number.aic",
     "examples/verify/method_contract_violation.aic",
+    "examples/verify/quantifier_violation.aic",
 }
 
 # Other programs that do not run to their end.

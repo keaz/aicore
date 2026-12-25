@@ -10,6 +10,7 @@ use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod calls;
+mod failed_elements;
 mod inherit;
 mod intervals;
 mod linear;
@@ -935,10 +936,9 @@ fn lower_function_contracts(
     if !residual_requires.is_empty() {
         let mut stmts = residual_requires
             .iter()
-            .map(|req| ir::Stmt::Assert {
-                expr: clone_expr(req, alloc),
-                message: contract_message("requires", &func.name),
-                span: func.span,
+            .map(|req| {
+                let expr = clone_expr(req, alloc);
+                contract_check(expr, "requires", &func.name, func.span, alloc)
             })
             .collect::<Vec<_>>();
         stmts.extend(std::mem::take(&mut func.body.stmts));
@@ -997,6 +997,23 @@ fn file_for_module<'a>(
     module_files
         .and_then(|files| files.get(module_name).map(|path| path.as_str()))
         .unwrap_or(fallback)
+}
+
+/// The check of a clause at run time. `clause` is a copy for it.
+fn contract_check(
+    mut clause: ir::Expr,
+    kind: &str,
+    owner: &str,
+    span: crate::span::Span,
+    alloc: &mut IdAlloc,
+) -> ir::Stmt {
+    let message = contract_message(kind, owner);
+    failed_elements::name_failed_elements(&mut clause, &message, alloc);
+    ir::Stmt::Assert {
+        expr: clause,
+        message,
+        span,
+    }
 }
 
 fn contract_message(kind: &str, owner: &str) -> String {
@@ -1074,11 +1091,9 @@ fn build_invariant_helpers(
 
         let mut stmts = Vec::new();
         if !invariant_discharged {
-            stmts.push(ir::Stmt::Assert {
-                expr: clone_expr(&spec.invariant, alloc),
-                message: contract_message("invariant", &spec.name),
-                span: spec.invariant.span,
-            });
+            let expr = clone_expr(&spec.invariant, alloc);
+            let span = spec.invariant.span;
+            stmts.push(contract_check(expr, "invariant", &spec.name, span, alloc));
         }
 
         let tail = ir::Expr {
@@ -1568,11 +1583,7 @@ fn lower_exit_with_ensures(
         .map(|clause| {
             let mut expr = clone_expr(clause, alloc);
             names::name_result(&mut expr, &result_name);
-            ir::Stmt::Assert {
-                expr,
-                message: contract_message("ensures", function_name),
-                span,
-            }
+            contract_check(expr, "ensures", function_name, span, alloc)
         })
         .collect::<Vec<_>>();
     let return_stmt = ir::Stmt::Return {
