@@ -25994,7 +25994,14 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
         fs::metadata(&program).expect("program").len()
     };
     let added = (size_with(12) - size_with(2)) / 10;
-    assert!(added < 20_000, "each function adds {added} bytes");
+    // The same moves take 13 KB on aarch64 and 25 KB on x86-64, whose instructions with
+    // an address in the stack are longer.
+    let limit = if cfg!(target_arch = "x86_64") {
+        30_000
+    } else {
+        20_000
+    };
+    assert!(added < limit, "each function adds {added} bytes");
 }
 
 /// The number of digits of a float text without zeros at its ends, and the
