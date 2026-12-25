@@ -2583,6 +2583,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 print!("{}", diagnostics_pretty(&front.diagnostics));
                                 return Ok(EXIT_DIAGNOSTIC_ERROR);
                             }
+                            print_build_warnings(&front.diagnostics);
                             let lowered = front.lowered_for(workspace_artifact.to_codegen());
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
@@ -2651,6 +2652,7 @@ fn run_cli() -> anyhow::Result<i32> {
                             print!("{}", diagnostics_pretty(&diagnostics));
                             EXIT_DIAGNOSTIC_ERROR
                         } else {
+                            print_build_warnings(&diagnostics);
                             let lowered = front.lowered_for(artifact.to_codegen());
                             let llvm = match emit_llvm_with_resolution_and_options(
                                 &lowered,
@@ -2712,6 +2714,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     print!("{}", diagnostics_pretty(&diagnostics));
                     EXIT_DIAGNOSTIC_ERROR
                 } else {
+                    print_build_warnings(&diagnostics);
                     let lowered = front.lowered_for(artifact.to_codegen());
                     let llvm = match emit_llvm_with_resolution_and_options(
                         &lowered,
@@ -5210,6 +5213,15 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
         );
     }
 }
+
+/// Prints the warnings of a program that `aic build` compiles. They go to the standard
+/// error, because the standard output says what was built.
+fn print_build_warnings(diagnostics: &[Diagnostic]) {
+    let mut warnings = diagnostics.to_vec();
+    aicore::diagnostics::dedup_diagnostics(&mut warnings);
+    eprint!("{}", diagnostics_pretty(&warnings));
+}
+
 fn build_file(
     options: &RunArgs,
     opt_level: OptimizationLevel,

@@ -10318,6 +10318,35 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
 }
 
 #[test]
+fn a_build_prints_the_warnings_of_the_program() {
+    let dir = tempdir().expect("dir");
+    let body = "fn main() -> Int { let v: Vec[Int] = vec.new_vec(); vec.push(v, 1); 0 }";
+    write_pkg_project(dir.path(), "app", "0.1.0", "app", body);
+    let main = dir.path().join("src/main.aic");
+    let text = fs::read_to_string(&main).expect("read main");
+    let text = text.replacen("fn main", "import std.vec;\nfn main", 1);
+    fs::write(&main, text).expect("write main");
+    let file = dir.path().join("aic.toml");
+    let manifest = fs::read_to_string(&file).expect("read manifest") + "mian = \"x\"\n";
+    fs::write(&file, manifest).expect("write manifest");
+
+    for args in [["build", "src/main.aic"], ["build", "."]] {
+        let output = run_aic_in_dir(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        // The warnings do not get into the output that says what was built.
+        let built = String::from_utf8_lossy(&output.stdout);
+        assert!(built.starts_with("built ") && built.lines().count() == 1);
+        let warnings = String::from_utf8_lossy(&output.stderr);
+        let codes: Vec<_> = warnings
+            .lines()
+            .filter_map(|line| line.strip_prefix("warning["))
+            .map(|line| &line[..5])
+            .collect();
+        assert_eq!(codes, ["E2129", "E6008"], "{warnings}");
+    }
+}
+
+#[test]
 fn a_path_that_is_not_there_is_an_error_with_its_name() {
     // `aic test missing` ran 0 tests with success, and `aic symbols --project missing`
     // had the symbols of the project around it.

@@ -271,6 +271,8 @@ Stable `build` flags include:
 - `--verify-hash <sha256>`
 - `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
 
+`aic build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `aic run` prints no warnings, because the standard error belongs to the program: use `aic check` for them.
+
 `--compiler-mode reference` and `--compiler-mode fallback` use the Rust reference compiler path. `--compiler-mode experimental` routes the build through `AIC_SELFHOST_COMPILER` or the latest local self-host artifact without claiming production readiness. `--compiler-mode selfhost`, `supported`, and `default` require the self-host mode gate to pass before invoking the self-host compiler. When `--compiler-mode` and `AIC_COMPILER_MODE` are both absent, `aic build compiler/aic/tools/aic_selfhost -o <artifact>` is the controlled default self-host compiler source path after default evidence exists. That implicit default applies only to the unmodified executable build shape; builds with target, artifact, link, debug, release, optimization, offline, verify-hash, or manifest modifiers retain the reference path unless a mode is explicit. Other inputs also retain the reference path unless a mode is explicit. Missing default evidence blocks the implicit self-host compiler source build and tells maintainers to run the bootstrap/provenance gates or force fallback.
 
 Stable `release selfhost-mode` flags include:
