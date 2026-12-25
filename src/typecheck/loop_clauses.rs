@@ -44,9 +44,11 @@ impl Checker<'_> {
             return;
         }
         let message = "the measure after `decreases` must have type Int";
-        let help = format!(
-            "found `{ty}`; write a whole number that gets smaller, such as `n - i` or `xs.len()`"
-        );
+        let advice = match ty.starts_with("Tuple[") {
+            true => "a measure is one Int; write one number for all of them, such as `a + b`",
+            false => "write a whole number that gets smaller, such as `n - i` or `xs.len()`",
+        };
+        let help = format!("found `{ty}`; {advice}");
         let diagnostic = Diagnostic::error("E4011", message, self.file, value.span);
         self.diagnostics.push(diagnostic.with_help(help));
     }
