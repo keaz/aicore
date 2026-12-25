@@ -469,7 +469,7 @@ fn parse(p: ArgParser, argv: Vec[String]) -> Result[ParsedArgs, ArgsError] {
 
 /// Parse the program's own command line (`std.env.args()` without the
 /// program name).
-fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } {
+fn parse_env(p: ArgParser) -> Result[ParsedArgs, ArgsError] effects { env } capabilities { env } {
     let all = env.args();
     let argv = if vec.vec_len(all) > 0 {
         vec.slice(all, 1, vec.vec_len(all))

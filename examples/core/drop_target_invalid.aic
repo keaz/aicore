@@ -7,23 +7,23 @@ import std.io;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 impl Drop[Vec[Int]] {
-    fn drop(self: Vec[Int]) -> () effects { io } { // E1375 for the `impl`
+    fn drop(self: Vec[Int]) -> () effects { io } capabilities { io } { // E1375 for the `impl`
         println_int(self.len);
     }
 }
 
 impl Drop[String] {
-    fn drop(self: String) -> () effects { io } { // E1375 for the `impl`
+    fn drop(self: String) -> () effects { io } capabilities { io } { // E1375 for the `impl`
         println_str(self);
     }
 }
 
 impl Drop[Option[Int]] {
-    fn drop(self: Option[Int]) -> () effects { io } { // E1375 for the `impl`
+    fn drop(self: Option[Int]) -> () effects { io } capabilities { io } { // E1375 for the `impl`
         println_str("option");
     }
 }
@@ -37,7 +37,7 @@ struct Batch {
 type Work = Batch;
 
 impl Drop[Work] {
-    fn drop(self: Work) -> () effects { io } {
+    fn drop(self: Work) -> () effects { io } capabilities { io } {
         println_int(self.items.len);
     }
 }

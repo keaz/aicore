@@ -30,7 +30,7 @@ Codes that are registered but not reported by the Rust compiler:
 - `E1001-E1099`: parser
 - `E1100-E1199`: resolver
 - `E1200-E1399`: type checker and exhaustiveness
-- `E2001-E2099`: effect checker, and protocols of values (`E2025`-`E2029`)
+- `E2001-E2099`: effect checker, protocols of values (`E2025`-`E2029`), and capabilities (`E2030`-`E2034`)
 - `E2100-E2199`: package/module loading and lockfile workflow
 - `E4001-E4099`: contracts
 - `E5001-E5099`: LLVM/codegen/runtime lowering
@@ -76,7 +76,7 @@ Recent core-language additions:
 - `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
 - `E1106`: inherent `impl` for an undeclared type, for a type of the language, or for a type parameter (`impl[T] T { .. }`).
 - `E1107`: duplicate method in a trait, or a trait impl that is missing a trait method without a default body.
-- `E1108`: trait impl method whose signature or receiver differs from the trait, one with an effect that the trait does not declare, or a method defined twice in one impl.
+- `E1108`: trait impl method whose signature or receiver differs from the trait, one with an effect or a capability that the trait does not declare, or a method defined twice in one impl.
 - `E1109`: trait impl method that the trait does not declare.
 - `E1069-E1074`: `Fn(...) -> ...` type and closure literal parsing errors (`E1074`: a closure with `-> T` needs a block body).
 - `E1103`: an `impl` names something that is neither a trait nor a type, or an `impl` without a block names no trait.
@@ -173,6 +173,7 @@ Recent core-language additions:
 - `E2016`-`E2020`: effects in function types and effect variables (see [Effects](reference/effects.md#effects-in-function-types)). `E2016`: a function value has effects that the type of its place does not allow. `E2017`: the arguments of a call give an effect variable two values. `E2018`: a `dyn` value would hide the effects of a `drop` method (see [Effects of `drop` methods](reference/effects.md#effects-of-drop-methods)). `E2019`: an effect variable or an `effects` clause at a place that cannot have one. `E2020`: an effect variable that no parameter type and no bound uses.
 - `E2021`-`E2024`: declarations of effects, `effect db;` (see [Effects](reference/effects.md#declared-effects)). `E2021`: a wrong form. `E2022`: the name of an effect of the language. `E2023`: a function that other modules can call has an effect that they cannot name. `E2024` (warning): no function has the effect.
 - `E2025`-`E2027`: values that the program has to end, `#[must_end(commit, rollback)]` (see [Memory](reference/memory.md#values-that-must-be-ended)). `E2025`: a value is lost before one of the methods ended it, for example by a `?`. `E2026`: a value goes to a place where nobody can check its end, such as a closure, a `dyn` value, a task or a function that drops its argument. `E2027`: the attribute has a wrong place or list, no listed method ends a value for good, or its type has a `drop` method.
+- `E2030`: warning of `aic check --warn-unused` for a `capabilities` clause that names more than the function needs (see [Capabilities](reference/effects.md#capabilities)).
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait. An `impl` reports it for the bound of a second or later type parameter of its trait, and a function with `#[property]` for a parameter whose type has no `Arbitrary`.
 - `E1259`: generic bound on a function, struct, enum or type alias parameter names an unknown trait or a trait whose arity is not 1, or a trait names an unknown supertrait.
@@ -300,7 +301,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2006` (retired) | An operation on a handle after a call that closed it. | See `E1277`. |
 | `E2007` | Unknown capability name in a function signature (`panic` and `diverge` are effects that need no capability). | Use a capability of the language (`io, fs, net, time, rand, env, proc, concurrency`) or a declared effect. |
 | `E2008` | Duplicate capability listed in one function signature. | Remove duplicates; keep one declaration per capability. |
-| `E2009` | Missing capability authority for declared or transitive effects. | Add `capabilities { ... }` to match required effect authority and thread capability boundaries across callers. |
+| `E2009` | A function uses a function that has a capability, and does not have it itself (see [Capabilities](reference/effects.md#capabilities)). A method, a closure, a function as a value and a `drop` method count too. | Add `capabilities { ... }`, as the fix does, or take a value that is open already, such as a `FileHandle`. |
 | `E2010` | An `extern` function declaration has no `effects { ... }` clause. Foreign code is opaque to effect analysis, so every extern states its effects and callers inherit them. | Add `effects { ... }` naming what the C function does (for example `effects { io }` for `puts`), or `effects { }` if it has no side effects. |
 | `E2012` | A `total` function declares `panic` or `diverge`, or calls a function that has one of them. | Handle the failure case without panicking (`match`, `unwrap_or`, `checked_*`), or remove `total`. |
 | `E2013` | A `total` function calls something that is not `total` (a plain function, a closure, a trait method). | Mark the callee `total` if it always returns, or remove `total` from the caller. |
@@ -318,6 +319,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2025` | A value of a type with `#[must_end(..)]` is lost on one way out of a function: the end of a scope, `return`, `?`, `break`, `continue`, or a new value in its place. | Call one of the listed methods on this path too, as the help shows, or give the value to a function that ends it. |
 | `E2026` | A value that must be ended goes to a place where nobody can check its end. | End the value before, and pass on data; the help names the other way for each place. |
 | `E2027` | `#[must_end(..)]` is wrong: a place without values, no names, a name that is no method with `self`, or only methods that return the next value to end. | Name the methods with `self` that end a value of the struct or enum, and let one of them end it for good. |
+| `E2030` | A `capabilities` clause names more than the function needs (`--warn-unused`). | Apply the fix, which makes the clause smaller. The effects stay. |
 | `E5023` | Backstop: backend const evaluation failed after a clean check (the checker reports `E1316`, `E1317`, `E1288` or `E1287` first). | Report it as a compiler bug; the checker diagnostic names the fix. |
 | `E5024` | Backstop for an extern function with a non-`C` ABI or no native symbol name; the checker reports `E2120` first. | Use `extern \"C\"` plain signatures and wrapper functions. |
 | `E5025` | `break` reached backend outside loop context. | Ensure `break` is only emitted inside `loop`/`while`. |

@@ -72,15 +72,15 @@ fn aic(args: &[&str], file: &Path) -> Output {
 fn a_function_value_has_the_effects_of_its_type() {
     assert_codes(
         "ok: fn f() -> Int { pure_only(plain) + pure_only(|x| x + 1) }
-        E2016: fn f() -> Int { pure_only(shout) }
-        E2016: fn f() -> Int { pure_only(|x| { print_int(x); x }) }
-        E2016: fn f() -> Int { let g: Fn(Int) -> Int = shout; 1 }
-        E2016: fn f() -> Int { let mut g = plain; g = shout; 1 }
-        E2016: fn f() -> Fn(Int) -> Int { shout }
-        E2016: fn f(c: Bool) -> Fn(Int) -> Int { if c { return shout; }; plain }
-        E2016: struct Quiet { run: Fn(Int) -> Int } fn f() -> Quiet { Quiet { run: shout } }
-        E2016: enum Quiet { Run(Fn(Int) -> Int) } fn f() -> Quiet { Run(shout) }
-        E2016: fn f() -> Int { let g = |x: Int| -> Fn(Int) -> Int { |y: Int| { print_int(y); x + y } }; 1 }
+        E2016: fn f() -> Int capabilities { io } { pure_only(shout) }
+        E2016: fn f() -> Int capabilities { io } { pure_only(|x| { print_int(x); x }) }
+        E2016: fn f() -> Int capabilities { io } { let g: Fn(Int) -> Int = shout; 1 }
+        E2016: fn f() -> Int capabilities { io } { let mut g = plain; g = shout; 1 }
+        E2016: fn f() -> Fn(Int) -> Int capabilities { io } { shout }
+        E2016: fn f(c: Bool) -> Fn(Int) -> Int capabilities { io } { if c { return shout; }; plain }
+        E2016: struct Quiet { run: Fn(Int) -> Int } fn f() -> Quiet capabilities { io } { Quiet { run: shout } }
+        E2016: enum Quiet { Run(Fn(Int) -> Int) } fn f() -> Quiet capabilities { io } { Run(shout) }
+        E2016: fn f() -> Int capabilities { io } { let g = |x: Int| -> Fn(Int) -> Int { |y: Int| { print_int(y); x + y } }; 1 }
         E2016: fn f() -> Int { pure_only(|x| { panic(\"no\"); x }) }
         E2016: fn f() -> Int { pure_only(|x| loop {}) }
         E1351: trait Name[T] { fn n(self: T) -> Int; } impl Name[Fn() -> Int] { fn n(self: Fn() -> Int) -> Int { 1 } } impl Name[Fn() -> Int effects { io }] { fn n(self: Fn() -> Int effects { io }) -> Int { 2 } }",
@@ -90,15 +90,15 @@ fn a_function_value_has_the_effects_of_its_type() {
 #[test]
 fn the_effects_count_where_the_value_is_called() {
     assert_codes(
-        "ok: fn f() -> Hook { |x| { print_int(x); x } }
-        ok: fn f() -> Int { let g = |x: Int| { print_int(x); x }; 1 }
+        "ok: fn f() -> Hook capabilities { io } { |x| { print_int(x); x } }
+        ok: fn f() -> Int capabilities { io } { let g = |x: Int| { print_int(x); x }; 1 }
+        E2009: fn f() -> Hook { |x| { print_int(x); x } }
         E2001 E2009: fn f() -> Int { let g = |x: Int| { print_int(x); x }; g(1) }
-        E2001 E2009: fn f(b: Button) -> Int { let g = b.on_click; g(b.count) }
-        E2001 E2009: fn f(b: Button) -> Int { b.on_click(b.count) }
-        E2001 E2009: fn f(hooks: Vec[Hook]) -> Int { hooks[0](1) }
+        E2001: fn f(b: Button) -> Int { let g = b.on_click; g(b.count) }
+        E2001: fn f(b: Button) -> Int { b.on_click(b.count) }
+        E2001: fn f(hooks: Vec[Hook]) -> Int { hooks[0](1) }
         E2001 E2009: fn f() -> Int { let g = |x: Int| { |y: Int| { print_int(y); x + y } }; g(1)(2) }
-        E2009: fn f(g: Hook) -> Int effects { io } { g(1) }
-        ok: fn f(g: Hook) -> Int effects { io } capabilities { io } { g(1) }
+        ok: fn f(g: Hook) -> Int effects { io } { g(1) }
         ok: fn f(g: Fn(Int) -> Bool, x: Int) -> Int requires g(x) { x }
         E2001 E2002: fn f(g: Fn(Int) -> Bool effects { io }, x: Int) -> Int requires g(x) { x }
         E2013: total fn f(g: Fn(Int) -> Int) -> Int { g(1) }",
@@ -113,8 +113,8 @@ trait Make[T] { fn made[effect E](n: Int, f: Fn(Int) -> Int effects { E }) -> In
 impl Make[Low] { fn made[effect X](n: Int, f: Fn(Int) -> Int effects { X }) -> Int effects { X } { f(n) } }
 ";
     for (expected, code) in [
-        ("E1108", "#[derive(Debug)] struct All { low: Low } impl Debug[Low] { fn debug(self: Low) -> String effects { io } { print_int(self.n); \"low\" } }"),
-        ("E1108", "impl IntoError[Low, High] { fn into_error(self: Low) -> High effects { io } { print_int(self.n); High { n: 1 } } }"),
+        ("E1108", "#[derive(Debug)] struct All { low: Low } impl Debug[Low] { fn debug(self: Low) -> String effects { io } capabilities { io } { print_int(self.n); \"low\" } }"),
+        ("E1108", "impl IntoError[Low, High] { fn into_error(self: Low) -> High effects { io } capabilities { io } { print_int(self.n); High { n: 1 } } }"),
         ("", "fn f[T: Make]() -> Int { T::made(1, |x| x + 1) + Low::made(2, plain) }"),
         ("E2001 E2009", "fn f[T: Make]() -> Int { T::made(1, shout) }"),
         ("E2001 E2009", "fn f() -> Int { Low::made(1, shout) }"),
@@ -140,14 +140,14 @@ fn fewer_effects_fit_for_a_value_but_not_inside_of_a_type() {
         ok: fn f() -> Action[Hook] { Named { f: plain } }
         ok: fn f() -> Fixed { Go(plain) }
         ok: fn f() -> (Hook, Int) { (plain, 1) }
-        ok: fn f() -> Vec[Hook] { [plain, |x| x + 1, shout] }
+        ok: fn f() -> Vec[Hook] capabilities { io } { [plain, |x| x + 1, shout] }
         ok: fn f() -> Result[Vec[Hook], Int] { Ok([plain]) }
         ok: fn f(c: Bool) -> Option[Hook] { if c { Some(plain) } else { None } }
-        ok: fn f(c: Int) -> Hook { match c { 0 => plain, 1 => |x| x, _ => shout } }
+        ok: fn f(c: Int) -> Hook capabilities { io } { match c { 0 => plain, 1 => |x| x, _ => shout } }
         ok: fn g(h: Ref[Hook]) -> Int { 1 } fn f() -> Int { g(&plain) }
         E2016: fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Hook] { v }
         E2016: fn f(v: Vec[Hook]) -> Vec[Fn(Int) -> Int] { v }
-        E2016: fn f(c: Bool) -> Int { let v = if c { Some(plain) } else { Some(shout) }; 1 }
+        E2016: fn f(c: Bool) -> Int capabilities { io } { let v = if c { Some(plain) } else { Some(shout) }; 1 }
         E2016: fn g(h: Fn(Fn() -> Int) -> Int) -> Int { 1 } fn f(h: Fn(Fn() -> Int effects { io }) -> Int) -> Int { g(h) }
         E2016: fn g(h: Fn() -> Hook) -> Int { 1 } fn f(h: Fn() -> Fn(Int) -> Int) -> Int { g(h) }",
     );
@@ -172,7 +172,7 @@ fn an_effect_variable_has_the_effects_of_the_arguments() {
         E2001 E2009: fn f() -> Int { repeat(1, shout) }
         ok: fn f() -> Int { compose(plain, |x| x > 1)(1); 1 }
         E2001 E2009: fn f() -> Int { compose(shout, |x| x > 1)(1); 1 }
-        ok: fn f() -> Int { let g = compose(shout, plain); 1 }
+        ok: fn f() -> Int capabilities { io } { let g = compose(shout, plain); 1 }
         ok: fn f() -> Int { all_of(1, plain) + 2.each(|x| x) }
         E2001 E2009: fn f() -> Int { all_of(1, shout) }
         E2001 E2009: fn f() -> Int { 2.each(shout) }
@@ -180,7 +180,7 @@ fn an_effect_variable_has_the_effects_of_the_arguments() {
         ok: fn f[effect E](g: Fn() -> Int effects { E }) -> (Fn() -> Int effects { E }) { || g() }
         E2017: fn f(a: Option[Fn() -> Int effects { io }], b: Option[Fn() -> Int]) -> Int { both(a, b) }
         ok: fn f(a: Option[Fn() -> Int effects { io }]) -> Int { both(a, a) + both(a, Some(|| 1)) }
-        E2017: fn f(a: Option[Fn() -> Int]) -> Int { both(a, Some(|| shout(1))) }
+        E2017: fn f(a: Option[Fn() -> Int]) -> Int capabilities { io } { both(a, Some(|| shout(1))) }
         ok: fn f(v: Vec[Int]) -> Int { vec.fold_vec(v, 0, |a, b| a + b) }
         E2001 E2009: fn f(v: Vec[Int]) -> Int { vec.fold_vec(v, 0, |a, b| { print_int(b); a + b }) }
         E2001 E2009: fn f(o: Option[Int]) -> Int { o.unwrap_or_else(|| shout(1)) }
@@ -272,42 +272,42 @@ fn a_collection_decides_which_effects_its_functions_have() {
     };
     for (code, message, ty) in [
         (
-            "fn f() -> Int { let mut v: Vec[Fn(Int) -> Int] = []; v = vec.push(v, shout); 0 }",
+            "fn f() -> Int capabilities { io } { let mut v: Vec[Fn(Int) -> Int] = []; v = vec.push(v, shout); 0 }",
             "argument 2 to 'vec.push'",
             "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Fn(Int) -> Int] { v.push(shout) }",
+            "fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Fn(Int) -> Int] capabilities { io } { v.push(shout) }",
             "argument 2 to 'vec.push'",
             "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "fn f(m: Map[String, Fn(Int) -> Int]) -> Map[String, Fn(Int) -> Int] { map.insert(m, \"a\", shout) }",
+            "fn f(m: Map[String, Fn(Int) -> Int]) -> Map[String, Fn(Int) -> Int] capabilities { io } { map.insert(m, \"a\", shout) }",
             "argument 3 to 'map.insert'",
             "'m' have the effects of its type: declare it as `Map[String, Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "struct Jobs { all: Vec[Fn(Int) -> Int] } fn f(j: Jobs) -> Jobs { Jobs { all: j.all.push(shout) } }",
+            "struct Jobs { all: Vec[Fn(Int) -> Int] } fn f(j: Jobs) -> Jobs capabilities { io } { Jobs { all: j.all.push(shout) } }",
             "argument 2 to 'vec.push'",
             "'j.all' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "fn f(v: Vec[Option[Fn(Int) -> Int]]) -> Int { v.push(Some(shout)).len }",
+            "fn f(v: Vec[Option[Fn(Int) -> Int]]) -> Int capabilities { io } { v.push(Some(shout)).len }",
             "argument 2 to 'vec.push'",
             "'v' have the effects of its type: declare it as `Vec[Option[Fn(Int) -> Int effects { io }]]`",
         ),
         (
-            "fn first[T](x: T, v: Vec[T]) -> T { x } fn f(v: Vec[Fn(Int) -> Int]) -> Int { first(shout, v)(1) }",
+            "fn first[T](x: T, v: Vec[T]) -> T { x } fn f(v: Vec[Fn(Int) -> Int]) -> Int capabilities { io } { first(shout, v)(1) }",
             "argument 1 to 'first'",
             "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "struct Pair[T] { all: Vec[T], one: T } fn f(v: Vec[Fn(Int) -> Int]) -> Int { let p = Pair { one: shout, all: v }; 0 }",
+            "struct Pair[T] { all: Vec[T], one: T } fn f(v: Vec[Fn(Int) -> Int]) -> Int capabilities { io } { let p = Pair { one: shout, all: v }; 0 }",
             "field 'Pair.one'",
             "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
         (
-            "enum Both[T] { Pair(Vec[T], T) } fn f(v: Vec[Fn(Int) -> Int]) -> Int { let p = Pair(v, shout); 0 }",
+            "enum Both[T] { Pair(Vec[T], T) } fn f(v: Vec[Fn(Int) -> Int]) -> Int capabilities { io } { let p = Pair(v, shout); 0 }",
             "variant 'Pair'",
             "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
         ),
@@ -334,7 +334,9 @@ fn the_trait_decides_which_effects_the_functions_of_its_methods_have() {
         errors(&format!("{traits} {{ sink.add(plain, 1) }}")),
         [""; 0]
     );
-    let found = errors(&format!("{traits} {{ sink.add(shout, 1) }}"));
+    let found = errors(&format!(
+        "{traits} capabilities {{ io }} {{ sink.add(shout, 1) }}"
+    ));
     let expected = "E2016 argument 1 to 'Sink::add' expected 'Fn(Int) -> Int', found 'Fn(Int) -> Int effects { io }'";
     assert_eq!(found, [expected]);
 }
@@ -460,7 +462,7 @@ fn main() -> Int { 0 }
         );
     }
     let fixed = std::fs::read_to_string(&file).expect("read the fixed program");
-    let run = "fn run(f: Fn() -> Int effects { fs, io }) -> Int effects { fs, io } capabilities { fs, io } { f() }";
+    let run = "fn run(f: Fn() -> Int effects { fs, io }) -> Int effects { fs, io } { f() }";
     assert!(fixed.contains(run), "{fixed}");
     let print = "let print: Fn() -> Int effects { io } = ||";
     assert!(fixed.contains(print), "{fixed}");
@@ -472,7 +474,10 @@ fn main() -> Int { 0 }
 fn a_function_named_like_one_of_std_needs_its_capability() {
     // `std.proc` has a `run`, and a closure type by an alias can be called.
     let found = errors("fn run(f: Hook) -> Int effects { io } { f(1) }");
-    let expected = "E2009 function 'run' requires capability 'io' via call path run -> f";
+    assert_eq!(found, [""; 0]);
+    let found = errors("fn run(f: Hook) -> Int effects { io } { print_int(1); f(1) }");
+    let expected =
+        "E2009 function 'run' requires capability 'io' via call path run -> std.io::print_int";
     assert_eq!(found, [expected]);
 }
 
@@ -480,10 +485,10 @@ fn a_function_named_like_one_of_std_needs_its_capability() {
 fn a_checked_program_with_effects_in_types_runs() {
     let program = "fn id[T](x: T) -> T { x }
 fn first[T](v: Vec[T]) -> Option[T] { vec.get(v, 0) }
-fn make(n: Int) -> Hook { |x| { print_int(n + x); x } }
-fn pick(c: Bool) -> Hook { if c { plain } else { shout } }
+fn make(n: Int) -> Hook capabilities { io } { |x| { print_int(n + x); x } }
+fn pick(c: Bool) -> Hook capabilities { io } { if c { plain } else { shout } }
 fn compose[A, B, C, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> C effects { F }) -> (Fn(A) -> C effects { E, F }) { |x| g(f(x)) }
-fn click(b: Button) -> Int effects { io } capabilities { io } { let act = b.on_click; act(b.count) }
+fn click(b: Button) -> Int effects { io } { let act = b.on_click; act(b.count) }
 fn try_main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let hooks: Vec[Hook] = [plain, shout, |x| x + 100];
     let mut total = 0;
@@ -521,14 +526,15 @@ fn try_main() -> Int effects { io, concurrency } capabilities { io, concurrency 
 /// [`an_associated_type_keeps_its_effects`].
 const SOURCES: &str = "trait Source[S] { type Item; fn get(self: S) -> Self::Item; }
 struct Quiet { n: Int }
-struct Loud { n: Int }
+struct Loud { act: Fn(Int) -> Int effects { io } }
+fn loud(n: Int) -> Loud capabilities { io } { Loud { act: |x| { print_int(x + n); x + n } } }
 impl Source[Quiet] {
     type Item = Fn(Int) -> Int;
     fn get(self: Quiet) -> Self::Item { let n = self.n; |x| x + n }
 }
 impl Source[Loud] {
     type Item = Fn(Int) -> Int effects { io };
-    fn get(self: Loud) -> (Fn(Int) -> Int effects { io }) { let n = self.n; |x| { print_int(x + n); x + n } }
+    fn get(self: Loud) -> (Fn(Int) -> Int effects { io }) { self.act }
 }
 fn call_quiet[S: Source[Item = Fn(Int) -> Int]](s: S) -> Int { let f = s.get(); f(1) }
 fn call_loud[S: Source[Item = Fn(Int) -> Int effects { io }]](s: S) -> Int effects { io } capabilities { io } {
@@ -548,18 +554,18 @@ impl Runner[Quiet] {
 #[test]
 fn an_associated_type_keeps_its_effects() {
     for line in "ok: fn f() -> Int { call_quiet(Quiet { n: 1 }) + call_any(Quiet { n: 1 }) }
-        E1348: fn f() -> Int { call_quiet(Loud { n: 1 }) }
+        E1348: fn f(l: Loud) -> Int { call_quiet(l) }
         E1348: fn f() -> Int effects { io } capabilities { io } { call_loud(Quiet { n: 1 }) }
-        E2001 E2009: fn f() -> Int { let g = Loud { n: 1 }.get(); g(1) }
-        E2001 E2009: fn f() -> Int { let g = item_of(Loud { n: 1 }); g(1) }
-        E2001 E2009: fn f() -> Int { call_any(Loud { n: 1 }) }
-        ok: fn f() -> Int effects { io } capabilities { io } { call_any(Loud { n: 1 }) }
+        E2001: fn f(l: Loud) -> Int { let g = l.get(); g(1) }
+        E2001: fn f(l: Loud) -> Int { let g = item_of(l); g(1) }
+        E2001: fn f(l: Loud) -> Int { call_any(l) }
+        ok: fn f(l: Loud) -> Int effects { io } { call_any(l) }
         ok: fn f() -> Int { hand_over(Quiet { n: 1 }, |g| g(1)) }
-        E2001 E2009: fn f() -> Int { hand_over(Loud { n: 1 }, |g| g(1)) }
-        ok: fn f() -> Int { hand_over(Loud { n: 1 }, |g| 1) }
-        E2001 E2009: fn f[R: Runner](r: R) -> Int { r.go(Quiet { n: 1 }) + r.go(Loud { n: 1 }) }
+        E2001: fn f(l: Loud) -> Int { hand_over(l, |g| g(1)) }
+        ok: fn f(l: Loud) -> Int { hand_over(l, |g| 1) }
+        E2001: fn f[R: Runner](r: R, l: Loud) -> Int { r.go(Quiet { n: 1 }) + r.go(l) }
         ok: fn f[R: Runner](r: R) -> Int { r.go(Quiet { n: 1 }) }
-        E2016: struct Late { n: Int } impl Source[Late] { type Item = Fn(Int) -> Int; fn get(self: Late) -> Self::Item { shout } }
+        E2016: struct Late { act: Hook } impl Source[Late] { type Item = Fn(Int) -> Int; fn get(self: Late) -> Self::Item { self.act } }
         E1108: struct Late { n: Int } impl Source[Late] { type Item = Hook; fn get(self: Late) -> Fn(Int) -> Int { plain } }"
         .lines()
     {
@@ -587,9 +593,9 @@ fn an_associated_type_keeps_its_effects() {
 
     let program = "fn main() -> Int effects { io } capabilities { io } {
     print_int(call_quiet(Quiet { n: 10 }) + call_any(Quiet { n: 20 }));
-    print_int(call_loud(Loud { n: 30 }) + call_any(Loud { n: 40 }));
-    print_int(hand_over(Loud { n: 50 }, |g| g(1)) + item_of(Loud { n: 60 })(1));
-    print_int(Quiet { n: 5 }.go(Loud { n: 70 }));
+    print_int(call_loud(loud(30)) + call_any(loud(40)));
+    print_int(hand_over(loud(50), |g| g(1)) + item_of(loud(60))(1));
+    print_int(Quiet { n: 5 }.go(loud(70)));
     0
 }
 ";
@@ -629,9 +635,9 @@ fn tools_know_effect_variables_and_drop_methods() {
     let source = "module app.main;
 import std.io;
 import std.vec;
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Lease { id: Int }
-impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { print_int(self.id) } }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.id) } }
 fn full[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 fn lacks[effect E](f: Fn(Int) -> Int effects { E }) -> Int { f(1) }
 fn pure_only(f: Fn(Int) -> Int) -> Int { f(1) }

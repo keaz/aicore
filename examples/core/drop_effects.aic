@@ -7,7 +7,7 @@ import std.io;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 // A method that shows in `dyn Named` what the end of a value can do.
@@ -47,9 +47,9 @@ fn swap(pair: (Lease, Lease)) -> (Lease, Lease) {
     (second, first)
 }
 
-// `io`: the old lease goes away.
-fn renew(lease: Lease) -> Lease effects { io } capabilities { io } {
-    let mut current = lease;
+// `io`: the first lease goes away when `current` gets another one.
+fn renew(id: Int) -> Lease effects { io } capabilities { io } {
+    let mut current = make(id);
     let next = make(current.id + 1);
     current = next;
     current
@@ -61,15 +61,16 @@ fn count_with[T](items: Vec[T], last: T) -> Int {
     all.len()
 }
 
-// `io` is in the type of the result, because the closure owns the lease.
-fn reader(lease: Lease) -> (Fn() -> Int effects { io }) {
+// `io` is in the type of the result, because the closure owns the lease. The function
+// makes the closure, so it needs the capability, and not the effect.
+fn reader(lease: Lease) -> (Fn() -> Int effects { io }) capabilities { io } {
     || lease.id
 }
 
 // `io`: the leases of its variables end here, before the caller goes on.
 fn work() -> Int effects { io } capabilities { io } {
     let (second, first) = swap((make(1), make(2)));
-    let renewed = renew(first);
+    let renewed = renew(number(first));
     println_int(number(renewed) + number(second));
     println_int(count_with([make(10)], make(11)));
     let read = reader(make(20));

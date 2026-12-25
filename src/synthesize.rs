@@ -48,7 +48,6 @@ struct ParsedSpec {
     function: ast::Function,
     raw_requires: Option<String>,
     raw_ensures: Option<String>,
-    auto_capabilities: bool,
     source_map: SyntheticSourceMap,
 }
 
@@ -56,8 +55,8 @@ struct ParsedSpec {
 struct SpecClauses {
     requires: Option<SourceFragment>,
     ensures: Option<SourceFragment>,
-    effects: Option<ListFragment>,
-    capabilities: Option<ListFragment>,
+    effects: Option<SourceFragment>,
+    capabilities: Option<SourceFragment>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -113,12 +112,6 @@ enum LiteralValue {
 struct SourceFragment {
     text: String,
     span: Span,
-}
-
-#[derive(Debug, Clone)]
-struct ListFragment {
-    values: Vec<String>,
-    inner: SourceFragment,
 }
 
 #[derive(Debug, Clone)]
@@ -293,11 +286,6 @@ pub fn synthesize_from_spec(
 
     let base_name = sanitize_identifier(&spec.function.name);
     let mut notes = Vec::new();
-    if spec.auto_capabilities {
-        notes.push(
-            "mirrored declared effects into capabilities because executable functions currently require capability authority".to_string(),
-        );
-    }
     if spec.raw_ensures.is_some() && materialized_ensures.is_none() {
         if let Some(ensures) = &spec.raw_ensures {
             notes.push(format!(
@@ -540,13 +528,7 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
     }
 
     let body = &source[body_start + 1..body_end];
-    let mut clauses = parse_spec_body(body, file, source, body_start + 1)?;
-    let mirrored = match &clauses.capabilities {
-        None => clauses.effects.as_ref().and_then(mirrored_capabilities),
-        Some(_) => None,
-    };
-    let auto_capabilities = mirrored.is_some();
-    clauses.capabilities = clauses.capabilities.or(mirrored);
+    let clauses = parse_spec_body(body, file, source, body_start + 1)?;
     let synthetic = build_synthetic_function_source(file, source, &header, &clauses);
     let function = parse_synthetic_function(&synthetic)?;
 
@@ -557,7 +539,6 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
             function,
             raw_requires: clauses.raw_requires(),
             raw_ensures: clauses.raw_ensures(),
-            auto_capabilities,
             source_map: synthetic,
         },
         body_end + 1,
@@ -822,7 +803,7 @@ fn parse_braced_clause(
     trimmed_start: usize,
     file: &Path,
     source: &str,
-) -> anyhow::Result<ListFragment> {
+) -> anyhow::Result<SourceFragment> {
     let rest = raw[keyword.len()..].trim();
     if !rest.starts_with('{') || !rest.ends_with('}') {
         return Err(single_synthesize_error(
@@ -849,30 +830,10 @@ fn parse_braced_clause(
         .rfind('}')
         .ok_or_else(|| anyhow!("missing closing brace in `{keyword}` clause"))?;
     let inner = raw[open_rel + 1..close_rel].to_string();
-    Ok(ListFragment {
-        values: inner
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToString::to_string)
-            .collect(),
-        inner: SourceFragment {
-            text: inner,
-            span: Span::new(trimmed_start + open_rel + 1, trimmed_start + close_rel),
-        },
+    Ok(SourceFragment {
+        text: inner,
+        span: Span::new(trimmed_start + open_rel + 1, trimmed_start + close_rel),
     })
-}
-
-/// The capabilities for the effects of a spec without a `capabilities` clause.
-/// `panic` and `diverge` need none, and an empty list is no clause.
-fn mirrored_capabilities(effects: &ListFragment) -> Option<ListFragment> {
-    let is_control = |effect: &String| crate::effects::is_control_effect(effect);
-    let mut capabilities = effects.clone();
-    if effects.values.iter().any(is_control) {
-        capabilities.values.retain(|effect| !is_control(effect));
-        capabilities.inner.text = capabilities.values.join(", ");
-    }
-    (!capabilities.values.is_empty()).then_some(capabilities)
 }
 
 fn build_synthetic_function_source(
@@ -887,12 +848,12 @@ fn build_synthetic_function_source(
     append_mapped_fragment(&mut synthetic, &mut mappings, header);
     if let Some(effects) = &clauses.effects {
         synthetic.push_str(" effects { ");
-        append_mapped_fragment(&mut synthetic, &mut mappings, &effects.inner);
+        append_mapped_fragment(&mut synthetic, &mut mappings, effects);
         synthetic.push_str(" }");
     }
     if let Some(capabilities) = &clauses.capabilities {
         synthetic.push_str(" capabilities { ");
-        append_mapped_fragment(&mut synthetic, &mut mappings, &capabilities.inner);
+        append_mapped_fragment(&mut synthetic, &mut mappings, capabilities);
         synthetic.push_str(" }");
     }
     if let Some(requires) = &clauses.requires {
@@ -2492,17 +2453,12 @@ mod tests {
         assert_eq!(response.phase, "synthesize");
         assert_eq!(response.source_kind, "spec");
         assert_eq!(response.artifacts.len(), 2);
-        assert!(response
-            .notes
-            .iter()
-            .any(|note| note.contains("capability")));
-
         let function = response
             .artifacts
             .iter()
             .find(|artifact| artifact.kind == "function")
             .expect("function artifact");
-        assert!(function.content.contains("capabilities { io }"));
+        assert!(function.content.contains("effects { io }"));
         assert!(function.content.contains("Ok(false)"));
 
         let fixture = response
@@ -2521,20 +2477,18 @@ mod tests {
     }
 
     #[test]
-    fn synthesize_mirrors_no_control_effect_into_capabilities() {
-        for (effects, clause) in [
-            ("io, panic", Some("capabilities { io }")),
-            ("diverge, panic", None),
-            (
-                "app.store.db, io",
-                Some("capabilities { app.store.db, io }"),
-            ),
+    fn synthesize_leaves_the_capabilities_to_the_spec() {
+        for clauses in [
+            "effects { io, panic }",
+            "effects { diverge, panic }",
+            "effects { app.store.db, io } capabilities { app.store.db }",
         ] {
             let project = tempdir().expect("tempdir");
             write_spec_project(
                 project.path(),
                 &format!(
-                    "spec fn validate_user(user: User) -> Bool {{\n    ensures result == true\n    effects {{ {effects} }}\n}}\n"
+                    "spec fn validate_user(user: User) -> Bool {{\n    ensures result == true\n    {}\n}}\n",
+                    clauses.replace(" capabilities", "\n    capabilities")
                 ),
             );
             let response =
@@ -2542,13 +2496,10 @@ mod tests {
             let function = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "function")
                 .expect("function artifact");
-            assert!(function
-                .content
-                .contains(&format!("effects {{ {effects} }}")));
-            assert_eq!(function.content.contains("capabilities"), clause.is_some());
-            assert!(function.content.contains(clause.unwrap_or_default()));
-            let has_note = response.notes.iter().any(|it| it.contains("capability"));
-            assert_eq!(has_note, clause.is_some(), "{:?}", response.notes);
+            assert!(function.content.contains(clauses));
+            let has_clause = function.content.contains("capabilities");
+            assert_eq!(has_clause, clauses.contains("capabilities"));
+            assert!(!response.notes.iter().any(|it| it.contains("capabilit")));
 
             let fixture = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "attribute-test-fixture")

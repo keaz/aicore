@@ -27,10 +27,10 @@ import std.set;
 import std.string;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Res { name: String, m: Map[Int, Int] }
 impl Drop[Res] {
-    fn drop(self: Res) -> () effects { io } { println_str(f"close {self.name}"); }
+    fn drop(self: Res) -> () effects { io } capabilities { io } { println_str(f"close {self.name}"); }
 }
 struct Pair { a: Res, b: Res }
 
@@ -473,7 +473,7 @@ fn sum(shapes: Vec[dyn Shape]) -> Int effects { io } capabilities { io } {
     for s in shapes { total = total + s.area(); };
     total
 }
-fn counter(r: Res) -> (Fn() -> Int effects { io }) { || -> Int { map.size(r.m) + 1 } }
+fn counter(r: Res) -> (Fn() -> Int effects { io }) capabilities { io } { || -> Int { map.size(r.m) + 1 } }
 fn main() -> Int effects { io } capabilities { io } {
     let a = open("a");
     let f = || -> Int { map.size(a.m) };
@@ -739,7 +739,7 @@ fn a_drop_method_on_a_handle_type_runs_for_its_owner() {
         r#"
 struct Holder { m: Map[Int, String], n: Int }
 impl Drop[Map[Int, String]] {
-    fn drop(self: Map[Int, String]) -> () effects { io } {
+    fn drop(self: Map[Int, String]) -> () effects { io } capabilities { io } {
         println_str(f"map {map.size(self)}");
         if map.size(self) == 1 { map.close_map(self); };
     }
@@ -769,12 +769,12 @@ fn a_drop_method_of_an_alias_runs_for_the_type() {
 struct Tag { id: Int }
 type Label = Tag;
 impl Drop[Label] {
-    fn drop(self: Label) -> () effects { io } { println_str(f"tag {self.id}"); }
+    fn drop(self: Label) -> () effects { io } capabilities { io } { println_str(f"tag {self.id}"); }
 }
 struct Named[T] { value: T }
 type Number = Int;
 impl Drop[Named[Number]] {
-    fn drop(self: Named[Number]) -> () effects { io } { println_str(f"named {self.value}"); }
+    fn drop(self: Named[Number]) -> () effects { io } capabilities { io } { println_str(f"named {self.value}"); }
 }
 fn main() -> Int effects { io } capabilities { io } {
     let a = Tag { id: 1 };
@@ -2291,7 +2291,7 @@ fn drop_runs_at_the_end_of_the_scope_after_a_last_use() {
     assert_output(
         r#"
 struct Tag { name: String }
-impl Drop[Tag] { fn drop(self: Tag) -> () effects { io } { println_str(f"drop {self.name}"); } }
+impl Drop[Tag] { fn drop(self: Tag) -> () effects { io } capabilities { io } { println_str(f"drop {self.name}"); } }
 struct Box { tag: Tag, n: Int }
 fn use_tag(t: Tag) -> () effects { io } capabilities { io } { println_str(f"use {t.name}"); }
 fn main() -> Int effects { io } capabilities { io } {

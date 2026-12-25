@@ -18,7 +18,7 @@ import std.testing;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 "#;
 
 fn assert_lines(source: &str, expected: &[&str]) {

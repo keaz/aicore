@@ -4858,11 +4858,11 @@ fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
         "std/net.aic must expose timeout-based exact stream reads"
     );
     assert!(
-        source.contains("deadline_after_ms(timeout_ms)"),
+        source.contains("own_deadline(timeout_ms)"),
         "std/net.aic timeout wrappers must build monotonic deadlines"
     );
     assert!(
-        source.contains("remaining_ms(deadline_ms)"),
+        source.contains("own_time_left(deadline_ms)"),
         "std/net.aic deadline APIs must compute per-iteration remaining budget"
     );
     assert!(

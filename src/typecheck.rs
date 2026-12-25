@@ -25,6 +25,7 @@ const TUPLE_INTERNAL_NAME: &str = "Tuple";
 mod associated;
 mod bound_calls;
 mod branch_types;
+mod capabilities;
 mod constants;
 mod core_traits;
 mod derives;
@@ -58,6 +59,7 @@ mod trait_methods;
 mod unused_results;
 
 use bound_calls::BoundCall;
+pub use capabilities::CapabilityUsage;
 pub(crate) use core_traits::impl_type_key;
 use effect_mismatch::Declared;
 use effect_names::with_clause_fix;
@@ -133,6 +135,8 @@ pub struct TypecheckOutput {
     pub diagnostics: Vec<Diagnostic>,
     pub function_effect_usage: BTreeMap<String, BTreeSet<String>>,
     pub function_effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// What the functions outside of `std` need in their `capabilities` clause.
+    pub capability_usage: CapabilityUsage,
     pub generic_instantiations: Vec<ir::GenericInstantiation>,
     pub call_graph: BTreeMap<String, Vec<String>>,
     /// Uses of functions that `call_graph` leaves out, see [`IndirectUse`].
@@ -705,7 +709,10 @@ struct Checker<'a> {
     /// The effects that the fixes of `E2016` write into a type, by its file and place.
     effects_of_fixes: BTreeMap<(String, usize), Effects>,
     drops: drop_effects::DropsInCheck,
+    capability_uses: BTreeMap<ir::SymbolId, Vec<capabilities::Use>>,
+    capability_usage: CapabilityUsage,
     current_function: Option<String>,
+    current_symbol: Option<ir::SymbolId>,
     /// The struct invariant that is checked now, as `Type::invariant`.
     current_invariant: Option<String>,
     /// Spans of non-exhaustive `match` diagnostics in the current function
@@ -1579,7 +1586,10 @@ impl<'a> Checker<'a> {
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
             drops: drop_effects::DropsInCheck::default(),
+            capability_uses: BTreeMap::new(),
+            capability_usage: CapabilityUsage::new(),
             current_function: None,
+            current_symbol: None,
             current_invariant: None,
             pending_match_arm_fixes: Vec::new(),
             match_arm_panic_sites: Vec::new(),
@@ -1828,7 +1838,7 @@ impl<'a> Checker<'a> {
         self.evaluate_compile_time_values();
         self.remember_first_check();
         self.check_transitive_effects();
-        self.check_capability_authority();
+        self.check_capabilities();
         self.check_total_recursion();
         self.add_match_arm_effect_fixes();
     }
@@ -2940,6 +2950,7 @@ impl<'a> Checker<'a> {
             diagnostics: self.diagnostics,
             function_effect_usage: self.effect_usage,
             function_effect_reasons: self.effect_reasons,
+            capability_usage: self.capability_usage,
             generic_instantiations,
             call_graph,
             indirect_uses: self.indirect_uses,
@@ -3738,6 +3749,7 @@ impl<'a> Checker<'a> {
         self.activate_module_file(active_module.as_deref());
         let current_function_key = self.current_function_key_for(&func.name);
         self.current_function = Some(current_function_key.clone());
+        self.current_symbol = Some(func.symbol);
         self.current_function_is_async = func.is_async;
         self.current_function_is_unsafe = func.is_unsafe;
         self.unsafe_depth = 0;
@@ -4192,8 +4204,12 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `owner_module` belongs to the package of the module being
-    /// checked. Without package information there is one package.
+    /// checked. `std` is a package of its own. Without package information the
+    /// other modules are one package.
     fn module_in_current_package(&self, owner_module: &str) -> bool {
+        if is_std_module_name(owner_module) != is_std_module_name(&self.current_module_name()) {
+            return false;
+        }
         match (self.package_of_module(owner_module), self.current_package()) {
             (Some(owner), Some(current)) => owner == current,
             _ => true,
@@ -4241,6 +4257,11 @@ impl<'a> Checker<'a> {
         item: &str,
         span: crate::span::Span,
     ) -> Diagnostic {
+        if is_std_module_name(owner_module) {
+            let message = format!("{kind} '{item}' is internal to `std`");
+            return Diagnostic::error("E2102", message, self.file, span)
+                .with_help("use one of the public functions of the module");
+        }
         let owner_package = self.package_of_module(owner_module).unwrap_or("<unknown>");
         let current_package = self.current_package().unwrap_or("<unknown>");
         Diagnostic::error(
@@ -5283,131 +5304,6 @@ impl<'a> Checker<'a> {
                         diagnostic = with_clause_fix(diagnostic, fix, &required, &source);
                     }
                 }
-                self.diagnostics.push(diagnostic);
-            }
-        }
-    }
-
-    fn check_capability_authority(&mut self) {
-        let user_functions = self.user_function_entries();
-        // An intrinsic declaration has no body and cannot list capabilities
-        // (E2121); its callers carry the authority. The function for the contract of a
-        // trait method has no body either, and the method needs no capabilities.
-        let without_body = self
-            .program
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                ir::Item::Function(func)
-                    if func.is_intrinsic || func.default_method == ir::DefaultMethod::Contract =>
-                {
-                    Some(func.symbol)
-                }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-
-        for (function_name, function_key) in &user_functions {
-            let symbol = self.fn_sig_for_key(function_key).and_then(|it| it.symbol);
-            let has_no_body = symbol.is_some_and(|it| without_body.contains(&it));
-            if self.is_std_function(function_key) || has_no_body {
-                continue;
-            }
-            // An extern declaration cannot hold capabilities (E1066); its
-            // declared effects are authorized at each caller instead.
-            if self
-                .fn_sig_for_key(function_key)
-                .is_some_and(|sig| sig.is_extern)
-            {
-                continue;
-            }
-            let declared_capabilities = self
-                .fn_sig_for_key(function_key)
-                .map(|sig| sig.capabilities.clone())
-                .unwrap_or_default();
-            // `panic` and `diverge` grant no authority, so they need no
-            // capability.
-            let required_effects = self
-                .effect_usage
-                .get(function_key)
-                .map(|effects| {
-                    effects
-                        .iter()
-                        .filter(|effect| !crate::effects::is_control_effect(effect))
-                        // The caller knows what a variable is and has the
-                        // capability for it.
-                        .filter(|effect| !crate::fn_effects::is_variable(effect))
-                        .cloned()
-                        .collect::<BTreeSet<_>>()
-                })
-                .unwrap_or_default();
-            let missing = required_effects
-                .difference(&declared_capabilities)
-                .cloned()
-                .collect::<Vec<_>>();
-
-            let all = declared_capabilities.union(&required_effects);
-            let all = self.effect_names_of(all, function_key);
-            for capability in missing {
-                let names = self.effect_names_of([&capability], function_key);
-                let mut diagnostic = if let Some(path) =
-                    self.find_effect_path(function_key, &capability)
-                {
-                    Diagnostic::error(
-                        "E2009",
-                        format!(
-                            "function '{}' requires capability '{}' via call path {}",
-                            function_name,
-                            capability,
-                            path.nodes.join(" -> ")
-                        ),
-                        &path.file,
-                        path.span,
-                    )
-                    .with_help(format!(
-                        "declare `capabilities {{ {} }}` on '{}'{} and thread authority through callers",
-                        names.list(),
-                        function_name,
-                        names.and_imports()
-                    ))
-                } else {
-                    let fallback = self.function_spans.get(function_key).cloned();
-                    Diagnostic::error(
-                        "E2009",
-                        format!(
-                            "function '{}' declares effect '{}' but is missing capability '{}'",
-                            function_name, capability, capability
-                        ),
-                        fallback
-                            .as_ref()
-                            .map(|info| info.file.as_str())
-                            .unwrap_or(self.file),
-                        fallback
-                            .as_ref()
-                            .map(|info| info.function_span)
-                            .unwrap_or(crate::span::Span::new(0, 0)),
-                    )
-                    .with_help(format!(
-                        "declare `capabilities {{ {} }}` on '{}'{}",
-                        names.list(),
-                        function_name,
-                        names.and_imports()
-                    ))
-                };
-
-                if let Some(span_info) = self.function_spans.get(function_key).cloned() {
-                    if let Some(source) = self.cached_source(&span_info.file) {
-                        let fix = self.capability_declaration_fix(
-                            function_name,
-                            &source,
-                            span_info.function_span,
-                            span_info.body_span,
-                            &all,
-                        );
-                        diagnostic = with_clause_fix(diagnostic, fix, &all, &source);
-                    }
-                }
-
                 self.diagnostics.push(diagnostic);
             }
         }
@@ -7652,6 +7548,7 @@ impl<'a> Checker<'a> {
 
                     let key = self.resolved_function_key(name, value_module.as_deref());
                     self.record_indirect_use(key, IndirectUseKind::Value);
+                    self.use_capabilities(name, &sig, capabilities::Way::Value, expr.span);
                     self.value_symbols
                         .extend(sig.symbol.map(|symbol| (expr.node, symbol)));
                     let mut ret = sig.ret.clone();
@@ -9035,6 +8932,10 @@ impl<'a> Checker<'a> {
                         self.record_indirect_use(callee_key, IndirectUseKind::Implicit);
                     } else {
                         self.record_call_edge(&callee_key, &sig.effects, false, expr.span);
+                    }
+                    if !contract_mode {
+                        let way = capabilities::Way::Call;
+                        self.use_capabilities(&resolved_name, &sig, way, expr.span);
                     }
 
                     if of_trait.is_none() {
@@ -11906,6 +11807,7 @@ impl<'a> Checker<'a> {
             );
             if !contract_mode {
                 self.record_call_edge(&rendered, &effects, true, call_expr.span);
+                self.use_capabilities_of(method_sig.symbol, call_expr.span);
             }
 
             let hidden = crate::type_params::hidden_in_trait_method(
@@ -12477,6 +12379,9 @@ impl<'a> Checker<'a> {
             ctx,
             contract_mode,
         );
+        if !contract_mode {
+            self.use_capabilities_of(method_sig.symbol, call_expr.span);
+        }
 
         if method_sig.is_unsafe && !(self.current_function_is_unsafe || self.unsafe_depth > 0) {
             self.diagnostics.push(
@@ -18507,6 +18412,11 @@ fn find_effect_path(
     }
 
     None
+}
+
+/// Where the `capabilities` clause of a function is in the text of its signature.
+pub(crate) fn capabilities_clause(signature: &str) -> Option<(usize, usize)> {
+    Checker::find_capability_clause(&Checker::own_text(signature))
 }
 
 fn is_std_module_name(module: &str) -> bool {

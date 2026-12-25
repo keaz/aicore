@@ -52,12 +52,12 @@ import std.map;
 import std.string;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 struct Noisy { name: String }
 
 impl Drop[Noisy] {
-    fn drop(self: Noisy) -> () effects { io } { println_str(f"drop {self.name}"); }
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } { println_str(f"drop {self.name}"); }
 }
 
 fn make(name: String) -> Noisy { Noisy { name: name } }
@@ -384,7 +384,7 @@ fn a_moved_value_drops_once_in_the_scope_of_its_new_owner() {
 struct Pair { left: Noisy, right: Noisy }
 struct Lease { id: Int }
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } { println_str(f"end lease {self.id}"); }
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(f"end lease {self.id}"); }
 }
 
 fn finish(n: Noisy) -> () effects { io } capabilities { io } {
@@ -410,7 +410,7 @@ async fn frame(n: Noisy) -> Int effects { io } capabilities { io } {
     println_str(f"frame {own.name}");
     1
 }
-fn keeper(n: Noisy) -> (Fn() -> Int effects { io }) { || -> Int { len(n.name) } }
+fn keeper(n: Noisy) -> (Fn() -> Int effects { io }) capabilities { io } { || -> Int { len(n.name) } }
 
 async fn main() -> Int effects { io } capabilities { io } {
     branch(true);
@@ -476,10 +476,10 @@ import std.env;
 import std.io;
 import std.string;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Lease { id: Int }
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } { if self.id < 0 { println_str("negative"); } }
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { if self.id < 0 { println_str("negative"); } }
 }
 
 fn check(lease: Lease) -> Int { lease.id % 3 }
@@ -554,7 +554,7 @@ fn greeter(name: String) -> Fn(String) -> String {
     |suffix: String| -> String { f"{greeting}{suffix}" }
 }
 
-fn holder() -> (Fn() -> Int effects { io }) {
+fn holder() -> (Fn() -> Int effects { io }) capabilities { io } {
     let held = make("captured");
     let numbers = [1, 2, 3];
     let inner = || -> Int { numbers.len + len(held.name) };
@@ -1440,9 +1440,9 @@ import std.io;
 // The end of a message sends to another channel, so a `drop` method uses a
 // channel at the moment when one ends.
 struct Note { log: Sender[Int] }
-trait Drop[T] { fn drop(self: T) -> () effects { concurrency }; }
+trait Drop[T] { fn drop(self: T) -> () effects { concurrency } capabilities { concurrency }; }
 impl Drop[Note] {
-    fn drop(self: Note) -> () effects { concurrency } { let _sent = try_send(self.log, 1); }
+    fn drop(self: Note) -> () effects { concurrency } capabilities { concurrency } { let _sent = try_send(self.log, 1); }
 }
 fn end_each[T](ends: Receiver[T], mine: AtomicInt, other: AtomicInt, spread: Int) -> Int effects { concurrency } capabilities { concurrency } {
     let mut n = 0;
@@ -1918,9 +1918,9 @@ import std.map;
 
 struct Conn { data: Map[String, Int] }
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 impl Drop[Conn] {
-    fn drop(self: Conn) -> () effects { io } {
+    fn drop(self: Conn) -> () effects { io } capabilities { io } {
         println_str(f"close {map.size(self.data)}");
         map.close_map(self.data);
     }

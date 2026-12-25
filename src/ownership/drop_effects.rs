@@ -97,6 +97,8 @@ pub struct DropPoint {
     /// The name of the method, `Lease::drop`.
     pub name: String,
     pub effects: BTreeSet<String>,
+    /// The clause of the method.
+    pub capabilities: BTreeSet<String>,
 }
 
 /// What goes away.
@@ -560,6 +562,7 @@ impl<'a> Search<'a> {
                 method: *symbol,
                 name: method.name.clone(),
                 effects: method.effects.iter().cloned().collect(),
+                capabilities: method.capabilities.iter().cloned().collect(),
             }
         });
         points.collect()

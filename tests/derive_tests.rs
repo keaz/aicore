@@ -20,7 +20,7 @@ import std.string;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 "#;
 
 fn assert_file_lines(entry: &Path, expected: &[&str]) {
@@ -314,7 +314,7 @@ enum List {{ Nil, Cons {{ head: Loud, tail: Box[List] }}, Two(Loud, Int) }}
 #[derive(Debug, Ord, Hash)]
 struct Guard {{ name: String }}
 impl Drop[Guard] {{
-    fn drop(self: Guard) -> () effects {{ io }} {{ println_str(f"drop {{self.name}}"); }}
+    fn drop(self: Guard) -> () effects {{ io }} capabilities {{ io }} {{ println_str(f"drop {{self.name}}"); }}
 }}
 
 fn loud(n: Int) -> Loud {{ Loud {{ n: n }} }}

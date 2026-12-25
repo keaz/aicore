@@ -645,10 +645,10 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn an_impl_of_the_program_gives_the_form() {
     let source = r#"
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 struct Job { name: String }
-impl Drop[Job] { fn drop(self: Job) -> () effects { io } { println_str(f"end {self.name}") } }
+impl Drop[Job] { fn drop(self: Job) -> () effects { io } capabilities { io } { println_str(f"end {self.name}") } }
 
 struct Word { text: String }
 impl Serialize[Word] {
@@ -775,7 +775,7 @@ import std.string;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 fn name(error: JsonError) -> String {
@@ -879,11 +879,11 @@ fn a_refused_struct_runs_no_drop() {
     let source = r#"
 struct Part { name: String }
 impl Drop[Part] {
-    fn drop(self: Part) -> () effects { io } { println_str(f"drop part {self.name}"); }
+    fn drop(self: Part) -> () effects { io } capabilities { io } { println_str(f"drop part {self.name}"); }
 }
 struct Whole { count: Int, part: Part } invariant count > 0
 impl Drop[Whole] {
-    fn drop(self: Whole) -> () effects { io } { println_str(f"drop whole {self.count}"); }
+    fn drop(self: Whole) -> () effects { io } capabilities { io } { println_str(f"drop whole {self.count}"); }
 }
 
 fn main() -> Int effects { io } capabilities { io } {

@@ -1807,7 +1807,7 @@ fn decode_rwlock_write_payload[T](
 /// ## Errors
 /// Returns `Io` when the channel cannot be created, for example because
 /// `AIC_RT_LIMIT_CONC_CHANNELS` channels are open.
-fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
+fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     try_buffered_channel(1)
 }
 
@@ -1823,7 +1823,7 @@ fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effect
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
+fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } capabilities { concurrency } {
     buffered_channel(1)
 }
 
@@ -1839,7 +1839,7 @@ fn channel[T]() -> (Sender[T], Receiver[T]) effects { concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency } {
+fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { concurrency } capabilities { concurrency } {
     match try_buffered_channel::[T](capacity) {
         Ok(ch) => ch,
         Err(_) => (Sender { handle: 0 }, Receiver { handle: 0 }),
@@ -1863,7 +1863,13 @@ fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { conc
 ///
 /// ## Errors
 /// Returns `InvalidInput` or `Io` as described above.
-fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
+fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+    own_buffered_channel(capacity)
+}
+
+/// Like `try_buffered_channel`, for the parts of `std` that answer through a channel of
+/// their own. The caller does not see it, so these functions need no `capabilities`.
+pub(crate) fn own_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
     match aic_conc_channel_int_buffered_intrinsic(capacity) {
         Ok(ch) => {
             let id = aic_conc_detach_intrinsic(ch);
@@ -1879,7 +1885,7 @@ fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), Co
 /// `try_buffered_channel_u32` in `std.concurrent`.
 fn try_buffered_channel_u32[T](
     capacity: ConcurrencyCapacityU32,
-) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } {
+) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match conc_u32_to_int_result(capacity) {
         Ok(capacity_int) => try_buffered_channel(capacity_int),
         Err(err) => Err(err),
@@ -1887,7 +1893,7 @@ fn try_buffered_channel_u32[T](
 }
 
 /// `buffered_channel_u32` in `std.concurrent`.
-fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency } {
+fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Receiver[T]) effects { concurrency } capabilities { concurrency } {
     match try_buffered_channel_u32::[T](capacity) {
         Ok(ch) => ch,
         Err(_) => (
@@ -1977,7 +1983,7 @@ fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn bytes_channel() -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } {
+fn bytes_channel() -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } capabilities { concurrency } {
     channel()
 }
 
@@ -1993,12 +1999,12 @@ fn bytes_channel() -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn buffered_bytes_channel(capacity: Int) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } {
+fn buffered_bytes_channel(capacity: Int) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } capabilities { concurrency } {
     buffered_channel(capacity)
 }
 
 /// `buffered_bytes_channel_u32` in `std.concurrent`.
-fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } {
+fn buffered_bytes_channel_u32(capacity: ConcurrencyCapacityU32) -> (Sender[Bytes], Receiver[Bytes]) effects { concurrency } capabilities { concurrency } {
     match try_buffered_channel_u32::[Bytes](capacity) {
         Ok(ch) => ch,
         Err(_) => (
@@ -2247,7 +2253,7 @@ fn recv_bytes_timeout(
 ///
 /// ## Errors
 /// Returns `Io` when the runtime cannot start another task.
-fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
+fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
     aic_conc_spawn_fn_intrinsic(f)
 }
 
@@ -2263,7 +2269,7 @@ fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } {
+fn spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency } {
     match try_spawn(f) {
         Ok(value) => value,
         Err(_) => Task { handle: 0 },
@@ -2364,7 +2370,7 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
 ///
 /// ## Errors
 /// Returns `Io` when the runtime cannot start another task.
-fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
+fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
     aic_conc_spawn_fn_named_intrinsic(name, f)
 }
 
@@ -2380,7 +2386,7 @@ fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E })
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } {
+fn spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency } {
     match try_spawn_named(name, f) {
         Ok(value) => value,
         Err(_) => Task { handle: 0 },
@@ -2402,7 +2408,7 @@ fn spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> 
 ///
 /// ## Errors
 /// Returns `Io` when the runtime has no room for another scope. `f` does not run then.
-fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } {
+fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
     match aic_conc_scope_new_intrinsic() {
         Ok(created_scope) => Ok(scoped_run_with_scope(created_scope, f)),
         Err(err) => Err(err),
@@ -2421,7 +2427,7 @@ fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, Concurr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E } {
+fn scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E } capabilities { concurrency } {
     match aic_conc_scope_new_intrinsic() {
         Ok(created_scope) => scoped_run_with_scope(created_scope, f),
         Err(_) => f(Scope { handle: 0 }),
@@ -2534,8 +2540,18 @@ fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { conc
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } {
+fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_spawn_intrinsic(value, delay_ms)
+}
+
+/// A wait of `delay_ms`, for the parts of `std` that try something again.
+pub(crate) fn own_delay(delay_ms: Int) -> () effects { concurrency } {
+    match aic_conc_spawn_intrinsic(0, delay_ms) {
+        Ok(task) => {
+            let _joined = join_task(task);
+        },
+        Err(_) => (),
+    }
 }
 
 /// `join_task` in `std.concurrent`.
@@ -2624,7 +2640,7 @@ fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } {
+fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_spawn_group_intrinsic(values, delay_ms)
 }
 
@@ -2673,12 +2689,12 @@ fn select_first_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_channel_int_intrinsic(capacity)
 }
 
 /// `channel_int_u32` in `std.concurrent`.
-fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match conc_u32_to_int_result(capacity) {
         Ok(capacity_int) => aic_conc_channel_int_intrinsic(capacity_int),
         Err(err) => Err(err),
@@ -2697,12 +2713,12 @@ fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, Concu
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_channel_int_buffered_intrinsic(capacity)
 }
 
 /// `buffered_channel_int_u32` in `std.concurrent`.
-fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match conc_u32_to_int_result(capacity) {
         Ok(capacity_int) => aic_conc_channel_int_buffered_intrinsic(capacity_int),
         Err(err) => Err(err),
@@ -2721,12 +2737,12 @@ fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChann
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_channel_int_buffered_intrinsic(capacity)
 }
 
 /// `channel_int_buffered_u32` in `std.concurrent`.
-fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } {
+fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match conc_u32_to_int_result(capacity) {
         Ok(capacity_int) => aic_conc_channel_int_buffered_intrinsic(capacity_int),
         Err(err) => Err(err),
@@ -3008,7 +3024,7 @@ fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { con
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } {
+fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match aic_conc_arc_new_value_intrinsic(value) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(Arc { handle: handle })),
         Err(err) => Err(err),
@@ -3027,7 +3043,7 @@ fn try_arc_new[T](value: T) -> Result[Arc[T], ConcurrencyError] effects { concur
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn arc_new[T](value: T) -> Arc[T] effects { concurrency } {
+fn arc_new[T](value: T) -> Arc[T] effects { concurrency } capabilities { concurrency } {
     match try_arc_new(value) {
         Ok(value) => value,
         Err(_) => Arc { handle: 0 },
@@ -3131,7 +3147,7 @@ fn arc_strong_count_u32[T](a: Arc[T]) -> Result[ConcurrencyCountU32, Concurrency
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } {
+fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match aic_conc_atomic_int_intrinsic(initial) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(AtomicInt { handle: handle })),
         Err(err) => Err(err),
@@ -3150,7 +3166,7 @@ fn try_atomic_int(initial: Int) -> Result[AtomicInt, ConcurrencyError] effects {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn atomic_int(initial: Int) -> AtomicInt effects { concurrency } {
+fn atomic_int(initial: Int) -> AtomicInt effects { concurrency } capabilities { concurrency } {
     match try_atomic_int(initial) {
         Ok(value) => value,
         Err(_) => AtomicInt { handle: 0 },
@@ -3263,7 +3279,7 @@ fn atomic_cas(a: AtomicInt, expected: Int, desired: Int) -> Bool effects { concu
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } {
+fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match aic_conc_atomic_bool_intrinsic(initial) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(AtomicBool { handle: handle })),
         Err(err) => Err(err),
@@ -3282,7 +3298,7 @@ fn try_atomic_bool(initial: Bool) -> Result[AtomicBool, ConcurrencyError] effect
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn atomic_bool(initial: Bool) -> AtomicBool effects { concurrency } {
+fn atomic_bool(initial: Bool) -> AtomicBool effects { concurrency } capabilities { concurrency } {
     match try_atomic_bool(initial) {
         Ok(value) => value,
         Err(_) => AtomicBool { handle: 0 },
@@ -3358,7 +3374,7 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } {
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } capabilities { concurrency } {
     match aic_conc_tl_new_intrinsic(init) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(ThreadLocal { handle: handle })),
         Err(err) => Err(err),
@@ -3377,7 +3393,7 @@ fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[Thread
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E } {
+fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E } capabilities { concurrency } {
     match try_thread_local(init) {
         Ok(value) => value,
         Err(_) => ThreadLocal { handle: 0 },
@@ -3435,7 +3451,7 @@ fn tl_set[T](tl: ThreadLocal[T], value: T) -> () effects { concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency } {
+fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     aic_conc_mutex_int_intrinsic(initial)
 }
 
@@ -3502,7 +3518,7 @@ fn close_mutex(mutex: IntMutex) -> Result[Bool, ConcurrencyError] effects { conc
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } {
+fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_mutex_int_intrinsic(payload_id) {
             Ok(raw) => {
@@ -3530,7 +3546,7 @@ fn try_new_mutex[T](value: T) -> Result[Mutex[T], ConcurrencyError] effects { co
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } {
+fn new_mutex[T](value: T) -> Mutex[T] effects { concurrency } capabilities { concurrency } {
     match try_new_mutex(value) {
         Ok(value) => value,
         Err(_) => Mutex { handle: 0 },
@@ -3715,7 +3731,7 @@ fn close_lock[T](m: Mutex[T]) -> Result[Bool, ConcurrencyError] effects { concur
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } {
+fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
     match aic_conc_payload_store_value_intrinsic(value) {
         Ok(payload_id) => match aic_conc_rwlock_int_intrinsic(payload_id) {
             Ok(raw) => {
@@ -3743,7 +3759,7 @@ fn try_new_rwlock[T](value: T) -> Result[RwLock[T], ConcurrencyError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } {
+fn new_rwlock[T](value: T) -> RwLock[T] effects { concurrency } capabilities { concurrency } {
     match try_new_rwlock(value) {
         Ok(value) => value,
         Err(_) => RwLock { handle: 0 },

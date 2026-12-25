@@ -309,9 +309,11 @@ fn check_and_build_give_the_same_answer() {
 #[test]
 fn a_contract_asks_for_no_capabilities() {
     let source = "import std.io;
-        trait Report { fn size(self: Self) -> Int effects { io } ensures result > 0; }
+        trait Report { fn size(self: Self) -> Int effects { io } capabilities { io } ensures result > 0; }
         struct One { n: Int }
-        impl Report[One] { fn size(self: One) -> Int effects { io } { print_int(self.n); 1 } }
+        struct Two { n: Int }
+        impl Report[One] { fn size(self: One) -> Int effects { io } capabilities { io } { print_int(self.n); 1 } }
+        impl Report[Two] { fn size(self: Two) -> Int effects { io } { 2 } }
         fn main() -> Int { 0 }";
     assert_eq!(errors(source), Vec::<String>::new());
 }

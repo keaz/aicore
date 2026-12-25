@@ -178,6 +178,7 @@
         "src/typecheck/associated.rs",
         "src/typecheck/bound_calls.rs",
         "src/typecheck/branch_types.rs",
+        "src/typecheck/capabilities.rs",
         "src/typecheck/constants.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/derives.rs",

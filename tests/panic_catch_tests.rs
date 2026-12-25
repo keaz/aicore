@@ -31,10 +31,10 @@ import std.tls;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { concurrency, io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { concurrency, io } capabilities { concurrency, io }; }
 struct Lease { id: Int }
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { concurrency, io } {
+    fn drop(self: Lease) -> () effects { concurrency, io } capabilities { concurrency, io } {
         println_str(f"drop {self.id}");
         if self.id >= 900 { let _ = fail(self.id); };
     }
@@ -251,7 +251,7 @@ fn catch_works_inside_itself_in_tasks_and_in_drop() {
         r#"
 struct Careful { id: Int }
 impl Drop[Careful] {
-    fn drop(self: Careful) -> () effects { concurrency, io } {
+    fn drop(self: Careful) -> () effects { concurrency, io } capabilities { concurrency, io } {
         // Also while another panic leaves its owner.
         let id = self.id;
         say(panic.catch(|| fail(id)));
@@ -331,7 +331,7 @@ fn a_lock_whose_guard_ended_in_a_panic_is_marked() {
         r#"
 struct Counter { count: Mutex[Int] }
 impl Drop[Counter] {
-    fn drop(self: Counter) -> () effects { concurrency, io } {
+    fn drop(self: Counter) -> () effects { concurrency, io } capabilities { concurrency, io } {
         // This guard starts and ends while the panic runs, but not because of it.
         match lock(self.count) {
             Ok(guard) => { let mut g = guard; g.value = g.value + 1; unlock_guard(g); },
@@ -823,7 +823,7 @@ fn a_panic_can_leave_a_struct_whose_invariant_is_false() {
         r#"
 struct Counter { count: Int } invariant count > 0
 impl Drop[Counter] {
-    fn drop(self: Counter) -> () effects { concurrency, io } { println_int(self.count); }
+    fn drop(self: Counter) -> () effects { concurrency, io } capabilities { concurrency, io } { println_int(self.count); }
 }
 struct Names { all: Vec[Int], limit: Int } invariant vec_len(all) > 0 && limit > 0
 fn longer(names: Names, n: Int) -> Names {

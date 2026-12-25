@@ -20,7 +20,7 @@ import std.panic;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Session {
@@ -28,7 +28,7 @@ struct Session {
 }
 
 impl Drop[Session] {
-    fn drop(self: Session) -> () effects { io } {
+    fn drop(self: Session) -> () effects { io } capabilities { io } {
         println_str(f"close {self.order}");
     }
 }

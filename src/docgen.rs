@@ -1324,7 +1324,7 @@ mod tests {
         let src = dir.path().join("main.aic");
         let signatures = [
             "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E }",
-            "fn loud() -> (Fn(Int) -> Int effects { io })",
+            "fn loud() -> (Fn(Int) -> Int effects { io }) capabilities { io }",
             "struct Button { on_click: Fn() -> () effects { io } }",
         ];
         let [apply, loud, button] = signatures;

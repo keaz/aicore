@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics::{Diagnostic, Severity, SuggestedFix};
 
 const SAFE_FIX_CODES: &[&str] = &[
-    "E1006", "E1024", "E1033", "E1034", "E1041", "E1044", "E1062", "E1208", "E1218", "E1228",
-    "E1246", "E1247", "E1248", "E1249", "E1290", "E1300", "E1301", "E1304", "E1313", "E1322",
-    "E1323", "E1324", "E1325", "E1326", "E1345", "E1377", "E2001", "E2005", "E2009", "E2016",
-    "E2021", "E2102", "E6004", "E6006",
+    "E1006", "E1024", "E1033", "E1034", "E1041", "E1044", "E1062", "E1108", "E1208", "E1218",
+    "E1228", "E1246", "E1247", "E1248", "E1249", "E1290", "E1300", "E1301", "E1304", "E1313",
+    "E1322", "E1323", "E1324", "E1325", "E1326", "E1345", "E1377", "E2001", "E2005", "E2009",
+    "E2016", "E2021", "E2030", "E2102", "E6004", "E6006",
 ];
 const FIX_PROTOCOL_VERSION: &str = "1.0";
 
@@ -484,7 +484,7 @@ fn try_merge_effect_and_capability_insert(
 }
 
 fn is_effect_capability_fix_code(code: &str) -> bool {
-    matches!(code, "E2001" | "E2005" | "E2009")
+    matches!(code, "E1108" | "E2001" | "E2005" | "E2009")
 }
 
 fn extract_named_clause(text: &str, keyword: &str) -> Option<String> {

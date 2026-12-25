@@ -98,7 +98,7 @@ fn level_code(level: LogLevel) -> Int {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn log(level: LogLevel, message: String) -> () effects { io } {
+fn log(level: LogLevel, message: String) -> () effects { io } capabilities { io } {
     aic_log_emit_intrinsic(level_code(level), message)
 }
 
@@ -114,7 +114,7 @@ fn log(level: LogLevel, message: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn debug(message: String) -> () effects { io } {
+fn debug(message: String) -> () effects { io } capabilities { io } {
     log(Debug(), message)
 }
 
@@ -130,7 +130,7 @@ fn debug(message: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn info(message: String) -> () effects { io } {
+fn info(message: String) -> () effects { io } capabilities { io } {
     log(Info(), message)
 }
 
@@ -146,7 +146,7 @@ fn info(message: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn warn(message: String) -> () effects { io } {
+fn warn(message: String) -> () effects { io } capabilities { io } {
     log(Warn(), message)
 }
 
@@ -162,7 +162,7 @@ fn warn(message: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn error(message: String) -> () effects { io } {
+fn error(message: String) -> () effects { io } capabilities { io } {
     log(Error(), message)
 }
 
@@ -178,7 +178,7 @@ fn error(message: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn set_level(level: LogLevel) -> () effects { io } {
+fn set_level(level: LogLevel) -> () effects { io } capabilities { io } {
     aic_log_set_level_intrinsic(level_code(level))
 }
 
@@ -194,6 +194,6 @@ fn set_level(level: LogLevel) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn set_json_output(enabled: Bool) -> () effects { io } {
+fn set_json_output(enabled: Bool) -> () effects { io } capabilities { io } {
     aic_log_set_json_output_intrinsic(enabled)
 }

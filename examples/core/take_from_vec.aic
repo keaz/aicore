@@ -10,7 +10,7 @@ import std.map;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Worker {
@@ -19,7 +19,7 @@ struct Worker {
 }
 
 impl Drop[Worker] {
-    fn drop(self: Worker) -> () effects { io } {
+    fn drop(self: Worker) -> () effects { io } capabilities { io } {
         println_str(f"{self.name} stops after {map.size(self.done)} jobs");
     }
 }

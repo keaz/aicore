@@ -22,7 +22,7 @@ import std.io;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Lease {
@@ -30,7 +30,7 @@ struct Lease {
 }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.id}");
     }
 }
@@ -41,7 +41,7 @@ struct Total {
 }
 
 impl Drop[Total] {
-    fn drop(self: Total) -> () effects { io } {
+    fn drop(self: Total) -> () effects { io } capabilities { io } {
         print_int(self.sum);
     }
 }

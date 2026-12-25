@@ -2079,9 +2079,9 @@ fn capability_protocols_doc_has_required_sections_and_examples() {
     for marker in [
         "# Capability-Safe Effects And Resource Protocols",
         "## Capability Tokens",
-        "## Signature Threading Rules",
+        "## Who needs the clause",
         "## Async, Higher-Order, And Modules",
-        "## Migration From Declaration-Only Effects",
+        "## Old Programs",
         "## Resource Protocol Diagnostics",
         "## Executable Examples",
         "E1277",

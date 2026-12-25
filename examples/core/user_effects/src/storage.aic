@@ -16,7 +16,7 @@ pub fn open_orders() -> Orders effects { db } capabilities { db } {
 
 impl Orders {
     // It leaves a line for the auditor too, so it has the effects of `record`.
-    pub fn add(self, total: Int) -> Orders effects { audit, db, io } {
+    pub fn add(self, total: Int) -> Orders effects { audit, db, io } capabilities { audit, io } {
         record(f"add an order of {total}");
         Orders {totals: vec.push(self.totals, total)}
     }

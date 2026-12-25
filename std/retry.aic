@@ -211,7 +211,7 @@ fn next_backoff_ms(current_ms: Int, multiplier: Int, max_backoff_ms: Int) -> Int
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects { rand } {
+fn delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects { rand } capabilities { rand } {
     let base = cap_delay(delay_ms, config.max_backoff_ms);
     if !config.jitter_enabled || config.jitter_ms <= 0 {
         base
@@ -233,7 +233,7 @@ fn delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } {
+fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } capabilities { rand, time } {
     let normalized = normalize_config(config);
     let started = monotonic_ms();
     let mut attempts = 0;
@@ -317,12 +317,12 @@ fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }
     if timeout_ms <= 0 {
         Err("deadline exceeded")
     } else {
-        let deadline = deadline_after_ms(timeout_ms);
-        if timeout_expired(deadline) {
+        let deadline = own_deadline(timeout_ms);
+        if own_time_left(deadline) == 0 {
             Err("deadline exceeded")
         } else {
             let value = operation();
-            if timeout_expired(deadline) {
+            if own_time_left(deadline) == 0 {
                 Err("deadline exceeded")
             } else {
                 Ok(value)

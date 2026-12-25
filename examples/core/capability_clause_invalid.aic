@@ -1,0 +1,77 @@
+module examples.core.capability_clause_invalid;
+
+// The errors about `capabilities { .. }` (VERIFY-T11, #497). `aic check` reports each marked
+// line. `aic diag apply-fixes` writes the missing clauses.
+import std.fs;
+import std.io;
+
+// A function with a path can use every file.
+fn load(path: String) -> String effects { fs } {
+    fs.read_text(path).unwrap_or("") // E2009: `fs.read_text` has `capabilities { fs }`
+}
+
+// Its caller needs the clause too.
+fn load_both() -> String effects { fs } {
+    let first = load("a.txt"); // E2009
+    first + load("b.txt")
+}
+
+// A method is no way around the clause.
+struct Cache {
+    path: String,
+}
+
+impl Cache {
+    fn text(self) -> String effects { fs } {
+        fs.read_text(self.path).unwrap_or("") // E2009
+    }
+}
+
+// Whoever writes the closure needs the capability, not the one who calls it.
+fn checker(path: String) -> (Fn() -> Bool effects { fs }) {
+    || fs.exists(path) // E2009
+}
+
+fn call(check: Fn() -> Bool effects { fs }) -> Bool effects { fs } {
+    check()
+}
+
+// The name of a function as a value is the same.
+fn exists() -> (Fn(String) -> Bool effects { fs }) {
+    fs.exists // E2009
+}
+
+// The caller of a `dyn Source` sees only the trait, so an `impl` cannot have more.
+trait Source {
+    fn next(self: Self) -> String effects { fs };
+}
+
+impl Source[Cache] {
+    fn next(self: Cache) -> String effects { fs } capabilities { fs } { // E1108
+        fs.read_text(self.path).unwrap_or("")
+    }
+}
+
+// The end of a value runs its `drop` method.
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+struct Lease {
+    id: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        print_int(self.id)
+    }
+}
+
+fn use_lease() -> Int effects { io } {
+    let lease = Lease {id: 1}; // E2009: `lease` goes away here
+    lease.id
+}
+
+fn main() -> Int {
+    0
+}

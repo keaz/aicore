@@ -1,0 +1,84 @@
+module examples.core.capability_clause;
+
+// What `capabilities { .. }` says (VERIFY-T11, #497). `effects { fs }` means that a
+// function uses files. `capabilities { fs }` means that it can use every file of the
+// computer. A function that only works on values it gets needs no clause. The rules are in
+// `docs/reference/effects.md`. The program prints 42 last.
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+// The whole file system: the function gets a path, and any path is possible.
+fn write_numbers(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
+    fs.write_text(path, "20\n22\n")
+}
+
+// One file: the caller opened it. The signature says that no other file is in danger.
+fn read_number(file: FileHandle) -> Int effects { fs } {
+    match fs.file_read_line(file) {
+        Ok(Some(line)) => string.parse_int(line).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn read_sum(file: FileHandle) -> Int effects { fs } {
+    read_number(file) + read_number(file)
+}
+
+// An `impl` cannot have more capabilities than the trait. So whoever has a `dyn Source`
+// knows that it uses only what is inside.
+trait Source {
+    fn next(self: Self) -> Int effects { fs };
+}
+
+struct InFile {
+    file: FileHandle,
+}
+
+struct Always {
+    value: Int,
+}
+
+impl Source[InFile] {
+    fn next(self: InFile) -> Int effects { fs } {
+        read_number(self.file)
+    }
+}
+
+impl Source[Always] {
+    fn next(self: Always) -> Int {
+        self.value
+    }
+}
+
+// Whoever writes the closure needs the capability. It is in the closure then.
+fn reader_of(path: String) -> (Fn() -> Int effects { fs }) capabilities { fs } {
+    || match fs.open_read(path) {
+        Ok(file) => read_sum(file),
+        Err(_) => 0,
+    }
+}
+
+// Whoever calls the closure needs only the effect.
+fn twice(read: Fn() -> Int effects { fs }) -> Int effects { fs } {
+    let first = read();
+    first + read()
+}
+
+fn run() -> Result[Int, FsError] effects { fs } capabilities { fs } {
+    let path = fs.temp_file("aic_capabilities_")?;
+    write_numbers(path)?;
+    let sum = read_sum(fs.open_read(path)?);
+    let both = twice(reader_of(path));
+    fs.delete(path)?;
+    Ok(sum + both - 84)
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    print_int(match run() {
+        Ok(value) => value,
+        Err(_) => 1,
+    });
+    0
+}

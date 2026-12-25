@@ -239,7 +239,7 @@ fn decode_json_map(parsed: JsonValue) -> Result[Map[String, String], ConfigError
 /// `FileNotFound`, `PermissionDenied` or `Io` if the file cannot be read, `InvalidJson` if its text
 /// is not JSON, `InvalidValue` if it is no object or a value is no string, and `InvalidInput` if a
 /// key is in the object twice.
-fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } {
+fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects { fs } capabilities { fs } {
     match read_text(path) {
         Ok(text) => match parse(text) {
             Ok(parsed) => decode_json_map(parsed),
@@ -261,7 +261,7 @@ fn load_json(path: String) -> Result[Map[String, String], ConfigError] effects {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } {
+fn load_env_prefix(prefix: String) -> Map[String, String] effects { env } capabilities { env } {
     let mut config: Map[String, String] = map.new_map();
     let vars = all_vars();
     let prefix_len = len(prefix);

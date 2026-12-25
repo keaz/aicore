@@ -13,9 +13,9 @@ const PRELUDE: &str = "import std.box;
 import std.concurrent;
 import std.io;
 import std.vec;
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Lease { id: Int }
-impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { print_int(self.id) } }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { print_int(self.id) } }
 struct Quiet { id: Int }
 impl Drop[Quiet] { fn drop(self: Quiet) -> () { () } }
 struct Pair { a: Lease, b: Lease }
@@ -249,7 +249,7 @@ fn a_method_with_a_contract_gives_its_result_to_the_caller() {
 #[test]
 fn a_drop_for_one_type_of_a_generic_struct_counts_where_the_type_is_known() {
     let source = "struct Keep[T] { v: T, n: Int }
-        impl Drop[Keep[Int]] { fn drop(self: Keep[Int]) -> () effects { io } { print_int(self.v) } }
+        impl Drop[Keep[Int]] { fn drop(self: Keep[Int]) -> () effects { io } capabilities { io } { print_int(self.v) } }
         fn apart[T](k: Keep[T]) -> Int { let Keep { v, n } = k; n }
         fn held[T](k: Keep[T]) -> Int { let all = [k]; all.len() }
         fn text() -> Int { held(Keep { v: 1.5, n: 1 }) + apart(Keep { v: true, n: 1 }) }";
@@ -436,10 +436,18 @@ fn an_inherited_method_names_the_trait() {
         "the default body of 'Count::count' lets a value go in 'Lease::count'",
         "add `effects { io }` on 'count' in the trait 'Count'",
     );
-    // No text of the program is a place for a fix, and the function has one error.
+    // The function has one error for the effect and one for the capability.
     let found = errors(&format!("{PRELUDE}{source}\n"));
-    assert_eq!(found.len(), 1, "{found:#?}");
+    let codes: Vec<_> = found.iter().map(|it| it.code.as_str()).collect();
+    assert_eq!(codes, ["E2001", "E2009"], "{found:#?}");
     assert!(found[0].suggested_fixes.is_empty(), "{found:#?}");
+    let fixes = found[1].suggested_fixes.iter();
+    let fixes: Vec<_> = fixes.map(|it| it.replacement.as_deref()).collect();
+    assert_eq!(fixes, [Some(" capabilities { io }")]);
+    let expected = "the default body of 'Count::count' lets a value go in 'Lease::count', and the `drop` method of 'Lease' requires capability 'io'";
+    assert_eq!(found[1].message, expected);
+    let expected = "declare `capabilities { io }` on 'Count::count'";
+    assert_eq!(found[1].help[0], expected);
 }
 
 #[test]

@@ -71,22 +71,22 @@ intrinsic fn aic_rand_int_intrinsic() -> Int effects { rand };
 intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand };
 
 /// Set deterministic PRNG seed for reproducible sequences.
-fn seed(seed_value: Int) -> () effects { rand } {
+fn seed(seed_value: Int) -> () effects { rand } capabilities { rand } {
     aic_rand_seed_intrinsic(seed_value)
 }
 
 /// Return pseudo-random Int.
-fn random_int() -> Int effects { rand } {
+fn random_int() -> Int effects { rand } capabilities { rand } {
     aic_rand_int_intrinsic()
 }
 
 /// Return pseudo-random Bool.
-fn random_bool() -> Bool effects { rand } {
+fn random_bool() -> Bool effects { rand } capabilities { rand } {
     random_int() % 2 != 0
 }
 
 /// Return pseudo-random Int in [min_inclusive, max_exclusive).
-fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } {
+fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand } {
     aic_rand_range_intrinsic(min_inclusive, max_exclusive)
 }
 
@@ -148,7 +148,7 @@ intrinsic fn aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: 
 /// ## Errors
 /// `InvalidInput` for a negative count, `Unavailable` when the OS source fails,
 /// `Internal` when memory cannot be allocated. `secure_bytes(0)` is empty.
-fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } {
+fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_bytes_intrinsic(count)
 }
 
@@ -165,7 +165,7 @@ fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } {
 ///
 /// ## Errors
 /// `Unavailable` when the OS source fails.
-fn secure_int() -> Result[Int, RandError] effects { rand } {
+fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_int_intrinsic()
 }
 
@@ -183,6 +183,6 @@ fn secure_int() -> Result[Int, RandError] effects { rand } {
 /// ## Errors
 /// `InvalidInput` when `max_exclusive <= min_inclusive`, `Unavailable` when the
 /// OS source fails.
-fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } {
+fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_range_intrinsic(min_inclusive, max_exclusive)
 }

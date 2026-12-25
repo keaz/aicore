@@ -20,7 +20,7 @@ struct Name {
 }
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 // E1360: the value and its copy would both end the lease
@@ -30,7 +30,7 @@ struct Lease {
 }
 
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_int(self.id);
     }
 }

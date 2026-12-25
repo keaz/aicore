@@ -1914,11 +1914,8 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
     assert_eq!(synth_json["phase"], "synthesize");
     assert_eq!(synth_json["source_kind"], "spec");
     assert_eq!(synth_json["target"], "validate_user");
-    assert!(synth_json["notes"]
-        .as_array()
-        .expect("notes")
-        .iter()
-        .any(|note| note.as_str().unwrap_or_default().contains("capability")));
+    // The author of the spec decides about capabilities, so the tool adds none.
+    assert!(!synth_json["notes"].to_string().contains("capabilit"));
 
     let second = run_aic_in_dir(
         project.path(),
@@ -1949,7 +1946,7 @@ fn synthesize_command_emits_spec_first_artifacts_and_runnable_fixture() {
         function_content.contains("fn validate_user(user: User) -> Result[Bool, ValidationError]")
     );
     assert!(function_content.contains("effects { io }"));
-    assert!(function_content.contains("capabilities { io }"));
+    assert!(!function_content.contains("capabilities"));
     assert!(function_content.contains("Ok(false)"));
     fs::create_dir_all(project.path().join("src/generated")).expect("mkdir generated src");
     fs::write(

@@ -39,13 +39,14 @@ fn charge(order: Order) -> Int effects { payment } capabilities { payment } {
     order * 10
 }
 
-fn handle(handler: Handler, order: Order) -> Int effects { io, payment } capabilities { io, payment } {
+fn handle(handler: Handler, order: Order) -> Int effects { io, payment } capabilities { payment } {
     let run = handler.run;
     run(order)
 }
 
-/// Only returns a function that prints, so it has no effect itself.
-fn logger(prefix: Int) -> (Fn(Int) -> Int effects { io }) {
+/// Only returns a function that prints, so it has no effect itself. It makes that function,
+/// so it needs the capability, and `handle` does not.
+fn logger(prefix: Int) -> (Fn(Int) -> Int effects { io }) capabilities { io } {
     |x| { print_int(prefix + x); x }
 }
 

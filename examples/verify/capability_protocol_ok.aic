@@ -14,7 +14,8 @@ fn read_once(path: String) -> Int effects { fs } capabilities { fs } {
     0
 }
 
-fn check_handles(tcp: TcpStream, udp: UdpSocket, child: ProcHandle) -> Int effects { net, proc } capabilities { net, proc } {
+// It works only on the handles that it gets, so it needs no `capabilities`.
+fn check_handles(tcp: TcpStream, udp: UdpSocket, child: ProcHandle) -> Int effects { net, proc } {
     let _alive = proc.is_running(child);
     let _waited = proc.wait(child);
     let _tcp_closed = net.tcp_close(tcp);

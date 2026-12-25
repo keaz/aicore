@@ -619,7 +619,7 @@ fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
+fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
     let raw = aic_tls_connect_addr_intrinsic(
         addr,
         config.verify_server,
@@ -988,7 +988,7 @@ fn tls_async_wait_many_int(
     if timeout_ms < 0 || ops.len == 0 {
         Err(ProtocolError())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = TlsAsyncIntSelection { index: 0, value: 0 };
         let mut failed = false;
@@ -1021,11 +1021,11 @@ fn tls_async_wait_many_int(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = tls_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -1079,7 +1079,7 @@ fn tls_async_wait_many_string(
     if timeout_ms < 0 || ops.len == 0 {
         Err(ProtocolError())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = TlsAsyncStringSelection { index: 0, payload: empty() };
         let mut failed = false;
@@ -1112,11 +1112,11 @@ fn tls_async_wait_many_string(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = tls_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -1310,7 +1310,7 @@ fn tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } {
+fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_tls_async_shutdown_intrinsic()
 }
 
@@ -1326,12 +1326,12 @@ fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency } {
+fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_tls_async_pressure_intrinsic()
 }
 
 /// `tls_async_runtime_pressure_u32` in `std.tls`.
-fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency } {
+fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     match tls_async_runtime_pressure() {
         Err(err) => Err(err),
         Ok(pressure) => match tls_int_to_u32(pressure.active_ops) {
@@ -1593,7 +1593,7 @@ fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: 
         let mut failed = false;
         let mut failure: TlsError = tls_io_error();
         while remaining > 0 && !failed {
-            let timeout_ms = remaining_ms(deadline_ms);
+            let timeout_ms = own_time_left(deadline_ms);
             if timeout_ms <= 0 {
                 failed = true;
                 failure = tls_io_error();
@@ -1658,7 +1658,7 @@ fn tls_recv_exact_deadline_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline(stream, expected_bytes, deadline_ms)
 }
 
@@ -1668,7 +1668,7 @@ fn tls_recv_exact_u32(
     expected_bytes: TlsByteCountU32,
     timeout_ms: Int,
 ) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
@@ -1722,7 +1722,7 @@ fn tls_recv_framed_deadline_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tls_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
 }
 
@@ -1732,7 +1732,7 @@ fn tls_recv_framed_u32(
     max_frame_bytes: TlsFrameLengthU32,
     timeout_ms: Int,
 ) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tls_recv_framed_deadline_u32(stream, max_frame_bytes, deadline_ms)
 }
 

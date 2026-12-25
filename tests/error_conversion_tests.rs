@@ -250,7 +250,7 @@ fn an_early_exit_runs_drops_and_checks_ensures() {
             r##"
 import std.io;
 import std.traits;
-trait Drop[T] {{ fn drop(self: T) -> () effects {{ io }}; }}
+trait Drop[T] {{ fn drop(self: T) -> () effects {{ io }} capabilities {{ io }}; }}
 struct Handle {{ id: Int }}
 impl Drop[Handle] {{
     fn drop(self: Handle) -> () effects {{ io }} capabilities {{ io }} {{ println_str(f"drop {{self.id}}") }}
@@ -535,7 +535,7 @@ fn an_early_exit_without_a_conversion_checks_ensures() {
             r##"
 import std.io;
 import std.string;
-trait Drop[T] {{ fn drop(self: T) -> () effects {{ io }}; }}
+trait Drop[T] {{ fn drop(self: T) -> () effects {{ io }} capabilities {{ io }}; }}
 struct Own {{ id: Int }}
 impl Drop[Own] {{
     fn drop(self: Own) -> () effects {{ io }} capabilities {{ io }} {{ println_str(f"drop {{self.id}}") }}

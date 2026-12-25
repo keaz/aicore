@@ -110,7 +110,7 @@ import std.io;
 import std.json;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Guard { id: Int }
 impl Drop[Guard] {
     fn drop(self: Guard) -> () effects { io } capabilities { io } { println_str(f"drop {self.id}"); }

@@ -609,14 +609,14 @@ const JOBS: &str = r#"
 import std.io;
 
 trait Job[T] {
-    fn run(self: T) -> Int effects { fs, io };
+    fn run(self: T) -> Int effects { fs, io } capabilities { fs, io };
     fn twice(self: T) -> Int effects { fs, io } capabilities { fs, io } { self.run() * 2 }
 }
-trait Task { fn go(self) -> Int effects { fs, io }; }
+trait Task { fn go(self) -> Int effects { fs, io } capabilities { fs, io }; }
 struct Fixed { n: Int }
 struct Loud { n: Int }
 impl Job[Fixed] { fn run(self: Fixed) -> Int { self.n } }
-impl Job[Loud] { fn run(self: Loud) -> Int effects { io } { println_int(self.n); self.n } }
+impl Job[Loud] { fn run(self: Loud) -> Int effects { io } capabilities { io } { println_int(self.n); self.n } }
 impl Task[Fixed] { fn go(self) -> Int { self.n + 1 } }
 "#;
 

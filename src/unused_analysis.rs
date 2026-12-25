@@ -1,4 +1,4 @@
-//! Warnings for imports, functions, effects and variables that nothing uses
+//! Warnings for imports, functions, effects, capabilities and variables that nothing uses
 //! (`--warn-unused`).
 //!
 //! The rule of the compiler (`crate::type_names`) says what a name stands for,
@@ -26,6 +26,7 @@ const UNUSED_IMPORT_CODE: &str = "E6004";
 const UNUSED_FUNCTION_CODE: &str = "E6005";
 const UNUSED_VARIABLE_CODE: &str = "E6006";
 const UNUSED_EFFECT_CODE: &str = "E2024";
+const UNUSED_CAPABILITY_CODE: &str = "E2030";
 
 /// The warnings for the entry file of a program, whose text is `source`. A
 /// program with errors has none, because an error can hide a use. `options` are
@@ -50,6 +51,7 @@ pub fn analyze_unused_warnings(
     let mut diagnostics = unused_imports(front, options, &written, &uses, source);
     diagnostics.extend(unused_functions(front, &uses));
     diagnostics.extend(unused_effects(front, &uses));
+    diagnostics.extend(unused_capabilities(front, &uses, source));
     let labels = labels_of_arguments(front, &uses.functions);
     for (index, item) in front.ast.items.iter().enumerate() {
         if uses.names.module_of(index) != uses.names.module() {
@@ -177,6 +179,76 @@ fn unused_effects(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {
         );
     }
     diagnostics
+}
+
+/// The names in a `capabilities` clause that the body does not need. A method in a trait
+/// allows them to every `impl`, and with the clause for a declared effect the author says
+/// that the function itself does the work, so both stay.
+fn unused_capabilities(front: &FrontendOutput, uses: &Uses, source: &str) -> Vec<Diagnostic> {
+    let own = front.ir.items.iter().enumerate();
+    let own = own.filter(|(index, _)| uses.names.module_of(*index) == uses.names.module());
+    let functions = own.flat_map(|(_, item)| match item {
+        ir::Item::Function(func) => std::slice::from_ref(func),
+        ir::Item::Impl(def) => def.methods.as_slice(),
+        _ => &[],
+    });
+    let written = functions.filter(|func| func.default_method.is_none() && !func.is_intrinsic);
+    let mut diagnostics = Vec::new();
+    for func in written {
+        let needed = front.typecheck.capability_usage.get(&func.symbol);
+        let is_unused = |name: &&String| {
+            KNOWN_EFFECTS.contains(&name.as_str())
+                && needed.is_none_or(|needed| !needed.contains_key(*name))
+        };
+        let unused: Vec<&String> = func.capabilities.iter().filter(is_unused).collect();
+        if unused.is_empty() {
+            continue;
+        }
+        let names: Vec<_> = unused.iter().map(|name| format!("'{name}'")).collect();
+        let (noun, names) = match names.len() {
+            1 => ("capability", names[0].clone()),
+            _ => ("capabilities", names.join(", ")),
+        };
+        let warning = Diagnostic::warning(
+            UNUSED_CAPABILITY_CODE,
+            format!("function '{}' does not need the {noun} {names}", func.name),
+            &front.file,
+            func.span,
+        )
+        .with_help(
+            "`capabilities { .. }` names what the function uses without a value for it; `effects { .. }` stays as it is",
+        );
+        let fix = clause_without(source, func, &unused);
+        diagnostics.push(match fix {
+            Some(fix) => warning.with_fix(fix),
+            None => warning,
+        });
+    }
+    diagnostics
+}
+
+/// The edit that takes the names out of the clause, or the clause out of the signature.
+fn clause_without(source: &str, func: &ir::Function, unused: &[&String]) -> Option<SuggestedFix> {
+    let start = func.span.start;
+    let signature = source.get(start..func.body.span.start)?;
+    let (from, to) = crate::typecheck::capabilities_clause(signature)?;
+    let clause = &signature[from..to];
+    // The written names, because the declared ones can have a path.
+    let (_, names) = clause.split_once('{')?;
+    let names = names.trim_end_matches('}').split(',').map(str::trim);
+    let names: Vec<_> = names
+        .filter(|name| !name.is_empty() && !unused.iter().any(|it| it == name))
+        .collect();
+    let (from, replacement) = match names.is_empty() {
+        true => (signature[..from].trim_end().len(), String::new()),
+        false => (from, format!("capabilities {{ {} }}", names.join(", "))),
+    };
+    Some(SuggestedFix {
+        message: format!("take what '{}' does not need out of its clause", func.name),
+        replacement: Some(replacement),
+        start: Some(start + from),
+        end: Some(start + to),
+    })
 }
 
 fn unused_functions(front: &FrontendOutput, uses: &Uses) -> Vec<Diagnostic> {

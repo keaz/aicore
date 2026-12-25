@@ -462,8 +462,13 @@ impl Checker<'_> {
                 self.record_indirect_use(key, IndirectUseKind::Implicit);
                 continue;
             }
-            let effects = self.fn_sig_for_key(&key).map(|sig| sig.effects.clone());
+            let sig = self.fn_sig_for_key(&key);
+            let symbol = sig.and_then(|sig| sig.symbol);
+            let effects = sig.map(|sig| sig.effects.clone());
             self.record_call_edge(&key, &effects.unwrap_or_default(), false, span);
+            if let Some(symbol) = symbol {
+                self.use_capabilities_of(symbol, span);
+            }
             if self.total_active() {
                 self.check_total_core_method(method, span);
             }

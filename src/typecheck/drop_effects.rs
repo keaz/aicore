@@ -81,6 +81,7 @@ pub fn add_drop_effects(
         );
         output.function_effect_usage = second.function_effect_usage;
         output.function_effect_reasons = second.function_effect_reasons;
+        output.capability_usage = second.capability_usage;
         output.call_graph = second.call_graph;
         output.types_with_effects.extend(second.types_with_effects);
     }
@@ -92,6 +93,7 @@ pub fn add_drop_effects(
 pub(crate) struct FirstCheck {
     calls: BTreeMap<String, Vec<CallEdge>>,
     effects: BTreeMap<String, Effects>,
+    capability_uses: BTreeMap<ir::SymbolId, Vec<capabilities::Use>>,
     match_arm_panic_sites: BTreeMap<String, Vec<(String, String, Span)>>,
     /// The functions that the program uses as values, and where.
     value_uses: BTreeSet<(ir::SymbolId, String)>,
@@ -101,7 +103,8 @@ pub(crate) struct FirstCheck {
 }
 
 impl DropEffects {
-    /// Whether all functions and closures have the effects of the `drop` methods in them.
+    /// Whether all functions and closures have the effects of the `drop` methods in them,
+    /// and the functions their capabilities.
     fn are_declared(&self, program: &ir::Program, checked: &TypecheckOutput) -> bool {
         let has_all = |effects: &dyn Fn(&String) -> bool, points: &[DropPoint]| {
             let mut found = points.iter().flat_map(|point| &point.effects);
@@ -117,8 +120,17 @@ impl DropEffects {
                 let in_body = self.functions.get(&func.symbol);
                 let as_value = self.values.get(&func.symbol);
                 let is_declared = |effect: &String| func.effects.contains(effect);
+                let closures = self.around_closures.get(&func.symbol).into_iter().flatten();
+                let closures = closures.filter_map(|closure| self.closures.get(closure));
+                let all = in_body
+                    .into_iter()
+                    .chain(as_value)
+                    .chain(closures)
+                    .flatten();
+                let mut capabilities = all.flat_map(|point| &point.capabilities);
                 in_body.is_none_or(|points| !func.is_total && has_all(&is_declared, points))
                     && as_value.is_none_or(|points| has_all(&is_declared, points))
+                    && capabilities.all(|it| func.capabilities.contains(it))
             })
     }
 }
@@ -166,9 +178,20 @@ impl FirstCheck {
             }
             let key = key_of(func);
             let closures = closures.into_iter().flatten();
-            let in_closures = closures.filter_map(|closure| drops.closures.get(closure));
+            let in_closures: Vec<_> = closures
+                .filter_map(|closure| drops.closures.get(closure))
+                .flatten()
+                .collect();
+            let capabilities = output.capability_usage.entry(func.symbol).or_default();
+            let points = in_closures.iter().copied();
+            for point in points.chain(in_body.into_iter().flatten()) {
+                for capability in &point.capabilities {
+                    let way = || vec![key.clone(), key_of_drop(point)];
+                    capabilities.entry(capability.clone()).or_insert_with(way);
+                }
+            }
             let calls = output.call_graph.entry(key.clone()).or_default();
-            calls.extend(in_closures.flatten().map(key_of_drop));
+            calls.extend(in_closures.into_iter().map(key_of_drop));
             calls.extend(in_body.into_iter().flatten().map(key_of_drop));
             calls.sort();
             calls.dedup();
@@ -223,6 +246,7 @@ impl Checker<'_> {
             let mut first = FirstCheck {
                 calls: self.call_graph.clone(),
                 effects: self.effect_usage.clone(),
+                capability_uses: self.capability_uses.clone(),
                 value_uses: std::mem::take(&mut self.drops.value_uses),
                 ..FirstCheck::default()
             };
@@ -268,7 +292,11 @@ impl Checker<'_> {
                 .or_default()
                 .extend(calls);
             let mut effects = first.effects.remove(&key).unwrap_or_default();
+            let uses = first.capability_uses.remove(&func.symbol);
+            self.capability_uses
+                .insert(func.symbol, uses.unwrap_or_default());
             let previous = self.current_function.replace(key.clone());
+            self.current_symbol = Some(func.symbol);
             let points = self.drops.effects.functions.remove(&func.symbol);
             for point in points.into_iter().flatten() {
                 self.record_drop(&point);
@@ -348,6 +376,7 @@ impl Checker<'_> {
         for mut point in points.cloned().into_iter().flatten() {
             effects.extend(point.effects.iter().cloned());
             point.span = span;
+            self.use_capabilities_of_drop(&point);
             self.drops.in_closures.push(point);
         }
         effects
@@ -404,6 +433,7 @@ impl Checker<'_> {
         let module = module.map_or("<root>", String::as_str);
         let key = Self::qualified_function_key(module, &point.name);
         self.record_call_edge(&key, &point.effects, false, point.span);
+        self.use_capabilities_of_drop(point);
     }
 
     fn report_drop(&mut self, func: &ir::Function, point: &DropPoint, missing: &Effects) {

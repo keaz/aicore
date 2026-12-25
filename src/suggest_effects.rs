@@ -5,8 +5,7 @@ use serde::Serialize;
 use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::driver::FrontendOutput;
 use crate::effect_names::EffectIndex;
-use crate::effects::{is_control_effect, order};
-use crate::fn_effects::is_variable;
+use crate::effects::order;
 use crate::ir;
 use crate::type_names::shown_string;
 use crate::typecheck::ROOT_MODULE;
@@ -73,11 +72,11 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             .iter()
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
-        // `panic` and `diverge` grant no authority: `capabilities { panic }` is `E2007`. An
-        // effect variable is no capability either (`E2019`).
-        let required_capabilities = (required.iter())
-            .filter(|effect| !is_control_effect(effect) && !is_variable(effect))
-            .cloned()
+        // A function that works on a value that it gets needs no capability.
+        let needed = front.typecheck.capability_usage.get(&function.symbol);
+        let required_capabilities = needed
+            .into_iter()
+            .flat_map(|needed| needed.keys().cloned())
             .collect::<std::collections::BTreeSet<_>>();
         let missing_capabilities = required_capabilities
             .difference(&current_capabilities)
@@ -89,7 +88,9 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
 
         let own = module.as_deref().unwrap_or(ROOT_MODULE);
         let imports = front.resolution.module_imports.get(own);
-        let all = (current.iter().chain(&required)).chain(&current_capabilities);
+        let all = (current.iter().chain(&required))
+            .chain(&current_capabilities)
+            .chain(&required_capabilities);
         let names = effect_index.names_in(all, own, imports.unwrap_or(&front.resolution.imports));
         let name_of = |effect: &String| shown_string(names.written[effect].clone());
         let written = |effects: Vec<String>| -> Vec<String> {
@@ -124,8 +125,8 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
         let capability_reason = required_capabilities
             .iter()
             .map(|capability| {
-                let chain = reasons_for_function
-                    .and_then(|by_effect| by_effect.get(capability))
+                let chain = needed
+                    .and_then(|by_capability| by_capability.get(capability))
                     .cloned()
                     .unwrap_or_else(|| vec![function.name.clone()]);
                 (
@@ -269,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             middle.capability_reason.get("io").map(String::as_str),
-            Some("middle -> leaf")
+            Some("middle -> leaf -> print_int")
         );
 
         let top = first
@@ -289,7 +290,7 @@ mod tests {
         );
         assert_eq!(
             top.capability_reason.get("io").map(String::as_str),
-            Some("top -> middle -> leaf")
+            Some("top -> middle -> leaf -> print_int")
         );
     }
 

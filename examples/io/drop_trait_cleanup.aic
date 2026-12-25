@@ -3,7 +3,7 @@ import std.fs;
 import std.string;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { fs };
+    fn drop(self: T) -> () effects { fs } capabilities { fs };
 }
 
 struct AuditDrop {

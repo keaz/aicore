@@ -21,7 +21,7 @@ const MAX_REQUEST_BYTES: Int = 4096;
 const TIMEOUT_MS: Int = 5000;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Session {
@@ -29,7 +29,7 @@ struct Session {
 }
 
 impl Drop[Session] {
-    fn drop(self: Session) -> () effects { io } {
+    fn drop(self: Session) -> () effects { io } capabilities { io } {
         if self.people == 0 {
             println_str("close 0");
         };
@@ -45,7 +45,7 @@ fn share(request: Request) -> ResponseView effects { io } capabilities { io } {
 
 // One client after the other. A real server gives each connection to a task, see
 // `benchmarks/memory/soak_server.aic`.
-fn serve(listener: TcpListener, connections: Int) -> Int effects { io, net } capabilities { io, net } {
+fn serve(listener: TcpListener, connections: Int) -> Int effects { io, net } capabilities { io } {
     let mut answered = 0;
     for _ in 0..connections {
         let Ok(connection) = accept(listener, TIMEOUT_MS) else { break; };
@@ -57,7 +57,7 @@ fn serve(listener: TcpListener, connections: Int) -> Int effects { io, net } cap
     answered
 }
 
-fn get(connection: TcpStream, path: String) -> Result[String, NetError] effects { net } capabilities { net } {
+fn get(connection: TcpStream, path: String) -> Result[String, NetError] effects { net } {
     tcp_send(connection, bytes.from_string(f"GET {path} HTTP/1.1\r\nhost: localhost\r\n\r\n"))?;
     Ok(bytes.to_string_lossy(tcp_recv(connection, 4096, TIMEOUT_MS)?))
 }

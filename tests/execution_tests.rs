@@ -5196,7 +5196,7 @@ import std.fs;
 import std.string;
 
 trait Drop[T] {
-    fn drop(self) -> () effects { fs };
+    fn drop(self) -> () effects { fs } capabilities { fs };
 }
 
 struct AuditDrop {
@@ -24835,13 +24835,13 @@ import std.map;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Noisy { name: String }
 
 impl Drop[Noisy] {
-    fn drop(self: Noisy) -> () effects { io } {
+    fn drop(self: Noisy) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.name}");
     }
 }
@@ -24849,7 +24849,7 @@ impl Drop[Noisy] {
 struct Holder { item: Noisy }
 
 impl Drop[Holder] {
-    fn drop(self: Holder) -> () effects { io } {
+    fn drop(self: Holder) -> () effects { io } capabilities { io } {
         println_str(f"drop holder of {self.item.name}");
     }
 }

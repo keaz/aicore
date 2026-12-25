@@ -24,10 +24,10 @@ import std.string;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 struct Lease { id: Int }
 impl Drop[Lease] {
-    fn drop(self: Lease) -> () effects { io } {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
         println_str(f"drop {self.id}");
         if self.id >= 900 { let _ = fail(self.id); };
     }
@@ -190,7 +190,7 @@ impl Hold { fn set(&mut self, v: Vec[Node], n: Int) -> Int { self.nodes = v; fai
 fn set(h: RefMut[Hold], v: Vec[Node]) -> Int { h.set(v, 1) }
 struct Both { hold: Box[Hold], nodes: Vec[Node] }
 impl Drop[Both] {
-    fn drop(self: Both) -> () effects { io } {
+    fn drop(self: Both) -> () effects { io } capabilities { io } {
         let more = vec.push(self.nodes, Node { id: 2, up: [self.hold] });
         println_str(f"drop {self.nodes.len} {more.len}");
     }
@@ -521,7 +521,7 @@ fn a_drop_method_that_reads_a_place_without_a_value_ends_the_process() {
 struct Inner { cell: Box[Int], text: String }
 struct Outer { inner: Inner }
 impl Drop[Outer] {
-    fn drop(self: Outer) -> () effects { io } {
+    fn drop(self: Outer) -> () effects { io } capabilities { io } {
         println_str(f"text '{self.inner.text}'");
         println_int(*self.inner.cell);
     }

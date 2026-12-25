@@ -512,7 +512,7 @@ intrinsic fn aic_fs_async_pressure_intrinsic() -> Result[FsAsyncRuntimePressure,
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn exists(path: String) -> Bool effects { fs } {
+fn exists(path: String) -> Bool effects { fs } capabilities { fs } {
     aic_fs_exists_intrinsic(path)
 }
 
@@ -528,7 +528,7 @@ fn exists(path: String) -> Bool effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_text(path: String) -> Result[String, FsError] effects { fs } {
+fn read_text(path: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_read_text_intrinsic(path)
 }
 
@@ -544,7 +544,7 @@ fn read_text(path: String) -> Result[String, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } {
+fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_write_text_intrinsic(path, content)
 }
 
@@ -560,7 +560,7 @@ fn write_text(path: String, content: String) -> Result[Bool, FsError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } {
+fn append_text(path: String, content: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_append_text_intrinsic(path, content)
 }
 
@@ -576,7 +576,7 @@ fn append_text(path: String, content: String) -> Result[Bool, FsError] effects {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } {
+fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_copy_intrinsic(from_path, to_path)
 }
 
@@ -592,7 +592,7 @@ fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { f
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } {
+fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_move_intrinsic(from_path, to_path)
 }
 
@@ -608,7 +608,7 @@ fn move(from_path: String, to_path: String) -> Result[Bool, FsError] effects { f
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn delete(path: String) -> Result[Bool, FsError] effects { fs } {
+fn delete(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_delete_intrinsic(path)
 }
 
@@ -624,7 +624,7 @@ fn delete(path: String) -> Result[Bool, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } {
+fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } capabilities { fs } {
     aic_fs_metadata_intrinsic(path)
 }
 
@@ -640,7 +640,7 @@ fn metadata(path: String) -> Result[FsMetadata, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } {
+fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs } {
     aic_fs_walk_dir_intrinsic(path)
 }
 
@@ -656,7 +656,7 @@ fn walk_dir(path: String) -> Result[Vec[String], FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } {
+fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_temp_file_intrinsic(prefix)
 }
 
@@ -672,7 +672,7 @@ fn temp_file(prefix: String) -> Result[String, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } {
+fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_temp_dir_intrinsic(prefix)
 }
 
@@ -688,7 +688,7 @@ fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } {
+fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } capabilities { fs } {
     let raw = aic_fs_read_bytes_intrinsic(path);
     match raw {
         Ok(data) => Ok(Bytes { data: data }),
@@ -708,7 +708,7 @@ fn read_bytes(path: String) -> Result[Bytes, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } {
+fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_write_bytes_intrinsic(path, content.data)
 }
 
@@ -724,7 +724,7 @@ fn write_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } {
+fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_append_bytes_intrinsic(path, content.data)
 }
 
@@ -734,7 +734,7 @@ fn append_bytes(path: String, content: Bytes) -> Result[Bool, FsError] effects {
 /// `spawn_read_text` in `std.fs`.
 fn spawn_read_text(
     path: String,
-) -> Result[Task[Result[String, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[String, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.read_text", || -> Result[String, FsError] {
         read_text(path)
     })
@@ -744,7 +744,7 @@ fn spawn_read_text(
 fn spawn_write_text(
     path: String,
     content: String,
-) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.write_text", || -> Result[Bool, FsError] {
         write_text(path, content)
     })
@@ -754,7 +754,7 @@ fn spawn_write_text(
 fn spawn_append_text(
     path: String,
     content: String,
-) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.append_text", || -> Result[Bool, FsError] {
         append_text(path, content)
     })
@@ -763,7 +763,7 @@ fn spawn_append_text(
 /// `spawn_read_bytes` in `std.fs`.
 fn spawn_read_bytes(
     path: String,
-) -> Result[Task[Result[Bytes, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[Bytes, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.read_bytes", || -> Result[Bytes, FsError] {
         read_bytes(path)
     })
@@ -773,7 +773,7 @@ fn spawn_read_bytes(
 fn spawn_write_bytes(
     path: String,
     content: Bytes,
-) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.write_bytes", || -> Result[Bool, FsError] {
         write_bytes(path, content)
     })
@@ -783,7 +783,7 @@ fn spawn_write_bytes(
 fn spawn_append_bytes(
     path: String,
     content: Bytes,
-) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } {
+) -> Result[Task[Result[Bool, FsError]], ConcurrencyError] effects { fs, concurrency } capabilities { concurrency, fs } {
     concurrent.aic_conc_spawn_fn_named_intrinsic("fs.append_bytes", || -> Result[Bool, FsError] {
         append_bytes(path, content)
     })
@@ -912,7 +912,7 @@ fn fs_async_wait_bool_task(
     if timeout_ms < 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let task_handle = task.handle;
         let mut done = false;
         let mut value: Option[Bool] = None();
@@ -927,11 +927,11 @@ fn fs_async_wait_bool_task(
                     } else {
                         ()
                     },
-                    None => if remaining_ms(deadline_ms) <= 0 {
+                    None => if own_time_left(deadline_ms) <= 0 {
                         done = true;
                         failure = Some(fs_timeout_error());
                     } else {
-                        sleep_ms(1);
+                        own_pause();
                     },
                 },
                 Err(err) => if true {
@@ -964,7 +964,7 @@ fn fs_async_wait_text_task(
     if timeout_ms < 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let task_handle = task.handle;
         let mut done = false;
         let mut value: Option[String] = None();
@@ -979,11 +979,11 @@ fn fs_async_wait_text_task(
                     } else {
                         ()
                     },
-                    None => if remaining_ms(deadline_ms) <= 0 {
+                    None => if own_time_left(deadline_ms) <= 0 {
                         done = true;
                         failure = Some(fs_timeout_error());
                     } else {
-                        sleep_ms(1);
+                        own_pause();
                     },
                 },
                 Err(err) => if true {
@@ -1016,7 +1016,7 @@ fn fs_async_wait_bytes_task(
     if timeout_ms < 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let task_handle = task.handle;
         let mut done = false;
         let mut value: Option[Bytes] = None();
@@ -1031,11 +1031,11 @@ fn fs_async_wait_bytes_task(
                     } else {
                         ()
                     },
-                    None => if remaining_ms(deadline_ms) <= 0 {
+                    None => if own_time_left(deadline_ms) <= 0 {
                         done = true;
                         failure = Some(fs_timeout_error());
                     } else {
-                        sleep_ms(1);
+                        own_pause();
                     },
                 },
                 Err(err) => if true {
@@ -1060,7 +1060,7 @@ fn fs_async_wait_bytes_task(
 /// `async_read_text_submit` in `std.fs`.
 fn async_read_text_submit(
     path: String,
-) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsTextOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_read_text(path) {
@@ -1080,7 +1080,7 @@ fn async_read_text_submit(
 fn async_write_text_submit(
     path: String,
     content: String,
-) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_write_text(path, content) {
@@ -1100,7 +1100,7 @@ fn async_write_text_submit(
 fn async_append_text_submit(
     path: String,
     content: String,
-) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_append_text(path, content) {
@@ -1119,7 +1119,7 @@ fn async_append_text_submit(
 /// `async_read_bytes_submit` in `std.fs`.
 fn async_read_bytes_submit(
     path: String,
-) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsBytesOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_read_bytes(path) {
@@ -1139,7 +1139,7 @@ fn async_read_bytes_submit(
 fn async_write_bytes_submit(
     path: String,
     content: Bytes,
-) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_write_bytes(path, content) {
@@ -1159,7 +1159,7 @@ fn async_write_bytes_submit(
 fn async_append_bytes_submit(
     path: String,
     content: Bytes,
-) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } {
+) -> Result[AsyncFsBoolOp, FsError] effects { fs, concurrency } capabilities { concurrency, fs } {
     match aic_fs_async_submit_allowed_intrinsic() {
         Ok(allowed) => if allowed {
             match spawn_append_bytes(path, content) {
@@ -1246,7 +1246,7 @@ fn async_wait_many_bool(
     if timeout_ms < 0 || ops.len == 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = FsAsyncBoolSelection { index: 0, value: false };
         let mut failed = false;
@@ -1279,11 +1279,11 @@ fn async_wait_many_bool(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = fs_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -1306,7 +1306,7 @@ fn async_wait_many_text(
     if timeout_ms < 0 || ops.len == 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = FsAsyncTextSelection { index: 0, text: "" };
         let mut failed = false;
@@ -1339,11 +1339,11 @@ fn async_wait_many_text(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = fs_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -1366,7 +1366,7 @@ fn async_wait_many_bytes(
     if timeout_ms < 0 || ops.len == 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = FsAsyncBytesSelection { index: 0, payload: empty() };
         let mut failed = false;
@@ -1399,11 +1399,11 @@ fn async_wait_many_bytes(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = fs_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -1449,17 +1449,17 @@ fn async_wait_any_bytes(
 }
 
 /// `async_shutdown` in `std.fs`.
-fn async_shutdown() -> Result[Bool, FsError] effects { concurrency } {
+fn async_shutdown() -> Result[Bool, FsError] effects { concurrency } capabilities { concurrency } {
     aic_fs_async_shutdown_intrinsic()
 }
 
 /// `async_runtime_pressure` in `std.fs`.
-fn async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency } {
+fn async_runtime_pressure() -> Result[FsAsyncRuntimePressure, FsError] effects { concurrency } capabilities { concurrency } {
     aic_fs_async_pressure_intrinsic()
 }
 
 /// `async_read_text` in `std.fs`.
-fn async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] effects { fs, concurrency, time } {
+fn async_read_text(path: String, timeout_ms: Int) -> Result[String, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_read_text_submit(path) {
         Ok(op) => async_wait_text(op, timeout_ms),
         Err(err) => Err(err),
@@ -1471,7 +1471,7 @@ fn async_write_text(
     path: String,
     content: String,
     timeout_ms: Int,
-) -> Result[Bool, FsError] effects { fs, concurrency, time } {
+) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_write_text_submit(path, content) {
         Ok(op) => async_wait_bool(op, timeout_ms),
         Err(err) => Err(err),
@@ -1483,7 +1483,7 @@ fn async_append_text(
     path: String,
     content: String,
     timeout_ms: Int,
-) -> Result[Bool, FsError] effects { fs, concurrency, time } {
+) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_append_text_submit(path, content) {
         Ok(op) => async_wait_bool(op, timeout_ms),
         Err(err) => Err(err),
@@ -1491,7 +1491,7 @@ fn async_append_text(
 }
 
 /// `async_read_bytes` in `std.fs`.
-fn async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] effects { fs, concurrency, time } {
+fn async_read_bytes(path: String, timeout_ms: Int) -> Result[Bytes, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_read_bytes_submit(path) {
         Ok(op) => async_wait_bytes(op, timeout_ms),
         Err(err) => Err(err),
@@ -1503,7 +1503,7 @@ fn async_write_bytes(
     path: String,
     content: Bytes,
     timeout_ms: Int,
-) -> Result[Bool, FsError] effects { fs, concurrency, time } {
+) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_write_bytes_submit(path, content) {
         Ok(op) => async_wait_bool(op, timeout_ms),
         Err(err) => Err(err),
@@ -1515,7 +1515,7 @@ fn async_append_bytes(
     path: String,
     content: Bytes,
     timeout_ms: Int,
-) -> Result[Bool, FsError] effects { fs, concurrency, time } {
+) -> Result[Bool, FsError] effects { fs, concurrency, time } capabilities { concurrency, fs } {
     match async_append_bytes_submit(path, content) {
         Ok(op) => async_wait_bool(op, timeout_ms),
         Err(err) => Err(err),
@@ -1534,7 +1534,7 @@ fn async_append_bytes(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } {
+fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_read_intrinsic(path)
 }
 
@@ -1550,7 +1550,7 @@ fn open_read(path: String) -> Result[FileHandle, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } {
+fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_write_intrinsic(path)
 }
 
@@ -1566,7 +1566,7 @@ fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } {
+fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_append_intrinsic(path)
 }
 
@@ -1630,7 +1630,7 @@ fn file_close(file: FileHandle) -> Result[Bool, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } {
+fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_mkdir_intrinsic(path)
 }
 
@@ -1646,7 +1646,7 @@ fn mkdir(path: String) -> Result[Bool, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } {
+fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_mkdir_all_intrinsic(path)
 }
 
@@ -1662,7 +1662,7 @@ fn mkdir_all(path: String) -> Result[Bool, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } {
+fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_rmdir_intrinsic(path)
 }
 
@@ -1678,18 +1678,18 @@ fn rmdir(path: String) -> Result[Bool, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } {
+fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabilities { fs } {
     aic_fs_list_dir_intrinsic(path)
 }
 
 /// On Windows, creating symbolic links may require elevated privileges and can return
 /// PermissionDenied/Io when the OS denies the operation.
-fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } {
+fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_create_symlink_intrinsic(target_path, link_path)
 }
 
 /// On Windows, read_symlink is currently unsupported and returns Io.
-fn read_symlink(path: String) -> Result[String, FsError] effects { fs } {
+fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
     aic_fs_read_symlink_intrinsic(path)
 }
 
@@ -1705,6 +1705,6 @@ fn read_symlink(path: String) -> Result[String, FsError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } {
+fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_set_readonly_intrinsic(path, readonly)
 }

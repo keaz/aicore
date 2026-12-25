@@ -385,7 +385,7 @@ fn base64_decode(b64: String) -> Result[Bytes, CryptoError] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn random_bytes(count: Int) -> Bytes effects { rand } {
+fn random_bytes(count: Int) -> Bytes effects { rand } capabilities { rand } {
     Bytes {
         data: aic_crypto_random_bytes_intrinsic(count),
     }

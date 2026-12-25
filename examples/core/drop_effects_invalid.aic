@@ -6,7 +6,7 @@ import std.io;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 trait Named {
@@ -45,8 +45,8 @@ fn first() -> Lease {
 }
 
 fn renew(lease: Lease) -> Lease {
-    let mut current = lease;
-    current = Lease {id: 2}; // E2001: the old lease goes away
+    let mut current = Lease {id: 2};
+    current = lease; // E2001: the old lease goes away
     current
 }
 

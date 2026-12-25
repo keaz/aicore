@@ -253,7 +253,7 @@ intrinsic fn aic_http_server_header_intrinsic(resp: Response, name: String) -> O
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net } {
+fn listen(addr: String) -> Result[TcpListener, ServerError] effects { net } capabilities { net } {
     match aic_http_server_listen_intrinsic(addr) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
         Err(err) => Err(err),

@@ -1240,15 +1240,7 @@ fn default_pool_backoff_ms() -> Int {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn wait_backoff_tick() -> () effects { concurrency } {
-    match spawn_task(0, default_pool_backoff_ms()) {
-        Ok(t) => if true {
-            let _joined = join_task(t);
-            ()
-        } else {
-            ()
-        },
-        Err(_) => (),
-    }
+    own_delay(default_pool_backoff_ms())
 }
 
 /// `new_pool` in `std.pool`.
@@ -1270,7 +1262,7 @@ fn new_pool[T, effect E](
     create: Fn() -> Result[T, PoolError] effects { E },
     health_check: Fn(T) -> Bool effects { E },
     destroy: Fn(T) -> () effects { E },
-) -> Result[Pool[T], PoolError] effects { concurrency, E } {
+) -> Result[Pool[T], PoolError] effects { concurrency, E } capabilities { concurrency } {
     let cfg = normalized_config(config);
     let Ok(chans) = try_buffered_channel::[PoolRequest[T]](request_capacity(cfg)) else {
         return Err(ConnectionFailed());
@@ -1347,7 +1339,7 @@ fn acquire[T](pool: Pool[T]) -> Result[PooledConn[T], PoolError] effects { concu
     while !done {
         // Without a channel for the reply, for example because the runtime
         // channel table is full, do not send a request.
-        let Ok(reply_ch) = try_buffered_channel::[Result[PooledConn[T], PoolError]](1) else {
+        let Ok(reply_ch) = own_buffered_channel::[Result[PooledConn[T], PoolError]](1) else {
             return acquire_result_err(pool_closed_error());
         };
         let reply_tx = reply_ch.0;
@@ -1525,7 +1517,7 @@ fn pool_stats[T](pool: Pool[T]) -> PoolStats effects { concurrency } {
     let Some(link) = pool_link(pool) else {
         return pool_stats_none();
     };
-    let Ok(reply) = try_buffered_channel::[PoolStats](1) else {
+    let Ok(reply) = own_buffered_channel::[PoolStats](1) else {
         return pool_stats_none();
     };
     let stats_req: PoolRequest[T] = Stats(StatsReq {
@@ -1570,7 +1562,7 @@ fn close_pool[T](pool: Pool[T]) -> () effects { concurrency } {
     let Some(link) = pool_link(pool) else {
         return ();
     };
-    let reply: (Sender[Bool], Receiver[Bool]) = match try_buffered_channel::[Bool](1) {
+    let reply: (Sender[Bool], Receiver[Bool]) = match own_buffered_channel::[Bool](1) {
         Ok(ch) => ch,
         // The manager closes the pool also when nobody can get its answer.
         Err(_) => (Sender { handle: 0 }, Receiver { handle: 0 }),

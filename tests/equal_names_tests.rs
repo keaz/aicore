@@ -420,7 +420,7 @@ impl Page[Bag] { fn iter(self: Bag) -> Int { 9 } }
 impl Page[Tick] { fn iter(self: Tick) -> Int { 9 } }
 pub trait Turn[T] { fn next(self: T) -> Int; }
 impl Turn[Tick] { fn next(self: Tick) -> Int { 9 } }
-pub trait Bin[T] { fn drop(self: T) -> () effects { io }; }
+pub trait Bin[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 impl Bin[File] {
     fn drop(self: File) -> () effects { io } capabilities { io } { println_str("bin"); }
 }
@@ -439,7 +439,7 @@ impl Iterator[Tick] {
         IterStep { item: item, iter: Tick { n: self.n + 1 } }
     }
 }
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 impl Drop[File] {
     fn drop(self: File) -> () effects { io } capabilities { io } { println_str("drop"); }
 }

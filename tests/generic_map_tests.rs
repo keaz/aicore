@@ -22,7 +22,7 @@ import std.string;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
 // Few hashes for many keys, and no order.
 struct Tile { x: Int, name: String }
@@ -470,7 +470,7 @@ fn types_that_cannot_be_stored_have_a_diagnostic() {
             &["E1362 'Map[Int, Int]' cannot be a value of a `Map`", one_owner_help],
         ),
         (
-            "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { println_str(\"x\"); } }\nfn f(m: Map[Int, Vec[Lease]]) -> Int { 0 }",
+            "struct Lease { id: Int }\nimpl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(\"x\"); } }\nfn f(m: Map[Int, Vec[Lease]]) -> Int { 0 }",
             &["E1362", "because it holds 'Lease', which has one owner", one_owner_help],
         ),
         (

@@ -20,7 +20,7 @@ import std.iterator;
 //   close 1
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Ticket {
@@ -28,7 +28,7 @@ struct Ticket {
 }
 
 impl Drop[Ticket] {
-    fn drop(self: Ticket) -> () effects { io } {
+    fn drop(self: Ticket) -> () effects { io } capabilities { io } {
         println_str(f"close {self.id}");
     }
 }

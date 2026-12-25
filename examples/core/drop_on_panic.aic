@@ -20,7 +20,7 @@ import std.io;
 import std.vec;
 
 trait Drop[T] {
-    fn drop(self: T) -> () effects { io };
+    fn drop(self: T) -> () effects { io } capabilities { io };
 }
 
 struct Door {
@@ -28,7 +28,7 @@ struct Door {
 }
 
 impl Drop[Door] {
-    fn drop(self: Door) -> () effects { io } {
+    fn drop(self: Door) -> () effects { io } capabilities { io } {
         println_str(f"close {self.id}");
     }
 }

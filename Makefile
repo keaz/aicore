@@ -165,6 +165,7 @@ STD_AND_CLI_TESTS := \
 	json_types_tests \
 	generic_impl_tests \
 	user_effects_tests \
+	capability_tests \
 	drop_effects_tests \
 	function_effects_tests \
 	associated_items_tests \

@@ -787,7 +787,7 @@ intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } {
+fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
     match aic_net_tcp_listen_intrinsic(addr) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
         Err(err) => Err(err),
@@ -795,7 +795,7 @@ fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } {
 }
 
 /// `tcp_listen_host_port` in `std.net`.
-fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } {
+fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_listen(endpoint)
 }
@@ -855,7 +855,7 @@ fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetEr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } {
+fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     match aic_net_tcp_connect_intrinsic(addr, timeout_ms) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
         Err(err) => Err(err),
@@ -867,7 +867,7 @@ fn tcp_connect_host_port(
     host: String,
     port: NetPortU16,
     timeout_ms: Int,
-) -> Result[TcpStream, NetError] effects { net } {
+) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_connect(endpoint, timeout_ms)
 }
@@ -1180,7 +1180,7 @@ fn tcp_stream_recv_framed_u32(
     max_frame_bytes: FrameLengthU32,
     timeout_ms: Int,
 ) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_framed_deadline_u32(stream, max_frame_bytes, deadline_ms)
 }
 
@@ -1238,7 +1238,7 @@ fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadli
         let mut failed = false;
         let mut failure: NetError = net_io_error();
         while remaining > 0 && !failed {
-            let timeout_ms = remaining_ms(deadline_ms);
+            let timeout_ms = own_time_left(deadline_ms);
             if timeout_ms <= 0 {
                 failed = true;
                 failure = net_timeout_error();
@@ -1303,7 +1303,7 @@ fn tcp_stream_recv_exact_deadline_u32(
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
 }
 
@@ -1313,7 +1313,7 @@ fn tcp_stream_recv_exact_u32(
     expected_bytes: ByteCountU32,
     timeout_ms: Int,
 ) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
@@ -1354,7 +1354,7 @@ fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, dead
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
+    let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
 }
 
@@ -1976,7 +1976,7 @@ fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetEr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } {
+fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
     match aic_net_udp_bind_intrinsic(addr) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(UdpSocket { handle: handle })),
         Err(err) => Err(err),
@@ -1984,7 +1984,7 @@ fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } {
 }
 
 /// `udp_bind_host_port` in `std.net`.
-fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } {
+fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     udp_bind(endpoint)
 }
@@ -2017,7 +2017,7 @@ fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net }
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } {
+fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
     aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)
 }
 
@@ -2077,7 +2077,7 @@ fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn dns_lookup(host: String) -> Result[String, NetError] effects { net } {
+fn dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net } {
     aic_net_dns_lookup_intrinsic(host)
 }
 
@@ -2093,7 +2093,7 @@ fn dns_lookup(host: String) -> Result[String, NetError] effects { net } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } {
+fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net } {
     aic_net_dns_lookup_all_intrinsic(host)
 }
 
@@ -2109,7 +2109,7 @@ fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net }
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } {
+fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net } {
     aic_net_dns_reverse_intrinsic(addr)
 }
 
@@ -2309,7 +2309,7 @@ fn async_wait_many_int(
     if timeout_ms < 0 || ops.len == 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = AsyncIntSelection { index: 0, value: 0 };
         let mut failed = false;
@@ -2342,11 +2342,11 @@ fn async_wait_many_int(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = net_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -2397,7 +2397,7 @@ fn async_wait_many_string(
     if timeout_ms < 0 || ops.len == 0 {
         Err(InvalidInput())
     } else {
-        let deadline_ms = deadline_after_ms(timeout_ms);
+        let deadline_ms = own_deadline(timeout_ms);
         let mut done = false;
         let mut selected = AsyncStringSelection { index: 0, payload: empty() };
         let mut failed = false;
@@ -2430,11 +2430,11 @@ fn async_wait_many_string(
             };
 
             if !done && !failed {
-                if remaining_ms(deadline_ms) <= 0 {
+                if own_time_left(deadline_ms) <= 0 {
                     failed = true;
                     failure = net_timeout_error();
                 } else {
-                    sleep_ms(1);
+                    own_pause();
                 };
             } else {
                 ()
@@ -2540,7 +2540,7 @@ fn async_wait_any_string_u32(
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } {
+fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_net_async_shutdown_intrinsic()
 }
 
@@ -2556,12 +2556,12 @@ fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } {
+fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_net_async_pressure_intrinsic()
 }
 
 /// `async_runtime_pressure_u32` in `std.net`.
-fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } {
+fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     match async_runtime_pressure() {
         Err(err) => Err(err),
         Ok(pressure) => match net_int_to_u32(pressure.active_ops) {

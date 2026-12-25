@@ -1253,7 +1253,7 @@ fn tcp_writer(stream: TcpStream) -> Writer {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } {
+fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } capabilities { fs } {
     match open_read(path) {
         Ok(file) => Ok(ReadFile(file)),
         Err(err) => Err(from_fs_error(err)),
@@ -1272,7 +1272,7 @@ fn file_reader(path: String) -> Result[Reader, IoError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } {
+fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
     match open_write(path) {
         Ok(file) => Ok(WriteFile(file)),
         Err(err) => Err(from_fs_error(err)),
@@ -1291,7 +1291,7 @@ fn file_writer(path: String) -> Result[Writer, IoError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } {
+fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } capabilities { fs } {
     match open_append(path) {
         Ok(file) => Ok(WriteFile(file)),
         Err(err) => Err(from_fs_error(err)),
@@ -1310,7 +1310,7 @@ fn file_appender(path: String) -> Result[Writer, IoError] effects { fs } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } {
+fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[Reader, IoError] effects { net } capabilities { net } {
     match tcp_connect(addr, timeout_ms) {
         Ok(stream) => Ok(tcp_reader(stream, max_bytes, timeout_ms)),
         Err(err) => Err(from_net_error(err)),
@@ -1329,7 +1329,7 @@ fn tcp_connect_reader(addr: String, timeout_ms: Int, max_bytes: Int) -> Result[R
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net } {
+fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] effects { net } capabilities { net } {
     match tcp_connect(addr, timeout_ms) {
         Ok(stream) => Ok(WriteTcp(stream)),
         Err(err) => Err(from_net_error(err)),
@@ -1348,7 +1348,7 @@ fn tcp_connect_writer(addr: String, timeout_ms: Int) -> Result[Writer, IoError] 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } {
+fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } capabilities { io } {
     match reader {
         ReadStdin => read_line(),
         ReadFile(file) => match aic_io_file_read_line_intrinsic(file) {
@@ -1374,7 +1374,7 @@ fn read_stream(reader: Reader) -> Result[String, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io } {
+fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effects { io } capabilities { io } {
     match read_stream(reader) {
         Ok(text) => io_ok_some_string(text),
         Err(err) => match err {
@@ -1397,7 +1397,7 @@ fn read_stream_optional(reader: Reader) -> Result[Option[String], IoError] effec
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } {
+fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_write_stdout_intrinsic(content)
 }
 
@@ -1413,7 +1413,7 @@ fn write_stdout_stream(content: String) -> Result[Int, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } {
+fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_write_stderr_intrinsic(content)
 }
 
@@ -1461,7 +1461,7 @@ fn write_tcp_stream(stream: TcpStream, content: String) -> Result[Int, IoError] 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io } {
+fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => write_stdout_stream(content),
         WriteStderr => write_stderr_stream(content),
@@ -1482,7 +1482,7 @@ fn write_stream(writer: Writer, content: String) -> Result[Int, IoError] effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn flush_stdout_stream() -> Result[Bool, IoError] effects { io } {
+fn flush_stdout_stream() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic();
     io_ok_bool_true()
 }
@@ -1499,7 +1499,7 @@ fn flush_stdout_stream() -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } {
+fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic();
     io_ok_bool_true()
 }
@@ -1516,7 +1516,7 @@ fn flush_stderr_stream() -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } {
+fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => flush_stdout_stream(),
         WriteStderr => flush_stderr_stream(),
@@ -1536,7 +1536,7 @@ fn flush_stream(writer: Writer) -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } {
+fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match reader {
         ReadStdin => io_ok_bool_true(),
         ReadFile(file) => aic_io_file_close_intrinsic(file),
@@ -1556,7 +1556,7 @@ fn close_reader(reader: Reader) -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn close_stdout_writer() -> Result[Bool, IoError] effects { io } {
+fn close_stdout_writer() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic();
     io_ok_bool_true()
 }
@@ -1573,7 +1573,7 @@ fn close_stdout_writer() -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn close_stderr_writer() -> Result[Bool, IoError] effects { io } {
+fn close_stderr_writer() -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic();
     io_ok_bool_true()
 }
@@ -1590,7 +1590,7 @@ fn close_stderr_writer() -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } {
+fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } capabilities { io } {
     match writer {
         WriteStdout => close_stdout_writer(),
         WriteStderr => close_stderr_writer(),
@@ -1611,7 +1611,7 @@ fn close_writer(writer: Writer) -> Result[Bool, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } {
+fn stream_copy(reader: Reader, writer: Writer) -> Result[Int, IoError] effects { io } capabilities { io } {
     match read_stream_optional(reader) {
         Ok(next) => match next {
             Some(chunk) => write_stream(writer, chunk),
@@ -1629,7 +1629,7 @@ fn mock_reader_from_lines(lines: Vec[String]) -> MockReader {
 }
 
 /// Install mocked stdin lines for subsequent IO reads in the current process.
-fn install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io } {
+fn install_mock_reader(reader: MockReader) -> Result[Bool, IoError] effects { io } capabilities { io } {
     aic_io_mock_reader_install_intrinsic(reader.lines)
 }
 
@@ -1644,7 +1644,7 @@ fn mock_stderr_writer() -> MockWriter {
 }
 
 /// Write through the mock writer channel using the same effect path as normal writers.
-fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io } {
+fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effects { io } capabilities { io } {
     match writer {
         MockStdout => write_stdout_stream(content),
         MockStderr => write_stderr_stream(content),
@@ -1652,7 +1652,7 @@ fn mock_write(writer: MockWriter, content: String) -> Result[Int, IoError] effec
 }
 
 /// Drain captured output from the selected mock writer channel.
-fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io } {
+fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io } capabilities { io } {
     match writer {
         MockStdout => aic_io_mock_writer_take_stdout_intrinsic(),
         MockStderr => aic_io_mock_writer_take_stderr_intrinsic(),
@@ -1660,17 +1660,17 @@ fn mock_writer_take(writer: MockWriter) -> Result[String, IoError] effects { io 
 }
 
 /// Print integer value to stdout.
-fn print_int(x: Int) -> () effects { io } {
+fn print_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_print_int_intrinsic(x)
 }
 
 /// Print string value to stdout.
-fn print_str(x: String) -> () effects { io } {
+fn print_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_print_str_intrinsic(x)
 }
 
 /// Print floating point value to stdout.
-fn print_float(x: Float) -> () effects { io } {
+fn print_float(x: Float) -> () effects { io } capabilities { io } {
     aic_io_print_float_intrinsic(x)
 }
 
@@ -1686,7 +1686,7 @@ fn print_float(x: Float) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_line() -> Result[String, IoError] effects { io } {
+fn read_line() -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_read_line_intrinsic()
 }
 
@@ -1702,7 +1702,7 @@ fn read_line() -> Result[String, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_int() -> Result[Int, IoError] effects { io } {
+fn read_int() -> Result[Int, IoError] effects { io } capabilities { io } {
     aic_io_read_int_intrinsic()
 }
 
@@ -1718,7 +1718,7 @@ fn read_int() -> Result[Int, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn read_char() -> Result[String, IoError] effects { io } {
+fn read_char() -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_read_char_intrinsic()
 }
 
@@ -1734,7 +1734,7 @@ fn read_char() -> Result[String, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn prompt(message: String) -> Result[String, IoError] effects { io } {
+fn prompt(message: String) -> Result[String, IoError] effects { io } capabilities { io } {
     aic_io_prompt_intrinsic(message)
 }
 
@@ -1750,7 +1750,7 @@ fn prompt(message: String) -> Result[String, IoError] effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn eprint_str(x: String) -> () effects { io } {
+fn eprint_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_eprint_str_intrinsic(x)
 }
 
@@ -1766,7 +1766,7 @@ fn eprint_str(x: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn eprint_int(x: Int) -> () effects { io } {
+fn eprint_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_eprint_int_intrinsic(x)
 }
 
@@ -1782,7 +1782,7 @@ fn eprint_int(x: Int) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn println_str(x: String) -> () effects { io } {
+fn println_str(x: String) -> () effects { io } capabilities { io } {
     aic_io_println_str_intrinsic(x)
 }
 
@@ -1798,7 +1798,7 @@ fn println_str(x: String) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn println_int(x: Int) -> () effects { io } {
+fn println_int(x: Int) -> () effects { io } capabilities { io } {
     aic_io_println_int_intrinsic(x)
 }
 
@@ -1814,7 +1814,7 @@ fn println_int(x: Int) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn print_bool(x: Bool) -> () effects { io } {
+fn print_bool(x: Bool) -> () effects { io } capabilities { io } {
     aic_io_print_bool_intrinsic(x)
 }
 
@@ -1830,7 +1830,7 @@ fn print_bool(x: Bool) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn println_bool(x: Bool) -> () effects { io } {
+fn println_bool(x: Bool) -> () effects { io } capabilities { io } {
     aic_io_println_bool_intrinsic(x)
 }
 
@@ -1846,7 +1846,7 @@ fn println_bool(x: Bool) -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn flush_stdout() -> () effects { io } {
+fn flush_stdout() -> () effects { io } capabilities { io } {
     aic_io_flush_stdout_intrinsic()
 }
 
@@ -1862,7 +1862,7 @@ fn flush_stdout() -> () effects { io } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn flush_stderr() -> () effects { io } {
+fn flush_stderr() -> () effects { io } capabilities { io } {
     aic_io_flush_stderr_intrinsic()
 }
 

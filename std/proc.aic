@@ -231,7 +231,7 @@ intrinsic fn aic_proc_own_handle_intrinsic[T](handle: T) -> T;
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } {
+fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
     match aic_proc_spawn_intrinsic(command) {
         Ok(handle) => Ok(aic_proc_own_handle_intrinsic(ProcHandle { handle: handle })),
         Err(err) => Err(err),
@@ -286,7 +286,7 @@ fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } {
+fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_intrinsic(command);
     match raw {
         Ok(value) => proc_result_from_raw(value),
@@ -306,7 +306,7 @@ fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } {
+fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_pipe_intrinsic(left, right);
     match raw {
         Ok(value) => proc_result_from_raw(value),
@@ -326,7 +326,7 @@ fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } {
+fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_with_intrinsic(command, options);
     match raw {
         Ok(value) => proc_result_from_raw(value),
@@ -362,7 +362,7 @@ fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn current_pid() -> Result[UInt32, ProcError] effects { proc } {
+fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { proc } {
     let raw = aic_proc_current_pid_intrinsic();
     match raw {
         Ok(value) => proc_pid_from_int(value),
@@ -382,7 +382,7 @@ fn current_pid() -> Result[UInt32, ProcError] effects { proc } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } {
+fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_timeout_intrinsic(command, timeout_ms);
     match raw {
         Ok(value) => proc_result_from_raw(value),
@@ -402,7 +402,7 @@ fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } {
+fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_pipe_chain_intrinsic(stages);
     match raw {
         Ok(value) => proc_result_from_raw(value),

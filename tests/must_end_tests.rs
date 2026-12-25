@@ -874,7 +874,7 @@ fn branch(id: Int, all: Bool) -> Int { apply(if all { ends } else { look }, id) 
 fn stored() -> Way { Way { end: look } }
 fn prints(t: Txn) -> Int effects { io } capabilities { io } { println_int(t.id); t.id }
 fn show(end: Fn(Txn) -> Int effects { io }) -> Int { 1 }
-fn effectful() -> Int { show(prints) }
+fn effectful() -> Int capabilities { io } { show(prints) }
 fn left(p: Pair) -> Txn { p.left }
 fn part() -> Fn(Pair) -> Txn { left }
 fn whole(p: Pair) -> Pair { p }

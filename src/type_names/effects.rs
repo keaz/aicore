@@ -197,7 +197,7 @@ impl Names<'_> {
             }
             let message = format!("the effect variable '{name}' cannot be a capability");
             let help = format!(
-                "remove it from `capabilities {{ .. }}`; the caller knows what '{name}' is and needs the capability"
+                "remove it from `capabilities {{ .. }}`; the function that makes the value for the parameter has the capability"
             );
             self.report("E2019", message, span, Some(help));
             return None;

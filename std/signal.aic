@@ -112,13 +112,13 @@ fn signal_from_code(signal_code: Int) -> Signal {
 
 /// Register one shutdown-related POSIX signal.
 /// Supported signals are SIGINT, SIGTERM, and SIGHUP.
-fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } {
+fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
     aic_signal_register_intrinsic(signal_code(signal))
 }
 
 /// Register SIGINT, SIGTERM, and SIGHUP.
 /// Returns the first error immediately.
-fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } {
+fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
     match register(SigHup()) {
         Err(err) => Err(err),
         Ok(_) => match register(SigInt()) {
@@ -129,7 +129,7 @@ fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } {
 }
 
 /// Block until one registered signal arrives.
-fn wait_for_signal() -> Result[Signal, SignalError] effects { proc } {
+fn wait_for_signal() -> Result[Signal, SignalError] effects { proc } capabilities { proc } {
     match aic_signal_wait_intrinsic() {
         Ok(code) => Ok(signal_from_code(code)),
         Err(err) => Err(err),

@@ -22,7 +22,7 @@ import std.string;
 import std.traits;
 import std.vec;
 
-trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 "#;
 
 fn aic(command: &[&str], source: &str) -> Output {
@@ -199,7 +199,7 @@ fn values_with_one_owner_are_only_borrowed() {
         "{PRELUDE}{}",
         r#"
 struct Lease { id: Int, name: String }
-impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { println_str(f"end {self.name}"); } }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(f"end {self.name}"); } }
 
 struct Index { name: String, items: Map[String, Int] }
 impl Debug[Index] { fn debug(self: Index) -> String { f"{self.name}{self.items.debug()}" } }
@@ -440,7 +440,7 @@ struct Pair { left: Option[Box[Pair]], loose: Loose, right: Option[Box[Pair]] }
 
 struct Tag { id: Int, next: Option[Box[Tag]] }
 type Tagged = Tag;
-impl Drop[Tagged] { fn drop(self: Tag) -> () effects { io } { println_str(f"drop {self.id}"); } }
+impl Drop[Tagged] { fn drop(self: Tag) -> () effects { io } capabilities { io } { println_str(f"drop {self.id}"); } }
 
 fn loose(id: Int, note: String, last: Int) -> Loose {
     Loose { id: id, note: note, rest: Some(box.new_box(Loose { id: last, note: note, rest: None() })) }
