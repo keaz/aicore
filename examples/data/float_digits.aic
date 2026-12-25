@@ -1,0 +1,29 @@
+// A table of numbers with a chosen number of digits. `string.float_to_fixed` counts the
+// digits after the point, and `string.float_to_precision` the significant ones.
+
+import std.io;
+import std.string;
+
+fn row(name: String, value: Float) -> String {
+    let price = string.float_to_fixed(value, 2);
+    let gap = string.repeat(" ", 10 - string.len(name) + 8 - string.len(price));
+    f"{name}{gap}{price}  {string.float_to_precision(value, 3)}"
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(row("apples", 2.0 / 3.0)); // apples        0.67  0.667
+    println_str(row("bread", 3.5)); // bread         3.50  3.50
+    println_str(row("rent", 1249.996)); // rent       1250.00  1.25e+03
+
+    // The exact value decides. A tie goes to the even digit, and `2.675` is no tie: the
+    // number is a little less than its text.
+    println_str(f"{string.float_to_fixed(0.125, 2)} {string.float_to_fixed(2.675, 2)}"); // 0.12 2.67
+    println_str(string.float_to_fixed(0.9996, 3)); // 1.000
+
+    // The special values, and a negative number that rounds to zero.
+    println_str(f"{string.float_to_fixed(0.0 / 0.0, 2)} {string.float_to_fixed(-0.001, 2)}"); // NaN -0.00
+
+    let is_right = string.float_to_fixed(2.0 / 3.0, 3) == "0.667";
+    print_int(if is_right { 42 } else { 0 }); // 42
+    0
+}

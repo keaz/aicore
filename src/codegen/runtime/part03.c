@@ -1078,6 +1078,132 @@ void aic_rt_string_float_to_string(double value, int64_t is_single, char** out_p
     aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(text, len));
 }
 
+/* A `double` has no digit other than 0 after this many decimals, and no more
+ * significant digits than this. */
+#define AIC_RT_FLOAT_DECIMALS_MAX 1074
+#define AIC_RT_FLOAT_DIGITS_MAX 767
+
+/* Writes `count` times "0" and returns the end. */
+static char* aic_rt_float_zeros(char* at, size_t count) {
+    memset(at, '0', count);
+    return at + count;
+}
+
+/*
+ * Writes the text of a float with a chosen number of digits. For
+ * `string.float_to_fixed`, `count` is the number of digits after the point. For
+ * `string.float_to_precision`, it is the number of significant digits, and the
+ * exponent shows below 0.0001 and when the whole part has more digits. `printf`
+ * rounds the exact value, and a tie goes to the even digit. The caller frees the text.
+ * It is NULL when there is not enough memory for the zeros.
+ */
+static char* aic_rt_float_with_digits(double value, int64_t count, int is_fixed, size_t* out_len) {
+    char special[AIC_RT_FLOAT_TEXT_MAX];
+    if (!isfinite(value)) {
+        *out_len = aic_rt_float_text(value, 0, special);
+        return aic_rt_copy_bytes(special, *out_len);
+    }
+    /* `printf` gives all digits that are not 0, and the rest is written here. */
+    int64_t most = is_fixed ? AIC_RT_FLOAT_DECIMALS_MAX : AIC_RT_FLOAT_DIGITS_MAX;
+    int known = (int)(count < most ? count : most);
+    if ((uint64_t)(count - known) > SIZE_MAX / 2) {
+        return NULL;
+    }
+    size_t zeros = (size_t)(count - known);
+    /* 309 digits before the point, the sign, a point of any locale, the exponent. */
+    char text[AIC_RT_FLOAT_DECIMALS_MAX + 400];
+    char digits[AIC_RT_FLOAT_DECIMALS_MAX + 400];
+    int is_negative = signbit(value) != 0;
+    value = fabs(value);
+
+    int whole = 0; /* the number of digits before the point */
+    int exponent = 0;
+    size_t len = 0;
+    if (is_fixed) {
+        (void)snprintf(text, sizeof(text), "%.*f", known, value);
+        while (text[whole] >= '0' && text[whole] <= '9') {
+            whole += 1;
+        }
+        memcpy(digits, text, (size_t)whole);
+        len = strlen(text);
+        memcpy(digits + whole, text + len - known, (size_t)known);
+        len = (size_t)(whole + known);
+    } else {
+        (void)snprintf(text, sizeof(text), "%.*e", known - 1, value);
+        exponent = aic_rt_float_digits(text, digits);
+        len = (size_t)known;
+        whole = exponent + 1;
+    }
+    int has_exponent = !is_fixed && (exponent < -4 || exponent >= count);
+    if (has_exponent) {
+        whole = 1;
+    }
+
+    /* The sign, `0.000` before the first digit, the point, and the exponent. */
+    char* out = (char*)aic_rt_try_malloc(len + zeros + 32);
+    if (out == NULL) {
+        return NULL;
+    }
+    char* at = out;
+    if (is_negative) {
+        *at++ = '-';
+    }
+    if (whole <= 0) {
+        at = aic_rt_float_zeros(at, 1);
+        *at++ = '.';
+        at = aic_rt_float_zeros(at, (size_t)-whole);
+        memcpy(at, digits, len);
+        at = aic_rt_float_zeros(at + len, zeros);
+    } else {
+        /* The digits before the point can be among the zeros at the end. */
+        size_t before = (size_t)whole < len ? (size_t)whole : len;
+        memcpy(at, digits, before);
+        at = aic_rt_float_zeros(at + before, (size_t)whole - before);
+        zeros -= (size_t)whole - before;
+        if (len - before + zeros > 0) {
+            *at++ = '.';
+            memcpy(at, digits + before, len - before);
+            at = aic_rt_float_zeros(at + len - before, zeros);
+        }
+    }
+    if (has_exponent) {
+        at += snprintf(at, 8, "e%c%02d", exponent < 0 ? '-' : '+', abs(exponent));
+    }
+    *at = '\0';
+    *out_len = (size_t)(at - out);
+    return out;
+}
+
+static void aic_rt_string_float_digits(
+    const char* api,
+    double value,
+    int64_t count,
+    int64_t least,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    aic_rt_write_string_out(out_ptr, out_len, NULL);
+    if (count < least) {
+        aic_rt_string_runtime_panic(api, "INVALID_INPUT", "digit-count-too-small");
+        return;
+    }
+    size_t len = 0;
+    char* text = aic_rt_float_with_digits(value, count, least == 0, &len);
+    if (text == NULL) {
+        aic_rt_string_runtime_panic(api, "OVERFLOW", "output-size-overflow");
+        return;
+    }
+    aic_rt_write_text_out(out_ptr, out_len, text, len);
+}
+
+void aic_rt_string_float_to_fixed(double value, int64_t decimals, char** out_ptr, int64_t* out_len) {
+    aic_rt_string_float_digits("float_to_fixed", value, decimals, 0, out_ptr, out_len);
+}
+
+void aic_rt_string_float_to_precision(double value, int64_t digits, char** out_ptr, int64_t* out_len) {
+    aic_rt_string_float_digits("float_to_precision", value, digits, 1, out_ptr, out_len);
+}
+
 void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_len) {
     if (value != 0) {
         aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("true", 4));

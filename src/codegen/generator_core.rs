@@ -254,6 +254,8 @@ impl<'a> Generator<'a> {
         );
         text.push_str("declare void @aic_rt_string_int_to_string(i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_float_to_string(double, i64, i8**, i64*)\n");
+        text.push_str("declare void @aic_rt_string_float_to_fixed(double, i64, i8**, i64*)\n");
+        text.push_str("declare void @aic_rt_string_float_to_precision(double, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_bool_to_string(i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_string_is_valid_utf8(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_is_ascii(i8*, i64, i64)\n");

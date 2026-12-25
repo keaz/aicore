@@ -48,6 +48,10 @@ impl<'a> Generator<'a> {
             "aic_numeric_decimal_div_intrinsic" => "numeric_decimal_div",
             "int_to_string" | "aic_string_int_to_string_intrinsic" => "int_to_string",
             "float_to_string" | "aic_string_float_to_string_intrinsic" => "float_to_string",
+            "float_to_fixed" | "aic_string_float_to_fixed_intrinsic" => "float_to_fixed",
+            "float_to_precision" | "aic_string_float_to_precision_intrinsic" => {
+                "float_to_precision"
+            }
             "bool_to_string" | "aic_string_bool_to_string_intrinsic" => "bool_to_string",
             "is_valid_utf8" | "aic_string_is_valid_utf8_intrinsic" => "is_valid_utf8",
             "aic_bytes_is_valid_utf8_intrinsic" => "is_valid_utf8",
@@ -432,6 +436,11 @@ impl<'a> Generator<'a> {
                     || self.sig_matches_shape(name, &["Float32"], "String") =>
             {
                 Some(self.gen_string_float_to_string_call(args, span, fctx))
+            }
+            "float_to_fixed" | "float_to_precision"
+                if self.sig_matches_shape(name, &["Float64", "Int"], "String") =>
+            {
+                Some(self.gen_string_float_digits_call(canonical, args, span, fctx))
             }
             "bool_to_string" if self.sig_matches_shape(name, &["Bool"], "String") => {
                 Some(self.gen_string_bool_to_string_call(args, span, fctx))
@@ -2194,6 +2203,47 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!(
             "  call void @aic_rt_string_float_to_string(double {}, i64 0, i8** {}, i64* {})",
             value_repr, out_ptr_slot, out_len_slot
+        ));
+        self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
+    }
+
+    /// `float_to_fixed` or `float_to_precision`: a float and a number of digits.
+    pub(super) fn gen_string_float_digits_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        if args.len() != 2 {
+            self.diagnostics.push(Diagnostic::error(
+                "E5010",
+                format!("{name} expects two arguments"),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let value = self.gen_expr(&args[0], fctx)?;
+        let count = self.gen_expr(&args[1], fctx)?;
+        if !is_float_type(&value.ty) || count.ty != LType::Int {
+            self.diagnostics.push(Diagnostic::error(
+                "E5011",
+                format!("{name} expects (Float, Int)"),
+                self.file,
+                span,
+            ));
+            return None;
+        }
+        let value = self.coerce_value_to_expected(value, &LType::Float64, args[0].span, fctx)?;
+        let value_repr = value.repr.unwrap_or_else(|| llvm_float_literal(0.0_f64));
+        let count_repr = count.repr.unwrap_or_else(|| "0".to_string());
+        let out_ptr_slot = self.new_temp();
+        let out_len_slot = self.new_temp();
+        fctx.lines.push(format!("  {out_ptr_slot} = alloca i8*"));
+        fctx.lines.push(format!("  {out_len_slot} = alloca i64"));
+        fctx.lines.push(format!(
+            "  call void @aic_rt_string_{name}(double {value_repr}, i64 {count_repr}, i8** {out_ptr_slot}, i64* {out_len_slot})"
         ));
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
     }

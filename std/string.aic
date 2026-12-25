@@ -147,6 +147,10 @@ intrinsic fn aic_string_parse_float_intrinsic(s: String) -> Result[Float, String
 intrinsic fn aic_string_int_to_string_intrinsic(n: Int) -> String;
 /// The runtime part of `float_to_string`.
 intrinsic fn aic_string_float_to_string_intrinsic(v: Float) -> String;
+/// The runtime part of `float_to_fixed`.
+intrinsic fn aic_string_float_to_fixed_intrinsic(v: Float, decimals: Int) -> String;
+/// The runtime part of `float_to_precision`.
+intrinsic fn aic_string_float_to_precision_intrinsic(v: Float, digits: Int) -> String;
 /// The runtime part of `bool_to_string`.
 intrinsic fn aic_string_bool_to_string_intrinsic(b: Bool) -> String;
 /// The runtime part of `is_valid_utf8`.
@@ -481,6 +485,42 @@ fn int_to_string(n: Int) -> String {
 /// ```
 fn float_to_string(v: Float) -> String {
     aic_string_float_to_string_intrinsic(v)
+}
+
+/// The number with `decimals` digits after the point, and without a point for 0. It rounds the
+/// exact value, and a tie goes to the even digit: `0.125` with 2 decimals is `0.12`. But `2.675`
+/// is a little less than its text says, so it is `2.67`. There is never an exponent.
+///
+/// The special values are `NaN`, `inf` and `-inf`. A negative number keeps its sign when all its
+/// digits are zeros, also `-0.0`: `-0.00`. A negative count panics. A large count adds zeros, and
+/// one that needs more memory than the program can get panics.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(string.float_to_fixed(2.0 / 3.0, 3), "0.667");
+/// assert_eq(string.float_to_fixed(0.9996, 3), "1.000");
+/// assert_eq(string.float_to_fixed(-0.001, 2), "-0.00");
+/// ```
+fn float_to_fixed(v: Float, decimals: Int) -> String {
+    aic_string_float_to_fixed_intrinsic(v, decimals)
+}
+
+/// The number with exactly `digits` significant digits, counted from the first one that is not
+/// zero. It rounds as `float_to_fixed` does. A number below 0.0001, and one whose whole part has
+/// more digits than `digits`, has an exponent.
+///
+/// The special values are `NaN`, `inf` and `-inf`, and zero is `0.00` with 3 digits. A count
+/// below 1 panics. A large count adds zeros, and one that needs more memory than the program can
+/// get panics.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(string.float_to_precision(2.0 / 3.0, 3), "0.667");
+/// assert_eq(string.float_to_precision(1234.5, 6), "1234.50");
+/// assert_eq(string.float_to_precision(1234.5, 2), "1.2e+03");
+/// ```
+fn float_to_precision(v: Float, digits: Int) -> String {
+    aic_string_float_to_precision_intrinsic(v, digits)
 }
 
 /// `"true"` or `"false"`.

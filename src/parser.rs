@@ -5829,7 +5829,14 @@ impl<'a> Parser<'a> {
         parser.in_ensures = self.in_ensures;
 
         let expr = parser.parse_expr();
-        if expr.is_some() && !parser.at_kind(|k| matches!(k, TokenKind::Eof)) {
+        if expr.is_some() && parser.at_kind(|k| matches!(k, TokenKind::Colon)) {
+            let colon = parser.current_span().start - offset;
+            let help = format_specifier_help(&expr_src[..colon], &expr_src[colon + 1..]);
+            let span = Span::new(offset + colon, offset + expr_src.trim_end().len());
+            let message = "an f-string has no format specifiers";
+            let error = Diagnostic::error("E1001", message, self.file, span);
+            parser.diagnostics.push(error.with_help(help));
+        } else if expr.is_some() && !parser.at_kind(|k| matches!(k, TokenKind::Eof)) {
             let error = Diagnostic::error(
                 "E1001",
                 "expected end of interpolation expression",
@@ -7726,6 +7733,19 @@ fn render_type_expr(ty: &TypeExpr) -> String {
                 .join(", ")
         ),
     }
+}
+
+/// The help for `f"{x:.3}"`. `specifier` is the text behind the colon.
+fn format_specifier_help(value: &str, specifier: &str) -> String {
+    let digits = specifier.trim().trim_end_matches('f').strip_prefix('.');
+    let decimals = digits.and_then(|digits| digits.parse::<u16>().ok());
+    format!(
+        "call a function in the braces, after `import std.string;`: `string.float_to_fixed({}, {})` \
+         writes a number of digits after the point, and `string.float_to_precision` a number of \
+         significant digits",
+        value.trim(),
+        decimals.unwrap_or(2)
+    )
 }
 
 #[cfg(test)]
@@ -10061,6 +10081,36 @@ fn main() -> String {
                 place,
                 "{expression}"
             );
+        }
+    }
+
+    #[test]
+    fn a_format_specifier_names_the_function_to_call() {
+        for (inside, place, call) in [
+            ("x:.3", ":.3", "`string.float_to_fixed(x, 3)`"),
+            (
+                "2.0 / x : .10f ",
+                ": .10f",
+                "`string.float_to_fixed(2.0 / x, 10)`",
+            ),
+            ("x:>8", ":>8", "`string.float_to_fixed(x, 2)`"),
+            (
+                "x:.999999999999999999999",
+                ":.999999999999999999999",
+                "`string.float_to_fixed(x, 2)`",
+            ),
+            ("x:", ":", "`string.float_to_fixed(x, 2)`"),
+        ] {
+            let src = format!("fn text(x: Float) -> String {{\n    f\"é {{{inside}}} m\"\n}}\n");
+            let (_, diagnostics) = parse(&src, "test.aic");
+            let [error] = diagnostics.as_slice() else {
+                panic!("{inside}: {diagnostics:#?}");
+            };
+            assert_eq!(error.code, "E1001");
+            assert_eq!(error.message, "an f-string has no format specifiers");
+            let span = &error.spans[0];
+            assert_eq!(&src[span.start..span.end], place, "{inside}");
+            assert!(error.help[0].contains(call), "{:?}", error.help);
         }
     }
 

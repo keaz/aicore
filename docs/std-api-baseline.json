@@ -9464,6 +9464,16 @@
     {
       "module": "std.string",
       "kind": "fn",
+      "signature": "aic_string_float_to_fixed_intrinsic(v: Float, decimals: Int) -> String"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
+      "signature": "aic_string_float_to_precision_intrinsic(v: Float, digits: Int) -> String"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
       "signature": "aic_string_float_to_string_intrinsic(v: Float) -> String"
     },
     {
@@ -9620,6 +9630,16 @@
       "module": "std.string",
       "kind": "fn",
       "signature": "ends_with(s: String, suffix: String) -> Bool"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
+      "signature": "float_to_fixed(v: Float, decimals: Int) -> String"
+    },
+    {
+      "module": "std.string",
+      "kind": "fn",
+      "signature": "float_to_precision(v: Float, digits: Int) -> String"
     },
     {
       "module": "std.string",

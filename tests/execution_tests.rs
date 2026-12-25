@@ -26221,3 +26221,160 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     let expected = cases.map(|(_, text)| text);
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
+
+extern "C" {
+    fn snprintf(
+        out: *mut std::ffi::c_char,
+        size: usize,
+        format: *const std::ffi::c_char,
+        ...
+    ) -> std::ffi::c_int;
+}
+
+/// What `printf` of C writes for `format`, which has a `.*`.
+fn c_text(format: &std::ffi::CStr, count: i32, value: f64) -> String {
+    let mut out = vec![0u8; 2048];
+    // SAFETY: the format takes an `int` and a `double`, and the size is that of `out`.
+    let len = unsafe {
+        snprintf(
+            out.as_mut_ptr().cast(),
+            out.len(),
+            format.as_ptr(),
+            count,
+            value,
+        )
+    };
+    out.truncate(usize::try_from(len).expect("length"));
+    String::from_utf8(out).expect("text")
+}
+
+/// The program writes numbers with their texts. A third of the numbers are ties for a
+/// small number of digits, and the counts go from 0 to 24.
+#[test]
+fn exec_floats_with_a_number_of_digits_agree_with_printf() {
+    let source = r#"
+import std.io;
+import std.string;
+
+fn next(state: UInt64) -> UInt64 {
+    let a = state ^ (state << 13u64);
+    let b = a ^ (a >> 7u64);
+    b ^ (b << 17u64)
+}
+fn scaled(whole: Float, power: Int) -> Float {
+    let mut number = whole;
+    for _ in 0..power { number = number / 2.0; };
+    for _ in power..0 { number = number * 2.0; };
+    number
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let mut state = 88172645463325252u64;
+    for i in 0..6000 {
+        state = next(state);
+        let number = match i % 3 {
+            0 => scaled((state >> 44u64).to_f64() - 524288.0, i % 12),
+            1 => (state >> 40u64).to_f64() / 1000.0,
+            _ => scaled((state >> 11u64).to_f64(), i % 2090 - 960),
+        };
+        let count = i % 25;
+        println_str(f"{count} {number} {string.float_to_fixed(number, count)} {string.float_to_precision(number, count + 1)}");
+    };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 0, "{stderr}");
+    let mut ties = 0;
+    for line in stdout.lines() {
+        let [count, number, fixed, precise] = line.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let count = count.parse::<i32>().expect("count");
+        let number = number.parse::<f64>().expect("number");
+        assert_eq!(fixed, c_text(c"%.*f", count, number), "{line}");
+        // `#` keeps the zeros at the end, and also a point without digits behind it.
+        let want = c_text(c"%#.*g", count + 1, number);
+        let want = want.replace(".e", "e");
+        assert_eq!(precise, want.strip_suffix('.').unwrap_or(&want), "{line}");
+        let last = number.abs() * 10f64.powi(count);
+        ties += usize::from(last < 4e15 && last.fract() == 0.5);
+    }
+    assert_eq!(stdout.lines().count(), 6000);
+    assert!(ties > 50, "{ties} ties");
+}
+
+#[test]
+fn exec_floats_have_a_chosen_number_of_digits() {
+    let cases = [
+        ("string.float_to_fixed(2.0 / 3.0, 3)", "0.667"),
+        ("string.float_to_fixed(0.9996, 3)", "1.000"),
+        ("string.float_to_fixed(9.5, 0)", "10"),
+        ("string.float_to_fixed(0.5, 0)", "0"),
+        ("string.float_to_fixed(0.125, 2)", "0.12"),
+        ("string.float_to_fixed(-0.001, 2)", "-0.00"),
+        ("string.float_to_fixed(-0.0, 1)", "-0.0"),
+        ("string.float_to_fixed(1e21, 1)", "1000000000000000000000.0"),
+        ("string.float_to_fixed(0.0 / 0.0, 2)", "NaN"),
+        ("string.float_to_fixed(-1.0 / 0.0, 2)", "-inf"),
+        ("string.float_to_fixed(0.1f32.to_f64(), 9)", "0.100000001"),
+        ("string.float_to_precision(2.0 / 3.0, 3)", "0.667"),
+        ("string.float_to_precision(0.0, 3)", "0.00"),
+        ("string.float_to_precision(-0.0, 1)", "-0"),
+        ("string.float_to_precision(1.0, 3)", "1.00"),
+        ("string.float_to_precision(100.0, 3)", "100"),
+        ("string.float_to_precision(999.5, 3)", "1.00e+03"),
+        ("string.float_to_precision(0.00099996, 4)", "0.001000"),
+        ("string.float_to_precision(0.000099996, 4)", "0.0001000"),
+        ("string.float_to_precision(0.0000123, 2)", "1.2e-05"),
+        ("string.float_to_precision(1e300, 1)", "1e+300"),
+        ("string.float_to_precision(1.0 / 0.0, 2)", "inf"),
+        // A number has at most 1074 decimals and 767 digits. The rest is zeros.
+        (
+            "string.substring(string.float_to_fixed(5e-324, 2000), 1070, 1080)",
+            "2656250000",
+        ),
+        (
+            "f\"{string.len(string.float_to_fixed(5e-324, 100000))}\"",
+            "100002",
+        ),
+        (
+            "f\"{string.len(string.float_to_precision(1.5, 100000))}\"",
+            "100001",
+        ),
+        (
+            "string.float_to_precision(1e22, 800)",
+            &format!("1{}.{}", "0".repeat(22), "0".repeat(777)),
+        ),
+    ];
+    let lines = cases.map(|(call, _)| format!("    println_str({call});\n"));
+    let source = format!(
+        "import std.io;\nimport std.string;\nfn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{}    0\n}}\n",
+        lines.concat()
+    );
+    let (code, stdout, stderr) = compile_and_run(&source);
+    assert_eq!(code, 0, "{stderr}");
+    let expected = cases.map(|(_, text)| text);
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn exec_a_wrong_number_of_digits_panics() {
+    let small = "code=INVALID_INPUT|detail=digit-count-too-small";
+    let large = "code=OVERFLOW|detail=output-size-overflow";
+    for (call, reason) in [
+        ("float_to_fixed(1.5, -1)", small),
+        ("float_to_precision(1.5, 0)", small),
+        ("float_to_fixed(1.5, 9223372036854775807)", large),
+        ("float_to_precision(1.5, 9223372036854775807)", large),
+    ] {
+        let source = format!(
+            "import std.string;\nfn main() -> Int {{\n    let text = {call};\n    string.len(text)\n}}\n"
+        );
+        let (code, stdout, stderr) = compile_and_run(&source);
+        assert_ne!(code, 0, "{call}: {stderr}");
+        assert_eq!(stdout, "");
+        let api = call.split('(').next().expect("name");
+        let want = format!("AIC_RT_STRING_ERROR|api={api}|{reason}");
+        assert!(stderr.contains(&want), "{call}: {stderr}");
+    }
+}

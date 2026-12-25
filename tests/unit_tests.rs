@@ -6687,6 +6687,10 @@ fn unit_std_string_public_apis_delegate_to_runtime_intrinsics() {
         "aic_string_float_to_string_intrinsic",
         1,
     );
+    for name in ["float_to_fixed", "float_to_precision"] {
+        let intrinsic = format!("aic_string_{name}_intrinsic");
+        assert_delegate_call(&string_source, "std/string.aic", name, &intrinsic, 2);
+    }
     assert_delegate_call(
         &string_source,
         "std/string.aic",
