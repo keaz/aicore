@@ -61,7 +61,9 @@ pub(crate) struct TypedProgram<'p> {
     data: BTreeMap<&'p str, DataDef<'p>>,
     /// The types with a `drop` method, which runs at places that nobody sees.
     dropped: BTreeSet<&'p str>,
+    /// The functions, and for a trait method with a contract the function that has it.
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
+    program: &'p ir::Program,
     /// The values of the constants whose names stand for one constant.
     constants: BTreeMap<&'p str, Constant<'p>>,
     /// The value of each path of a constant of a type (`Header::SIZE`).
@@ -131,6 +133,15 @@ impl<'p> TypedProgram<'p> {
             }
             _ => None,
         });
+        let mut by_symbol: BTreeMap<_, _> = functions(program).map(|it| (it.symbol, it)).collect();
+        for (declared, contract) in &program.trait_contracts {
+            let contract = by_symbol.get(contract).copied();
+            by_symbol.extend(contract.map(|contract| (*declared, contract)));
+        }
+        for (method, inherited) in &program.inherited_contracts {
+            let known = inherited.for_callers.as_deref();
+            by_symbol.extend(known.map(|known| (*method, known)));
+        }
         Self {
             checked,
             plain_types: checked.plain_expr_types.iter().copied().collect(),
@@ -138,16 +149,40 @@ impl<'p> TypedProgram<'p> {
             data,
             dropped: dropped.collect(),
             types,
-            functions: functions(program).map(|it| (it.symbol, it)).collect(),
+            functions: by_symbol,
+            program,
             constants: only_unique(constants),
             constant_values: &program.constant_values,
         }
     }
 
-    /// The function that a call of `symbol` runs. `None` for a method of a trait,
-    /// where the type of a value decides.
+    /// The function that a call of `symbol` runs. For a method of a trait, where the type
+    /// of a value decides, it is the function with the contract of the method, or `None`
+    /// when it has no contract.
     pub(crate) fn function(&self, symbol: ir::SymbolId) -> Option<&'p ir::Function> {
         self.functions.get(&symbol).copied()
+    }
+
+    /// Whether `symbol` is a method of a trait with a contract.
+    pub(super) fn is_trait_method(&self, symbol: ir::SymbolId) -> bool {
+        self.program.trait_contracts.contains_key(&symbol)
+    }
+
+    /// The function or the trait method that the call `node` names.
+    pub(super) fn callee(
+        &self,
+        node: ir::NodeId,
+        symbol: Option<ir::SymbolId>,
+    ) -> Option<ir::SymbolId> {
+        symbol.or_else(|| self.program.dyn_calls.get(&node).copied())
+    }
+
+    /// Whether the `requires` clauses of `func` are those of its trait, and how many of
+    /// its `ensures` clauses are.
+    pub(super) fn clauses_of_trait(&self, func: &ir::Function) -> (bool, usize) {
+        let inherited = self.program.inherited_contracts.get(&func.symbol);
+        let inherited = inherited.filter(|_| func.default_method.is_none());
+        inherited.map_or((false, 0), |it| (it.has_requires, it.ensures_count))
     }
 
     pub(crate) fn constant(&self, name: &str) -> Option<Constant<'p>> {

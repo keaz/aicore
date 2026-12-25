@@ -731,11 +731,6 @@ fn main() -> Int { 0 }
 "#,
         &[("E1372", "list", "'list' needs a second owner")],
     );
-    let contract = diagnostics(
-        "trait C[T] { fn f(self: T) -> Int requires true { 0 } }\nfn main() -> Int { 0 }\n",
-    );
-    let codes: Vec<_> = contract.iter().map(|it| it.code.as_str()).collect();
-    assert_eq!(codes, ["E1089"]);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::diagnostics::{Diagnostic, DiagnosticSpan, Severity};
@@ -7,20 +7,25 @@ use crate::ir;
 use crate::ownership::MovedParts;
 use crate::project_root::package_cache_root;
 use crate::span::Span;
+use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod calls;
+mod inherit;
 mod intervals;
 mod names;
+mod of_trait;
 pub(crate) mod solver;
 pub(crate) mod text;
 mod values;
 
+pub(crate) use inherit::{inherit, requires_for_ranges, TraitContracts};
 pub(crate) use intervals::TypeNames;
 use intervals::{
     contradicting_requires, prove_ensures, prove_invariant, prove_requires, EnsuresProof,
     ProofState,
 };
 
+use of_trait::OfTrait;
 use solver::{Finding, Place, Verdict};
 
 const ROOT_MODULE: &str = "<root>";
@@ -45,6 +50,12 @@ pub fn verify_static_with_context(
     module_files: Option<&BTreeMap<String, String>>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    let files = SourceFiles {
+        program,
+        file,
+        item_modules,
+        module_files,
+    };
 
     for (index, item) in program.items.iter().enumerate() {
         let module_name = module_for_item(program, item_modules, index);
@@ -52,11 +63,18 @@ pub fn verify_static_with_context(
         let before = diagnostics.len();
         match item {
             ir::Item::Function(func) => {
-                verify_function_contracts(func, &program.types, item_file, &mut diagnostics);
+                verify_function_contracts(func, None, &program.types, item_file, &mut diagnostics);
             }
             ir::Item::Impl(impl_def) => {
                 for method in &impl_def.methods {
-                    verify_function_contracts(method, &program.types, item_file, &mut diagnostics);
+                    let of_trait = OfTrait::of_method(method.symbol, files);
+                    verify_function_contracts(
+                        method,
+                        of_trait.as_ref(),
+                        &program.types,
+                        item_file,
+                        &mut diagnostics,
+                    );
                 }
             }
             ir::Item::Struct(strukt) => {
@@ -136,7 +154,7 @@ pub fn check_calls(
             ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => Vec::new(),
         };
         for call in broken {
-            let callee_file = files.of_symbol(call.callee.symbol);
+            let callee_file = files.of_requires(call.callee);
             diagnostics.push(broken_call_error(&call, files.of_item(index), callee_file));
         }
     }
@@ -169,6 +187,34 @@ impl<'a> SourceFiles<'a> {
         let item = self.program.items.iter().position(declares);
         item.map_or(self.file, |index| self.of_item(index))
     }
+
+    /// The file of the `requires` clauses of `callee`, which can be those of its trait.
+    fn of_requires(self, callee: &ir::Function) -> &'a str {
+        let inherited = self.program.inherited_contracts.get(&callee.symbol);
+        let is_of_trait = |it: &&ir::InheritedContract| it.has_requires || it.for_callers.is_some();
+        let of_trait = inherited.filter(is_of_trait).and_then(|it| it.of);
+        self.of_symbol(of_trait.unwrap_or(callee.symbol))
+    }
+}
+
+/// Reports what the `impl` blocks may not do with the contracts of their traits
+/// (`E4015`, `E4016`), in a program that the type checker accepted.
+pub(crate) fn check_contracts_of_traits(
+    program: &ir::Program,
+    checked: &TypecheckOutput,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    let files = SourceFiles {
+        program,
+        file,
+        item_modules,
+        module_files,
+    };
+    let mut diagnostics = of_trait::check_requires(files, checked);
+    diagnostics.extend(of_trait::check_total_methods(files));
+    diagnostics
 }
 
 /// Asks the solver about the clauses that [`verify_static`] left open and about the
@@ -182,20 +228,74 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
         module_files: Some(&front.module_files),
     };
     let mut functions = Vec::new();
+    let mut weaker = Vec::new();
     for (index, _) in front.package_items() {
         match front.ir.items.get(index) {
             Some(ir::Item::Function(func)) => functions.push(func),
-            Some(ir::Item::Impl(def)) => functions.extend(&def.methods),
+            Some(ir::Item::Impl(def)) => {
+                let written = |it: &&ir::Function| it.default_method.is_none();
+                functions.extend(def.methods.iter().filter(written));
+                let methods = def.methods.iter();
+                let inherited =
+                    methods.filter_map(|it| front.ir.inherited_contracts.get(&it.symbol));
+                weaker.extend(inherited.filter_map(|it| it.weaker.as_deref()));
+            }
             _ => {}
         }
     }
+    functions.extend(front.package_functions_of_traits());
+    // One without a clause of the trait is an error already.
+    weaker.retain(|it| it.requires.is_some());
+    functions.extend(&weaker);
+    let is_weaker = |func: &ir::Function| weaker.iter().any(|it| std::ptr::eq(*it, func));
     let answers = package_cache_root(Path::new(&front.file)).map(|cache| cache.join("solver"));
     let findings = solver::check(&front.ir, &front.typecheck, &functions, answers);
+    // The solver says more about a clause that the interval verifier left open.
+    let place = |it: &Diagnostic| {
+        let first = it.spans.first();
+        first.map(|at| (at.file.clone(), at.start, at.end))
+    };
+    let open_with = |code: &str| {
+        let open = front.diagnostics.iter().filter(|it| it.code == code);
+        open.map(place).collect::<BTreeSet<_>>()
+    };
     let mut diagnostics = Vec::new();
+    let mut answered = BTreeMap::from([("E4003", BTreeSet::new()), ("E4016", BTreeSet::new())]);
     match findings {
         Ok(findings) => {
-            let findings = findings.iter();
-            diagnostics.extend(findings.map(|finding| finding_diagnostic(finding, files)));
+            let open_requires = open_with("E4016");
+            for finding in &findings {
+                let is_result = matches!(finding.place, Place::Return);
+                let (code, diagnostic) = if is_weaker(finding.func) {
+                    let diagnostic = weaker_diagnostic(finding, files);
+                    // The method and the trait have the calls in the clauses.
+                    if !is_result || !open_requires.contains(&place(&diagnostic)) {
+                        continue;
+                    }
+                    ("E4016", diagnostic)
+                } else {
+                    // Each `impl` has a result.
+                    if is_result && finding.func.default_method == ir::DefaultMethod::Contract {
+                        continue;
+                    }
+                    if is_result
+                        && front
+                            .ir
+                            .inherited_contracts
+                            .contains_key(&finding.func.symbol)
+                    {
+                        // The head has the notes about the clauses of the trait, and an
+                        // error is at the returned value.
+                        let file = files.of_symbol(finding.func.symbol).to_string();
+                        let head = head_of(finding.func);
+                        let notes = answered.entry("E4003").or_default();
+                        notes.insert(Some((file, head.start, head.end)));
+                    }
+                    ("E4003", finding_diagnostic(finding, files))
+                };
+                answered.entry(code).or_default().insert(place(&diagnostic));
+                diagnostics.push(diagnostic);
+            }
         }
         Err(message) => {
             let message = format!("`aic check --solver` cannot use the solver: {message}");
@@ -206,24 +306,40 @@ pub fn check_with_solver(front: &mut FrontendOutput) {
             );
         }
     }
-    // The solver says more about a clause that the interval verifier left open.
-    let place = |it: &Diagnostic| {
-        it.spans
-            .first()
-            .map(|at| (at.file.clone(), at.start, at.end))
-    };
-    let answered = diagnostics.iter().map(place).collect::<Vec<_>>();
-    front
-        .diagnostics
-        .retain(|it| it.code != "E4003" || !answered.contains(&place(it)));
+    front.diagnostics.retain(|it| {
+        let answered = answered.get(it.code.as_str());
+        !answered.is_some_and(|places| places.contains(&place(it)))
+    });
     front.diagnostics.extend(diagnostics);
     sort_diagnostics(&mut front.diagnostics);
+}
+
+/// What the solver says about an own `requires` clause of a method of an `impl`.
+fn weaker_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
+    let of_trait = OfTrait::of_method(finding.func.symbol, files);
+    let file = files.of_symbol(finding.func.symbol);
+    let name = &finding.func.name;
+    of_trait.map_or_else(
+        || finding_diagnostic(finding, files),
+        |it| it.finding(file, name, finding.clause, &finding.verdict),
+    )
 }
 
 fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
     let file = files.of_symbol(finding.func.symbol);
     let name = &finding.func.name;
     let text = text::expr(finding.clause);
+    if let Place::Return = finding.place {
+        let of_trait = OfTrait::of_method(finding.func.symbol, files);
+        let clauses = finding.func.ensures_clauses();
+        let index = clauses
+            .iter()
+            .position(|it| std::ptr::eq(*it, finding.clause));
+        let of_trait = of_trait.filter(|it| index.is_some_and(|index| it.ensures(index).is_some()));
+        if let Some(of_trait) = of_trait {
+            return of_trait.ensures_finding(finding, file, index.unwrap_or_default());
+        }
+    }
     let span = match finding.place {
         Place::Return => finding.clause.span,
         Place::Call { span, .. } | Place::Struct { span, .. } => span,
@@ -282,7 +398,7 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
                         here with a `requires` clause";
             let values = example_text(example);
             let message = format!("'{}' requires `{text}`, {values}", callee.name);
-            let clause_file = files.of_symbol(callee.symbol);
+            let clause_file = files.of_requires(callee);
             let label = "the call can break this clause";
             let error = Diagnostic::error("E4007", message, file, span).with_help(help);
             with_place(error, clause_file, finding.clause.span, label)
@@ -314,12 +430,9 @@ fn example_text(example: &solver::BrokenExample) -> String {
     }
 }
 
-fn broken_ensures_error(
-    finding: &Finding,
-    example: &solver::BrokenExample,
-    text: &str,
-    file: &str,
-) -> Diagnostic {
+/// ": `-1` for `n = -1`": the result and the arguments of `example`, for the end of a
+/// message.
+fn broken_result_text(example: &solver::BrokenExample) -> String {
     let results = example.values.iter().filter_map(|(name, value)| {
         let part = name.strip_prefix("result")?;
         match part.chars().next() {
@@ -334,10 +447,19 @@ fn broken_ensures_error(
         args => format!("for {}", solver::list(args)),
     };
     let found = [results, args].join(" ");
-    let found = match found.trim() {
+    match found.trim() {
         "" => String::new(),
         found => format!(": {found}"),
-    };
+    }
+}
+
+fn broken_ensures_error(
+    finding: &Finding,
+    example: &solver::BrokenExample,
+    text: &str,
+    file: &str,
+) -> Diagnostic {
+    let found = broken_result_text(example);
     let name = &finding.func.name;
     let message = format!("'{name}' can return a value that breaks `{text}`{found}");
     let error = Diagnostic::error("E4008", message, file, finding.clause.span).with_help(
@@ -360,10 +482,22 @@ fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) ->
         false => format!("but {values} here"),
     };
     let message = format!("'{}' requires `{clause}`, {reason}", call.callee.name);
-    let error = Diagnostic::error("E4006", message, file, call.span)
-        .with_help("this call always panics; pass other arguments, or call it only when they fit");
+    let help = match call.callee.default_method.is_function_of_trait() {
+        true => {
+            "the type behind this call is not known here, so the contract of the trait counts; \
+             pass other arguments, or call the method only when they fit"
+        }
+        false => "this call always panics; pass other arguments, or call it only when they fit",
+    };
+    let error = Diagnostic::error("E4006", message, file, call.span).with_help(help);
     let label = "the call breaks this clause";
     with_place(error, callee_file, call.clause.span, label)
+}
+
+/// The place of the head of `func`.
+fn head_of(func: &ir::Function) -> Span {
+    let start = func.span.start;
+    Span::new(start, func.body.span.start.max(start))
 }
 
 /// `diagnostic` with a second place.
@@ -379,21 +513,26 @@ fn with_place(mut diagnostic: Diagnostic, file: &str, span: Span, label: &str) -
 }
 
 /// Statically checks `requires`/`ensures` of a free function or impl method.
-/// Impl methods are named `Type::method`, which becomes the contract owner.
+/// Impl methods are named `Type::method`, which becomes the contract owner. The trait
+/// reports the `requires` clauses that a method has from it.
 fn verify_function_contracts(
     func: &ir::Function,
+    of_trait: Option<&OfTrait>,
     types: &dyn TypeNames,
     item_file: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     // Each written clause is proved and reported on its own, so a false or
     // discharged clause points at that clause (#504).
-    let requires = func.requires_clauses();
+    let mut requires = func.requires_clauses();
+    if of_trait.is_some_and(|it| it.inherited.has_requires) {
+        requires.clear();
+    }
     let verdicts = requires
         .iter()
         .map(|req| prove_requires(func, req, types))
         .collect::<Vec<_>>();
-    let contradiction = match verdicts.contains(&ProofState::False) {
+    let contradiction = match requires.is_empty() || verdicts.contains(&ProofState::False) {
         true => None,
         false => contradicting_requires(func, types),
     };
@@ -444,8 +583,18 @@ fn verify_function_contracts(
         }
     }
 
-    for ens in func.ensures_clauses() {
-        match prove_ensures(func, ens, types) {
+    for (index, ens) in func.ensures_clauses().into_iter().enumerate() {
+        let proof = prove_ensures(func, ens, types);
+        if func.default_method == ir::DefaultMethod::Contract && proof != EnsuresProof::AlwaysFalse
+        {
+            // Each `impl` has a result.
+            continue;
+        }
+        if let Some((of_trait, clause)) = of_trait.and_then(|it| Some((it, it.ensures(index)?))) {
+            diagnostics.push(of_trait.ensures_proof(func, clause, &proof, item_file));
+            continue;
+        }
+        match proof {
             EnsuresProof::AlwaysFalse => diagnostics.push(
                 Diagnostic::error(
                     "E4002",
@@ -524,6 +673,7 @@ pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNa
 
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
     let mut lowered = program.clone();
+    inherit::use_places_of_methods(&mut lowered);
     let mut alloc = IdAlloc::from_program(&lowered);
 
     let invariant_specs = collect_invariant_specs(&lowered);
@@ -1375,6 +1525,15 @@ fn max_node(program: &ir::Program) -> u32 {
             }
         }
     }
+    // The verifiers know facts about these too.
+    for inherited in program.inherited_contracts.values() {
+        for func in inherited.weaker.iter().chain(&inherited.for_callers) {
+            max = max.max(func.body.node.allocation_id());
+            for clause in func.requires.iter().chain(&func.ensures) {
+                max = max.max(max_node_expr(clause));
+            }
+        }
+    }
     max
 }
 
@@ -1794,7 +1953,7 @@ mod tests {
 
     const METHOD_CONTRACTS_SRC: &str = r#"
 trait Score[T] {
-    fn score(self: T, bonus: Int) -> Int;
+    fn score(self: T, bonus: Int) -> Int requires bonus >= 0;
 }
 struct Acct { bal: Int }
 impl Acct {

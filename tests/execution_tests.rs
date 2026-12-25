@@ -18030,7 +18030,7 @@ fn exec_trait_impl_method_contracts_are_enforced() {
     let src = r#"
 import std.io;
 trait Score[T] {
-    fn score(self: T, bonus: Int) -> Int;
+    fn score(self: T, bonus: Int) -> Int requires bonus >= 0;
 }
 struct Meter { value: Int }
 impl Score[Meter] {

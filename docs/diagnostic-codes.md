@@ -71,7 +71,7 @@ Recent core-language additions:
 - `E1086`: trait or impl block not closed by `}`.
 - `E1087`: impl block with a body whose target is `()`, `_` or `dyn Trait` instead of a named type.
 - `E1088`: `::` in a path expression not followed by an identifier.
-- `E1089`: trait method signature with `requires`/`ensures`, or without its terminating `;`.
+- `E1089`: trait method signature without its terminating `;` or a body. Trait methods can have [contracts](reference/contracts.md#contracts-of-trait-methods) now; before, `requires` and `ensures` there were this error too.
 - `E1092`: positional call argument after a named argument.
 - `E1100`: duplicate symbol in one module namespace, or a type with the name of a type of the language (`Int`, `Bool`, `Fn`, `Tuple`, ...). `E1101`: duplicate struct field. `E1102`: duplicate enum variant.
 - `E1106`: inherent `impl` for an undeclared type, for a type of the language, or for a type parameter (`impl[T] T { .. }`).
@@ -236,6 +236,9 @@ Recent core-language additions:
 - `E4006`: a call that always breaks a `requires` clause, with the values that are known at the call.
 - `E4007`: with `aic check --solver`, a call that can break a `requires` clause, with arguments that lead to it. `E4008`: with `--solver`, an `ensures` clause that can be false, with arguments and the result, or an invariant that a struct can break, with arguments.
 - `E4009`: `aic check --solver` finds no `z3`, or one with another version than 5.5.0.
+- `E4015`: a method of an `impl` requires more than the [trait method](reference/contracts.md#contracts-of-trait-methods), with values that the trait allows and the `impl` does not. It is also the error for a `requires` clause in an `impl` when the trait method has none: before, that was allowed. Move the clause to the trait method, or test the value in the body.
+- `E4016` (note): a `requires` clause in an `impl` that the compiler cannot compare with those of the trait method. It stays a check at run time.
+- `E4017`: a `requires` clause on `drop` of the trait `Drop`, in the trait or in an `impl`. Nobody can fulfill it, because the owner of a value runs `drop`.
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.
 - `E5023`: backstop for a const initializer the backend could not evaluate; the checker reports cycles (`E1316`), missing initializers (`E1288`), unsupported forms (`E1287`) and operand failures (`E1317`) first.

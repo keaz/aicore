@@ -1,4 +1,4 @@
-//! Default bodies of trait methods.
+//! Default bodies and contracts of trait methods.
 //!
 //! In a loaded program each default body becomes a function in the module of the
 //! trait. The function is generic over the type parameters of the trait, and the
@@ -20,6 +20,11 @@
 //!
 //! The later passes treat both like all other functions. [`ir::DefaultMethod`]
 //! marks them, for the checks and the tools that only want what is written.
+//!
+//! The contract of a method goes to the same function, so it is checked once too, with
+//! the names that the module of the trait sees. A method without a default body gets a
+//! function only for its contract. After the type checker, `contracts::inherit` copies
+//! the clauses into the methods of each `impl`.
 
 use std::collections::BTreeMap;
 
@@ -66,7 +71,7 @@ impl Builder {
         modules: &[Module],
         mut taken: TakenNames,
     ) {
-        if !program.items.iter().any(super::has_default_methods) {
+        if !program.items.iter().any(super::has_functions_of_trait) {
             return;
         }
         let types = self.types.iter().map(|ty| (ty.id, ty.repr.clone()));
@@ -85,16 +90,23 @@ impl Builder {
                 methods: Vec::new(),
             };
             for index in 0..def.methods.len() {
-                if def.methods[index].default_method != ir::DefaultMethod::WithBody {
+                let method = &def.methods[index];
+                let has_body = method.default_method == ir::DefaultMethod::WithBody;
+                let has_contract = method.requires.is_some() || method.ensures.is_some();
+                if !has_body && !has_contract {
                     continue;
                 }
                 let name = taken.generate(module, &def.name, &def.methods[index].name);
                 let (body, own_generics) = self.function_of_default_body(def, index, name, &types);
                 let declared = def.methods[index].clone();
+                if has_contract {
+                    self.trait_contracts.insert(declared.symbol, body.symbol);
+                }
                 // A second method with the name is an error at the trait only.
-                if !def.methods[..index]
-                    .iter()
-                    .any(|it| it.name == declared.name)
+                if has_body
+                    && !def.methods[..index]
+                        .iter()
+                        .any(|it| it.name == declared.name)
                 {
                     defaults.methods.push(DefaultBody {
                         declared,
@@ -147,8 +159,9 @@ impl Builder {
         items.extend(bodies);
     }
 
-    /// The function with the default body of a method of `def`, and the type
-    /// parameters that it has from the method. The method keeps an empty body.
+    /// The function with the default body and the contract of a method of `def`, and the
+    /// type parameters that it has from the method. The method keeps an empty body and
+    /// no contract.
     fn function_of_default_body(
         &mut self,
         def: &mut ir::TraitDef,
@@ -164,13 +177,23 @@ impl Builder {
             span: method.body.span,
         };
         let body = std::mem::replace(&mut method.body, empty);
-        method.default_method = ir::DefaultMethod::Declared;
+        let kind = match method.default_method {
+            ir::DefaultMethod::WithBody => {
+                method.default_method = ir::DefaultMethod::Declared;
+                ir::DefaultMethod::Body
+            }
+            _ => ir::DefaultMethod::Contract,
+        };
         let mut func = ir::Function {
             symbol: self.push_symbol(&name, ir::SymbolKind::Function, method.span),
             name,
             // The module of an `impl` calls it.
             visibility: ast::Visibility::Public,
-            default_method: ir::DefaultMethod::Body,
+            default_method: kind,
+            requires: method.requires.take(),
+            ensures: method.ensures.take(),
+            requires_clause_count: std::mem::take(&mut method.requires_clause_count),
+            ensures_clause_count: std::mem::take(&mut method.ensures_clause_count),
             body,
             ..method.clone()
         };
@@ -284,7 +307,7 @@ impl Builder {
         }
     }
 
-    /// Replaces the names of types in the signature and in the body of `func`.
+    /// Replaces the names of types in the signature, the contract and the body of `func`.
     fn rename_types(&mut self, func: &mut ir::Function, names: &BTreeMap<String, String>) {
         for param in &mut func.params {
             param.ty = self.type_with_names(param.ty, names);
@@ -292,38 +315,35 @@ impl Builder {
         func.ret_type = self.type_with_names(func.ret_type, names);
         self.rename_types_of_lets(&mut func.body, names);
         ir::visit_block_mut(&mut func.body, &mut |expr| {
-            for block in ir::blocks_of_mut(expr) {
-                self.rename_types_of_lets(block, names);
-            }
-            match &mut expr.kind {
-                ir::ExprKind::Call { type_args, .. } => {
-                    for ty in type_args {
-                        *ty = self.type_with_names(*ty, names);
-                    }
-                }
-                ir::ExprKind::Closure {
-                    params, ret_type, ..
-                } => {
-                    for ty in params.iter_mut().filter_map(|param| param.ty.as_mut()) {
-                        *ty = self.type_with_names(*ty, names);
-                    }
-                    *ret_type = self.type_with_names(*ret_type, names);
-                }
-                ir::ExprKind::Var(name) => {
-                    // `Self::SIZE`, `Self::zero()` and `Self::Item::zero()`.
-                    if let Some((owner, member)) = name.split_once("::") {
-                        *name = format!("{}::{member}", with_names(owner, names));
-                    }
-                    for prefix in [ast::CAST_BUILTIN_PREFIX, ast::CONVERT_BUILTIN_PREFIX] {
-                        if let Some(ty) = name.strip_prefix(prefix) {
-                            *name = format!("{prefix}{}", with_names(ty, names));
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            }
+            self.rename_types_of_expr(expr, names)
         });
+        for clause in func.requires.iter_mut().chain(&mut func.ensures) {
+            ir::visit_expr_mut(clause, &mut |expr| self.rename_types_of_expr(expr, names));
+        }
+    }
+
+    /// Replaces the names of types that `expr` itself has.
+    fn rename_types_of_expr(&mut self, expr: &mut ir::Expr, names: &BTreeMap<String, String>) {
+        for block in ir::blocks_of_mut(expr) {
+            self.rename_types_of_lets(block, names);
+        }
+        match &mut expr.kind {
+            ir::ExprKind::Call { type_args, .. } => {
+                for ty in type_args {
+                    *ty = self.type_with_names(*ty, names);
+                }
+            }
+            ir::ExprKind::Closure {
+                params, ret_type, ..
+            } => {
+                for ty in params.iter_mut().filter_map(|param| param.ty.as_mut()) {
+                    *ty = self.type_with_names(*ty, names);
+                }
+                *ret_type = self.type_with_names(*ret_type, names);
+            }
+            ir::ExprKind::Var(name) => rename_types_of_path(name, names),
+            _ => {}
+        }
     }
 
     fn rename_item_bounds(
@@ -354,6 +374,20 @@ impl Builder {
     pub(super) fn type_text(&self, ty: ir::TypeId) -> String {
         let index = self.types.partition_point(|it| it.id < ty);
         self.types[index].repr.clone()
+    }
+}
+
+/// Replaces the names of types in the name of a value: `Self::SIZE`, `Self::zero` and
+/// `Self::Item::zero`.
+pub(crate) fn rename_types_of_path(name: &mut String, names: &BTreeMap<String, String>) {
+    if let Some((owner, member)) = name.split_once("::") {
+        *name = format!("{}::{member}", with_names(owner, names));
+    }
+    for prefix in [ast::CAST_BUILTIN_PREFIX, ast::CONVERT_BUILTIN_PREFIX] {
+        if let Some(ty) = name.strip_prefix(prefix) {
+            *name = format!("{prefix}{}", with_names(ty, names));
+            break;
+        }
     }
 }
 

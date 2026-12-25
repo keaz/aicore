@@ -306,7 +306,7 @@ pub(crate) fn written_functions<M: Ord>(
                 (ir::DefaultMethod::Inherited, ir::Item::Impl(def)) => {
                     default_body(&def.trait_name, name)
                 }
-                (ir::DefaultMethod::Body, _) => {
+                (ir::DefaultMethod::Body | ir::DefaultMethod::Contract, _) => {
                     trait_of_body(func).and_then(|trait_name| default_body(trait_name, name))
                 }
                 _ => modules
@@ -319,8 +319,8 @@ pub(crate) fn written_functions<M: Ord>(
     functions
 }
 
-/// The trait of a function with a default body. It is the last bound of the first
-/// type parameter.
+/// The trait of a function with a default body or a contract. It is the last bound of
+/// the first type parameter.
 fn trait_of_body(func: &ir::Function) -> Option<&str> {
     func.generics.first()?.bounds.last().map(String::as_str)
 }
@@ -334,7 +334,9 @@ pub(crate) fn item_with_code_of(
     func: &ir::Function,
 ) -> Option<usize> {
     match func.default_method {
-        ir::DefaultMethod::Body => functions.get(&func.symbol).map(|at| at.item),
+        ir::DefaultMethod::Body | ir::DefaultMethod::Contract => {
+            functions.get(&func.symbol).map(|at| at.item)
+        }
         ir::DefaultMethod::Inherited => None,
         _ => Some(index).filter(|index| *index < front.ast.items.len()),
     }
@@ -367,9 +369,9 @@ impl Checked {
                     continue;
                 };
                 for param in &func.params {
-                    checked.add_variable(item, &param.name, types(param.ty));
+                    checked.add_variable(item, &type_names::written(&param.name), types(param.ty));
                 }
-                let contracts = func.requires.iter().chain(&func.ensures);
+                let contracts = front.ir.own_clauses(func);
                 contracts.for_each(|expr| checked.add(front, item, expr));
                 ownership::visit_block(&func.body, &mut |expr| {
                     checked.add_node(front, item, expr);

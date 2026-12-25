@@ -205,7 +205,10 @@ pub fn declared_functions(
                 && !function.is_const
                 && decode_internal_type_alias(&function.name).is_none()
                 && decode_internal_const(&function.name).is_none()
-                && function.default_method != ir::DefaultMethod::Inherited
+                && !matches!(
+                    function.default_method,
+                    ir::DefaultMethod::Inherited | ir::DefaultMethod::Contract
+                )
                 && (owner.is_none() || function.default_method == ir::DefaultMethod::WithBody)
         })
         .map(|(owner, function)| {

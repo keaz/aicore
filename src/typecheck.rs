@@ -135,6 +135,10 @@ pub struct TypecheckOutput {
     pub let_types_from_later_use: BTreeSet<ir::SymbolId>,
     pub call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     pub call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// See `ir::Program::dyn_calls`.
+    pub dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
+    /// The values of the associated constants without type parameters.
+    pub item_constants: BTreeMap<ir::SymbolId, crate::const_eval::ConstValue>,
     /// See `ir::Program::constant_values`.
     pub constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
     /// See `ir::Program::value_symbols`.
@@ -624,6 +628,8 @@ struct Checker<'a> {
     /// Trait implemented by each trait-impl method, by the method's symbol.
     /// Calling such a method uses its trait.
     impl_method_traits: BTreeMap<ir::SymbolId, String>,
+    /// The function with the contract of the trait method, by the method of an `impl`.
+    trait_contracts: BTreeMap<ir::SymbolId, &'a ir::Function>,
     generic_arity: BTreeMap<String, usize>,
     effect_usage: BTreeMap<String, BTreeSet<String>>,
     /// How many closures are around the code that is checked. The effects in a
@@ -756,6 +762,7 @@ struct Checker<'a> {
     current_param_positions: BTreeMap<String, usize>,
     call_arg_orders: BTreeMap<ir::NodeId, Vec<usize>>,
     call_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
+    dyn_calls: BTreeMap<ir::NodeId, ir::SymbolId>,
     constants: constants::Constants,
     constant_values: BTreeMap<ir::NodeId, crate::const_eval::ConstValue>,
     value_symbols: BTreeMap<ir::NodeId, ir::SymbolId>,
@@ -1477,6 +1484,7 @@ impl<'a> Checker<'a> {
             function_module_by_symbol,
             effect_index: EffectIndex::new(program, item_modules.unwrap_or_default()),
             impl_method_traits,
+            trait_contracts: crate::contracts::TraitContracts::of(program).of_methods(),
             generic_arity,
             effect_usage: BTreeMap::new(),
             closure_depth: 0,
@@ -1561,6 +1569,7 @@ impl<'a> Checker<'a> {
             current_param_positions: BTreeMap::new(),
             call_arg_orders: BTreeMap::new(),
             call_symbols: BTreeMap::new(),
+            dyn_calls: BTreeMap::new(),
             constants: Default::default(),
             constant_values: BTreeMap::new(),
             value_symbols: BTreeMap::new(),
@@ -1656,7 +1665,10 @@ impl<'a> Checker<'a> {
                 }
                 // `type_names::separate` and the resolver check it.
                 ir::Item::Effect(_) => {}
-                ir::Item::Trait(trait_def) => self.check_trait_signatures(trait_def),
+                ir::Item::Trait(trait_def) => {
+                    self.check_trait_signatures(trait_def);
+                    self.refuse_requires_of_drop(self.program, item);
+                }
                 ir::Item::Impl(impl_def) => {
                     self.enter_type_params(&impl_def.generics);
                     self.type_params_in_scope.insert("Self".to_string());
@@ -1689,6 +1701,7 @@ impl<'a> Checker<'a> {
                         if self.diagnostics.len() == before {
                             if !self.refuse_impl_for_all_types(index, impl_def) {
                                 self.check_drop_target(impl_def);
+                                self.refuse_requires_of_drop(self.program, item);
                                 self.check_core_impl_target(index, impl_def);
                                 self.check_error_impl_types(impl_def);
                             }
@@ -2756,6 +2769,7 @@ impl<'a> Checker<'a> {
         let trait_method_impls = self.collect_trait_method_impls();
         let core_impls = self.collect_core_impls(&trait_method_impls);
         let dyn_supertraits = self.collect_dyn_supertraits();
+        let item_constants = self.constants.of_items();
         let generic_instantiations = self
             .instantiation_seen
             .into_values()
@@ -2835,6 +2849,8 @@ impl<'a> Checker<'a> {
             let_types_from_later_use: self.let_types_from_later_use,
             call_arg_orders: self.call_arg_orders,
             call_symbols: self.call_symbols,
+            dyn_calls: self.dyn_calls,
+            item_constants,
             constant_values: self.constant_values,
             value_symbols: self.value_symbols,
             call_target_modules: self.call_target_modules,
@@ -3781,7 +3797,8 @@ impl<'a> Checker<'a> {
 
         let mut body_ctx = ExprContext {
             fn_ret: Some(ret_type.clone()),
-            checks_ensures: func.ensures.is_some(),
+            checks_ensures: func.ensures.is_some()
+                || (self.trait_contracts.get(&func.symbol)).is_some_and(|it| it.ensures.is_some()),
             ..ExprContext::default()
         };
         let previous_total = self.total.take();
@@ -3790,6 +3807,9 @@ impl<'a> Checker<'a> {
         }
         let body_ty = if func.is_const {
             self.check_constant_value(func, &ret_type);
+            ret_type.clone()
+        } else if func.default_method == ir::DefaultMethod::Contract {
+            // Each `impl` has a body.
             ret_type.clone()
         } else {
             self.check_block(
@@ -12208,6 +12228,7 @@ impl<'a> Checker<'a> {
             format!("{}::{method_name}", of.name),
             IndirectUseKind::TraitMethod,
         );
+        self.dyn_calls.insert(call_expr.node, method_sig.symbol);
 
         let mut method_params = method_sig
             .param_types
@@ -18510,13 +18531,15 @@ impl Checker<'_> {
 
     fn begin_total_function(&mut self, func: &ir::Function) {
         use crate::codegen::{divisor_facts, overflow_facts};
-        let range_facts = func
-            .requires
+        // Without a clause of its own, a method has those of the trait.
+        let of_trait = self.trait_contracts.get(&func.symbol);
+        let of_trait = || crate::contracts::requires_for_ranges(of_trait?, func);
+        let requires = func.requires.clone().or_else(of_trait);
+        let range_facts = requires
             .as_ref()
             .map(|requires| overflow_facts::range_facts_from_requires(func, requires))
             .unwrap_or_default();
-        let divisor_facts = func
-            .requires
+        let divisor_facts = requires
             .as_ref()
             .map(|requires| divisor_facts::divisor_facts_from_requires(func, requires))
             .unwrap_or_default();
@@ -19190,13 +19213,17 @@ impl Checker<'_> {
 /// Totality facts of every function and impl method, by symbol.
 fn collect_total_fn_facts(program: &ir::Program) -> BTreeMap<ir::SymbolId, TotalFnFacts> {
     let mut facts = BTreeMap::new();
+    let of_traits = crate::contracts::TraitContracts::of(program).of_methods();
     let mut add = |func: &ir::Function| {
+        // Without a clause of its own, a method has those of the trait.
+        let of_trait = of_traits.get(&func.symbol).copied();
+        let checked = of_trait.filter(|_| func.requires.is_none()).unwrap_or(func);
         facts.insert(
             func.symbol,
             TotalFnFacts {
                 is_total: func.is_total && !func.is_extern && !func.is_intrinsic && !func.is_async,
                 runtime_requires: crate::contracts::requires_checked_at_runtime(
-                    func,
+                    checked,
                     &program.types,
                 ),
             },

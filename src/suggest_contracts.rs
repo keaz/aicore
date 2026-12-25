@@ -280,7 +280,7 @@ fn collect_functions<'a>(
                     function,
                 });
             }
-            // A method of a trait has no contract.
+            // The bodies suggest the clauses, and a method of a trait has none.
             Item::Struct(_) | Item::Enum(_) | Item::Trait(_) | Item::Effect(_) => {}
             Item::Impl(def) => {
                 // The IR of `front` has the name with the type: `Money::eq`.

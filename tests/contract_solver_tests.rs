@@ -119,6 +119,41 @@ fn clauses_that_need_more_than_intervals_are_proved() {
 
 #[test]
 #[ignore = "needs z3; `make solver-check` runs it"]
+fn contracts_of_trait_methods_are_known() {
+    let source = "struct Dial { at: Int }
+trait Turn[T] {
+    fn turn(self: T, by: Int, to: Int) -> Int requires by > to requires to > 0 ensures result >= to;
+    fn skip(self: T, by: Int) -> Int requires by > 0;
+}
+impl Turn[Dial] {
+    fn turn(self: Dial, n: Int, m: Int) -> Int requires n > 1 { if m > 5 { n - 1 } else { m } }
+    fn skip(self: Dial, by: Int) -> Int requires by * 3 != 22221 { by }
+}
+trait Spin { fn spin(self: Self, by: Int) -> Int requires by > 0 ensures result > by; }
+impl Spin[Dial] {
+    fn spin(self: Dial, by: Int) -> Int { if self.at > 0 && by < 100 { by + self.at } else { by + 1 } }
+}
+fn bound[T: Turn](it: T, n: Int) -> Int { it.skip(n) }
+fn dynamic(it: dyn Spin, n: Int) -> Int { it.spin(n - 1) }
+fn right(it: dyn Spin, n: Int) -> Int requires n > 3 { it.spin(n - 1) }";
+    let mut found = findings(source);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "E4005 'Dial::spin' always fulfills `result > by`, which the trait method 'Spin::spin' ensures; the solver proved it, and the check at run time stays",
+            "E4005 'Dial::turn' requires `n > 1`, which is true for everything that 'Turn::turn' allows; the solver proved it",
+            "E4005 this call always fulfills `by > 0`, which 'Spin::spin' requires; the solver proved it, and the check at run time stays",
+            "E4007 'Spin::spin' requires `by > 0`, but `by` is `-2` here for `n = -1`",
+            "E4007 'Turn::skip' requires `by > 0`, but `by` is `-1` here for `n = -1`",
+            "E4008 'Dial::turn' can return a value that breaks `result >= to`, which the trait method 'Turn::turn' ensures: `1` for `n = 2` and `m = 6`",
+            "E4015 'Dial::skip' requires `(by * 3) != 22221`, but the trait method 'Turn::skip' allows `by = 7407`",
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs z3; `make solver-check` runs it"]
 fn the_limits_of_each_type_are_facts() {
     let types = [
         ("Int8", "i8", "127"),

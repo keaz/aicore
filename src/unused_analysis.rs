@@ -268,7 +268,7 @@ fn visit_calls(
             let Some(index) = item_with_code_of(front, functions, index, func) else {
                 continue;
             };
-            let contracts = func.requires.iter().chain(&func.ensures);
+            let contracts = front.ir.own_clauses(func);
             contracts.for_each(|expr| ownership::visit_expr(expr, &mut |it| visit(index, it)));
             ownership::visit_block(&func.body, &mut |expr| visit(index, expr));
         }

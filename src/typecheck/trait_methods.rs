@@ -786,4 +786,34 @@ impl Checker<'_> {
             }),
         );
     }
+
+    /// Reports `E4017` for each `requires` clause of `drop` in the trait `Drop` and in its
+    /// `impl` blocks.
+    pub(super) fn refuse_requires_of_drop(&mut self, program: &ir::Program, item: &ir::Item) {
+        let (name, methods) = match item {
+            ir::Item::Trait(def) => (&def.name, &def.methods),
+            ir::Item::Impl(def) if !def.is_inherent => (&def.trait_name, &def.methods),
+            _ => return,
+        };
+        for method in methods {
+            if !is_drop_of_trait(name, &method.name) {
+                continue;
+            }
+            let contracts = crate::contracts::TraitContracts::of(program);
+            let with_clauses = contracts.of_trait_method(method.symbol).unwrap_or(method);
+            for clause in with_clauses.requires_clauses() {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "E4017",
+                        "`drop` of the trait `Drop` cannot have a `requires` clause",
+                        self.file,
+                        clause.span,
+                    )
+                    .with_help(
+                        "the owner of a value runs `drop` when the value ends, so no caller can fulfill the clause; test the condition in the body of `drop`, or write it as an `invariant` of the struct",
+                    ),
+                );
+            }
+        }
+    }
 }

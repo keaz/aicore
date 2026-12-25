@@ -9,6 +9,8 @@ use crate::self_type::{self_in_type, with_self_paths, without_self};
 mod default_methods;
 mod method_names;
 
+pub(crate) use default_methods::rename_types_of_path;
+
 /// Name prefix of the hidden `Int` bindings that hold place-assignment
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
 pub const PLACE_INDEX_BINDING_PREFIX: &str = "$place_index";
@@ -19,14 +21,20 @@ fn has_default_function(def: &ast::StructDef) -> bool {
     def.fields.iter().all(|field| field.default_value.is_some())
 }
 
-fn has_default_methods(item: &ast::Item) -> bool {
-    matches!(item, ast::Item::Trait(def) if def.methods.iter().any(|it| it.is_default))
+/// Whether the method of a trait has a default body or a contract. Then a loaded
+/// program has a function for it (see [`default_methods`]).
+fn has_function_of_trait(method: &ast::Function) -> bool {
+    method.is_default || method.requires.is_some() || method.ensures.is_some()
+}
+
+fn has_functions_of_trait(item: &ast::Item) -> bool {
+    matches!(item, ast::Item::Trait(def) if def.methods.iter().any(has_function_of_trait))
 }
 
 /// Adds the modules of the functions that [`build_loaded`] puts after the items of
 /// the program, so that `item_modules` has the module of every item of the IR:
-/// first the `default` functions of the structs, then the default bodies of trait
-/// methods.
+/// first the `default` functions of the structs, then the functions for the default
+/// bodies and contracts of trait methods.
 pub fn add_modules_of_default_functions(
     program: &ast::Program,
     item_modules: &mut Vec<Option<Vec<String>>>,
@@ -41,7 +49,7 @@ pub fn add_modules_of_default_functions(
         let ast::Item::Trait(def) = item else {
             continue;
         };
-        for _ in def.methods.iter().filter(|method| method.is_default) {
+        for _ in def.methods.iter().filter(|it| has_function_of_trait(it)) {
             item_modules.push(item_modules[index].clone());
         }
     }
@@ -71,8 +79,8 @@ pub fn build_loaded(
     build_items(program, aliases, Some(&modules), false)
 }
 
-/// `modules` has the modules of all items of the IR. Without them a default body
-/// stays in its trait. `keeps_self` keeps the word `Self` in an `impl`.
+/// `modules` has the modules of all items of the IR. Without them a default body and a
+/// contract stay in their trait. `keeps_self` keeps the word `Self` in an `impl`.
 fn build_items(
     program: &ast::Program,
     aliases: Option<AliasScope>,
@@ -90,6 +98,7 @@ fn build_items(
         symbols: Vec::new(),
         types: Vec::new(),
         type_map: BTreeMap::new(),
+        trait_contracts: BTreeMap::new(),
     };
 
     let mut items = Vec::new();
@@ -131,6 +140,9 @@ fn build_items(
         trait_method_impls: Default::default(),
         dyn_supertraits: Default::default(),
         projections: Default::default(),
+        trait_contracts: builder.trait_contracts,
+        inherited_contracts: Default::default(),
+        dyn_calls: Default::default(),
         span: program.span,
     }
 }
@@ -151,6 +163,8 @@ struct Builder {
     symbols: Vec<ir::Symbol>,
     types: Vec<ir::TypeDef>,
     type_map: BTreeMap<String, ir::TypeId>,
+    /// See `ir::Program::trait_contracts`.
+    trait_contracts: BTreeMap<ir::SymbolId, ir::SymbolId>,
 }
 
 impl Builder {
@@ -544,10 +558,10 @@ impl Builder {
             ret_type: self.lower_type(&method.ret_type),
             effects: self.lower_effects(&method.effects),
             capabilities: method.capabilities.clone(),
-            requires: None,
-            ensures: None,
-            requires_clause_count: 0,
-            ensures_clause_count: 0,
+            requires: method.requires.as_ref().map(|e| self.lower_expr(e)),
+            ensures: method.ensures.as_ref().map(|e| self.lower_expr(e)),
+            requires_clause_count: method.requires_clause_count,
+            ensures_clause_count: method.ensures_clause_count,
             body: self.lower_block(&method.body),
             span: method.span,
         }

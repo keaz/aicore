@@ -6,7 +6,7 @@ import std.io;
 // method as `Type::method`, for example
 // contract_violation{kind:requires,owner:Account::withdraw}.
 trait Fee[T] {
-    fn fee(self: T, amount: Int) -> Int;
+    fn fee(self: T, amount: Int) -> Int requires amount >= 0;
 }
 
 struct Account {

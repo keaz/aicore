@@ -32,11 +32,14 @@ use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod evaluate;
 pub(crate) mod program;
+mod search;
 mod terms;
 #[cfg(test)]
 mod tests;
 mod walk;
 mod z3;
+
+pub(super) use self::search::simple_examples;
 
 /// The questions for an example ask for small values first, which are easier to
 /// read: from `-1` to `1`, then from `-10` to `10`, and then all.

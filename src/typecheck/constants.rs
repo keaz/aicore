@@ -75,6 +75,19 @@ pub(super) struct Constants {
     reported: BTreeSet<(usize, usize, usize)>,
 }
 
+impl Constants {
+    /// The known values of the constants without type parameters.
+    pub(super) fn of_items(&self) -> BTreeMap<ir::SymbolId, ConstValue> {
+        let values = self.values.iter().filter_map(|(constant, value)| {
+            let ConstRef::Item(symbol, types) = constant else {
+                return None;
+            };
+            types.is_empty().then_some((*symbol, value.clone()?))
+        });
+        values.collect()
+    }
+}
+
 impl Checker<'_> {
     /// Notes that the call `node` names an associated constant.
     pub(super) fn record_constant_use(&mut self, node: ir::NodeId) {

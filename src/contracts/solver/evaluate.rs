@@ -1090,6 +1090,7 @@ impl<'p, 'c> Run<'p, 'c> {
         args: &'p [ir::Expr],
         symbol: Option<ir::SymbolId>,
     ) -> Result<Value, Stop<'p>> {
+        let symbol = self.program.callee(expr.node, symbol);
         let Some(func) = symbol.and_then(|symbol| self.program.function(symbol)) else {
             let ir::ExprKind::Var(name) = &name.kind else {
                 return Err(Stop::Unknown);
@@ -1125,7 +1126,10 @@ impl<'p, 'c> Run<'p, 'c> {
             // The method gets the receiver as the arguments leave it.
             return Err(Stop::Unknown);
         }
+        // The contract of a trait method is known, but not the code that runs.
+        let is_trait_method = symbol.is_some_and(|it| self.program.is_trait_method(it));
         let type_args = self.program.type_args(expr.node, func, &self.type_args);
+        let type_args = type_args.or(is_trait_method.then(TypeArgs::new));
         let type_args = type_args.ok_or(Stop::Unknown)?;
         let args = all_args(func, name, args).filter(|_| is_known);
         let mut entry = Vec::new();
@@ -1144,6 +1148,9 @@ impl<'p, 'c> Run<'p, 'c> {
                     let site = Site::Node(expr.node);
                     return Err(run.broken(clause, site, run.depth - 1, None));
                 }
+            }
+            if is_trait_method {
+                return Err(Stop::Unknown);
             }
             let value = run.body(func)?;
             Ok((value, run.locals.swap_remove(0).1))

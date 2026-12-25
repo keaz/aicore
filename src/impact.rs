@@ -202,13 +202,20 @@ impl Graph {
             Some(full_name(module, &format!("{name}::{method}")))
         };
 
+        // The full names of the functions and of the methods of traits.
+        let mut names = BTreeMap::new();
         for (index, item) in front.ir.items.iter().enumerate() {
             let module = front.item_modules.get(index).cloned().flatten();
             let module = module.map(|module| module.join("."));
             let module = module.as_deref();
             let mut add = |name: &str, function: Option<&ir::Function>| {
                 let full = full_name(module, name);
-                let node = FunctionNode::new(module, &shown_in(name, module), function, label);
+                let mut node = FunctionNode::new(module, &shown_in(name, module), function, label);
+                if let Some(function) = function {
+                    names.insert(function.symbol, full.clone());
+                    let contracts = &front.ir.trait_contracts;
+                    node.has_contract |= contracts.contains_key(&function.symbol);
+                }
                 self.functions.entry(full.clone()).or_insert(node);
                 full
             };
@@ -277,11 +284,66 @@ impl Graph {
                 }
             }
         }
-        for (caller, callee) in calls {
+        let of_clauses = self.calls_of_inherited_clauses(front, &names, &calls);
+        for (caller, callee) in calls.into_iter().chain(of_clauses) {
             if self.functions.contains_key(&caller) {
                 self.callers.entry(callee).or_default().insert(caller);
             }
         }
+    }
+
+    /// The calls that the methods of `impl` blocks make when they check the clauses of
+    /// their traits. `calls` has them for the trait, and `names` has the full names.
+    fn calls_of_inherited_clauses(
+        &self,
+        front: &FrontendOutput,
+        names: &BTreeMap<ir::SymbolId, String>,
+        calls: &[(String, String)],
+    ) -> Vec<(String, String)> {
+        let functions = front.ir.items.iter().filter_map(|item| match item {
+            ir::Item::Function(func) if func.default_method.is_function_of_trait() => {
+                Some((func.symbol, func))
+            }
+            _ => None,
+        });
+        let functions: BTreeMap<_, _> = functions.collect();
+        let mut found = Vec::new();
+        for (method, inherited) in &front.ir.inherited_contracts {
+            // A method that the `impl` leaves out calls the function of the trait.
+            let is_written = inherited.for_callers.is_none();
+            let contract = inherited.of.and_then(|it| functions.get(&it));
+            let (Some(contract), Some(method)) = (contract, names.get(method)) else {
+                continue;
+            };
+            let mut named = BTreeSet::new();
+            for clause in contract.requires.iter().chain(&contract.ensures) {
+                crate::ownership::visit_expr(clause, &mut |expr| {
+                    let ir::ExprKind::Call { symbol, .. } = &expr.kind else {
+                        return;
+                    };
+                    let checked = &front.typecheck;
+                    let symbol = symbol.as_ref().or(checked.call_symbols.get(&expr.node));
+                    let symbol = symbol.or(checked.dyn_calls.get(&expr.node));
+                    if let Some(name) = symbol.and_then(|symbol| names.get(symbol)) {
+                        let methods = self.implementations.get(name);
+                        named.extend(methods.into_iter().flatten().chain([name]));
+                    }
+                });
+            }
+            // The calls of a default body are not calls of the method.
+            let is_in_clause = |callee: &String| {
+                let node = self.functions.get(callee);
+                contract.default_method == ir::DefaultMethod::Contract
+                    || named.contains(callee)
+                    || node.is_some_and(|node| node.runs_without_name)
+            };
+            let of_trait = names.get(&contract.symbol);
+            let calls = calls.iter().filter(|(caller, callee)| {
+                is_written && Some(caller) == of_trait && is_in_clause(callee)
+            });
+            found.extend(calls.map(|(_, callee)| (method.clone(), callee.clone())));
+        }
+        found
     }
 
     /// The function that `selector` (`.` between all parts) names. A function

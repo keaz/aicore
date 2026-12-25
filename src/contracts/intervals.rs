@@ -91,6 +91,35 @@ pub(super) fn contradicting_requires<'f>(
     })
 }
 
+/// Proves `clause` for all arguments that the `requires` clauses of `func` allow, in a
+/// program that the type checker accepted. `ProofState::False` when it is not true for
+/// some of them.
+pub(super) fn prove_allowed(
+    func: &ir::Function,
+    clause: &ir::Expr,
+    constants: Rc<Constants>,
+    types: &dyn TypeNames,
+) -> ProofState {
+    let mut env = Env::checked(constants);
+    for param in &func.params {
+        env.bind(&param.name, Value::of_type(param.ty, types), true);
+    }
+    let starts = match &func.requires {
+        Some(requires) => env.split(requires, true),
+        None => vec![env],
+    };
+    let mut verdict = ProofState::True;
+    for start in starts {
+        let is_reached = start.is_reached();
+        match start.verdict(clause) {
+            ProofState::True => {}
+            ProofState::False if is_reached => return ProofState::False,
+            ProofState::False | ProofState::Unknown => verdict = ProofState::Unknown,
+        }
+    }
+    verdict
+}
+
 /// Proves an `invariant` for all values of the fields.
 pub(super) fn prove_invariant(
     fields: &[ir::Field],

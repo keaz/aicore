@@ -135,6 +135,42 @@ pub struct Program {
     /// checking; not part of the serialized IR.
     #[serde(skip)]
     pub projections: crate::projection::Projections,
+    /// The function with the contract of each trait method that has one (see
+    /// `ir_builder::default_methods`). Not part of the serialized IR.
+    #[serde(skip)]
+    pub trait_contracts: BTreeMap<SymbolId, SymbolId>,
+    /// What the methods of the `impl` blocks take from the contracts of their traits, by
+    /// the method. Filled after type checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub inherited_contracts: BTreeMap<SymbolId, InheritedContract>,
+    /// The trait method that each call of a method of a `dyn` value names. Filled by the
+    /// driver after type checking; not part of the serialized IR.
+    #[serde(skip)]
+    pub dyn_calls: BTreeMap<NodeId, SymbolId>,
+}
+
+/// What a method of an `impl` takes from the contract of the trait method.
+#[derive(Debug, Clone)]
+pub struct InheritedContract {
+    /// The trait method.
+    pub declared: SymbolId,
+    /// The function with its contract, when it has one.
+    pub of: Option<SymbolId>,
+    /// The method has no `requires` clause of its own, so its clauses are those of the
+    /// trait.
+    pub has_requires: bool,
+    /// How many `ensures` clauses of the trait come before those of the method.
+    pub ensures_count: usize,
+    /// The trait is in another file than the `impl`, so the clauses that the method has
+    /// from it have places in that file.
+    pub is_from_other_file: bool,
+    /// When the method has its own `requires` clauses: a function that requires what the
+    /// trait method does, does nothing, and ensures these clauses. Only the verifiers see
+    /// it.
+    pub weaker: Option<Box<Function>>,
+    /// When the `impl` leaves the method out: the method as its callers see it, with the
+    /// contract. The function with the default body checks that.
+    pub for_callers: Option<Box<Function>>,
 }
 
 /// A trait with its type arguments, such as `Convert[Mile, Int]`. The first one is
@@ -302,6 +338,9 @@ pub enum DefaultMethod {
     /// The function with the default body. It is generic over the type parameters
     /// of the trait, and the last bound of the first one is the trait.
     Body,
+    /// The function with the contract of a trait method that has no default body. It is
+    /// generic like that with a default body, and nothing calls it: its body is empty.
+    Contract,
     /// The method of an `impl` that leaves it out. It calls the function with the
     /// default body.
     Inherited,
@@ -310,6 +349,11 @@ pub enum DefaultMethod {
 impl DefaultMethod {
     pub fn is_none(&self) -> bool {
         *self == Self::None
+    }
+
+    /// Whether the function has the default body or the contract of a trait method.
+    pub fn is_function_of_trait(self) -> bool {
+        matches!(self, Self::Body | Self::Contract)
     }
 
     /// Whether the function is a method of a trait that an `impl` can leave out.
@@ -387,6 +431,20 @@ impl Function {
             .as_ref()
             .map(|expr| contract_clauses(expr, self.ensures_clause_count))
             .unwrap_or_default()
+    }
+}
+
+impl Program {
+    /// The clauses that `func` has in the source, without those from its trait (see
+    /// [`InheritedContract`]).
+    pub fn own_clauses<'f>(&self, func: &'f Function) -> impl Iterator<Item = &'f Expr> {
+        let inherited = self.inherited_contracts.get(&func.symbol);
+        let (requires, ensures) = inherited.map_or((false, 0), |it| {
+            let is_written = func.default_method.is_none();
+            (is_written && it.has_requires, it.ensures_count)
+        });
+        let requires = func.requires.iter().filter(move |_| !requires);
+        requires.chain(func.ensures_clauses().into_iter().skip(ensures))
     }
 }
 

@@ -521,6 +521,8 @@ trait Shape[T] {
     fn area(self: T) -> Int;
     fn edge(self: T) -> Int { 0 }
     fn log(self: T) -> () effects { io };
+    fn scale(self: T, by: Int) -> Int requires by > 0;
+    fn width(self: T) -> Int;
 }
 trait Old[T] { fn gone(self: T) -> Int; }
 "#,
@@ -535,6 +537,8 @@ trait Shape[T]: Named {
     fn area(self) -> Int { 0 }
     fn edge(self: T) -> Int;
     fn log(self: T) -> ();
+    fn scale(self: T, by: Int) -> Int;
+    fn width(self: T) -> Int ensures result >= 0;
     fn must(self: T) -> Int;
     fn may(self: T) -> Int { 1 }
 }
@@ -558,6 +562,10 @@ trait Named[T] { fn name(self: T) -> String; }
                 ("effects_changed", "Shape::log", true),
                 ("function_added", "Shape::may", false),
                 ("function_added", "Shape::must", true),
+                // An `impl` with a `requires` clause does not fit any more, and one that
+                // breaks the new `ensures` clause does not either.
+                ("requires_changed", "Shape::scale", true),
+                ("ensures_changed", "Shape::width", true),
             ],
         );
     }

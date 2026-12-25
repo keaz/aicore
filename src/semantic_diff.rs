@@ -351,6 +351,7 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                     );
                 }
 
+                let is_of_trait = matches!(new_function.place, Place::Trait(..));
                 let old_effects = old_function
                     .effects
                     .iter()
@@ -371,7 +372,6 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                     .collect::<Vec<_>>();
                 if !added_effects.is_empty() || !removed_effects.is_empty() {
                     // An `impl` cannot have more effects than the trait.
-                    let is_of_trait = matches!(new_function.place, Place::Trait(..));
                     push_change(
                         &mut changes,
                         "effects_changed",
@@ -393,7 +393,8 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                         &mut changes,
                         "requires_changed",
                         &key,
-                        breaking,
+                        // An `impl` cannot require more than the trait.
+                        breaking || is_of_trait,
                         Some(json!(&old_function.requires)),
                         Some(json!(&new_function.requires)),
                         Some(json!({ "classification": classification })),
@@ -407,7 +408,8 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                         &mut changes,
                         "ensures_changed",
                         &key,
-                        breaking,
+                        // Each `impl` has to fulfill the clause of the trait.
+                        breaking || is_of_trait,
                         Some(json!(&old_function.ensures)),
                         Some(json!(&new_function.ensures)),
                         Some(json!({ "classification": classification })),

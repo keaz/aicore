@@ -33,6 +33,7 @@ pub(super) struct Callees<'p> {
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
     constants: Rc<Constants>,
     types: BTreeMap<ir::TypeId, String>,
+    program: &'p ir::Program,
 }
 
 impl<'p> Callees<'p> {
@@ -43,7 +44,16 @@ impl<'p> Callees<'p> {
         };
         let functions = functions(program).filter(has_requires);
         let functions = functions.map(|func| (func.symbol, func));
-        let functions = functions.collect::<BTreeMap<_, _>>();
+        let mut functions = functions.collect::<BTreeMap<_, _>>();
+        // A call through a bound or a `dyn` value names the trait method.
+        for (declared, contract) in &program.trait_contracts {
+            let contract = functions.get(contract).copied();
+            functions.extend(contract.map(|contract| (*declared, contract)));
+        }
+        for (method, inherited) in &program.inherited_contracts {
+            let known = inherited.for_callers.as_deref().filter(has_requires);
+            functions.extend(known.map(|known| (*method, known)));
+        }
         if functions.is_empty() {
             return None;
         }
@@ -54,11 +64,21 @@ impl<'p> Callees<'p> {
             functions,
             constants,
             types,
+            program,
         })
     }
 
-    /// The broken calls in the contracts and in the body of `func`.
+    /// The function or the trait method that the call `node` names.
+    fn symbol_of(&self, node: ir::NodeId, symbol: Option<ir::SymbolId>) -> Option<ir::SymbolId> {
+        symbol.or_else(|| self.program.dyn_calls.get(&node).copied())
+    }
+
+    /// The broken calls in the contracts and in the body of `func`, without those in the
+    /// clauses that it has from its trait. The trait reports them.
     pub(super) fn broken_in_function(&self, func: &'p ir::Function) -> Vec<BrokenCall<'p>> {
+        if func.default_method == ir::DefaultMethod::Inherited {
+            return Vec::new();
+        }
         let breaks_contracts = func.attrs.iter().any(|attr| attr.name == "should_panic");
         let clauses = func.requires.iter().chain(&func.ensures);
         let has_calls = clauses.clone().any(|clause| self.has_calls(clause))
@@ -72,16 +92,23 @@ impl<'p> Callees<'p> {
             // `&mut self` can change in the body.
             walk.bind(&param.name, value, !param.mutable_receiver);
         }
+        let inherited = self.program.inherited_contracts.get(&func.symbol);
         if let Some(requires) = &func.requires {
-            walk.expr(requires);
+            if !inherited.is_some_and(|it| it.has_requires) {
+                walk.expr(requires);
+            }
             walk.assume(requires);
         }
         let start = walk.env.clone();
         walk.block(&func.body);
-        if let Some(ensures) = &func.ensures {
-            walk.env = start;
-            walk.bind("result", Value::of_type(func.ret_type, &self.types), true);
-            walk.expr(ensures);
+        walk.env = start;
+        walk.bind("result", Value::of_type(func.ret_type, &self.types), true);
+        let of_trait = inherited.map_or(0, |it| it.ensures_count);
+        for (index, clause) in func.ensures_clauses().into_iter().enumerate() {
+            if index >= of_trait {
+                walk.expr(clause);
+            }
+            walk.assume(clause);
         }
         walk.broken
     }
@@ -108,12 +135,9 @@ impl<'p> Callees<'p> {
     }
 
     fn has_calls(&self, expr: &ir::Expr) -> bool {
-        if let ir::ExprKind::Call {
-            symbol: Some(symbol),
-            ..
-        } = &expr.kind
-        {
-            if self.functions.contains_key(symbol) {
+        if let ir::ExprKind::Call { symbol, .. } = &expr.kind {
+            let symbol = self.symbol_of(expr.node, *symbol);
+            if symbol.is_some_and(|symbol| self.functions.contains_key(&symbol)) {
                 return true;
             }
         }
@@ -155,7 +179,7 @@ pub(super) fn functions(program: &ir::Program) -> impl Iterator<Item = &ir::Func
     })
 }
 
-fn constants(program: &ir::Program, types: &dyn TypeNames) -> Constants {
+pub(super) fn constants(program: &ir::Program, types: &dyn TypeNames) -> Constants {
     let paths = program.constant_values.iter();
     let paths = paths.filter_map(|(node, value)| {
         let value = match value {
@@ -368,15 +392,18 @@ impl<'p> Walk<'p, '_> {
                 if let ir::ExprKind::Call {
                     callee,
                     args,
-                    symbol: Some(symbol),
+                    symbol,
                     ..
                 } = &expr.kind
                 {
+                    let Some(symbol) = self.callees.symbol_of(expr.node, *symbol) else {
+                        return;
+                    };
                     // An `async fn` only runs when something waits for it.
                     let is_async = |func: &&ir::Function| func.is_async;
-                    let is_future = self.callees.functions.get(symbol).is_some_and(is_async);
+                    let is_future = self.callees.functions.get(&symbol).is_some_and(is_async);
                     if is_awaited || !is_future {
-                        self.call(*symbol, callee, args, expr.span);
+                        self.call(symbol, callee, args, expr.span);
                     }
                 }
             }

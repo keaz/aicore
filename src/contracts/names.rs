@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir;
 use crate::ownership::MovedParts;
+use crate::type_names::generated_name;
 
 /// Where an expression names a value that a call returns.
 const RESULT: &str = "result";
@@ -29,6 +30,7 @@ pub(super) fn free_names_of_clauses(
         locals: &names,
         scope: Vec::new(),
         moves: Some(moves),
+        free: BTreeSet::new(),
     };
     renaming.block(body);
 }
@@ -39,8 +41,40 @@ pub(super) fn name_result(clause: &mut ir::Expr, name: &str) {
         locals: &BTreeSet::new(),
         scope: vec![(RESULT.to_string(), Some(name.to_string()))],
         moves: None,
+        free: BTreeSet::new(),
     };
     renaming.expr(clause);
+}
+
+/// Gives the parameters that `clause` names the names of another function: `params` has
+/// the old and the new name of each. A name that the clause binds itself changes when it
+/// is one of the new names. Returns the other names that the clause uses.
+pub(super) fn rename_params(
+    clause: &mut ir::Expr,
+    params: &[(String, String)],
+) -> BTreeSet<String> {
+    with_new_names(params, |renaming| renaming.expr(clause))
+}
+
+/// Does the same for the parameters that the body of a function names.
+pub(super) fn rename_in_block(body: &mut ir::Block, params: &[(String, String)]) {
+    with_new_names(params, |renaming| renaming.block(body));
+}
+
+fn with_new_names(
+    params: &[(String, String)],
+    visit: impl FnOnce(&mut Renaming),
+) -> BTreeSet<String> {
+    let locals = params.iter().map(|(_, new)| new.clone()).collect();
+    let scope = params.iter().cloned();
+    let mut renaming = Renaming {
+        locals: &locals,
+        scope: scope.map(|(old, new)| (old, Some(new))).collect(),
+        moves: None,
+        free: BTreeSet::new(),
+    };
+    visit(&mut renaming);
+    renaming.free
 }
 
 struct Renaming<'n> {
@@ -49,25 +83,22 @@ struct Renaming<'n> {
     /// The names in scope, the innermost last, each with its new name.
     scope: Vec<(String, Option<String>)>,
     moves: Option<&'n mut BTreeMap<ir::NodeId, MovedParts>>,
+    /// The used names that nothing in scope has.
+    free: BTreeSet<String>,
 }
 
 impl Renaming<'_> {
-    fn new_name(&self, name: &str) -> Option<&String> {
-        let found = self.scope.iter().rev().find(|(old, _)| old == name)?;
-        found.1.as_ref()
-    }
-
-    fn used(&self, name: &mut String) {
-        if let Some(new) = self.new_name(name) {
-            *name = new.clone();
+    fn used(&mut self, name: &mut String) {
+        match self.scope.iter().rev().find(|(old, _)| old == name) {
+            Some((_, new)) => *name = new.clone().unwrap_or_else(|| name.clone()),
+            None => {
+                self.free.insert(name.clone());
+            }
         }
     }
 
     fn bound(&mut self, name: &mut String) {
-        let new = self
-            .locals
-            .contains(name)
-            .then(|| format!("__aic_local_{name}"));
+        let new = self.locals.contains(name).then(|| generated_name(name, 1));
         let old = match &new {
             Some(new) => std::mem::replace(name, new.clone()),
             None => name.clone(),

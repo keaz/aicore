@@ -137,7 +137,7 @@ pub(crate) fn hidden_in_trait_method(
         let def = match item {
             ir::Item::Impl(def) if is_trait(&def.trait_name) => def,
             ir::Item::Function(func)
-                if func.default_method == ir::DefaultMethod::Body && is_method(func) =>
+                if func.default_method.is_function_of_trait() && is_method(func) =>
             {
                 let bound = func.generics.first().and_then(|it| it.bounds.last());
                 if bound.is_some_and(|bound| is_trait(bound)) {

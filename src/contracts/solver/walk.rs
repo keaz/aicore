@@ -164,13 +164,21 @@ struct Walk<'p, 'c> {
 
 impl<'p> Walk<'p, '_> {
     fn function(&mut self, func: &'p ir::Function) {
+        // The calls in a clause of the trait are questions about the trait.
+        let (has_requires, ensures_count) = self.program.clauses_of_trait(func);
         for clause in func.requires_clauses() {
+            self.is_inside_call = has_requires;
             self.require(clause, None);
         }
+        self.is_inside_call = false;
         if self.state.is_none() {
             return;
         }
-        let result = self.block(&func.body);
+        let result = match func.default_method {
+            // Each `impl` has a body.
+            ir::DefaultMethod::Contract => self.any(&self.return_type.clone(), "result"),
+            _ => self.block(&func.body),
+        };
         self.return_value(result, func.body.tail.as_deref());
         let clauses = func.ensures_clauses();
         for exit in std::mem::take(&mut self.returns) {
@@ -178,10 +186,12 @@ impl<'p> Walk<'p, '_> {
             // The parameters. Only `&mut self` can have another value now.
             self.leave_scope(func.params.len());
             self.bind("result", exit.value, false);
-            for clause in &clauses {
+            for (index, clause) in clauses.iter().enumerate() {
                 let is_proved = (self.is_proved)(Contract::Function(func), clause);
+                self.is_inside_call = index < ensures_count;
                 self.require(clause, (!is_proved).then_some(Place::Return));
             }
+            self.is_inside_call = false;
         }
     }
 
@@ -1009,6 +1019,7 @@ impl<'p> Walk<'p, '_> {
         symbol: Option<ir::SymbolId>,
     ) -> Value {
         let is_awaited = self.awaited == Some(expr.node);
+        let symbol = self.program.callee(expr.node, symbol);
         let mut values = Vec::new();
         match &name.kind {
             ir::ExprKind::FieldAccess { base, .. } if symbol.is_some() => {

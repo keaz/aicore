@@ -64,6 +64,22 @@ impl FrontendOutput {
         })
     }
 
+    /// The functions with the default bodies and the contracts of the traits of this
+    /// package (see `ir_builder::default_methods`).
+    pub(crate) fn package_functions_of_traits(&self) -> impl Iterator<Item = &ir::Function> + '_ {
+        let modules = self.item_modules.iter().zip(&self.ir.items);
+        let generated = modules.skip(self.ast.items.len());
+        generated.filter_map(|(module, item)| {
+            let module = module.as_ref().map(|module| module.join("."));
+            let is_own = |module: &String| self.resolution.is_module_of_entry_package(module);
+            let ir::Item::Function(func) = item else {
+                return None;
+            };
+            let is_of_trait = func.default_method.is_function_of_trait();
+            (is_of_trait && module.as_ref().is_none_or(is_own)).then_some(func)
+        })
+    }
+
     /// What each function does with its parameters, or `None` when the program
     /// has errors.
     pub fn parameter_modes(&self) -> Option<BTreeMap<ir::SymbolId, Vec<ownership::ParameterMode>>> {
@@ -280,6 +296,9 @@ fn run_frontend_passes(
                 trait_method_impls: Default::default(),
                 dyn_supertraits: Default::default(),
                 projections: Default::default(),
+                trait_contracts: Default::default(),
+                inherited_contracts: Default::default(),
+                dyn_calls: Default::default(),
                 span: crate::span::Span::new(0, 0),
             },
             resolution: Resolution {
@@ -373,6 +392,15 @@ fn run_frontend_passes(
     apply_typecheck_output(&mut ir, &typecheck);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     diagnostics.extend(typecheck.diagnostics.iter().cloned());
+    if !has_errors(&diagnostics) {
+        contracts::inherit(
+            &mut ir,
+            &mut typecheck,
+            &file,
+            &item_modules,
+            &load.module_files,
+        );
+    }
     diagnostics.extend(ownership::check(
         &mut ir,
         &typecheck,
@@ -410,6 +438,13 @@ fn run_frontend_passes(
     if is_accepted {
         diagnostics.extend(contracts::check_calls(
             &ir,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
+        diagnostics.extend(contracts::check_contracts_of_traits(
+            &ir,
+            &typecheck,
             &file,
             Some(&item_modules),
             Some(&load.module_files),
@@ -517,6 +552,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     ir.call_type_args = checked.call_type_args.clone();
     ir.core_impls = checked.core_impls.clone();
     ir.value_symbols = checked.value_symbols.clone();
+    ir.dyn_calls = checked.dyn_calls.clone();
     ir.constant_values = checked.constant_values.clone();
     ir.trait_method_impls = checked.trait_method_impls.clone();
     ir.dyn_supertraits = checked.dyn_supertraits.clone();

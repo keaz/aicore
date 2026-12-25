@@ -207,6 +207,15 @@ fn with_total(mut func: Function, total: Option<Span>) -> Function {
     func
 }
 
+/// The contract in the head of a function.
+#[derive(Default)]
+struct ContractClauses {
+    requires: Option<Expr>,
+    ensures: Option<Expr>,
+    requires_count: u32,
+    ensures_count: u32,
+}
+
 /// Adds one written contract clause to the clauses parsed before it:
 /// `requires a requires b` becomes `a && b`, and a third clause `c` becomes
 /// `(a && b) && c`. `ir::contract_clauses` undoes this for printing.
@@ -1443,29 +1452,7 @@ impl<'a> Parser<'a> {
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
-        // Repeated clauses are a conjunction: each one is folded into a
-        // left-nested `&&` chain in source order, so none is dropped (#504).
-        let mut requires = None;
-        let mut ensures = None;
-        let mut requires_clause_count = 0u32;
-        let mut ensures_clause_count = 0u32;
-        loop {
-            if self.at_kind(|k| matches!(k, TokenKind::KwRequires)) {
-                self.bump();
-                let clause = self.parse_expr_before_block()?;
-                requires = Some(conjoin_contract_clause(requires.take(), clause));
-                requires_clause_count += 1;
-                continue;
-            }
-            if self.at_kind(|k| matches!(k, TokenKind::KwEnsures)) {
-                self.bump();
-                let clause = self.parse_expr_before_block()?;
-                ensures = Some(conjoin_contract_clause(ensures.take(), clause));
-                ensures_clause_count += 1;
-                continue;
-            }
-            break;
-        }
+        let contract = self.parse_contract_clauses()?;
 
         let body = self.parse_block()?;
         let span = Span::new(start, body.span.end);
@@ -1488,13 +1475,34 @@ impl<'a> Parser<'a> {
             ret_type,
             effects,
             capabilities,
-            requires,
-            ensures,
-            requires_clause_count,
-            ensures_clause_count,
+            requires: contract.requires,
+            ensures: contract.ensures,
+            requires_clause_count: contract.requires_count,
+            ensures_clause_count: contract.ensures_count,
             body,
             span,
         })
+    }
+
+    /// The `requires` and `ensures` clauses in a head. Repeated clauses are a
+    /// conjunction: each one is folded into a left-nested `&&` chain in source order, so
+    /// none is dropped (#504).
+    fn parse_contract_clauses(&mut self) -> Option<ContractClauses> {
+        let mut found = ContractClauses::default();
+        loop {
+            let is_requires = self.at_kind(|k| matches!(k, TokenKind::KwRequires));
+            if !is_requires && !self.at_kind(|k| matches!(k, TokenKind::KwEnsures)) {
+                return Some(found);
+            }
+            self.bump();
+            let clause = self.parse_expr_before_block()?;
+            let (all, count) = match is_requires {
+                true => (&mut found.requires, &mut found.requires_count),
+                false => (&mut found.ensures, &mut found.ensures_count),
+            };
+            *all = Some(conjoin_contract_clause(all.take(), clause));
+            *count += 1;
+        }
     }
 
     fn parse_extern_function(
@@ -2930,21 +2938,7 @@ impl<'a> Parser<'a> {
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
-        if self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures)) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1089",
-                    "trait method signatures cannot declare requires/ensures contracts",
-                    self.file,
-                    self.current_span(),
-                )
-                .with_help("move contracts to concrete impl methods"),
-            );
-            while self.at_kind(|k| matches!(k, TokenKind::KwRequires | TokenKind::KwEnsures)) {
-                self.bump();
-                self.parse_expr_before_block()?;
-            }
-        }
+        let contract = self.parse_contract_clauses()?;
         let is_default = self.at_kind(|k| matches!(k, TokenKind::LBrace));
         let body = if is_default {
             self.parse_block()?
@@ -2980,10 +2974,10 @@ impl<'a> Parser<'a> {
             ret_type,
             effects,
             capabilities,
-            requires: None,
-            ensures: None,
-            requires_clause_count: 0,
-            ensures_clause_count: 0,
+            requires: contract.requires,
+            ensures: contract.ensures,
+            requires_clause_count: contract.requires_count,
+            ensures_clause_count: contract.ensures_count,
             body,
             span,
         })
@@ -10408,23 +10402,29 @@ fn main() -> Int { 0 }
     }
 
     #[test]
-    fn contracts_before_a_default_body_are_reported_once() {
+    fn a_trait_method_keeps_each_clause_of_its_contract() {
         let src = r#"
 trait Half[T] {
     fn half(self: T, n: Int) -> Int requires n > 0 ensures result < n { n / 2 }
-    fn plain(self: T) -> Int;
+    fn plain(self: T) -> Int requires true requires false ensures true;
 }
 
 fn main() -> Int { 0 }
 "#;
         let (program, codes) = parse_terminating(src);
-        assert_eq!(codes, vec!["E1089"]);
+        assert!(codes.is_empty(), "{codes:?}");
         let program = program.expect("program");
         let Item::Trait(half) = &program.items[0] else {
             panic!("expected trait");
         };
-        assert_eq!(half.methods.len(), 2);
-        assert!(half.methods[0].is_default);
+        let clauses = half.methods.iter().map(|method| {
+            let requires = method.requires_clauses().len();
+            (method.is_default, requires, method.ensures_clauses().len())
+        });
+        assert_eq!(clauses.collect::<Vec<_>>(), [(true, 1, 1), (false, 2, 1)]);
+
+        let (_, codes) = parse_terminating("trait A[T] { fn f(self: T) -> Int requires true }\n");
+        assert_eq!(codes, vec!["E1089"]);
     }
 
     #[test]

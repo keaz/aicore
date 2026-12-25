@@ -128,9 +128,8 @@ pub fn generate_docs(
     let mut modules = BTreeMap::<String, Vec<DocItem>>::new();
 
     for (idx, item) in front.ir.items.iter().enumerate() {
-        // The trait shows which of its methods have a default body.
-        if matches!(item, ir::Item::Function(func) if func.default_method == ir::DefaultMethod::Body)
-        {
+        // The trait shows the contracts of its methods, and which have a default body.
+        if matches!(item, ir::Item::Function(func) if func.default_method.is_function_of_trait()) {
             continue;
         }
         let module = module_of_item(front, idx);
@@ -208,7 +207,7 @@ pub fn generate_docs(
                 &module,
                 "trait",
                 &trait_def.name,
-                render_trait_signature(trait_def, &type_map),
+                render_trait_signature(&front.ir, trait_def, &type_map),
                 None,
             ),
             ir::Item::Impl(impl_def) => build_non_function_doc_item(
@@ -952,6 +951,7 @@ fn render_enum_signature(enm: &ir::EnumDef, types: &BTreeMap<ir::TypeId, String>
 }
 
 fn render_trait_signature(
+    program: &ir::Program,
     trait_def: &ir::TraitDef,
     types: &BTreeMap<ir::TypeId, String>,
 ) -> String {
@@ -969,11 +969,34 @@ fn render_trait_signature(
             true => " { .. }",
             false => ";",
         };
-        format!("{}{end}", render_function_signature(method, types))
+        let contract = render_trait_contract(program, method);
+        format!(
+            "{}{contract}{end}",
+            render_function_signature(method, types)
+        )
     });
     let members = render_associated_types(&trait_def.types, types).chain(methods);
     let members = members.collect::<Vec<_>>().join(" ");
     format!("trait {}{} {{ {} }}", trait_def.name, generics, members)
+}
+
+/// The contract of a trait method: ` requires n > 0 ensures result >= n`.
+fn render_trait_contract(program: &ir::Program, method: &ir::Function) -> String {
+    let contract = program.trait_contracts.get(&method.symbol);
+    let functions = program.items.iter().filter_map(|item| match item {
+        ir::Item::Function(func) => Some(func),
+        _ => None,
+    });
+    let func = contract.and_then(|symbol| functions.into_iter().find(|it| it.symbol == *symbol));
+    let Some(func) = func else {
+        return String::new();
+    };
+    let clauses = |word: &str, clauses: Vec<&ir::Expr>| {
+        let clauses = clauses.into_iter();
+        let clauses = clauses.map(|it| format!(" {word} {}", render_expr(it)));
+        clauses.collect::<String>()
+    };
+    clauses("requires", func.requires_clauses()) + &clauses("ensures", func.ensures_clauses())
 }
 
 fn render_impl_signature(impl_def: &ir::ImplDef, types: &BTreeMap<ir::TypeId, String>) -> String {
