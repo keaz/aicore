@@ -3949,6 +3949,22 @@ double aic_rt_math_cos(double x) {
     return cos(x);
 }
 
+#if defined(__linux__) && defined(__SIZEOF_INT128__)
+/* On some processors LLVM calls this function for a checked `Int128` product. It is in the
+ * library of LLVM, and not in that of GCC, which Linux systems link. Unsigned products need
+ * no function. */
+__attribute__((weak)) __int128 __muloti4(__int128 a, __int128 b, int* overflow) {
+    unsigned __int128 left = a < 0 ? -(unsigned __int128)a : (unsigned __int128)a;
+    unsigned __int128 right = b < 0 ? -(unsigned __int128)b : (unsigned __int128)b;
+    unsigned __int128 product = 0;
+    int too_large = __builtin_mul_overflow(left, right, &product);
+    int negative = (a < 0) != (b < 0);
+    unsigned __int128 limit = ((unsigned __int128)1 << 127) - (negative ? 0 : 1);
+    *overflow = too_large || product > limit;
+    return (__int128)(negative ? -product : product);
+}
+#endif
+
 int64_t aic_rt_string_is_valid_utf8(const char* data_ptr, int64_t data_len, int64_t data_cap) {
     if (!aic_rt_string_slice_valid_cap(data_ptr, data_len, data_cap)) {
         return 0;

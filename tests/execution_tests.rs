@@ -23211,6 +23211,38 @@ fn conv_int_to_f32(v: ConvValue) -> f32 {
     }
 }
 
+/// On Linux the runtime has its own function for these products.
+#[test]
+fn exec_int128_products_are_exact_or_an_overflow() {
+    let (code, stdout, stderr) = compile_and_run(
+        r#"
+import std.io;
+import std.panic;
+
+fn product(a: Int128, b: Int128) -> Int128 { a * b }
+fn shown(a: Int128, b: Int128) -> String {
+    match panic.catch(|| -> Int128 { product(a, b) }) { Ok(n) => f"{n}", Err(_) => "overflow" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let max: Int128 = 170141183460469231731687303715884105727;
+    let min: Int128 = -170141183460469231731687303715884105728;
+    println_str(f"{shown(max, 1)} {shown(max, -1)} {shown(min, 1)}");
+    println_str(f"{shown(min, -1)} {shown(-1, min)} {shown(max, 2)} {shown(max, max)} {shown(min, min)}");
+    println_str(f"{shown(-85070591730234615865843651857942052864, 2)} {shown(85070591730234615865843651857942052864, 2)} {shown(0, min)} {shown(-3, -4)}");
+    0
+}
+"#,
+    );
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "170141183460469231731687303715884105727 -170141183460469231731687303715884105727 -170141183460469231731687303715884105728\n\
+         overflow overflow overflow overflow overflow\n\
+         -170141183460469231731687303715884105728 overflow 0 12\n"
+    );
+}
+
 #[test]
 fn exec_float_conversions_round_truncate_and_saturate() {
     let mut src = String::from(
