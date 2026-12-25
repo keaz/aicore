@@ -1647,8 +1647,12 @@ fn build_self_contained_fixture(
     (tests, used_ensures_fallback): (Vec<String>, bool),
 ) -> anyhow::Result<(String, bool)> {
     let mut sections = vec![project::module_line(&spec.function.name)];
-    if !dependencies.modules.is_empty() {
-        sections.push(import_lines(&dependencies.modules).trim_end().to_string());
+    let mut modules = dependencies.modules.clone();
+    if tests.iter().any(|test| test.contains("    assert(")) {
+        modules.insert("std.testing");
+    }
+    if !modules.is_empty() {
+        sections.push(import_lines(&modules).trim_end().to_string());
         sections.push(String::new());
     }
     for effect in effects {
@@ -2028,26 +2032,25 @@ fn render_positive_test(
     bindings: &[Binding],
     assert_ensures: bool,
 ) -> String {
+    let ensures = spec.raw_ensures.as_ref().filter(|_| assert_ensures);
     let mut lines = Vec::new();
     lines.push("#[test]".to_string());
     lines.push(format!(
         "fn test_{}_happy_path() -> (){} {{",
         sanitize_identifier(&spec.function.name),
-        effect_clauses(&spec.function)
+        effect_clauses(&spec.function, ensures.is_some())
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(callee, bindings);
-    if assert_ensures {
-        if let Some(ensures) = &spec.raw_ensures {
+    match ensures {
+        Some(ensures) => {
             let (old, ensures) = clauses::after_call(ensures.trim(), &spec.function.params);
             lines.extend(old);
             lines.push(format!("    let result = {call};"));
             lines.push(format!("    assert({ensures});"));
-            lines.push("}".to_string());
-            return lines.join("\n");
         }
+        None => lines.push(call_for_nothing(&spec.function, &call)),
     }
-    lines.push(format!("    {call};"));
     lines.push("}".to_string());
     lines.join("\n")
 }
@@ -2065,11 +2068,11 @@ fn render_negative_boundary_test(
         "fn test_{}_requires_{}() -> (){} {{",
         sanitize_identifier(&spec.function.name),
         sanitize_identifier(label),
-        effect_clauses(&spec.function)
+        effect_clauses(&spec.function, false)
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(callee, bindings);
-    lines.push(format!("    {call};"));
+    lines.push(call_for_nothing(&spec.function, &call));
     lines.push("}".to_string());
     lines.join("\n")
 }
@@ -2081,7 +2084,7 @@ fn render_negative_ensures_test(spec: &ParsedSpec, bindings: &[Binding], ensures
     lines.push(format!(
         "fn test_{}_ensures_guard() -> (){} {{",
         sanitize_identifier(&spec.function.name),
-        effect_clauses(&spec.function)
+        effect_clauses(&spec.function, true)
     ));
     append_bindings(&mut lines, bindings);
     let call = call_expression(&spec.function.name, bindings);
@@ -2091,13 +2094,25 @@ fn render_negative_ensures_test(spec: &ParsedSpec, bindings: &[Binding], ensures
     lines.join("\n")
 }
 
-/// The effects and capabilities of the function, for a test that calls it.
-fn effect_clauses(function: &ast::Function) -> String {
+/// The statement for a call whose result the test does not use.
+fn call_for_nothing(function: &ast::Function, call: &str) -> String {
+    match render_type_expr(&function.ret_type).as_str() {
+        "()" => format!("    {call};"),
+        _ => format!("    let _ = {call};"),
+    }
+}
+
+/// The effects and capabilities of the function, for a test that calls it. `assert` panics.
+fn effect_clauses(function: &ast::Function, has_assertion: bool) -> String {
     let clause = |keyword: &str, names: &[String]| match names {
         [] => String::new(),
         names => format!(" {keyword} {{ {} }}", names.join(", ")),
     };
-    clause("effects", &function.effects) + &clause("capabilities", &function.capabilities)
+    let mut effects = function.effects.clone();
+    if has_assertion && !effects.iter().any(|it| it == "panic") {
+        effects.push("panic".to_string());
+    }
+    clause("effects", &effects) + &clause("capabilities", &function.capabilities)
 }
 
 fn append_bindings(lines: &mut Vec<String>, bindings: &[Binding]) {

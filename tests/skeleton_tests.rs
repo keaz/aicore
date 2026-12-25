@@ -250,6 +250,11 @@ fn the_tests_of_a_spec_call_the_function_of_the_project() {
             "{notes}"
         );
         assert_eq!(failed_tests(project.path()), [""; 0]);
+        for name in names {
+            let file = format!("tests/generated/{name}_spec_tests.aic");
+            let (is_ok, stdout, stderr) = run_aic(&["check", &file, "--json"], project.path());
+            assert!(is_ok && !stdout.contains("warning"), "{stdout}{stderr}");
+        }
     }
     let written = |name: &str| project.path().join("src/generated").join(name).exists();
     assert!(written("missing.aic") && !written("half.aic"));

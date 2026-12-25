@@ -102,9 +102,6 @@ pub(super) fn tests(
     let mut tested = spec.clone();
     tested.function.effects = function.effects.clone();
     tested.function.capabilities = function.capabilities.clone();
-    if spec.raw_ensures.is_some() && !tested.function.effects.iter().any(|it| it == "panic") {
-        tested.function.effects.push("panic".to_string());
-    }
 
     // The error with the imports of the file is the better one: fewer names are unknown.
     let mut last_error = anyhow!("there is no test");
