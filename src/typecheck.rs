@@ -5017,10 +5017,8 @@ impl<'a> Checker<'a> {
             let refined = param
                 .and_then(|idx| params.get(idx))
                 .map(|param| self.applied_type(param, generic_bindings, generic_set))
-                .filter(|refined| {
-                    !contains_unresolved_type(refined)
-                        && !self.type_mentions_generic(refined, generic_set)
-                })
+                // A `T` in it is the one of the caller: `<?>` is in the place of an open one.
+                .filter(|refined| !contains_unresolved_type(refined))
                 .map(|refined| self.normalize_type(&refined));
             if contains_unresolved_type(arg_ty) {
                 if let Some(refined) = refined {

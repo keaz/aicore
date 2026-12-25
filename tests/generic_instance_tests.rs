@@ -245,6 +245,53 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn an_argument_has_the_type_parameter_of_its_caller() {
+    // `Stop(..)` says nothing about `T`. The `T` of `stop` was taken for the `T` of
+    // `give`, which nothing had fixed, and code generation built a `Request[Int]`.
+    assert_lines(
+        r#"
+import std.io;
+import std.vec;
+
+struct Reply { code: Option[Int] }
+enum Request[T] { Put(T), Stop(Reply), Wait }
+trait Desk[D] { fn take[T](self: D, last: Request[T], request: Request[T]) -> Int; }
+struct Front { base: Int }
+impl Desk[Front] { fn take[T](self: Front, last: Request[T], request: Request[T]) -> Int { self.base + give(last, request) } }
+
+fn code_of(reply: Reply) -> Int { match reply.code { Some(code) => code, None => 0 } }
+fn give[T](last: Request[T], request: Request[T]) -> Int {
+    match (last, request) { (_, Stop(reply)) => code_of(reply), (_, Put(_)) => 1, (_, Wait) => 2 }
+}
+fn all[T](last: Request[T], requests: Vec[Request[T]]) -> Int {
+    let mut sum = 0;
+    for request in requests { sum = sum + give(last, request); };
+    sum
+}
+
+fn literal[T](last: Request[T]) -> Int { let code = Some(41); give(last, Stop(Reply { code: code })) }
+fn variable[T](last: Request[T]) -> Int { let reply = Reply { code: Some(42) }; give(last, Stop(reply)) }
+fn parameter[T](last: Request[T], reply: Reply) -> Int { give(last, Stop(reply)) }
+fn other_name[U](last: Request[U], reply: Reply) -> Int { give(last, Stop(reply)) }
+fn empty[T](last: Request[T]) -> Int { give(last, Wait()) }
+fn in_list[T](last: Request[T], reply: Reply) -> Int { all(last, [Stop(reply), Wait()]) }
+fn in_closure[T](last: Request[T], reply: Reply) -> Int { let f = || -> Int { give(last, Stop(reply)) }; f() }
+fn by_bound[D: Desk, T](desk: D, last: Request[T], reply: Reply) -> Int { desk.take(last, Stop(reply)) }
+fn by_method[T](last: Request[T], reply: Reply) -> Int { Front { base: 100 }.take(last, Stop(reply)) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{literal(Put("a"))} {variable(Put("a"))} {parameter(Put("a"), Reply { code: Some(43) })}");
+    println_str(f"{other_name(Put("a"), Reply { code: Some(44) })} {empty(Put("a"))}");
+    println_str(f"{in_list(Put("a"), Reply { code: Some(45) })} {in_closure(Put("a"), Reply { code: Some(46) })}");
+    println_str(f"{by_bound(Front { base: 10 }, Put("a"), Reply { code: Some(1) })} {by_method(Put("a"), Reply { code: None })}");
+    0
+}
+"#,
+        &["41 42 43", "44 2", "47 46", "11 100"],
+    );
+}
+
+#[test]
 fn code_generation_does_not_guess_an_instance() {
     let source = r#"
 trait Tag[T] { fn tag(self: T) -> Int; }
