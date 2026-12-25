@@ -19,7 +19,7 @@ Since schema version 5 it also records which parameters a function [changes](ref
 
 ## Deprecation
 
-Deprecated std APIs are declared in `src/std_policy.rs`.
+Deprecated std APIs are declared in `src/std_policy.rs`. `since` there is the first version of the compiler that warns about the API, so it is never later than the version in `Cargo.toml`.
 
 Current warning:
 
