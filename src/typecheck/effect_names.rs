@@ -27,7 +27,7 @@ impl Checker<'_> {
         }
     }
 
-    fn effect_names_in<'e>(
+    pub(super) fn effect_names_in<'e>(
         &self,
         effects: impl IntoIterator<Item = &'e String>,
         module: &str,

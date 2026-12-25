@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::ast::BinOp;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
+use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::ownership::ParameterMode;
 use crate::project_root::project_dir;
@@ -269,7 +270,7 @@ pub fn generate_docs(
             ];
             let texts = texts.chain(&mut item.effects);
             for text in texts.chain(optional.into_iter().flatten()) {
-                *text = shown_in(text, Some(&module.module)).into_owned();
+                *text = in_source_form(shown_in(text, Some(&module.module)).into_owned());
             }
         }
     }
@@ -854,10 +855,17 @@ fn render_signature(
     if func.is_const {
         let name = func.name.rsplit("::").next().unwrap_or(&func.name);
         let ty = types.get(&func.ret_type).map_or("<?>", String::as_str);
-        return format!("const {name}: {ty}");
+        return format!("const {name}: {}", in_source_form(ty.to_string()));
     }
     let where_clause = render_where_clause(generics, types);
-    let generics = render_generic_params(generics, types);
+    let mut generics = render_generic_params(generics, types);
+    if !func.effect_variables.is_empty() {
+        let before = generics.strip_suffix(']').map(|it| format!("{it}, "));
+        let variables = func.effect_variables.iter();
+        let variables: Vec<_> = variables.map(|name| format!("effect {name}")).collect();
+        let before = before.unwrap_or_else(|| "[".to_string());
+        generics = format!("{before}{}]", variables.join(", "));
+    }
 
     let params = func
         .params
@@ -879,6 +887,7 @@ fn render_signature(
         .get(&func.ret_type)
         .cloned()
         .unwrap_or_else(|| "<?>".to_string());
+    let ret = result_in_source_form(ret);
 
     let effects = if func.effects.is_empty() {
         String::new()

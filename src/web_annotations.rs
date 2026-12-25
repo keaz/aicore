@@ -817,6 +817,9 @@ fn type_repr(ty: &TypeExpr) -> String {
     }
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
+        TypeKind::Named { name, args } if name == "Fn" => {
+            crate::ast::function_type_text(args, type_repr)
+        }
         TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -830,6 +833,7 @@ fn type_repr(ty: &TypeExpr) -> String {
         }
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
         TypeKind::Hole => "_".to_string(),
+        TypeKind::WithEffects { result, .. } => type_repr(result),
     }
 }
 

@@ -4513,7 +4513,14 @@ fn render_function_signature(func: &ast::Function) -> String {
         let ty = render_type_expr(&func.ret_type);
         return format!("const {}: {ty}", func.name);
     }
-    let generics = render_generic_params(&func.generics, "<", ">");
+    let mut generics = render_generic_params(&func.generics, "<", ">");
+    if !func.effect_variables.is_empty() {
+        let before = generics.strip_suffix('>').map(|it| format!("{it}, "));
+        let variables = func.effect_variables.iter();
+        let variables: Vec<_> = variables.map(|it| format!("effect {}", it.name)).collect();
+        let before = before.unwrap_or_else(|| "<".to_string());
+        generics = format!("{before}{}>", variables.join(", "));
+    }
 
     let params = func
         .params
@@ -4554,7 +4561,7 @@ fn render_function_signature(func: &ast::Function) -> String {
     head.push('(');
     head.push_str(&params);
     head.push_str(") -> ");
-    head.push_str(&render_type_expr(&func.ret_type));
+    head.push_str(&ast::return_type_text(&func.ret_type, render_type_expr));
     head.push_str(&render_where_clause(&func.generics));
     head.push_str(&effects);
     head.push_str(&capabilities);
@@ -4811,6 +4818,9 @@ fn render_type_expr(ty: &ast::TypeExpr) -> String {
     match &ty.kind {
         ast::TypeKind::Unit => "Unit".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {}", trait_name),
+        ast::TypeKind::Named { name, args } if name == "Fn" => {
+            ast::function_type_text(args, render_type_expr)
+        }
         ast::TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -4824,6 +4834,7 @@ fn render_type_expr(ty: &ast::TypeExpr) -> String {
             }
         }
         ast::TypeKind::Hole => "_".to_string(),
+        ast::TypeKind::WithEffects { result, .. } => render_type_expr(result),
     }
 }
 

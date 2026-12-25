@@ -49,11 +49,11 @@ struct PanicInfo {
 /// ```
 ///
 /// ## Effects
-/// None.
+/// The effects of `body` without `panic`.
 ///
 /// ## Errors
 /// `Err(info)` when `body` panics.
-intrinsic fn aic_panic_catch_intrinsic[T](body: Fn() -> T) -> Result[T, PanicInfo];
+intrinsic fn aic_panic_catch_intrinsic[T, effect E](body: Fn() -> T effects { panic, E }) -> Result[T, PanicInfo] effects { E };
 
 /// Runs `body` and returns its result, or `Err(info)` when it panics.
 ///
@@ -76,10 +76,10 @@ intrinsic fn aic_panic_catch_intrinsic[T](body: Fn() -> T) -> Result[T, PanicInf
 /// ```
 ///
 /// ## Effects
-/// The effects of `body` count where the closure is written, `panic` too.
+/// The effects of `body` without `panic`: no panic leaves the call.
 ///
 /// ## Errors
 /// `Err(info)` when `body` panics.
-fn catch[T](body: Fn() -> T) -> Result[T, PanicInfo] {
+fn catch[T, effect E](body: Fn() -> T effects { panic, E }) -> Result[T, PanicInfo] effects { E } {
     aic_panic_catch_intrinsic(body)
 }

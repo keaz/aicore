@@ -1,6 +1,8 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use crate::fn_effects;
 use crate::ir;
 use crate::lexer::{lex, TokenKind};
 use crate::type_names::shown;
@@ -91,12 +93,14 @@ pub fn add_effect_to_signature(signature: &str, effect: &str) -> String {
 }
 
 /// The order of effects in a clause: by name, and effects with one name by
-/// module. A path such as `app.storage.db` stands where `db` stands.
+/// module. A path such as `app.storage.db` stands where `db` stands. The effect
+/// variables come last.
 pub fn order(a: &str, b: &str) -> Ordering {
     let split = |name: &str| {
+        let is_variable = fn_effects::is_variable(name);
         let shown = shown(name);
         let (module, name) = shown.rsplit_once('.').unwrap_or(("", &shown));
-        (name.to_string(), module.to_string())
+        (is_variable, name.to_string(), module.to_string())
     };
     split(a).cmp(&split(b))
 }
@@ -110,12 +114,30 @@ pub fn normalize(program: &mut ir::Program) {
             _ => None,
         })
         .collect();
+    let is_known = |name: &String| {
+        KNOWN_EFFECTS.contains(&name.as_str())
+            || declared.contains(name)
+            || fn_effects::is_variable(name)
+    };
+    for ty in &mut program.types {
+        let sorted = fn_effects::map_effects(&ty.repr, |mut effects| {
+            effects.retain(is_known);
+            effects
+        });
+        if let Cow::Owned(sorted) = sorted {
+            ty.repr = sorted;
+        }
+    }
     for func in program.items.iter_mut().flat_map(ir::Item::functions_mut) {
         for (names, of_language) in [
             (&mut func.effects, KNOWN_EFFECTS),
             (&mut func.capabilities, KNOWN_CAPABILITIES),
         ] {
-            names.retain(|it| of_language.contains(&it.as_str()) || declared.contains(it));
+            names.retain(|it| {
+                of_language.contains(&it.as_str())
+                    || declared.contains(it)
+                    || fn_effects::is_variable(it)
+            });
             names.sort_by(|a, b| order(a, b));
             names.dedup();
         }

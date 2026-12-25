@@ -14,7 +14,7 @@ fn connect_flaky() -> Result[Int, String] effects { rand } capabilities { rand  
     }
 }
 
-fn run_retry_int(config: RetryConfig, operation: Fn() -> Result[Int, String]) -> RetryResult[Int] effects { time, rand } capabilities { time, rand  } {
+fn run_retry_int(config: RetryConfig, operation: Fn() -> Result[Int, String] effects { rand }) -> RetryResult[Int] effects { time, rand } capabilities { time, rand  } {
     retry(config, operation)
 }
 

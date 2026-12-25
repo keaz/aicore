@@ -44,7 +44,7 @@ fn value_type(ty: &str, keep_outer: bool) -> String {
     }
     if let Some((params, ret)) = parse_fn_type(ty) {
         let params: Vec<_> = params.iter().map(|param| value_type(param, true)).collect();
-        return render_fn_type(&params, &value_type(&ret, false));
+        return render_fn_type(&params, &value_type(&ret, false), &effects_of(ty));
     }
     let args: Vec<_> = args.iter().map(|arg| value_type(arg, false)).collect();
     format!("{}[{}]", base_type_name(ty), args.join(", "))

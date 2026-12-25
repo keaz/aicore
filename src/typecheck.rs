@@ -27,7 +27,9 @@ mod constants;
 mod core_traits;
 mod derives;
 mod early_exit;
+mod effect_mismatch;
 mod effect_names;
+mod fn_effects;
 mod for_loops;
 mod generic_parts;
 mod hidden_items;
@@ -47,7 +49,9 @@ mod unused_results;
 
 use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
+use effect_mismatch::Declared;
 use effect_names::with_clause_fix;
+use fn_effects::{effects_of, EffectVariables, Effects, Place};
 use for_loops::LoopStart;
 use generic_parts::GenericPart;
 pub use trait_methods::MethodImpls;
@@ -188,6 +192,10 @@ pub struct TypecheckOutput {
     /// The types that `expr_types` leaves out, in the order of checking. There
     /// are many of them, and only a share report needs them.
     pub plain_expr_types: Vec<(ir::NodeId, &'static str)>,
+    /// The whole type of each expression whose type has a function type with
+    /// effects. `expr_types` leaves the effects out, as the program does after the
+    /// check: only the type check and the tools need them.
+    pub types_with_effects: BTreeMap<ir::NodeId, String>,
     /// Type aliases by name: their type parameters and their target.
     pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
 }
@@ -618,10 +626,15 @@ struct Checker<'a> {
     impl_method_traits: BTreeMap<ir::SymbolId, String>,
     generic_arity: BTreeMap<String, usize>,
     effect_usage: BTreeMap<String, BTreeSet<String>>,
+    /// How many closures are around the code that is checked. The effects in a
+    /// closure are a part of its type.
+    closure_depth: usize,
     effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     call_graph: BTreeMap<String, Vec<CallEdge>>,
     indirect_uses: BTreeSet<IndirectUse>,
     function_spans: BTreeMap<String, FunctionSpanInfo>,
+    /// The effects that the fixes of `E2016` write into a type, by its file and place.
+    effects_of_fixes: BTreeMap<(String, usize), Effects>,
     current_function: Option<String>,
     /// The struct invariant that is checked now, as `Type::invariant`.
     current_invariant: Option<String>,
@@ -849,6 +862,13 @@ struct PendingInstantiation {
 #[derive(Debug, Clone)]
 struct CallEdge {
     callee: String,
+    /// The effects of the call, with the effect variables of the callee filled in.
+    effects: Effects,
+    /// The callee is a function value or a method that a bound promises, so it is not
+    /// known which function of the program runs.
+    is_value: bool,
+    /// The call is in the body of a closure.
+    in_closure: bool,
     file: String,
     span: crate::span::Span,
 }
@@ -1514,6 +1534,7 @@ impl<'a> Checker<'a> {
             impl_method_traits,
             generic_arity,
             effect_usage: BTreeMap::new(),
+            closure_depth: 0,
             effect_reasons: BTreeMap::new(),
             call_graph: BTreeMap::new(),
             indirect_uses: BTreeSet::new(),
@@ -1522,6 +1543,7 @@ impl<'a> Checker<'a> {
             plain_expr_types: Vec::new(),
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
+            effects_of_fixes: BTreeMap::new(),
             current_function: None,
             current_invariant: None,
             pending_match_arm_fixes: Vec::new(),
@@ -2802,12 +2824,26 @@ impl<'a> Checker<'a> {
                 mangled: pending.mangled,
             })
             .collect::<Vec<_>>();
+        // From here on two functions that differ only in their effects are one type.
+        let types_with_effects = fn_effects::erase_all(&mut self.expr_types);
+        fn_effects::erase_all(&mut self.expr_type_hints);
+        for type_args in self.call_type_args.values_mut() {
+            let types = type_args.types.iter_mut().chain(&mut type_args.of_method);
+            types.for_each(fn_effects::erase_in_place);
+        }
+        let targets = self
+            .type_aliases
+            .values_mut()
+            .map(|alias| &mut alias.target);
+        targets.for_each(fn_effects::erase_in_place);
+        self.projections.erase_effects();
         let call_graph = self
             .call_graph
             .into_iter()
             .map(|(caller, edges)| {
                 let mut callees = edges
                     .into_iter()
+                    .filter(|edge| !edge.is_value)
                     .map(|edge| edge.callee)
                     .collect::<Vec<_>>();
                 callees.sort();
@@ -2875,6 +2911,7 @@ impl<'a> Checker<'a> {
             closure_signatures: self.closure_signatures,
             expr_types: self.expr_types,
             plain_expr_types: self.plain_expr_types,
+            types_with_effects,
             type_aliases: self
                 .type_aliases
                 .into_iter()
@@ -2888,7 +2925,7 @@ impl<'a> Checker<'a> {
         target: &str,
         arg_types: &[String],
     ) -> PreflightCallResult {
-        let Some((module, name, sig)) = self.resolve_preflight_callable(target) else {
+        let Some((module, name, mut sig)) = self.resolve_preflight_callable(target) else {
             return PreflightCallResult {
                 callable: None,
                 diagnostics: self.take_preflight_diagnostics(),
@@ -2941,6 +2978,19 @@ impl<'a> Checker<'a> {
             );
         }
         self.infer_from_items(&sig.item_bounds, &generic_set, &mut generic_bindings);
+        if let Some(mut variables) = EffectVariables::of(&sig.params, &sig.item_bounds) {
+            // Each argument gets a place of its own.
+            for (index, (param, found)) in sig.params.iter().zip(&arg_types).enumerate() {
+                let span = crate::span::Span::new(index + 1, index + 1);
+                self.learn_effects(&mut variables, param, found, span);
+            }
+            let span = crate::span::Span::new(0, 0);
+            let items = &sig.item_bounds;
+            self.learn_from_items(&mut variables, items, &generic_set, &generic_bindings, span);
+            let (params, ret) = (&mut sig.params, &mut sig.ret);
+            variables.fill_signature(params, ret, &mut sig.effects);
+            self.report_contradiction(&variables, &name, span);
+        }
 
         let unresolved = sig
             .generic_params
@@ -3089,9 +3139,9 @@ impl<'a> Checker<'a> {
         let base = canonical_builtin_type_name(base_type_name(trimmed));
         let args = extract_generic_args(trimmed).unwrap_or_default();
 
-        if base == "Fn" {
-            for arg in args {
-                self.validate_preflight_type_repr(&arg, span);
+        if let Some((params, ret)) = parse_fn_type(trimmed) {
+            for part in params.iter().chain([&ret]) {
+                self.validate_preflight_type_repr(part, span);
             }
             return;
         }
@@ -3819,9 +3869,13 @@ impl<'a> Checker<'a> {
         self.check_resource_protocols(func);
 
         if !self.types_compatible(&ret_type, &body_ty) {
-            self.push_type_mismatch(
+            // The value is the tail, when the body has one.
+            let value = func.body.tail.as_ref().map(|tail| tail.span);
+            let is_effect = self.only_effects_differ(&ret_type, &body_ty);
+            self.push_type_mismatch_at(
                 &ret_type,
                 &body_ty,
+                &Declared::Result(&func.name),
                 Diagnostic::error(
                     "E1202",
                     format!(
@@ -3829,7 +3883,7 @@ impl<'a> Checker<'a> {
                         func.name, ret_type, body_ty
                     ),
                     self.file,
-                    func.body.span,
+                    value.filter(|_| is_effect).unwrap_or(func.body.span),
                 )
                 .with_help("make the block tail expression match the return type"),
             );
@@ -4895,12 +4949,10 @@ impl<'a> Checker<'a> {
     /// An `intrinsic fn` must name an intrinsic code generation lowers: a
     /// runtime binding whose signature matches, or a builtin lowering.
     fn check_intrinsic_lowering(&mut self, func: &ir::Function) {
+        // The table of the code generator has no effects of function types.
         let render = |checker: &Self, ty: &ir::TypeId| {
-            checker
-                .types
-                .get(ty)
-                .cloned()
-                .unwrap_or_else(|| "<?>".to_string())
+            let ty = checker.types.get(ty).cloned();
+            crate::fn_effects::erase_string(ty.unwrap_or_else(|| "<?>".to_string()))
         };
         if let Some(binding) = crate::codegen::intrinsic_binding_expectation(&func.name) {
             let params = func
@@ -4962,7 +5014,16 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn record_call_edge(&mut self, callee: &str, span: crate::span::Span) {
+    fn record_call_edge(
+        &mut self,
+        callee: &str,
+        effects: &Effects,
+        is_value: bool,
+        span: crate::span::Span,
+    ) {
+        if is_value && effects.is_empty() {
+            return;
+        }
         let Some(caller) = self.current_function.as_ref() else {
             return;
         };
@@ -4971,6 +5032,9 @@ impl<'a> Checker<'a> {
             .or_default()
             .push(CallEdge {
                 callee: callee.to_string(),
+                effects: effects.clone(),
+                is_value,
+                in_closure: self.closure_depth > 0,
                 file: self.file.to_string(),
                 span,
             });
@@ -5064,9 +5128,7 @@ impl<'a> Checker<'a> {
             let mut visiting = BTreeSet::new();
             let mut closure = self.compute_effect_closure(function_key, &mut visiting, &mut memo);
             // The `diverge` of a loop in the body comes from no call.
-            let in_body = self.effect_usage.remove(function_key).unwrap_or_default();
-            let control = (in_body.into_iter()).filter(|it| crate::effects::is_control_effect(it));
-            closure.extend(control);
+            closure.extend(self.effect_usage.remove(function_key).unwrap_or_default());
             self.effect_usage.insert(function_key.clone(), closure);
         }
 
@@ -5147,18 +5209,20 @@ impl<'a> Checker<'a> {
         let user_functions = self.user_function_entries();
         // An intrinsic declaration has no body and cannot list capabilities
         // (E2121); its callers carry the authority.
-        let intrinsic_names = self
+        let intrinsics = self
             .program
             .items
             .iter()
             .filter_map(|item| match item {
-                ir::Item::Function(func) if func.is_intrinsic => Some(func.name.clone()),
+                ir::Item::Function(func) if func.is_intrinsic => Some(func.symbol),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
 
         for (function_name, function_key) in &user_functions {
-            if self.is_std_function(function_key) || intrinsic_names.contains(function_name) {
+            let symbol = self.fn_sig_for_key(function_key).and_then(|it| it.symbol);
+            let is_intrinsic = symbol.is_some_and(|it| intrinsics.contains(&it));
+            if self.is_std_function(function_key) || is_intrinsic {
                 continue;
             }
             // An extern declaration cannot hold capabilities (E1066); its
@@ -5182,6 +5246,9 @@ impl<'a> Checker<'a> {
                     effects
                         .iter()
                         .filter(|effect| !crate::effects::is_control_effect(effect))
+                        // The caller knows what a variable is and has the
+                        // capability for it.
+                        .filter(|effect| !crate::fn_effects::is_variable(effect))
                         .cloned()
                         .collect::<BTreeSet<_>>()
                 })
@@ -5258,15 +5325,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn is_std_function(&self, function: &str) -> bool {
-        if let Some((module, _)) = function.rsplit_once("::") {
-            return module == "std" || module.starts_with("std.");
-        }
-        self.resolution
-            .functions
-            .get(function)
-            .and_then(|info| self.function_module_by_symbol.get(&info.symbol))
-            .is_some_and(|module| module == "std" || module.starts_with("std."))
+    /// Whether the function with the key is one of `std`. A key without a module is
+    /// one of a file without a `module` line, whatever `std` has with the same name.
+    fn is_std_function(&self, function_key: &str) -> bool {
+        let module = function_key.rsplit_once("::").map(|(module, _)| module);
+        module.is_some_and(is_std_module_name)
     }
 
     fn compute_effect_closure(
@@ -5292,12 +5355,13 @@ impl<'a> Checker<'a> {
             .unwrap_or_default();
 
         if let Some(edges) = self.call_graph.get(function) {
-            for edge in edges {
-                if let Some(sig) = self.fn_sig_for_key(&edge.callee) {
-                    required.extend(sig.effects.iter().cloned());
-                }
-                if self.resolution_has_function_key(&edge.callee) {
-                    required.extend(self.compute_effect_closure(&edge.callee, visiting, memo));
+            // The effects of a closure count where it is called.
+            for edge in edges.iter().filter(|edge| !edge.in_closure) {
+                required.extend(edge.effects.iter().cloned());
+                if !edge.is_value && self.resolution_has_function_key(&edge.callee) {
+                    let of_callee = self.compute_effect_closure(&edge.callee, visiting, memo);
+                    let is_variable = |effect: &String| crate::fn_effects::is_variable(effect);
+                    required.extend(of_callee.into_iter().filter(|it| !is_variable(it)));
                 }
             }
         }
@@ -5317,18 +5381,14 @@ impl<'a> Checker<'a> {
             let Some(edges) = self.call_graph.get(&node) else {
                 continue;
             };
-            for edge in edges {
+            for edge in edges.iter().filter(|edge| !edge.in_closure) {
                 let mut next_path = path.clone();
                 next_path.push(edge.callee.clone());
                 let first_site = first_site
                     .clone()
                     .unwrap_or_else(|| (edge.file.clone(), edge.span));
 
-                if self
-                    .fn_sig_for_key(&edge.callee)
-                    .map(|sig| sig.effects.contains(effect))
-                    .unwrap_or(false)
-                {
+                if edge.effects.contains(effect) {
                     return Some(EffectPath {
                         nodes: next_path,
                         file: first_site.0,
@@ -5336,7 +5396,7 @@ impl<'a> Checker<'a> {
                     });
                 }
 
-                if !self.resolution_has_function_key(&edge.callee) {
+                if edge.is_value || !self.resolution_has_function_key(&edge.callee) {
                     continue;
                 }
                 if visited.insert(edge.callee.clone()) {
@@ -5373,9 +5433,10 @@ impl<'a> Checker<'a> {
         }
 
         let signature = &source[function_span.start..body_span.start];
+        let own_text = Self::own_text(signature);
         let effects_text = required_effects.list();
 
-        if let Some((clause_rel_start, clause_rel_end)) = Self::find_effect_clause(signature) {
+        if let Some((clause_rel_start, clause_rel_end)) = Self::find_effect_clause(&own_text) {
             let start = function_span.start + clause_rel_start;
             let end = function_span.start + clause_rel_end;
             return Some(SuggestedFix {
@@ -5392,9 +5453,9 @@ impl<'a> Checker<'a> {
         // `effects { .. }` comes before `capabilities`, `requires` and
         // `ensures`.
         let insertion_before = [
-            Self::find_keyword(signature, "capabilities"),
-            Self::find_keyword(signature, "requires"),
-            Self::find_keyword(signature, "ensures"),
+            Self::find_keyword(&own_text, "capabilities"),
+            Self::find_keyword(&own_text, "requires"),
+            Self::find_keyword(&own_text, "ensures"),
         ]
         .into_iter()
         .flatten()
@@ -5446,9 +5507,10 @@ impl<'a> Checker<'a> {
         }
 
         let signature = &source[function_span.start..body_span.start];
+        let own_text = Self::own_text(signature);
         let capabilities_text = capabilities.list();
 
-        if let Some((clause_rel_start, clause_rel_end)) = Self::find_capability_clause(signature) {
+        if let Some((clause_rel_start, clause_rel_end)) = Self::find_capability_clause(&own_text) {
             let start = function_span.start + clause_rel_start;
             let end = function_span.start + clause_rel_end;
             return Some(SuggestedFix {
@@ -5462,7 +5524,7 @@ impl<'a> Checker<'a> {
             });
         }
 
-        if let Some((_, effects_clause_end)) = Self::find_effect_clause(signature) {
+        if let Some((_, effects_clause_end)) = Self::find_effect_clause(&own_text) {
             let insert = function_span.start + effects_clause_end;
             return Some(SuggestedFix {
                 message: format!(
@@ -5476,8 +5538,8 @@ impl<'a> Checker<'a> {
         }
 
         let insertion_before = [
-            Self::find_keyword(signature, "requires"),
-            Self::find_keyword(signature, "ensures"),
+            Self::find_keyword(&own_text, "requires"),
+            Self::find_keyword(&own_text, "ensures"),
         ]
         .into_iter()
         .flatten()
@@ -5500,6 +5562,35 @@ impl<'a> Checker<'a> {
             start: Some(insert),
             end: Some(insert),
         })
+    }
+
+    /// `signature` with spaces in the place of everything in parentheses, in brackets,
+    /// in strings and in comments. A clause that is left belongs to the function, and
+    /// not to the type of a parameter.
+    fn own_text(signature: &str) -> String {
+        let text = signature.as_bytes();
+        let mut own = text.to_vec();
+        let mut depth = 0usize;
+        let mut ends_with = None;
+        for (index, &byte) in text.iter().enumerate() {
+            match ends_with {
+                Some(end) => {
+                    if byte == end && (end == b'\n' || text[index - 1] != b'\\') {
+                        ends_with = None;
+                    }
+                }
+                None => match byte {
+                    b'"' => ends_with = Some(b'"'),
+                    b'/' if text.get(index + 1) == Some(&b'/') => ends_with = Some(b'\n'),
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth = depth.saturating_sub(1),
+                    _ if depth == 0 => continue,
+                    _ => {}
+                },
+            }
+            own[index] = b' ';
+        }
+        String::from_utf8(own).unwrap_or_else(|_| signature.to_string())
     }
 
     fn find_effect_clause(signature: &str) -> Option<(usize, usize)> {
@@ -6256,9 +6347,17 @@ impl<'a> Checker<'a> {
                             Some(&expected_ann_ty),
                         );
                         if !self.types_compatible(&ann_ty, &expr_ty) {
-                            self.push_type_mismatch(
+                            let is_effect = self.only_effects_differ(&ann_ty, &expr_ty);
+                            self.push_type_mismatch_at(
                                 &ann_ty,
                                 &expr_ty,
+                                &Declared::Let {
+                                    name,
+                                    before_value: crate::span::Span::new(
+                                        span.start,
+                                        expr.span.start,
+                                    ),
+                                },
                                 Diagnostic::error(
                                     "E1204",
                                     format!(
@@ -6266,7 +6365,7 @@ impl<'a> Checker<'a> {
                                         name, ann_ty, expr_ty
                                     ),
                                     self.file,
-                                    *span,
+                                    if is_effect { expr.span } else { *span },
                                 )
                                 .with_help("make the initializer type match the annotation"),
                             );
@@ -6433,9 +6532,11 @@ impl<'a> Checker<'a> {
                             )),
                         );
                     } else if !self.types_compatible(&target_ty, &expr_ty) {
-                        self.push_type_mismatch(
+                        let is_effect = self.only_effects_differ(&target_ty, &expr_ty);
+                        self.push_type_mismatch_at(
                             &target_ty,
                             &expr_ty,
+                            &Declared::Variable(ir::render_place(target, path)),
                             Diagnostic::error(
                                 "E1269",
                                 format!(
@@ -6445,7 +6546,7 @@ impl<'a> Checker<'a> {
                                     expr_ty
                                 ),
                                 self.file,
-                                *span,
+                                if is_effect { expr.span } else { *span },
                             )
                             .with_help("ensure assignment value matches the binding type"),
                         );
@@ -7290,15 +7391,26 @@ impl<'a> Checker<'a> {
             "()".to_string()
         };
         if ctx.fn_ret.is_some() && !self.types_compatible(fn_ret_ty, &ty) {
-            self.diagnostics.push(Diagnostic::error(
-                "E1205",
-                format!(
-                    "return type '{}' does not match function return '{}'",
-                    ty, fn_ret_ty
+            let function = self.current_function.clone().unwrap_or_default();
+            let declared = match self.closure_depth {
+                0 => Declared::Result(&function),
+                _ => Declared::ClosureResult,
+            };
+            let value = expr.filter(|_| self.only_effects_differ(fn_ret_ty, &ty));
+            self.push_type_mismatch_at(
+                fn_ret_ty,
+                &ty,
+                &declared,
+                Diagnostic::error(
+                    "E1205",
+                    format!(
+                        "return type '{}' does not match function return '{}'",
+                        ty, fn_ret_ty
+                    ),
+                    self.file,
+                    value.map_or(span, |value| value.span),
                 ),
-                self.file,
-                span,
-            ));
+            );
         }
     }
 
@@ -7755,7 +7867,7 @@ impl<'a> Checker<'a> {
 
                     if self.is_drop_method(&sig, name) {
                         self.refuse_direct_drop(type_of_method(name), false, expr.span);
-                        return render_fn_type(&sig.params, &sig.ret);
+                        return render_fn_type(&sig.params, &sig.ret, &sig.effects);
                     }
                     if !internal_intrinsic_use
                         && self.report_hidden_method(sig.symbol, name, expr.span)
@@ -7794,20 +7906,18 @@ impl<'a> Checker<'a> {
                         );
                         return "<?>".to_string();
                     }
-                    if !sig.effects.is_empty() {
+                    if EffectVariables::of(&sig.params, &sig.item_bounds).is_some() {
                         self.diagnostics.push(
                             Diagnostic::error(
-                                "E1283",
+                                "E1282",
                                 format!(
-                                    "effectful function '{}' cannot be used as a first-class value",
+                                    "function '{}' has effect variables, so it cannot be used as a value",
                                     name
                                 ),
                                 self.file,
                                 expr.span,
                             )
-                            .with_help(
-                                "wrap the call in a pure closure or keep a direct call site with explicit effects",
-                            ),
+                            .with_help("wrap the call in a closure, where the effects are known"),
                         );
                         return "<?>".to_string();
                     }
@@ -7820,7 +7930,7 @@ impl<'a> Checker<'a> {
                     if sig.is_async {
                         ret = format!("Async[{ret}]");
                     }
-                    return render_fn_type(&sig.params, &ret);
+                    return render_fn_type(&sig.params, &ret, &sig.effects);
                 }
                 let variant = self.unit_variant_callee(name).filter(|_| {
                     expected_ty.is_some_and(|ty| self.is_variant_of(name, ty))
@@ -8062,7 +8172,8 @@ impl<'a> Checker<'a> {
                     self.is_compiler_internal_intrinsic_use(&name, callee.span);
 
                 if !qualified {
-                    if let Some(local_ty) = locals.get(&name).cloned() {
+                    if let Some(local_ty) = locals.get(&name) {
+                        let local_ty = self.normalize_type(local_ty);
                         if parse_fn_type(&local_ty).is_some() {
                             return self.check_fn_value_call(
                                 &local_ty,
@@ -8772,6 +8883,7 @@ impl<'a> Checker<'a> {
                         Some(member) => self.type_args_of_member(expr, member, &rendered_path),
                         None => self.explicit_type_args(expr, &sig.generic_params, &rendered_path),
                     };
+                    let mut effect_variables = EffectVariables::of(&sig.params, &sig.item_bounds);
                     let is_list = self.list_calls.contains(&expr.node);
                     if let Some(expected) = expected_ty {
                         let from_result = self.bindings_from_result(&sig, expected, is_list);
@@ -8779,6 +8891,7 @@ impl<'a> Checker<'a> {
                             generic_bindings.entry(generic).or_insert(bound);
                         }
                     }
+                    let written_bindings = generic_bindings.clone();
                     let mut arg_types = vec!["<?>".to_string(); args.len()];
                     let mut arg_diag_ranges = vec![(0usize, 0usize); args.len()];
                     let mut arg_failed_values = vec![0usize; args.len()];
@@ -8801,10 +8914,14 @@ impl<'a> Checker<'a> {
                         let param_idx = arg_to_param.get(arg_idx).copied().flatten();
                         let expected_hint =
                             param_idx.and_then(|idx| sig.params.get(idx)).map(|param| {
-                                if generic_set.is_empty() {
+                                let param = if generic_set.is_empty() {
                                     param.clone()
                                 } else {
                                     self.applied_type(param, &generic_bindings, &generic_set)
+                                };
+                                match &effect_variables {
+                                    Some(variables) => variables.hint(&param),
+                                    None => param,
                                 }
                             });
                         let diag_start = self.diagnostics.len();
@@ -8829,10 +8946,21 @@ impl<'a> Checker<'a> {
                                     &generic_set,
                                     &mut generic_bindings,
                                 );
+                                fn_effects::keep_effects(&written_bindings, &mut generic_bindings);
                                 self.infer_from_items(
                                     &sig.item_bounds,
                                     &generic_set,
                                     &mut generic_bindings,
+                                );
+                            }
+                            if let Some(variables) = effect_variables.as_mut() {
+                                self.learn_effects(variables, param, &arg_ty, arg.span);
+                                self.learn_from_items(
+                                    variables,
+                                    &sig.item_bounds,
+                                    &generic_set,
+                                    &generic_bindings,
+                                    expr.span,
                                 );
                             }
                         }
@@ -8854,7 +8982,8 @@ impl<'a> Checker<'a> {
                         // Re-check in reverse order so the recorded diagnostic
                         // ranges of earlier arguments stay valid.
                         for arg_idx in order.into_iter().rev() {
-                            if !contains_unresolved_type(&arg_types[arg_idx]) {
+                            let is_open = contains_unresolved_type(&arg_types[arg_idx]);
+                            if !is_open && !is_list {
                                 continue;
                             }
                             let Some(param) = arg_to_param
@@ -8865,9 +8994,20 @@ impl<'a> Checker<'a> {
                             else {
                                 continue;
                             };
-                            let refined = self.applied_type(param, &generic_bindings, &generic_set);
+                            let mut refined =
+                                self.applied_type(param, &generic_bindings, &generic_set);
+                            // `[pure, printing]`: the elements before the last one are
+                            // a list of their own, which gets the effects of all.
+                            if !is_open && !self.only_effects_differ(&refined, &arg_types[arg_idx])
+                            {
+                                continue;
+                            }
                             if contains_unresolved_type(&refined) {
                                 continue;
+                            }
+                            if let Some(variables) = effect_variables.as_mut() {
+                                variables.forget(args[arg_idx].span);
+                                refined = variables.fill(&refined);
                             }
                             let (start, end) = arg_diag_ranges[arg_idx];
                             self.diagnostics.drain(start..end);
@@ -8895,11 +9035,31 @@ impl<'a> Checker<'a> {
                                 &generic_set,
                                 &mut generic_bindings,
                             );
+                            if let Some(variables) = effect_variables.as_mut() {
+                                variables.learn(&expected_norm, &arg_norm, args[arg_idx].span);
+                                self.learn_from_items(
+                                    variables,
+                                    &sig.item_bounds,
+                                    &generic_set,
+                                    &generic_bindings,
+                                    expr.span,
+                                );
+                            }
                             if !contains_unresolved_type(&arg_norm) {
                                 self.expr_type_hints.insert(args[arg_idx].node, arg_norm);
                             }
                             arg_types[arg_idx] = arg_ty;
                         }
+                    }
+
+                    // `E2017` stands for the arguments whose effects do not fit.
+                    let mut has_contradiction = false;
+                    if let Some(variables) = effect_variables {
+                        let (params, ret) = (&mut sig.params, &mut sig.ret);
+                        variables.fill_signature(params, ret, &mut sig.effects);
+                        variables.fill_items(&mut sig.item_bounds);
+                        has_contradiction =
+                            self.report_contradiction(&variables, &rendered_path, expr.span);
                     }
 
                     // The parameters that got a value with a reported error.
@@ -9003,7 +9163,9 @@ impl<'a> Checker<'a> {
                             &generic_bindings,
                             expr.span,
                         );
-                        self.check_item_bounds(&sig.item_bounds, &generic_bindings, expr.span);
+                        if !has_contradiction {
+                            self.check_item_bounds(&sig.item_bounds, &generic_bindings, expr.span);
+                        }
                     }
                     self.enforce_std_concurrency_send_bounds(
                         resolved_module.as_deref(),
@@ -9049,10 +9211,18 @@ impl<'a> Checker<'a> {
                                 }
                             }
                         }
-                        if !self.argument_type_compatible(expected, &observed_ty, &args[*arg_idx]) {
-                            self.push_type_mismatch(
+                        if !self.argument_type_compatible(expected, &observed_ty, &args[*arg_idx])
+                            && !(has_contradiction
+                                && self.only_effects_differ(expected, &observed_ty))
+                        {
+                            self.push_type_mismatch_at(
                                 expected,
                                 &observed_ty,
+                                &Declared::Param {
+                                    callee: &rendered_path,
+                                    function: sig.symbol,
+                                    index: param_idx,
+                                },
                                 Diagnostic::error(
                                     "E1214",
                                     if is_list {
@@ -9084,58 +9254,27 @@ impl<'a> Checker<'a> {
                             self.check_total_receiver(receiver, expr.span);
                         }
                     }
-                    if !sig.effects.is_empty() {
-                        if contract_mode {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E2002",
-                                    "contracts must be pure; effectful call found",
-                                    self.file,
-                                    expr.span,
-                                )
-                                .with_help("remove IO/time/rand/net/fs calls from requires/ensures/invariant"),
-                            );
-                        }
-                        for effect in &sig.effects {
-                            ctx.effects_used.insert(effect.clone());
-                        }
-                        // In a total function E2012 reports `panic` and
-                        // `diverge` callees instead.
-                        let in_total = self.total_active();
-                        let missing = sig.effects.difference(allowed_effects).filter(|effect| {
-                            !(in_total && crate::effects::is_control_effect(effect))
-                        });
-                        let missing = self.effect_names(missing);
-                        if !missing.names.is_empty() {
-                            self.diagnostics.push(
-                                Diagnostic::error(
-                                    "E2001",
-                                    format!(
-                                        "calling '{}' requires undeclared effects: {}",
-                                        rendered_path,
-                                        missing.list_of_program()
-                                    ),
-                                    self.file,
-                                    expr.span,
-                                )
-                                .with_help(format!(
-                                    "add `effects {{ {} }}` on the enclosing function{}",
-                                    missing.list(),
-                                    missing.and_imports()
-                                )),
-                            );
-                        }
-                    }
+                    self.use_effects(
+                        &rendered_path,
+                        &sig.effects,
+                        expr.span,
+                        allowed_effects,
+                        ctx,
+                        contract_mode,
+                    );
 
                     let callee_key =
                         self.resolved_function_key(&resolved_name, callee_module.as_deref());
                     if of_trait.is_some() {
                         let name = resolved_name.clone();
                         self.record_indirect_use(name, IndirectUseKind::TraitMethod);
+                        if !contract_mode {
+                            self.record_call_edge(&rendered_path, &sig.effects, true, expr.span);
+                        }
                     } else if contract_mode {
                         self.record_indirect_use(callee_key, IndirectUseKind::Implicit);
                     } else {
-                        self.record_call_edge(&callee_key, expr.span);
+                        self.record_call_edge(&callee_key, &sig.effects, false, expr.span);
                     }
 
                     if of_trait.is_none() {
@@ -9616,7 +9755,7 @@ impl<'a> Checker<'a> {
                                     &generic_set,
                                 );
                                 if !inferred || !self.types_compatible(&declared, &arg_norm) {
-                                    self.diagnostics.push(Diagnostic::error(
+                                    let error = Diagnostic::error(
                                         "E1216",
                                         format!(
                                             "variant '{}' payload type mismatch: expected '{}', found '{}'",
@@ -9624,7 +9763,14 @@ impl<'a> Checker<'a> {
                                         ),
                                         self.file,
                                         args[0].span,
-                                    ));
+                                    );
+                                    let place = Declared::Payload {
+                                        owner: &candidate.enum_name,
+                                        variant: Self::unqualified_name(&name),
+                                    };
+                                    let error =
+                                        self.explain_effects(&declared, &arg_norm, &place, error);
+                                    self.diagnostics.push(error);
                                 }
                             }
                         } else if !args.is_empty() {
@@ -9804,6 +9950,8 @@ impl<'a> Checker<'a> {
                 let outer_fn_ret = ctx.fn_ret.replace(declared_ret.clone());
                 let checks_ensures = std::mem::take(&mut ctx.checks_ensures);
                 let outer_loops = std::mem::take(&mut ctx.loop_stack);
+                let outer_effects = std::mem::take(&mut ctx.effects_used);
+                self.closure_depth += 1;
                 let body_diags = self.diagnostics.len();
                 let mut body_ty = self.check_block(
                     body,
@@ -9848,6 +9996,8 @@ impl<'a> Checker<'a> {
                     }
                     declared_ret = inferred;
                 }
+                self.closure_depth -= 1;
+                let own_effects = std::mem::replace(&mut ctx.effects_used, outer_effects);
                 ctx.fn_ret = outer_fn_ret;
                 ctx.checks_ensures = checks_ensures;
                 ctx.loop_stack = outer_loops;
@@ -9855,9 +10005,10 @@ impl<'a> Checker<'a> {
                 // in it are resolved.
                 self.check_closure_capture_mutation(expr.node, params, body, locals);
                 if !self.types_compatible(&declared_ret, &body_ty) {
-                    self.push_type_mismatch(
+                    self.push_type_mismatch_at(
                         &declared_ret,
                         &body_ty,
+                        &Declared::ClosureResult,
                         Diagnostic::error(
                             "E1281",
                             format!(
@@ -9882,32 +10033,40 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                         if !self.types_compatible(expected_param, actual_param) {
-                            self.diagnostics.push(Diagnostic::error(
-                                "E1285",
-                                format!(
-                                    "closure parameter {} expected '{}', found '{}'",
-                                    idx + 1,
-                                    expected_param,
-                                    actual_param
+                            self.push_type_mismatch(
+                                expected_param,
+                                actual_param,
+                                Diagnostic::error(
+                                    "E1285",
+                                    format!(
+                                        "closure parameter {} expected '{}', found '{}'",
+                                        idx + 1,
+                                        expected_param,
+                                        actual_param
+                                    ),
+                                    self.file,
+                                    expr.span,
                                 ),
-                                self.file,
-                                expr.span,
-                            ));
+                            );
                         }
                     }
                     if !contains_unresolved_type(expected_ret)
                         && !self.contains_type_variable(expected_ret)
                         && !self.types_compatible(expected_ret, &declared_ret)
                     {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1286",
-                            format!(
-                                "closure return '{}' does not match expected '{}'",
-                                declared_ret, expected_ret
+                        self.push_type_mismatch(
+                            expected_ret,
+                            &declared_ret,
+                            Diagnostic::error(
+                                "E1286",
+                                format!(
+                                    "closure return '{}' does not match expected '{}'",
+                                    declared_ret, expected_ret
+                                ),
+                                self.file,
+                                expr.span,
                             ),
-                            self.file,
-                            expr.span,
-                        ));
+                        );
                     }
                 }
 
@@ -9918,7 +10077,8 @@ impl<'a> Checker<'a> {
                         ret: declared_ret.clone(),
                     },
                 );
-                render_fn_type(&closure_param_tys, &declared_ret)
+                let effects = fn_effects::closure_effects(expected_ty, own_effects);
+                render_fn_type(&closure_param_tys, &declared_ret, &effects)
             }
             ir::ExprKind::If {
                 cond,
@@ -10003,6 +10163,8 @@ impl<'a> Checker<'a> {
                             expr.span,
                         )
                     };
+                    let paths = Declared::Paths;
+                    let diagnostic = self.explain_effects(&then_ty, &else_ty, &paths, diagnostic);
                     self.diagnostics.push(diagnostic);
                     self.explain_dyn_paths(&[&then_ty, &else_ty], expected_ty);
                     "<?>".to_string()
@@ -10416,6 +10578,8 @@ impl<'a> Checker<'a> {
                                     expr.span,
                                 )
                             };
+                            let paths = Declared::Paths;
+                            let diagnostic = self.explain_effects(&first, ty, &paths, diagnostic);
                             self.diagnostics.push(diagnostic);
                             self.explain_dyn_paths(&[&first, ty], expected_ty);
                             return "<?>".to_string();
@@ -10892,7 +11056,7 @@ impl<'a> Checker<'a> {
                             expected_item,
                         );
                         let value_ty = expected_item
-                            .filter(|expected| self.becomes_trait_object(expected, &value_ty))
+                            .filter(|expected| self.takes_type_of_place(expected, &value_ty))
                             .map_or(value_ty.clone(), str::to_string);
                         indexed.insert(index, (value_ty, *span));
                     }
@@ -11027,9 +11191,13 @@ impl<'a> Checker<'a> {
                     let expected_inst =
                         self.applied_type(&expected_ty, &generic_bindings, &generic_set);
                     if !checked.fits || !self.types_compatible(&expected_inst, &found_ty) {
-                        self.push_type_mismatch(
+                        self.push_type_mismatch_at(
                             &expected_inst,
                             &found_ty,
+                            &Declared::Field {
+                                owner: name,
+                                name: field_name,
+                            },
                             Diagnostic::error(
                                 "E1226",
                                 format!(
@@ -11471,6 +11639,18 @@ impl<'a> Checker<'a> {
             }
         }
 
+        let effects = effects_of(&callee_ty_norm);
+        self.use_effects(
+            rendered_callee,
+            &effects,
+            span,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        );
+        if !contract_mode {
+            self.record_call_edge(rendered_callee, &effects, true, span);
+        }
         ret_ty
     }
 
@@ -11805,9 +11985,12 @@ impl<'a> Checker<'a> {
                 ret: &declared_ret,
                 names: &generic_params,
             };
+            let mut effect_variables =
+                EffectVariables::of(&declared, &self.item_bounds_of(&method_sig));
             let arg_types = self.check_bound_call_args(
                 &call,
                 &mut type_bindings,
+                &mut effect_variables,
                 args,
                 call_expr,
                 locals,
@@ -11835,9 +12018,17 @@ impl<'a> Checker<'a> {
                     self.call_type_args.insert(call_expr.node, type_args);
                 }
             }
-            let params: Vec<_> = (declared.iter())
+            let mut params: Vec<_> = (declared.iter())
                 .map(|ty| self.applied_type(ty, &type_bindings, &generic_params))
                 .collect();
+            let mut effects = method_sig.effects.clone();
+            let mut ret = declared_ret.clone();
+            let mut has_contradiction = false;
+            if let Some(variables) = effect_variables {
+                variables.fill_signature(&mut params, &mut ret, &mut effects);
+                has_contradiction =
+                    self.report_contradiction(&variables, &rendered, call_expr.span);
+            }
 
             if !self.types_compatible(&params[0], &receiver_ty) {
                 self.diagnostics.push(Diagnostic::error(
@@ -11854,10 +12045,17 @@ impl<'a> Checker<'a> {
             for (idx, (arg, found)) in args.iter().zip(&arg_types).enumerate() {
                 let expected = params.get(idx + 1).map(String::as_str);
                 if let Some(expected) = expected {
-                    if !self.argument_type_compatible(expected, found, arg) {
-                        self.push_type_mismatch(
+                    if !self.argument_type_compatible(expected, found, arg)
+                        && !(has_contradiction && self.only_effects_differ(expected, found))
+                    {
+                        self.push_type_mismatch_at(
                             expected,
                             found,
+                            &Declared::Param {
+                                callee: &rendered,
+                                function: Some(method_sig.symbol),
+                                index: idx + 1,
+                            },
                             Diagnostic::error(
                                 "E1214",
                                 format!(
@@ -11875,44 +12073,16 @@ impl<'a> Checker<'a> {
                 }
             }
 
-            if !method_sig.effects.is_empty() {
-                if contract_mode {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E2002",
-                            "contracts must be pure; effectful call found",
-                            self.file,
-                            call_expr.span,
-                        )
-                        .with_help(
-                            "remove IO/time/rand/net/fs calls from requires/ensures/invariant",
-                        ),
-                    );
-                }
-                for effect in &method_sig.effects {
-                    ctx.effects_used.insert(effect.clone());
-                }
-                if !method_sig.effects.is_subset(allowed_effects) {
-                    let missing = method_sig.effects.difference(allowed_effects);
-                    let missing = self.effect_names(missing);
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "E2001",
-                            format!(
-                                "calling '{}' requires undeclared effects: {}",
-                                rendered,
-                                missing.list_of_program()
-                            ),
-                            self.file,
-                            call_expr.span,
-                        )
-                        .with_help(format!(
-                            "add `effects {{ {} }}` on the enclosing function{}",
-                            missing.list(),
-                            missing.and_imports()
-                        )),
-                    );
-                }
+            self.use_effects(
+                &rendered,
+                &effects,
+                call_expr.span,
+                allowed_effects,
+                ctx,
+                contract_mode,
+            );
+            if !contract_mode {
+                self.record_call_edge(&rendered, &effects, true, call_expr.span);
             }
 
             let hidden = crate::type_params::hidden_in_trait_method(
@@ -11952,6 +12122,7 @@ impl<'a> Checker<'a> {
                 );
             }
 
+            let call = BoundCall { ret: &ret, ..call };
             let ret = self.bound_call_result(&call, &type_bindings, call_expr, expected_ty);
             if let Some(core) = self.core_trait_of(&trait_name) {
                 if self
@@ -12380,11 +12551,12 @@ impl<'a> Checker<'a> {
             IndirectUseKind::TraitMethod,
         );
 
-        let method_params = method_sig
+        let mut method_params = method_sig
             .param_types
             .iter()
             .map(|ty| self.type_with(ty, &names))
             .collect::<Vec<_>>();
+        let mut effect_variables = EffectVariables::of(&method_params, &[]);
         if method_params.is_empty() {
             self.diagnostics.push(Diagnostic::error(
                 "E1213",
@@ -12413,73 +12585,74 @@ impl<'a> Checker<'a> {
             ));
         }
 
+        let mut arg_types = Vec::with_capacity(args.len());
         for (idx, arg) in args.iter().enumerate() {
-            let expected = method_params.get(idx + 1).map(String::as_str);
+            let param = method_params.get(idx + 1);
+            let expected = param.map(|param| match &effect_variables {
+                Some(variables) => variables.hint(param),
+                None => param.clone(),
+            });
             let found = self.check_expr_with_expected(
                 arg,
                 locals,
                 allowed_effects,
                 ctx,
                 contract_mode,
-                expected,
+                expected.as_deref(),
             );
-            if let Some(expected) = expected {
-                if !self.argument_type_compatible(expected, &found, arg) {
-                    self.diagnostics.push(Diagnostic::error(
+            if let (Some(param), Some(variables)) = (param, effect_variables.as_mut()) {
+                self.learn_effects(variables, param, &found, arg.span);
+            }
+            arg_types.push(found);
+        }
+
+        let rendered = format!("dyn {resolved_trait_name}.{method_name}");
+        let mut ret = self.type_with(&method_sig.ret_type, &names);
+        let mut effects = method_sig.effects.clone();
+        let mut has_contradiction = false;
+        if let Some(variables) = effect_variables {
+            variables.fill_signature(&mut method_params, &mut ret, &mut effects);
+            has_contradiction = self.report_contradiction(&variables, &rendered, call_expr.span);
+        }
+        for (idx, (arg, found)) in args.iter().zip(&arg_types).enumerate() {
+            let Some(expected) = method_params.get(idx + 1) else {
+                continue;
+            };
+            if !self.argument_type_compatible(expected, found, arg)
+                && !(has_contradiction && self.only_effects_differ(expected, found))
+            {
+                self.push_type_mismatch_at(
+                    expected,
+                    found,
+                    &Declared::Param {
+                        callee: &rendered,
+                        function: Some(method_sig.symbol),
+                        index: idx + 1,
+                    },
+                    Diagnostic::error(
                         "E1214",
                         format!(
-                            "argument {} to 'dyn {}.{}' expected '{}', found '{}'",
+                            "argument {} to '{}' expected '{}', found '{}'",
                             idx + 1,
-                            resolved_trait_name,
-                            method_name,
+                            rendered,
                             expected,
                             found
                         ),
                         self.file,
                         arg.span,
-                    ));
-                }
+                    ),
+                );
             }
         }
 
-        if !method_sig.effects.is_empty() {
-            if contract_mode {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E2002",
-                        "contracts must be pure; effectful call found",
-                        self.file,
-                        call_expr.span,
-                    )
-                    .with_help("remove IO/time/rand/net/fs calls from requires/ensures/invariant"),
-                );
-            }
-            for effect in &method_sig.effects {
-                ctx.effects_used.insert(effect.clone());
-            }
-            if !method_sig.effects.is_subset(allowed_effects) {
-                let missing = method_sig.effects.difference(allowed_effects);
-                let missing = self.effect_names(missing);
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E2001",
-                        format!(
-                            "calling 'dyn {}.{}' requires undeclared effects: {}",
-                            resolved_trait_name,
-                            method_name,
-                            missing.list_of_program()
-                        ),
-                        self.file,
-                        call_expr.span,
-                    )
-                    .with_help(format!(
-                        "add `effects {{ {} }}` on the enclosing function{}",
-                        missing.list(),
-                        missing.and_imports()
-                    )),
-                );
-            }
-        }
+        self.use_effects(
+            &rendered,
+            &effects,
+            call_expr.span,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        );
 
         if method_sig.is_unsafe && !(self.current_function_is_unsafe || self.unsafe_depth > 0) {
             self.diagnostics.push(
@@ -12496,7 +12669,6 @@ impl<'a> Checker<'a> {
             );
         }
 
-        let mut ret = self.type_with(&method_sig.ret_type, &names);
         if method_sig.is_async {
             ret = format!("Async[{ret}]");
         }
@@ -13150,8 +13322,8 @@ impl<'a> Checker<'a> {
         }
         let base = base_type_name(ty).to_string();
         if base == "Fn" {
-            let provided = extract_generic_args(ty).map(|a| a.len()).unwrap_or(0);
-            if provided == 0 {
+            let parts = parse_fn_type(ty);
+            if parts.is_none() {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1250",
@@ -13162,9 +13334,9 @@ impl<'a> Checker<'a> {
                     .with_help("use `Fn(...) -> Ret` with at least a return type"),
                 );
             }
-            if let Some(args) = extract_generic_args(ty) {
-                for arg in args {
-                    self.check_generic_arity(&arg, span);
+            if let Some((params, ret)) = parts {
+                for part in params.iter().chain([&ret]) {
+                    self.check_generic_arity(part, span);
                 }
             }
             return;
@@ -14639,7 +14811,7 @@ impl<'a> Checker<'a> {
         }
         let mut callers = BTreeMap::<String, BTreeSet<String>>::new();
         for (caller, edges) in &self.call_graph {
-            for edge in edges {
+            for edge in edges.iter().filter(|edge| !edge.is_value) {
                 callers
                     .entry(edge.callee.clone())
                     .or_default()
@@ -14795,6 +14967,9 @@ impl<'a> Checker<'a> {
         if type_args.is_empty() || type_args.iter().any(|arg| contains_unresolved_type(arg)) {
             return;
         }
+        let mut type_args = type_args.to_vec();
+        type_args.iter_mut().for_each(fn_effects::erase_in_place);
+        let type_args = &type_args[..];
         if kind == ir::GenericInstantiationKind::Function {
             self.note_reference_argument(name, type_args);
             // Such a call has an instance for each instance of the function
@@ -14923,8 +15098,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a value of type `found` turns into the trait object `expected`.
-    fn becomes_trait_object(&self, expected: &str, found: &str) -> bool {
-        parse_dyn_trait_name(expected).is_some()
+    fn takes_type_of_place(&self, expected: &str, found: &str) -> bool {
+        (parse_dyn_trait_name(expected).is_some() || fn_effects::is_function(expected))
             && !types_match_exactly(expected, found)
             && self.types_compatible(expected, found)
     }
@@ -14932,8 +15107,8 @@ impl<'a> Checker<'a> {
     /// The payload type a `Some`, `Ok` or `Err` value takes: the type the
     /// context expects when the payload is an integer that widens
     /// losslessly into it (`Some(small)` where `Option[Int]` is expected is
-    /// an `Option[Int]`) or a value that becomes a trait object, the payload's
-    /// own type otherwise.
+    /// an `Option[Int]`), a value that becomes a trait object or a function with
+    /// fewer effects, the payload's own type otherwise.
     fn builtin_constructor_payload_type(&self, expected: Option<&str>, found: &str) -> String {
         if let Some(expected) = expected.filter(|expected| !contains_unresolved_type(expected)) {
             let expected_norm = self.normalize_type(expected);
@@ -14946,7 +15121,7 @@ impl<'a> Checker<'a> {
                     return expected_norm;
                 }
             }
-            if self.becomes_trait_object(&expected_norm, &found_norm) {
+            if self.takes_type_of_place(&expected_norm, &found_norm) {
                 return expected_norm;
             }
         }
@@ -16980,7 +17155,8 @@ impl<'a> Checker<'a> {
     /// The type parameters of `sig` that the expected type of the call makes a
     /// trait object, or a type with one in it. The arguments cannot bind them:
     /// each can have its own type that implements the trait
-    /// (`[Dog { .. }, Cat { .. }]` for a `Vec[dyn Speak]`). For a list literal the
+    /// (`[Dog { .. }, Cat { .. }]` for a `Vec[dyn Speak]`). The same holds for a
+    /// function type with effects: the argument can have fewer. For a list literal the
     /// expected type says the type of the elements whatever it is.
     fn bindings_from_result(
         &self,
@@ -16990,15 +17166,14 @@ impl<'a> Checker<'a> {
     ) -> BTreeMap<String, String> {
         let mut bindings = BTreeMap::new();
         let expected = self.normalize_type(expected);
-        if sig.generic_params.is_empty() || !(is_list || expected.contains("dyn ")) {
+        let decides = |ty: &str| ty.contains("dyn ") || crate::fn_effects::has_effects(ty);
+        if sig.generic_params.is_empty() || !(is_list || decides(&expected)) {
             return bindings;
         }
         let generics = sig.generic_params.iter().cloned().collect();
         let ret = self.normalize_declared(&sig.ret);
         infer_generic_bindings(&ret, &expected, &generics, &mut bindings);
-        bindings.retain(|_, bound| {
-            (is_list || bound.contains("dyn ")) && !contains_unresolved_type(bound)
-        });
+        bindings.retain(|_, bound| (is_list || decides(bound)) && !contains_unresolved_type(bound));
         bindings
     }
 
@@ -17039,6 +17214,9 @@ impl<'a> Checker<'a> {
             }
             return self.has_trait(&expected_dyn_trait, &[found.to_string()]);
         }
+        if let Some(fit) = self.function_types_fit(expected, found, Place::Value) {
+            return fit;
+        }
 
         let expected_args = extract_generic_args(expected).unwrap_or_default();
         let found_args = extract_generic_args(found).unwrap_or_default();
@@ -17049,6 +17227,16 @@ impl<'a> Checker<'a> {
             || expected_args.len() != found_args.len()
         {
             return false;
+        }
+        // Nobody changes a function through a reference, so it can have fewer effects.
+        if let ("Ref", [expected], [found]) = (
+            base_type_name(expected),
+            &expected_args[..],
+            &found_args[..],
+        ) {
+            if let Some(fit) = self.function_types_fit(expected, found, Place::Value) {
+                return fit;
+            }
         }
         expected_args
             .iter()
@@ -17071,6 +17259,9 @@ impl<'a> Checker<'a> {
         }
         if parse_dyn_trait_name(expected).is_some() {
             return found == NEVER_TYPE || types_match_exactly(expected, found);
+        }
+        if let Some(fit) = self.function_types_fit(expected, found, Place::Inside) {
+            return fit;
         }
         self.types_compatible_with_dyn(expected, found)
     }
@@ -17095,6 +17286,23 @@ impl<'a> Checker<'a> {
     /// becomes a trait object: a conversion of its container would have to
     /// make a copy with a new box for each element.
     fn push_type_mismatch(&mut self, expected: &str, found: &str, diagnostic: Diagnostic) {
+        self.push_type_mismatch_at(expected, found, &Declared::Unknown, diagnostic);
+    }
+
+    /// Like [`push_type_mismatch`](Self::push_type_mismatch), when it is known where
+    /// the expected type is written.
+    fn push_type_mismatch_at(
+        &mut self,
+        expected: &str,
+        found: &str,
+        declared: &Declared<'_>,
+        diagnostic: Diagnostic,
+    ) {
+        let diagnostic = self.explain_effects(expected, found, declared, diagnostic);
+        if diagnostic.code == "E2016" {
+            self.diagnostics.push(diagnostic);
+            return;
+        }
         let expected_norm = self.normalize_type(expected);
         let found_norm = self.normalize_type(found);
         let diagnostic = match type_argument_width_mismatch(&expected_norm, &found_norm) {
@@ -17160,6 +17368,9 @@ impl<'a> Checker<'a> {
         if right == NEVER_TYPE {
             return left.to_string();
         }
+        if let Some((left, right)) = self.with_all_effects(left, right) {
+            return self.merge_compatible_types(&left, &right);
+        }
         if !self.types_compatible(left, right) {
             return "<?>".to_string();
         }
@@ -17177,7 +17388,11 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Does not compare the effects of function types: this is for the inference, and
+/// the check of the inferred types follows.
 fn type_compatible(expected: &str, found: &str) -> bool {
+    let expected = crate::fn_effects::split_result(expected).0;
+    let found = crate::fn_effects::split_result(found).0;
     if expected == found || expected == "<?>" || found == "<?>" {
         return true;
     }
@@ -17303,6 +17518,8 @@ fn strip_reference_types(ty: &str) -> &str {
 /// `type_compatible` for a type argument: integer widths must match exactly
 /// (see `Checker::type_argument_compatible`).
 fn type_argument_compatible(expected: &str, found: &str) -> bool {
+    let expected = crate::fn_effects::split_result(expected).0;
+    let found = crate::fn_effects::split_result(found).0;
     if let (Some(expected_kind), Some(found_kind)) =
         (parse_integer_kind(expected), parse_integer_kind(found))
     {
@@ -17314,6 +17531,7 @@ fn type_argument_compatible(expected: &str, found: &str) -> bool {
     type_compatible(expected, found)
 }
 
+/// The parameters and the result of a function type. [`effects_of`] has its effects.
 fn parse_fn_type(ty: &str) -> Option<(Vec<String>, String)> {
     if base_type_name(ty) != "Fn" {
         return None;
@@ -17323,13 +17541,14 @@ fn parse_fn_type(ty: &str) -> Option<(Vec<String>, String)> {
         return None;
     }
     let mut params = args;
-    let ret = params.pop()?;
+    let last = params.pop()?;
+    let ret = crate::fn_effects::split_result(&last).0.to_string();
     Some((params, ret))
 }
 
-fn render_fn_type(params: &[String], ret: &str) -> String {
+fn render_fn_type(params: &[String], ret: &str, effects: &Effects) -> String {
     let mut args = params.to_vec();
-    args.push(ret.to_string());
+    args.push(crate::fn_effects::result_with(ret, effects));
     format!("Fn[{}]", args.join(", "))
 }
 
@@ -17843,6 +18062,8 @@ fn infer_generic_bindings_at(
     bindings: &mut BTreeMap<String, String>,
     in_type_argument: bool,
 ) -> bool {
+    let expected = crate::fn_effects::split_result(expected).0;
+    let found = crate::fn_effects::split_result(found).0;
     if projection::is_projection(expected) {
         let mut params = generic_params.iter();
         if params.any(|param| type_uses_generic_param(expected, param)) {
@@ -18008,6 +18229,9 @@ fn merge_types(a: &str, b: &str) -> String {
     }
     if b == "<?>" {
         return a.to_string();
+    }
+    if let Some(merged) = fn_effects::merge_results(a, b) {
+        return merged;
     }
 
     if a.starts_with("Option[") && b.starts_with("Option[") {
@@ -18933,9 +19157,16 @@ fn preflight_render_signature(
     };
     let params = parameters
         .iter()
-        .map(|param| format!("{}: {}", param.name, param.ty))
+        .map(|param| {
+            format!(
+                "{}: {}",
+                param.name,
+                crate::fn_effects::in_source_form(param.ty.clone())
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
+    let return_type = crate::fn_effects::result_in_source_form(return_type.to_string());
     format!("{prefix}fn {rendered_name}{generics}({params}) -> {return_type}")
 }
 
@@ -19196,7 +19427,7 @@ impl Checker<'_> {
             return;
         }
         ctx.effects_used.insert("diverge".to_string());
-        if allowed_effects.contains("diverge") {
+        if allowed_effects.contains("diverge") || self.closure_depth > 0 {
             return;
         }
         self.diagnostics.push(
@@ -23796,24 +24027,27 @@ struct Box1[A] { inner: A }
 enum Either { L(Int), R(Fn() -> Int) }
 "#;
         let bad = [
-            ("encode(|x: Int| -> Int { x })", "found 'Fn[Int, Int]'"),
+            ("encode(|x: Int| -> Int { x })", "found 'Fn(Int) -> Int'"),
             (
                 "encode(Holder { f: |x: Int| -> Int { x }, n: 1 })",
-                "found 'Holder', which contains 'Fn[Int, Int]'",
+                "found 'Holder', which contains 'Fn(Int) -> Int'",
             ),
             (
                 "encode(Box1 { inner: |x: Int| -> Int { x } })",
-                "which contains 'Fn[Int, Int]'",
+                "which contains 'Fn(Int) -> Int'",
             ),
             (
                 "encode(Either::L(1))",
-                "found 'Either', which contains 'Fn[Int]'",
+                "found 'Either', which contains 'Fn() -> Int'",
             ),
             (
                 "wrap(|x: Int| -> Int { x })",
                 "'wrap' needs a JSON-serializable type for type parameter 'U'",
             ),
-            ("encode((1, || -> Int { 1 }))", "which contains 'Fn[Int]'"),
+            (
+                "encode((1, || -> Int { 1 }))",
+                "which contains 'Fn() -> Int'",
+            ),
         ];
         for (call, expected) in bad {
             let src = format!("{prelude}fn main() -> Int {{ {call} }}\n");

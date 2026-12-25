@@ -3,13 +3,14 @@
 //! An integer widens where a type is expected, and the end of a path is such a place:
 //! in `if known { count } else { byte }` the `UInt8` becomes an `Int`. In the same
 //! way a value becomes a `dyn Trait` value where one is expected.
+//! A function with fewer effects stands in for one with more.
 //! `break None` in one path gets its type from `break Some(n)` in another.
 
 use super::*;
 
 impl Checker<'_> {
     /// The type of an expression whose `paths` give different types that turn into
-    /// one: a `dyn` type, or an integer type. Code generation gives each path this
+    /// one: a `dyn` type, an integer type, or a function type. Code generation gives each path this
     /// type (`Generator::lower_expr_with_expected`).
     pub(super) fn converted_type_of_paths(
         &self,
@@ -18,6 +19,24 @@ impl Checker<'_> {
     ) -> Option<String> {
         self.dyn_type_of_paths(paths, expected_ty)
             .or_else(|| self.integer_type_of_paths(paths, expected_ty))
+            .or_else(|| self.function_type_of_paths(paths, expected_ty))
+    }
+
+    /// The function type that fits all `paths`: the expected one, or the one with the
+    /// effects of each path.
+    fn function_type_of_paths(&self, paths: &[&str], expected_ty: Option<&str>) -> Option<String> {
+        let paths: Vec<_> = paths.iter().map(|ty| self.normalize_type(ty)).collect();
+        let is_one_type = paths.windows(2).all(|pair| pair[0] == pair[1]);
+        if is_one_type || !paths.iter().all(|ty| fn_effects::is_function(ty)) {
+            return None;
+        }
+        let all: Effects = paths.iter().flat_map(|ty| effects_of(ty)).collect();
+        let joined = fn_effects::with_effects(&paths[0], &all);
+        let expected = expected_ty.map(|ty| self.normalize_type(ty));
+        let expected = expected.filter(|ty| fn_effects::is_function(ty));
+        let holds_all = |ty: &String| paths.iter().all(|path| self.types_compatible(ty, path));
+        let candidates = expected.into_iter().chain([joined]);
+        candidates.into_iter().find(holds_all)
     }
 
     /// The `dyn` type that each of the `paths` turns into: the expected one, or the
@@ -86,15 +105,15 @@ impl Checker<'_> {
                 joined = self.merge_compatible_types(&joined, ty);
                 continue;
             }
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1274",
-                    format!("break type '{ty}' does not match loop break type '{first}'"),
-                    self.file,
-                    *span,
-                )
-                .with_help("ensure every `break` in the loop has the same type"),
-            );
+            let error = Diagnostic::error(
+                "E1274",
+                format!("break type '{ty}' does not match loop break type '{first}'"),
+                self.file,
+                *span,
+            )
+            .with_help("ensure every `break` in the loop has the same type");
+            let error = self.explain_effects(&joined, ty, &Declared::Paths, error);
+            self.diagnostics.push(error);
             self.explain_dyn_paths(&[ty], expected_ty);
         }
         Some(joined)

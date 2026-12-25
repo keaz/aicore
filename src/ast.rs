@@ -237,6 +237,62 @@ pub fn associated_type_text<T>(
     }
 }
 
+/// The name of an effect in a type, or of an effect variable where a function
+/// declares it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectName {
+    pub name: String,
+    pub span: Span,
+}
+
+/// `Fn(A, B) -> R effects { io }` for the type arguments of a function type. `text`
+/// prints the types in it.
+pub fn function_type_text(args: &[TypeExpr], text: impl Fn(&TypeExpr) -> String) -> String {
+    let Some((last, params)) = args.split_last() else {
+        return "Fn".to_string();
+    };
+    let (result, clause) = match &last.kind {
+        TypeKind::WithEffects { result, effects } => {
+            let names: Vec<&str> = effects.iter().map(|it| it.name.as_str()).collect();
+            let clause = format!(" effects {{ {} }}", names.join(", "));
+            (result.as_ref(), clause)
+        }
+        _ => (last, String::new()),
+    };
+    let params: Vec<_> = params.iter().map(&text).collect();
+    let params = params.join(", ");
+    format!("Fn({params}) -> {}{clause}", return_type_text(result, text))
+}
+
+/// A type after the `->` of a function. A clause after it belongs to that function,
+/// so a function type with a clause of its own needs parentheses.
+pub fn return_type_text(ty: &TypeExpr, text: impl Fn(&TypeExpr) -> String) -> String {
+    let is_function = matches!(&ty.kind, TypeKind::Named { name, .. } if name == "Fn");
+    let text = text(ty);
+    match is_function && text.ends_with('}') {
+        true => format!("({text})"),
+        false => text,
+    }
+}
+
+/// The type parameters of a function with its effect variables: `[T: Order, effect E]`.
+/// `type_text` prints the types in the bounds.
+pub fn function_generics_text(
+    generics: &[GenericParam],
+    effects: &[EffectName],
+    type_text: &dyn Fn(&TypeExpr) -> String,
+) -> String {
+    let generics = generics
+        .iter()
+        .map(|it| type_parameter_text(&it.name, &it.bounds, &it.items, type_text));
+    let effects = effects.iter().map(|it| format!("effect {}", it.name));
+    let all: Vec<_> = generics.chain(effects).collect();
+    match all.is_empty() {
+        true => String::new(),
+        false => format!("[{}]", all.join(", ")),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
@@ -268,6 +324,10 @@ pub struct Function {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_const: bool,
     pub generics: Vec<GenericParam>,
+    /// `effect E` in the list of type parameters: a name for effects that each
+    /// call chooses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_variables: Vec<EffectName>,
     pub params: Vec<Param>,
     pub ret_type: TypeExpr,
     /// The names as they are written: `db`, or a path such as `app.storage.db`.
@@ -609,8 +669,19 @@ pub struct TypeExpr {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TypeKind {
     Unit,
-    Named { name: String, args: Vec<TypeExpr> },
-    DynTrait { trait_name: String },
+    Named {
+        name: String,
+        args: Vec<TypeExpr>,
+    },
+    /// `Int effects { io }` in `Fn(Int) -> Int effects { io }`. Only the result of
+    /// a `Fn` type can be this, and `effects` is not empty.
+    WithEffects {
+        result: Box<TypeExpr>,
+        effects: Vec<EffectName>,
+    },
+    DynTrait {
+        trait_name: String,
+    },
     Hole,
 }
 

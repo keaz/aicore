@@ -457,7 +457,8 @@ impl Checker<'_> {
                 self.record_indirect_use(key, IndirectUseKind::Implicit);
                 continue;
             }
-            self.record_call_edge(&key, span);
+            let effects = self.fn_sig_for_key(&key).map(|sig| sig.effects.clone());
+            self.record_call_edge(&key, &effects.unwrap_or_default(), false, span);
             if self.total_active() {
                 self.check_total_core_method(method, span);
             }

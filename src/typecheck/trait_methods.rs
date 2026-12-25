@@ -162,7 +162,8 @@ pub(crate) fn matches_type(
     params: &BTreeSet<String>,
     found: &mut BTreeMap<String, String>,
 ) -> bool {
-    if params.contains(pattern) {
+    // A type parameter is no result with effects: `Fn() -> R` is a pure function.
+    if params.contains(pattern) && crate::fn_effects::split_result(ty).1.is_empty() {
         let known = found.entry(pattern.to_string());
         return known.or_insert_with(|| ty.to_string()) == ty;
     }
@@ -245,7 +246,7 @@ impl Checker<'_> {
             };
             let types = def.trait_args.iter().filter_map(|ty| self.types.get(ty));
             let types: Vec<_> = types
-                .map(|ty| impl_type_key(&self.normalize_type(ty)))
+                .map(|ty| impl_type_key(&crate::fn_effects::erase(&self.normalize_type(ty))))
                 .collect();
             let others = self.impl_table.of_trait(&def.trait_name);
             let others = others.map(|other| other.item);

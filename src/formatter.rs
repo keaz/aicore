@@ -15,11 +15,14 @@ use crate::ast::{
     AttributeArg, AttributeValue, AttributeValueKind, BinOp, BoolLiteral, UnaryOp, Visibility,
 };
 use crate::diagnostics::Diagnostic;
+use crate::effects::order;
+use crate::fn_effects;
 use crate::ir;
 use crate::ir_builder;
 use crate::lexer::{self, Comment, Token, TokenKind};
 use crate::parser;
 use crate::span::Span;
+use crate::type_names::written;
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary the parser introduces for `let (a, b) = expr;`.
@@ -781,17 +784,22 @@ pub(crate) fn format_type_repr(repr: &str) -> String {
     let Some(args) = extract_generic_args(repr) else {
         return ir::canonical_primitive_type_name(repr).to_string();
     };
+    let base = ir::canonical_primitive_type_name(base_type_name(repr));
+    // `Fn[A, B, R]` is written `Fn(A, B) -> R`.
+    if let ("Fn", Some((ret, params))) = (base, args.split_last()) {
+        let params: Vec<_> = params.iter().map(|it| format_type_repr(it)).collect();
+        let (result, effects) = fn_effects::split_result(ret);
+        let clause = match effects.is_empty() {
+            true => String::new(),
+            false => format!(" effects {{ {} }}", written_effects(&effects)),
+        };
+        let result = format_return_type_repr(result);
+        return format!("Fn({}) -> {result}{clause}", params.join(", "));
+    }
     let rendered = args
         .iter()
         .map(|arg| format_type_repr(arg))
         .collect::<Vec<_>>();
-    let base = ir::canonical_primitive_type_name(base_type_name(repr));
-    // `Fn[A, B, R]` is written `Fn(A, B) -> R`.
-    if base == "Fn" {
-        if let Some((ret, params)) = rendered.split_last() {
-            return format!("Fn({}) -> {ret}", params.join(", "));
-        }
-    }
     if base == TUPLE_INTERNAL_NAME {
         if rendered.len() == 1 {
             format!("({},)", rendered[0])
@@ -801,6 +809,26 @@ pub(crate) fn format_type_repr(repr: &str) -> String {
     } else {
         format!("{base}[{}]", rendered.join(", "))
     }
+}
+
+/// A type after the `->` of a function. A clause after it belongs to that function,
+/// so a function type with a clause of its own needs parentheses.
+pub(crate) fn format_return_type_repr(repr: &str) -> String {
+    let text = format_type_repr(repr);
+    let is_function = base_type_name(repr.trim()) == "Fn";
+    match is_function && text.ends_with('}') {
+        true => format!("({text})"),
+        false => text,
+    }
+}
+
+/// `effects` in the order of a clause, as the program writes them.
+fn written_effects(effects: &[&str]) -> String {
+    let mut effects = effects.to_vec();
+    effects.sort_by(|a, b| order(a, b));
+    effects.dedup();
+    let names: Vec<_> = effects.into_iter().map(written).collect();
+    names.join(", ")
 }
 
 fn base_type_name(ty: &str) -> &str {
@@ -897,9 +925,9 @@ fn format_attribute_value(value: &AttributeValue, source: Option<&SourceContext>
 
 fn sorted_unique(items: &[String]) -> Vec<String> {
     let mut items = items.to_vec();
-    items.sort_by(|a, b| crate::effects::order(a, b));
+    items.sort_by(|a, b| order(a, b));
     items.dedup();
-    items
+    items.iter().map(|it| written(it).into_owned()).collect()
 }
 
 struct Printer<'a> {
@@ -1264,14 +1292,21 @@ impl<'a> Printer<'a> {
     }
 
     fn generic_params(&self, generics: &[ir::GenericParam]) -> String {
-        if generics.is_empty() {
+        self.function_generics(generics, &[])
+    }
+
+    /// The type parameters of a function, and its effect variables after them.
+    fn function_generics(&self, generics: &[ir::GenericParam], effects: &[String]) -> String {
+        if generics.is_empty() && effects.is_empty() {
             return String::new();
         }
         let display = |ty: &ir::TypeId| self.display_type(ty);
-        let params = generics
+        let types = generics
             .iter()
             .map(|it| ast::type_parameter_text(&it.name, &it.bounds, &it.items, &display));
-        format!("[{}]", params.collect::<Vec<_>>().join(", "))
+        let effects = effects.iter().map(|it| format!("effect {}", written(it)));
+        let params: Vec<_> = types.chain(effects).collect();
+        format!("[{}]", params.join(", "))
     }
 
     /// ` where I::Item: Show`
@@ -1296,6 +1331,11 @@ impl<'a> Printer<'a> {
             self.out.push('\n');
             *prev = Some(def.span.end);
         }
+    }
+
+    fn display_return_type(&self, ty: &ir::TypeId) -> String {
+        let repr = self.type_map.get(ty);
+        repr.map_or_else(|| "_".to_string(), |repr| format_return_type_repr(repr))
     }
 
     fn params(&self, params: &[ir::Param]) -> String {
@@ -1371,11 +1411,12 @@ impl<'a> Printer<'a> {
             self.out.push_str(f.extern_abi.as_deref().unwrap_or("C"));
             self.out.push_str("\" fn ");
             self.out.push_str(&f.name);
-            self.out.push_str(&self.generic_params(&f.generics));
+            self.out
+                .push_str(&self.function_generics(&f.generics, &f.effect_variables));
             self.out.push('(');
             self.out.push_str(&self.params(&f.params));
             self.out.push_str(") -> ");
-            self.out.push_str(&self.display_type(&f.ret_type));
+            self.out.push_str(&self.display_return_type(&f.ret_type));
             // Every extern declares its effects, so an empty set prints as
             // `effects { }` (a declared pure C function), never as nothing.
             if f.effects.is_empty() {
@@ -1394,11 +1435,12 @@ impl<'a> Printer<'a> {
         if f.is_intrinsic {
             self.out.push_str("intrinsic fn ");
             self.out.push_str(&f.name);
-            self.out.push_str(&self.generic_params(&f.generics));
+            self.out
+                .push_str(&self.function_generics(&f.generics, &f.effect_variables));
             self.out.push('(');
             self.out.push_str(&self.params(&f.params));
             self.out.push_str(") -> ");
-            self.out.push_str(&self.display_type(&f.ret_type));
+            self.out.push_str(&self.display_return_type(&f.ret_type));
             self.effects_and_capabilities(f);
             self.out.push(';');
             self.trailing(f.span.end);
@@ -1444,11 +1486,12 @@ impl<'a> Printer<'a> {
         }
         self.out.push_str("fn ");
         self.out.push_str(name);
-        self.out.push_str(&self.generic_params(generics));
+        self.out
+            .push_str(&self.function_generics(generics, &f.effect_variables));
         self.out.push('(');
         self.out.push_str(&self.params(&f.params));
         self.out.push_str(") -> ");
-        self.out.push_str(&self.display_type(&f.ret_type));
+        self.out.push_str(&self.display_return_type(&f.ret_type));
         self.where_clause(generics);
         self.effects_and_capabilities(f);
         // Repeated clauses were folded into one `&&` chain by the parser;
@@ -2285,7 +2328,7 @@ impl<'a> Printer<'a> {
                     .is_some_and(|repr| repr == "<?>");
                 if !inferred_ret {
                     self.out.push_str(" -> ");
-                    self.out.push_str(&self.display_type(ret_type));
+                    self.out.push_str(&self.display_return_type(ret_type));
                     self.out.push(' ');
                     self.block(body, indent);
                 } else if let (true, Some(value)) = (body.stmts.is_empty(), body.tail.as_deref()) {

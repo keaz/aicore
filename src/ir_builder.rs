@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::alias_scope::{AliasScope, ExpandedAliases};
 use crate::ast;
+use crate::fn_effects;
 use crate::ir;
 use crate::self_type::{self_in_type, with_self_paths, without_self};
 
@@ -81,6 +82,7 @@ fn build_items(
     let mut builder = Builder {
         aliases,
         keeps_self,
+        effect_variables: Vec::new(),
         next_symbol: 1,
         next_place_index: 0,
         next_node: 1,
@@ -140,6 +142,8 @@ struct Builder {
     /// `None` when all types stay as they are written.
     aliases: Option<AliasScope>,
     keeps_self: bool,
+    /// The effect variables in scope: the written name and the one in the IR.
+    effect_variables: Vec<(String, String)>,
     next_symbol: u32,
     next_place_index: u32,
     next_node: u32,
@@ -151,6 +155,7 @@ struct Builder {
 
 impl Builder {
     fn lower_item(&mut self, item: &ast::Item) -> ir::Item {
+        self.effect_variables.clear();
         match item {
             ast::Item::Function(func) => ir::Item::Function(self.lower_function(func)),
             ast::Item::Struct(def) => ir::Item::Struct(self.lower_struct(def)),
@@ -197,6 +202,7 @@ impl Builder {
 
     fn lower_function(&mut self, func: &ast::Function) -> ir::Function {
         let symbol = self.push_symbol(&func.name, ir::SymbolKind::Function, func.span);
+        let effect_variables = self.enter_effect_variables(func, symbol);
         let params = func
             .params
             .iter()
@@ -227,9 +233,10 @@ impl Builder {
             is_const: func.is_const,
             default_method: ir::DefaultMethod::None,
             generics: self.lower_generics(&func.generics),
+            effect_variables,
             params,
             ret_type: self.lower_type(&func.ret_type),
-            effects: func.effects.clone(),
+            effects: self.lower_effects(&func.effects),
             capabilities: func.capabilities.clone(),
             requires: func.requires.as_ref().map(|e| self.lower_expr(e)),
             ensures: func.ensures.as_ref().map(|e| self.lower_expr(e)),
@@ -328,6 +335,7 @@ impl Builder {
             is_const: false,
             default_method: ir::DefaultMethod::None,
             generics: self.lower_generics(&def.generics),
+            effect_variables: Vec::new(),
             params: Vec::new(),
             ret_type,
             effects: Vec::new(),
@@ -409,7 +417,7 @@ impl Builder {
                 ast::TypeKind::Named { name, .. } => name.clone(),
                 ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
                 ast::TypeKind::Unit => def.trait_name.clone(),
-                ast::TypeKind::Hole => "<?>".to_string(),
+                ast::TypeKind::WithEffects { .. } | ast::TypeKind::Hole => "<?>".to_string(),
             };
             let methods = def
                 .methods
@@ -448,7 +456,7 @@ impl Builder {
             }
             ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
             ast::TypeKind::Unit => "()".to_string(),
-            ast::TypeKind::Hole => "<?>".to_string(),
+            ast::TypeKind::WithEffects { .. } | ast::TypeKind::Hole => "<?>".to_string(),
         };
         let lowered = ir::ImplDef {
             symbol,
@@ -497,6 +505,7 @@ impl Builder {
 
     fn lower_trait_method(&mut self, method: &ast::Function, _trait_name: &str) -> ir::Function {
         let symbol = self.push_symbol(&method.name, ir::SymbolKind::Function, method.span);
+        let effect_variables = self.enter_effect_variables(method, symbol);
         let params = method
             .params
             .iter()
@@ -530,9 +539,10 @@ impl Builder {
                 false => ir::DefaultMethod::None,
             },
             generics: self.lower_generics(&method.generics),
+            effect_variables,
             params,
             ret_type: self.lower_type(&method.ret_type),
-            effects: method.effects.clone(),
+            effects: self.lower_effects(&method.effects),
             capabilities: method.capabilities.clone(),
             requires: None,
             ensures: None,
@@ -558,6 +568,7 @@ impl Builder {
         };
         let lowered_name = format!("{target_name}::{}", method.name);
         let symbol = self.push_symbol(&lowered_name, ir::SymbolKind::Function, method.span);
+        let effect_variables = self.enter_effect_variables(method, symbol);
         let params = method
             .params
             .iter()
@@ -594,9 +605,10 @@ impl Builder {
                     self.lower_generics(all)
                 }
             },
+            effect_variables,
             params,
             ret_type: self.lower_type(&method.ret_type),
-            effects: method.effects.clone(),
+            effects: self.lower_effects(&method.effects),
             capabilities: method.capabilities.clone(),
             requires: method.requires.as_ref().map(|e| self.lower_expr(e)),
             ensures: method.ensures.as_ref().map(|e| self.lower_expr(e)),
@@ -614,7 +626,30 @@ impl Builder {
 
     fn lower_type(&mut self, ty: &ast::TypeExpr) -> ir::TypeId {
         let expanded = self.aliases.as_mut().and_then(|scope| scope.expand(ty));
-        self.type_id(type_repr(expanded.as_ref().unwrap_or(ty)))
+        let repr = type_repr_with(expanded.as_ref().unwrap_or(ty), &self.effect_variables);
+        self.type_id(repr)
+    }
+
+    /// The effect variables of `func`, which are in scope from here to the end of
+    /// it.
+    fn enter_effect_variables(
+        &mut self,
+        func: &ast::Function,
+        symbol: ir::SymbolId,
+    ) -> Vec<String> {
+        let written = func.effect_variables.iter().map(|it| it.name.clone());
+        self.effect_variables = written
+            .map(|name| (name.clone(), fn_effects::variable(&name, symbol.0)))
+            .collect();
+        let own = self.effect_variables.iter().map(|(_, own)| own.clone());
+        own.collect()
+    }
+
+    fn lower_effects(&self, effects: &[String]) -> Vec<String> {
+        let effects = effects.iter();
+        effects
+            .map(|name| lower_effect(name, &self.effect_variables))
+            .collect()
     }
 
     fn type_id(&mut self, repr: String) -> ir::TypeId {
@@ -961,6 +996,12 @@ impl Builder {
 /// The name of a type in the IR. `Float` is `Float64` from here on; only the
 /// AST keeps how the program spells it.
 pub(crate) fn type_repr(ty: &ast::TypeExpr) -> String {
+    type_repr_with(ty, &[])
+}
+
+/// [`type_repr`] in a function with these effect variables, see [`lower_effect`].
+fn type_repr_with(ty: &ast::TypeExpr, variables: &[(String, String)]) -> String {
+    let type_repr = |ty: &ast::TypeExpr| type_repr_with(ty, variables);
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
         return format!("{}::{name}", type_repr(owner));
     }
@@ -970,13 +1011,27 @@ pub(crate) fn type_repr(ty: &ast::TypeExpr) -> String {
             if args.is_empty() {
                 ast::canonical_primitive_type_name(name).to_string()
             } else {
-                let args = args.iter().map(type_repr).collect::<Vec<_>>().join(", ");
+                let args = args.iter().map(&type_repr).collect::<Vec<_>>().join(", ");
                 format!("{name}[{args}]")
             }
+        }
+        ast::TypeKind::WithEffects { result, effects } => {
+            let effects = effects.iter();
+            let effects: Vec<_> = effects
+                .map(|it| lower_effect(&it.name, variables))
+                .collect();
+            fn_effects::result_with(&type_repr(result), &effects)
         }
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
         ast::TypeKind::Hole => "<?>".to_string(),
     }
+}
+
+/// The name of an effect in the IR. An effect variable hides an effect of the
+/// program with its name.
+fn lower_effect(name: &str, variables: &[(String, String)]) -> String {
+    let variable = variables.iter().find(|(written, _)| written == name);
+    variable.map_or_else(|| name.to_string(), |(_, own)| own.clone())
 }
 
 #[cfg(test)]

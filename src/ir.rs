@@ -348,6 +348,10 @@ pub struct Function {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_const: bool,
     pub generics: Vec<GenericParam>,
+    /// The effect variables. In a loaded program each has a name that no other
+    /// function uses. See `fn_effects`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_variables: Vec<String>,
     pub params: Vec<Param>,
     pub ret_type: TypeId,
     pub effects: Vec<String>,

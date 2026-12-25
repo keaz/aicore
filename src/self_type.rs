@@ -84,6 +84,8 @@ impl ChangeTypes for SelfType<'_> {
             } else {
                 args.iter_mut().for_each(|arg| self.ty(arg));
             }
+        } else if let ast::TypeKind::WithEffects { result, .. } = &mut ty.kind {
+            self.ty(result);
         }
     }
 

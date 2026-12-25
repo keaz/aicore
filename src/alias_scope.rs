@@ -167,6 +167,16 @@ impl AliasScope {
     /// `ty` in the current item with its aliases replaced; `None` when nothing
     /// changes.
     pub fn expand(&mut self, ty: &ast::TypeExpr) -> Option<ast::TypeExpr> {
+        if let ast::TypeKind::WithEffects { result, effects } = &ty.kind {
+            let kind = ast::TypeKind::WithEffects {
+                result: Box::new(self.expand(result)?),
+                effects: effects.clone(),
+            };
+            return Some(ast::TypeExpr {
+                kind,
+                span: ty.span,
+            });
+        }
         let ast::TypeKind::Named { name, args } = &ty.kind else {
             return None;
         };
@@ -259,6 +269,8 @@ fn type_names_in<'a>(ty: &'a ast::TypeExpr, out: &mut BTreeSet<&'a str>) {
     if let ast::TypeKind::Named { name, args } = &ty.kind {
         out.insert(name);
         args.iter().for_each(|arg| type_names_in(arg, out));
+    } else if let ast::TypeKind::WithEffects { result, .. } = &ty.kind {
+        type_names_in(result, out);
     }
 }
 
@@ -280,6 +292,10 @@ fn substitute(
                     .collect(),
             }
         }
+        ast::TypeKind::WithEffects { result, effects } => ast::TypeKind::WithEffects {
+            result: Box::new(substitute(result, bindings, span)),
+            effects: effects.clone(),
+        },
         other => other.clone(),
     };
     ast::TypeExpr { kind, span }

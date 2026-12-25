@@ -299,6 +299,7 @@ fn mark_declaration(program: &mut ir::Program) -> ir::Function {
         is_const: false,
         default_method: ir::DefaultMethod::None,
         generics: Vec::new(),
+        effect_variables: Vec::new(),
         params: vec![ir::Param {
             symbol: ir::SymbolId(symbol + 1),
             name: "function".to_string(),

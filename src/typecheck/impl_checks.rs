@@ -217,7 +217,15 @@ impl Checker<'_> {
             }
             let shown = format!("{}[{}]", def.trait_name, overlap.types);
             let message = format!("two `impl` blocks are for '{shown}'");
+            let is_of_effects = [first, def]
+                .iter()
+                .any(|def| crate::fn_effects::has_effects(&self.impl_shown(def)));
             self.push_overlap(message, def.span, &file, first.span, "the other `impl`");
+            if is_of_effects {
+                self.help_last_error(
+                    "function types that differ only in their effects are one type for an `impl`",
+                );
+            }
         }
     }
 

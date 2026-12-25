@@ -1297,6 +1297,12 @@ impl<'a> Walk<'a> {
                 self.named(name, ty.span.start, Group::Types);
                 args.iter().for_each(|arg| self.ty(arg));
             }
+            ast::TypeKind::WithEffects { result, effects } => {
+                self.ty(result);
+                for effect in effects {
+                    self.named(&effect.name, effect.span.start, Group::Effects);
+                }
+            }
             ast::TypeKind::DynTrait { trait_name } => {
                 let text = &self.source.text[ty.span.start.min(self.source.text.len())..];
                 if let Some(rest) = text.strip_prefix("dyn") {

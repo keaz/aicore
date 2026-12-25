@@ -355,7 +355,7 @@ intrinsic fn aic_conc_cancel_intrinsic(task: Task[Int]) -> Result[Bool, Concurre
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_spawn_fn_intrinsic[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency };
+intrinsic fn aic_conc_spawn_fn_intrinsic[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 /// `aic_conc_spawn_fn_named_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -368,7 +368,7 @@ intrinsic fn aic_conc_spawn_fn_intrinsic[T](f: Fn() -> T) -> Result[Task[T], Con
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_spawn_fn_named_intrinsic[T](name: String, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency };
+intrinsic fn aic_conc_spawn_fn_named_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 /// `aic_conc_join_value_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -433,7 +433,7 @@ intrinsic fn aic_conc_scope_new_intrinsic() -> Result[Scope, ConcurrencyError] e
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_scope_spawn_fn_intrinsic[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency };
+intrinsic fn aic_conc_scope_spawn_fn_intrinsic[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E };
 /// `aic_conc_scope_join_all_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -1069,7 +1069,7 @@ intrinsic fn aic_conc_atomic_swap_bool_intrinsic(handle: Int, desired: Bool) -> 
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_tl_new_intrinsic[T](init: Fn() -> T) -> Result[Int, ConcurrencyError] effects { concurrency };
+intrinsic fn aic_conc_tl_new_intrinsic[T, effect E](init: Fn() -> T effects { E }) -> Result[Int, ConcurrencyError] effects { concurrency, E };
 /// `aic_conc_tl_get_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -2244,7 +2244,7 @@ fn recv_bytes_timeout(
 ///
 /// ## Errors
 /// Returns `Io` when the runtime cannot start another task.
-fn try_spawn[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+fn try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
     aic_conc_spawn_fn_intrinsic(f)
 }
 
@@ -2260,7 +2260,7 @@ fn try_spawn[T](f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { con
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn[T](f: Fn() -> T) -> Task[T] effects { concurrency } {
+fn spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } {
     match try_spawn(f) {
         Ok(value) => value,
         Err(_) => Task { handle: 0 },
@@ -2357,7 +2357,7 @@ fn arc_handle_u32[T](a: Arc[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError
 ///
 /// ## Errors
 /// Returns `Io` when the runtime cannot start another task.
-fn try_spawn_named[T](name: String, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+fn try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
     aic_conc_spawn_fn_named_intrinsic(name, f)
 }
 
@@ -2373,7 +2373,7 @@ fn try_spawn_named[T](name: String, f: Fn() -> T) -> Result[Task[T], Concurrency
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency } {
+fn spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } {
     match try_spawn_named(name, f) {
         Ok(value) => value,
         Err(_) => Task { handle: 0 },
@@ -2395,7 +2395,7 @@ fn spawn_named[T](name: String, f: Fn() -> T) -> Task[T] effects { concurrency }
 ///
 /// ## Errors
 /// Returns `Io` when the runtime has no room for another scope. `f` does not run then.
-fn try_scoped[T](f: Fn(Scope) -> T) -> Result[T, ConcurrencyError] effects { concurrency } {
+fn try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E } {
     match aic_conc_scope_new_intrinsic() {
         Ok(created_scope) => Ok(scoped_run_with_scope(created_scope, f)),
         Err(err) => Err(err),
@@ -2414,7 +2414,7 @@ fn try_scoped[T](f: Fn(Scope) -> T) -> Result[T, ConcurrencyError] effects { con
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn scoped[T](f: Fn(Scope) -> T) -> T effects { concurrency } {
+fn scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E } {
     match aic_conc_scope_new_intrinsic() {
         Ok(created_scope) => scoped_run_with_scope(created_scope, f),
         Err(_) => f(Scope { handle: 0 }),
@@ -2433,7 +2433,7 @@ fn scoped[T](f: Fn(Scope) -> T) -> T effects { concurrency } {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn scoped_run_with_scope[T](created_scope: Scope, f: Fn(Scope) -> T) -> T effects { concurrency } {
+fn scoped_run_with_scope[T, effect E](created_scope: Scope, f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E } {
     let scope_handle = created_scope.handle;
     let value = f(created_scope);
     let scope_for_join = Scope { handle: scope_handle };
@@ -2458,7 +2458,7 @@ fn scoped_run_with_scope[T](created_scope: Scope, f: Fn(Scope) -> T) -> T effect
 /// ## Errors
 /// Returns `Io` when the runtime cannot start another task, `Cancelled` when the
 /// scope is cancelled, and `InvalidInput` when it is closed.
-fn try_scope_spawn[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], ConcurrencyError] effects { concurrency } {
+fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E } {
     aic_conc_scope_spawn_fn_intrinsic(scope, f)
 }
 
@@ -2474,7 +2474,7 @@ fn try_scope_spawn[T](scope: Scope, f: Fn() -> T) -> Result[Task[T], Concurrency
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn scope_spawn[T](scope: Scope, f: Fn() -> T) -> Task[T] effects { concurrency } {
+fn scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } {
     match try_scope_spawn(scope, f) {
         Ok(value) => value,
         Err(_) => Task { handle: 0 },
@@ -3341,7 +3341,7 @@ fn atomic_swap_bool(a: AtomicBool, desired: Bool) -> Bool effects { concurrency 
 ///
 /// ## Errors
 /// Returns `Io` when the system or a limit variable allows no more of them.
-fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency } {
+fn try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E } {
     match aic_conc_tl_new_intrinsic(init) {
         Ok(handle) => Ok(aic_conc_own_handle_intrinsic(ThreadLocal { handle: handle })),
         Err(err) => Err(err),
@@ -3360,7 +3360,7 @@ fn try_thread_local[T](init: Fn() -> T) -> Result[ThreadLocal[T], ConcurrencyErr
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn thread_local[T](init: Fn() -> T) -> ThreadLocal[T] effects { concurrency } {
+fn thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E } {
     match try_thread_local(init) {
         Ok(value) => value,
         Err(_) => ThreadLocal { handle: 0 },

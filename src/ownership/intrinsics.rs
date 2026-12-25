@@ -362,7 +362,9 @@ mod tests {
                 let name = name.rsplit('.').next().unwrap_or(name);
                 category_of_name(name) == Some(ValueCategory::Plain)
             }
-            ast::TypeKind::DynTrait { .. } | ast::TypeKind::Hole => false,
+            ast::TypeKind::WithEffects { .. }
+            | ast::TypeKind::DynTrait { .. }
+            | ast::TypeKind::Hole => false,
         };
         let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
         let mut declared = BTreeSet::new();

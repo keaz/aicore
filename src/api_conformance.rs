@@ -7,6 +7,9 @@ use serde::Serialize;
 use crate::associated_types;
 use crate::ast::{self, TypeExpr};
 use crate::diagnostics::Diagnostic;
+use crate::effect_names::EffectIndex;
+use crate::effects::KNOWN_EFFECTS;
+use crate::fn_effects::{in_source_form, map_effects, result_in_source_form, result_with};
 use crate::ir;
 use crate::ir_builder;
 use crate::package_loader::{self, LoadOptions};
@@ -186,6 +189,29 @@ struct MatchScore {
 }
 
 impl FastContext {
+    /// `ty`, which a person wrote, with the names that the checker knows the effects
+    /// by, and an error for each effect that does not exist.
+    fn with_known_effects(&self, ty: &str, label: &str) -> (String, Vec<Diagnostic>) {
+        let index = EffectIndex::new(&self.ir, &self.item_modules);
+        let mut unknown = BTreeSet::new();
+        let ty = map_effects(ty, |effects| {
+            let known = effects.into_iter().filter_map(|name| {
+                let meant = index.meant_by(&name).map(str::to_string);
+                if meant.is_none() {
+                    unknown.insert(name);
+                }
+                meant
+            });
+            known.collect()
+        });
+        let unknown = unknown.into_iter().map(|name| {
+            let span = crate::span::Span::new(0, 0);
+            Diagnostic::error("E2003", format!("unknown effect '{name}'"), label, span)
+                .with_help(format!("known effects: {}", KNOWN_EFFECTS.join(", ")))
+        });
+        (ty.into_owned(), unknown.collect())
+    }
+
     fn load(project_root: &Path, offline: bool) -> anyhow::Result<Self> {
         let project_root = normalize_project_root(project_root);
         let entry_path = default_entry_file(&project_root)?;
@@ -364,7 +390,9 @@ pub fn validate_call(
         if parsed.diagnostics.iter().any(Diagnostic::is_error) {
             diagnostics.extend(parsed.diagnostics);
         } else {
-            parsed_arg_types.push(parsed.rendered);
+            let (ty, unknown) = context.with_known_effects(&parsed.rendered, ARG_TYPE_PARSE_LABEL);
+            parsed_arg_types.push(ty);
+            diagnostics.extend(unknown);
         }
     }
     sort_diagnostics(&mut diagnostics);
@@ -416,7 +444,9 @@ pub fn validate_call(
         fast_path: true,
         project_root: context.project_root.display().to_string(),
         target: target.to_string(),
-        arg_types: parsed_arg_types,
+        arg_types: (parsed_arg_types.into_iter())
+            .map(|ty| in_source_form(shown_string(ty)))
+            .collect(),
         resolved,
         suggestions,
         diagnostics: all_diagnostics,
@@ -475,7 +505,9 @@ pub fn validate_type(
         type_expr.len(),
         TYPE_PARSE_LABEL,
     );
-    let mut canonical = Some(parsed.rendered.clone());
+    let (written, unknown_effects) = context.with_known_effects(&parsed.rendered, TYPE_PARSE_LABEL);
+    diagnostics.extend(unknown_effects);
+    let mut canonical = Some(in_source_form(shown_string(written.clone())));
     let mut kind = None;
     let mut named_types = Vec::new();
     if let Some(probe_program) = probe_program.as_ref() {
@@ -490,10 +522,10 @@ pub fn validate_type(
         &context.file_label,
         &context.item_modules,
         &context.package_modules(),
-        &parsed.rendered,
+        &written,
     );
     if let Some(normalized_type) = preflight.normalized_type {
-        canonical = Some(shown_string(normalized_type));
+        canonical = Some(in_source_form(shown_string(normalized_type)));
     }
     diagnostics.extend(preflight.diagnostics);
     for name in &named_types {
@@ -693,6 +725,7 @@ fn extract_probe_type_expr(program: &ast::Program) -> Option<&TypeExpr> {
     })
 }
 
+/// The type as the checker writes it: `Fn[Int, Int]` and not `Fn(Int) -> Int`.
 fn render_type_expr(ty: &TypeExpr) -> String {
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
         return format!("{}::{name}", render_type_expr(owner));
@@ -715,6 +748,10 @@ fn render_type_expr(ty: &TypeExpr) -> String {
             }
         }
         ast::TypeKind::Hole => "_".to_string(),
+        ast::TypeKind::WithEffects { result, effects } => {
+            let effects: BTreeSet<_> = effects.iter().map(|it| it.name.clone()).collect();
+            result_with(&render_type_expr(result), &effects)
+        }
     }
 }
 
@@ -722,6 +759,7 @@ fn type_expr_kind(type_expr: &TypeExpr) -> &'static str {
     match &type_expr.kind {
         ast::TypeKind::Unit => "unit",
         ast::TypeKind::Named { .. } => "named",
+        ast::TypeKind::WithEffects { .. } => "with_effects",
         ast::TypeKind::DynTrait { .. } => "dyn_trait",
         ast::TypeKind::Hole => "hole",
     }
@@ -745,6 +783,7 @@ fn collect_named_types_inner(type_expr: &TypeExpr, out: &mut std::collections::B
                 collect_named_types_inner(arg, out);
             }
         }
+        ast::TypeKind::WithEffects { result, .. } => collect_named_types_inner(result, out),
     }
 }
 
@@ -934,10 +973,12 @@ fn render_function_signature(
     info: &FunctionInfo,
     type_strings: &BTreeMap<ir::TypeId, String>,
 ) -> String {
-    let generics = if info.generics.is_empty() {
-        String::new()
-    } else {
-        format!("[{}]", info.generics.join(", "))
+    let effects = info.effect_variables.iter();
+    let effects = effects.map(|name| format!("effect {name}"));
+    let generics: Vec<_> = info.generics.iter().cloned().chain(effects).collect();
+    let generics = match generics.is_empty() {
+        true => String::new(),
+        false => format!("[{}]", generics.join(", ")),
     };
     let params = info
         .param_names
@@ -948,7 +989,7 @@ fn render_function_signature(
                 .get(param_ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            format!("{param_name}: {ty}")
+            format!("{param_name}: {}", in_source_form(ty))
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -956,6 +997,7 @@ fn render_function_signature(
         .get(&info.ret_type)
         .cloned()
         .unwrap_or_else(|| "<?>".to_string());
+    let return_type = result_in_source_form(return_type);
     let rendered_name = qualified_symbol_name(module, name);
     let mut prefix = String::new();
     if info.is_extern {

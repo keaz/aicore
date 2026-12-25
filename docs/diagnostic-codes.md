@@ -15,7 +15,7 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E1085`, `E1292`, `E6007`.
+- Retired: `E1085`, `E1283`, `E1292`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
@@ -167,6 +167,7 @@ Recent core-language additions:
 - `E1376`: an attribute that would do nothing: an unknown name, or `#[test]`, `#[should_panic]` or `#[property]` at a place or with arguments that `aic test` does not know. `aic test` reports it as a failed case, because a test that never runs looks like a test that passes.
 - `E1377`: a struct literal without parentheses before a block, as in `for tag in User { tags: [1] }.tags { .. }`. The fix adds the parentheses.
 - `E2012`-`E2015`: checks of `total` functions (see [Effects](reference/effects.md#total-functions)). `E2012`: the function declares `panic` or `diverge`, or calls a function that has one of them. `E2013`: it calls something that is not `total` (a function without `total`, a closure or function value, a trait or `dyn` method). `E2014`: it may not terminate (`while`, `loop`, a `for` over an iterator, or recursion between total functions; only `for i in a..b` / `a..=b` loops are accepted). `E2015`: an operation in it can panic at run time (integer overflow or division the checker cannot rule out, indexing, a run-time `requires`/`ensures`/`invariant` check, `assert`).
+- `E2016`-`E2020`: effects in function types and effect variables (see [Effects](reference/effects.md#effects-in-function-types)). `E2016`: a function value has effects that the type of its place does not allow. `E2017`: the arguments of a call give an effect variable two values. `E2019`: an effect variable or an `effects` clause at a place that cannot have one. `E2020`: an effect variable that no parameter type uses.
 - `E2021`-`E2024`: declarations of effects, `effect db;` (see [Effects](reference/effects.md#declared-effects)). `E2021`: a wrong form. `E2022`: the name of an effect of the language. `E2023`: a function that other modules can call has an effect that they cannot name. `E2024` (warning): no function has the effect.
 - `E1257`: `await` operand is not `Async[T]`.
 - `E1258`: generic trait bound (including the `Send` marker bound) not satisfied by the type argument of a call or of a struct or enum type, literal or constructor: a concrete type without the `impl`, or a type parameter whose own bounds lack the trait. An `impl` reports it for the bound of a second or later type parameter of its trait.
@@ -198,7 +199,7 @@ Recent core-language additions:
 - `E1280`: closure parameter type must be explicit.
 - `E1281`: closure body type does not match declared closure return type.
 - `E1282`: generic function value cannot be used without specialization.
-- `E1283`: effectful function cannot be converted to first-class function value.
+- `E1283` (retired): a function with effects could not be a function value. Its effects are a part of the type of the value now, see `E2016`.
 - `E1284`: closure parameter count mismatches expected `Fn(...) -> ...` context.
 - `E1285`: closure parameter type mismatches expected `Fn(...) -> ...` context.
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
@@ -297,6 +298,10 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2013` | A `total` function calls something that is not `total` (a plain function, a closure, a trait method). | Mark the callee `total` if it always returns, or remove `total` from the caller. |
 | `E2014` | A `total` function may not terminate: `while`, `loop`, a `for` over an iterator, or recursion. | Use `for i in a..b`; recursion needs termination measures (VERIFY-T4), so remove `total` until then. |
 | `E2015` | An operation in a `total` function can panic: overflow, division by zero, indexing, a run-time contract check, `assert`. | Use `wrapping_*`/`checked_*`/`saturating_*`, `get`, or bound operands with `requires`. |
+| `E2016` | A function value has effects that the type of its place does not allow. | Write the effects in the type of the place (`f: Fn(Int) -> Int effects { io }`), as the fix does for a parameter and a `let`, or give the function an effect variable (`fn apply[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E }`) when every caller should choose. |
+| `E2017` | Two arguments of a call need different effects of one effect variable. | Give both arguments function types with the same effects, or declare a second variable. |
+| `E2019` | An effect variable or an `effects` clause at a place that cannot have one. | Remove the clause of a closure; move the variable to a function or method. |
+| `E2020` | No parameter type uses the effect variable. | Use it in the type of a parameter, or remove it. |
 | `E2021` | An `effect` declaration has a wrong form (a body, type parameters, other effects, a missing `;`). | Write `effect name;`, one line for each effect. |
 | `E2022` | A declared effect has the name of an effect of the language. | Choose another name. |
 | `E2023` | A function is more visible than one of its declared effects, so callers in other modules cannot declare that effect. | Give the declaration the modifier of the function (`pub effect db;`), as the fix does, or make the function private. `aic diag apply-fixes` leaves that choice to you. |

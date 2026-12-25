@@ -208,13 +208,15 @@ fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
 
     FunctionSemantic {
         signature: FunctionSignature {
-            generics: function.generics.iter().map(render_generic_param).collect(),
+            generics: (function.generics.iter().map(render_generic_param))
+                .chain((function.effect_variables.iter()).map(|it| format!("effect {}", it.name)))
+                .collect(),
             params: function
                 .params
                 .iter()
                 .map(|param| format!("{}: {}", param.name, render_type(&param.ty)))
                 .collect(),
-            return_type: render_type(&function.ret_type),
+            return_type: ast::return_type_text(&function.ret_type, render_type),
         },
         effects,
         requires: function.requires.as_ref().map(render_expr),
@@ -495,6 +497,9 @@ fn render_type(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeKind::Unit => "()".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        TypeKind::Named { name, args } if name == "Fn" => {
+            crate::ast::function_type_text(args, render_type)
+        }
         TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -507,6 +512,7 @@ fn render_type(ty: &TypeExpr) -> String {
             }
         }
         TypeKind::Hole => "_".to_string(),
+        TypeKind::WithEffects { result, .. } => render_type(result),
     }
 }
 

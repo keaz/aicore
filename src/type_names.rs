@@ -402,6 +402,16 @@ pub fn separate(program: &ast::Program, modules: &Modules, sources: &Sources) ->
     }
 }
 
+/// What can see a field with the visibility `b` of a type with the visibility `a`.
+fn least_visible(a: ast::Visibility, b: ast::Visibility) -> ast::Visibility {
+    use ast::Visibility::*;
+    match (a, b) {
+        (Private, _) | (_, Private) => Private,
+        (Crate, _) | (_, Crate) => Crate,
+        (Public, Public) => Public,
+    }
+}
+
 pub(crate) fn is_std(module: &str) -> bool {
     module == "std" || module.starts_with("std.")
 }
@@ -418,6 +428,10 @@ pub(crate) struct Names<'a> {
     current: String,
     /// The type parameters and the variables in scope.
     generics: Vec<String>,
+    /// The effect variables in scope.
+    effect_variables: Vec<String>,
+    /// Who else can write the type that the pass is at, when others can.
+    type_users: Option<Callers>,
     locals: Vec<String>,
     /// The declarations without a name of their own that a path names.
     wanted: BTreeSet<(String, String, Group)>,
@@ -435,6 +449,8 @@ impl<'a> Names<'a> {
             payloads: BTreeMap::new(),
             current: String::new(),
             generics: Vec::new(),
+            effect_variables: Vec::new(),
+            type_users: None,
             locals: Vec::new(),
             wanted: BTreeSet::new(),
             has_paths: false,
@@ -949,18 +965,24 @@ impl<'a> Names<'a> {
     fn item(&mut self, item: &mut ast::Item) {
         match item {
             ast::Item::Function(func) => {
-                self.function(func);
-                let callers = Callers {
+                // An alias or a constant has no visibility of its own.
+                let is_function = decode_internal_type_alias(&func.name).is_none()
+                    && decode_internal_const(&func.name).is_none();
+                let callers = is_function.then(|| Callers {
                     visibility: func.visibility,
-                    function: func.name.clone(),
-                };
-                self.effect_clauses(func, Some(callers));
+                    name: func.name.clone(),
+                });
+                self.function(func, callers);
             }
             ast::Item::Effect(def) => self.effect_declaration(def),
             ast::Item::Struct(def) => {
                 self.with_generics(&mut def.generics, |names| {
                     for field in &mut def.fields {
-                        names.ty(&mut field.ty);
+                        let users = Callers {
+                            visibility: least_visible(def.visibility, field.visibility),
+                            name: format!("{}.{}", def.name, field.name),
+                        };
+                        names.type_for(&mut field.ty, Some(users));
                         if let Some(value) = &mut field.default_value {
                             names.expr(value);
                         }
@@ -977,8 +999,14 @@ impl<'a> Names<'a> {
             }
             ast::Item::Enum(def) => {
                 self.with_generics(&mut def.generics, |names| {
-                    for payload in def.variants.iter_mut().flat_map(|it| &mut it.payload) {
-                        names.ty(payload);
+                    for variant in &mut def.variants {
+                        let users = Callers {
+                            visibility: def.visibility,
+                            name: format!("{}::{}", def.name, variant.name),
+                        };
+                        if let Some(payload) = &mut variant.payload {
+                            names.type_for(payload, Some(users));
+                        }
                     }
                 });
                 self.declared(&mut def.name, Group::Types);
@@ -994,12 +1022,11 @@ impl<'a> Names<'a> {
                     }
                     names.associated_types(&mut def.types);
                     for method in &mut def.methods {
-                        names.function(method);
                         let callers = Callers {
                             visibility: def.visibility,
-                            function: format!("{}.{}", def.name, method.name),
+                            name: format!("{}.{}", def.name, method.name),
                         };
-                        names.effect_clauses(method, Some(callers));
+                        names.function(method, Some(callers));
                     }
                 });
                 self.declared(&mut def.name, Group::Traits);
@@ -1030,10 +1057,9 @@ impl<'a> Names<'a> {
                     // A method of a trait has the effects of the trait.
                     let callers = def.is_inherent.then(|| Callers {
                         visibility: method.visibility,
-                        function: format!("{owner}.{}", method.name),
+                        name: format!("{owner}.{}", method.name),
                     });
-                    names.function(method);
-                    names.effect_clauses(method, callers);
+                    names.function(method, callers);
                 }
             }),
         }
@@ -1085,12 +1111,14 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn function(&mut self, func: &mut ast::Function) {
+    /// `callers` says who can call the function.
+    fn function(&mut self, func: &mut ast::Function, callers: Option<Callers>) {
+        self.enter_effect_variables(func);
         self.with_generics(&mut func.generics, |names| {
             for param in &mut func.params {
-                names.ty(&mut param.ty);
+                names.type_for(&mut param.ty, callers.clone());
             }
-            names.ty(&mut func.ret_type);
+            names.type_for(&mut func.ret_type, callers.clone());
             let params = func.params.iter().map(|param| param.name.clone());
             names.locals.extend(params);
             names.block(&mut func.body);
@@ -1101,6 +1129,8 @@ impl<'a> Names<'a> {
             }
             names.locals.clear();
         });
+        self.effect_clauses(func, callers);
+        self.effect_variables.clear();
         if let Some(name) = decode_internal_type_alias(&func.name) {
             let mut name = name.to_string();
             self.declared(&mut name, Group::Types);
@@ -1135,6 +1165,13 @@ impl<'a> Names<'a> {
                     *trait_name = new;
                 }
             }
+            ast::TypeKind::WithEffects { result, effects } => {
+                self.ty(result);
+                self.effects_of_type(effects);
+                if effects.is_empty() {
+                    ty.kind = result.kind.clone();
+                }
+            }
             ast::TypeKind::Unit | ast::TypeKind::Hole => {}
         }
     }
@@ -1159,6 +1196,13 @@ impl<'a> Names<'a> {
                 _ => self.ty(owner),
             }
         }
+    }
+
+    /// Like [`Names::ty`], for a type that `users` can name too.
+    fn type_for(&mut self, ty: &mut ast::TypeExpr, users: Option<Callers>) {
+        self.type_users = users;
+        self.ty(ty);
+        self.type_users = None;
     }
 
     fn block(&mut self, block: &mut ast::Block) {

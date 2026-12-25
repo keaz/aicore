@@ -187,8 +187,8 @@ struct Search<'a> {
 
 impl ChangeTypes for Search<'_> {
     fn ty(&mut self, ty: &mut TypeExpr) {
-        if let TypeKind::Named { name, args } = &mut ty.kind {
-            args.iter_mut().for_each(|arg| self.ty(arg));
+        inner_types_mut(ty).for_each(|ty| self.ty(ty));
+        if let TypeKind::Named { name, .. } = &ty.kind {
             self.is_found |= self.aliases.contains(name);
         }
         self.is_found |= associated_type(ty).is_some();
@@ -481,21 +481,43 @@ fn hole(span: Span) -> TypeExpr {
     }
 }
 
+/// The types that `ty` is made of: its type arguments, or the result of a function
+/// type with effects.
+fn inner_types(ty: &TypeExpr) -> &[TypeExpr] {
+    match &ty.kind {
+        TypeKind::Named { args, .. } => args,
+        TypeKind::WithEffects { result, .. } => std::slice::from_ref(&**result),
+        _ => &[],
+    }
+}
+
+fn inner_types_mut(ty: &mut TypeExpr) -> std::slice::IterMut<'_, TypeExpr> {
+    match &mut ty.kind {
+        TypeKind::Named { args, .. } => args.iter_mut(),
+        TypeKind::WithEffects { result, .. } => std::slice::from_mut(&mut **result).iter_mut(),
+        _ => [].iter_mut(),
+    }
+}
+
+/// `ty` with `change` of each type that it is made of.
+fn with_inner_types(ty: &TypeExpr, mut change: impl FnMut(&TypeExpr) -> TypeExpr) -> TypeExpr {
+    let mut new = ty.clone();
+    inner_types_mut(&mut new).for_each(|ty| *ty = change(ty));
+    new
+}
+
 /// `ty` with a type for each name in `names`.
 fn with_types(ty: &TypeExpr, names: &BTreeMap<String, TypeExpr>) -> TypeExpr {
-    let TypeKind::Named { name, args } = &ty.kind else {
-        return ty.clone();
-    };
-    if let Some(found) = names.get(name).filter(|_| args.is_empty()) {
-        return found.clone();
+    if let TypeKind::Named { name, args } = &ty.kind {
+        if let Some(found) = names.get(name).filter(|_| args.is_empty()) {
+            return found.clone();
+        }
     }
-    TypeExpr {
-        kind: TypeKind::Named {
-            name: name.clone(),
-            args: args.iter().map(|arg| with_types(arg, names)).collect(),
-        },
-        span: ty.span,
-    }
+    with_inner_types(ty, |ty| with_types(ty, names))
+}
+
+fn names_of(effects: &[ast::EffectName]) -> BTreeSet<&str> {
+    effects.iter().map(|it| it.name.as_str()).collect()
 }
 
 /// Whether `ty` is `pattern` with a type for each name in `params`.
@@ -521,6 +543,13 @@ fn matches(
                 && args.len() == others.len()
                 && (args.iter().zip(others)).all(|(a, b)| matches(a, b, params, found))
         }
+        (
+            TypeKind::WithEffects { result, effects },
+            TypeKind::WithEffects {
+                result: other,
+                effects: others,
+            },
+        ) => names_of(effects) == names_of(others) && matches(result, other, params, found),
         _ => type_repr(pattern) == type_repr(ty),
     }
 }
@@ -600,7 +629,7 @@ impl ChangeTypes for Resolver<'_> {
     fn ty(&mut self, ty: &mut TypeExpr) {
         let span = ty.span;
         let TypeKind::Named { name, args } = &mut ty.kind else {
-            return;
+            return inner_types_mut(ty).for_each(|ty| self.ty(ty));
         };
         let Some(item) = name.strip_prefix(ast::ASSOCIATED_TYPE_PREFIX) else {
             args.iter_mut().for_each(|arg| self.ty(arg));
@@ -846,17 +875,7 @@ impl Resolver<'_> {
     }
 
     fn with_equal(&self, ty: &TypeExpr, steps: usize) -> TypeExpr {
-        let TypeKind::Named { name, args } = &ty.kind else {
-            return ty.clone();
-        };
-        let args: Vec<_> = args.iter().map(|arg| self.with_equal(arg, steps)).collect();
-        let new = TypeExpr {
-            kind: TypeKind::Named {
-                name: name.clone(),
-                args,
-            },
-            span: ty.span,
-        };
+        let new = with_inner_types(ty, |ty| self.with_equal(ty, steps));
         match self.scope.equal.get(&type_repr(&new)) {
             Some(known) if steps < MAX_STEPS => {
                 self.with_span(self.with_equal(known, steps + 1), ty.span)
@@ -1106,7 +1125,7 @@ impl Resolver<'_> {
     /// `ty` with the type behind each alias in it.
     fn without_aliases(&self, ty: &TypeExpr) -> TypeExpr {
         let TypeKind::Named { name, args } = &ty.kind else {
-            return ty.clone();
+            return with_inner_types(ty, |ty| self.without_aliases(ty));
         };
         let args: Vec<_> = args.iter().map(|arg| self.without_aliases(arg)).collect();
         if let Some(target) = self.target_of_alias(name, &args) {
@@ -1367,14 +1386,9 @@ impl Declared<'_> {
 }
 
 fn contains(ty: &TypeExpr, text: &str) -> bool {
-    let is_inside = |args: &[TypeExpr]| args.iter().any(|arg| contains(arg, text));
-    type_repr(ty) == text || matches!(&ty.kind, TypeKind::Named { args, .. } if is_inside(args))
+    type_repr(ty) == text || inner_types(ty).iter().any(|ty| contains(ty, text))
 }
 
 fn contains_hole(ty: &TypeExpr) -> bool {
-    match &ty.kind {
-        TypeKind::Hole => true,
-        TypeKind::Named { args, .. } => args.iter().any(contains_hole),
-        _ => false,
-    }
+    matches!(ty.kind, TypeKind::Hole) || inner_types(ty).iter().any(contains_hole)
 }

@@ -51,7 +51,7 @@ impl Option {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn map[T, U](self: Option[T], mapper: Fn(T) -> U) -> Option[U] {
+    fn map[T, U, effect E](self: Option[T], mapper: Fn(T) -> U effects { E }) -> Option[U] effects { E } {
         match self {
             Some(value) => Some(mapper(value)),
             None => None,
@@ -70,7 +70,7 @@ impl Option {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn and_then[T, U](self: Option[T], mapper: Fn(T) -> Option[U]) -> Option[U] {
+    fn and_then[T, U, effect E](self: Option[T], mapper: Fn(T) -> Option[U] effects { E }) -> Option[U] effects { E } {
         match self {
             Some(value) => mapper(value),
             None => None,
@@ -127,7 +127,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn unwrap_or_else[T](self: Option[T], fallback: Fn() -> T) -> T {
+    fn unwrap_or_else[T, effect E](self: Option[T], fallback: Fn() -> T effects { E }) -> T effects { E } {
         match self {
             Some(value) => value,
             None => fallback(),
@@ -146,7 +146,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn map_or[T, U](self: Option[T], fallback: U, mapper: Fn(T) -> U) -> U {
+    fn map_or[T, U, effect E](self: Option[T], fallback: U, mapper: Fn(T) -> U effects { E }) -> U effects { E } {
         match self {
             Some(value) => mapper(value),
             None => fallback,
@@ -184,7 +184,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn ok_or_else[T, E](self: Option[T], make_err: Fn() -> E) -> Result[T, E] {
+    fn ok_or_else[T, E, effect X](self: Option[T], make_err: Fn() -> E effects { X }) -> Result[T, E] effects { X } {
         match self {
             Some(value) => Ok(value),
             None => Err(make_err()),
@@ -222,7 +222,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn or_else[T](self: Option[T], fallback: Fn() -> Option[T]) -> Option[T] {
+    fn or_else[T, effect E](self: Option[T], fallback: Fn() -> Option[T] effects { E }) -> Option[T] effects { E } {
         match self {
             Some(value) => Some(value),
             None => fallback(),
@@ -241,7 +241,7 @@ impl Option {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn filter[T](self: Option[T], predicate: Fn(T) -> Bool) -> Option[T] {
+    fn filter[T, effect E](self: Option[T], predicate: Fn(T) -> Bool effects { E }) -> Option[T] effects { E } {
         match self {
             Some(value) => if predicate(value) { Some(value) } else { None },
             None => None,

@@ -4335,6 +4335,9 @@ fn repl_type_expr_name(ty: &aicore::ast::TypeExpr) -> Result<&'static str, Strin
                 other => Err(format!("unsupported type annotation `{other}` in repl")),
             }
         }
+        aicore::ast::TypeKind::WithEffects { .. } => {
+            Err("function types are not supported in repl".to_string())
+        }
         aicore::ast::TypeKind::Hole => {
             Err("typed hole `_` annotations are not supported in repl".to_string())
         }

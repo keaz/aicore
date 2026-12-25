@@ -20,6 +20,9 @@ use crate::ast::ItemBound;
 /// The type of a value that the checker does not know yet.
 const UNKNOWN: &str = "<?>";
 
+/// The part of a function type that has its effects.
+const EFFECTS: &str = "effects";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Type {
     /// A type that is still open, by its number in [`Vars`].
@@ -41,6 +44,16 @@ impl Type {
         if let Some(found) = name_of(ty) {
             return found;
         }
+        if let Some((params, ret)) = parse_fn_type(ty) {
+            // The effects are a part of their own, so that `Fn() -> R` is only a
+            // function without effects.
+            let effects = effects_of(ty).into_iter();
+            let effects = effects.map(|name| Type::Named(name, Vec::new())).collect();
+            let parts = params.iter().chain([&ret]);
+            let parts = parts.map(|part| Type::read(part, name_of));
+            let effects = Type::Named(EFFECTS.to_string(), effects);
+            return Type::Named("Fn".to_string(), parts.chain([effects]).collect());
+        }
         match extract_generic_args(ty).filter(|_| parse_dyn_trait_name(ty).is_none()) {
             Some(args) => {
                 let args = args.iter().map(|arg| Type::read(arg, name_of)).collect();
@@ -58,10 +71,29 @@ impl Type {
             Type::Unknown => UNKNOWN.to_string(),
             Type::Param(name) => name.clone(),
             Type::Named(name, args) if args.is_empty() => name.clone(),
+            Type::Named(name, args) if name == "Fn" => {
+                let mut args: Vec<_> = args.iter().map(|arg| arg.text(open)).collect();
+                let effects = args.pop().unwrap_or_default();
+                let effects = extract_generic_args(&effects).unwrap_or_default();
+                let ret = args.pop().unwrap_or_default();
+                render_fn_type(&args, &ret, &effects.into_iter().collect())
+            }
             Type::Named(name, args) => {
                 let args: Vec<_> = args.iter().map(|arg| arg.text(open)).collect();
                 format!("{name}[{}]", args.join(", "))
             }
+        }
+    }
+
+    /// The type that code generation sees, where functions have no effects.
+    fn without_effects(&self) -> Type {
+        match self {
+            Type::Named(name, _) if name == EFFECTS => Type::Named(name.clone(), Vec::new()),
+            Type::Named(name, args) => {
+                let args = args.iter().map(Type::without_effects).collect();
+                Type::Named(name.clone(), args)
+            }
+            other => other.clone(),
         }
     }
 
@@ -609,7 +641,8 @@ impl Checker<'_> {
             || is_name_only(second)
             || first.types.len() == second.types.len()
                 && (first.types.iter().zip(&second.types))
-                    .all(|(a, b)| vars.unify(a, &b.moved(moved)));
+                    .map(|(a, b)| (a.without_effects(), b.without_effects()))
+                    .all(|(a, b)| vars.unify(&a, &b.moved(moved)));
         if !meets {
             return None;
         }

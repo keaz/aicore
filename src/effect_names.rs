@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::Visibility;
-use crate::effects::order;
+use crate::effects::{order, KNOWN_EFFECTS};
 use crate::ir;
 use crate::type_names::written;
 use crate::typecheck::ROOT_MODULE;
@@ -74,6 +74,22 @@ impl EffectIndex {
             });
         }
         Self { declared }
+    }
+
+    /// The effect that a person means with `name` in a type for a tool: `db`, or
+    /// `storage.db` when several modules declare one. The checker knows it by the
+    /// result.
+    pub(crate) fn meant_by<'n>(&'n self, name: &'n str) -> Option<&'n str> {
+        if KNOWN_EFFECTS.contains(&name) {
+            return Some(name);
+        }
+        let (module, short) = match name.rsplit_once('.') {
+            Some((module, short)) => (Some(module), short),
+            None => (None, name),
+        };
+        let mut same_name = self.declared.get(short)?.iter();
+        let found = same_name.find(|it| module.is_none_or(|module| it.module == module))?;
+        Some(&found.checked)
     }
 
     /// The names of `effects` in a clause of `module`, which has `imports`.

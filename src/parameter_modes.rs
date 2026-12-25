@@ -109,6 +109,8 @@ pub fn has_only_plain_parameters(func: &ast::Function) -> bool {
             category_of_name(name) == Some(ValueCategory::Plain)
                 && func.generics.iter().all(|generic| generic.name != *name)
         }
-        ast::TypeKind::DynTrait { .. } | ast::TypeKind::Hole => false,
+        ast::TypeKind::WithEffects { .. }
+        | ast::TypeKind::DynTrait { .. }
+        | ast::TypeKind::Hole => false,
     })
 }

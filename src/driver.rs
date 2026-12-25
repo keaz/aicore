@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -523,6 +524,11 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     apply_call_arg_orders(ir, &checked.call_arg_orders);
     apply_call_symbols(ir, &checked.call_symbols);
     apply_call_target_modules(ir, &checked.call_target_modules);
+    for ty in &mut ir.types {
+        if let Cow::Owned(erased) = crate::fn_effects::erase(&ty.repr) {
+            ty.repr = erased;
+        }
+    }
 }
 
 fn apply_call_arg_orders(program: &mut ir::Program, orders: &BTreeMap<ir::NodeId, Vec<usize>>) {

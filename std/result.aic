@@ -51,7 +51,7 @@ impl Result {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn map[T, U, E](self: Result[T, E], mapper: Fn(T) -> U) -> Result[U, E] {
+    fn map[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> U effects { X }) -> Result[U, E] effects { X } {
         match self {
             Ok(value) => Ok(mapper(value)),
             Err(err) => Err(err),
@@ -70,7 +70,7 @@ impl Result {
     ///
     /// ## Errors
     /// Returns module-defined error variants when the operation fails.
-    fn and_then[T, U, E](self: Result[T, E], mapper: Fn(T) -> Result[U, E]) -> Result[U, E] {
+    fn and_then[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> Result[U, E] effects { X }) -> Result[U, E] effects { X } {
         match self {
             Ok(value) => mapper(value),
             Err(err) => Err(err),
@@ -165,7 +165,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn map_err[T, E, F](self: Result[T, E], mapper: Fn(E) -> F) -> Result[T, F] {
+    fn map_err[T, E, F, effect X](self: Result[T, E], mapper: Fn(E) -> F effects { X }) -> Result[T, F] effects { X } {
         match self {
             Ok(value) => Ok(value),
             Err(err) => Err(mapper(err)),
@@ -184,7 +184,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn map_or[T, E, U](self: Result[T, E], fallback: U, mapper: Fn(T) -> U) -> U {
+    fn map_or[T, E, U, effect X](self: Result[T, E], fallback: U, mapper: Fn(T) -> U effects { X }) -> U effects { X } {
         match self {
             Ok(value) => mapper(value),
             Err(_) => fallback,
@@ -203,7 +203,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn unwrap_or_else[T, E](self: Result[T, E], fallback: Fn(E) -> T) -> T {
+    fn unwrap_or_else[T, E, effect X](self: Result[T, E], fallback: Fn(E) -> T effects { X }) -> T effects { X } {
         match self {
             Ok(value) => value,
             Err(err) => fallback(err),
@@ -222,7 +222,7 @@ impl Result {
     ///
     /// ## Errors
     /// None; it never panics.
-    fn or_else[T, E, F](self: Result[T, E], fallback: Fn(E) -> Result[T, F]) -> Result[T, F] {
+    fn or_else[T, E, F, effect X](self: Result[T, E], fallback: Fn(E) -> Result[T, F] effects { X }) -> Result[T, F] effects { X } {
         match self {
             Ok(value) => Ok(value),
             Err(err) => fallback(err),

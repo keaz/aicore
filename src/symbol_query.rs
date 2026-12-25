@@ -997,8 +997,12 @@ fn render_function_signature(
     let mut signature = format!(
         "fn {}{}({params}) -> {}",
         function.name,
-        render_generic_params(&function.generics),
-        render_type_expr(&function.ret_type)
+        ast::function_generics_text(
+            &function.generics,
+            &function.effect_variables,
+            &render_type_expr
+        ),
+        ast::return_type_text(&function.ret_type, render_type_expr)
     );
     signature.push_str(&render_where_clause(&function.generics));
 
@@ -1203,6 +1207,9 @@ fn render_type_expr(ty: &ast::TypeExpr) -> String {
     match &ty.kind {
         ast::TypeKind::Unit => "Unit".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        ast::TypeKind::Named { name, args } if name == "Fn" => {
+            ast::function_type_text(args, render_type_expr)
+        }
         ast::TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -1218,6 +1225,7 @@ fn render_type_expr(ty: &ast::TypeExpr) -> String {
             }
         }
         ast::TypeKind::Hole => "_".to_string(),
+        ast::TypeKind::WithEffects { result, .. } => render_type_expr(result),
     }
 }
 

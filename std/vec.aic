@@ -813,7 +813,7 @@ fn range(start: Int, end: Int) -> Vec[Int] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn map_vec[T, U](v: Vec[T], mapper: Fn(T) -> U) -> Vec[U] {
+fn map_vec[T, U, effect E](v: Vec[T], mapper: Fn(T) -> U effects { E }) -> Vec[U] effects { E } {
     let mut out: Vec[U] = new_vec();
     let mut i = 0;
     while i < v.len {
@@ -838,7 +838,7 @@ fn map_vec[T, U](v: Vec[T], mapper: Fn(T) -> U) -> Vec[U] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn filter_vec[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Vec[T] {
+fn filter_vec[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Vec[T] effects { E } {
     let mut out: Vec[T] = new_vec();
     let mut i = 0;
     while i < v.len {
@@ -863,7 +863,7 @@ fn filter_vec[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Vec[T] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn fold_vec[T, S](v: Vec[T], init: S, reducer: Fn(S, T) -> S) -> S {
+fn fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects { E }) -> S effects { E } {
     let mut acc = init;
     let mut i = 0;
     while i < v.len {
@@ -877,7 +877,7 @@ fn fold_vec[T, S](v: Vec[T], init: S, reducer: Fn(S, T) -> S) -> S {
 }
 
 /// Stable insertion sort with deterministic output for a deterministic comparator.
-fn sort[T](v: Vec[T], less: Fn(T, T) -> Bool) -> Vec[T] {
+fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
     // Stable merge sort. Vec values are immutable, so the result is built by
     // appending to fresh vectors (amortized O(1) per element) instead of
     // swapping elements in place; `v` itself is never changed.
@@ -904,7 +904,7 @@ fn sort[T](v: Vec[T], less: Fn(T, T) -> Bool) -> Vec[T] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn merge_sorted[T](left: Vec[T], right: Vec[T], less: Fn(T, T) -> Bool) -> Vec[T] {
+fn merge_sorted[T, effect E](left: Vec[T], right: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
     let mut out: Vec[T] = aic_vec_new_with_capacity_intrinsic(left.len + right.len);
     let mut i = 0;
     let mut j = 0;
@@ -951,7 +951,7 @@ fn merge_sorted[T](left: Vec[T], right: Vec[T], less: Fn(T, T) -> Bool) -> Vec[T
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn find[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Option[T] {
+fn find[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Option[T] effects { E } {
     let mut out: Option[T] = None();
     let mut done = false;
     let mut i = 0;
@@ -982,7 +982,7 @@ fn find[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Option[T] {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn any[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Bool {
+fn any[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool effects { E } {
     let mut out = false;
     let mut i = 0;
     while i < v.len && !out {
@@ -1007,7 +1007,7 @@ fn any[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Bool {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn all[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Bool {
+fn all[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool effects { E } {
     let mut out = true;
     let mut i = 0;
     while i < v.len && out {
@@ -1032,7 +1032,7 @@ fn all[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Bool {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn count[T](v: Vec[T], predicate: Fn(T) -> Bool) -> Int {
+fn count[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Int effects { E } {
     let mut total = 0;
     let mut i = 0;
     while i < v.len {

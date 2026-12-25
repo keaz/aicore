@@ -579,12 +579,12 @@ fn should_reap_idle_entry[T](entry: PoolEntry[T], config: PoolConfig) -> Bool {
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_maintain_idle[T](
+fn pool_state_maintain_idle[T, effect E](
     state: PoolState[T],
     config: PoolConfig,
-    health_check: Fn(T) -> Bool,
-    destroy: Fn(T) -> (),
-) -> PoolState[T] {
+    health_check: Fn(T) -> Bool effects { E },
+    destroy: Fn(T) -> () effects { E },
+) -> PoolState[T] effects { E } {
     let mut next_idle: Vec[PoolEntry[T]] = vec.new_vec();
     let mut destroyed = state.destroyed;
     let mut i = 0;
@@ -640,11 +640,11 @@ fn pool_state_maintain_idle[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_ensure_min_size[T](
+fn pool_state_ensure_min_size[T, effect E](
     state: PoolState[T],
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-) -> PoolState[T] {
+    create: Fn() -> Result[T, PoolError] effects { E },
+) -> PoolState[T] effects { E } {
     let mut next = state;
     let mut keep_running = true;
     while keep_running && !next.closed && pool_state_total(next) < config.min_size {
@@ -757,12 +757,12 @@ fn pop_idle_entry[T](state: PoolState[T]) -> (PoolState[T], Option[PoolEntry[T]]
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_acquire[T](
+fn pool_state_acquire[T, effect E](
     request_handle: Int,
     state: PoolState[T],
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-) -> (PoolState[T], Result[PooledConn[T], PoolError]) {
+    create: Fn() -> Result[T, PoolError] effects { E },
+) -> (PoolState[T], Result[PooledConn[T], PoolError]) effects { E } {
     let with_min = pool_state_ensure_min_size(state, config, create);
     if with_min.closed {
         (with_min, Err(Closed()))
@@ -849,12 +849,12 @@ fn pool_state_acquire[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_release[T](
+fn pool_state_release[T, effect E](
     state: PoolState[T],
     lease: Int,
     value: T,
-    destroy: Fn(T) -> (),
-) -> PoolState[T] {
+    destroy: Fn(T) -> () effects { E },
+) -> PoolState[T] effects { E } {
     let idx = find_entry_index(state.in_use, lease);
     if idx < 0 {
         destroy(value);
@@ -922,11 +922,11 @@ fn pool_state_release[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_reclaim[T](
+fn pool_state_reclaim[T, effect E](
     state: PoolState[T],
     lease: Int,
-    destroy: Fn(T) -> (),
-) -> PoolState[T] {
+    destroy: Fn(T) -> () effects { E },
+) -> PoolState[T] effects { E } {
     let idx = find_entry_index(state.in_use, lease);
     if idx < 0 {
         state
@@ -950,12 +950,12 @@ fn pool_state_reclaim[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_discard[T](
+fn pool_state_discard[T, effect E](
     state: PoolState[T],
     lease: Int,
     value: T,
-    destroy: Fn(T) -> (),
-) -> PoolState[T] {
+    destroy: Fn(T) -> () effects { E },
+) -> PoolState[T] effects { E } {
     let idx = find_entry_index(state.in_use, lease);
     destroy(value);
     if idx < 0 {
@@ -991,7 +991,7 @@ fn pool_state_discard[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_state_close_all[T](state: PoolState[T], destroy: Fn(T) -> ()) -> PoolState[T] {
+fn pool_state_close_all[T, effect E](state: PoolState[T], destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E } {
     let mut destroyed = state.destroyed;
     let mut i = 0;
     while i < state.idle.len {
@@ -1041,14 +1041,14 @@ fn pool_state_close_all[T](state: PoolState[T], destroy: Fn(T) -> ()) -> PoolSta
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_handle_request[T](
+fn pool_handle_request[T, effect E](
     request_handle: Int,
     state: PoolState[T],
     req: PoolRequest[T],
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-    destroy: Fn(T) -> (),
-) -> RequestOut[T] effects { concurrency } {
+    create: Fn() -> Result[T, PoolError] effects { E },
+    destroy: Fn(T) -> () effects { E },
+) -> RequestOut[T] effects { concurrency, E } {
     match req {
         Acquire(payload) => if true {
             let acquired = pool_state_acquire(request_handle, state, config, create);
@@ -1128,15 +1128,15 @@ fn pool_handle_request[T](
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn pool_manager_loop[T](
+fn pool_manager_loop[T, effect E](
     request_handle: Int,
     req_rx: Receiver[PoolRequest[T]],
     guard: Mutex[Int],
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-    health_check: Fn(T) -> Bool,
-    destroy: Fn(T) -> (),
-) -> Int effects { concurrency } capabilities { concurrency } {
+    create: Fn() -> Result[T, PoolError] effects { E },
+    health_check: Fn(T) -> Bool effects { E },
+    destroy: Fn(T) -> () effects { E },
+) -> Int effects { concurrency, E } capabilities { concurrency } {
     let mut state: PoolState[T] = pool_state_new();
     loop {
         let next_req: Result[PoolRequest[T], ChannelError] = recv_timeout(req_rx, 1);
@@ -1265,12 +1265,12 @@ fn wait_backoff_tick() -> () effects { concurrency } {
 /// Returns `ConnectionFailed` when the pool cannot start: the system starts no
 /// thread, a limit of `AIC_RT_LIMIT_CONC_...` is reached, or more than 4,096 channels
 /// are open, because the id of a lease has room for the first 4,096 channels only.
-fn new_pool[T](
+fn new_pool[T, effect E](
     config: PoolConfig,
-    create: Fn() -> Result[T, PoolError],
-    health_check: Fn(T) -> Bool,
-    destroy: Fn(T) -> (),
-) -> Result[Pool[T], PoolError] effects { concurrency } {
+    create: Fn() -> Result[T, PoolError] effects { E },
+    health_check: Fn(T) -> Bool effects { E },
+    destroy: Fn(T) -> () effects { E },
+) -> Result[Pool[T], PoolError] effects { concurrency, E } {
     let cfg = normalized_config(config);
     let Ok(chans) = try_buffered_channel::[PoolRequest[T]](request_capacity(cfg)) else {
         return Err(ConnectionFailed());

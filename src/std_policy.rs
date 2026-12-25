@@ -583,7 +583,8 @@ fn collect_std_files(root: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> 
 }
 
 fn render_function_signature(func: &ast::Function) -> String {
-    let generics = render_generics(&func.generics);
+    let generics =
+        ast::function_generics_text(&func.generics, &func.effect_variables, &render_type);
     let params = func
         .params
         .iter()
@@ -600,7 +601,7 @@ fn render_function_signature(func: &ast::Function) -> String {
         func.name,
         generics,
         params,
-        render_type(&func.ret_type),
+        ast::return_type_text(&func.ret_type, render_type),
         render_where_clause(&func.generics),
         effects
     )
@@ -703,6 +704,9 @@ fn render_type(ty: &ast::TypeExpr) -> String {
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        ast::TypeKind::Named { name, args } if name == "Fn" => {
+            ast::function_type_text(args, render_type)
+        }
         ast::TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()
@@ -715,6 +719,7 @@ fn render_type(ty: &ast::TypeExpr) -> String {
             }
         }
         ast::TypeKind::Hole => "_".to_string(),
+        ast::TypeKind::WithEffects { result, .. } => render_type(result),
     }
 }
 

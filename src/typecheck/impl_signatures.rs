@@ -4,6 +4,7 @@
 //! parameter of a method goes by its place in the list.
 
 use super::*;
+use crate::fn_effects::map_effects;
 use crate::projection;
 use crate::resolver::method_name_key;
 
@@ -11,12 +12,29 @@ use crate::resolver::method_name_key;
 struct InImpl {
     names: BTreeSet<String>,
     types: BTreeMap<String, String>,
+    /// The effect variables of the method, by their place in the list.
+    effects: BTreeMap<String, String>,
 }
 
 impl InImpl {
     fn read(&self, ty: &str) -> String {
-        substitute_type_vars(ty, &self.types, &self.names)
+        let ty = substitute_type_vars(ty, &self.types, &self.names);
+        map_effects(&ty, |effects| self.read_effects(&effects)).into_owned()
     }
+
+    fn read_effects(&self, effects: &BTreeSet<String>) -> BTreeSet<String> {
+        let read = |name: &String| self.effects.get(name).unwrap_or(name).clone();
+        effects.iter().map(read).collect()
+    }
+}
+
+/// The effect variables of a method of a trait with the ones that the method of an
+/// `impl` has at their place.
+fn effects_by_place(declared: &FunctionInfo, found: &ir::Function) -> BTreeMap<String, String> {
+    let variables = declared.effect_variables.iter().cloned();
+    variables
+        .zip(found.effect_variables.iter().cloned())
+        .collect()
 }
 
 impl Checker<'_> {
@@ -54,7 +72,7 @@ impl Checker<'_> {
             let same = "match the trait method's parameters, return type, and modifiers";
             let difference = (self.signature_difference(def, declared, method, &of_trait))
                 .map(|reason| (reason, same.to_string()))
-                .or_else(|| self.more_effects(declared, method));
+                .or_else(|| self.more_effects(&def.trait_name, declared, method));
             let Some((reason, help)) = difference else {
                 continue;
             };
@@ -78,6 +96,7 @@ impl Checker<'_> {
         let in_impl = InImpl {
             names: of_trait.keys().cloned().collect(),
             types: of_trait.clone(),
+            effects: BTreeMap::new(),
         };
         let different = self.different_types(declared.ret_type, found.ret_type, &in_impl);
         if let Some((expected, ty)) = different {
@@ -140,7 +159,18 @@ impl Checker<'_> {
         let own = own.zip(generics.iter().map(|it| it.name.clone()));
         let types: BTreeMap<_, _> = of_trait.clone().into_iter().chain(own).collect();
         let names = types.keys().cloned().collect();
-        let in_impl = InImpl { names, types };
+        if declared.effect_variables.len() != found.effect_variables.len() {
+            return Some(format!(
+                "expected {} effect variable(s), found {}",
+                declared.effect_variables.len(),
+                found.effect_variables.len()
+            ));
+        }
+        let in_impl = InImpl {
+            names,
+            types,
+            effects: effects_by_place(declared, found),
+        };
         let of_types = declared.item_bounds.iter();
         let of_types = self.bounds_of_types(of_types, |ty| in_impl.read(ty));
         let found_of_types = generics.iter().flat_map(|it| &it.items);
@@ -186,11 +216,15 @@ impl Checker<'_> {
     /// the trait, so fewer are right.
     fn more_effects(
         &self,
+        of_trait: &str,
         declared: &FunctionInfo,
         found: &ir::Function,
     ) -> Option<(String, String)> {
+        let by_place = effects_by_place(declared, found);
+        let allowed = declared.effects.iter();
+        let allowed: BTreeSet<_> = allowed.map(|it| by_place.get(it).unwrap_or(it)).collect();
         let more: Vec<_> = (found.effects.iter())
-            .filter(|it| !declared.effects.contains(*it))
+            .filter(|it| !allowed.contains(it))
             .collect();
         if more.is_empty() {
             return None;
@@ -200,10 +234,17 @@ impl Checker<'_> {
             "it has effects that the trait does not declare: {}",
             more.list_of_program()
         );
-        let help = format!(
-            "declare `{}` in the method of the trait too, or do without it here",
-            more.list()
-        );
+        let module = self.resolution.traits.get(of_trait).map(|it| &it.module);
+        let help = match module.is_some_and(|module| is_std_module_name(module)) {
+            true => format!(
+                "the trait is one of `std`, so do without `{}` here",
+                more.list()
+            ),
+            false => format!(
+                "declare `{}` in the method of the trait too, or do without it here",
+                more.list()
+            ),
+        };
         Some((reason, help))
     }
 

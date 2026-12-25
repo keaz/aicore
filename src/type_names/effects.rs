@@ -59,11 +59,22 @@ impl Clause {
     }
 }
 
-/// Who can call a function, so who has to name its effects.
+/// Who can call a function, so who has to name its effects. Also who can use a
+/// field or a variant, and has to write its type.
+#[derive(Clone)]
 pub(super) struct Callers {
     pub(super) visibility: ast::Visibility,
-    /// The name of the function in a message.
-    pub(super) function: String,
+    /// The name of the function, the field or the variant in a message.
+    pub(super) name: String,
+}
+
+/// Where the name of an effect stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// In the `effects` of a function.
+    Function,
+    /// In a `Fn` type.
+    Type,
 }
 
 /// An effect that the program declares.
@@ -105,9 +116,12 @@ impl Names<'_> {
     /// Reports the wrong names in an item of `std`. All other items get new ones.
     pub(super) fn effects_of_std(&mut self, item: &ast::Item) {
         for func in item.functions() {
+            self.enter_effect_variables(func);
             let is_language = |names: &[String], clause: Clause| {
                 (names.iter().enumerate()).all(|(index, name)| {
-                    clause.of_language().contains(&name.as_str()) && !names[..index].contains(name)
+                    let is_known = clause.of_language().contains(&name.as_str())
+                        || func.effect_variables.iter().any(|it| it.name == *name);
+                    is_known && !names[..index].contains(name)
                 })
             };
             if !is_language(&func.effects, Clause::Effects)
@@ -117,7 +131,85 @@ impl Names<'_> {
                 let names = &func.capabilities;
                 self.effect_clause(names, Clause::Capabilities, func.span, None);
             }
+            self.effect_variables.clear();
         }
+    }
+
+    /// Goes into `func`, and reports the effect variables of it that no call can
+    /// fill (`E2020`).
+    pub(super) fn enter_effect_variables(&mut self, func: &ast::Function) {
+        self.effect_variables.clear();
+        for variable in &func.effect_variables {
+            let name = &variable.name;
+            let of_params = func.params.iter().map(|param| &param.ty);
+            let of_bounds = func.generics.iter().flat_map(|it| &it.items);
+            let of_bounds = of_bounds.flat_map(|it| &it.equal).map(|it| &it.ty);
+            if !of_params.chain(of_bounds).any(|ty| names_effect(ty, name)) {
+                let message = format!(
+                    "the effect variable '{name}' is in no parameter type, so no call can say what it is"
+                );
+                let help = format!(
+                    "use it in the type of a parameter (`f: Fn() -> Int effects {{ {name} }}`), or remove it"
+                );
+                self.report("E2020", message, variable.span, Some(help));
+            }
+            self.effect_variables.push(name.clone());
+        }
+    }
+
+    /// Replaces the names of the effects in a `Fn` type. Wrong ones go away.
+    pub(super) fn effects_of_type(&mut self, effects: &mut Vec<ast::EffectName>) {
+        let users = self.type_users.clone();
+        let mut checked: Vec<ast::EffectName> = Vec::new();
+        for effect in effects.iter() {
+            let (name, span) = (&effect.name, effect.span);
+            let place = Place::Type;
+            let Some(name) = self.checked_effect(name, Clause::Effects, span, &users, place) else {
+                continue;
+            };
+            if checked.iter().any(|it| it.name == name) {
+                let message = format!("duplicate effect '{}' in this type", effect.name);
+                self.report("E2004", message, span, None);
+                continue;
+            }
+            checked.push(ast::EffectName { name, span });
+        }
+        let is_same = checked.len() == effects.len()
+            && (checked.iter().zip(effects.iter())).all(|(new, old)| new.name == old.name);
+        if !is_same {
+            self.has_paths = true;
+            *effects = checked;
+        }
+    }
+
+    /// The name of an effect in the checked program. `users` can see the place.
+    fn checked_effect(
+        &mut self,
+        name: &str,
+        clause: Clause,
+        span: Span,
+        users: &Option<Callers>,
+        place: Place,
+    ) -> Option<String> {
+        if self.effect_variables.iter().any(|it| it == name) {
+            if clause == Clause::Effects {
+                return Some(name.to_string());
+            }
+            let message = format!("the effect variable '{name}' cannot be a capability");
+            let help = format!(
+                "remove it from `capabilities {{ .. }}`; the caller knows what '{name}' is and needs the capability"
+            );
+            self.report("E2019", message, span, Some(help));
+            return None;
+        }
+        if clause.of_language().contains(&name) {
+            return Some(name.to_string());
+        }
+        let found = self.effect(name, clause, span)?;
+        if let Some(users) = users {
+            self.check_callers(&found, users, span, place);
+        }
+        Some(found.checked)
     }
 
     /// Replaces the names in the clauses of `func` by the ones of the checked
@@ -146,16 +238,9 @@ impl Names<'_> {
     ) -> Vec<String> {
         let mut checked: Vec<String> = Vec::new();
         for name in names {
-            let new = if clause.of_language().contains(&name.as_str()) {
-                name.clone()
-            } else {
-                let Some(found) = self.effect(name, clause, span) else {
-                    continue;
-                };
-                if let Some(callers) = &callers {
-                    self.check_callers(&found, callers, span);
-                }
-                found.checked
+            let place = Place::Function;
+            let Some(new) = self.checked_effect(name, clause, span, &callers, place) else {
+                continue;
             };
             if checked.contains(&new) {
                 let message = format!("duplicate {} '{new}' in signature", clause.noun());
@@ -375,9 +460,10 @@ impl Names<'_> {
 
     /// `E2023`: every caller has to write the effects of a function, so whoever
     /// can call it must be able to name them.
-    fn check_callers(&mut self, effect: &Found, callers: &Callers, span: Span) {
+    /// The same holds for the effects in the type of a field that others can use.
+    fn check_callers(&mut self, effect: &Found, callers: &Callers, span: Span, place: Place) {
         use ast::Visibility::*;
-        let (hidden, place) = match (effect.visibility, callers.visibility) {
+        let (hidden, outside) = match (effect.visibility, callers.visibility) {
             (Private, Public | Crate) => ("private", "module"),
             (Crate, Public) => ("`pub(crate)`", "package"),
             _ => return,
@@ -393,10 +479,15 @@ impl Names<'_> {
             Crate => "pub(crate)",
             _ => "pub",
         };
-        let message = format!(
-            "'{}' is `{prefix}`, but its effect '{name}' is {hidden}, so a caller in another {place} cannot declare that effect",
-            callers.function
-        );
+        let user = &callers.name;
+        let message = match place {
+            Place::Function => format!(
+                "'{user}' is `{prefix}`, but its effect '{name}' is {hidden}, so a caller in another {outside} cannot declare that effect"
+            ),
+            Place::Type => format!(
+                "'{user}' is `{prefix}`, but the effect '{name}' in its type is {hidden}, so another {outside} cannot write that type"
+            ),
+        };
         let help = match is_own {
             true => format!("write `{prefix} effect {name};`"),
             false => format!("write `{prefix} effect {name};` in module '{module}'"),
@@ -412,5 +503,16 @@ impl Names<'_> {
             });
         }
         self.report_once(diagnostic);
+    }
+}
+
+/// Whether an effect in `ty` is `name`.
+fn names_effect(ty: &ast::TypeExpr, name: &str) -> bool {
+    match &ty.kind {
+        ast::TypeKind::Named { args, .. } => args.iter().any(|arg| names_effect(arg, name)),
+        ast::TypeKind::WithEffects { result, effects } => {
+            effects.iter().any(|it| it.name == name) || names_effect(result, name)
+        }
+        ast::TypeKind::DynTrait { .. } | ast::TypeKind::Unit | ast::TypeKind::Hole => false,
     }
 }

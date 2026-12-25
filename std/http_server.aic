@@ -638,17 +638,17 @@ fn async_write_response(conn: TcpStream, response: ResponseView) -> Result[Int, 
 /// ```
 ///
 /// ## Effects
-/// `net` and `concurrency`. The effects of `handler` count where it is written.
+/// `net`, `concurrency` and the effects of `handler` without `panic`.
 ///
 /// ## Errors
 /// The `ServerError` of the accept, the read or the write.
-fn async_serve(
+fn async_serve[effect E](
     listener: TcpListener,
     max_bytes: Int,
     accept_timeout_ms: Int,
     io_timeout_ms: Int,
-    handler: Fn(Request) -> ResponseView,
-) -> Result[Int, ServerError] effects { net, concurrency } {
+    handler: Fn(Request) -> ResponseView effects { panic, E },
+) -> Result[Int, ServerError] effects { net, concurrency, E } {
     match net.async_accept(listener, accept_timeout_ms) {
         Ok(conn) => async_serve_connection(conn, max_bytes, io_timeout_ms, handler),
         Err(err) => Err(http_server_net_error_to_server_error(err)),
@@ -685,18 +685,18 @@ fn async_serve(
 /// ```
 ///
 /// ## Effects
-/// `net`. The effects of `handler` count where it is written.
+/// `net` and the effects of `handler` without `panic`.
 ///
 /// ## Errors
 /// The `ServerError` of the first request that cannot be read or answered:
 /// `ConnectionClosed` or `Timeout` when it ends or stops after its first byte. The
 /// client got no answer to that request.
-fn serve_requests(
+fn serve_requests[effect E](
     conn: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
-    handler: Fn(Request) -> ResponseView,
-) -> Result[Int, ServerError] effects { net } {
+    handler: Fn(Request) -> ResponseView effects { panic, E },
+) -> Result[Int, ServerError] effects { net, E } {
     let handle = conn.handle;
     let mut answered = 0;
     while aic_http_server_wait_request_intrinsic(handle, timeout_ms)? == 1 {
@@ -1033,12 +1033,12 @@ fn http_server_status_to_int(status: UInt16) -> Int {
 }
 
 /// `async_serve_connection` serves one async request/response exchange and always closes the accepted connection.
-fn async_serve_connection(
+fn async_serve_connection[effect E](
     conn: TcpStream,
     max_bytes: Int,
     timeout_ms: Int,
-    handler: Fn(Request) -> ResponseView,
-) -> Result[Int, ServerError] effects { net } {
+    handler: Fn(Request) -> ResponseView effects { panic, E },
+) -> Result[Int, ServerError] effects { net, E } {
     let handle = conn.handle;
     let answer = http_server_answer(
         || aic_http_server_async_read_request_intrinsic(handle, max_bytes, timeout_ms),
@@ -1069,10 +1069,10 @@ fn async_serve_connection(
 ///
 /// `read` runs inside of the boundary too, because the handler takes the request:
 /// a request from outside would belong to the closure, which cannot give it away.
-fn http_server_answer(
-    read: Fn() -> Result[Request, ServerError],
-    handler: Fn(Request) -> ResponseView,
-) -> Result[ResponseView, ServerError] {
+fn http_server_answer[effect E](
+    read: Fn() -> Result[Request, ServerError] effects { net },
+    handler: Fn(Request) -> ResponseView effects { panic, E },
+) -> Result[ResponseView, ServerError] effects { net, E } {
     let answer = panic.catch(|| -> Result[ResponseView, ServerError] {
         match read() {
             Ok(request) => Ok(handler(request)),

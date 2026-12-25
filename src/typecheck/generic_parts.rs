@@ -83,7 +83,8 @@ impl Checker<'_> {
         checked
     }
     /// The type of a part in the payload of its variant: the declared one when the
-    /// value `found` widens to it or becomes a trait object, as an argument does.
+    /// value `found` widens to it, becomes a trait object, or is a function with fewer
+    /// effects, as an argument does.
     pub(super) fn type_in_payload(
         &mut self,
         part: &GenericPart,
@@ -93,7 +94,7 @@ impl Checker<'_> {
     ) -> String {
         let declared = substitute_type_vars(&part.declared, bindings, generics);
         let declared = self.normalize_type(&declared);
-        if self.becomes_trait_object(&declared, &found) {
+        if self.takes_type_of_place(&declared, &found) {
             return declared;
         }
         let kind_of = |ty: &str| parse_integer_kind(&self.normalize_type(ty));

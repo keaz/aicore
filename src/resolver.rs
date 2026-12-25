@@ -85,6 +85,8 @@ pub struct FunctionInfo {
     pub has_default: bool,
     pub ret_type: ir::TypeId,
     pub effects: BTreeSet<String>,
+    /// The effect variables in their order, see `ir::Function::effect_variables`.
+    pub effect_variables: Vec<String>,
     pub capabilities: BTreeSet<String>,
     pub span: crate::span::Span,
 }
@@ -201,6 +203,7 @@ fn function_info_for(f: &ir::Function) -> FunctionInfo {
         has_default: f.default_method.is_of_trait(),
         ret_type: f.ret_type,
         effects: f.effects.iter().cloned().collect(),
+        effect_variables: f.effect_variables.clone(),
         capabilities: f.capabilities.iter().cloned().collect(),
         span: f.span,
     }

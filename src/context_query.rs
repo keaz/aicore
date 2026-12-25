@@ -1172,6 +1172,7 @@ fn collect_type_names_from_type_expr(ty: &ast::TypeExpr, out: &mut BTreeSet<Stri
                 collect_type_names_from_type_expr(arg, out);
             }
         }
+        ast::TypeKind::WithEffects { result, .. } => collect_type_names_from_type_expr(result, out),
     }
 }
 
@@ -1194,7 +1195,10 @@ fn impl_name(impl_def: &ast::ImplDef) -> String {
 fn type_expr_named_root(ty: &ast::TypeExpr) -> Option<String> {
     match &ty.kind {
         ast::TypeKind::Named { name, .. } => Some(name.clone()),
-        ast::TypeKind::Unit | ast::TypeKind::DynTrait { .. } | ast::TypeKind::Hole => None,
+        ast::TypeKind::Unit
+        | ast::TypeKind::WithEffects { .. }
+        | ast::TypeKind::DynTrait { .. }
+        | ast::TypeKind::Hole => None,
     }
 }
 

@@ -525,6 +525,12 @@ impl<'a> Uses<'a> {
                 }
                 args.iter().for_each(|arg| self.visit_type_expr(arg));
             }
+            ast::TypeKind::WithEffects { result, effects } => {
+                self.visit_type_expr(result);
+                let declared = effects.iter().map(|it| &it.name);
+                let declared = declared.filter(|name| !KNOWN_EFFECTS.contains(&name.as_str()));
+                declared.for_each(|name| self.visit_name(name, Group::Effects));
+            }
             ast::TypeKind::DynTrait { trait_name } => self.visit_name(trait_name, Group::Traits),
             ast::TypeKind::Unit | ast::TypeKind::Hole => {}
         }

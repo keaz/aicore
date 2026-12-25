@@ -850,6 +850,7 @@ fn invariant_function(
         is_const: false,
         default_method: ir::DefaultMethod::None,
         generics: spec.generics.clone(),
+        effect_variables: Vec::new(),
         params,
         ret_type,
         effects: Vec::new(),

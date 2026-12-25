@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::fn_effects::{self, EFFECT_MARK};
 use crate::type_names::is_prelude_type;
 use crate::typecheck::{extract_generic_args, matches_type, substitute_type_vars};
 
@@ -141,7 +142,8 @@ fn end_of_args(text: &str) -> Option<usize> {
     None
 }
 
-/// The type `text` with the names in it replaced. The name after `dyn` is a trait.
+/// The type `text` with the names in it replaced. The name after `dyn` is a trait, and
+/// the one after [`EFFECT_MARK`] is an effect.
 pub fn with_names(text: &str, names: &BTreeMap<String, String>) -> String {
     let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
     let mut out = String::with_capacity(text.len());
@@ -150,8 +152,8 @@ pub fn with_names(text: &str, names: &BTreeMap<String, String>) -> String {
         out.push_str(&rest[..start]);
         rest = &rest[start..];
         let (word, after) = rest.split_at(rest.find(|c| !is_part(c)).unwrap_or(rest.len()));
-        let is_trait = out.ends_with("dyn ");
-        let new = names.get(word).filter(|_| !is_trait);
+        let is_type = !out.ends_with("dyn ") && !out.ends_with(EFFECT_MARK);
+        let new = names.get(word).filter(|_| is_type);
         out.push_str(new.map_or(word, String::as_str));
         rest = after;
     }
@@ -193,6 +195,17 @@ impl Projections {
     pub fn insert(&mut self, trait_name: &str, item: &str, ty: TypeOfImpl) {
         let types = self.types.entry(name_of(trait_name, item)).or_default();
         types.push(ty);
+    }
+
+    /// Takes the effects out of the function types, as after the check.
+    pub fn erase_effects(&mut self) {
+        for ty in self.types.values_mut().flatten() {
+            for text in ty.head.iter_mut().chain([&mut ty.ty]) {
+                if let Cow::Owned(new) = fn_effects::erase(text) {
+                    *text = new;
+                }
+            }
+        }
     }
 
     /// The type that the `impl` for the type arguments `args` gives the associated
@@ -296,5 +309,44 @@ mod tests {
         );
         assert!(is_projection(&ty) && !is_projection(&format!("Vec[{ty}]")));
         assert_eq!(parts_of("Vec[Int]"), None);
+    }
+
+    #[test]
+    fn a_function_type_keeps_its_effects() {
+        let print = "Fn[Int, effects[Int, ~T, ~io]]";
+        let item = |arg: &str| format!("{}[{arg}]", name_of("Source", "Item"));
+        let ty = format!("Fn[Int, effects[{}, ~T, ~io]]", item("T"));
+        let names = BTreeMap::from([("T".to_string(), print.to_string())]);
+        let named = with_names(&ty, &names);
+        let of_print = format!("Fn[Int, effects[{}, ~T, ~io]]", item(print));
+        assert_eq!(
+            named, of_print,
+            "an effect is no type, also with the name of one"
+        );
+        assert_eq!(
+            shown(&named),
+            format!("Fn[Int, effects[{print}::Item, ~T, ~io]]")
+        );
+
+        let mut projections = Projections::default();
+        let of_impl = TypeOfImpl {
+            head: vec!["Printer".to_string()],
+            params: BTreeSet::new(),
+            ty: print.to_string(),
+            item: 0,
+            gives_way_to: Vec::new(),
+        };
+        projections.declare("Printer");
+        projections.insert("Source", "Item", of_impl);
+        let ty = format!("Fn[{}, effects[{}, ~io]]", item("Printer"), item("Printer"));
+        assert_eq!(
+            projections.resolved(&ty),
+            Some(format!("Fn[{print}, effects[{print}, ~io]]"))
+        );
+        projections.erase_effects();
+        assert_eq!(
+            projections.resolved(&item("Printer")),
+            Some("Fn[Int, Int]".to_string())
+        );
     }
 }

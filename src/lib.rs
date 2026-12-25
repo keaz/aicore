@@ -27,6 +27,7 @@ mod effect_docs;
 mod effect_names;
 pub mod effects;
 pub mod execution_matrix;
+mod fn_effects;
 pub mod formatter;
 pub mod fuzzing;
 pub mod impact;

@@ -182,6 +182,7 @@ fn type_repr_text(ty: &TypeExpr) -> String {
         return format!("{}::{name}", type_repr_text(owner));
     }
     match &ty.kind {
+        TypeKind::Named { name, args } if name == "Fn" => function_type_text(args, type_repr_text),
         TypeKind::Named { name, args } if args.is_empty() => name.clone(),
         TypeKind::Named { name, args } => format!(
             "{}[{}]",
@@ -194,6 +195,7 @@ fn type_repr_text(ty: &TypeExpr) -> String {
         TypeKind::Unit => "()".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
         TypeKind::Hole => "_".to_string(),
+        TypeKind::WithEffects { result, .. } => type_repr_text(result),
     }
 }
 
@@ -422,6 +424,9 @@ struct Parser<'a> {
     /// Byte offsets of `>` characters still to be consumed from a `>>` or
     /// `>>>` token that closed nested `<..>` type arguments (E1323).
     pending_angle_closes: Vec<usize>,
+    /// The next type is the result of a function, so an `effects` clause after it
+    /// belongs to that function.
+    at_return_type: bool,
 }
 
 /// What a `{` means where an expression is parsed. Brackets and blocks inside
@@ -529,6 +534,7 @@ impl<'a> Parser<'a> {
             step_budget,
             stuck_at: Cell::new(0),
             pending_angle_closes: Vec::new(),
+            at_return_type: false,
         }
     }
 
@@ -1424,7 +1430,7 @@ impl<'a> Parser<'a> {
     ) -> Option<Function> {
         self.bump(); // fn
         let (name, _) = self.expect_ident("E1004", "expected function name")?;
-        let mut generics = self.parse_generics();
+        let (mut generics, effect_variables) = self.parse_function_generics();
         self.expect(
             |k| matches!(k, TokenKind::LParen),
             "E1005",
@@ -1432,7 +1438,7 @@ impl<'a> Parser<'a> {
         )?;
         let params = self.parse_params(allow_self_receiver)?;
         self.expect_return_arrow("expected '->' with function return type")?;
-        let ret_type = self.parse_type()?;
+        let ret_type = self.parse_return_type()?;
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
@@ -1477,6 +1483,7 @@ impl<'a> Parser<'a> {
             is_default: false,
             is_const: false,
             generics,
+            effect_variables,
             params,
             ret_type,
             effects,
@@ -1529,8 +1536,8 @@ impl<'a> Parser<'a> {
         self.bump(); // fn
 
         let (name, _) = self.expect_ident("E1004", "expected function name")?;
-        let generics = self.parse_generics();
-        if !generics.is_empty() {
+        let (generics, effect_variables) = self.parse_function_generics();
+        if !generics.is_empty() || !effect_variables.is_empty() {
             self.diagnostics.push(
                 Diagnostic::error(
                     "E1065",
@@ -1548,7 +1555,7 @@ impl<'a> Parser<'a> {
         )?;
         let params = self.parse_params(false)?;
         self.expect_return_arrow("expected '->' with function return type")?;
-        let ret_type = self.parse_type()?;
+        let ret_type = self.parse_return_type()?;
         let signature_end = self.previous_span().end;
 
         // Foreign code is opaque to effect analysis, so every extern
@@ -1616,6 +1623,7 @@ impl<'a> Parser<'a> {
             is_default: false,
             is_const: false,
             generics,
+            effect_variables,
             params,
             ret_type,
             effects,
@@ -1656,7 +1664,7 @@ impl<'a> Parser<'a> {
         self.bump(); // fn
 
         let (name, _) = self.expect_ident("E1004", "expected function name")?;
-        let generics = self.parse_generics();
+        let (generics, effect_variables) = self.parse_function_generics();
 
         self.expect(
             |k| matches!(k, TokenKind::LParen),
@@ -1665,7 +1673,7 @@ impl<'a> Parser<'a> {
         )?;
         let params = self.parse_params(false)?;
         self.expect_return_arrow("expected '->' with function return type")?;
-        let ret_type = self.parse_type()?;
+        let ret_type = self.parse_return_type()?;
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
 
@@ -1720,6 +1728,7 @@ impl<'a> Parser<'a> {
             is_default: false,
             is_const: false,
             generics,
+            effect_variables,
             params,
             ret_type,
             effects,
@@ -2344,7 +2353,10 @@ impl<'a> Parser<'a> {
             )?;
             let (head_name, head_args) = match &head_ty.kind {
                 TypeKind::Named { name, args } => (name.clone(), args.clone()),
-                TypeKind::DynTrait { .. } | TypeKind::Unit | TypeKind::Hole => {
+                TypeKind::DynTrait { .. }
+                | TypeKind::WithEffects { .. }
+                | TypeKind::Unit
+                | TypeKind::Hole => {
                     self.diagnostics.push(Diagnostic::error(
                         "E1087",
                         "impl target must be a named type",
@@ -2388,7 +2400,10 @@ impl<'a> Parser<'a> {
 
         let (trait_name, trait_args) = match head_ty.kind {
             TypeKind::Named { name, args } => (name, args),
-            TypeKind::DynTrait { .. } | TypeKind::Unit | TypeKind::Hole => {
+            TypeKind::DynTrait { .. }
+            | TypeKind::WithEffects { .. }
+            | TypeKind::Unit
+            | TypeKind::Hole => {
                 self.diagnostics.push(Diagnostic::error(
                     "E1055",
                     "expected trait name after impl",
@@ -2453,6 +2468,7 @@ impl<'a> Parser<'a> {
             is_default: false,
             is_const: false,
             generics,
+            effect_variables: Vec::new(),
             params: Vec::new(),
             ret_type: target_ty,
             effects: Vec::new(),
@@ -2624,6 +2640,7 @@ impl<'a> Parser<'a> {
             is_default: false,
             is_const: true,
             generics: Vec::new(),
+            effect_variables: Vec::new(),
             params: Vec::new(),
             ret_type: const_ty,
             effects: Vec::new(),
@@ -2641,20 +2658,34 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_generics(&mut self) -> Vec<GenericParam> {
+    /// The type parameters of a function, and its effect variables.
+    fn parse_function_generics(&mut self) -> (Vec<GenericParam>, Vec<EffectName>) {
         if !self.at_kind(|k| matches!(k, TokenKind::LBracket)) {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         self.bump();
         let mut params = Vec::new();
+        let mut effects = Vec::new();
         while !self.at_kind(|k| matches!(k, TokenKind::RBracket)) {
-            if let Some((name, span)) = self.expect_ident("E1020", "expected generic parameter") {
+            if self.at_effect_variable() {
+                let effect = self.parse_effect_variable();
+                let is_repeated = effects.iter().any(|it: &EffectName| it.name == effect.name)
+                    || params
+                        .iter()
+                        .any(|it: &GenericParam| it.name == effect.name);
+                let (name, span) = (&effect.name, effect.span);
+                self.refuse_repeated_name(is_repeated, "effect variable", name, span);
+                effects.push(effect);
+            } else if let Some((name, span)) =
+                self.expect_ident("E1020", "expected generic parameter")
+            {
                 let mut bounds = ParsedBounds::default();
                 if self.at_kind(|k| matches!(k, TokenKind::Colon)) {
                     self.bump();
                     bounds = self.parse_bounds("expected trait bound after ':'");
                 }
-                let is_repeated = params.iter().any(|p: &GenericParam| p.name == name);
+                let is_repeated = params.iter().any(|p: &GenericParam| p.name == name)
+                    || effects.iter().any(|it: &EffectName| it.name == name);
                 self.refuse_repeated_name(is_repeated, "type parameter", &name, span);
                 let mut param = GenericParam {
                     name,
@@ -2681,7 +2712,7 @@ impl<'a> Parser<'a> {
             "E1021",
             "expected ']' after generic parameters",
         );
-        params
+        (params, effects)
     }
 
     /// `Show + Iterator[Item = Int]`
@@ -2887,7 +2918,7 @@ impl<'a> Parser<'a> {
     ) -> Option<Function> {
         self.bump(); // fn
         let (name, _) = self.expect_ident("E1004", "expected method name")?;
-        let mut generics = self.parse_generics();
+        let (mut generics, effect_variables) = self.parse_function_generics();
         self.expect(
             |k| matches!(k, TokenKind::LParen),
             "E1005",
@@ -2895,7 +2926,7 @@ impl<'a> Parser<'a> {
         )?;
         let params = self.parse_params(true)?;
         self.expect_return_arrow("expected '->' with method return type")?;
-        let ret_type = self.parse_type()?;
+        let ret_type = self.parse_return_type()?;
         self.parse_where_clause(&mut generics);
         let effects = self.parse_effects_clause()?;
         let capabilities = self.parse_capabilities_clause()?;
@@ -2944,6 +2975,7 @@ impl<'a> Parser<'a> {
             is_default,
             is_const: false,
             generics,
+            effect_variables,
             params,
             ret_type,
             effects,
@@ -3182,6 +3214,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type_without_path(&mut self) -> Option<TypeExpr> {
+        let is_return_type = std::mem::take(&mut self.at_return_type);
         let start = self.current_span().start;
         if self.at_kind(|k| matches!(k, TokenKind::Underscore)) {
             let hole_span = self.current_span();
@@ -3291,7 +3324,10 @@ impl<'a> Parser<'a> {
                 "E1070",
                 "expected '->' after Fn parameter list",
             )?;
-            let ret = self.parse_type()?;
+            let mut ret = self.parse_return_type()?;
+            if !is_return_type {
+                ret = self.parse_effects_of_fn_type(ret)?;
+            }
             end = ret.span.end;
             args.push(ret);
             return Some(TypeExpr {
@@ -4640,7 +4676,8 @@ impl<'a> Parser<'a> {
         // block or a single expression and the return type is inferred.
         let (ret_type, body) = if self.at_kind(|k| matches!(k, TokenKind::Arrow)) {
             self.bump();
-            let ret_type = self.parse_type()?;
+            let ret_type = self.parse_return_type()?;
+            self.refuse_clause_of_closure()?;
             if !self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
                 let span = self.current_span();
                 self.diagnostics.push(Diagnostic::error(
@@ -7616,18 +7653,10 @@ fn render_type_expr(ty: &TypeExpr) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        TypeKind::Named { name, args } if name == "Fn" && !args.is_empty() => {
-            let (ret, params) = args.split_last().expect("non-empty");
-            format!(
-                "Fn({}) -> {}",
-                params
-                    .iter()
-                    .map(render_type_expr)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                render_type_expr(ret)
-            )
+        TypeKind::Named { name, args } if name == "Fn" => {
+            function_type_text(args, render_type_expr)
         }
+        TypeKind::WithEffects { result, .. } => render_type_expr(result),
         TypeKind::Named { name, args } if args.is_empty() => name.clone(),
         TypeKind::Named { name, args } => format!(
             "{name}[{}]",

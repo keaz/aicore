@@ -1660,7 +1660,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_scope_spawn_fn_intrinsic[T](scope: Scope, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_scope_spawn_fn_intrinsic[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -1687,12 +1687,12 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_spawn_fn_intrinsic[T](f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_spawn_fn_intrinsic[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_spawn_fn_named_intrinsic[T](name: String, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_spawn_fn_named_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -1712,7 +1712,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_tl_new_intrinsic[T](init: Fn[T]) -> Result[Int, ConcurrencyError] effects { concurrency }"
+      "signature": "aic_conc_tl_new_intrinsic[T, effect E](init: Fn() -> T effects { E }) -> Result[Int, ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2235,17 +2235,17 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "scope_spawn[T](scope: Scope, f: Fn[T]) -> Task[T] effects { concurrency }"
+      "signature": "scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "scoped[T](f: Fn[Scope, T]) -> T effects { concurrency }"
+      "signature": "scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "scoped_run_with_scope[T](created_scope: Scope, f: Fn[Scope, T]) -> T effects { concurrency }"
+      "signature": "scoped_run_with_scope[T, effect E](created_scope: Scope, f: Fn(Scope) -> T effects { E }) -> T effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2334,7 +2334,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn[T](f: Fn[T]) -> Task[T] effects { concurrency }"
+      "signature": "spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2344,7 +2344,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn_named[T](name: String, f: Fn[T]) -> Task[T] effects { concurrency }"
+      "signature": "spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2423,7 +2423,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "thread_local[T](init: Fn[T]) -> ThreadLocal[T] effects { concurrency }"
+      "signature": "thread_local[T, effect E](init: Fn() -> T effects { E }) -> ThreadLocal[T] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2526,12 +2526,12 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_scope_spawn[T](scope: Scope, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_scoped[T](f: Fn[Scope, T]) -> Result[T, ConcurrencyError] effects { concurrency }"
+      "signature": "try_scoped[T, effect E](f: Fn(Scope) -> T effects { E }) -> Result[T, ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -2562,17 +2562,17 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_spawn[T](f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "try_spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_spawn_named[T](name: String, f: Fn[T]) -> Result[Task[T], ConcurrencyError] effects { concurrency }"
+      "signature": "try_spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_thread_local[T](init: Fn[T]) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency }"
+      "signature": "try_thread_local[T, effect E](init: Fn() -> T effects { E }) -> Result[ThreadLocal[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
@@ -4051,7 +4051,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "async_serve(listener: TcpListener, max_bytes: Int, accept_timeout_ms: Int, io_timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net, concurrency }",
+      "signature": "async_serve[effect E](listener: TcpListener, max_bytes: Int, accept_timeout_ms: Int, io_timeout_ms: Int, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[Int, ServerError] effects { net, concurrency, E }",
       "modes": {
         "listener": "borrows"
       }
@@ -4059,7 +4059,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "async_serve_connection(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net }",
+      "signature": "async_serve_connection[effect E](conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[Int, ServerError] effects { net, E }",
       "modes": {
         "conn": "takes"
       }
@@ -4111,7 +4111,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_answer(read: Fn[Result[Request, ServerError]], handler: Fn[Request, ResponseView]) -> Result[ResponseView, ServerError]"
+      "signature": "http_server_answer[effect E](read: Fn() -> Result[Request, ServerError] effects { net }, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[ResponseView, ServerError] effects { net, E }"
     },
     {
       "module": "std.http_server",
@@ -4281,7 +4281,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "serve_requests(conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn[Request, ResponseView]) -> Result[Int, ServerError] effects { net }",
+      "signature": "serve_requests[effect E](conn: TcpStream, max_bytes: Int, timeout_ms: Int, handler: Fn(Request) -> ResponseView effects { panic, E }) -> Result[Int, ServerError] effects { net, E }",
       "modes": {
         "conn": "borrows"
       }
@@ -4998,7 +4998,7 @@
     {
       "module": "std.iterator",
       "kind": "fn",
-      "signature": "from_state[T, S](state: S, next_fn: Fn[S, IterStep[T, S]]) -> LazyIter[T, S]",
+      "signature": "from_state[T, S](state: S, next_fn: Fn(S) -> IterStep[T, S]) -> LazyIter[T, S]",
       "modes": {
         "state": "takes_if_result_kept"
       }
@@ -5174,7 +5174,7 @@
     {
       "module": "std.iterator",
       "kind": "struct",
-      "signature": "FilterState[T, S] { base: LazyIter[T, S], predicate: Fn[T, Bool] }"
+      "signature": "FilterState[T, S] { base: LazyIter[T, S], predicate: Fn(T) -> Bool }"
     },
     {
       "module": "std.iterator",
@@ -5184,12 +5184,12 @@
     {
       "module": "std.iterator",
       "kind": "struct",
-      "signature": "LazyIter[T, S] { state: S, next_fn: Fn[S, IterStep[T, S]] }"
+      "signature": "LazyIter[T, S] { state: S, next_fn: Fn(S) -> IterStep[T, S] }"
     },
     {
       "module": "std.iterator",
       "kind": "struct",
-      "signature": "MapState[T, U, S] { base: LazyIter[T, S], mapper: Fn[T, U] }"
+      "signature": "MapState[T, U, S] { base: LazyIter[T, S], mapper: Fn(T) -> U }"
     },
     {
       "module": "std.iterator",
@@ -7429,12 +7429,12 @@
     {
       "module": "std.panic",
       "kind": "fn",
-      "signature": "aic_panic_catch_intrinsic[T](body: Fn[T]) -> Result[T, PanicInfo]"
+      "signature": "aic_panic_catch_intrinsic[T, effect E](body: Fn() -> T effects { panic, E }) -> Result[T, PanicInfo] effects { E }"
     },
     {
       "module": "std.panic",
       "kind": "fn",
-      "signature": "catch[T](body: Fn[T]) -> Result[T, PanicInfo]"
+      "signature": "catch[T, effect E](body: Fn() -> T effects { panic, E }) -> Result[T, PanicInfo] effects { E }"
     },
     {
       "module": "std.panic",
@@ -7578,7 +7578,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "new_pool[T](config: PoolConfig, create: Fn[Result[T, PoolError]], health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> Result[Pool[T], PoolError] effects { concurrency }"
+      "signature": "new_pool[T, effect E](config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Result[Pool[T], PoolError] effects { concurrency, E }"
     },
     {
       "module": "std.pool",
@@ -7606,7 +7606,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_handle_request[T](request_handle: Int, state: PoolState[T], req: PoolRequest[T], config: PoolConfig, create: Fn[Result[T, PoolError]], destroy: Fn[T, ()]) -> RequestOut[T] effects { concurrency }",
+      "signature": "pool_handle_request[T, effect E](request_handle: Int, state: PoolState[T], req: PoolRequest[T], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, destroy: Fn(T) -> () effects { E }) -> RequestOut[T] effects { concurrency, E }",
       "modes": {
         "req": "takes",
         "state": "takes"
@@ -7620,12 +7620,12 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_manager_loop[T](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn[Result[T, PoolError]], health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> Int effects { concurrency }"
+      "signature": "pool_manager_loop[T, effect E](request_handle: Int, req_rx: Receiver[PoolRequest[T]], guard: Mutex[Int], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> Int effects { concurrency, E }"
     },
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_acquire[T](request_handle: Int, state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> Tuple[PoolState[T], Result[PooledConn[T], PoolError]]",
+      "signature": "pool_state_acquire[T, effect E](request_handle: Int, state: PoolState[T], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }) -> Tuple[PoolState[T], Result[PooledConn[T], PoolError]] effects { E }",
       "modes": {
         "state": "takes"
       }
@@ -7633,7 +7633,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_close_all[T](state: PoolState[T], destroy: Fn[T, ()]) -> PoolState[T]",
+      "signature": "pool_state_close_all[T, effect E](state: PoolState[T], destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "borrows"
       }
@@ -7641,7 +7641,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_discard[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]",
+      "signature": "pool_state_discard[T, effect E](state: PoolState[T], lease: Int, value: T, destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "takes",
         "value": "takes"
@@ -7650,7 +7650,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_ensure_min_size[T](state: PoolState[T], config: PoolConfig, create: Fn[Result[T, PoolError]]) -> PoolState[T]",
+      "signature": "pool_state_ensure_min_size[T, effect E](state: PoolState[T], config: PoolConfig, create: Fn() -> Result[T, PoolError] effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "takes"
       }
@@ -7658,7 +7658,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_maintain_idle[T](state: PoolState[T], config: PoolConfig, health_check: Fn[T, Bool], destroy: Fn[T, ()]) -> PoolState[T]",
+      "signature": "pool_state_maintain_idle[T, effect E](state: PoolState[T], config: PoolConfig, health_check: Fn(T) -> Bool effects { E }, destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "takes_if_result_kept"
       }
@@ -7671,7 +7671,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_reclaim[T](state: PoolState[T], lease: Int, destroy: Fn[T, ()]) -> PoolState[T]",
+      "signature": "pool_state_reclaim[T, effect E](state: PoolState[T], lease: Int, destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "takes"
       }
@@ -7679,7 +7679,7 @@
     {
       "module": "std.pool",
       "kind": "fn",
-      "signature": "pool_state_release[T](state: PoolState[T], lease: Int, value: T, destroy: Fn[T, ()]) -> PoolState[T]",
+      "signature": "pool_state_release[T, effect E](state: PoolState[T], lease: Int, value: T, destroy: Fn(T) -> () effects { E }) -> PoolState[T] effects { E }",
       "modes": {
         "state": "takes",
         "value": "takes"
@@ -8318,12 +8318,12 @@
     {
       "module": "std.retry",
       "kind": "fn",
-      "signature": "retry[T](config: RetryConfig, operation: Fn[Result[T, String]]) -> RetryResult[T] effects { time, rand }"
+      "signature": "retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E }"
     },
     {
       "module": "std.retry",
       "kind": "fn",
-      "signature": "with_timeout[T](timeout_ms: Int, operation: Fn[T]) -> Result[T, String] effects { time }"
+      "signature": "with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E }"
     },
     {
       "module": "std.retry",
@@ -10422,7 +10422,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "all[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool",
+      "signature": "all[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10430,7 +10430,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "any[T](v: Vec[T], predicate: Fn[T, Bool]) -> Bool",
+      "signature": "any[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Bool effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10464,7 +10464,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "count[T](v: Vec[T], predicate: Fn[T, Bool]) -> Int",
+      "signature": "count[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Int effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10480,7 +10480,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "filter_vec[T](v: Vec[T], predicate: Fn[T, Bool]) -> Vec[T]",
+      "signature": "filter_vec[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Vec[T] effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10488,7 +10488,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "find[T](v: Vec[T], predicate: Fn[T, Bool]) -> Option[T]",
+      "signature": "find[T, effect E](v: Vec[T], predicate: Fn(T) -> Bool effects { E }) -> Option[T] effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10504,7 +10504,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "fold_vec[T, S](v: Vec[T], init: S, reducer: Fn[S, T, S]) -> S",
+      "signature": "fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects { E }) -> S effects { E }",
       "modes": {
         "init": "takes",
         "v": "borrows"
@@ -10555,7 +10555,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "map_vec[T, U](v: Vec[T], mapper: Fn[T, U]) -> Vec[U]",
+      "signature": "map_vec[T, U, effect E](v: Vec[T], mapper: Fn(T) -> U effects { E }) -> Vec[U] effects { E }",
       "modes": {
         "v": "borrows"
       }
@@ -10563,7 +10563,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "merge_sorted[T](left: Vec[T], right: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]",
+      "signature": "merge_sorted[T, effect E](left: Vec[T], right: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
       "modes": {
         "left": "borrows",
         "right": "borrows"
@@ -10653,7 +10653,7 @@
     {
       "module": "std.vec",
       "kind": "fn",
-      "signature": "sort[T](v: Vec[T], less: Fn[T, T, Bool]) -> Vec[T]",
+      "signature": "sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E }",
       "modes": {
         "v": "takes_if_result_kept"
       }

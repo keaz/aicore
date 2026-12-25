@@ -1081,6 +1081,9 @@ fn validate_signature_type(
 ) -> anyhow::Result<()> {
     match &ty.kind {
         TypeKind::Unit => Ok(()),
+        TypeKind::WithEffects { result, .. } => {
+            validate_signature_type(spec, type_index, result, context)
+        }
         TypeKind::Hole => Err(single_synthesize_error(
             "invalid spec type",
             render_manual_synthesize_diagnostic(
@@ -1460,6 +1463,9 @@ fn visit_type_dependencies(
     stack: &mut BTreeSet<String>,
     ordered: &mut Vec<String>,
 ) -> anyhow::Result<()> {
+    if let TypeKind::WithEffects { result, .. } = &ty.kind {
+        return visit_type_dependencies(result, type_index, visited, stack, ordered);
+    }
     let TypeKind::Named { name, args } = &ty.kind else {
         return Ok(());
     };
@@ -1907,6 +1913,7 @@ fn default_value_for_type(
     match &ty.kind {
         TypeKind::Unit => Ok("()".to_string()),
         TypeKind::Hole => bail!("cannot synthesize value for type hole"),
+        TypeKind::WithEffects { .. } => bail!("cannot synthesize a function value"),
         TypeKind::DynTrait { trait_name } => {
             bail!("cannot synthesize value for dynamic trait type `{trait_name}`")
         }
@@ -2249,6 +2256,10 @@ fn render_type_expr(ty: &TypeExpr) -> String {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Hole => "_".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        TypeKind::WithEffects { result, .. } => render_type_expr(result),
+        TypeKind::Named { name, args } if name == "Fn" => {
+            crate::ast::function_type_text(args, render_type_expr)
+        }
         TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()

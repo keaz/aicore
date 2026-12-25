@@ -54,7 +54,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         return 0;
     };
 
-    let create_cb: Fn() -> Result[FakeConn, PoolError] = || -> Result[FakeConn, PoolError] {
+    let create_cb: Fn() -> Result[FakeConn, PoolError] effects { concurrency } = || -> Result[FakeConn, PoolError] {
         let prior = atomic_add(created, 1);
         Ok(FakeConn {
             id: prior + 1,

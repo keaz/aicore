@@ -233,7 +233,7 @@ fn delay_with_optional_jitter(delay_ms: Int, config: RetryConfig) -> Int effects
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn retry[T](config: RetryConfig, operation: Fn() -> Result[T, String]) -> RetryResult[T] effects { time, rand } {
+fn retry[T, effect E](config: RetryConfig, operation: Fn() -> Result[T, String] effects { E }) -> RetryResult[T] effects { time, rand, E } {
     let normalized = normalize_config(config);
     let started = monotonic_ms();
     let mut attempts = 0;
@@ -313,7 +313,7 @@ fn retry[T](config: RetryConfig, operation: Fn() -> Result[T, String]) -> RetryR
 ///
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
-fn with_timeout[T](timeout_ms: Int, operation: Fn() -> T) -> Result[T, String] effects { time } {
+fn with_timeout[T, effect E](timeout_ms: Int, operation: Fn() -> T effects { E }) -> Result[T, String] effects { time, E } {
     if timeout_ms <= 0 {
         Err("deadline exceeded")
     } else {

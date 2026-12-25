@@ -9,6 +9,7 @@ use super::*;
 
 /// A call of a trait method through a bound, with the types as the trait writes
 /// them.
+#[derive(Clone, Copy)]
 pub(super) struct BoundCall<'a> {
     /// `Trait::method`.
     pub(super) name: &'a str,
@@ -28,12 +29,14 @@ impl BoundCall<'_> {
 
 impl Checker<'_> {
     /// Checks the arguments of `call_expr` and gives their types. `bindings` has the
-    /// type arguments of the trait and gets those of the method.
+    /// type arguments of the trait and gets those of the method; `effects` learns what
+    /// the arguments need.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_bound_call_args(
         &mut self,
         call: &BoundCall,
         bindings: &mut BTreeMap<String, String>,
+        effects: &mut Option<EffectVariables>,
         args: &[ir::Expr],
         call_expr: &ir::Expr,
         locals: &mut BTreeMap<String, String>,
@@ -55,11 +58,18 @@ impl Checker<'_> {
                 bindings.entry(name).or_insert(ty);
             }
         }
+        let mut items = self.item_bounds_of(call.method);
         let mut types = Vec::with_capacity(args.len());
         let mut findings = Vec::with_capacity(args.len());
         for (index, arg) in args.iter().enumerate() {
             let param = call.params.get(index + 1);
-            let expected = param.map(|param| self.applied_type(param, bindings, call.names));
+            let expected = param.map(|param| {
+                let param = self.applied_type(param, bindings, call.names);
+                match effects {
+                    Some(effects) => effects.hint(&param),
+                    None => param,
+                }
+            });
             let start = self.findings_so_far();
             let found = self.check_expr_with_expected(
                 arg,
@@ -72,6 +82,10 @@ impl Checker<'_> {
             findings.push((start, self.findings_so_far()));
             if let Some(param) = param.filter(|_| call.is_generic()) {
                 self.infer_from_argument(param, &found, call, bindings);
+            }
+            if let (Some(param), Some(effects)) = (param, effects.as_mut()) {
+                self.learn_effects(effects, param, &found, arg.span);
+                self.learn_from_items(effects, &items, call.names, bindings, call_expr.span);
             }
             types.push(found);
         }
@@ -95,9 +109,13 @@ impl Checker<'_> {
             let Some(param) = call.params.get(index + 1) else {
                 continue;
             };
-            let expected = self.applied_type(param, bindings, call.names);
+            let mut expected = self.applied_type(param, bindings, call.names);
             if !contains_unresolved_type(&types[index]) || contains_unresolved_type(&expected) {
                 continue;
+            }
+            if let Some(effects) = effects.as_mut() {
+                effects.forget(arg.span);
+                expected = effects.fill(&expected);
             }
             let ((first, _, failed_before), (last, _, failed_after)) = findings[index];
             self.diagnostics.drain(first..last);
@@ -111,6 +129,10 @@ impl Checker<'_> {
                 Some(&expected),
             );
             self.infer_from_argument(param, &found, call, bindings);
+            if let Some(effects) = effects.as_mut() {
+                self.learn_effects(effects, param, &found, arg.span);
+                self.learn_from_items(effects, &items, call.names, bindings, call_expr.span);
+            }
             types[index] = found;
         }
         let params: Vec<_> = (0..args.len()).map(|index| Some(index + 1)).collect();
@@ -123,8 +145,15 @@ impl Checker<'_> {
             call.params,
         );
         self.check_generic_bounds(&call.method.generic_bounds, bindings, call_expr.span);
-        let items = self.item_bounds_of(call.method);
-        self.check_item_bounds(&items, bindings, call_expr.span);
+        if let Some(effects) = effects {
+            effects.fill_items(&mut items);
+        }
+        if !effects
+            .as_ref()
+            .is_some_and(EffectVariables::has_contradiction)
+        {
+            self.check_item_bounds(&items, bindings, call_expr.span);
+        }
         self.note_open_bound_call(call, bindings, args, &types, call_expr, locals);
         types
     }

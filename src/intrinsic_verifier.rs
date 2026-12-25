@@ -316,6 +316,8 @@ fn render_type(ty: &ast::TypeExpr) -> String {
         TypeKind::Unit => "()".to_string(),
         TypeKind::Hole => "_".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
+        // The run time calls a function without knowing its effects.
+        TypeKind::WithEffects { result, .. } => render_type(result),
         TypeKind::Named { name, args } => {
             if args.is_empty() {
                 name.clone()

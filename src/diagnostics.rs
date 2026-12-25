@@ -157,13 +157,18 @@ pub struct Diagnostic {
     pub reasoning: Option<Box<DiagnosticReasoning>>,
 }
 
+/// A text for the reader, with the types and the names of the program as it writes them.
+fn shown_text(text: String) -> String {
+    crate::fn_effects::in_source_form(shown_string(text))
+}
+
 impl Diagnostic {
     pub fn error(code: &str, message: impl Into<String>, file: &str, span: Span) -> Self {
         crate::diagnostic_codes::assert_registered(code);
         let mut diagnostic = Self {
             code: code.to_string(),
             severity: Severity::Error,
-            message: shown_string(message.into()),
+            message: shown_text(message.into()),
             spans: vec![DiagnosticSpan {
                 file: file.to_string(),
                 start: span.start,
@@ -184,7 +189,7 @@ impl Diagnostic {
         let mut diagnostic = Self {
             code: code.to_string(),
             severity: Severity::Warning,
-            message: shown_string(message.into()),
+            message: shown_text(message.into()),
             spans: vec![DiagnosticSpan {
                 file: file.to_string(),
                 start: span.start,
@@ -202,20 +207,20 @@ impl Diagnostic {
 
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         if let Some(first) = self.spans.first_mut() {
-            first.label = Some(shown_string(label.into()));
+            first.label = Some(shown_text(label.into()));
         }
         self.refresh_reasoning();
         self
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
-        self.help.push(shown_string(help.into()));
+        self.help.push(shown_text(help.into()));
         self.refresh_reasoning();
         self
     }
 
     pub fn with_fix(mut self, mut fix: SuggestedFix) -> Self {
-        fix.message = shown_string(fix.message);
+        fix.message = shown_text(fix.message);
         fix.replacement = (fix.replacement).map(|text| written(&text).into_owned());
         self.suggested_fixes.push(fix);
         self.refresh_reasoning();
