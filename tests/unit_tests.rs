@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
 use std::{collections::BTreeSet, path::PathBuf};
 
 use aicore::codegen::emit_llvm;
@@ -16,6 +15,8 @@ use aicore::typecheck::check;
 use aicore::{driver::has_errors, driver::run_frontend};
 use tempfile::tempdir;
 
+mod support;
+
 fn lower(source: &str) -> aicore::ir::Program {
     let (program, diags) = parse(source, "unit.aic");
     assert!(diags.is_empty(), "parse diagnostics: {diags:#?}");
@@ -28,36 +29,6 @@ fn symbol_ids(ir: &aicore::ir::Program) -> Vec<u32> {
 
 fn type_ids(ir: &aicore::ir::Program) -> Vec<u32> {
     ir.types.iter().map(|t| t.id.0).collect()
-}
-
-fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .expect("env lock")
-}
-
-struct ScopedEnvVar {
-    name: &'static str,
-    previous: Option<String>,
-}
-
-impl ScopedEnvVar {
-    fn set(name: &'static str, value: String) -> Self {
-        let previous = std::env::var(name).ok();
-        std::env::set_var(name, value);
-        Self { name, previous }
-    }
-}
-
-impl Drop for ScopedEnvVar {
-    fn drop(&mut self) {
-        if let Some(value) = &self.previous {
-            std::env::set_var(self.name, value);
-        } else {
-            std::env::remove_var(self.name);
-        }
-    }
 }
 
 fn protocol_replay_tests_enabled() -> bool {
@@ -8222,8 +8193,6 @@ pub fn broken(x: Int) -> Int ensures false {
 
 #[test]
 fn unit_std_modules_can_be_resolved_from_global_std_root() {
-    let _env_guard = env_lock();
-
     let dir = tempdir().expect("tempdir");
     let std_root = dir.path().join("global-std");
     let root = dir.path().join("project");
@@ -8253,16 +8222,18 @@ fn main() -> Int {
     )
     .expect("write main");
 
-    let _std_root_override = ScopedEnvVar::set(
-        ENV_AIC_STD_ROOT,
-        std_root.join("std").to_string_lossy().to_string(),
-    );
-    let out = run_frontend(&root.join("src/main.aic")).expect("frontend");
-
+    // Its own process, because a change of the variable here would reach the other tests.
+    let output = std::process::Command::new(support::aic())
+        .arg("check")
+        .arg(root.join("src/main.aic"))
+        .env(ENV_AIC_STD_ROOT, std_root.join("std"))
+        .output()
+        .expect("run aic check");
     assert!(
-        !has_errors(&out.diagnostics),
-        "diagnostics={:#?}",
-        out.diagnostics
+        output.status.success(),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
