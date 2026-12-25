@@ -195,6 +195,12 @@ fn search<'t>(target: &'t Target<'t>, func: &'t ir::Function) -> anyhow::Result<
     searched(target, Subject::Function(func), params.collect())
 }
 
+/// `ty` has the form that the compiler uses, such as `Fn[Int, Int]`.
+fn no_value_of(ty: &str) -> anyhow::Error {
+    let ty = crate::formatter::format_type_repr(ty);
+    anyhow!("`aic testgen` cannot make a value of the type `{ty}`")
+}
+
 fn searched<'t>(
     target: &'t Target<'t>,
     subject: Subject<'t>,
@@ -204,7 +210,7 @@ fn searched<'t>(
     let mut search = Search::new(program, subject, params, &target.type_args, target.seed);
     search.run().map_err(|ty| match ty.as_str() {
         "" => anyhow!("`aic testgen` does not know the type of an argument"),
-        ty => anyhow!("`aic testgen` cannot make a value of the type `{ty}`"),
+        ty => no_value_of(ty),
     })?;
     Ok(search)
 }
@@ -615,7 +621,7 @@ pub(super) fn enum_suite<'t>(
     let mut tests = Vec::new();
     for (index, (variant, _)) in variants.iter().enumerate() {
         let value = variant_of(&target.program, &full_name, index, target.seed, variant, 0)
-            .map_err(|ty| anyhow!("`aic testgen` cannot make a value of the type `{ty}`"))?;
+            .map_err(|ty| no_value_of(&ty))?;
         let arms = variants
             .iter()
             .enumerate()

@@ -4,6 +4,7 @@
 //! `Both(3, n)` the literal gets the type of `n`. The order in which the parts are
 //! written does not matter.
 
+use super::fn_effects::Holders;
 use super::*;
 
 /// A field of a struct literal, or a part of the payload of a variant.
@@ -26,11 +27,12 @@ impl Checker<'_> {
     /// Checks `parts` and adds the types that they give to `generics` to
     /// `bindings`. A part whose type stays open (`[]`, `None()`) is checked again
     /// when the others have said it. A struct literal leaves the report of an open
-    /// type to its parts; a variant reports it itself (`is_variant`).
+    /// type to its parts; a variant reports it itself (`is_variant`). The result has the
+    /// parts that decide the effects of `generics` too.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn check_generic_parts(
+    pub(super) fn check_generic_parts<'e>(
         &mut self,
-        parts: &[GenericPart],
+        parts: &'e [GenericPart<'e>],
         is_variant: bool,
         generics: &BTreeSet<String>,
         bindings: &mut BTreeMap<String, String>,
@@ -38,7 +40,8 @@ impl Checker<'_> {
         allowed_effects: &BTreeSet<String>,
         ctx: &mut ExprContext,
         contract_mode: bool,
-    ) -> Vec<CheckedPart> {
+    ) -> (Vec<CheckedPart>, Holders<'e>) {
+        let written = bindings.clone();
         let mut checked = vec![CheckedPart::default(); parts.len()];
         let mut findings = vec![(0..0, 0); parts.len()];
         let order = number_literals::argument_order(parts.iter().map(|part| part.value));
@@ -80,8 +83,12 @@ impl Checker<'_> {
                 ty,
             };
         }
-        checked
+        let values = parts.iter().zip(&checked);
+        let values = values.map(|(part, it)| (part.value, part.declared.as_str(), it.ty.clone()));
+        let holders = self.keep_inner_effects(values, &written, bindings);
+        (checked, holders)
     }
+
     /// The type of a part in the payload of its variant: the declared one when the
     /// value `found` widens to it, becomes a trait object, or is a function with fewer
     /// effects, as an argument does.

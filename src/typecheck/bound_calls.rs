@@ -5,6 +5,7 @@
 //! that the code around the call expects say what `U` is, as for a call of a
 //! generic function.
 
+use super::fn_effects::Holders;
 use super::*;
 
 /// A call of a trait method through a bound, with the types as the trait writes
@@ -28,23 +29,25 @@ impl BoundCall<'_> {
 }
 
 impl Checker<'_> {
-    /// Checks the arguments of `call_expr` and gives their types. `bindings` has the
+    /// Checks the arguments of `call_expr` and gives their types, with the ones that
+    /// decide the effects of type parameters. `bindings` has the
     /// type arguments of the trait and gets those of the method; `effects` learns what
     /// the arguments need.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn check_bound_call_args(
+    pub(super) fn check_bound_call_args<'e>(
         &mut self,
-        call: &BoundCall,
+        call: &BoundCall<'e>,
         bindings: &mut BTreeMap<String, String>,
         effects: &mut Option<EffectVariables>,
-        args: &[ir::Expr],
+        args: &'e [ir::Expr],
         call_expr: &ir::Expr,
         locals: &mut BTreeMap<String, String>,
         allowed_effects: &BTreeSet<String>,
         ctx: &mut ExprContext,
         contract_mode: bool,
         expected_ty: Option<&str>,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Holders<'e>) {
+        let written = bindings.clone();
         if let Some(expected) = expected_ty.filter(|_| call.is_generic()) {
             // An argument can have the type that implements the trait of a `dyn`.
             let expected = self.normalize_type(expected);
@@ -90,7 +93,7 @@ impl Checker<'_> {
             types.push(found);
         }
         if !call.is_generic() {
-            return types;
+            return (types, Holders::new());
         }
         if let Some(expected) = expected_ty {
             let mut expected = self.normalize_type(expected);
@@ -135,6 +138,9 @@ impl Checker<'_> {
             }
             types[index] = found;
         }
+        let values = args.iter().zip(call.params.iter().skip(1)).zip(&types);
+        let values = values.map(|((arg, param), ty)| (arg, param.as_str(), ty.clone()));
+        let holders = self.keep_inner_effects(values, &written, bindings);
         let params: Vec<_> = (0..args.len()).map(|index| Some(index + 1)).collect();
         self.record_generic_argument_hints(
             call.names,
@@ -155,7 +161,7 @@ impl Checker<'_> {
             self.check_item_bounds(&items, bindings, call_expr.span);
         }
         self.note_open_bound_call(call, bindings, args, &types, call_expr, locals);
-        types
+        (types, holders)
     }
 
     fn infer_from_argument(

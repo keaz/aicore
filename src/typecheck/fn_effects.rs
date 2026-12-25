@@ -104,6 +104,41 @@ pub(super) fn keep_effects(
     }
 }
 
+/// The arguments that decide the effects of the type parameters, with the types of
+/// their parameters: `v: Vec[T]` for `T`. See [`Checker::keep_inner_effects`].
+pub(super) type Holders<'e> = BTreeMap<String, (&'e ir::Expr, String)>;
+
+/// Collects the types that stand for the type parameters `generics` inside of `found`.
+fn inner_types(
+    declared: &str,
+    found: &str,
+    generics: &BTreeMap<String, String>,
+    is_inside: bool,
+    types: &mut Vec<(String, String)>,
+) {
+    if generics.contains_key(declared) {
+        if is_inside && !contains_unresolved_type(found) {
+            types.push((declared.to_string(), found.to_string()));
+        }
+        return;
+    }
+    let (declared, found) = (split_result(declared).0, split_result(found).0);
+    let base = base_type_name(declared);
+    let args = extract_generic_args(declared).zip(extract_generic_args(found));
+    let args = args.filter(|(left, right)| left.len() == right.len());
+    if base != base_type_name(found) {
+        return;
+    }
+    for (declared, found) in args
+        .into_iter()
+        .flat_map(|(left, right)| left.into_iter().zip(right))
+    {
+        // A function behind a `&` can have fewer effects, as the function itself.
+        let is_inside = is_inside || base != "Ref";
+        inner_types(&declared, &found, generics, is_inside, types);
+    }
+}
+
 pub(super) fn erase_in_place(ty: &mut String) {
     if let Cow::Owned(new) = erase(ty) {
         *ty = new;
@@ -500,6 +535,67 @@ impl Checker<'_> {
             && self.type_argument_compatible(&expected_ret, &found_ret)
             && effects_fit(&effects_of(expected), &effects_of(found), place);
         Some(fit)
+    }
+
+    /// Gives a type parameter the effects that it has inside of the type of a value:
+    /// with `v: Vec[Fn() -> Int]`, `T` is `Fn() -> Int` in `vec.push(v, f)`, also when
+    /// `f` has effects. The inference adds the effects of all values. `values` are the
+    /// arguments with the types of their parameters and their own; `written` has the
+    /// type arguments that are fixed.
+    pub(super) fn keep_inner_effects<'e, 'd>(
+        &self,
+        values: impl IntoIterator<Item = (&'e ir::Expr, &'d str, String)>,
+        written: &BTreeMap<String, String>,
+        bindings: &mut BTreeMap<String, String>,
+    ) -> Holders<'e> {
+        let mut holders = Holders::new();
+        if !bindings.values().any(|ty| has_effects(ty)) {
+            return holders;
+        }
+        keep_effects(written, bindings);
+        for (value, declared, found) in values {
+            let mut types = Vec::new();
+            let (param, found) = (
+                self.normalize_declared(declared),
+                self.normalize_type(&found),
+            );
+            inner_types(&param, &found, bindings, false, &mut types);
+            for (generic, ty) in types {
+                let bound = bindings.get_mut(&generic).filter(|bound| {
+                    has_effects(bound)
+                        && !written.contains_key(&generic)
+                        && !holders.contains_key(&generic)
+                        && erase(bound) == erase(&ty)
+                });
+                if let Some(bound) = bound {
+                    *bound = ty;
+                    holders.insert(generic, (value, declared.to_string()));
+                }
+            }
+        }
+        holders
+    }
+
+    /// The place to name when a value of the type `found` does not fit the type parameter
+    /// `param`, because another value decides the effects of it.
+    pub(super) fn holder_place<'e>(
+        &self,
+        holders: &Holders<'e>,
+        param: &str,
+        found: &str,
+        bindings: &BTreeMap<String, String>,
+        generics: &BTreeSet<String>,
+    ) -> Option<Declared<'e>> {
+        let (value, declared) = holders.get(param)?;
+        let (bound, found) = (bindings.get(param)?, self.normalize_type(found));
+        let ty = match is_function(bound) {
+            true => with_effects(bound, &(&effects_of(bound) | &effects_of(&found))),
+            false => found,
+        };
+        let mut wider = bindings.clone();
+        wider.insert(param.to_string(), ty);
+        let ty = self.applied_type(declared, &wider, generics);
+        Some(Declared::Holder { value, ty })
     }
 
     /// `E2017`: two arguments of the call at `span` need different effects of one

@@ -260,6 +260,152 @@ fn an_effect_mismatch_says_where_to_allow_the_effects() {
 }
 
 #[test]
+fn a_collection_decides_which_effects_its_functions_have() {
+    // One error, at the function: the type of the collection stays as it is.
+    let one_error = |code: &str| {
+        let found = diagnostics(&format!(
+            "import std.map;\nimport std.option;\n{PRELUDE}{code}\n"
+        ));
+        let mut found: Vec<_> = found.into_iter().filter(Diagnostic::is_error).collect();
+        assert_eq!(found.len(), 1, "{code}: {found:#?}");
+        found.remove(0)
+    };
+    for (code, message, ty) in [
+        (
+            "fn f() -> Int { let mut v: Vec[Fn(Int) -> Int] = []; v = vec.push(v, shout); 0 }",
+            "argument 2 to 'vec.push'",
+            "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "fn f(v: Vec[Fn(Int) -> Int]) -> Vec[Fn(Int) -> Int] { v.push(shout) }",
+            "argument 2 to 'vec.push'",
+            "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "fn f(m: Map[String, Fn(Int) -> Int]) -> Map[String, Fn(Int) -> Int] { map.insert(m, \"a\", shout) }",
+            "argument 3 to 'map.insert'",
+            "'m' have the effects of its type: declare it as `Map[String, Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "struct Jobs { all: Vec[Fn(Int) -> Int] } fn f(j: Jobs) -> Jobs { Jobs { all: j.all.push(shout) } }",
+            "argument 2 to 'vec.push'",
+            "'j.all' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "fn f(v: Vec[Option[Fn(Int) -> Int]]) -> Int { v.push(Some(shout)).len }",
+            "argument 2 to 'vec.push'",
+            "'v' have the effects of its type: declare it as `Vec[Option[Fn(Int) -> Int effects { io }]]`",
+        ),
+        (
+            "fn first[T](x: T, v: Vec[T]) -> T { x } fn f(v: Vec[Fn(Int) -> Int]) -> Int { first(shout, v)(1) }",
+            "argument 1 to 'first'",
+            "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "struct Pair[T] { all: Vec[T], one: T } fn f(v: Vec[Fn(Int) -> Int]) -> Int { let p = Pair { one: shout, all: v }; 0 }",
+            "field 'Pair.one'",
+            "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+        (
+            "enum Both[T] { Pair(Vec[T], T) } fn f(v: Vec[Fn(Int) -> Int]) -> Int { let p = Pair(v, shout); 0 }",
+            "variant 'Pair'",
+            "'v' have the effects of its type: declare it as `Vec[Fn(Int) -> Int effects { io }]`",
+        ),
+    ] {
+        let found = one_error(code);
+        assert_eq!(found.code, "E2016", "{code}: {found:#?}");
+        assert!(found.message.starts_with(message), "{code}: {found:#?}");
+        let help = format!("all functions in {ty}");
+        assert_eq!(found.help, [help], "{code}");
+    }
+    assert_codes(
+        "ok: fn f(v: Vec[Hook]) -> Vec[Hook] { vec.push(vec.push(v, plain), |x| x) }
+        ok: fn first[T](x: T, v: Vec[T]) -> T { x } fn f(v: Vec[Hook]) -> Hook { first(plain, v) }",
+    );
+}
+
+#[test]
+fn the_trait_decides_which_effects_the_functions_of_its_methods_have() {
+    // `add` has a type parameter of its own, and `Item` is the one of the trait.
+    let traits = "trait Sink[S, Item] { fn add[U](self: S, item: Item, more: U) -> S; }
+        trait JobSink[S]: Sink[S, Fn(Int) -> Int];
+        fn put[P: JobSink](sink: P) -> P";
+    assert_eq!(
+        errors(&format!("{traits} {{ sink.add(plain, 1) }}")),
+        [""; 0]
+    );
+    let found = errors(&format!("{traits} {{ sink.add(shout, 1) }}"));
+    let expected = "E2016 argument 1 to 'Sink::add' expected 'Fn(Int) -> Int', found 'Fn(Int) -> Int effects { io }'";
+    assert_eq!(found, [expected]);
+}
+
+#[test]
+fn a_function_with_effects_has_no_json_form() {
+    let json = |code: &str| {
+        let found = diagnostics(&format!("import std.json;\n{PRELUDE}{code}\n"));
+        let found = found.into_iter().filter(Diagnostic::is_error);
+        found.flat_map(|it| it.help).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        json("#[derive(Serialize)] struct Job { run: Hook }"),
+        ["'Fn(Int) -> Int effects { io }' has no `Serialize`, because a function is code"]
+    );
+    assert_eq!(
+        json("fn f(h: Hook) -> Bool { let text = json.encode(h); true }"),
+        ["'Fn(Int) -> Int effects { io }' has no JSON form, because a function is code"]
+    );
+}
+
+#[test]
+fn fixes_write_the_effects_into_the_type_of_a_collection() {
+    let source = "import std.fs;
+import std.io;
+import std.map;
+import std.vec;
+fn print() -> Int effects { io } capabilities { io } { print_int(1); 1 }
+fn look() -> Int effects { fs } capabilities { fs } { if exists(\"x\") { 1 } else { 0 } }
+fn quiet() -> Int { 1 }
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let mut jobs: Vec[Fn() -> Int] = [quiet];
+    jobs = vec.push(jobs, print);
+    jobs = jobs.push(look);
+    let mut named: Map[String, Fn() -> Int] = map.new_map();
+    named = map.insert(named, \"a\", print);
+    let list: Vec[Fn() -> Int] = [quiet, print];
+    let mut sum = 0;
+    for job in jobs { sum += job(); }
+    for job in list { sum += job(); }
+    sum + map.size(named) - 5
+}
+";
+    let (_dir, file) = write_program(source);
+    let output = aic(&["diag", "apply-fixes"], &file);
+    assert!(output.status.success(), "{output:?}");
+    let fixed = std::fs::read_to_string(&file).expect("read the fixed program");
+    for line in [
+        "let mut jobs: Vec[Fn() -> Int effects { fs, io }] = [quiet];",
+        "let mut named: Map[String, Fn() -> Int effects { io }] = map.new_map();",
+        "let list: Vec[Fn() -> Int effects { io }] = [quiet, print];",
+    ] {
+        assert!(fixed.contains(line), "{line}: {fixed}");
+    }
+    let output = aic(&["run"], &file);
+    assert!(output.status.success(), "{output:?}\n{fixed}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n1\n");
+    // Another variable has the name too, so the place is not clear.
+    let found = diagnostics(&format!(
+        "{PRELUDE}fn f(all: Vec[Fn(Int) -> Int]) -> Int {{
+            let g = |v: Vec[Fn(Int) -> Int]| vec.push(v, shout);
+            let v: Vec[Fn(Int) -> Int] = [plain];
+            g(all).len + v.len
+        }}\n"
+    ));
+    let found: Vec<_> = found.iter().filter(|it| it.code == "E2016").collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].suggested_fixes.is_empty(), "{found:#?}");
+}
+
+#[test]
 fn fixes_write_the_effects_into_the_type_and_then_into_the_clause() {
     let source = "import std.fs;
 import std.io;

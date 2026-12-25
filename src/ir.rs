@@ -1170,6 +1170,23 @@ pub fn blocks_of_mut(expr: &mut Expr) -> Vec<&mut Block> {
     }
 }
 
+/// Like [`blocks_of_mut`].
+pub fn blocks_of(expr: &Expr) -> Vec<&Block> {
+    match &expr.kind {
+        ExprKind::Closure { body, .. }
+        | ExprKind::Loop { body, .. }
+        | ExprKind::While { body, .. }
+        | ExprKind::UnsafeBlock { block: body }
+        | ExprKind::Block { block: body } => vec![body],
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => vec![then_block, else_block],
+        _ => Vec::new(),
+    }
+}
+
 /// Calls `f` on the expressions of `block` and on all in them, parents before
 /// children.
 pub fn visit_block_mut(block: &mut Block, f: &mut dyn FnMut(&mut Expr)) {

@@ -498,7 +498,15 @@ fn render_type(ty: &TypeExpr) -> String {
         TypeKind::Unit => "()".to_string(),
         TypeKind::DynTrait { trait_name } => format!("dyn {trait_name}"),
         TypeKind::Named { name, args } if name == "Fn" => {
-            crate::ast::function_type_text(args, render_type)
+            let mut args = args.clone();
+            // As in the clause of a function, the order of the effects changes nothing.
+            if let Some(TypeKind::WithEffects { effects, .. }) =
+                args.last_mut().map(|last| &mut last.kind)
+            {
+                effects.sort_by(|a, b| a.name.cmp(&b.name));
+                effects.dedup_by(|a, b| a.name == b.name);
+            }
+            crate::ast::function_type_text(&args, render_type)
         }
         TypeKind::Named { name, args } => {
             if args.is_empty() {

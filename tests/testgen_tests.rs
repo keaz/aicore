@@ -756,7 +756,7 @@ fn main() -> Int { 0 }
             Boundary,
             "function call",
             None,
-            "cannot make a value of the type",
+            "cannot make a value of the type `Fn(Int) -> Int`",
         ),
         (Boundary, "function later", None, "`async`"),
         (Boundary, "function getpid", None, "has no body"),

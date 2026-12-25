@@ -478,6 +478,39 @@ impl Stack[Int] { fn total(self) -> Float64 { 0.0 } }
     }
 
     #[test]
+    fn the_effects_in_a_function_type_are_a_part_of_it() {
+        assert_changes(
+            r#"
+struct Jobs { left: Int }
+fn each(f: Fn(Int) -> Int) -> () { () }
+fn make() -> Fn() -> Int { || -> Int { 1 } }
+fn order(f: Fn(Int) -> Int effects { io, fs }) -> () { () }
+fn run[T](f: Fn(T) -> T, x: T) -> T { x }
+impl Jobs { fn walk(self, f: Fn() -> Int effects { io }) -> () { () } }
+impl Iterator[Jobs] { type Item = Fn() -> Int; }
+"#,
+            r#"
+struct Jobs { left: Int }
+fn each(f: Fn(Int) -> Int effects { io }) -> () { () }
+fn make() -> (Fn() -> Int effects { io }) { || -> Int { 1 } }
+fn order(f: Fn(Int) -> Int effects { fs, io }) -> () { () }
+fn run[T, effect E](f: Fn(T) -> T effects { E }, x: T) -> T effects { E } { x }
+impl Jobs { fn walk(self, f: Fn() -> Int) -> () { () } }
+impl Iterator[Jobs] { type Item = Fn() -> Int effects { io }; }
+"#,
+            &[
+                ("type_changed", "Iterator[Jobs]::Item", true),
+                ("params_changed", "Jobs::walk", true),
+                ("params_changed", "each", true),
+                ("return_changed", "make", true),
+                ("generics_changed", "run", true),
+                ("params_changed", "run", true),
+                ("effects_changed", "run", true),
+            ],
+        );
+    }
+
+    #[test]
     fn a_change_of_a_trait_counts_for_its_callers_and_its_impls() {
         assert_changes(
             r#"

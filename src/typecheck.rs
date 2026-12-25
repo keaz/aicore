@@ -51,7 +51,7 @@ use bound_calls::BoundCall;
 pub(crate) use core_traits::impl_type_key;
 use effect_mismatch::Declared;
 use effect_names::with_clause_fix;
-use fn_effects::{effects_of, EffectVariables, Effects, Place};
+use fn_effects::{effects_of, EffectVariables, Effects, Holders, Place};
 use for_loops::LoopStart;
 use generic_parts::GenericPart;
 pub use trait_methods::MethodImpls;
@@ -9052,6 +9052,21 @@ impl<'a> Checker<'a> {
                         }
                     }
 
+                    let with_param = |(index, arg): (usize, _)| {
+                        let param = arg_to_param.get(index).copied().flatten();
+                        let param = param.and_then(|index| sig.params.get(index))?;
+                        Some((arg, String::as_str(param), arg_types[index].clone()))
+                    };
+                    let mut holders = Holders::new();
+                    // `[f, g]` has the effects of all elements: nothing decides them before.
+                    if !is_list {
+                        holders = self.keep_inner_effects(
+                            args.iter().enumerate().filter_map(with_param),
+                            &written_bindings,
+                            &mut generic_bindings,
+                        );
+                    }
+
                     // `E2017` stands for the arguments whose effects do not fit.
                     let mut has_contradiction = false;
                     if let Some(variables) = effect_variables {
@@ -9215,14 +9230,21 @@ impl<'a> Checker<'a> {
                             && !(has_contradiction
                                 && self.only_effects_differ(expected, &observed_ty))
                         {
+                            let holder = self.holder_place(
+                                &holders,
+                                &sig.params[param_idx],
+                                &observed_ty,
+                                &generic_bindings,
+                                &generic_set,
+                            );
                             self.push_type_mismatch_at(
                                 expected,
                                 &observed_ty,
-                                &Declared::Param {
+                                &holder.unwrap_or(Declared::Param {
                                     callee: &rendered_path,
                                     function: sig.symbol,
                                     index: param_idx,
-                                },
+                                }),
                                 Diagnostic::error(
                                     "E1214",
                                     if is_list {
@@ -9685,7 +9707,7 @@ impl<'a> Checker<'a> {
                                     .collect();
                                 let context = contextual_bindings.as_ref();
                                 let mut known = context.unwrap_or(&generic_bindings).clone();
-                                let checked = self.check_generic_parts(
+                                let (checked, holders) = self.check_generic_parts(
                                     &parts,
                                     true,
                                     &generic_set,
@@ -9696,16 +9718,43 @@ impl<'a> Checker<'a> {
                                     contract_mode,
                                 );
                                 let mut items = Vec::new();
-                                for (part, checked) in parts.into_iter().zip(checked) {
+                                for (part, mut checked) in parts.iter().zip(checked) {
+                                    if let Some(holder) = self.holder_place(
+                                        &holders,
+                                        &part.declared,
+                                        &checked.ty,
+                                        &known,
+                                        &generic_set,
+                                    ) {
+                                        let expected = known[&part.declared].clone();
+                                        if self.only_effects_differ(&expected, &checked.ty) {
+                                            let error = Diagnostic::error(
+                                                "E1216",
+                                                format!(
+                                                    "variant '{name}' payload type mismatch: expected '{expected}', found '{}'",
+                                                    checked.ty
+                                                ),
+                                                self.file,
+                                                part.value.span,
+                                            );
+                                            self.push_type_mismatch_at(
+                                                &expected,
+                                                &checked.ty,
+                                                &holder,
+                                                error,
+                                            );
+                                            checked.ty = expected;
+                                        }
+                                    }
                                     let ty = self.type_in_payload(
-                                        &part,
+                                        part,
                                         checked.ty,
                                         &generic_set,
                                         &known,
                                     );
                                     items.push(ty);
                                     if checked.has_failed {
-                                        failed_parts.push(part.declared);
+                                        failed_parts.push(part.declared.clone());
                                     }
                                 }
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
@@ -11173,7 +11222,7 @@ impl<'a> Checker<'a> {
                     parts.push(GenericPart { value, declared });
                 }
 
-                let checked = self.check_generic_parts(
+                let (checked, holders) = self.check_generic_parts(
                     &parts,
                     false,
                     &generic_set,
@@ -11183,21 +11232,28 @@ impl<'a> Checker<'a> {
                     ctx,
                     contract_mode,
                 );
-                for ((field_name, part), checked) in names.into_iter().zip(parts).zip(checked) {
-                    let (value, expected_ty, found_ty) = (part.value, part.declared, checked.ty);
-                    if contains_unresolved_type(&expected_ty) {
+                for ((field_name, part), checked) in names.into_iter().zip(&parts).zip(checked) {
+                    let (value, expected_ty, found_ty) = (part.value, &part.declared, checked.ty);
+                    if contains_unresolved_type(expected_ty) {
                         self.observe_struct_field_hole(name, field_name, &found_ty);
                     }
                     let expected_inst =
-                        self.applied_type(&expected_ty, &generic_bindings, &generic_set);
+                        self.applied_type(expected_ty, &generic_bindings, &generic_set);
                     if !checked.fits || !self.types_compatible(&expected_inst, &found_ty) {
+                        let holder = self.holder_place(
+                            &holders,
+                            expected_ty,
+                            &found_ty,
+                            &generic_bindings,
+                            &generic_set,
+                        );
                         self.push_type_mismatch_at(
                             &expected_inst,
                             &found_ty,
-                            &Declared::Field {
+                            &holder.unwrap_or(Declared::Field {
                                 owner: name,
                                 name: field_name,
-                            },
+                            }),
                             Diagnostic::error(
                                 "E1226",
                                 format!(
@@ -11987,7 +12043,7 @@ impl<'a> Checker<'a> {
             };
             let mut effect_variables =
                 EffectVariables::of(&declared, &self.item_bounds_of(&method_sig));
-            let arg_types = self.check_bound_call_args(
+            let (arg_types, holders) = self.check_bound_call_args(
                 &call,
                 &mut type_bindings,
                 &mut effect_variables,
@@ -12048,14 +12104,21 @@ impl<'a> Checker<'a> {
                     if !self.argument_type_compatible(expected, found, arg)
                         && !(has_contradiction && self.only_effects_differ(expected, found))
                     {
+                        let holder = self.holder_place(
+                            &holders,
+                            &declared[idx + 1],
+                            found,
+                            &type_bindings,
+                            &generic_params,
+                        );
                         self.push_type_mismatch_at(
                             expected,
                             found,
-                            &Declared::Param {
+                            &holder.unwrap_or(Declared::Param {
                                 callee: &rendered,
                                 function: Some(method_sig.symbol),
                                 index: idx + 1,
-                            },
+                            }),
                             Diagnostic::error(
                                 "E1214",
                                 format!(
