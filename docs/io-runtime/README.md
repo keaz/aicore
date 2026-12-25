@@ -8,7 +8,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 
 | Module | Effects | Primary capabilities | Typical failure model |
 |---|---|---|---|
-| `std.fs` | `fs` | text/byte read-write, file handles, directories, symlinks, readonly flags, metadata, temp paths | `FsError` |
+| `std.fs` | `fs` | text/byte read-write, file handles, directories, symlinks, readonly flags, metadata, temp paths, one directory as a value (`Dir`) | `FsError` |
 | `std.env` | `env` (+`fs` for cwd/home/temp_dir) | env get/set/remove, args snapshot, host metadata, working directory | `EnvError` |
 | `std.path` | none | path join/base/dir/ext/absolute checks | pure return values |
 | `std.proc` | `proc`, `env` | spawn/wait/kill/is_running/current_pid, run/run_with/run_timeout, pipe/pipe_chain | `ProcError` + exit status |

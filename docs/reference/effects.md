@@ -114,6 +114,42 @@ fn main() -> Int { 0 }
 
 **The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. Use `aic run --sandbox-config` for code that you do not trust.
 
+### A directory as a value
+
+`Dir` and `ReadDir` of `std.fs` are open directories. **A function with a `Dir` can use the files below this directory and no others**, so it needs no `capabilities { fs }`. A `ReadDir` has no method that writes (`E1228`).
+
+```aic
+import std.fs;
+
+fn save(data: Dir, text: String) -> Result[Bool, FsError] effects { fs } {
+    data.create_dir("notes")?;
+    data.write_text("notes/today.txt", text)
+}
+
+fn load(data: ReadDir, name: String) -> Result[String, FsError] effects { fs } {
+    data.read_text(name)
+}
+
+fn main() -> Int effects { fs } capabilities { fs } {
+    match fs.open_dir("data") {
+        Ok(data) => if save(data, "hello").is_ok() { 0 } else { 1 },
+        Err(_) => 1,
+    }
+}
+```
+
+- Only two functions make a `Dir` from nothing. `fs.open_dir(path)` has `capabilities { fs }`, because any path is possible. `fs.scratch_dir()` has none: it makes a new, empty directory for temporary files, and it works in `aic test` too.
+- `dir.subdir(name)` gives a smaller right, and `dir.read_only()` one that only reads. There is no way back (`E1202`, `E2102`).
+- **The program checks the name when it runs.** `..`, an absolute path or a link that leads out of the directory gives `Err(PermissionDenied())`. The operating system does this check at each step of the name, so it also holds when another program changes a link at the same time.
+- A `Dir` keeps no path. It stays the same directory when somebody renames it, and `env.set_cwd` does not change it.
+- The directory of `scratch_dir` goes away with the value that `scratch_dir` returned, also after a panic. A `subdir` or a `read_only` view does not keep it. After `env.exit` or a crash it can stay.
+- A hard link or a mounted disk below the directory counts as a part of it.
+- macOS and Linux 5.6 or newer have the check. On another system `open_dir` and `scratch_dir` return `Err(Io())`, and never a weaker check.
+
+`examples/io/scoped_directory.aic` runs, and `examples/io/scoped_directory_invalid.aic` shows the errors.
+
+### Values of your own
+
 A program can protect values of its own in the same way: a `pub struct` with private fields, and one function with a clause that makes it. The decision behind these rules is in [ADR 0003](../adr/0003-capabilities.md). `examples/core/capability_clause.aic` runs, and `examples/core/capability_clause_invalid.aic` shows the errors.
 
 ## Declared effects

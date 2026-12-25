@@ -68,6 +68,8 @@ Diagnostic catalog references:
 - `examples/verify/capability_missing_invalid.aic`
 - `examples/core/capability_clause.aic`
 - `examples/core/capability_clause_invalid.aic`
+- `examples/io/scoped_directory.aic`
+- `examples/io/scoped_directory_invalid.aic`
 - `examples/verify/fs_protocol_ok.aic`
 - `examples/verify/fs_protocol_invalid.aic`
 - `examples/verify/net_proc_protocol_ok.aic`

@@ -1,6 +1,6 @@
 # ADR 0003: The `capabilities` clause and values that need none
 
-- Status: accepted (2026-12-25). Implemented so far: the rule for the clause (part 1). Narrow access to files (part 2) follows.
+- Status: accepted (2026-12-25). Implemented: the rule for the clause (part 1) and directories as values (part 2).
 - Date: 2026-12-25
 - Applies to: the Rust reference compiler (`src/`) and `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0002](0002-ownership-memory-model.md) (one owner for handles and for types with a `drop` method), VERIFY-T6 ([#492]), VERIFY-T9 ([#495])
@@ -110,10 +110,31 @@ The functions on a `Reader` or a `Writer` (`read_stream`, `write_stream`, `flush
 `stream_copy`) have `capabilities { io }`, although they work on a value. Anybody can write `Reader::ReadStdin`, so the
 value is no proof of a right. The functions for one kind only (`write_file_stream`, `write_tcp_stream`) have none.
 
+### Directories as values
+
+`Dir` and `ReadDir` of `std.fs` are open directories. A function with one can use the files below it and no others.
+
+1. **Two functions make a `Dir` from nothing.** `fs.open_dir(path)` has `capabilities { fs }`. `fs.scratch_dir()` has no
+   clause: the new directory has only what the program puts there. The field of both types is `pub(crate)`, so a program
+   gets `E2102` for a literal, a read or a write of it.
+2. **The system resolves every name below the open directory**, and refuses a name that leads out. The text of a path is
+   never compared. A comparison would miss links, and a link can change between the check and the use. macOS has
+   `O_RESOLVE_BENEATH` for this, and Linux has `openat2` with `RESOLVE_BENEATH`.
+3. **No system, no `Dir`.** An older system can ignore the flag without an error. So `open_dir` and `scratch_dir` first ask
+   for the name `/`. When the system does not refuse it, they return `Err(Io())`. The same holds for Windows.
+4. **`create_dir` and `delete` open the directory around the name first**, with the same check, and then use the last part
+   alone. The calls of the system for these two have no flag of their own.
+5. **Two types, and no value that says no at run time.** A write through a `ReadDir` is an error of `aic check`.
+   `read_only()` returns a `Result`, because it opens the directory a second time, and that can fail.
+6. **The directory of `scratch_dir` goes away with its value**, also after a panic. A `subdir` or a view does not keep it.
+   After `env.exit` or a crash it can stay. `aic test` refuses real files, but not those in a scratch directory.
+
 ## What this does not do
 
 **It protects against mistakes, not against hostile code.** An `extern` function with an empty `effects { }` clause can
 delete a file, and the compiler cannot look into C. `aic run --sandbox-config` is for code that nobody trusts.
+
+A hard link or a mounted disk below a directory counts as a part of it. Whoever puts it there has the right to do so.
 
 A review gets shorter: the functions with `capabilities { fs }` are the ones that can touch any file.
 

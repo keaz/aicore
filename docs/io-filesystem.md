@@ -15,6 +15,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 - `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_close` are the handle lifecycle APIs.
 - `mkdir`, `mkdir_all`, `rmdir`, `list_dir`, `walk_dir`, `temp_file`, and `temp_dir` cover directory and temp-path workflows.
 - `create_symlink`, `read_symlink`, and `set_readonly` are explicit and may fail differently by platform.
+- `open_dir` and `scratch_dir` give a `Dir`, a value for one directory: see [One directory only](#one-directory-only).
 
 ## Types
 
@@ -75,6 +76,42 @@ Notes:
 - `list_dir` returns concrete directory entry strings.
 - `create_symlink`, `read_symlink`, and `set_readonly` expose platform-sensitive path controls explicitly.
 
+## One directory only
+
+A function with a `Dir` or a `ReadDir` can use the files below one directory and no others. It has `effects { fs }` and needs no capability. [The reference](reference/effects.md#a-directory-as-a-value) has the rules.
+
+```aic fragment
+fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }
+fn scratch_dir() -> Result[Dir, FsError] effects { fs }
+
+impl Dir {
+    fn subdir(self, name: String) -> Result[Dir, FsError] effects { fs }
+    fn read_only(self) -> Result[ReadDir, FsError] effects { fs }
+    fn read_text(self, name: String) -> Result[String, FsError] effects { fs }
+    fn open_read(self, name: String) -> Result[FileHandle, FsError] effects { fs }
+    fn exists(self, name: String) -> Bool effects { fs }
+    fn list(self, name: String) -> Result[Vec[String], FsError] effects { fs }
+    fn write_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs }
+    fn append_text(self, name: String, content: String) -> Result[Bool, FsError] effects { fs }
+    fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs }
+    fn create_dir(self, name: String) -> Result[Bool, FsError] effects { fs }
+    fn delete(self, name: String) -> Result[Bool, FsError] effects { fs }
+}
+```
+
+`ReadDir` has `subdir` (which gives a `ReadDir`), `read_text`, `open_read`, `exists` and `list`.
+
+- `name` is a path below the directory, such as `logs/today.txt`. `.` is the directory itself.
+- A name that leads out gives `PermissionDenied`, and `exists` gives `false`. This holds for `..`, for an absolute path and for a link to the outside. A link with an absolute target is refused too, also when the target is inside.
+- An empty name and a name with a zero byte give `InvalidInput`. So do `create_dir` and `delete` for a name that ends with `.` or `..`.
+- `delete` removes a file, a link or an empty directory. For a link, the target stays.
+- An open `Dir` or `ReadDir` takes one of the file handles of the process and closes itself.
+- `scratch_dir` makes its directory in `TMPDIR`, or in `/tmp`. The directory goes away with the value, with all that is in it. Links in it are removed and not followed.
+- In `aic test`, `scratch_dir` and the files in it work. `open_dir` and the functions with a path stay refused.
+- Windows has no such check of a name, so both functions return `Io` there.
+
+`examples/io/scoped_directory.aic` shows all of it.
+
 ## Effect Enforcement
 
 Pure functions cannot call `std.fs` APIs. The compiler reports `E2001` for the undeclared effect and `E2009` for the missing capability. The functions that take a path have `capabilities { fs }`. The ones that take a `FileHandle` have none, so a function that only reads an open file has only `effects { fs }`.
@@ -116,6 +153,7 @@ LLVM runtime functions used by codegen:
 - `aic_rt_fs_walk_dir`
 - `aic_rt_fs_temp_file`
 - `aic_rt_fs_temp_dir`
+- `aic_rt_fs_dir_*`, for `Dir` and `ReadDir` (`src/codegen/runtime/part03.c`)
 
 These are implemented in the C runtime that the code generator links (`src/codegen/runtime/`).
 

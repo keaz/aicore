@@ -3277,6 +3277,104 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "aic_fs_dir_append_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_create_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_delete_intrinsic(dir: FileHandle, name: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_exists_intrinsic(dir: FileHandle, name: String) -> Bool effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_list_intrinsic(dir: FileHandle, name: String) -> Result[Vec[String], FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_open_intrinsic(path: String) -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_open_read_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_open_write_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_read_text_intrinsic(dir: FileHandle, name: String) -> Result[String, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_scratch_intrinsic() -> Result[FileHandle, FsError] effects { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_share_intrinsic(dir: FileHandle) -> Result[FileHandle, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_subdir_intrinsic(dir: FileHandle, name: String) -> Result[FileHandle, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "aic_fs_dir_write_text_intrinsic(dir: FileHandle, name: String, content: String) -> Result[Bool, FsError] effects { fs }",
+      "modes": {
+        "dir": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "aic_fs_exists_intrinsic(path: String) -> Bool effects { fs }"
     },
     {
@@ -3685,6 +3783,11 @@
     {
       "module": "std.fs",
       "kind": "fn",
+      "signature": "open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
       "signature": "open_read(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs }"
     },
     {
@@ -3711,6 +3814,11 @@
       "module": "std.fs",
       "kind": "fn",
       "signature": "rmdir(path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "fn",
+      "signature": "scratch_dir() -> Result[Dir, FsError] effects { fs }"
     },
     {
       "module": "std.fs",
@@ -3774,6 +3882,36 @@
     },
     {
       "module": "std.fs",
+      "kind": "impl",
+      "signature": "Dir[];",
+      "modes": {
+        "append_text.self": "borrows",
+        "create_dir.self": "borrows",
+        "delete.self": "borrows",
+        "exists.self": "borrows",
+        "list.self": "borrows",
+        "open_read.self": "borrows",
+        "open_write.self": "borrows",
+        "read_only.self": "borrows",
+        "read_text.self": "borrows",
+        "subdir.self": "borrows",
+        "write_text.self": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
+      "kind": "impl",
+      "signature": "ReadDir[];",
+      "modes": {
+        "exists.self": "borrows",
+        "list.self": "borrows",
+        "open_read.self": "borrows",
+        "read_text.self": "borrows",
+        "subdir.self": "borrows"
+      }
+    },
+    {
+      "module": "std.fs",
       "kind": "struct",
       "signature": "AsyncFsBoolOp { handle: Int }"
     },
@@ -3786,6 +3924,11 @@
       "module": "std.fs",
       "kind": "struct",
       "signature": "AsyncFsTextOp { handle: Int }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "struct",
+      "signature": "Dir { handle: FileHandle }"
     },
     {
       "module": "std.fs",
@@ -3816,6 +3959,11 @@
       "module": "std.fs",
       "kind": "struct",
       "signature": "FsMetadata { is_file: Bool, is_dir: Bool, size: Int }"
+    },
+    {
+      "module": "std.fs",
+      "kind": "struct",
+      "signature": "ReadDir { handle: FileHandle }"
     },
     {
       "module": "std.http",

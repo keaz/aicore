@@ -723,8 +723,9 @@ Notes:
 - **5.9** `capabilities { fs }` says that a function can use every file, and one that works on a value has only `effects { fs }`. [ADR 0003](../adr/0003-capabilities.md) has the decision, and [Effects](../reference/effects.md#capabilities) the rules.
   - *Part 1, the rule:* a function needs the clause when it uses a function that has it, also in a method, a closure, a function as a value and a `drop` method. In `std` 190 of 514 functions with effects have it. An `impl` cannot have more than its trait (`E1108`). A clause that is too large is a warning (`E2030`).
   - *Changed programs:* in `examples/` 11 working files got a clause, all by `aic diag apply-fixes`. 88 functions in 71 files have a clause that is too large now.
-  - *Part 2, still open:* `Dir` and `ReadDir`, an open directory as a value, and `scratch_dir` for tests.
-  - Code `E2030`. Examples `examples/core/capability_clause.aic` (prints 42) and `capability_clause_invalid.aic`.
+  - *Part 2, a directory as a value:* a function with a `Dir` or a `ReadDir` can use the files below this directory only. The operating system checks each name, so `..`, absolute paths and links do not lead out. `fs.open_dir` needs the clause, and `fs.scratch_dir` does not.
+  - *Limit:* Windows and Linux before 5.6 have no such check, so both functions return an error there.
+  - Code `E2030`. Examples `examples/core/capability_clause.aic` and `examples/io/scoped_directory.aic` (both print 42 last), `capability_clause_invalid.aic` and `scoped_directory_invalid.aic`.
 
 5.1, 5.6, 5.7 and 5.9 can start any time after Wave 0.
 

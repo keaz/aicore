@@ -199,6 +199,8 @@ fn list_dir(path: String) -> Result[Vec[String], FsError] effects { fs } capabil
 fn create_symlink(target_path: String, link_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs }
 fn read_symlink(path: String) -> Result[String, FsError] effects { fs } capabilities { fs }
 fn set_readonly(path: String, readonly: Bool) -> Result[Bool, FsError] effects { fs } capabilities { fs }
+fn open_dir(path: String) -> Result[Dir, FsError] effects { fs } capabilities { fs }
+fn scratch_dir() -> Result[Dir, FsError] effects { fs }
 ```
 
 Notes:
@@ -210,6 +212,7 @@ Notes:
 - `list_dir` returns concrete directory entry strings.
 - `temp_file` and `temp_dir` return absolute paths.
 - `create_symlink`, `read_symlink`, and `set_readonly` expose platform-sensitive path metadata controls explicitly.
+- `Dir` and `ReadDir` reach only the files below one directory, and a name that leads out gives `PermissionDenied`. [One directory only](io-filesystem.md#one-directory-only) lists their methods.
 - Windows caveats:
   - `create_symlink` may fail with privilege-related errors.
   - `read_symlink` currently returns `FsError::Io`.

@@ -1,0 +1,29 @@
+module examples.io.scoped_directory_invalid;
+
+// Errors with `Dir` and `ReadDir` (VERIFY-T11, #497). `scoped_directory.aic` shows the
+// right way.
+import std.fs;
+
+// E2009: a path can be any path, so the function that opens it needs `capabilities { fs }`.
+fn open_logs() -> Result[Dir, FsError] effects { fs } {
+    fs.open_dir("/var/log")
+}
+
+// E1228: a `ReadDir` has no method that writes.
+fn clear(data: ReadDir) -> Bool effects { fs } {
+    data.write_text("all.txt", "").is_ok()
+}
+
+// E1202: a `ReadDir` does not become a `Dir`.
+fn widen(data: ReadDir) -> Dir {
+    data
+}
+
+// E2102: only `std.fs` makes a `Dir` from an open file.
+fn forge(file: FileHandle) -> Dir {
+    Dir {handle: file}
+}
+
+fn main() -> Int {
+    0
+}

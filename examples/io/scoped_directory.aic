@@ -1,0 +1,61 @@
+module examples.io.scoped_directory;
+
+// A directory as a value (VERIFY-T11, #497). A function with a `Dir` can use the files
+// below this directory and no others, so it needs no `capabilities { fs }`. A `ReadDir`
+// cannot write. The rules are in `docs/reference/effects.md`. The program prints 42 last.
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+// Writes below `data`. The signature says that no other directory is in danger.
+fn save_scores(data: Dir, scores: Vec[Int]) -> Result[Int, FsError] effects { fs } {
+    data.create_dir("scores")?;
+    for score in scores {
+        data.append_text("scores/all.txt", f"{score}\n")?;
+    };
+    Ok(vec.vec_len(scores))
+}
+
+// Reads below `data`, and cannot change a file.
+fn read_sum(data: ReadDir) -> Result[Int, FsError] effects { fs } {
+    let file = data.open_read("scores/all.txt")?;
+    let mut sum = 0;
+    while let Some(line) = fs.file_read_line(file)? {
+        sum = sum + string.parse_int(line).unwrap_or(0);
+    };
+    Ok(sum)
+}
+
+// A name that leads out of the directory is an error, also when it comes from a user.
+fn show(data: ReadDir, name: String) -> String effects { fs } {
+    match data.read_text(name) {
+        Ok(text) => f"{string.len(text)} bytes",
+        Err(PermissionDenied) => "refused",
+        Err(NotFound) => "not there",
+        Err(_) => "error",
+    }
+}
+
+// `scratch_dir` needs no capability: it can reach only what the program puts into it. The
+// directory goes away with `data`. For a real directory, `fs.open_dir("data")` makes the
+// `Dir`, and the function that calls it has `capabilities { fs }`.
+fn run() -> Result[Int, FsError] effects { fs, io } capabilities { io } {
+    let data = fs.scratch_dir()?;
+    let count = save_scores(data, [12, 13, 14])?;
+    let view = data.read_only()?;
+    for name in ["scores/all.txt", "scores/../scores/all.txt", "other.txt", "../other.txt", "/etc/hosts"] {
+        println_str(f"{name}: {show(view, name)}");
+    };
+    Ok(read_sum(view)? + count)
+}
+
+fn main() -> Int effects { fs, io } capabilities { io } {
+    match run() {
+        Ok(value) => {
+            print_int(value);
+            0
+        },
+        Err(_) => 1,
+    }
+}

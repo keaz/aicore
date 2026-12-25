@@ -72,6 +72,8 @@ Treat error enums as control-flow boundaries, not exceptions.
 ## 5. Resource Lifecycle Rules
 
 - Close every `FileHandle` with `file_close`.
+- Give a function a `Dir` or a `ReadDir` when it works in one directory, above all when a name comes from outside of the program. It needs no `capabilities { fs }` then, and no name leads out of the directory ([One directory only](io-filesystem.md#one-directory-only)).
+- Use `fs.scratch_dir()` for temporary files. It works in `aic test`, and the directory goes away with its value.
 - Sockets, listeners, TLS streams and routers close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
 - Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.aic`). When the task has to close the socket or wait for a process, send the value to it through a channel.
 - A program cannot make a handle (`FileHandle { handle: 0 }`) or read its number: `E2102`. After a failure, return the `Result`, or leave with `let Ok(file) = open_read(path) else { return 1; };`.
