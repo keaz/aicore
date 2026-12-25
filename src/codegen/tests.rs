@@ -3452,6 +3452,129 @@ fn build_runtime_harness(dir: &std::path::Path, source: &str) {
     );
 }
 
+/// A host can have an address that sends no answer, such as an IPv6 address in a network without
+/// IPv6. The other addresses get their try then, and all of them share one time limit.
+#[cfg(unix)]
+#[test]
+fn a_silent_address_of_a_host_does_not_use_up_the_time_limit() {
+    const HARNESS: &str = r#"#include "runtime.c"
+#include <assert.h>
+#include <fcntl.h>
+
+static struct sockaddr_in loopback(uint32_t host, uint16_t port) {
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(host);
+    address.sin_port = htons(port);
+    return address;
+}
+
+/* A listener with this queue, or -1 when the machine does not have the address. */
+static int listens(struct sockaddr_in* address, int queue) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    socklen_t len = sizeof(*address);
+    if (bind(fd, (struct sockaddr*)address, len) != 0) {
+        close(fd);
+        return -1;
+    }
+    assert(listen(fd, queue) == 0 && getsockname(fd, (struct sockaddr*)address, &len) == 0);
+    return fd;
+}
+
+static int next_fd(void) {
+    int fd = dup(1);
+    close(fd);
+    return fd;
+}
+
+/* Connects to the addresses in this order. Returns the error, and the time in `*took`. */
+static int64_t connects(struct sockaddr_in** to, int count, int64_t limit, int64_t* took) {
+    struct addrinfo infos[4];
+    memset(infos, 0, sizeof(infos));
+    for (int i = 0; i < count; ++i) {
+        infos[i].ai_family = AF_INET;
+        infos[i].ai_socktype = SOCK_STREAM;
+        infos[i].ai_addr = (struct sockaddr*)to[i];
+        infos[i].ai_addrlen = sizeof(*to[i]);
+        infos[i].ai_next = i + 1 < count ? &infos[i + 1] : NULL;
+    }
+    int free_before = next_fd();
+    aic_rt_socket_t fd = -1;
+    int64_t start = aic_rt_clock_monotonic_ms();
+    int64_t err = aic_rt_net_connect_any(infos, limit, &fd);
+    *took = aic_rt_clock_monotonic_ms() - start;
+    if (err == 0) {
+        assert((fcntl(fd, F_GETFL) & O_NONBLOCK) == 0);
+        close(fd);
+    }
+    /* The tries that did not win are closed. */
+    assert(next_fd() == free_before);
+    return err;
+}
+
+int main(void) {
+    int families[] = {AF_INET6, AF_INET6, AF_INET6, AF_INET, AF_INET};
+    size_t order[] = {0, 3, 1, 4, 2};
+    struct addrinfo infos[5];
+    unsigned char tried[5] = {0};
+    memset(infos, 0, sizeof(infos));
+    for (int i = 0; i < 5; ++i) {
+        infos[i].ai_family = families[i];
+        infos[i].ai_next = i < 4 ? &infos[i + 1] : NULL;
+    }
+    int family = AF_UNSPEC;
+    for (int i = 0; i < 5; ++i) {
+        const struct addrinfo* next = aic_rt_net_next_address(infos, tried, family);
+        assert(next == &infos[order[i]]);
+        family = next->ai_family;
+    }
+    assert(aic_rt_net_next_address(infos, tried, family) == NULL);
+
+    struct sockaddr_in good = loopback(INADDR_LOOPBACK, 0);
+    assert(listens(&good, 16) >= 0);
+    struct sockaddr_in closed = loopback(INADDR_LOOPBACK, 0);
+    close(listens(&closed, 1));
+    /* macOS does not have 127.0.0.2, and nothing answers there. Linux has it, and a listener
+     * with a full queue does not answer. */
+    struct sockaddr_in silent = loopback(INADDR_LOOPBACK + 1, 0);
+    if (listens(&silent, 0) < 0) {
+        silent.sin_port = good.sin_port;
+    } else {
+        for (int i = 0; i < 8; ++i) {
+            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            fcntl(fd, F_SETFL, O_NONBLOCK);
+            (void)connect(fd, (struct sockaddr*)&silent, sizeof(silent));
+        }
+    }
+
+    int64_t took = 0;
+    struct sockaddr_in* silent_first[] = {&silent, &good};
+    assert(connects(silent_first, 2, 20000, &took) == 0 && took >= 200 && took < 15000);
+    struct sockaddr_in* closed_first[] = {&closed, &good};
+    assert(connects(closed_first, 2, 20000, &took) == 0 && took < 15000);
+    struct sockaddr_in* all_silent[] = {&silent, &silent, &silent, &silent};
+    assert(connects(all_silent, 4, 1500, &took) == 4 && took >= 1450 && took < 4500);
+    assert(connects(all_silent, 4, 0, &took) == 4 && took < 1000);
+    struct sockaddr_in* all_closed[] = {&closed, &closed, &closed};
+    assert(connects(all_closed, 3, 20000, &took) == 3 && took < 15000);
+    puts("ok");
+    return 0;
+}
+"#;
+    let dir = tempdir().expect("tempdir");
+    build_runtime_harness(dir.path(), HARNESS);
+    let output = std::process::Command::new(dir.path().join("harness"))
+        .output()
+        .expect("run the harness");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ok\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time() {
     // One thread opens and closes objects in one slot. Three threads use its

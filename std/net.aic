@@ -868,18 +868,15 @@ fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetEr
     }
 }
 
-/// `tcp_connect` in `std.net`.
+/// Connects to `addr`, for example `"example.com:80"` or `"[::1]:80"`, in at most `timeout_ms`. The
+/// time to look up the name does not count.
 ///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_connect` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// A name can have several addresses. The next one gets its try as soon as one fails, or after
+/// 250 ms without an answer. The first connection wins, and the others close. So an address that
+/// does not answer costs little time.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when no address answers in time, and `Refused` when nothing listens at the port.
 fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     match aic_net_tcp_connect_intrinsic(addr, timeout_ms) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),

@@ -665,6 +665,7 @@ Notes:
   - `AIC_RT_LIMIT_FS_ASYNC_OPS` (default: `128`)
   - `AIC_RT_LIMIT_CONC_TASKS` / `AIC_RT_LIMIT_CONC_CHANNELS` / `AIC_RT_LIMIT_CONC_MUTEXES` / `AIC_RT_LIMIT_CONC_ARCS` (default: no fixed limit)
   - Tasks, channels and locks end with their last copy, so these limits count the objects open at the same time (see `docs/io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves`).
+- The limit of `tcp_connect` holds for all addresses of a name together, but not for the look-up of the name. When an address gives no answer in 250 ms, the next one gets its try at the same time, if possible of the other family (IPv4, IPv6). The first connection wins.
 - `tcp_recv` and async recv wait paths return `NetError::ConnectionClosed` on peer EOF/close.
 - A socket that the program closed gives `NetError::ConnectionClosed` too, in every function of `std.net`. `NetError::InvalidInput` is only for a wrong argument, for example a negative number of bytes.
 - `async_cancel_*` keeps peer-close distinct by surfacing `NetError::Cancelled` on cancelled waits.

@@ -3013,6 +3013,160 @@ int64_t aic_rt_net_tcp_accept(int64_t listener, int64_t timeout_ms, int64_t* out
     return err;
 }
 
+/* A host can have several addresses, and one of them can be silent, such as an IPv6 address in a
+ * network without IPv6. So the next address gets its try after this time, while the other tries go
+ * on (RFC 8305). */
+#define AIC_RT_NET_NEXT_ADDRESS_MS 250
+
+/* Starts a connection. After 0 the socket is writable when the connection is made or has failed. */
+static int64_t aic_rt_net_connect_begin(const struct addrinfo* ai, aic_rt_socket_t* out_fd) {
+    aic_rt_socket_t fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (fd == AIC_RT_INVALID_SOCKET) {
+        return aic_rt_net_map_errno(aic_rt_net_last_socket_error());
+    }
+    if (aic_rt_net_set_nonblocking_state(fd, 1) == 0 &&
+        connect(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen) == 0) {
+        *out_fd = fd;
+        return 0;
+    }
+    int err = aic_rt_net_last_socket_error();
+#ifdef _WIN32
+    int in_progress = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+#else
+    int in_progress = err == EINPROGRESS;
+#endif
+    if (in_progress) {
+        *out_fd = fd;
+        return 0;
+    }
+    aic_rt_net_close_fd(fd);
+    return aic_rt_net_map_errno(err);
+}
+
+/* The next address without a try, if possible of another family than `family`. */
+static const struct addrinfo* aic_rt_net_next_address(
+    const struct addrinfo* infos,
+    unsigned char* tried,
+    int family
+) {
+    const struct addrinfo* found = NULL;
+    size_t found_at = 0;
+    size_t at = 0;
+    for (const struct addrinfo* ai = infos; ai != NULL; ai = ai->ai_next, ++at) {
+        if (!tried[at] && (found == NULL || ai->ai_family != family)) {
+            found = ai;
+            found_at = at;
+            if (ai->ai_family != family) {
+                break;
+            }
+        }
+    }
+    if (found != NULL) {
+        tried[found_at] = 1;
+    }
+    return found;
+}
+
+/* Connects to the first address that answers. The limit holds for all of them together. */
+static int64_t aic_rt_net_connect_any(
+    const struct addrinfo* infos,
+    int64_t timeout_ms,
+    aic_rt_socket_t* out_fd
+) {
+    size_t untried = 0;
+    for (const struct addrinfo* ai = infos; ai != NULL; ai = ai->ai_next) {
+        ++untried;
+    }
+    struct pollfd* tries = (struct pollfd*)calloc(untried + 1, sizeof(*tries));
+    unsigned char* tried = (unsigned char*)calloc(untried + 1, 1);
+    if (tries == NULL || tried == NULL) {
+        free(tries);
+        free(tried);
+        return 7;
+    }
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    int64_t next_ms = 0;
+    size_t count = 0;
+    int family = AF_UNSPEC;
+    int64_t result = 7;
+    for (;;) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        int64_t until_next = aic_rt_net_time_left(next_ms);
+        if (untried > 0 && (count == 0 || until_next == 0 || left == 0)) {
+            const struct addrinfo* ai = aic_rt_net_next_address(infos, tried, family);
+            --untried;
+            family = ai->ai_family;
+            aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
+            int64_t err = aic_rt_net_connect_begin(ai, &fd);
+            if (err != 0) {
+                result = err;
+                continue;
+            }
+            tries[count].fd = fd;
+            tries[count].events = POLLOUT;
+            ++count;
+            next_ms = aic_rt_net_deadline(AIC_RT_NET_NEXT_ADDRESS_MS);
+            continue;
+        }
+        if (count == 0) {
+            break;
+        }
+        int64_t wait_ms = untried > 0 && until_next < left ? until_next : left;
+        int poll_ms = wait_ms > INT_MAX ? INT_MAX : (int)wait_ms;
+#ifdef _WIN32
+        int ready = WSAPoll(tries, (ULONG)count, poll_ms);
+#else
+        int ready = poll(tries, (nfds_t)count, poll_ms);
+#endif
+        if (ready < 0) {
+            int err = aic_rt_net_last_socket_error();
+            if (err == EINTR) {
+                continue;
+            }
+            result = aic_rt_net_map_errno(err);
+            break;
+        }
+        if (ready == 0) {
+            if (left == 0) {
+                result = 4;
+                break;
+            }
+            continue;
+        }
+        for (size_t i = 0; i < count && result != 0;) {
+            if (tries[i].revents == 0) {
+                ++i;
+                continue;
+            }
+            aic_rt_socket_t fd = tries[i].fd;
+            tries[i] = tries[--count];
+            int err = 0;
+            socklen_t err_len = (socklen_t)sizeof(err);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)&err, &err_len) != 0 ||
+                (err == 0 && aic_rt_net_set_nonblocking_state(fd, 0) != 0)) {
+                err = aic_rt_net_last_socket_error();
+            }
+            if (err == 0) {
+                *out_fd = fd;
+                result = 0;
+            } else {
+                result = aic_rt_net_map_errno(err);
+                aic_rt_net_close_fd(fd);
+                next_ms = 0;
+            }
+        }
+        if (result == 0) {
+            break;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        aic_rt_net_close_fd(tries[i].fd);
+    }
+    free(tries);
+    free(tried);
+    return result;
+}
+
 int64_t aic_rt_net_tcp_connect(
     const char* addr_ptr,
     int64_t addr_len,
@@ -3050,82 +3204,10 @@ int64_t aic_rt_net_tcp_connect(
         return resolved;
     }
 
-    int64_t result = 7;
-    for (struct addrinfo* ai = infos; ai != NULL; ai = ai->ai_next) {
-        aic_rt_socket_t fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd == AIC_RT_INVALID_SOCKET) {
-            result = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
-            continue;
-        }
-
-        int prev_flags = 0;
-        int prev_flags_rc = aic_rt_net_get_nonblocking_state(fd, &prev_flags);
-        if (prev_flags_rc != 0) {
-            result = aic_rt_net_map_errno(prev_flags_rc);
-            aic_rt_net_close_fd(fd);
-            continue;
-        }
-        if (aic_rt_net_set_nonblocking_state(fd, 1) != 0) {
-            result = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
-            aic_rt_net_close_fd(fd);
-            continue;
-        }
-
-        int rc = connect(fd, ai->ai_addr, (socklen_t)ai->ai_addrlen);
-        if (rc != 0) {
-            int err = aic_rt_net_last_socket_error();
-            int in_progress = 0;
-#ifdef EINPROGRESS
-            if (err == EINPROGRESS) {
-                in_progress = 1;
-            }
-#endif
-#ifdef EWOULDBLOCK
-            if (err == EWOULDBLOCK) {
-                in_progress = 1;
-            }
-#endif
-#ifdef _WIN32
-            if (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS) {
-                in_progress = 1;
-            }
-#endif
-            if (in_progress) {
-                int64_t waited = aic_rt_net_wait_fd(fd, 0, timeout_ms);
-                if (waited != 0) {
-                    result = waited;
-                    aic_rt_net_close_fd(fd);
-                    continue;
-                }
-                int so_err = 0;
-                socklen_t so_len = (socklen_t)sizeof(so_err);
-                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0) {
-                    result = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
-                    aic_rt_net_close_fd(fd);
-                    continue;
-                }
-                if (so_err != 0) {
-                    result = aic_rt_net_map_errno(so_err);
-                    aic_rt_net_close_fd(fd);
-                    continue;
-                }
-            } else {
-                result = aic_rt_net_map_errno(err);
-                aic_rt_net_close_fd(fd);
-                continue;
-            }
-        }
-
-        if (aic_rt_net_set_nonblocking_state(fd, prev_flags) != 0) {
-            result = aic_rt_net_map_errno(aic_rt_net_last_socket_error());
-            aic_rt_net_close_fd(fd);
-            continue;
-        }
-
+    aic_rt_socket_t fd = AIC_RT_INVALID_SOCKET;
+    int64_t result = aic_rt_net_connect_any(infos, timeout_ms, &fd);
+    if (result == 0) {
         result = aic_rt_net_alloc_handle(fd, AIC_RT_NET_KIND_TCP_STREAM, out_handle);
-        if (result == 0) {
-            break;
-        }
     }
     freeaddrinfo(infos);
     return result;
