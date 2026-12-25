@@ -77,7 +77,7 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method |
 - A trait method can have a body, which an `impl` can leave out: see [Default method bodies](#default-method-bodies).
 - A trait can ask for other traits: see [Supertraits](#supertraits).
 - A trait can declare constants and functions without `self`, and `T::SIZE` and `T::zero()` use them: see [Associated constants](#associated-constants).
-- Traits do not support associated types (`E1084`) yet. Model one as an extra trait generic parameter (`trait Shape[T, Output]`). They are roadmap Wave 4, item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
+- A trait can declare types that each `impl` gives, and `T::Item` names them: see [Associated types](#associated-types).
 - Built-in constructor behavior participates in generic inference:
   - `Some(v)` => `Option[T]`
   - `None` => `Option[<?>]` until constrained
@@ -360,6 +360,123 @@ A path names a constant or a function without `self`:
 - `Self::new()` in `impl[T] Stack[T]` is the function for this `Stack[T]`. For another type, name it: `Stack::new::[Int]()`.
 
 `examples/core/associated_constants.aic` is a runnable program, and `examples/core/associated_constants_invalid.aic` shows the errors.
+
+## Associated types
+
+A trait can declare types. Each `impl` says what they are, and a generic function names the one of its type parameter.
+
+```aic
+import std.io;
+import std.traits;
+
+trait Source[S] {
+    type Item;
+    fn next_item(self: S) -> Option[(Self::Item, S)];
+}
+
+struct Countdown { from: Int }
+
+struct Words { text: String, times: Int }
+
+impl Source[Countdown] {
+    type Item = Int;
+    fn next_item(self: Countdown) -> Option[(Int, Countdown)] {
+        if self.from == 0 { None } else { Some((self.from, Countdown { from: self.from - 1 })) }
+    }
+}
+
+impl Source[Words] {
+    type Item = String;
+    fn next_item(self: Words) -> Option[(String, Words)] {
+        if self.times == 0 { None } else { Some((self.text, Words { text: self.text, times: self.times - 1 })) }
+    }
+}
+
+// The items of two sources, side by side.
+struct Both[A, B] { first: A, second: B }
+
+impl[A: Source, B: Source] Source[Both[A, B]] {
+    type Item = (A::Item, B::Item);
+    fn next_item(self: Both[A, B]) -> Option[(Self::Item, Both[A, B])] {
+        match (self.first.next_item(), self.second.next_item()) {
+            (Some((a, first)), Some((b, second))) => Some(((a, b), Both { first: first, second: second })),
+            _ => None,
+        }
+    }
+}
+
+fn first_or[S: Source](source: S, other: S::Item) -> S::Item {
+    match source.next_item() {
+        Some((item, _)) => item,
+        None => other,
+    }
+}
+
+fn line[S: Source](source: S) -> String where S::Item: Display {
+    let mut rest = source;
+    let mut text = "";
+    while let Some((item, next)) = rest.next_item() {
+        text = f"{text} {item}";
+        rest = next;
+    };
+    text
+}
+
+fn sum[S: Source[Item = Int]](source: S) -> Int {
+    let mut rest = source;
+    let mut total = 0;
+    while let Some((n, next)) = rest.next_item() {
+        total += n;
+        rest = next;
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(sum(Countdown { from: 4 })); // 10
+    println_str(line(Words { text: "ho", times: 3 })); //  ho ho ho
+    let both = Both { first: Countdown { from: 2 }, second: Words { text: "go", times: 5 } };
+    let pair: (Countdown::Item, String) = first_or(both, (0, "nothing"));
+    println_int(pair.0); // 2
+    0
+}
+```
+
+- **In the trait** `type Item;` declares the type. It can have bounds, `type Item: Display + Eq;`, but no default type and no type parameters of its own. **In the `impl`** `type Item = Int;` says what it is. A trait with an associated type needs it in each `impl`: `E1345` is a type that is missing, that the trait does not declare, or that is there twice.
+- **A bound in the trait** holds for each `impl`: `type Item = Socket;` for `type Item: Display;` is `E1258` when `Socket` has no `Display`. In return, a function with `S: Source` can use it without writing it again.
+- An `impl` can write `Int` or `Self::Item` in its methods. The two are the same type.
+
+### Paths of types
+
+| Path | Meaning |
+|---|---|
+| `T::Item` | the one of the type parameter `T`, by a bound or its supertraits |
+| `Self::Item` | in a trait the one of the type that implements it, in an `impl` the one of its type. `Item` alone is `E1346`, with a fix |
+| `Countdown::Item`, `Both[Countdown, Words]::Item` | the one of a type; it is the same type as `Int` or `(Int, String)` |
+| `T::Inner::Item` | the one of an associated type, when `type Inner: Source;` or `where T::Inner: Source` gives it the trait |
+| `Source[T]::Item`, `Convert[T, Int]::Out` | the one that the trait gives to `T`, with all type arguments of the trait |
+
+- A path can stand wherever a type can: in fields of structs and enums, parameters, results, `let`, closures, type arguments (`vec.new_vec::[S::Item]()`), type aliases and in the types of an `impl`.
+- `T::Item` that no bound of `T` gives is `E1346`, and the help names a trait that has it. A path that fits two traits is `E1347`, and the help has the full forms: ``write `Left[T]::Out` or `Right[T]::Out` ``. A type that needs itself (`type Item = Self::Item;`) is `E1347` too.
+- A method that takes `T::Item` in a generic function knows only what the bounds say about it. It follows the rules of a type parameter: the item can be a type with one owner, so it moves, and its `drop` method runs where its last owner ends. `examples/core/associated_type_owners.aic` shows this.
+
+### Bounds with associated types
+
+- `where S::Item: Display` asks for a trait of the associated type. It can stand at functions, methods, `impl` blocks, structs, enums and traits. A call with another type is `E1258`.
+- `S: Source[Item = Int]` accepts only the types whose `Item` is `Int`, and inside of the function `S::Item` and `Int` are the same type. This form can stand in `[..]` and in `where`, at everything that has bounds, and the type can use other type parameters: `fn copy[T, S: Source[Item = T]](from: S, to: Vec[T]) -> Vec[T]`. A type with another `Item` is `E1348`.
+- `B: Source[Item = A::Item]` says that two associated types are the same.
+- Inference uses both directions: in `copy(numbers, list)` the type of `numbers` says what `T` is.
+
+### Limits
+
+- `S: Source[Item: Display]` and `where S::Item = Int` are `E1059`; the help has the form to write instead.
+- The bound of an associated type is a list of traits. It cannot have `[Item = ..]` (`E1084`).
+- A type in an `impl` without a trait is `E1084`. Use a [type alias](./types.md) next to it.
+- The header of an `impl` cannot name an associated type: `impl[S: Source] Show[S::Item]` is `E1352`, because the item does not say what `S` is.
+- Two blocks that only differ in `[Item = ..]` [overlap](#overlaps): `impl[S: Source[Item = Int]] Show[S]` and `impl[S: Source[Item = String]] Show[S]` are `E1351`.
+- A trait with an associated type cannot be `dyn` (`E1370`), because the value does not say which type it is. Use a type parameter with the trait as its bound.
+
+`examples/core/associated_types.aic` is a runnable program, and `examples/core/associated_types_invalid.aic` shows the errors.
 
 ## Example
 

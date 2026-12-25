@@ -115,6 +115,7 @@ A trait can be used as `dyn Trait` only when it is object-safe:
 - The first method parameter must be `Self`.
 - `Self` may only appear in the receiver position (`other: Self` and `o: Option[Self]` are rejected).
 - `Self` may not appear in return types (`-> Self`, `-> Option[Self]`).
+- [Constants](./generics.md#associated-constants) and [associated types](./generics.md#associated-types) are not allowed: the value does not say which one is meant.
 - All [supertraits](#supertraits) follow these rules too. `Eq`, `Ord` and `Clone` do not, because their methods take or return a second value of the type.
 
 Violations are reported by `aic check` as `E1370` where the trait is used as `dyn Trait`; a trait that is never used as `dyn` is not checked for object safety.
