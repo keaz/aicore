@@ -18,6 +18,15 @@ struct Square {
     side: Int,
 }
 
+pub struct Label {
+    pub text: String,
+    pub size: Int,
+}
+
+pub enum Corner {
+    Sharp,
+}
+
 impl Square {
     fn grow(self: Square, by: Int) -> Square {
         Square {side: self.side + by}

@@ -83,6 +83,8 @@ fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
             ("constant_value_changed", "LIMIT", false),
             ("type_added", "Shape::Unit", true),
             ("type_added", "Shape[Square]::Unit", false),
+            ("variant_added", "Corner::Round", true),
+            ("field_type_changed", "Label.size", true),
             ("function_added", "Shape::is_flat", false),
             ("params_changed", "Square::grow", true),
             ("generics_changed", "normalize", true),

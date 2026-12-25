@@ -11,7 +11,7 @@ aic diff --semantic examples/e7/semantic_diff_v1.aic examples/e7/semantic_diff_v
 Output is deterministic JSON:
 
 - `changes[]` entries with `kind`, `module`, `function`, `breaking`. A method is a function with a name such as `Circle::area`
-- for a constant, an associated type, a trait or an `impl`, `item` instead of `function`; [the guide of the command](../agent-tooling/commands/aic-diff.md#output-model) has the kinds and what is breaking
+- for a constant, a type, a field (`Label.size`), a variant (`Corner::Round`), a trait or an `impl`, `item` instead of `function`; [the guide of the command](../agent-tooling/commands/aic-diff.md#output-model) has the kinds and what is breaking
 - for a [declared effect](../reference/effects.md#declared-effects) that other modules can name, `effect` instead of `function`; the kinds are `effect_added`, `effect_removed` (breaking, also when it becomes private) and `effect_visibility_changed` (breaking when it is no longer `pub`)
 - `summary.breaking`
 - `summary.non_breaking`

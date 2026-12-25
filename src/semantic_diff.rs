@@ -12,8 +12,10 @@ use crate::parser;
 use crate::quantifiers::written_quantifier;
 
 mod members;
+mod types;
 
 use members::{Item, ItemKey, Place};
+use types::TypeItem;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SemanticDiffReport {
@@ -36,7 +38,8 @@ pub struct SemanticChange {
     pub function: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
-    /// The constant, associated type, trait or `impl`.
+    /// The constant, associated type, trait or `impl`, or the struct, enum or type alias, a
+    /// field (`Point.x`) or a variant (`Shape::Dot`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
     pub breaking: bool,
@@ -78,6 +81,8 @@ struct Declarations {
     /// The effects that another module can name: module, name and visibility.
     effects: BTreeMap<(String, String), &'static str>,
     items: BTreeMap<ItemKey, Item>,
+    /// The structs, enums and type aliases: module and name.
+    types: BTreeMap<(String, String), TypeItem>,
 }
 
 pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDiffReport> {
@@ -91,6 +96,7 @@ fn collect_declarations(entry_file: &Path) -> anyhow::Result<Declarations> {
     let mut visited = BTreeSet::new();
     let mut declarations = Declarations::default();
     collect_declarations_recursive(entry_file, &mut visited, &mut declarations)?;
+    declarations.join_struct_variants();
     Ok(declarations)
 }
 
@@ -142,7 +148,8 @@ fn collect_declarations_recursive(
                     declarations.add_constant(&module, name, &function, Place::Own);
                     continue;
                 }
-                if ast::decode_internal_type_alias(&function.name).is_some() {
+                if let Some(name) = ast::decode_internal_type_alias(&function.name) {
+                    declarations.add_alias(&module, name, &function);
                     continue;
                 }
                 let key = FunctionKey {
@@ -163,8 +170,14 @@ fn collect_declarations_recursive(
             }
             ast::Item::Trait(def) => declarations.add_trait(&module, &def),
             ast::Item::Impl(def) => declarations.add_impl(&module, &def),
-            ast::Item::Struct(def) => declarations.add_derives(&module, &def.name, &def.attrs),
-            ast::Item::Enum(def) => declarations.add_derives(&module, &def.name, &def.attrs),
+            ast::Item::Struct(def) => {
+                declarations.add_struct(&module, &def);
+                declarations.add_derives(&module, &def.name, &def.attrs);
+            }
+            ast::Item::Enum(def) => {
+                declarations.add_enum(&module, &def);
+                declarations.add_derives(&module, &def.name, &def.attrs);
+            }
         }
     }
 
@@ -263,6 +276,7 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
     let (old_functions, new_functions) = (&old.functions, &new.functions);
     let mut changes = effect_changes(old, new);
     changes.extend(members::item_changes(old, new));
+    changes.extend(types::type_changes(old, new));
     let keys = old_functions
         .keys()
         .chain(new_functions.keys())

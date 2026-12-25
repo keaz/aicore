@@ -322,6 +322,7 @@
         "src/scaffold.rs",
         "src/semantic_diff.rs",
         "src/semantic_diff/members.rs",
+        "src/semantic_diff/types.rs",
         "src/session.rs",
         "src/suggest_contracts.rs",
         "src/suggest_contracts/refusals.rs",

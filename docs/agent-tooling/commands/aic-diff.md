@@ -7,7 +7,7 @@ Related docs:
 
 ## What it does
 
-`aic diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, traits and `impl` blocks, constants, associated types and declared effects.
+`aic diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, structs, enums and type aliases, traits and `impl` blocks, constants, associated types and declared effects.
 
 Implementation source: [`src/semantic_diff.rs`](../../../src/semantic_diff.rs).
 
@@ -53,9 +53,14 @@ Common `changes[].kind` values:
 - `type_added`, `type_removed`, `type_changed`: an associated type
 - `trait_added`, `trait_removed`, `supertraits_changed`
 - `impl_added`, `impl_removed`: the `impl` of a trait, also a derived one
+- `struct_added`, `struct_removed`, `shape_changed` (for example from a tuple struct to a newtype), `invariant_changed` (also the condition of a refinement type)
+- `field_added`, `field_removed`, `field_type_changed`, `field_default_changed`
+- `enum_added`, `enum_removed`, `variant_added`, `variant_removed`, `variant_changed`
+- `alias_added`, `alias_removed`, `alias_type_changed`
+- `visibility_changed`: of a struct, enum, type alias or field
 - `effect_added`, `effect_removed`, `effect_visibility_changed`
 
-A change of a function or a method has its name in `changes[].function`, one of an effect in `effect`, and one of a constant, type, trait or `impl` in `item`:
+A change of a function or a method has its name in `changes[].function`, one of an effect in `effect`, and one of a constant, type, field, variant, trait or `impl` in `item`:
 
 | Name | Meaning |
 |---|---|
@@ -64,8 +69,10 @@ A change of a function or a method has its name in `changes[].function`, one of 
 | `Shape[Circle]::area` | the one in `impl Shape[Circle]` |
 | `Shape[Circle]`, `Describe[_]` | `impl Shape[Circle]` and `impl[T: Shape] Describe[T]`, whose type parameter is `_` |
 | `LIMIT`, `Shape::SIDES`, `Circle::MAX` | a constant of the module, of a trait and of an `impl` |
+| `Point`, `Point.x`, `Span.0` | a type, a field of a struct, and one of a tuple struct or a newtype |
+| `Shape::Dot`, `Shape::Square.side` | a variant of an enum, and a field of `Square { side: Int }` |
 
-An `impl` that is new or gone is one change, without its methods. `self`, `self: Self` and `self: Circle` are equal.
+An `impl` that is new or gone is one change, without its methods, and so is a struct or an enum, without its fields or variants. The order of the fields changes nothing. `self`, `self: Self` and `self: Circle` are equal.
 
 Contract-classification detail values:
 
@@ -96,6 +103,13 @@ Contract-classification detail values:
 - `constant_type_changed`, `type_changed`, `supertraits_changed`: breaking
 - `trait_removed`, `impl_removed`: breaking
 - `trait_added`, `impl_added`: non-breaking
+- `struct_removed`, `enum_removed`, `alias_removed`, `alias_type_changed`, `shape_changed`, `invariant_changed`: breaking
+- `struct_added`, `enum_added`, `alias_added`: non-breaking
+- `field_type_changed`, `field_removed`: breaking, except for a private field of a struct that other modules can name, because they cannot use the field
+- `field_added`: breaking, because a pattern such as `Point { x, y }` needs the new field, and a literal too when it has no default value. Non-breaking when the old struct has a private field, because then no other module writes such a pattern or a literal
+- `field_default_changed`: breaking when the default value is gone and other modules can write a literal
+- `variant_added`, `variant_removed`, `variant_changed`: breaking, because a `match` names each variant
+- `visibility_changed`: breaking when fewer modules can use the name
 
 ## Practical gate pattern
 

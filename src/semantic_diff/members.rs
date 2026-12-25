@@ -414,12 +414,12 @@ fn compare_item(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::fs;
 
     use super::super::{diff_files, SemanticDiffReport};
 
-    fn diff(old: &str, new: &str) -> SemanticDiffReport {
+    pub(crate) fn diff(old: &str, new: &str) -> SemanticDiffReport {
         let dir = tempfile::tempdir().expect("tempdir");
         let write = |name: &str, text: &str| {
             let path = dir.path().join(name);
@@ -429,7 +429,7 @@ mod tests {
         diff_files(&write("v1.aic", old), &write("v2.aic", new)).expect("diff")
     }
 
-    fn assert_changes(old: &str, new: &str, expected: &[(&str, &str, bool)]) {
+    pub(crate) fn assert_changes(old: &str, new: &str, expected: &[(&str, &str, bool)]) {
         let report = diff(old, new);
         let found: Vec<_> = (report.changes.iter())
             .map(|it| {
