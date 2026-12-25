@@ -1,6 +1,6 @@
 # Features That Help AI Agents Write Correct Code: Proposal
 
-Status: proposal of 2026-12-25. Nothing in this document is implemented, unless it says "today". The tests ran with the compiler of commit `5e6001b9`. Numbers such as `#541` are issues of this repository.
+Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for the first release on the same day; they are items 2.9 to 2.12 of the [execution plan](execution-plan.md). The other proposals are open. Nothing in this document is implemented, unless it says "today". The tests ran with the compiler of commit `5e6001b9`. Numbers such as `#541` are issues of this repository.
 
 - [Summary](#summary)
 - [The yardstick](#the-yardstick)
@@ -564,6 +564,8 @@ These ideas are sound, but they are not worth a place in the plan yet:
 | Shorter syntax to save tokens | Reading costs more than writing, and clear code is easier to check. |
 
 ## Decisions for the user
+
+Decided on 2026-12-25: question 3 as recommended. The accepted proposals also answer questions 1, 2 and 5 as recommended. Questions 4, 6 and 7 are open.
 
 1. **Must a function say that it changes a `Map` or `Set` of its caller?** I recommend yes, with `RefMut`, before the first release. It changes the language, so the decision is yours.
 2. **Is an ignored `Result` an error or a warning?** I recommend an error, with `let _ =` as the only way to ignore it.

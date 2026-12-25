@@ -210,7 +210,11 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.5 | Per-code `aic explain` text | [#467] | S | – |
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
-| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7 |
+| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.12 |
+| 2.9 | A function says what it changes | needs issue | M | 5.8, 5.9 |
+| 2.10 | An ignored result is an error | needs issue | S | – |
+| 2.11 | Contracts and tests that say nothing are reported | needs issue | S | – |
+| 2.12 | The right answer for a wrong name or a foreign form | needs issue | S | [#535], [#544], [#545] |
 
 Notes:
 
@@ -225,7 +229,18 @@ Notes:
 - **2.7** Includes a doc test that compiles every `aic` code block, a grammar that is generated from or tested against the parser, and an accurate README status matrix. For example, `docs/reference/effects.md` still names the frozen self-host type checker as the implementation.
 - **2.8** The release notes list the known limitations at release time: heap memory is not freed, no recursive types, no trait default methods.
 
-2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7, then 2.8.
+- **2.9 to 2.12** Added on 2026-12-25 by a decision of the user. The reasons, the measurements and the examples are in [the proposal](agent-features-proposal.md). 2.9 and 2.10 make programs invalid that are valid today, so they come before the first release.
+- **2.9** [Proposal 1](agent-features-proposal.md#1-a-function-says-what-it-changes). A function that changes a `Map` or `Set` of its caller takes a `RefMut`, or it takes the map and returns it. This includes a field of a parameter and `&self`. Done when:
+  - a function that changes the map of its caller without a `RefMut` is an error, and the message names the parameter;
+  - a contract clause that calls a function which changes something is `E2002`, as `docs/reference/contracts.md` promises;
+  - `aic context` and `aic symbols` show the mode `changes`;
+  - the functions of `std.map` and `std.set` have their marks, and all examples pass.
+  - Open question, to settle before the code: how the type of a closure shows that the closure changes a captured map. The proposal recommends a control effect, like `panic`.
+- **2.10** [Proposal 2](agent-features-proposal.md#2-no-value-is-lost-in-silence). `E6008` becomes an error with an automatic fix (`found = found.push(n);`). A `Result` that nobody uses is an error too, also from a call with effects. `let _ = ..` is the only way to ignore a value on purpose. An unused variable is a warning by default.
+- **2.11** Part (a) of [proposal 3](agent-features-proposal.md#3-contracts-are-tried-without-a-test-and-weak-ones-show-it). A clause that is true for each result, a test without a check, a check of constants and a check of a value with itself are reported. Today such a clause gets the note "discharged at compile time". Part (b), the made-up values, comes after the release.
+- **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `aic diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
+
+2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7. 2.9 to 2.12 can run in parallel after the items they need. 2.8 is the last one.
 
 ### Wave 2 progress
 
@@ -739,7 +754,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1372`-`E1375` | 3.10 (MEM-T11, no issue yet): `#[no_share]`; `E1374`: a call of a `drop` method; `E1375`: `Drop` for a type that cannot have it |
 | `E1376` | attributes that would do nothing (no issue) |
 | `E1377` | a struct literal without parentheses before a block (no issue) |
-| `E1378`-`E1399` | unassigned |
+| `E1378`-`E1380` | 2.9 (no issue yet): a function changes a value of its caller |
+| `E1381`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |
@@ -750,11 +766,13 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4006`-`E4009` | [#489] SMT verification (5.1) |
 | `E4010`-`E4014` | [#490] contract language (5.2) |
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
-| `E4018`-`E4099` | unassigned |
+| `E4018`-`E4020` | 2.11 (no issue yet): clauses and tests that say nothing |
+| `E4021`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
-| `E6008` | warning for an unused result (no issue) |
-| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5040`+, `E6009`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E6008` | warning for an unused result (no issue); an error with 2.10 |
+| `E6009` | 2.10 (no issue yet): an unused `Result` of a call with effects |
+| `E0011`+, `E1112`-`E1199`, `E2128`+, `E5040`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 
@@ -844,3 +862,6 @@ The roadmap's exit criteria and the waves that meet them:
 [#519]: https://github.com/keaz/aicore/issues/519
 [#520]: https://github.com/keaz/aicore/issues/520
 [#521]: https://github.com/keaz/aicore/issues/521
+[#535]: https://github.com/keaz/aicore/issues/535
+[#544]: https://github.com/keaz/aicore/issues/544
+[#545]: https://github.com/keaz/aicore/issues/545
