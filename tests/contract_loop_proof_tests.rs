@@ -23,8 +23,6 @@ use tempfile::tempdir;
 
 mod support;
 
-mod support;
-
 const LOOPS: usize = 260;
 const RECURSIONS: usize = 160;
 
