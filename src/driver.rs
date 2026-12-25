@@ -430,9 +430,21 @@ fn run_frontend_passes(
         Some(&load.module_files),
         sources,
     );
-    timings.typecheck_ms = elapsed_ms(typecheck_started);
-    let unapplied = ownership::has_drop_with_effects(&ir).then(|| ir.clone());
+    let around = typecheck::drop_effects::Surroundings {
+        resolution: &resolution,
+        file: &file,
+        item_modules: Some(&item_modules),
+        module_files: Some(&load.module_files),
+        sources,
+    };
+    let has_drops = ownership::has_drop_with_effects(&ir);
+    let can_have_changes = typecheck::change_effect::can_have_changes(&ir);
+    let unapplied = (has_drops || can_have_changes).then(|| ir.clone());
     apply_typecheck_output(&mut ir, &typecheck);
+    if let Some(unapplied) = unapplied.as_ref().filter(|_| can_have_changes) {
+        typecheck::change_effect::add_change_effects(&mut typecheck, unapplied, &mut ir, around);
+    }
+    timings.typecheck_ms = elapsed_ms(typecheck_started);
     contracts::operations::drop_proved(&ir, &typecheck.open_checks, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
     let has_errors_so_far = has_errors(&diagnostics) || has_errors(&typecheck.diagnostics);
@@ -453,14 +465,7 @@ fn run_frontend_passes(
         Some(&load.module_files),
         sources,
     );
-    if let Some(unapplied) = unapplied {
-        let around = typecheck::drop_effects::Surroundings {
-            resolution: &resolution,
-            file: &file,
-            item_modules: Some(&item_modules),
-            module_files: Some(&load.module_files),
-            sources,
-        };
+    if let Some(unapplied) = unapplied.filter(|_| has_drops) {
         let more = typecheck::drop_effects::add_drop_effects(
             &mut typecheck,
             &unapplied,

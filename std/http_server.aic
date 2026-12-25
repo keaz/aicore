@@ -697,12 +697,12 @@ fn serve_requests[effect E](
     let handle = conn.handle;
     let mut answered = 0;
     while aic_http_server_wait_request_intrinsic(handle, timeout_ms)? == 1 {
-        let answer = http_server_answer(
+        let mut answer = http_server_answer(
             || aic_http_server_read_request_intrinsic(handle, max_bytes, timeout_ms),
             handler,
         )?;
         let mode = aic_http_server_persistence_intrinsic(handle)?;
-        let is_last = http_server_set_connection(answer.headers, mode);
+        let is_last = http_server_set_connection(&mut answer.headers, mode);
         write_response(conn, answer)?;
         answered = answered + 1;
         if is_last {
@@ -1042,8 +1042,9 @@ fn async_serve_connection[effect E](
         handler,
     );
     let served = match answer {
-        Ok(response) => {
-            http_server_set_connection(response.headers, 0);
+        Ok(answered) => {
+            let mut response = answered;
+            http_server_set_connection(&mut response.headers, 0);
             async_write_response(conn, response)
         },
         Err(err) => Err(err),
@@ -1085,15 +1086,15 @@ fn http_server_answer[effect E](
 /// `http_server_set_connection` completes the header `connection` of an answer, and
 /// tells if the answer is the last one of its connection. `mode` is the result of
 /// `aic_http_server_persistence_intrinsic`.
-fn http_server_set_connection(headers: Map[String, String], mode: Int) -> Bool {
+fn http_server_set_connection(headers: RefMut[Map[String, String]], mode: Int) -> Bool {
     let names = vec.filter_vec(
-        map.keys(headers),
+        map.keys(*headers),
         |name: String| -> Bool { string.to_lower(name) == "connection" },
     );
     let mut is_last = mode == 0;
     let mut index = 0;
     while index < names.len {
-        let parts = string.split(map.get(headers, names[index]).unwrap_or(""), ",");
+        let parts = string.split(map.get(*headers, names[index]).unwrap_or(""), ",");
         is_last = is_last
             || vec.any(parts, |part: String| -> Bool { string.to_lower(string.trim(part)) == "close" });
         index = index + 1;
@@ -1101,10 +1102,10 @@ fn http_server_set_connection(headers: Map[String, String], mode: Int) -> Bool {
     if is_last || mode == 2 {
         index = 0;
         while index < names.len {
-            map.remove(headers, names[index]);
+            map.remove(*headers, names[index]);
             index = index + 1;
         };
-        map.insert(headers, "connection", if is_last { "close" } else { "keep-alive" });
+        map.insert(*headers, "connection", if is_last { "close" } else { "keep-alive" });
     };
     is_last
 }

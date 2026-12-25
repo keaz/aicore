@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::ast;
 use crate::machine_paths;
 use crate::ownership::{Mode, ParameterMode};
-use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
+use crate::parameter_modes::{changes_without_lending, has_only_plain_parameters, ModeIndex};
 use crate::parser;
 use crate::resolver::effective_visibility;
 
@@ -294,6 +294,8 @@ pub const MODES_SCHEMA_VERSION: u32 = 2;
 /// The first version that has the items and fields that only `std` itself can use, and the
 /// methods.
 pub const VISIBILITY_SCHEMA_VERSION: u32 = 4;
+/// The first version that says which `Map` or `Set` a function changes.
+pub const CHANGES_SCHEMA_VERSION: u32 = 5;
 
 /// How `std` declares what no other package can use.
 const CRATE_ONLY: &str = "pub(crate)";
@@ -332,7 +334,7 @@ impl ApiMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StdApiSnapshot {
     /// 1: without `modes`. 2: with them. 3: with the kinds `const` and `type`.
-    /// 4: with `visibility`, `crate_fields` and the methods.
+    /// 4: with `visibility`, `crate_fields` and the methods. 5: with `changes`.
     pub schema_version: u32,
     pub symbols: Vec<StdApiSymbol>,
 }
@@ -346,6 +348,10 @@ pub struct StdApiSymbol {
     /// the names are `method.parameter`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub modes: BTreeMap<String, ApiMode>,
+    /// The parameters whose `Map` or `Set` changes for the caller, although the call does
+    /// not lend it with `&mut`. The names are those of `modes`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub changes: BTreeSet<String>,
     /// `pub(crate)` when no program can use the symbol. Absent for a public one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
@@ -361,12 +367,13 @@ impl StdApiSymbol {
             kind: kind.to_string(),
             signature,
             modes: BTreeMap::new(),
+            changes: BTreeSet::new(),
             visibility: None,
             crate_fields: BTreeSet::new(),
         }
     }
 
-    /// The symbol without its modes and visibilities, which are compared on their own. Before version 3, a
+    /// The symbol without its modes, changes and visibilities, which are compared on their own. Before version 3, a
     /// constant and a type alias were functions with internal names.
     fn declaration(&self) -> Self {
         let written = || {
@@ -411,6 +418,27 @@ impl fmt::Display for ModeChange {
     }
 }
 
+/// A parameter whose `Map` or `Set` only one of the two versions of a function changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewChange {
+    pub module: String,
+    pub signature: String,
+    pub parameter: String,
+    /// Whether the function changes it now.
+    pub is_new: bool,
+}
+
+impl fmt::Display for NewChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self.is_new {
+            true => "starts to change",
+            false => "no longer changes",
+        };
+        let (parameter, module, signature) = (&self.parameter, &self.module, &self.signature);
+        write!(f, "the function {what} '{parameter}': {module} {signature}")
+    }
+}
+
 /// A symbol or a field that is public in only one of the snapshots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibilityChange {
@@ -447,6 +475,9 @@ pub struct CompatReport {
     /// Parameters that take more than before: callers can stop compiling.
     pub breaking_modes: Vec<ModeChange>,
     pub compatible_modes: Vec<ModeChange>,
+    /// Parameters that a function changes now: a caller can have relied on the old value.
+    pub breaking_changes: Vec<NewChange>,
+    pub compatible_changes: Vec<NewChange>,
     /// Symbols and fields that a program can no longer use.
     pub breaking_visibilities: Vec<VisibilityChange>,
     pub compatible_visibilities: Vec<VisibilityChange>,
@@ -456,6 +487,7 @@ impl CompatReport {
     pub fn is_compatible(&self) -> bool {
         self.breaking.is_empty()
             && self.breaking_modes.is_empty()
+            && self.breaking_changes.is_empty()
             && self.breaking_visibilities.is_empty()
     }
 }
@@ -465,7 +497,7 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     collect_std_files(std_root, &mut files)?;
     files.sort();
 
-    let mut symbols: BTreeMap<StdApiSymbol, BTreeMap<String, ApiMode>> = BTreeMap::new();
+    let mut symbols: BTreeMap<StdApiSymbol, ApiParameters> = BTreeMap::new();
     let crate_only = |module: &str, declared, name: &str| {
         effective_visibility(module, declared, name) == ast::Visibility::Crate
     };
@@ -525,19 +557,23 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
                 }
                 symbols.entry(symbol).or_default();
             }
-            let modes = symbols.entry(symbol).or_default();
+            let parameters = symbols.entry(symbol).or_default();
             match item {
                 ast::Item::Function(func) => {
-                    for (param, mode) in api_modes(&mut index, &file, func)? {
-                        modes.insert(param, mode);
-                    }
+                    let found = api_parameters(&mut index, &file, func)?;
+                    parameters.modes.extend(found.modes);
+                    parameters.changes.extend(found.changes);
                 }
                 ast::Item::Impl(impl_def) => {
                     for method in &impl_def.methods {
-                        for (param, mode) in api_modes(&mut index, &file, method)? {
-                            let name = method.name.rsplit("::").next().unwrap_or(&method.name);
-                            modes.insert(format!("{name}.{param}"), mode);
-                        }
+                        let name = method.name.rsplit("::").next().unwrap_or(&method.name);
+                        let of_method = |param: String| format!("{name}.{param}");
+                        let found = api_parameters(&mut index, &file, method)?;
+                        let modes = found.modes.into_iter();
+                        let modes = modes.map(|(param, mode)| (of_method(param), mode));
+                        parameters.modes.extend(modes);
+                        let changes = found.changes.into_iter().map(of_method);
+                        parameters.changes.extend(changes);
                     }
                 }
                 _ => {}
@@ -546,10 +582,14 @@ pub fn collect_std_api_snapshot(std_root: &Path) -> anyhow::Result<StdApiSnapsho
     }
 
     Ok(StdApiSnapshot {
-        schema_version: VISIBILITY_SCHEMA_VERSION,
+        schema_version: CHANGES_SCHEMA_VERSION,
         symbols: symbols
             .into_iter()
-            .map(|(symbol, modes)| StdApiSymbol { modes, ..symbol })
+            .map(|(symbol, found)| StdApiSymbol {
+                modes: found.modes,
+                changes: found.changes,
+                ..symbol
+            })
             .collect(),
     })
 }
@@ -566,14 +606,20 @@ fn methods_of(item: &ast::Item) -> Vec<(&str, &ast::Function)> {
     methods.iter().map(|it| (of.as_str(), it)).collect()
 }
 
-/// The modes of the parameters that can hold a unique value.
-fn api_modes(
+/// The fields `modes` and `changes` of a [`StdApiSymbol`].
+#[derive(Default)]
+struct ApiParameters {
+    modes: BTreeMap<String, ApiMode>,
+    changes: BTreeSet<String>,
+}
+
+fn api_parameters(
     index: &mut ModeIndex,
     file: &Path,
     func: &ast::Function,
-) -> anyhow::Result<Vec<(String, ApiMode)>> {
+) -> anyhow::Result<ApiParameters> {
     if has_only_plain_parameters(func) {
-        return Ok(Vec::new());
+        return Ok(ApiParameters::default());
     }
     let path = machine_paths::canonical_machine_path(file);
     let place = (path.as_str(), func.span.start, func.name.as_str());
@@ -586,9 +632,12 @@ fn api_modes(
         );
     };
     let unique = modes.iter().filter(|param| param.can_be_unique());
-    Ok(unique
-        .map(|param| (param.name.clone(), ApiMode::of(param)))
-        .collect())
+    Ok(ApiParameters {
+        modes: unique
+            .map(|param| (param.name.clone(), ApiMode::of(param)))
+            .collect(),
+        changes: changes_without_lending(func, modes).into_iter().collect(),
+    })
 }
 
 pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> CompatReport {
@@ -618,6 +667,10 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
                     > change.baseline.unwrap_or(ApiMode::Borrows)
             });
 
+    let (breaking_changes, compatible_changes) = new_changes(current, baseline)
+        .into_iter()
+        .partition(|change| change.is_new);
+
     let (compatible_visibilities, breaking_visibilities) = visibility_changes(current, baseline)
         .into_iter()
         .partition(|change| change.is_public);
@@ -627,6 +680,8 @@ pub fn compare_snapshots(current: &StdApiSnapshot, baseline: &StdApiSnapshot) ->
         additions,
         breaking_modes,
         compatible_modes,
+        breaking_changes,
+        compatible_changes,
         breaking_visibilities,
         compatible_visibilities,
     }
@@ -701,6 +756,32 @@ fn mode_changes(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> Vec<Mode
         }
     }
     changes
+}
+
+/// The parameters that only one of the snapshots changes, of the symbols in both. A
+/// snapshot before version 5 does not know them.
+fn new_changes(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> Vec<NewChange> {
+    if current.schema_version.min(baseline.schema_version) < CHANGES_SCHEMA_VERSION {
+        return Vec::new();
+    }
+    let now: BTreeMap<_, _> = (current.symbols.iter())
+        .map(|symbol| (symbol.declaration(), &symbol.changes))
+        .collect();
+    let mut found = Vec::new();
+    for before in &baseline.symbols {
+        let Some(after) = now.get(&before.declaration()) else {
+            continue;
+        };
+        for parameter in before.changes.symmetric_difference(after) {
+            found.push(NewChange {
+                module: before.module.clone(),
+                signature: before.signature.clone(),
+                parameter: parameter.clone(),
+                is_new: after.contains(parameter),
+            });
+        }
+    }
+    found
 }
 
 pub fn default_std_root() -> anyhow::Result<PathBuf> {
@@ -892,7 +973,7 @@ mod tests {
 
     use super::{
         collect_std_api_snapshot, compare_snapshots, find_deprecated_api, StdApiSnapshot,
-        StdApiSymbol, VISIBILITY_SCHEMA_VERSION,
+        StdApiSymbol, CHANGES_SCHEMA_VERSION,
     };
 
     #[test]
@@ -973,6 +1054,31 @@ mod tests {
     }
 
     #[test]
+    fn a_function_that_starts_to_change_a_parameter_breaks_its_callers() {
+        let snapshot = |changes: &[&str]| {
+            let signature = "add(m: Map[Int, Int]) -> Map[Int, Int]".to_string();
+            let mut symbol = StdApiSymbol::new("std.sums", "fn", signature);
+            symbol.changes = changes.iter().map(|name| name.to_string()).collect();
+            StdApiSnapshot {
+                schema_version: CHANGES_SCHEMA_VERSION,
+                symbols: vec![symbol],
+            }
+        };
+        let report = compare_snapshots(&snapshot(&["m"]), &snapshot(&[]));
+        assert!(!report.is_compatible());
+        assert_eq!(
+            report.breaking_changes[0].to_string(),
+            "the function starts to change 'm': std.sums add(m: Map[Int, Int]) -> Map[Int, Int]"
+        );
+        let report = compare_snapshots(&snapshot(&[]), &snapshot(&["m"]));
+        assert!(report.is_compatible());
+        assert_eq!(report.compatible_changes.len(), 1);
+        let mut old = snapshot(&[]);
+        old.schema_version = CHANGES_SCHEMA_VERSION - 1;
+        assert!(compare_snapshots(&snapshot(&["m"]), &old).is_compatible());
+    }
+
+    #[test]
     fn collects_snapshot_from_std_dir() {
         let dir = tempdir().expect("tempdir");
         std::fs::write(
@@ -987,7 +1093,7 @@ type Pairs[T] = Vec[T];
         .expect("write std file");
 
         let snapshot = collect_std_api_snapshot(dir.path()).expect("snapshot");
-        assert_eq!(snapshot.schema_version, VISIBILITY_SCHEMA_VERSION);
+        assert_eq!(snapshot.schema_version, CHANGES_SCHEMA_VERSION);
         let found: Vec<_> = (snapshot.symbols.iter())
             .map(|it| (it.kind.as_str(), it.signature.as_str()))
             .collect();

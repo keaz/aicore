@@ -30,8 +30,9 @@ fn open(user: String) -> Session {
     Session {user: user, hits: map.new_map()}
 }
 
-// Only uses the session: the caller stays its owner.
-fn visit(s: Session, page: String) -> Int {
+// Only uses the session: the caller stays its owner. It changes the map of the caller,
+// so the signature says `RefMut`.
+fn visit(s: RefMut[Session], page: String) -> Int {
     map.insert(s.hits, page, 1);
     map.size(s.hits)
 }
@@ -49,34 +50,35 @@ fn newest(p: Pair) -> Session {
 }
 
 fn finish(archived: Bool) -> Int effects { io } capabilities { io } {
-    let s = open("branch");
+    let mut s = open("branch");
     if archived {
         let count = archive(s); // moved on this branch only
         println_str("archived");
         count
     } else {
-        visit(s, "home")
+        visit(&mut s, "home")
     }
 }
 
 fn work() -> Int effects { io } capabilities { io } {
-    let ann = open("ann");
-    let mut total = visit(ann, "home") + visit(ann, "news"); // 1 + 2
+    let mut ann = open("ann");
+    let mut total = visit(&mut ann, "home") + visit(&mut ann, "news"); // 1 + 2
 
     let owner = ann; // moves: using `ann` below is E1277
     total = total + map.size(owner.hits); // 2
 
-    let pair = Pair {left: open("left"), right: open("right")};
-    let moved = pair.left; // a partial move: `pair.right` stays usable
-    total = total + visit(pair.right, "home") + visit(moved, "home"); // 1 + 1
+    let mut pair = Pair {left: open("left"), right: open("right")};
+    let mut moved = pair.left; // a partial move: `pair.right` stays usable
+    total = total + visit(&mut pair.right, "home") + visit(&mut moved, "home"); // 1 + 1
 
-    let last = newest(Pair {left: open("old"), right: open("new")});
-    total = total + visit(last, "home"); // 1
+    let mut last = newest(Pair {left: open("old"), right: open("new")});
+    total = total + visit(&mut last, "home"); // 1
 
     total = total + finish(true) + finish(false); // 1 + 1
 
-    for s in [open("first"), open("second")] {
-        total = total + visit(s, "loop"); // 1 + 1; each session closes with its turn
+    for session in [open("first"), open("second")] {
+        let mut s = session;
+        total = total + visit(&mut s, "loop"); // 1 + 1; each session closes with its turn
     };
 
     let counted = open("captured");

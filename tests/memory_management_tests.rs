@@ -5636,7 +5636,7 @@ fn one(h: H, k: Int) -> Int {
     match h {
         A(n) | B(n) if number(n.name) == k => number(n.name) * 100,
         all if k == 0 => take(all),
-        M(m) => { map.insert(m, "z", 1); map.size(m) },
+        M(m) => map.size(m) + 1,
         rest => take(rest) + 1000,
     }
 }

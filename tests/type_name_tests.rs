@@ -432,9 +432,10 @@ fn a_program_without_equal_names_stays_as_it_is() {
 /// These examples and projects declare a `Task`, `Box` or `Response`, or have two
 /// modules with the same names. `user_effects` has effects that do not exist, and
 /// the compiler leaves them out after the error, as the effect variable in the
-/// `capabilities` of `effect_polymorphism_invalid`. `math_functions` names a constant by
+/// `capabilities` of `effect_polymorphism_invalid` and `change` in `changed_maps_invalid`. `math_functions` names a constant by
 /// its path, `math.PI`.
-const WITH_EQUAL_NAMES: [&str; 9] = [
+const WITH_EQUAL_NAMES: [&str; 10] = [
+    "core/changed_maps_invalid.aic",
     "core/effect_polymorphism_invalid.aic",
     "core/element_references.aic",
     "core/equal_type_names/",

@@ -27,15 +27,17 @@ fn tools(shelf: Map[String, Vec[String]]) -> Vec[String] {
     }
 }
 
-// Adds to copies of the list and puts new lists into the map. 2 for each round.
-fn work_on(shelf: Map[String, Vec[String]]) -> Int {
+// Adds to copies of the list and puts new lists into the map. 2 for each round. It
+// changes the map, so it returns it. A closure cannot lend a map that it captured with
+// `&mut`.
+fn work_on(shelf: Map[String, Vec[String]]) -> (Map[String, Vec[String]], Int) {
     let mut sum = 0;
     for i in 0..100 {
         let mine = vec.push(tools(shelf), f"tool {i}");
         map.insert(shelf, f"round {i % 3}", mine);
         sum = sum + tools(shelf).len;
     };
-    sum
+    (shelf, sum)
 }
 
 // The same on the side of the sender, which has only the list. 3 for each round.
@@ -67,7 +69,7 @@ fn alone() -> Int effects { concurrency } capabilities { concurrency } {
     let _sent = send(ends.0, shelf);
     let started = try_spawn(|| -> Int {
         match recv(ends.1) {
-            Ok(got) => work_on(got),
+            Ok(got) => work_on(got).1,
             Err(_) => 0,
         }
     });
@@ -81,7 +83,7 @@ fn in_struct() -> Int effects { concurrency } capabilities { concurrency } {
     let desk = Desk {owner: "ann", shelf: new_shelf("desk")};
     let list = tools(desk.shelf);
     let started = try_spawn(|| -> Int {
-        work_on(desk.shelf) + len(desk.owner) - 3
+        work_on(desk.shelf).1 + len(desk.owner) - 3
     });
     result_of(started, extend(list))
 }
@@ -92,18 +94,19 @@ fn in_list_and_box() -> Int effects { concurrency } capabilities { concurrency }
     let from_list = tools(shelves[1]);
     let from_box = tools(*boxed);
     let started = try_spawn(|| -> Int {
-        work_on(shelves[1]) + work_on(*boxed)
+        work_on(shelves[1]).1 + work_on(*boxed).1
     });
     result_of(started, extend(from_list) + extend(from_box))
 }
 
-// A closure in a map, which has another map.
+// A closure in a map, which has another map. The closure changes the map that it
+// captured, so its type has the effect `change`.
 fn in_map() -> Int effects { concurrency } capabilities { concurrency } {
     let shelf = new_shelf("inner");
     let list = tools(shelf);
-    let empty: Map[Int, Fn() -> Int] = map.new_map();
+    let empty: Map[Int, Fn() -> Int effects { change }] = map.new_map();
     let jobs = map.insert(empty, 7, || -> Int {
-        work_on(shelf)
+        work_on(shelf).1
     });
     let started = try_spawn(|| -> Int {
         match map.get(jobs, 7) {

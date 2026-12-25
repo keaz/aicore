@@ -1888,6 +1888,33 @@ Verification: `tests/generic_map_tests.rs`; `examples/io/maps_between_threads.ai
 - Tools: `ir::Program::types_with_effects` has the types as the program writes them, for `aic doc` (`src/docgen.rs`). `aic suggest-effects` counts the calls of function values and of `drop` methods, and an effect variable is no capability there. `aic validate-call` reports `E2016` with the same help as the checker (`push_type_mismatch_at`). `aic synthesize` and `aic testgen` refuse a parameter with a function type, because they cannot make up a function. `src/lsp/effects.rs` and `src/lsp_names.rs` have the hover, the completion, the definition and the rename of effect variables. A changed effect in a function type of a public function is a breaking change for `aic diff --semantic`, as any other changed type.
 - Verification: `tests/function_effects_tests.rs`, catalog rows `E2016`, `E2017`, `E2019` and `E2020`, `examples/core/effect_polymorphism.aic` (prints 42 last) and `examples/core/effect_polymorphism_invalid.aic`.
 
+## Hidden Changes of a `Map` or `Set` (#549)
+
+User-facing rules: "Changes of a `Map` or `Set` of the caller" in `docs/reference/memory.md`, and "The effect `change`" in `docs/reference/effects.md`.
+
+**The search (`src/ownership/changes.rs`).** It runs at the end of `ownership::check`, after the summaries.
+
+- Two tables in `src/ownership/intrinsics.rs` start it: `CHANGING_TYPES` names the types, and `CHANGING` the intrinsics that change their first argument (insert, remove and clear of a map). To follow `ByteBuffer` or `Router` too, add their names there. Nothing else knows the names.
+- `Search::solve` finds for each function its `Flows`: the parts of the parameters that it changes, the function values in parameters that it calls, and the parts of parameters in its result. It repeats over the call graph until nothing is new, callees first.
+- `ChangeWalker` (`changes/walk.rs`) follows the values of one function. A `Value` is a set of `Origin`s, "the part `at` of this value is the part `path` of that parameter". An assignment ends the old origins, so `n = map.new_map();` makes `n` an own map. A value that has no origin is new.
+- Each round of a loop can only add origins. `heads` keeps the last state at the head of each loop, and the variables of a body have the same numbers in each round. Without both, each level of nested loops doubles the work: the test `the_work_for_a_function_has_a_limit` has 60 of them.
+- `is_shown` decides about a change: a `RefMut` or `&mut self` on the way, a result with the value, or a parameter that the function takes over (`FnOwnership::takes`). The default body of a trait method gets the error once, in the trait.
+- `FnOwnership::changes` keeps the result for the tools. `ParameterMode::changes` (`modes.rs`) shows it in `aic context`, `aic query`, `aic symbols`, `aic doc` and the hover text. The baseline of `std` has it since schema version 5 (`new_changes` in `src/std_policy.rs`), and `aic diff --semantic` has the kind `changes_changed`.
+
+**Contracts.** In a clause, every name from outside has the origin `Source::OutsideOfClause`. A change of one is `E2002`, also when the result has the map. The clauses of `requires`, `ensures`, loop `invariant` and `decreases`, and the invariants of structs (`report_invariants`) are covered.
+
+**The effect `change` (`src/typecheck/change_effect.rs`).** The type of a closure has to say `change` before the ownership pass runs, but only that pass can find it. So a program in which a closure captures a variable that can change is searched after the first check (`ownership::changing_closures`). When the search finds a closure, the program is checked again with the set of these closures. The check of a call can give one more closure the effect, so this repeats until the set stays as it is. A program without such a closure is checked once.
+
+- `effects::CHANGE` is a control effect as `panic` is, but `E1379` keeps it out of the clauses of functions. A call of a value with `change` asks nothing of the named function around it.
+- `src/typecheck/effect_mismatch.rs` adds the help that names the captured variable.
+
+**The repair (`changes/repair.rs`).** `lend_changed_parameters` plans the edits for a whole program: the types of the parameters, `*p` in the bodies, `&mut` at the calls, `let mut` at the names. The declarations of a trait method and all of its implementations are one group (`group_of`): all of them change, or none. What has no place to lend is an `Obstacle`, and then the group stays as it is.
+
+- `E1378` has a fix with the edits in the function itself. It is not in `SAFE_FIX_CODES`, because the change can be the mistake. The language server offers the edits of one fix as one action.
+- `MIG004` (`src/migration/hidden_changes.rs`) finds the programs in the path, plans over all of them, and checks each one with its edits. When an edit makes a new error, it tries the groups one by one and leaves the ones that fail.
+
+Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the unit test in `src/std_policy.rs`, `examples/core/changed_maps.aic` (prints 42) and `examples/core/changed_maps_invalid.aic`. The agent tasks `ask-the-stock` and `cache-for-caller` ask for this rule.
+
 ## Effects of `drop` Methods (VERIFY-T6, #492)
 
 - Rules: `docs/reference/effects.md` ("Effects of `drop` methods"). A function needs the effects of every written `drop` that can run in it without a panic.

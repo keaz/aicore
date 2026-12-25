@@ -437,6 +437,8 @@ impl Checker<'_> {
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) {
+        // The ownership analysis reports a change in a contract.
+        let effects = &*super::change_effect::without_change(effects);
         if effects.is_empty() {
             return;
         }

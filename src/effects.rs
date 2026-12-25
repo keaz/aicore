@@ -18,12 +18,18 @@ pub const KNOWN_EFFECTS: &[&str] = &[
     "concurrency",
     "panic",
     "diverge",
+    CHANGE,
 ];
 
-/// Effects that describe how control leaves a function rather than what it
-/// touches: `panic` (it may stop the program) and `diverge` (it may never
-/// return). They grant no authority, so they need no capability.
-pub const CONTROL_EFFECTS: &[&str] = &["panic", "diverge"];
+/// Effects that describe what a call does to the program around it rather than what it
+/// touches: `panic` (it may stop the program), `diverge` (it may never return) and
+/// [`CHANGE`]. They grant no authority, so they need no capability.
+pub const CONTROL_EFFECTS: &[&str] = &["panic", "diverge", CHANGE];
+
+/// The effect of a closure that changes what it captured. It is in function types only
+/// (`E1379`): for a named function, the signature shows what it changes (`E1378`). See
+/// `src/typecheck/change_effect.rs`.
+pub const CHANGE: &str = "change";
 
 /// Whether `effect` is a control effect (see [`CONTROL_EFFECTS`]).
 pub fn is_control_effect(effect: &str) -> bool {
@@ -50,7 +56,8 @@ pub fn every_effect_clause<'a>(signatures: impl IntoIterator<Item = &'a str>) ->
     let is_declared = |name: &&&str| !name.is_empty() && !KNOWN_EFFECTS.contains(*name);
     let with_declared = |of_language: &[&str]| {
         let declared = names.iter().filter(is_declared);
-        let all: Vec<&str> = of_language.iter().chain(declared).copied().collect();
+        let of_language = of_language.iter().filter(|name| **name != CHANGE);
+        let all: Vec<&str> = of_language.chain(declared).copied().collect();
         all.join(", ")
     };
     format!(
@@ -159,7 +166,7 @@ mod tests {
     use crate::type_names::{separate, Modules};
     use crate::{ir, ir_builder::build, parser::parse};
 
-    use super::{every_effect_clause, normalize, order, KNOWN_CAPABILITIES, KNOWN_EFFECTS};
+    use super::{every_effect_clause, normalize, order, CHANGE, KNOWN_CAPABILITIES, KNOWN_EFFECTS};
 
     /// The program of one file after the passes that check its clauses.
     fn checked(source: &str) -> (ir::Program, Vec<Diagnostic>) {
@@ -222,7 +229,8 @@ mod tests {
         let of = |rest: &str| every_effect_clause([signature(rest).as_str()]);
         let clauses = |declared: &str| {
             let of_language = |names: &[&str]| names.join(", ") + declared;
-            let effects = of_language(KNOWN_EFFECTS);
+            let of_functions = KNOWN_EFFECTS.iter().filter(|name| **name != CHANGE);
+            let effects = of_language(&of_functions.copied().collect::<Vec<_>>());
             let capabilities = of_language(KNOWN_CAPABILITIES);
             format!("effects {{ {effects} }} capabilities {{ {capabilities} }}")
         };
@@ -274,6 +282,23 @@ mod tests {
         assert!(help
             .iter()
             .any(|it| it.contains("`panic` effect needs no capability")));
+    }
+
+    #[test]
+    fn a_function_cannot_declare_change() {
+        let source = "fn f() -> () effects { change, io } { () }";
+        let (program, errors) = checked(source);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, "E1379");
+        let ir::Item::Function(func) = &program.items[0] else {
+            panic!("expected function");
+        };
+        assert_eq!(func.effects, ["io"]);
+
+        let source = "fn f(g: Fn() -> Int effects { change }) -> () { () }";
+        assert!(codes(source).is_empty());
+        let source = "fn f() -> () capabilities { change } { () }";
+        assert_eq!(codes(source), ["E2007"]);
     }
 
     #[test]

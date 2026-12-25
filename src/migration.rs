@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ir::{migrate_json_to_current, CURRENT_IR_SCHEMA_VERSION};
 use crate::lexer::{self, TokenKind};
+use crate::machine_paths;
+
+mod hidden_changes;
 
 pub const MIGRATION_REPORT_SCHEMA_VERSION: &str = "1.0";
 
@@ -54,6 +57,17 @@ struct PendingEdit {
     description: String,
 }
 
+/// A source file with the edits so far.
+struct SourceFile {
+    path: PathBuf,
+    /// The path from the root of the migration.
+    rel: String,
+    /// The path as the compiler names it.
+    key: String,
+    text: String,
+    edits: Vec<MigrationEdit>,
+}
+
 pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationReport> {
     if !path.exists() {
         anyhow::bail!("migration path does not exist: {}", path.display());
@@ -77,24 +91,19 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
     let files = collect_candidates(path)?;
     let mut warnings = Vec::new();
     let mut migrated_files = Vec::new();
+    let mut source_files = Vec::new();
 
     for file in files {
         let rel = stable_rel_path(&root, &file);
         if file.extension().and_then(|ext| ext.to_str()) == Some("aic") {
             let source = fs::read_to_string(&file)
                 .with_context(|| format!("failed to read source {}", file.display()))?;
-            let (rewritten, edits) = migrate_source_text(&source);
-            let changed = !edits.is_empty();
-            if changed && !dry_run {
-                fs::write(&file, rewritten).with_context(|| {
-                    format!("failed to write migrated source {}", file.display())
-                })?;
-            }
-            migrated_files.push(FileMigration {
-                path: rel,
-                file_kind: "source".to_string(),
-                changed,
-                highest_risk: highest_risk(&edits),
+            let (text, edits) = migrate_source_text(&source);
+            source_files.push(SourceFile {
+                rel,
+                key: machine_paths::canonical_machine_path(&file),
+                path: file,
+                text,
                 edits,
             });
             continue;
@@ -144,6 +153,23 @@ pub fn run_migration(path: &Path, dry_run: bool) -> anyhow::Result<MigrationRepo
                 });
             }
         }
+    }
+
+    hidden_changes::migrate(&mut source_files, &mut warnings);
+    for file in source_files {
+        let changed = !file.edits.is_empty();
+        if changed && !dry_run {
+            fs::write(&file.path, &file.text).with_context(|| {
+                format!("failed to write migrated source {}", file.path.display())
+            })?;
+        }
+        migrated_files.push(FileMigration {
+            path: file.rel,
+            file_kind: "source".to_string(),
+            changed,
+            highest_risk: highest_risk(&file.edits),
+            edits: file.edits,
+        });
     }
 
     migrated_files.sort_by(|a, b| a.path.cmp(&b.path).then(a.file_kind.cmp(&b.file_kind)));
@@ -289,7 +315,12 @@ fn migrate_source_text(source: &str) -> (String, Vec<MigrationEdit>) {
 
     pending.sort_by(|a, b| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
     pending.dedup_by(|a, b| a.start == b.start && a.end == b.end && a.rule == b.rule);
+    apply_edits(source, pending)
+}
 
+/// The new text, and what the report says about the edits. They are in the order of the
+/// text.
+fn apply_edits(source: &str, pending: Vec<PendingEdit>) -> (String, Vec<MigrationEdit>) {
     let mut rewritten = source.to_string();
     for edit in pending.iter().rev() {
         rewritten.replace_range(edit.start..edit.end, &edit.replacement);

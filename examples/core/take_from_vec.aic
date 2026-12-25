@@ -42,26 +42,30 @@ fn workers_leave() -> () effects { io } capabilities { io } {
     let workers = [worker("ada"), worker("bob"), worker("cid"), worker("dan")];
 
     // The order of the others stays.
-    let (second, rest) = vec.take_at(workers, 1);
+    let (taken, rest) = vec.take_at(workers, 1);
+    let mut second = taken;
     println_str(f"left:{names(rest)}");
-    work_alone(second);
+    work_alone(&mut second);
 
     // The last element moves to the free place, so no other element moves.
-    let (first, rest) = vec.swap_remove(rest, 0);
+    let (taken, rest) = vec.swap_remove(rest, 0);
+    let mut first = taken;
     println_str(f"left:{names(rest)}");
-    work_alone(first);
+    work_alone(&mut first);
 
     // With an index out of range, nothing leaves the vector.
-    let (nobody, rest) = vec.take_at(rest, 7);
+    let (taken, rest) = vec.take_at(rest, 7);
+    let mut nobody = taken;
     println_str(f"left:{names(rest)}");
-    work_alone(nobody);
+    work_alone(&mut nobody);
 
     // Each worker stops once: first the two in `rest`, then `first` and
     // `second`.
 }
 
-fn work_alone(taken: Option[Worker]) -> () effects { io } capabilities { io } {
-    match taken {
+// The caller sees the new job, so the signature says `RefMut`.
+fn work_alone(taken: RefMut[Option[Worker]]) -> () effects { io } capabilities { io } {
+    match *taken {
         Some(one) => {
             map.insert(one.done, "paint", 1);
             println_str(f"{one.name} works alone");

@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::diagnostics::SuggestedFix;
-use crate::effects::{is_control_effect, KNOWN_CAPABILITIES, KNOWN_EFFECTS};
+use crate::effects::{is_control_effect, CHANGE, KNOWN_CAPABILITIES, KNOWN_EFFECTS};
 
 /// The two clauses that name effects.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,9 +105,14 @@ impl Names<'_> {
             let name = &def.name;
             let message =
                 format!("'{name}' is an effect of the language, so a program cannot declare it");
-            let help = format!(
-                "write `effects {{ {name} }}` without a declaration, or give the effect another name"
-            );
+            let help = match name.as_str() {
+                CHANGE => {
+                    "give the effect another name; `change` is for the types of closures that change what they captured".to_string()
+                }
+                _ => format!(
+                    "write `effects {{ {name} }}` without a declaration, or give the effect another name"
+                ),
+            };
             self.report("E2022", message, def.span, Some(help));
         }
         self.declared(&mut def.name, Group::Effects);
@@ -119,7 +124,7 @@ impl Names<'_> {
             self.enter_effect_variables(func);
             let is_language = |names: &[String], clause: Clause| {
                 (names.iter().enumerate()).all(|(index, name)| {
-                    let is_known = clause.of_language().contains(&name.as_str())
+                    let is_known = clause.of_language().contains(&name.as_str()) && name != CHANGE
                         || func.effect_variables.iter().any(|it| it.name == *name);
                     is_known && !names[..index].contains(name)
                 })
@@ -200,6 +205,12 @@ impl Names<'_> {
                 "remove it from `capabilities {{ .. }}`; the function that makes the value for the parameter has the capability"
             );
             self.report("E2019", message, span, Some(help));
+            return None;
+        }
+        if (name, clause, place) == (CHANGE, Clause::Effects, Place::Function) {
+            let message = "a function does not declare the effect 'change'";
+            let help = "remove it: the parameters show what a function changes, such as `stock: RefMut[Map[String, Int]]`; only the type of a function value has this effect";
+            self.report("E1379", message.to_string(), span, Some(help.to_string()));
             return None;
         }
         if clause.of_language().contains(&name) {

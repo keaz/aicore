@@ -40,7 +40,7 @@ fn rename(n: RefMut[N], name: String) -> () { n.name = name; }
 fn ann() -> N { N { name: "Ann", p: P { x: 1, y: 2 } } }
 fn open() -> Opened { Opened { seen: map.new_map(), value: 1 } }
 fn keep(o: Opened) -> Vec[Opened] { [o] }
-fn call(f: Fn(Int) -> Int) -> Int { f(1) }
+fn call[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 "#;
 
 /// The errors of a program, as `CODE message`, with the labels of the places.
@@ -1077,7 +1077,7 @@ fn pick(c: Bool) -> String { let a = user(1); let b = user(2); let r = if c { &a
 fn joined(v: Ref[Vec[String]]) -> String { let mut all = ""; for s in *v { all = f"{all}{s},"; }; all }
 fn down(r: Ref[Int], n: Int) -> Int { if n == 0 { *r } else { let next = *r + n; down(&next, n - 1) } }
 fn count(r: RefMut[Int], n: Int) -> Int { if n == 0 { *r } else { *r = *r + 1; count(r, n - 1) } }
-fn twice(f: Fn(Int) -> ()) -> () { f(1); f(2); }
+fn twice[effect E](f: Fn(Int) -> () effects { E }) -> () effects { E } { f(1); f(2); }
 fn length(l: Ref[Link]) -> Int { match l.next { Some(n) => 1 + length(&*n), None => 1 } }
 fn chain(n: Int) -> Link { Link { value: n, next: if n == 0 { None() } else { Some(box.new_box(chain(n - 1))) } } }
 fn unit(r: Ref[()]) -> Int { *r; 1 }
@@ -1748,7 +1748,7 @@ impl Slot {
     fn fill(&mut self, id: Int) -> () effects { io } capabilities { io } { self.d = Some(D { id: id }); self.n = id; }
 }
 fn clear(s: RefMut[Slot]) -> () effects { io } capabilities { io } { s.d = None(); s.n = 0; }
-fn add(m: Ref[Map[String, Int]], n: Int) -> () { map.insert(*m, f"k{n}", n); }
+fn add(m: RefMut[Map[String, Int]], n: Int) -> () { map.insert(*m, f"k{n}", n); }
 fn renew(m: RefMut[Map[String, Int]]) -> () { *m = map.new_map(); }
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -1773,11 +1773,11 @@ fn main() -> Int effects { io } capabilities { io } {
     let one: Map[String, Int] = map.new_map();
     let two: Map[String, Int] = map.new_map();
     let mut maps = [one, two];
-    add(&maps[0], 1);
-    for i in 0..5 { add(&maps[1], i); };
+    add(&mut maps[0], 1);
+    for i in 0..5 { add(&mut maps[1], i); };
     say(f"{map.size(maps[0])} {map.size(maps[1])}");
     renew(&mut maps[1]);
-    add(&maps[1], 8);
+    add(&mut maps[1], 8);
     say(f"{map.size(maps[0])} {map.size(maps[1])}");
 
     let mut slots = [Slot { d: Some(D { id: 1 }), n: 1 }, Slot { d: Some(D { id: 2 }), n: 2 }];

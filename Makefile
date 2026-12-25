@@ -190,6 +190,7 @@ STD_AND_CLI_TESTS := \
 	capability_tests \
 	drop_effects_tests \
 	function_effects_tests \
+	map_change_tests \
 	associated_items_tests \
 	associated_types_tests \
 	iterator_protocol_tests \

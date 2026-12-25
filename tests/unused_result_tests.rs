@@ -33,7 +33,7 @@ fn same[T](x: T) -> T { x }
 fn checked(x: Int) -> Result[Int, String] { if x > 0 { Ok(x) } else { Err("low") } }
 fn read(count: Ref[Count]) -> Int { count.n }
 fn reset(count: RefMut[Count]) -> Int { count.n = 0; 0 }
-fn visit(page: Page) -> Int { map.insert(page.hits, "a", 1); 1 }
+fn visit(page: RefMut[Page]) -> Int { map.insert(page.hits, "a", 1); 1 }
 fn apply[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
 fn text_of(value: dyn Show) -> String { value.show() }
 fn lease(id: Int) -> Lease { Lease { id: id } }
@@ -132,7 +132,7 @@ fn a_call_that_does_something_is_no_warning() {
         "map.insert(m, \"a\", 1);",
         "m.insert(\"a\", 1);",
         "let s: Set[Int] = set.new_set(); set.add(s, 1);",
-        "visit(Page { hits: m, lines: [1] });",
+        "let mut page = Page { hits: m, lines: [1] }; visit(&mut page);",
         "lease(3);",
         "same(lease(3));",
     ] {

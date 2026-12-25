@@ -216,6 +216,10 @@
           "type": "boolean",
           "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
         },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
         "implementations": {
           "type": "integer",
           "minimum": 1,

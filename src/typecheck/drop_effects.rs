@@ -60,14 +60,8 @@ pub fn add_drop_effects(
     if let Some(first) = first.take_if(|_| is_declared) {
         first.add_calls_of(&drops, program, around.resolution, output);
     } else if !drops.is_empty() {
-        let mut checker = Checker::new(
-            program,
-            around.resolution,
-            around.file,
-            around.item_modules,
-            around.module_files,
-            around.sources,
-        );
+        let mut checker = Checker::of(program, around);
+        checker.changes.closures = output.changing_closures.clone();
         checker.drops.first = first;
         checker.drops.effects = drops;
         checker.run();

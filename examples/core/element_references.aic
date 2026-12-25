@@ -52,7 +52,7 @@ fn describe(shown: Ref[Task]) -> String {
     f"{shown.title} {vec.vec_len(shown.steps)}"
 }
 
-fn count(words: Ref[Map[String, Int]], word: String) -> () {
+fn count(words: RefMut[Map[String, Int]], word: String) -> () {
     let old = match map.get(*words, word) {
         Some(n) => n,
         None => 0,
@@ -103,10 +103,10 @@ fn main() -> Int effects { io } capabilities { io } {
     // so no element has to be taken out and put back.
     let first: Map[String, Int] = map.new_map();
     let second: Map[String, Int] = map.new_map();
-    let counts = [first, second];
-    count(&counts[0], "x");
-    count(&counts[0], "x");
-    count(&counts[1], "x");
+    let mut counts = [first, second];
+    count(&mut counts[0], "x");
+    count(&mut counts[0], "x");
+    count(&mut counts[1], "x");
     let word = "x";
     println_str(f"{word} {counts[0][word]} {counts[1][word]}");
 

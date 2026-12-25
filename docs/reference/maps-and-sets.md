@@ -114,7 +114,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 | `keys(m)`, `values(m)`, `entries(m)` | A new `Vec` in the order of the map | O(n log n) with `Ord`, O(n) without |
 | `close_map(m)` | Ends the map before its owner does | O(n) |
 
-`insert`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`.
+`insert`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`. A function that does this with a map of its caller takes a `RefMut[Map[K, V]]` or returns the map, otherwise it is [`E1378`](./memory.md#changes-of-a-map-or-set-of-the-caller).
 
 A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
 
@@ -129,6 +129,7 @@ A map owns its keys and values.
 
 ## Examples
 
+- [`examples/core/changed_maps.aic`](../../examples/core/changed_maps.aic): functions that change a map or set of their caller, and [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic): `E1378`
 - [`examples/data/generic_map_keys.aic`](../../examples/data/generic_map_keys.aic): struct and enum keys, `Vec`, closure and `dyn` values, and the order
 - [`examples/data/generic_map_keys_invalid.aic`](../../examples/data/generic_map_keys_invalid.aic): the errors `E1361` and `E1362`
 - [`examples/io/maps_between_threads.aic`](../../examples/io/maps_between_threads.aic): maps that go to another thread alone and inside of other values

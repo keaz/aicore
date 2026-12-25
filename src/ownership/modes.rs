@@ -25,6 +25,10 @@ pub struct ParameterMode {
     /// `close_sender(tx)`: the caller cannot use its name afterwards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uses_up: bool,
+    /// The function changes a `Map` or `Set` in the value, and the caller sees it. Not
+    /// for a value that the caller loses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changes: bool,
     /// For a method that a trait declares: the number of implementations in
     /// the program. The method takes a parameter when one of them does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +67,11 @@ impl ParameterMode {
                 "uses up",
                 "the caller cannot use the value afterwards, and a copy of it gets an error",
             ),
+            (Mode::Takes, _) if self.changes => (
+                "changes",
+                "the caller sees the change, and it loses the value when it keeps the result, which contains it",
+            ),
+            _ if self.changes => ("changes", "the caller sees the change"),
             (Mode::Takes, ValueKind::Data) => (
                 "takes",
                 "the caller can still use the value, which then gets a second owner",
@@ -139,7 +148,9 @@ pub fn parameter_modes(
             .collect();
         let mut modes = Vec::new();
         for (index, (param, value)) in func.params.iter().zip(kinds).enumerate() {
-            let Some(value) = value else {
+            let changes = summaries.iter().any(|summary| summary.changes(index));
+            // The value behind a `RefMut` that the function changes has one owner.
+            let Some(value) = value.or(changes.then_some(ValueKind::Unique)) else {
                 continue;
             };
             let (takes, returns) = if value == ValueKind::Data {
@@ -160,6 +171,7 @@ pub fn parameter_modes(
             modes.push(ParameterMode {
                 uses_up: value == ValueKind::Data
                     && summaries.iter().any(|summary| summary.uses_up(index)),
+                changes: changes && !takes,
                 name: param.name.clone(),
                 mode: if takes || returns {
                     Mode::Takes

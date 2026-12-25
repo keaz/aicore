@@ -27,6 +27,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - The effects of the language are fixed by `KNOWN_EFFECTS`. A program can add [its own](#declared-effects).
   - `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`
   - the control effects `panic` and `diverge` (see [Panic and divergence](#panic-and-divergence))
+  - the control effect `change`, in the types of function values only (see [The effect `change`](#the-effect-change))
 - Frontend normalization canonicalizes effect signatures:
   - unknown effect names are rejected
   - duplicate effect names are rejected
@@ -47,7 +48,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - A call that closes, joins or consumes a handle is the last use of it. A use afterwards is `E1277`:
   - `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_channel`, `file_close`, `wait` and the other closing functions take them over
   - `Sender[T]`, `Receiver[T]` and `Task[T]` are shared, and `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get; see [Ownership of resource handles](./memory.md#ownership-of-resource-handles)
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types) and [of `drop` methods](#effects-of-drop-methods), `E2021`..`E2024` for [declared effects](#declared-effects), and `E2009`, `E1108` and `E2030` for [capabilities](#capabilities).
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), `E1379` for [`change`](#the-effect-change), and [of `drop` methods](#effects-of-drop-methods), `E2021`..`E2024` for [declared effects](#declared-effects), and `E2009`, `E1108` and `E2030` for [capabilities](#capabilities).
 
 ## Capabilities
 
@@ -230,7 +231,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - A closure has no clause of its own (`E2019`). Its effects come from its body, as its return type can.
 - A function with effects can be a value like every other one. Its clause is a part of the type of the value.
 - A call of a value follows the rules for a call by name: `E2001`, and contracts, which can call only pure values (`E2002`). It needs no capability. A `total fn` cannot call a value at all (`E2013`), because no type says that a function ends.
-- `panic` and `diverge` are effects here too: a closure that calls `panic(..)` is not pure.
+- `panic` and `diverge` are effects here too: a closure that calls `panic(..)` is not pure. So is [`change`](#the-effect-change).
 
 **Fewer effects fit.** A value can go where its type allows more effects than the value has: into a parameter, a `let` with a type, an assignment, a field, a result, behind a `Ref`, and into a part of a literal whose type is known, such as `Some(|x| x)` for `Option[Fn(Int) -> Int effects { io }]`. **Inside of a type the effects must be equal.** A finished `Vec[Fn() -> Int]` is no `Vec[Fn() -> Int effects { io }]`, as a `Vec[UInt8]` is no `Vec[Int]`. So the type of a collection decides which functions it takes: `vec.push(v, f)` with an `f` that prints needs a `v` of the second type, and the error has the fix for the `let` of `v`. The same holds for the parameters and the result of a `Fn` type: `Fn(Fn() -> Int) -> Int` and `Fn(Fn() -> Int effects { io }) -> Int` are two types.
 
@@ -300,6 +301,40 @@ fn main() -> Int effects { io } capabilities { io } {
 `iter.map` and `iter.filter` of `std.iterator` take pure closures only: the iterator that they return keeps the closure in a field, and a field has no effect variable. Use a `for` loop.
 
 `examples/core/effect_polymorphism.aic` runs, and `examples/core/effect_polymorphism_invalid.aic` shows the errors.
+
+### The effect `change`
+
+`Fn() -> Int` without a clause promises that two calls have the same result and leave nothing behind. A closure that changes something it captured cannot promise this. Its type has the effect `change` (#549):
+
+```aic
+import std.io;
+import std.map;
+
+fn counter() -> (Fn() -> Int effects { change }) {
+    let calls: Map[Int, Int] = map.new_map();
+    || -> Int {
+        map.insert(calls, map.size(calls), 0);
+        map.size(calls)
+    }
+}
+
+fn sum(next: Fn() -> Int effects { change }) -> Int { next() + next() }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(sum(counter()));    // 1 + 2
+    0
+}
+```
+
+- A closure has it when it changes a captured `Map` or `Set`, or any value through a captured `RefMut` (`*total = *total + n`), and when it calls a captured closure that has it. A closure that changes only its arguments, or a map that it made, does not have it.
+- A place without `change` in its type does not take such a closure: `fn pure(next: Fn() -> Int)` and `pure(counter())` are `E2016`. The help shows both ways out, the effect in the type or an effect variable.
+- An [effect variable](#effect-variables) takes it as every other effect. So `vec.map_vec` and the other functions of `std` work with these closures.
+- **It ends in a named function.** `sum` and `main` do not declare it. For a function, the [signature shows what it changes](./memory.md#changes-of-a-map-or-set-of-the-caller): a `RefMut`, or a changed value as the result. `effects { change }` on a function is `E1379`.
+- A contract cannot call a value with `change` (`E2002`).
+- It is no capability, and a program cannot declare an effect of its own with this name (`E2022`).
+- `panic.catch` takes closures with `change` for a captured map. A captured `RefMut` stays `E1340` there.
+
+A function without effects can still move the position of a `ByteBuffer` or add a route to a `Router` of its caller. The signature shows neither, see [What the rule does not cover](./memory.md#changes-of-a-map-or-set-of-the-caller).
 
 ## Effects of `drop` methods
 

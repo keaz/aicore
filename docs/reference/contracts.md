@@ -61,11 +61,12 @@ fn main() -> Int {
 - `ensures` expressions may reference synthetic `result` bound to the function return value type.
 - Contracts run in pure mode; effectful calls in contract expressions are rejected (`E2002`), and so is `return` (`E1279`).
 - The end of a value counts too: when a clause makes a value and its [`drop` method has effects](./effects.md#effects-of-drop-methods), it is `E2002`. In a generic function the call says which type it is, so the error is there.
-- A contract only reads. It runs at each call, but not when the verifier proves it, so a change in it would come and go. `E2002` rejects each change of a parameter, `self`, `result` or a field from inside a contract:
+- A contract only reads. It runs at each call, but not when the verifier proves it, so a change in it would come and go. `E2002` rejects each change of a parameter, `self`, `result`, a field or a captured name from inside a contract:
   - an assignment to it or to a part of it, `&mut` of it, and a `&mut self` method on it, also when it is a copy that belongs to the function
   - any use of a `RefMut` except reading the value: `c.n`, `*c`, `c.get()` and `look(&*c)` are fine, `grow(c)` is not
   - names that the contract itself binds can change, such as a `let mut` in a closure that it passes on
-  - a contract can call a function value (`requires is_valid(x)` with `is_valid: Fn(Int) -> Bool`). Its type does not say what it captured, so the compiler does not see a change through a captured `RefMut`: give such a function closures that only read.
+  - a call that changes a `Map` or `Set` from outside of the contract, such as `map.insert(m, k, v)`, also when the called function returns the map. A function that changes only [a map of its own](./memory.md#changes-of-a-map-or-set-of-the-caller) is fine.
+  - a contract can call a function value when its type has no effect: `requires is_valid(x)` with `is_valid: Fn(Int) -> Bool`. A closure that changes something it captured has the effect [`change`](./effects.md#the-effect-change), so it does not fit there.
 - Static contract verifier (`verify_static`) classifies obligations into:
   - statically false: compile-time error (`E4001`, `E4002`, `E4004`), for example `requires 1 > 2`, or `requires x < 0` for a `UInt8`
     - The parts of a clause count together: no `x` fulfills `requires x > 5 && x < 3`. The same holds for all `requires` clauses of a function. `requires x > 5 requires x < 3` is `E4001` at the second one.

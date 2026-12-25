@@ -89,19 +89,20 @@ fn merge_first(maps: Vec[Map[String, Int]]) -> Vec[Map[String, Int]] {
     if vec.vec_len(maps) < 2 {
         maps
     } else {
-        let (first, rest) = vec.take_at(maps, 0);
+        let (first, others) = vec.take_at(maps, 0);
+        let mut rest = others;
         match first {
-            Some(m) => add_all(m, rest[0]),
+            Some(m) => add_all(m, &mut rest[0]),
             None => (),
         };
         rest
     }
 }
 
-fn add_all(from: Map[String, Int], to: Map[String, Int]) -> () {
+fn add_all(from: Map[String, Int], to: RefMut[Map[String, Int]]) -> () {
     for entry in map.entries(from) {
-        let before = match map.get(to, entry.key) { Some(n) => n, None => 0 };
-        map.insert(to, entry.key, before + entry.value);
+        let before = match map.get(*to, entry.key) { Some(n) => n, None => 0 };
+        map.insert(*to, entry.key, before + entry.value);
     };
 }
 ```

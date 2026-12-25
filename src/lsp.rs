@@ -1408,6 +1408,8 @@ impl LspServer {
             let Some(lsp_diag) = lsp_diagnostic_for_file(diag, &canonical_target) else {
                 continue;
             };
+            // The edits of one repair have the same message.
+            let mut repairs: Vec<(&str, Vec<Value>, bool)> = Vec::new();
             for fix in &diag.suggested_fixes {
                 let (Some(start), Some(end), Some(replacement)) =
                     (fix.start, fix.end, fix.replacement.clone())
@@ -1415,23 +1417,28 @@ impl LspServer {
                     continue;
                 };
                 let range = offset_range_to_lsp_range(&source, start, end);
-                if !ranges_intersect(&requested_range, &range) {
+                let is_requested = ranges_intersect(&requested_range, &range);
+                let edit = json!({ "range": range, "newText": replacement });
+                match repairs
+                    .iter_mut()
+                    .find(|(message, ..)| *message == fix.message)
+                {
+                    Some((_, edits, requested)) => {
+                        edits.push(edit);
+                        *requested |= is_requested;
+                    }
+                    None => repairs.push((&fix.message, vec![edit], is_requested)),
+                }
+            }
+            for (message, edits, is_requested) in repairs {
+                if !is_requested {
                     continue;
                 }
                 actions.push(json!({
-                    "title": format!("aic: {}", fix.message),
+                    "title": format!("aic: {message}"),
                     "kind": "quickfix",
                     "diagnostics": [lsp_diag.clone()],
-                    "edit": {
-                        "changes": {
-                            uri.clone(): [
-                                {
-                                    "range": range,
-                                    "newText": replacement
-                                }
-                            ]
-                        }
-                    }
+                    "edit": { "changes": { uri.clone(): edits } }
                 }));
             }
         }

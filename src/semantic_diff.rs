@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
 use crate::loop_clauses::{self, written_condition, written_measure};
+use crate::machine_paths;
+use crate::parameter_modes::{changes_without_lending, ModeIndex};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
 use crate::resolver::effective_visibility;
@@ -74,6 +76,9 @@ struct FunctionSemantic {
     capabilities: Vec<String>,
     requires: Option<String>,
     ensures: Option<String>,
+    /// The parameters with a `Map` or `Set` that changes for the caller, although the
+    /// signature does not have `RefMut`. `None` when the program does not compile.
+    changes: Option<Vec<String>>,
     place: Place,
 }
 
@@ -86,6 +91,9 @@ struct Declarations {
     items: BTreeMap<ItemKey, Item>,
     /// The structs, enums and type aliases: module and name.
     types: BTreeMap<(String, String), TypeItem>,
+    modes: ModeIndex,
+    /// The file whose items are added now.
+    file: String,
 }
 
 pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDiffReport> {
@@ -98,6 +106,7 @@ pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDi
 fn collect_declarations(entry_file: &Path) -> anyhow::Result<Declarations> {
     let mut visited = BTreeSet::new();
     let mut declarations = Declarations::default();
+    declarations.modes.add_program(entry_file);
     collect_declarations_recursive(entry_file, &mut visited, &mut declarations)?;
     declarations.join_struct_variants();
     Ok(declarations)
@@ -144,6 +153,7 @@ fn collect_declarations_recursive(
         .unwrap_or_else(|| "<root>".to_string());
 
     let values = conditions::allowed_values(&program);
+    declarations.file = machine_paths::canonical_machine_path(&canonical);
     for item in program.items {
         match item {
             ast::Item::Function(function) => {
@@ -160,7 +170,7 @@ fn collect_declarations_recursive(
                     module: module.clone(),
                     function: function.name.clone(),
                 };
-                let semantic = build_function_semantic(&module, &function);
+                let semantic = declarations.function_semantic(&module, &function);
                 declarations.functions.insert(key, semantic);
             }
             ast::Item::Effect(effect) => {
@@ -221,6 +231,16 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
     None
 }
 
+impl Declarations {
+    fn function_semantic(&self, module: &str, function: &ast::Function) -> FunctionSemantic {
+        let modes = (self.modes).get(&self.file, function.span.start, &function.name);
+        FunctionSemantic {
+            changes: modes.map(|modes| changes_without_lending(function, modes)),
+            ..build_function_semantic(module, function)
+        }
+    }
+}
+
 fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSemantic {
     let sorted = |names: &[String]| {
         let names: BTreeSet<_> = names.iter().cloned().collect();
@@ -244,6 +264,7 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         capabilities: sorted(&function.capabilities),
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
+        changes: None,
         place: Place::Own,
     }
 }
@@ -417,6 +438,23 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                         Some(json!(after)),
                         Some(json!({ "added": added, "removed": removed })),
                     );
+                }
+
+                if let (Some(before), Some(after)) = (&old_function.changes, &new_function.changes)
+                {
+                    let added = missing_in(before, after);
+                    let removed = missing_in(after, before);
+                    if !(added.is_empty() && removed.is_empty()) {
+                        push_change(
+                            &mut changes,
+                            "changes_changed",
+                            &key,
+                            !added.is_empty(),
+                            Some(json!(before)),
+                            Some(json!(after)),
+                            Some(json!({ "added": added, "removed": removed })),
+                        );
+                    }
                 }
 
                 if old_function.requires != new_function.requires {

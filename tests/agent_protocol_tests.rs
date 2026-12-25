@@ -644,7 +644,7 @@ pub fn mk() -> Int { 0 }
         let not_imported =
             "module 'shop.alone' declares 'Alone', but the program does not import it";
         let effects = "known effects: io, fs, net, time, rand, env, proc, concurrency, panic, \
-                       diverge";
+                       diverge, change";
         for (ty, modules, message, help) in [
             ("User", vec![entry], "", ""),
             ("Vec[User]", vec![entry], "", ""),

@@ -15,6 +15,8 @@ CI runs this check and fails when baseline symbols are removed or changed.
 
 The snapshot also records what each function does with the parameters that can hold a value with one owner, such as a `Map` or a value of a generic type: `borrows`, `takes_if_result_kept` or `takes` (see [Memory](reference/memory.md#how-to-see-the-mode-of-a-parameter)). A change to the right in this list breaks callers, who get `E1277`, so the check fails. A change to the left is compatible. Parameters that can only hold data are not recorded: such a change costs a copy at most.
 
+Since schema version 5 it also records which parameters a function [changes](reference/memory.md#changes-of-a-map-or-set-of-the-caller) for its caller (`changes`), as `map.insert` does. A function that starts to change one fails the check, and one that stops is compatible.
+
 ## Deprecation
 
 Deprecated std APIs are declared in `src/std_policy.rs`.
@@ -49,6 +51,12 @@ and document rationale in the related issue/PR.
 
 | Change | What to do |
 |---|---|
+| A function that changes a `Map` or `Set` of its caller takes a `RefMut` or returns the value (#549). Everything else is `E1378`, also in a method with `self` and through a `Ref`. | Run `aic migrate <path>` (rule `MIG004`), and read its edits: a change that nobody meant is a fault in the function. See [Migration](security-ops/migration.md#hidden-changes-of-a-map-or-set-mig004). |
+| A closure that changes a captured `Map` or `Set`, or a value through a captured `RefMut`, has the effect `change` (#549). `Fn() -> Int` does not take it (`E2016`). | Write the effect in the type of the parameter or field, `Fn() -> Int effects { change }`, or give the function an effect variable. The functions of `std` have one already. |
+| A contract that changes a `Map` or `Set`, itself or through a call, is `E2002` (#549). | Move the change into the body. A function that only changes a map of its own can stay. |
+| A trait for `dyn` cannot change a `Map` in the value behind it (#549), because it has no `&mut self` methods (`E1370`). | Put the map into a `Mutex`, or use a type parameter with the trait as bound in place of `dyn`. |
+| `http_server.http_server_set_connection` takes `headers: RefMut[Map[String, String]]` (#549). | Call it with `&mut headers`. `aic migrate` does it. |
+| `change` is an effect of the language (#549), so `effect change;` is `E2022`. | Give your effect another name. |
 | Only `std` makes handles (#495). A literal such as `FileHandle { handle: 0 }`, a use of the field `handle`, a write to `Vec.len`, and a use of `Vec.ptr` or `Vec.cap` are `E2102`. `net.tcp_stream(number)` is gone, the payload functions of `std.concurrent` and the internal functions of `std.pool` are for `std` only, and `async_accept_submit` returns an `AsyncAcceptOp`, whose result is the `TcpStream`. | Run `aic diag apply-fixes` on the file, then see [Only `std` makes handles](io-migration.md#11-only-std-makes-handles). |
 | `join`, `join_value`, `join_task`, `cancel_task`, `close_sender` and `close_receiver` use up the variable that they get, also through a helper function or in only one branch (#495). A second join of the same variable, or a `send` after the close, gets `E1277`. Such a call always failed at run time, except a join after `cancel_task`, which returned `Cancelled`. | Move the use before the call. To wait for the end of a cancelled task, or to look at the error of a closed channel, make a copy before the call and use the copy (`let ends = task;`). |
 | A float prints as the shortest text that reads back: `0.3` and not `0.29999999999999999`, and a `Float32` of `0.1` as `0.1` (#526). From 1e16 on it has an exponent (`1e+16`). `print_float` writes `NaN` and `inf`, and not `nan.0` and `inf.0`. | Update golden files and hashes of texts. Old texts read back as the same numbers. |

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::{
-    build_function_semantic, render_expr, render_generic_param, render_type,
+    render_expr, render_generic_param, render_type,
     types::{reach, visibility_name},
     Declarations, FunctionKey, SemanticChange,
 };
@@ -229,7 +229,7 @@ impl Declarations {
             self.add_constant(module, name, member, place);
             return;
         }
-        let mut semantic = build_function_semantic(module, member);
+        let mut semantic = self.function_semantic(module, member);
         semantic.place = place;
         let of_block = generics.iter().map(render_generic_param);
         semantic.signature.generics = of_block.chain(semantic.signature.generics).collect();

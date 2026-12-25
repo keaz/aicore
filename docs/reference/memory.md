@@ -431,6 +431,8 @@ The mode says whether a function borrows or takes a parameter. No signature has 
 - the pages of `aic doc`
 - the hover text of `aic lsp`
 
+`changes` stands there when the function [changes a `Map` or `Set`](#changes-of-a-map-or-set-of-the-caller) of its caller.
+
 For a parameter with one owner, the mode says whether the caller loses the value. For data it says whether a second owner is needed when the caller uses the value again. When the result contains the parameter, as in `map.insert`, a value is only lost when the caller keeps the result. The mode of a trait method covers the implementations in the program. A mode of data describes what the body does, as in the report of the shares; an `async fn` and a call through a function value still take every argument.
 
 The mode of a `std` parameter that can hold a value with one owner is part of the API: `aic std-compat --check` fails when a function takes a parameter that it borrowed before (see [Std Compatibility](../std-compatibility.md)).
@@ -444,6 +446,69 @@ borrow_expr     = "&" "mut"? unary_expr ;
 ```
 
 Assignment to places (`p.x = 1`, `v[i] += 1`) is described in [Statements](./statements.md).
+
+## Changes of a `Map` or `Set` of the caller
+
+A `Map` or `Set` is an object with one owner, so a function that gets one can change it for its caller. The signature has to show such a change. There are two ways:
+
+```aic
+import std.io;
+import std.map;
+
+// The call shows the change: `deliver(&mut stock, "pear")`.
+fn deliver(stock: RefMut[Map[String, Int]], name: String) -> () { map.insert(*stock, name, 1); }
+
+// Takes the map and gives it back, as `map.insert` does.
+fn with(stock: Map[String, Int], name: String) -> Map[String, Int] { map.insert(stock, name, 1) }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut stock: Map[String, Int] = map.new_map();
+    deliver(&mut stock, "pear");
+    stock = with(stock, "fig");
+    println_int(map.size(stock));
+    0
+}
+```
+
+Every other change of a parameter is `E1378`:
+
+```aic error=E1378
+import std.map;
+
+fn has_stock(stock: Map[String, Int], name: String) -> Bool {
+    map.insert(stock, name, 0);     // the caller finds a new entry in its map
+    true
+}
+
+fn main() -> Int { 0 }
+```
+
+```text
+error[E1378]: 'has_stock' changes its parameter 'stock', and its signature does not say so
+  --> shop.aic:4:16
+      = 'insert' changes the map here
+      help: when the caller should see the change, write `stock: RefMut[Map[String, Int]]` and call `has_stock(&mut stock, ..)`
+      help: or return the changed value: `-> (Map[String, Int], Bool)`
+```
+
+- `map.insert`, `map.remove`, `map.clear`, `set.add` and `set.discard` change their first argument, and so does each function that passes its parameter on to one of them. An error after several calls names the last function too.
+- The map can be the parameter or a part of it: a field, an element, the payload of an `Option`. Another name (`let n = m;`), a pattern and `Ref[Map[K, V]]` do not hide the change. A `Ref` is for reading.
+- `self` is a parameter too. A method that changes a map in its value has `&mut self`, and the call needs a `let mut` name.
+- A function that takes the value over can change it before: it closes the map, stores it or sends it away, and the caller cannot use it afterwards.
+- A map that the function made is its own business, also a copy such as one from `map.entries`. The caller sees nothing of it, and `let` without `mut` is enough.
+- The map in an `Arc`, a `Mutex` or a `RwLock` is shared, and the way to it has the effect `concurrency`. That is no `E1378`.
+- A closure can change a map that it captured. Its type then has the effect [`change`](./effects.md#the-effect-change).
+- A [contract](./contracts.md#semantics-and-rules) changes no value from outside (`E2002`).
+
+Inside of a closure a captured map cannot be lent with `&mut` (`E1289`). Use a function that takes the map and returns it.
+
+**Traits for `dyn`.** Such a trait cannot have a method with `&mut self` (`E1370`), so a method behind `dyn` cannot change a map in its value. Two ways are left: a `Mutex[Map[K, V]]` in the value, or a type parameter with the trait as bound (`fn fill[S: Store](store: RefMut[S])`) in place of `dyn Store`.
+
+**What the rule does not cover.** A `ByteBuffer` has a position, and `buf_read_u8`, `buf_write_u8` and the other functions of `std.buffer` move it for each owner of a name for the buffer. `router.add` and `router.add_route` add a route to the `Router` that they get. No signature shows these changes.
+
+`aic migrate` repairs older programs: it adds `RefMut`, `&mut` and `let mut`, see [Migration](../security-ops/migration.md#hidden-changes-of-a-map-or-set-mig004). `aic diag apply-fixes` leaves `E1378` alone, because a change that nobody meant is a fault in the program and not in its signature.
+
+Examples: [`changed_maps.aic`](../../examples/core/changed_maps.aic), [`changed_maps_invalid.aic`](../../examples/core/changed_maps_invalid.aic).
 
 ## Value semantics of collections
 
@@ -476,7 +541,7 @@ fn value_semantics() -> Bool {
 - `Deque[T]` is built from two `Vec[T]` values and has the same value semantics.
 - `String` and `Bytes` operations always produce new values.
 - `Map` and `Set` own their keys and values: `insert` keeps them, and `get`, `keys`, `values` and `entries` return copies that share the heap blocks. A replaced or removed entry is released at once, unless another value shares its blocks. See [Maps and Sets](./maps-and-sets.md#memory).
-- A `Map`, `Set`, `ByteBuffer`, file or socket is no value but an object with one owner, so there is no copy that could stay as it was: `map.insert(m, k, v)` changes `m`, also when a function does it with the map of its caller. `Map` and `Set` functions that return a map return the same one. A channel or lock is one object for all its copies.
+- A `Map`, `Set`, `ByteBuffer`, file or socket is no value but an object with one owner, so there is no copy that could stay as it was: `map.insert(m, k, v)` changes `m`. A function that does it with the map of its caller [says so](#changes-of-a-map-or-set-of-the-caller). `Map` and `Set` functions that return a map return the same one. A channel or lock is one object for all its copies.
 
 ### Taking values out of a `Vec`
 
@@ -1053,6 +1118,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1373`: `#[no_share]` on something that is not a function with a body
 - `E1374`: a call of the `drop` method of a `Drop` implementation
 - `E1375`: a `Drop` implementation for a type that cannot have one
+- `E1378`: a function changes a `Map` or `Set` of its caller, and its signature does not say so
 - `E2102`: a literal of a handle type of `std`, or a use of a field that belongs to `std`
 - `E2025`: a value of a type with `#[must_end(..)]` is lost before a method of the list ended it
 - `E2026`: such a value goes to a place where nobody can check its end

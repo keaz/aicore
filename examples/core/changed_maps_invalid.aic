@@ -1,0 +1,52 @@
+// Changes of a `Map` that no signature shows. `aic check` reports each of them.
+
+import std.io;
+import std.map;
+
+struct Shop {
+    stock: Map[String, Int],
+}
+
+impl Shop {
+    // E1378: write `&mut self`.
+    fn sell(&self, name: String) -> () {
+        map.remove(self.stock, name);
+    }
+}
+
+// E1378: this looks like a question, but it puts the name into the map of the caller.
+fn has_stock(stock: Map[String, Int], name: String) -> Bool {
+    map.insert(stock, name, 0);
+    true
+}
+
+// E1378: a `Ref` is for reading.
+fn reset(stock: Ref[Map[String, Int]]) -> () {
+    map.clear(*stock);
+}
+
+// E2002: a contract changes nothing.
+fn count(stock: Map[String, Int], name: String) -> Int requires has_stock(stock, name) {
+    map.size(stock)
+}
+
+// `Fn() -> Int` promises that a call changes nothing.
+fn twice(next: Fn() -> Int) -> Int {
+    next() + next()
+}
+
+// E1379: only the type of a function value has the effect `change`.
+fn number() -> Int effects { change } {
+    1
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let stock: Map[String, Int] = map.new_map();
+    println_int(count(stock, "pear"));
+    // E2016: each call of the closure puts another number into `stock`.
+    println_int(twice(|| -> Int {
+        map.insert(stock, f"{map.size(stock)}", 1);
+        map.size(stock)
+    }));
+    0
+}

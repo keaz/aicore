@@ -96,6 +96,21 @@ impl ModeIndex {
     }
 }
 
+/// The parameters whose `Map` or `Set` changes for a caller that does not lend it with
+/// `&mut`: those of a function like `map.insert`, which returns the value too.
+pub fn changes_without_lending(func: &ast::Function, modes: &[ParameterMode]) -> Vec<String> {
+    let is_lent = |name: &String| {
+        let param = func.params.iter().find(|param| param.name == *name);
+        param.is_some_and(|param| match &param.ty.kind {
+            ast::TypeKind::Named { name, .. } => param.mutable_receiver || name == "RefMut",
+            _ => param.mutable_receiver,
+        })
+    };
+    let changed = modes.iter().filter(|param| param.changes);
+    let names = changed.map(|param| param.name.clone());
+    names.filter(|name| !is_lent(name)).collect()
+}
+
 fn last_name(name: &str) -> String {
     name.rsplit("::").next().unwrap_or(name).to_string()
 }
@@ -106,7 +121,9 @@ pub fn has_only_plain_parameters(func: &ast::Function) -> bool {
     func.params.iter().all(|param| match &param.ty.kind {
         ast::TypeKind::Unit => true,
         ast::TypeKind::Named { name, .. } => {
-            category_of_name(name) == Some(ValueCategory::Plain)
+            // What is behind a `RefMut` can have the mode `changes`.
+            name != "RefMut"
+                && category_of_name(name) == Some(ValueCategory::Plain)
                 && func.generics.iter().all(|generic| generic.name != *name)
         }
         ast::TypeKind::WithEffects { .. }

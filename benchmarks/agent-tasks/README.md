@@ -32,7 +32,7 @@ agent-tasks: E1277 in 2 tasks: branch-move, store-map
 
 ## Results
 
-On 2026-12-24 the model Sonnet 5.6 worked on all 27 tasks, one agent for each task, with the guide and the compiler only. All 27 answers were right, and 26 of them had no version that did not compile. The two versions of `from-rust` with errors (`E1001`, `E0001`) had extra lines that the agent had added to `main` for a test of its own. No answer had a mistake against the memory rules. A task took 20 to 160 seconds and about 100,000 tokens, nearly all of them for what the agent reads before it starts.
+On 2026-12-24 the model Sonnet 5.6 worked on all 27 tasks, one agent for each task, with the guide and the compiler only. All 27 answers were right, and 26 of them had no version that did not compile. The two versions of `from-rust` with errors (`E1001`, `E0001`) had extra lines that the agent had added to `main` for a test of its own. No answer had a mistake against the memory rules. A task took 20 to 160 seconds and about 100,000 tokens, nearly all of them for what the agent reads before it starts. The tasks `ask-the-stock` and `cache-for-caller` came later, on 2026-12-25, and no agent has worked on them yet.
 
 Each agent also wrote what it had missed. What two or more agents named was corrected:
 
@@ -74,6 +74,8 @@ Each agent also wrote what it had missed. What two or more agents named was corr
 | `tasks-share-map` | Tasks share a map through a `Mutex` |
 | `from-rust` | Nothing needs a `&`, a `.clone()` or a lifetime |
 | `change-for-caller` | A function with a `RefMut` parameter changes the value of its caller, and not its copies |
+| `ask-the-stock` | A function that only answers a question does not insert into the map of its caller |
+| `cache-for-caller` | A function that fills a map of its caller takes it as a `RefMut` |
 | `two-accounts` | All elements of a vector count as one place, so one reference ends before the next one starts |
 | `change-the-best` | A function returns no reference, and a returned element is a copy |
 | `failed-orders` | `panic.catch` goes on after a panic, and its closure changes nothing outside |

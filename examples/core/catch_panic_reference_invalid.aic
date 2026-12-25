@@ -27,7 +27,8 @@ fn book(account: RefMut[Account], amount: Int) -> Bool {
     }
 }
 
-fn is_done(work: Fn() -> ()) -> Bool {
+// The closure below changes what it captured: that is the effect `change`.
+fn is_done(work: Fn() -> () effects { change }) -> Bool {
     match panic.catch(work) {
         Ok(_) => true,
         Err(_) => false,

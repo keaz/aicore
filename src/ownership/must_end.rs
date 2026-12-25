@@ -373,7 +373,7 @@ impl<'a> Analysis<'a> {
 
     /// The fields of a struct or the elements of a tuple; `None` for a type that stays
     /// one piece until a pattern or a loop takes it apart.
-    fn fields_of(&self, ty: &str) -> Option<Vec<(String, String)>> {
+    pub(super) fn fields_of(&self, ty: &str) -> Option<Vec<(String, String)>> {
         let ty = self.expand(ty);
         let args = type_args(&ty);
         let short = last_segment(base_of(&ty));

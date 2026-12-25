@@ -48,6 +48,7 @@ use loans::{join_loans, Access, Broken, Loans};
 use must_end::{duties_in, Duties, Exit, InFlight, Owed, OwnedParam, Protocol};
 
 mod calls;
+mod changes;
 mod data;
 mod drop_effects;
 mod intrinsics;
@@ -59,6 +60,10 @@ mod report;
 mod used_up;
 
 pub use calls::{call_plan, CallModes};
+pub use changes::{
+    captures_a_variable, changing_closures, lend_changed_parameters, CapturedChange,
+    ChangingClosures, Edit, HiddenChange, Limits, Obstacle, Repair,
+};
 pub use data::{
     analyze_data, check_captured_references, DataOwnership, Keeper, KeptValue, Share, ShareReason,
 };
@@ -289,6 +294,9 @@ pub struct FnOwnership {
     /// The parts of each parameter with a shared value that the function uses up, see
     /// `used_up.rs`.
     uses_up: BTreeMap<usize, BTreeSet<Vec<String>>>,
+    /// The parts of each parameter that are a `Map` or `Set` and get other entries, see
+    /// `changes.rs`.
+    changes: BTreeMap<usize, BTreeSet<Vec<String>>>,
     /// The parts of each parameter that the function reads. A caller can pass
     /// a value whose other parts were moved out.
     read: BTreeMap<usize, BTreeSet<Vec<String>>>,
@@ -308,6 +316,15 @@ impl FnOwnership {
     pub fn uses_up(&self, index: usize) -> bool {
         let parts = self.uses_up.get(&index);
         parts.is_some_and(|parts| parts.contains(&Vec::new()))
+    }
+
+    /// Whether the function changes a `Map` or `Set` in this parameter.
+    pub fn changes(&self, index: usize) -> bool {
+        self.changes.contains_key(&index)
+    }
+
+    fn change(&mut self, index: usize, part: Vec<String>) {
+        self.changes.entry(index).or_default().insert(part);
     }
 
     /// Returning a parameter takes it over.
@@ -338,6 +355,10 @@ impl FnOwnership {
         self.viewed.extend(other.viewed.iter().copied());
         for (index, parts) in &other.uses_up {
             let known = self.uses_up.entry(*index).or_default();
+            known.extend(parts.iter().cloned());
+        }
+        for (index, parts) in &other.changes {
+            let known = self.changes.entry(*index).or_default();
             known.extend(parts.iter().cloned());
         }
         for (index, paths) in &other.read {
@@ -377,6 +398,7 @@ pub fn check(
     analysis.solve_summaries();
     analysis.solve_duties();
     let (mut diagnostics, moves) = analysis.report();
+    diagnostics.extend(analysis.solve_changes(program));
     let captures_references = analysis.captures_references.get();
     diagnostics.extend(analysis.check_core_impls());
     program.ownership = Ownership {
@@ -797,6 +819,8 @@ struct Analysis<'a> {
     /// impl and its type parameters.
     drop_types: BTreeMap<String, Vec<(Vec<String>, BTreeSet<String>)>>,
     functions: BTreeMap<ir::SymbolId, FnInfo<'a>>,
+    /// The files of the structs with an invariant, by the index of the item.
+    files_of_items: BTreeMap<usize, String>,
     by_name: BTreeMap<String, Vec<ir::SymbolId>>,
     /// The implementations a call of a trait method can reach.
     trait_methods: BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
@@ -879,6 +903,7 @@ impl<'a> Analysis<'a> {
             enums: BTreeMap::new(),
             drop_types: BTreeMap::new(),
             functions: BTreeMap::new(),
+            files_of_items: BTreeMap::new(),
             by_name: BTreeMap::new(),
             trait_methods: BTreeMap::new(),
             summaries: BTreeMap::new(),
@@ -921,6 +946,10 @@ impl<'a> Analysis<'a> {
                         generics,
                         invariant_reads: def.invariant.as_ref().map(names_in),
                     };
+                    if def.invariant.is_some() {
+                        let (file, _) = item_origin(index);
+                        analysis.files_of_items.insert(index, file);
+                    }
                     let structs = analysis.structs.entry(def.name.clone());
                     structs.or_default().push(facts);
                 }
@@ -982,7 +1011,11 @@ impl<'a> Analysis<'a> {
                         }
                     }
                 }
-                ir::Item::Trait(_) | ir::Item::Effect(_) => {}
+                ir::Item::Trait(_) => {
+                    let (file, _) = item_origin(index);
+                    analysis.files_of_items.insert(index, file);
+                }
+                ir::Item::Effect(_) => {}
             }
         }
         for item in &program.items {

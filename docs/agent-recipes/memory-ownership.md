@@ -42,7 +42,7 @@ fn main() -> Int {
 
 A copy of data is a value of its own. After `let mut next = prices; next[0] = 5;`, `prices` still has its old element: a change copies the storage first when another value uses it. `v[i] = x`, `v[i].field = x` and `v[i][j] = x` change a `let mut` vector.
 
-A `Map` is an object with one owner. `map.insert(m, key, value)` changes `m` and returns the same map.
+A `Map` is an object with one owner. `map.insert(m, key, value)` changes `m` and returns the same map. A function that changes a map of its caller says so in its signature, see [Changing a Map of the Caller](#changing-a-map-of-the-caller).
 
 ## Loops, Errors And Library Calls
 
@@ -133,6 +133,7 @@ With `--json` the modes are in `target.parameters`:
 - `value`: `unique` (for `takes`: a later use by the caller is `E1277`), `data` (for `takes`: the value gets a second owner when the caller uses it again, which is allowed) or `generic` (it depends on the type of the argument).
 - `only_if_result_kept`: the result contains the parameter. The caller loses the value only when it keeps the result: `map.insert(m, "a", 1);` leaves `m` usable, and `let n = map.insert(m, "a", 1);` moves it into `n`.
 - `uses_up`: the function closes, joins or cancels a shared value, such as `close_sender`. The caller cannot use the variable afterwards (`E1277`), but copies stay valid.
+- `changes`: the function changes a `Map` or `Set` in the parameter, and the caller sees it.
 - `implementations`: the method is called through a trait, and the mode covers this number of implementations in the program. Another implementation can change it.
 
 A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `aic query --json`, `aic symbols --json`, `aic doc` and the hover text of `aic lsp` show the same modes.
@@ -392,6 +393,51 @@ fn main() -> Int {
 - A borrow ends at the last use of the reference. When `E1263`, `E1264` or `E1265` points at a later use, move that use before the conflicting line, or borrow again after it.
 - A reference is a parameter or a local name only. For `E1332`, use the value: `T` in place of `Ref[T]` in a field or a result. A copy shares the storage.
 - For `E1333`, give the other argument a name before the call: `let more = v; append(&mut v, more);`.
+
+### Changing a Map of the Caller
+
+A function that changes a `Map` or `Set` of its caller needs a `RefMut` too, or it returns the map. Otherwise it is `E1378`:
+
+```aic error=E1378
+import std.map;
+
+fn has_stock(stock: Map[String, Int], name: String) -> Bool {
+    map.insert(stock, name, 0);         // 'has_stock' changes its parameter 'stock'
+    true
+}
+
+fn main() -> Int {
+    let stock: Map[String, Int] = map.new_map();
+    if has_stock(stock, "pear") { map.size(stock) } else { 0 }
+}
+```
+
+Ask first whether the caller should see the change:
+
+1. **No, the function only asks.** Remove the change. This is the case above: `map.contains_key(stock, name)` is what the name says.
+2. **No, the function needs a map to work with.** Make a new one with `map.new_map()`, and insert the `map.entries` that you need.
+3. **Yes.** Write `stock: RefMut[Map[String, Int]]`, use `*stock` in the body, and call `add(&mut stock, "pear")`. A method takes `&mut self`. The name at the call needs `let mut`.
+4. **Yes, and the caller goes on with the result.** Return the map: `stock = with(stock, "pear");`.
+
+```aic
+import std.map;
+
+fn add(stock: RefMut[Map[String, Int]], name: String) -> () { map.insert(*stock, name, 1); }
+
+fn with(stock: Map[String, Int], name: String) -> Map[String, Int] { map.insert(stock, name, 1) }
+
+fn main() -> Int {
+    let mut stock: Map[String, Int] = map.new_map();
+    add(&mut stock, "pear");
+    stock = with(stock, "fig");
+    map.size(stock) - 2
+}
+```
+
+- `aic diag apply-fixes` does not repair `E1378`, because it cannot know the answer. `aic migrate` takes the third way for a whole project of older code.
+- A closure that changes a captured map has the effect `change`. When `E2016` names it, write `f: Fn() -> Int effects { change }`, or `fn run[effect E](f: Fn() -> Int effects { E })`. The function itself declares nothing (`E1379`).
+- In a closure, `&mut` of a captured map is `E1289`. Call a function there that takes the map and returns it.
+- Two objects change without a sign in the signature: the position of a `ByteBuffer`, and the routes of a `Router`.
 
 ## When Code Panics
 

@@ -1,5 +1,5 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "symbols": [
     {
       "module": "std.args",
@@ -4517,7 +4517,7 @@
     {
       "module": "std.http_server",
       "kind": "fn",
-      "signature": "http_server_set_connection(headers: Map[String, String], mode: Int) -> Bool",
+      "signature": "http_server_set_connection(headers: RefMut[Map[String, String]], mode: Int) -> Bool",
       "modes": {
         "headers": "borrows"
       }
@@ -5428,7 +5428,10 @@
       "signature": "map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]]",
       "modes": {
         "values": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "values"
+      ]
     },
     {
       "module": "std.iterator",
@@ -5444,7 +5447,10 @@
       "signature": "set_next[T](values: Set[T]) -> IterStep[T, Set[T]]",
       "modes": {
         "values": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "values"
+      ]
     },
     {
       "module": "std.iterator",
@@ -5532,7 +5538,10 @@
       "signature": "Iterator[Map[K, V]] { type Item = MapEntry[K, V]; };",
       "modes": {
         "next.self": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "next.self"
+      ]
     },
     {
       "module": "std.iterator",
@@ -5540,7 +5549,10 @@
       "signature": "Iterator[Set[T]] { type Item = T; };",
       "modes": {
         "next.self": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "next.self"
+      ]
     },
     {
       "module": "std.iterator",
@@ -5976,7 +5988,10 @@
       "signature": "aic_map_clear_intrinsic[K, V](m: Map[K, V]) -> Map[K, V]",
       "modes": {
         "m": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -6020,7 +6035,10 @@
         "key": "takes",
         "m": "takes_if_result_kept",
         "value": "takes"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -6042,7 +6060,10 @@
       "modes": {
         "key": "borrows",
         "m": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -6066,7 +6087,10 @@
       "signature": "clear[K, V](m: Map[K, V]) -> Map[K, V]",
       "modes": {
         "m": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -6110,7 +6134,10 @@
         "key": "takes",
         "m": "takes_if_result_kept",
         "value": "takes"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -6132,7 +6159,10 @@
       "modes": {
         "key": "borrows",
         "m": "takes_if_result_kept"
-      }
+      },
+      "changes": [
+        "m"
+      ]
     },
     {
       "module": "std.map",
@@ -9274,7 +9304,10 @@
       "modes": {
         "s": "takes_if_result_kept",
         "value": "takes"
-      }
+      },
+      "changes": [
+        "s"
+      ]
     },
     {
       "module": "std.set",
@@ -9292,7 +9325,10 @@
       "modes": {
         "s": "takes_if_result_kept",
         "value": "borrows"
-      }
+      },
+      "changes": [
+        "s"
+      ]
     },
     {
       "module": "std.set",

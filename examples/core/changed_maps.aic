@@ -1,0 +1,87 @@
+// A function changes a `Map` or `Set` of its caller only when its signature says so:
+// with a `RefMut`, with `&mut self`, or with the changed value as its result.
+//
+// Run: cargo run --quiet --bin aic -- run examples/core/changed_maps.aic
+
+import std.io;
+import std.map;
+import std.set;
+import std.vec;
+
+struct Shop {
+    stock: Map[String, Int],
+    sold: Set[String],
+}
+
+impl Shop {
+    // The call `shop.sell("pear")` needs `let mut shop`.
+    fn sell(&mut self, name: String) -> Bool {
+        let left = count(self.stock, name);
+        if left == 0 {
+            return false;
+        };
+        map.insert(self.stock, name, left - 1);
+        set.add(self.sold, name);
+        true
+    }
+}
+
+// Only reads the map, so it can stand in a contract.
+fn count(stock: Map[String, Int], name: String) -> Int {
+    match map.get(stock, name) {
+        Some(number) => number,
+        None => 0,
+    }
+}
+
+// The call shows the change: `deliver(&mut shop.stock, "pear", 3)`.
+fn deliver(stock: RefMut[Map[String, Int]], name: String, number: Int) -> () requires number > 0 {
+    let before = count(*stock, name);
+    map.insert(*stock, name, before + number);
+}
+
+// Takes the map and gives it back.
+fn without_empty(stock: Map[String, Int]) -> Map[String, Int] {
+    for entry in map.entries(stock) {
+        if entry.value == 0 {
+            map.remove(stock, entry.key);
+        };
+    };
+    stock
+}
+
+// `seen` belongs to this function, so its caller has nothing to know.
+fn unique(names: Vec[String]) -> Vec[String] {
+    let seen: Set[String] = set.new_set();
+    vec.filter_vec(names, |name: String| -> Bool {
+        let is_new = !set.has(seen, name);
+        set.add(seen, name);
+        is_new
+    })
+}
+
+// Each call of `next` can have another result. The effect `change` says it.
+fn total_of_three(next: Fn() -> Int effects { change }) -> Int {
+    next() + next() + next()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut shop = Shop {stock: map.new_map(), sold: set.new_set()};
+    deliver(&mut shop.stock, "pear", 1);
+    deliver(&mut shop.stock, "fig", 3);
+    let sales = [shop.sell("pear"), shop.sell("pear"), shop.sell("fig")];
+    let done = vec.vec_len(vec.filter_vec(sales, |is_sold: Bool| is_sold));
+
+    let calls: Map[Int, Int] = map.new_map();
+    let numbers = total_of_three(|| -> Int {
+        let number = map.size(calls);
+        map.insert(calls, number, 0);
+        number
+    });
+
+    let names = unique(["pear", "fig", "pear"]);
+    let left = without_empty(shop.stock);
+    // Sold 2 times, one kind left, 2 names, and 0 + 1 + 2.
+    println_int(done * 10 + map.size(left) * 10 + vec.vec_len(names) * 3 + numbers * 2);
+    0
+}

@@ -988,7 +988,7 @@ fn no_mutable_reference_reaches_the_body() {
             &[direct],
         ),
         (
-            "fn each(items: Vec[Int], f: Fn(Int) -> ()) -> () { for i in items { f(i); } }
+            "fn each(items: Vec[Int], f: Fn(Int) -> () effects { change }) -> () { for i in items { f(i); } }
              fn f(n: RefMut[Int]) -> () {
                 let _ = panic.catch(|| each([1, 2], |i: Int| -> () { *n = *n + i; }));
              }",
@@ -996,17 +996,17 @@ fn no_mutable_reference_reaches_the_body() {
         ),
         // Through functions that pass the closure on.
         (
-            "fn safe(body: Fn() -> ()) -> Bool { match panic.catch(body) { Ok(_) => true, Err(_) => false } }
-             fn outer(body: Fn() -> ()) -> Bool { let again = || body(); safe(again) }
+            "fn safe(body: Fn() -> () effects { change }) -> Bool { match panic.catch(body) { Ok(_) => true, Err(_) => false } }
+             fn outer(body: Fn() -> () effects { change }) -> Bool { let again = || body(); safe(again) }
              fn f(n: RefMut[Int]) -> Bool { outer(|| { *n = 1; }) }",
             &["E1340 a closure that captured the `RefMut` 'n' cannot run in 'panic.catch', where 'outer' runs it"],
         ),
         (
-            "trait Runs { fn run(self: Self, body: Fn() -> ()) -> (); }
+            "trait Runs { fn run(self: Self, body: Fn() -> () effects { change }) -> (); }
              struct A { }
              struct B { }
-             impl Runs[A] { fn run(self: A, body: Fn() -> ()) -> () { body(); } }
-             impl Runs[B] { fn run(self: B, body: Fn() -> ()) -> () { let _ = panic.catch(body); } }
+             impl Runs[A] { fn run(self: A, body: Fn() -> () effects { change }) -> () { body(); } }
+             impl Runs[B] { fn run(self: B, body: Fn() -> () effects { change }) -> () { let _ = panic.catch(body); } }
              fn f(r: dyn Runs, n: RefMut[Int]) -> () { r.run(|| { *n = 1; }); }",
             &["E1340 a closure that captured the `RefMut` 'n' cannot run in 'panic.catch', where 'run' runs it"],
         ),
@@ -1044,13 +1044,13 @@ fn the_body_can_read_references_and_use_its_own() {
         ),
         // A function that only calls the closure.
         (
-            "fn run(body: Fn() -> ()) -> () { body(); let _ = panic.catch(|| 1); }
+            "fn run(body: Fn() -> () effects { change }) -> () { body(); let _ = panic.catch(|| 1); }
              fn f(n: RefMut[Int]) -> () { run(|| { *n = 1; }); }",
             &[],
         ),
         // Another function with the name.
         (
-            "fn catch(body: Fn() -> ()) -> () { body() }
+            "fn catch(body: Fn() -> () effects { change }) -> () { body() }
              fn f(n: RefMut[Int]) -> () { catch(|| { *n = 1; }); }",
             &[],
         ),

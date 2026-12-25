@@ -279,6 +279,19 @@ const BORROWING: &[&str] = &[
     "aic_vec_index_of_intrinsic",
 ];
 
+/// The types of `std` whose values can get other contents in a function that has them as
+/// a parameter, so that `E1378` is about them. A `Set` is a struct with a map in it.
+/// `ByteBuffer` and `Router` have the same property and are left out so far.
+pub(super) const CHANGING_TYPES: &[&str] = &["Map"];
+
+/// The intrinsics that change the value of one of the [`CHANGING_TYPES`] in their first
+/// argument.
+const CHANGING: &[&str] = &[
+    "aic_map_clear_intrinsic",
+    "aic_map_insert_intrinsic",
+    "aic_map_remove_intrinsic",
+];
+
 /// What an intrinsic does with its arguments and result, which no body shows.
 /// `None` for a name that is not in the table. For data that means that the
 /// call keeps every argument, because nothing says otherwise.
@@ -358,6 +371,9 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
             .insert(*index, BTreeSet::from([Vec::new()]));
     }
     summary.viewed.extend(viewed);
+    if CHANGING.contains(&name) {
+        summary.change(0, Vec::new());
+    }
     Some(summary)
 }
 

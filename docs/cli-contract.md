@@ -147,7 +147,7 @@ Stable `symbols` flags include:
 - `--format <format>` (`text|json`)
 - `--json` (machine-readable symbols response envelope; equivalent to `--format json`)
 
-In both payloads a function has `parameters[]`: `name`, `mode` (`borrows|takes`), `value` (`unique|data|generic`), optional `only_if_result_kept`, `uses_up` and `implementations`, for each parameter that is not plain. The field is missing when the modes are unknown, because the file has errors or no type implements the trait method. See "How to see the mode of a parameter" in `docs/reference/memory.md`.
+In both payloads a function has `parameters[]`: `name`, `mode` (`borrows|takes`), `value` (`unique|data|generic`), optional `only_if_result_kept`, `uses_up`, `changes` and `implementations`, for each parameter that is not plain. The field is missing when the modes are unknown, because the file has errors or no type implements the trait method. See "How to see the mode of a parameter" in `docs/reference/memory.md`.
 
 Symbol indexing skips testgen-owned modules under `generated.testgen.*` so generated attribute-test fixtures do not shadow user-authored source symbols in `aic query`, `aic symbols`, `aic context`, or `aic testgen` target selection.
 
@@ -990,7 +990,7 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
   - `module`
   - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
   - `effect` instead, for a declared effect
@@ -1007,6 +1007,7 @@ Semantic comparisons include:
 
 - function signature components: generics, params, return type
 - effect-set changes
+- parameters whose `Map` or `Set` the function changes and hands back (`changes_changed`, with `detail.added` and `detail.removed`): breaking when one is added, because the signature stays the same
 - contract changes (`requires`, `ensures`)
 - structs with their fields and invariants, newtypes and refinement types with the values that their conditions allow, enums with their variants, and type aliases
 - methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/aic-diff.md#output-model)

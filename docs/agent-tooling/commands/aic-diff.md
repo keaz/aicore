@@ -45,6 +45,7 @@ Common `changes[].kind` values:
 - `generics_changed`
 - `params_changed`
 - `return_changed`
+- `changes_changed`: the function changes a `Map` or `Set` in other parameters than before
 - `effects_changed`, `capabilities_changed`
 - `requires_changed`
 - `ensures_changed`
@@ -83,6 +84,7 @@ Contract-classification detail values:
 
 - `function_removed`: breaking
 - `params_changed` / `return_changed` / `generics_changed`: breaking
+- `changes_changed`: breaking when `detail.added` has a parameter, because the signature is the same and the caller finds its map changed; non-breaking when there are only parameters in `detail.removed`
 - `effects_changed`, `capabilities_changed`:
   - an added effect or capability is breaking, because the callers need it too
   - a removed one is non-breaking

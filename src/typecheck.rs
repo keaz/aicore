@@ -27,6 +27,7 @@ mod associated;
 mod bound_calls;
 mod branch_types;
 mod capabilities;
+pub mod change_effect;
 mod constants;
 mod core_traits;
 mod derives;
@@ -228,6 +229,8 @@ pub struct TypecheckOutput {
     /// effects. `expr_types` leaves the effects out, as the program does after the
     /// check: only the type check and the tools need them.
     pub types_with_effects: BTreeMap<ir::NodeId, String>,
+    /// The closures whose type has the effect `change`.
+    pub changing_closures: crate::ownership::ChangingClosures,
     /// For the check with the effects of `drop` methods.
     pub(crate) first_check: Option<drop_effects::FirstCheck>,
     /// Type aliases by name: their type parameters and their target.
@@ -418,6 +421,16 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
     let mut output = check_with_context(program, resolution, file, None, None, &ON_DISK);
     let mut checked = program.clone();
     crate::driver::apply_typecheck_output(&mut checked, &output);
+    let around = drop_effects::Surroundings {
+        resolution,
+        file,
+        item_modules: None,
+        module_files: None,
+        sources: &ON_DISK,
+    };
+    if change_effect::can_have_changes(program) {
+        change_effect::add_change_effects(&mut output, program, &mut checked, around);
+    }
     crate::contracts::operations::drop_proved(
         &checked,
         &output.open_checks,
@@ -425,13 +438,6 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
     );
     let mut found = crate::ownership::check(&mut checked, &output, file, None, None, &ON_DISK);
     if crate::ownership::has_drop_with_effects(program) {
-        let around = drop_effects::Surroundings {
-            resolution,
-            file,
-            item_modules: None,
-            module_files: None,
-            sources: &ON_DISK,
-        };
         let more = drop_effects::add_drop_effects(&mut output, program, &checked, around, &found);
         found.extend(more);
     }
@@ -716,6 +722,7 @@ struct Checker<'a> {
     /// The effects that the fixes of `E2016` write into a type, by its file and place.
     effects_of_fixes: BTreeMap<(String, usize), Effects>,
     drops: drop_effects::DropsInCheck,
+    changes: change_effect::ChangesInCheck,
     capability_uses: BTreeMap<ir::SymbolId, Vec<capabilities::Use>>,
     capability_usage: CapabilityUsage,
     current_function: Option<String>,
@@ -1295,6 +1302,18 @@ impl match_usefulness::PatternTypes for Checker<'_> {
 }
 
 impl<'a> Checker<'a> {
+    /// A checker of `program` for one more check.
+    fn of(program: &'a ir::Program, around: drop_effects::Surroundings<'a>) -> Self {
+        Self::new(
+            program,
+            around.resolution,
+            around.file,
+            around.item_modules,
+            around.module_files,
+            around.sources,
+        )
+    }
+
     fn new(
         program: &'a ir::Program,
         resolution: &'a Resolution,
@@ -1593,6 +1612,7 @@ impl<'a> Checker<'a> {
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
             drops: drop_effects::DropsInCheck::default(),
+            changes: change_effect::ChangesInCheck::default(),
             capability_uses: BTreeMap::new(),
             capability_usage: CapabilityUsage::new(),
             current_function: None,
@@ -2996,6 +3016,7 @@ impl<'a> Checker<'a> {
             expr_types: self.expr_types,
             plain_expr_types: self.plain_expr_types,
             types_with_effects,
+            changing_closures: self.changes.closures,
             first_check,
             type_aliases: self
                 .type_aliases
@@ -3766,6 +3787,7 @@ impl<'a> Checker<'a> {
         self.current_function_is_unsafe = func.is_unsafe;
         self.unsafe_depth = 0;
         self.forget_drops_of_closures();
+        self.forget_changes_of_closures();
         self.call_graph
             .entry(current_function_key.clone())
             .or_default();
@@ -5138,6 +5160,7 @@ impl<'a> Checker<'a> {
         is_value: bool,
         span: crate::span::Span,
     ) {
+        let effects = change_effect::without_change(effects);
         if is_value && effects.is_empty() {
             return;
         }
@@ -5149,7 +5172,7 @@ impl<'a> Checker<'a> {
             .or_default()
             .push(CallEdge {
                 callee: callee.to_string(),
-                effects: effects.clone(),
+                effects: effects.into_owned(),
                 is_value,
                 in_closure: self.closure_depth > 0,
                 file: self.file.to_string(),
@@ -6867,6 +6890,7 @@ impl<'a> Checker<'a> {
             return;
         }
         for violation in violations {
+            let is_assigned = violation.kind == CapturedMutationKind::Assign;
             let (message, help) = match violation.kind {
                 CapturedMutationKind::Assign => (
                     format!(
@@ -6893,9 +6917,16 @@ impl<'a> Checker<'a> {
                     "closures capture variables by value, so the method's changes would be lost; pass the value as a closure parameter and return the updated value".to_string(),
                 ),
             };
-            self.diagnostics.push(
-                Diagnostic::error("E1289", message, self.file, violation.span).with_help(help),
-            );
+            let mut error =
+                Diagnostic::error("E1289", message, self.file, violation.span).with_help(help);
+            let ty = outer_locals.get(&violation.name);
+            let has_map = |ty: &String| ty.contains("Map[") || ty.contains("Set[");
+            if !is_assigned && ty.is_some_and(has_map) {
+                error = error.with_help(
+                    "a function that takes the map or set and returns it can change it here, such as `map.insert`",
+                );
+            }
+            self.diagnostics.push(error);
         }
     }
 
@@ -9690,6 +9721,7 @@ impl<'a> Checker<'a> {
                 }
                 let mut own_effects = std::mem::replace(&mut ctx.effects_used, outer_effects);
                 self.use_drops_of_closure(expr.node, &mut own_effects);
+                self.use_change_of_closure(expr.node, &mut own_effects);
                 self.closure_depth -= 1;
                 ctx.fn_ret = outer_fn_ret;
                 ctx.checks_ensures = checks_ensures;
