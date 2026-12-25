@@ -92,7 +92,7 @@ Reasoning metadata notes:
 | `aic diag [input] --json` | Diagnostics stream without full check wrapper | Diagnostics JSON |
 | `aic diag apply-fixes [input] --dry-run --json` | Planning safe automated edits | Planned edit JSON |
 | `aic explain <code> [--json]` | Translating error codes into fix intent | Text/JSON explanation |
-| `aic fmt [input] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings ([guide](commands/aic-fmt.md)) | Exit code + file rewrite/check |
+| `aic fmt [file or folder] [--check]` | Deterministic formatting gate; keeps comments, typed holes, and literal spellings; lines of at most 100 characters; a folder means each `.aic` file below it ([guide](commands/aic-fmt.md)) | Exit code + file rewrite/check |
 | `aic ir [input] --emit json|text` | Inspecting canonical frontend IR | IR JSON/text |
 | `aic impact <function> [input]` | Blast-radius estimation for refactors | JSON impact report |
 | `aic suggest-effects <input>` | Inferring missing effects/capabilities | JSON suggestions |

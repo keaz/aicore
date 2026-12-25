@@ -717,7 +717,10 @@ fn a_spec_says_what_is_wrong_with_a_function_type() {
 
 #[test]
 fn the_formatter_keeps_effects_and_parentheses() {
-    let source = "fn compose[A, B, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> (Fn() -> Int effects { F }) effects { E }) -> (Fn(A) -> Int effects { E, F }) {
+    let source = "fn compose[A, B, effect E, effect F](
+    f: Fn(A) -> B effects { E },
+    g: Fn(B) -> (Fn() -> Int effects { F }) effects { E },
+) -> (Fn(A) -> Int effects { E, F }) {
     |x| g(f(x))()
 }
 

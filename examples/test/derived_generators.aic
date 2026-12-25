@@ -69,7 +69,9 @@ fn prop_a_discount_never_makes_a_line_cost_more(line: Line) -> () effects { pani
 }
 
 #[property]
-fn prop_the_order_of_the_lines_does_not_matter(lines: Vec[Line], last: Line) -> () effects { panic } {
+fn prop_the_order_of_the_lines_does_not_matter(lines: Vec[Line], last: Line) -> ()
+    effects { panic }
+{
     let mut other = [last];
     for line in lines {
         other = vec.push(other, line);

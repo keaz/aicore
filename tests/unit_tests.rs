@@ -3109,13 +3109,24 @@ fn unit_formatter_keeps_repeated_contract_clauses() {
     let formatted = format_program(&lower(REPEATED_CONTRACTS_SRC));
     assert!(
         formatted.contains(
-            "fn f(x: Int, y: Int) -> Int requires x > 0 || y > 0 requires x < 10 && y < 10 requires x != y ensures result >= 0 ensures result < 20 {"
+            "fn f(x: Int, y: Int) -> Int
+    requires x > 0 || y > 0
+    requires x < 10 && y < 10
+    requires x != y
+    ensures result >= 0
+    ensures result < 20
+{"
         ),
         "{formatted}"
     );
     assert!(
         formatted.contains(
-            "fn add(self: Counter, n: Int) -> Int requires n > 0 requires n < 10 ensures result > self.value ensures result < 1000 {"
+            "    fn add(self: Counter, n: Int) -> Int
+        requires n > 0
+        requires n < 10
+        ensures result > self.value
+        ensures result < 1000
+    {"
         ),
         "{formatted}"
     );

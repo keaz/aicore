@@ -47,7 +47,12 @@ aic scaffold fn process_user --param u:User --return "Result[Int, AppError]" --e
 Output (it uses `User` and `AppError` from the sections above, so it is not a whole program):
 
 ```aic fragment
-fn process_user(u: User) -> Result[Int, AppError] effects { io } capabilities { io } requires u.age >= 0 ensures true {
+fn process_user(u: User) -> Result[Int, AppError]
+    effects { io }
+    capabilities { io }
+    requires u.age >= 0
+    ensures true
+{
     Ok(0)
 }
 ```

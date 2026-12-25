@@ -1,0 +1,72 @@
+import std.io;
+import std.vec;
+
+// `aic fmt` writes lines of at most 100 characters. A list that does not fit has a line for each
+// item, and so has a list with a comma after its last item.
+struct Order {
+    id: Int,
+    price_in_cents: Int,
+    count: Int,
+    is_express: Bool,
+    is_gift: Bool,
+}
+
+enum Cost {
+    Free,
+    Cents(Int),
+}
+
+// Each clause of this head has its own line, because all of them do not fit on one.
+fn total(order: Order, shipping: Int) -> Int
+    requires order.price_in_cents >= 0 && order.count >= 0
+    requires shipping >= 0
+    ensures result >= shipping
+{
+    order.price_in_cents * order.count + shipping
+}
+
+// The parentheses around `&&` in `||` are not needed, but `aic fmt` keeps them.
+fn is_first(order: Order) -> Bool {
+    (order.is_express && order.count > 0) || (order.is_gift && order.price_in_cents > 5000)
+}
+
+fn cost(cents: Int) -> Cost {
+    if cents == 0 {
+        Free()
+    } else {
+        Cents(cents)
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    // The comma after the last field keeps the lines: a new field changes one line.
+    let small = Order {
+        id: 1,
+        price_in_cents: 250,
+        count: 2,
+        is_express: false,
+        is_gift: true,
+    };
+    // Without that comma, a short list goes on one line.
+    let prices = [250, 300, 7];
+    let large = Order {
+        id: small.id + 1,
+        price_in_cents: prices.len() * 100,
+        count: 12,
+        is_express: true,
+        is_gift: false,
+    };
+    let flags = (1 & 3) | 4;
+    if is_first(small) {
+        println_str("small first");
+    };
+    if is_first(large) {
+        println_str("large first");
+    };
+    println_int(flags);
+    match cost(total(large, 99) + total(small, 0)) {
+        Free => println_str("free"),
+        Cents(cents) => println_int(cents),
+    };
+    0
+}

@@ -38,9 +38,9 @@ fn route(method: String, user: User, c: Char) -> Int {
 
 ## Canonical formatting contract
 
-- Layout is IR-driven: indentation, line breaks, and spacing are re-printed from the IR.
-- `aic fmt` never loses source text other than whitespace. `//` comments (including `///`) are lexed as trivia and re-emitted before the next item, statement, field, variant, method, or match arm, or at the end of the line they trailed. Typed holes print as `_`; visibility, receivers, field defaults, and literal spellings are kept.
-- The only non-whitespace rewrites are documented canonicalizations: `UInt` → `USize`, `Float` → `Float64`, `where` bounds moved inline, sorted imports/effects/capabilities, and normalized parentheses.
+- Layout is IR-driven: indentation, line breaks, and spacing are re-printed from the IR. A line has at most 100 characters when it can be broken. A list that does not fit, or that has a comma after its last item in the source, has a line for each item.
+- `aic fmt` never loses source text other than whitespace. `//` comments (including `///`) are lexed as trivia and re-emitted before the next item, statement, field, variant, method, match arm, or item of a list, or at the end of the line they trailed. Typed holes print as `_`; visibility, receivers, field defaults, and literal spellings are kept.
+- The only non-whitespace rewrites are documented canonicalizations: `where` bounds moved inline, sorted imports/effects/capabilities, a comma after the last item of a list on several lines, and normalized parentheses. Parentheses around `&&` in `||`, and around mixed bit operations, stay as written.
 - `aic fmt` re-parses its output and refuses to write if a comment, a literal spelling, or the program changed.
 - `aic fmt` output is deterministic for equivalent source.
 - Formatting is idempotent: applying formatter to formatter output must produce byte-identical text.

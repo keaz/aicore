@@ -1244,8 +1244,8 @@ fn main() -> Int { count(3) + head(4) + decreases(1) - 9 }
 ";
     let expected = "/// Counts.
 // first
+// measure
 fn count(n: Int) -> Int requires n >= 0 ensures result == old(n) decreases n {
-    // measure
     if n == 0 {
 ";
     let formatted = format_source(source, "main.aic").expect("format");

@@ -5,7 +5,13 @@ import std.io;
 // A function may repeat `requires` and `ensures`. Repeated clauses mean
 // "and": every clause is checked, in source order, and a violation panics
 // at the clause that failed.
-fn percent(part: Int, whole: Int) -> Int requires whole > 0 requires part >= 0 requires part <= whole ensures result >= 0 ensures result <= 100 {
+fn percent(part: Int, whole: Int) -> Int
+    requires whole > 0
+    requires part >= 0
+    requires part <= whole
+    ensures result >= 0
+    ensures result <= 100
+{
     part * 100 / whole
 }
 
@@ -15,7 +21,12 @@ struct Tank {
 }
 
 impl Tank {
-    fn fill(self, amount: Int) -> Tank requires amount > 0 requires self.level + amount <= self.capacity ensures result.level > self.level ensures result.level <= result.capacity {
+    fn fill(self, amount: Int) -> Tank
+        requires amount > 0
+        requires self.level + amount <= self.capacity
+        ensures result.level > self.level
+        ensures result.level <= result.capacity
+    {
         Tank {level: self.level + amount, capacity: self.capacity}
     }
 }

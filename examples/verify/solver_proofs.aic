@@ -24,7 +24,11 @@ fn largest(a: Int, b: Int, c: Int) -> Int ensures result >= a && result >= b && 
     c
 }
 
-fn middle(low: Int, high: Int) -> Int requires low >= 0 requires low <= high ensures result >= low && result <= high {
+fn middle(low: Int, high: Int) -> Int
+    requires low >= 0
+    requires low <= high
+    ensures result >= low && result <= high
+{
     low + (high - low) / 2
 }
 
@@ -41,7 +45,9 @@ fn average_or_zero(total: Int, count: Int) -> Int {
     }
 }
 
-fn first_positive(a: Option[Int], b: Int) -> Option[Int] ensures result == None || result != Some(0) {
+fn first_positive(a: Option[Int], b: Int) -> Option[Int]
+    ensures result == None || result != Some(0)
+{
     match a {
         Some(value) if value > 0 => Some(value),
         _ => if b > 0 {

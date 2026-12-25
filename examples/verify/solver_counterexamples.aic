@@ -16,7 +16,11 @@ fn share(total: Int, people: Int) -> Int {
 }
 
 // A `percent` above 100 makes the price negative.
-fn reduced(price: Int, percent: Int) -> Int requires price >= 0 requires percent >= 0 ensures result >= 0 {
+fn reduced(price: Int, percent: Int) -> Int
+    requires price >= 0
+    requires percent >= 0
+    ensures result >= 0
+{
     price - price / 100 * percent
 }
 

@@ -57,12 +57,16 @@ Core language-specific deep dive:
 
 ## Source Formatter Trivia (`aic fmt`)
 
-- `lexer::lex_with_comments` returns `Comment { text, span }` for every `//` comment; `lexer::lex` drops them, so the parser is unaffected.
+- `lexer::lex_with_comments` returns `Comment { text, span }` for every `//` and `/* */` comment; `lexer::lex` drops them, so the parser is unaffected.
 - `formatter::format_source(source, file)` is the only entry point for formatting a file a person wrote. It prints from the IR and threads a `SourceContext` (source text, tokens, comment cursor) through the printer:
-  - comments are flushed before each item, attribute, statement, block tail, struct field, enum variant, trait/impl method, match arm, and closing `}`; a comment on the same line after an element is appended to that line;
-  - comments inside an element that is printed on one line are flushed above it (`first_nested_region` finds where the element's own comment slots start);
+  - comments are flushed before each item, attribute, statement, block tail, struct field, enum variant, trait/impl method, match arm, item of a list, and closing `}`; a comment on the same line after an element is appended to that line;
+  - comments inside a part that has no line of its own are flushed above the element or the list item around it (`first_nested_region` finds where the element's own comment slots start);
   - literal tokens are re-emitted from source by exact span (`0xFF`, escapes, template prefix); `self` receivers come from source tokens because the IR drops `&`/`&mut`;
   - lowered sugar is re-sugared: `for` (range and iterator protocol), `else if`, tuple `let` (`__tuple_let_N` temporaries), and the synthesized `Name::default` function for defaulted structs is skipped.
+- Line breaks (`src/formatter/layout.rs`, `LINE_WIDTH = 100`): the printer writes the text of an element on one line and records marks at the places where a line can end: `Layout::open` and `close` around a group (a list or a chain), `Layout::line_break` and `last_break` between its parts. `Layout::finish` then breaks the groups that do not fit, from the outer to the inner ones, and adds the indentation. What was on several lines for another reason (a block, a kept list) breaks the groups around it, so a second run finds the same layout.
+- Lists (`src/formatter/lists.rs`): each comma-separated list goes through `Printer::list`, with the brackets of the source, so that a comma after the last item or a comment between the items keeps the lines. A new form with a comma-separated list has to use it too, and a new chain or clause has to open a group.
+- Parentheses: `Printer::operand` keeps written parentheses only where `is_clearer_in_parens` says so (`&&` in `||`, mixed bit operations).
+- Files and folders (`src/format_files.rs`): `format_path` gives an `Outcome` for each file; the command in `src/main.rs` only prints them and picks the exit code.
 - `format_source` re-parses its output and compares comment texts plus the span-free, canonicalized AST (`verify_formatted`). Any mismatch returns `FormatError::Verification`, and `aic fmt` exits `3` without writing.
 - `formatter::format_program(&ir)` remains the trivia-free printer for generated code (synthesize, scaffold, differential, fuzzing).
 - When adding syntax that the parser lowers, extend the printer to re-sugar it; `tests/formatter_tests.rs` formats every checked-in `.aic` file and fails on a guard trip, a changed comment, or a non-idempotent result.

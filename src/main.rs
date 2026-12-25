@@ -32,7 +32,8 @@ use aicore::driver::{
     run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, FrontendOptions,
     FrontendOutput,
 };
-use aicore::formatter::{format_program, format_source, FormatError};
+use aicore::format_files::{format_path, not_verified_message, Outcome};
+use aicore::formatter::format_program;
 use aicore::intrinsic_verifier::verify_intrinsics;
 use aicore::ir::migrate_json_to_current;
 use aicore::lsp;
@@ -2169,34 +2170,31 @@ fn run_cli() -> anyhow::Result<i32> {
             }
         }
         Command::Fmt { input, check } => {
-            let source = std::fs::read_to_string(&input)?;
-            match format_source(&source, &input.to_string_lossy()) {
-                Err(FormatError::Diagnostics(diags)) => {
-                    print!("{}", diagnostics_pretty(&diags));
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-                Err(err @ FormatError::Verification(_)) => {
-                    anyhow::bail!(
-                        "format failed for {}: {err}; file left unchanged",
-                        input.display()
-                    );
-                }
-                Ok(formatted) => {
-                    if check {
-                        if source != formatted {
-                            eprintln!("format check failed: {}", input.display());
-                            EXIT_DIAGNOSTIC_ERROR
-                        } else {
-                            EXIT_OK
-                        }
-                    } else {
-                        if source != formatted {
-                            std::fs::write(&input, formatted)?;
-                        }
-                        EXIT_OK
+            let mut code = EXIT_OK;
+            for (file, outcome) in format_path(&input, check) {
+                let shown = file.display();
+                let code_of_file = match outcome {
+                    Outcome::Changed if check => {
+                        eprintln!("format check failed: {shown}");
+                        EXIT_DIAGNOSTIC_ERROR
                     }
-                }
+                    Outcome::Formatted | Outcome::Changed => EXIT_OK,
+                    Outcome::Diagnostics(diagnostics) => {
+                        print!("{}", diagnostics_pretty(&diagnostics));
+                        EXIT_DIAGNOSTIC_ERROR
+                    }
+                    Outcome::Unusable(error) => {
+                        eprintln!("cannot format {shown}: {error}");
+                        EXIT_USAGE_ERROR
+                    }
+                    Outcome::NotVerified(error) => {
+                        eprintln!("{}", not_verified_message(&file, &error));
+                        EXIT_INTERNAL_ERROR
+                    }
+                };
+                code = code.max(code_of_file);
             }
+            code
         }
         Command::Ir {
             input,

@@ -21,11 +21,17 @@ use crate::fn_effects;
 use crate::ir;
 use crate::ir_builder;
 use crate::lexer::{self, Comment, Token, TokenKind};
-use crate::loop_clauses::{condition, measure, Measure, DECREASES};
+use crate::loop_clauses::{condition, measure, DECREASES};
 use crate::parser;
 use crate::quantifiers::{quantifier, Domain};
 use crate::span::Span;
 use crate::type_names::written;
+
+mod layout;
+mod lists;
+
+use layout::{GroupKind, Layout};
+use lists::{Brackets, LastComma, ListItem};
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary the parser introduces for `let (a, b) = expr;`.
@@ -53,7 +59,7 @@ impl ContractPrinter {
 
     pub(crate) fn print(&mut self, condition: &ir::Expr) -> String {
         self.0.head(condition, 0, 0);
-        std::mem::take(&mut self.0.out)
+        self.take_line()
     }
 
     /// `result == value`
@@ -61,6 +67,12 @@ impl ContractPrinter {
         let (equal_prec, equal) = binop_info(BinOp::Eq);
         self.0.out.push_str(&format!("result {equal} "));
         self.0.head(value, equal_prec + 1, 0);
+        self.take_line()
+    }
+
+    /// A clause in a message is on one line, however long it is.
+    fn take_line(&mut self) -> String {
+        self.0.layout = Layout::default();
         std::mem::take(&mut self.0.out)
     }
 }
@@ -99,15 +111,17 @@ impl std::error::Error for FormatError {}
 /// Comments are re-emitted on their own lines before the item, statement,
 /// field, variant, method, or match arm that follows them, or at the end of
 /// the line they trailed. Single blank lines between those elements are kept.
-/// Literals keep their source spelling (`0xFF`, `\u{301}`).
+/// Literals and the names of types keep their source spelling (`0xFF`, `\u{301}`, `Float`).
 ///
 /// Before returning, the output is re-parsed and compared with the input:
 /// the comment texts must be identical and the parsed program must be the
 /// same up to spans and the documented canonicalizations. A mismatch is a
 /// formatter bug and is reported as [`FormatError::Verification`].
 pub fn format_source(source: &str, file: &str) -> Result<String, FormatError> {
-    let (program, diagnostics) = parser::parse(source, file);
+    let (program, diagnostics) = parser::parse_as_written(source, file);
     if diagnostics.iter().any(Diagnostic::is_error) {
+        // The errors are the ones of `aic check`.
+        let (_, diagnostics) = parser::parse(source, file);
         return Err(FormatError::Diagnostics(diagnostics));
     }
     let Some(program) = program else {
@@ -131,7 +145,7 @@ fn verify_formatted(
     formatted: &str,
     file: &str,
 ) -> Result<(), FormatError> {
-    let (program, diagnostics) = parser::parse(formatted, file);
+    let (program, diagnostics) = parser::parse_as_written(formatted, file);
     if let Some(diagnostic) = diagnostics.iter().find(|d| d.is_error()) {
         return Err(FormatError::Verification(format!(
             "formatted output does not parse ({}: {})",
@@ -192,8 +206,7 @@ fn verify_formatted(
 }
 
 /// AST as JSON with spans removed and the formatter's canonicalizations
-/// applied (sorted imports, sorted/deduplicated effects and capabilities,
-/// canonical primitive type names).
+/// applied (sorted imports, sorted/deduplicated effects and capabilities).
 fn normalized_ast(program: &ast::Program) -> Result<Value, FormatError> {
     let mut value = serde_json::to_value(program)
         .map_err(|err| FormatError::Verification(format!("cannot compare programs: {err}")))?;
@@ -233,11 +246,6 @@ fn normalize_ast_value(value: &mut Value) {
                 if let Some(Value::Array(list)) = map.get_mut(key) {
                     list.sort_by_key(|item| item.to_string());
                     list.dedup();
-                }
-            }
-            if let Some(Value::Object(named)) = map.get_mut("Named") {
-                if let Some(Value::String(name)) = named.get_mut("name") {
-                    *name = ast::canonical_primitive_type_name(name).to_string();
                 }
             }
             // `None()` is printed as `None`.
@@ -308,6 +316,8 @@ struct SourceContext<'a> {
     printed: Vec<bool>,
     /// Span of each literal token mapped to its index in `tokens`.
     literals: HashMap<(usize, usize), usize>,
+    /// The brackets of the text, by the end of the closing one.
+    brackets: HashMap<usize, Brackets>,
     module_span: Option<Span>,
     import_spans: Vec<Span>,
 }
@@ -337,6 +347,7 @@ impl<'a> SourceContext<'a> {
         Self {
             text,
             tokens,
+            brackets: lists::brackets(tokens, &comments),
             printed: vec![false; comments.len()],
             comments,
             next_comment: 0,
@@ -431,51 +442,25 @@ impl<'a> SourceContext<'a> {
         Some(text)
     }
 
-    /// Text of the tuple pattern of the `let` statement starting at `start`,
-    /// rendered with canonical spacing, plus the binding names it contains.
-    /// Source text of the pattern in `let PATTERN [: T] = ..` at `start`,
-    /// with canonical spacing, and the names it binds in order. Handles
-    /// tuple and struct patterns.
-    fn tuple_let_pattern(&self, start: usize) -> Option<(String, Vec<String>)> {
+    /// The tokens of the tuple or struct pattern in `let PATTERN [: T] = ..` at `start`, and
+    /// the names it binds in order.
+    fn tuple_let_pattern(&self, start: usize) -> Option<(&'a [Token], Vec<String>)> {
         let idx = self.token_index_at_or_after(start);
         let tokens = self.tokens.get(idx..)?;
         if !matches!(tokens.first()?.kind, TokenKind::KwLet) {
             return None;
         }
-        let mut text = String::new();
         let mut names = Vec::new();
         let mut depth = 0usize;
         for (pos, token) in tokens.iter().enumerate().skip(1) {
             let next = tokens.get(pos + 1).map(|token| &token.kind);
             match &token.kind {
-                TokenKind::LParen => {
-                    depth += 1;
-                    text.push('(');
-                }
-                TokenKind::RParen => {
-                    depth = depth.checked_sub(1)?;
-                    text.push(')');
-                }
-                TokenKind::LBrace => {
-                    depth += 1;
-                    text.push_str(" { ");
-                }
-                TokenKind::RBrace => {
-                    depth = depth.checked_sub(1)?;
-                    text.push_str(" }");
-                }
-                TokenKind::Comma => {
-                    text.push(',');
-                    if !matches!(next, Some(TokenKind::RParen | TokenKind::RBrace)) {
-                        text.push(' ');
-                    }
-                }
-                TokenKind::Colon if depth > 0 => text.push_str(": "),
-                TokenKind::DotDot => text.push_str(".."),
-                TokenKind::ColonColon => text.push_str("::"),
-                TokenKind::Underscore => text.push('_'),
+                TokenKind::LParen | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBrace => depth = depth.checked_sub(1)?,
+                TokenKind::Comma | TokenKind::DotDot => {}
+                TokenKind::ColonColon | TokenKind::Underscore => {}
+                TokenKind::Colon if depth > 0 => {}
                 TokenKind::Ident(name) => {
-                    text.push_str(name);
                     // Struct names, path segments and `field:` labels bind
                     // nothing; every other identifier is a binding.
                     let binds = !matches!(
@@ -486,8 +471,8 @@ impl<'a> SourceContext<'a> {
                         names.push(name.clone());
                     }
                 }
-                TokenKind::Eq | TokenKind::Colon if depth == 0 => {
-                    return (!text.is_empty()).then_some((text, names));
+                TokenKind::Eq | TokenKind::Colon => {
+                    return (pos > 1).then(|| (&tokens[1..pos], names));
                 }
                 _ => return None,
             }
@@ -785,9 +770,9 @@ pub(crate) fn format_type_repr(repr: &str) -> String {
         return format!("{}::{name}", format_type_repr(owner));
     }
     let Some(args) = extract_generic_args(repr) else {
-        return ir::canonical_primitive_type_name(repr).to_string();
+        return repr.to_string();
     };
-    let base = ir::canonical_primitive_type_name(base_type_name(repr));
+    let base = base_type_name(repr);
     // `Fn[A, B, R]` is written `Fn(A, B) -> R`.
     if let ("Fn", Some((ret, params))) = (base, args.split_last()) {
         let params: Vec<_> = params.iter().map(|it| format_type_repr(it)).collect();
@@ -935,6 +920,8 @@ fn sorted_unique(items: &[String]) -> Vec<String> {
 
 struct Printer<'a> {
     out: String,
+    /// Where the lines of `out` can end.
+    layout: Layout,
     type_map: BTreeMap<ir::TypeId, String>,
     source: Option<SourceContext<'a>>,
     /// Index expressions of place assignments (`v[i] = x`), which the IR
@@ -947,17 +934,32 @@ struct Printer<'a> {
     /// a `{` after it starts a block, so struct literals, blocks and closures
     /// are printed in parentheses there. Brackets and blocks clear it.
     in_head: bool,
+    /// What the next expression is a part of.
+    chain: Chain,
+}
+
+/// The chain whose first part is an expression. Its lines can end before each other part.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Chain {
+    #[default]
+    None,
+    /// Operators with this precedence.
+    Operators(u8),
+    /// Calls of methods.
+    Calls,
 }
 
 impl<'a> Printer<'a> {
     fn new(program: &ir::Program, source: Option<SourceContext<'a>>) -> Self {
         Self {
             out: String::new(),
+            layout: Layout::default(),
             type_map: type_map(program),
             source,
             place_indexes: BTreeMap::new(),
             payload_structs: struct_variant_payloads(program),
             in_head: false,
+            chain: Chain::None,
         }
     }
 
@@ -1026,7 +1028,7 @@ impl<'a> Printer<'a> {
         }
 
         self.comments_before(usize::MAX, 0, last_end);
-        self.out
+        self.layout.finish(&self.out)
     }
 
     fn imports(&mut self, program: &ir::Program) {
@@ -1043,6 +1045,8 @@ impl<'a> Printer<'a> {
         let mut chunks = Vec::with_capacity(program.imports.len());
         for (idx, import) in program.imports.iter().enumerate() {
             let saved = std::mem::take(&mut self.out);
+            // An import has no place where its line can end.
+            let layout = std::mem::take(&mut self.layout);
             let span = spans.as_ref().map(|spans| spans[idx]);
             if let Some(span) = span {
                 self.leading(span.start, span.end, 0, None);
@@ -1055,6 +1059,7 @@ impl<'a> Printer<'a> {
             }
             self.out.push('\n');
             chunks.push((import, std::mem::replace(&mut self.out, saved)));
+            self.layout = layout;
         }
         chunks.sort_by(|a, b| a.0.cmp(b.0));
         for (_, chunk) in chunks {
@@ -1115,6 +1120,7 @@ impl<'a> Printer<'a> {
                 self.blank_line();
             }
             self.push_indent(indent);
+            self.layout.comment(self.out.len());
             self.out.push_str(&text);
             self.out.push('\n');
             last = Some(end);
@@ -1150,6 +1156,11 @@ impl<'a> Printer<'a> {
         prev_end: Option<usize>,
     ) {
         self.leading(span.start, span.start, indent, prev_end);
+        self.hoist(span, regions, indent);
+    }
+
+    /// The comments inside `span` that lie outside of `regions`, one per line.
+    fn hoist(&mut self, span: Span, regions: &[(usize, usize)], indent: usize) {
         let Some(source) = self.source.as_mut() else {
             return;
         };
@@ -1175,6 +1186,7 @@ impl<'a> Printer<'a> {
             .collect::<Vec<_>>();
         for text in texts {
             self.push_indent(indent);
+            self.layout.comment(self.out.len());
             self.out.push_str(&text);
             self.out.push('\n');
         }
@@ -1199,6 +1211,7 @@ impl<'a> Printer<'a> {
         {
             return;
         }
+        self.layout.comment(self.out.len());
         self.out.push(' ');
         self.out.push_str(&comment.text);
         source.mark_printed(idx);
@@ -1251,13 +1264,14 @@ impl<'a> Printer<'a> {
     }
 
     /// Prints attributes one per line with their comments, then the comments
-    /// between the last attribute and the element header at `header_start`,
-    /// including those up to `header_anchor` (see [`Printer::leading`]).
+    /// between the last attribute and the element with the span `header`,
+    /// and those inside of `header` but outside of `regions` (see
+    /// [`Printer::leading_hoisted`]).
     fn attributes(
         &mut self,
         attrs: &[Attribute],
-        header_start: usize,
-        header_anchor: usize,
+        header: Span,
+        regions: &[(usize, usize)],
         indent: usize,
         prev_end: Option<usize>,
     ) {
@@ -1281,10 +1295,28 @@ impl<'a> Printer<'a> {
                         .get(source.token_index_at_or_after(last.span.end))
                         .map(|token| token.span.start)
                 })
-                .unwrap_or(header_start),
-            None => header_start,
+                .unwrap_or(header.start),
+            None => header.start,
         };
-        self.leading(anchor, header_anchor, indent, prev);
+        let header = Span::new(anchor, header.end.max(anchor));
+        self.leading_hoisted(header, regions, indent, prev);
+    }
+
+    /// The parts of the head of a function, or of the value of a constant, that print their
+    /// own comments.
+    fn header_regions(&self, f: &ir::Function) -> Vec<(usize, usize)> {
+        let source = self.source.as_ref();
+        let last = f.params.last().map(|param| param.span.end);
+        let mut regions = Vec::new();
+        regions.extend(last.and_then(|end| source?.list_with_comments(end)));
+        let clauses = f.requires.iter().chain(&f.ensures);
+        let measure = measure(&f.body).map(|it| it.value);
+        let is_const = f.is_const || decode_internal_const(&f.name).is_some();
+        let value = f.body.tail.as_deref().filter(|_| is_const);
+        for expr in clauses.chain(measure).chain(value) {
+            nested_regions(expr, source, &mut regions);
+        }
+        regions
     }
 
     // ---- items ----------------------------------------------------------
@@ -1318,6 +1350,9 @@ impl<'a> Printer<'a> {
     fn where_clause(&mut self, generics: &[ir::GenericParam]) {
         let items = generics.iter().flat_map(|it| &it.items);
         let clause = ast::where_clause(items, &|ty| self.display_type(ty));
+        if clause.starts_with(' ') {
+            self.layout.line_break(self.out.len(), 1);
+        }
         self.out.push_str(&clause);
     }
 
@@ -1328,7 +1363,7 @@ impl<'a> Printer<'a> {
         prev: &mut Option<usize>,
     ) {
         for def in types {
-            self.attributes(&def.attrs, def.span.start, def.span.end, 4, *prev);
+            self.attributes(&def.attrs, def.span, &[], 4, *prev);
             self.out.push_str("    ");
             let text = ast::associated_type_text(def, &|ty| self.display_type(ty));
             self.out.push_str(&text);
@@ -1343,55 +1378,56 @@ impl<'a> Printer<'a> {
         repr.map_or_else(|| "_".to_string(), |repr| format_return_type_repr(repr))
     }
 
-    fn params(&self, params: &[ir::Param]) -> String {
-        params
-            .iter()
-            .map(|p| {
-                let attrs = if p.attrs.is_empty() {
-                    String::new()
-                } else {
-                    format_attributes_inline(&p.attrs, self.source.as_ref())
-                };
-                let receiver = (p.name == "self")
-                    .then(|| self.source.as_ref()?.receiver_text(p.span))
-                    .flatten();
-                match receiver {
-                    Some(receiver) => format!("{attrs}{receiver}"),
-                    // Without source text, `self: Type` would take the
-                    // receiver by value, so `&mut self` keeps its spelling.
-                    None if p.mutable_receiver => format!("{attrs}&mut self"),
-                    None => format!("{attrs}{}: {}", p.name, self.display_type(&p.ty)),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+    fn params(&mut self, params: &[ir::Param], indent: usize) {
+        let params = params.iter().map(|p| {
+            let attrs = if p.attrs.is_empty() {
+                String::new()
+            } else {
+                format_attributes_inline(&p.attrs, self.source.as_ref())
+            };
+            let receiver = (p.name == "self")
+                .then(|| self.source.as_ref()?.receiver_text(p.span))
+                .flatten();
+            let text = match receiver {
+                Some(receiver) => format!("{attrs}{receiver}"),
+                // Without source text, `self: Type` would take the
+                // receiver by value, so `&mut self` keeps its spelling.
+                None if p.mutable_receiver => format!("{attrs}&mut self"),
+                None => format!("{attrs}{}: {}", p.name, self.display_type(&p.ty)),
+            };
+            ListItem::Text(text, Some(p.span))
+        });
+        let params: Vec<_> = params.collect();
+        self.list(("(", ")"), &params, LastComma::OnLines, indent);
+    }
+
+    /// Starts a clause of a head with ` word `. The line can end before it.
+    fn clause(&mut self, word: &str) {
+        self.layout.line_break(self.out.len(), 1);
+        self.out.push_str(&format!(" {word} "));
     }
 
     fn effects_and_capabilities(&mut self, f: &ir::Function) {
-        if !f.effects.is_empty() {
-            self.out.push_str(" effects { ");
-            self.out.push_str(&sorted_unique(&f.effects).join(", "));
-            self.out.push_str(" }");
-        }
-        if !f.capabilities.is_empty() {
-            self.out.push_str(" capabilities { ");
-            self.out
-                .push_str(&sorted_unique(&f.capabilities).join(", "));
-            self.out.push_str(" }");
+        let clauses = [("effects", &f.effects), ("capabilities", &f.capabilities)];
+        for (word, names) in clauses.into_iter().filter(|(_, names)| !names.is_empty()) {
+            self.clause(word);
+            let names = sorted_unique(names).join(", ");
+            self.out.push_str(&format!("{{ {names} }}"));
         }
     }
 
     fn function(&mut self, f: &ir::Function) {
-        let header_anchor = if f.is_extern || f.is_intrinsic {
+        let is_item = f.is_extern
+            || f.is_intrinsic
+            || decode_internal_type_alias(&f.name).is_some()
+            || decode_internal_const(&f.name).is_some();
+        let header_end = if is_item {
             f.span.end
-        } else if decode_internal_type_alias(&f.name).is_some()
-            || decode_internal_const(&f.name).is_some()
-        {
-            const_anchor(f)
         } else {
-            signature_anchor(f)
+            f.body.span.start
         };
-        self.attributes(&f.attrs, f.span.start, header_anchor, 0, None);
+        let header = Span::new(f.span.start, header_end);
+        self.attributes(&f.attrs, header, &self.header_regions(f), 0, None);
         if let Some(name) = decode_internal_type_alias(&f.name) {
             self.out.push_str("type ");
             self.out.push_str(name);
@@ -1418,9 +1454,8 @@ impl<'a> Printer<'a> {
             self.out.push_str(&f.name);
             self.out
                 .push_str(&self.function_generics(&f.generics, &f.effect_variables));
-            self.out.push('(');
-            self.out.push_str(&self.params(&f.params));
-            self.out.push_str(") -> ");
+            self.params(&f.params, 0);
+            self.out.push_str(" -> ");
             self.out.push_str(&self.display_return_type(&f.ret_type));
             // Every extern declares its effects, so an empty set prints as
             // `effects { }` (a declared pure C function), never as nothing.
@@ -1442,19 +1477,19 @@ impl<'a> Printer<'a> {
             self.out.push_str(&f.name);
             self.out
                 .push_str(&self.function_generics(&f.generics, &f.effect_variables));
-            self.out.push('(');
-            self.out.push_str(&self.params(&f.params));
-            self.out.push_str(") -> ");
+            self.params(&f.params, 0);
+            self.out.push_str(" -> ");
             self.out.push_str(&self.display_return_type(&f.ret_type));
+            self.layout.open(self.out.len(), GroupKind::Chain, 0);
             self.effects_and_capabilities(f);
+            self.layout.close(self.out.len());
             self.out.push(';');
             self.trailing(f.span.end);
             self.out.push('\n');
             return;
         }
 
-        self.signature(f, &f.name);
-        self.out.push(' ');
+        self.signature(f, &f.name, &f.generics, true, 0);
         self.block(&f.body, 0);
         self.trailing(f.body.span.end);
         self.out.push('\n');
@@ -1474,12 +1509,15 @@ impl<'a> Printer<'a> {
     }
 
     /// `[total ][async ][unsafe ]fn name[generics](params) -> ret` plus
-    /// effects, capabilities and contracts.
-    fn signature(&mut self, f: &ir::Function, name: &str) {
-        self.signature_with(f, name, &f.generics);
-    }
-
-    fn signature_with(&mut self, f: &ir::Function, name: &str, generics: &[ir::GenericParam]) {
+    /// effects, capabilities and contracts, and the space before a body.
+    fn signature(
+        &mut self,
+        f: &ir::Function,
+        name: &str,
+        generics: &[ir::GenericParam],
+        has_body: bool,
+        indent: usize,
+    ) {
         if f.is_total {
             self.out.push_str("total ");
         }
@@ -1493,38 +1531,40 @@ impl<'a> Printer<'a> {
         self.out.push_str(name);
         self.out
             .push_str(&self.function_generics(generics, &f.effect_variables));
-        self.out.push('(');
-        self.out.push_str(&self.params(&f.params));
-        self.out.push_str(") -> ");
+        self.params(&f.params, indent);
+        self.out.push_str(" -> ");
         self.out.push_str(&self.display_return_type(&f.ret_type));
+        let end = self.out.len();
+        self.layout.open(end, GroupKind::Chain, indent);
         self.where_clause(generics);
         self.effects_and_capabilities(f);
         // Repeated clauses were folded into one `&&` chain by the parser;
         // print them as the clauses the source wrote (#504).
-        for req in f.requires_clauses() {
-            self.out.push_str(" requires ");
-            self.head(req, 0, 0);
-        }
-        for ens in f.ensures_clauses() {
-            self.out.push_str(" ensures ");
-            self.head(ens, 0, 0);
-        }
-        self.clauses(&[], measure(&f.body), 0);
+        let requires = f.requires_clauses().into_iter().map(|it| ("requires", it));
+        let ensures = f.ensures_clauses().into_iter().map(|it| ("ensures", it));
+        self.contract_clauses(requires.chain(ensures), indent);
+        self.contract_clauses(measure_clause(&f.body), indent);
+        self.end_clauses(end, has_body);
     }
 
-    /// The `invariant` and `decreases` clauses of a loop or a function.
-    fn clauses(
+    /// Ends the group of clauses that started at `start`, with the space before a body.
+    fn end_clauses(&mut self, start: usize, has_body: bool) {
+        if has_body {
+            if self.out.len() > start {
+                self.layout.last_break(self.out.len(), 1, "");
+            }
+            self.out.push(' ');
+        }
+        self.layout.close(self.out.len());
+    }
+
+    fn contract_clauses<'e>(
         &mut self,
-        invariants: &[&ir::Expr],
-        measure: Option<Measure<'_, ir::Expr>>,
+        clauses: impl IntoIterator<Item = (&'static str, &'e ir::Expr)>,
         indent: usize,
     ) {
-        let invariants = invariants.iter().map(|it| ("invariant", *it));
-        let measure = measure.map(|it| (DECREASES, it.value));
-        for (word, expr) in invariants.chain(measure) {
-            self.out.push(' ');
-            self.out.push_str(word);
-            self.out.push(' ');
+        for (word, expr) in clauses {
+            self.clause(word);
             self.head(expr, 0, indent);
         }
     }
@@ -1541,7 +1581,14 @@ impl<'a> Printer<'a> {
         if s.shape != ast::StructShape::Named {
             // `struct S;` / `struct S(Int, pub Bool);` / `newtype S = Int;` /
             // `type S = Int where self > 0;`
-            self.attributes(&s.attrs, s.span.start, s.span.start, 0, None);
+            let source = self.source.as_ref();
+            let last = s.fields.last().map(|field| field.span.end);
+            let list = last.and_then(|end| source?.list_with_comments(end));
+            let mut regions = Vec::from_iter(list);
+            if let Some(condition) = &s.invariant {
+                nested_regions(condition, source, &mut regions);
+            }
+            self.attributes(&s.attrs, s.span, &regions, 0, None);
             // The visibility of a refinement type is the one of an alias.
             let is_refined = s.shape == ast::StructShape::Refined;
             let visibility = |it| {
@@ -1556,21 +1603,21 @@ impl<'a> Printer<'a> {
             self.out.push(' ');
             self.out.push_str(&s.name);
             self.out.push_str(&self.generic_params(&s.generics));
-            let fields = s
-                .fields
-                .iter()
-                .map(|field| {
-                    let visibility = visibility(field.visibility);
-                    format!("{visibility}{}", self.display_type(&field.ty))
-                })
-                .collect::<Vec<_>>();
-            let fields = fields.join(", ");
-            match s.shape {
-                ast::StructShape::Newtype | ast::StructShape::Refined => {
-                    self.out.push_str(&format!(" = {fields}"))
+            let fields = s.fields.iter().map(|field| {
+                let visibility = visibility(field.visibility);
+                let text = format!("{visibility}{}", self.display_type(&field.ty));
+                ListItem::Text(text, Some(field.span))
+            });
+            let fields: Vec<_> = fields.collect();
+            match (s.shape, &fields[..]) {
+                (
+                    ast::StructShape::Newtype | ast::StructShape::Refined,
+                    [ListItem::Text(it, _)],
+                ) => self.out.push_str(&format!(" = {it}")),
+                (ast::StructShape::Tuple, _) => {
+                    self.list(("(", ")"), &fields, LastComma::OnLines, 0);
                 }
-                ast::StructShape::Tuple => self.out.push_str(&format!("({fields})")),
-                ast::StructShape::Unit | ast::StructShape::Named => {}
+                _ => {}
             }
             self.where_clause(&s.generics);
             if let Some(inv) = &s.invariant {
@@ -1584,13 +1631,8 @@ impl<'a> Printer<'a> {
             return;
         }
         let open = self.open_brace_after(s.span.start);
-        self.attributes(
-            &s.attrs,
-            s.span.start,
-            open.unwrap_or(s.span.start),
-            0,
-            None,
-        );
+        let header = Span::new(s.span.start, open.unwrap_or(s.span.start));
+        self.attributes(&s.attrs, header, &[], 0, None);
         self.out.push_str(visibility_prefix(s.visibility));
         self.out.push_str("struct ");
         self.out.push_str(&s.name);
@@ -1601,12 +1643,11 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
         let mut prev = None;
         for field in &s.fields {
-            let anchor = field
-                .default_value
-                .as_ref()
-                .and_then(first_nested_region)
-                .map_or(field.span.end, |region| region.min(field.span.end));
-            self.attributes(&field.attrs, field.span.start, anchor, 4, prev);
+            let mut regions = Vec::new();
+            if let Some(value) = &field.default_value {
+                nested_regions(value, self.source.as_ref(), &mut regions);
+            }
+            self.attributes(&field.attrs, field.span, &regions, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(field.visibility));
             self.out.push_str(&field.name);
@@ -1634,13 +1675,8 @@ impl<'a> Printer<'a> {
 
     fn enum_def(&mut self, e: &ir::EnumDef) {
         let open = self.open_brace_after(e.span.start);
-        self.attributes(
-            &e.attrs,
-            e.span.start,
-            open.unwrap_or(e.span.start),
-            0,
-            None,
-        );
+        let header = Span::new(e.span.start, open.unwrap_or(e.span.start));
+        self.attributes(&e.attrs, header, &[], 0, None);
         self.out.push_str(visibility_prefix(e.visibility));
         self.out.push_str("enum ");
         self.out.push_str(&e.name);
@@ -1651,40 +1687,22 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
         let mut prev = None;
         for variant in &e.variants {
-            self.attributes(
-                &variant.attrs,
-                variant.span.start,
-                variant.span.end,
-                4,
-                prev,
-            );
+            let payload = variant.payload.map(|ty| self.payload(&ty, variant.span));
+            let source = self.source.as_ref();
+            let list = payload.as_ref().and_then(|payload| {
+                let end = payload.items.last()?.span()?.end;
+                source?.list_with_comments(end)
+            });
+            let regions = Vec::from_iter(list);
+            self.attributes(&variant.attrs, variant.span, &regions, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(&variant.name);
-            // Multi-field and struct-like payloads span their delimiters.
-            let mut delimited = false;
-            if let Some(ty) = variant.payload {
-                let repr = self.type_map.get(&ty).cloned().unwrap_or_default();
-                let base = repr.split('[').next().unwrap_or("").to_string();
-                let multi_field = base == TUPLE_INTERNAL_NAME
-                    && extract_generic_args(&repr).is_some_and(|items| items.len() > 1);
-                if let Some(payload) = self.payload_structs.get(&base).cloned() {
-                    delimited = true;
-                    let fields = payload
-                        .fields
-                        .iter()
-                        .map(|field| format!("{}: {}", field.name, self.display_type(&field.ty)))
-                        .collect::<Vec<_>>();
-                    self.out.push_str(" { ");
-                    self.out.push_str(&fields.join(", "));
-                    self.out.push_str(" }");
-                } else if multi_field {
-                    delimited = true;
-                    self.out.push_str(&self.display_type(&ty));
-                } else {
-                    self.out.push('(');
-                    self.out.push_str(&self.display_type(&ty));
-                    self.out.push(')');
-                }
+            let delimited = payload.as_ref().is_some_and(|it| it.is_delimited);
+            if let Some(Payload {
+                brackets, items, ..
+            }) = payload
+            {
+                self.list(brackets, &items, LastComma::OnLines, 4);
             }
             self.out.push(',');
             // A single payload's span stops at its type, before the `)`.
@@ -1705,8 +1723,47 @@ impl<'a> Printer<'a> {
         self.out.push('\n');
     }
 
+    /// What is behind the name of the variant with the span `variant`.
+    fn payload(&self, ty: &ir::TypeId, variant: Span) -> Payload {
+        let repr = self.type_map.get(ty).cloned().unwrap_or_default();
+        let base = repr.split('[').next().unwrap_or("");
+        if let Some(payload) = self.payload_structs.get(base) {
+            let fields = payload.fields.iter().map(|field| {
+                let text = format!("{}: {}", field.name, self.display_type(&field.ty));
+                ListItem::Text(text, Some(field.span))
+            });
+            return Payload {
+                brackets: (" { ", "}"),
+                items: fields.collect(),
+                is_delimited: true,
+            };
+        }
+        let types = extract_generic_args(&repr).filter(|_| base == TUPLE_INTERNAL_NAME);
+        let types = types.filter(|types| types.len() > 1);
+        let is_delimited = types.is_some();
+        // The IR has no spans for the types. The last one is before the `)`.
+        let end = match is_delimited {
+            true => variant.end.saturating_sub(1),
+            false => variant.end,
+        };
+        let types = match types {
+            Some(types) => types.iter().map(|it| format_type_repr(it)).collect(),
+            None => vec![self.display_type(ty)],
+        };
+        let is_single = types.len() == 1;
+        let items = types.into_iter().map(|text| {
+            let start = if is_single { variant.start } else { end };
+            ListItem::Text(text, Some(Span::new(start, end)))
+        });
+        Payload {
+            brackets: ("(", ")"),
+            items: items.collect(),
+            is_delimited,
+        }
+    }
+
     fn effect_def(&mut self, e: &ir::EffectDef) {
-        self.attributes(&[], e.span.start, e.span.end, 0, None);
+        self.attributes(&[], e.span, &[], 0, None);
         self.out.push_str(visibility_prefix(e.visibility));
         self.out.push_str(&format!("effect {};", e.name));
         self.trailing(e.span.end);
@@ -1717,7 +1774,8 @@ impl<'a> Printer<'a> {
         let open = self
             .open_brace_after(t.span.start)
             .filter(|open| *open < t.span.end);
-        self.attributes(&t.attrs, t.span.start, open.unwrap_or(t.span.end), 0, None);
+        let header = Span::new(t.span.start, open.unwrap_or(t.span.end));
+        self.attributes(&t.attrs, header, &[], 0, None);
         self.out.push_str(visibility_prefix(t.visibility));
         self.out.push_str("trait ");
         self.out.push_str(&t.name);
@@ -1738,12 +1796,13 @@ impl<'a> Printer<'a> {
         self.associated_types(&t.types, &mut prev);
         for method in &t.methods {
             let has_body = method.default_method == ir::DefaultMethod::WithBody;
-            let anchor = match has_body {
-                _ if method.is_const => const_anchor(method),
-                true => signature_anchor(method),
+            let end = match has_body && !method.is_const {
+                true => method.body.span.start,
                 false => method.span.end,
             };
-            self.attributes(&method.attrs, method.span.start, anchor, 4, prev);
+            let header = Span::new(method.span.start, end);
+            let regions = self.header_regions(method);
+            self.attributes(&method.attrs, header, &regions, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
             if method.is_const {
@@ -1753,9 +1812,9 @@ impl<'a> Printer<'a> {
                 prev = Some(method.span.end);
                 continue;
             }
-            self.signature(method, Self::method_name(method));
+            let name = Self::method_name(method);
+            self.signature(method, name, &method.generics, has_body, 4);
             if has_body {
-                self.out.push(' ');
                 self.block(&method.body, 4);
             } else {
                 self.out.push(';');
@@ -1775,7 +1834,8 @@ impl<'a> Printer<'a> {
         let open = self
             .open_brace_after(i.span.start)
             .filter(|open| *open < i.span.end);
-        self.attributes(&i.attrs, i.span.start, open.unwrap_or(i.span.end), 0, None);
+        let header = Span::new(i.span.start, open.unwrap_or(i.span.end));
+        self.attributes(&i.attrs, header, &[], 0, None);
         self.out.push_str(visibility_prefix(i.visibility));
         self.out.push_str("impl");
         self.out.push_str(&self.generic_params(&i.generics));
@@ -1814,11 +1874,13 @@ impl<'a> Printer<'a> {
         let mut prev = None;
         self.associated_types(&i.types, &mut prev);
         for method in &i.methods {
-            let anchor = match method.is_const {
-                true => const_anchor(method),
-                false => signature_anchor(method),
+            let end = match method.is_const {
+                true => method.span.end,
+                false => method.body.span.start,
             };
-            self.attributes(&method.attrs, method.span.start, anchor, 4, prev);
+            let header = Span::new(method.span.start, end);
+            let regions = self.header_regions(method);
+            self.attributes(&method.attrs, header, &regions, 4, prev);
             self.out.push_str("    ");
             self.out.push_str(visibility_prefix(method.visibility));
             if method.is_const {
@@ -1829,8 +1891,7 @@ impl<'a> Printer<'a> {
                 continue;
             }
             let own = ir::own_generics(&i.generics, method);
-            self.signature_with(method, Self::method_name(method), own);
-            self.out.push(' ');
+            self.signature(method, Self::method_name(method), own, true, 4);
             self.block(&method.body, 4);
             self.trailing(method.body.span.end);
             self.out.push('\n');
@@ -1853,6 +1914,7 @@ impl<'a> Printer<'a> {
 
     fn block_contents(&mut self, block: &ir::Block, indent: usize) {
         self.out.push('{');
+        let lines = self.layout.start_block(self.out.len());
         self.trailing_after_open_brace(Some(block.span.start));
         self.out.push('\n');
         let inner = indent + 4;
@@ -1868,12 +1930,12 @@ impl<'a> Printer<'a> {
                 }
             }
             let span = stmt_span(&block.stmts[idx]);
-            let mut regions = stmt_nested_regions(&block.stmts[idx]);
+            let mut regions = stmt_nested_regions(&block.stmts[idx], self.source.as_ref());
             if let ir::Stmt::Assign { path, .. } = &block.stmts[idx] {
                 for projection in path {
                     if let ir::PlaceProjection::Index { binding, .. } = projection {
                         if let Some(index) = self.place_indexes.get(binding) {
-                            nested_regions(index, &mut regions);
+                            nested_regions(index, self.source.as_ref(), &mut regions);
                         }
                     }
                 }
@@ -1902,7 +1964,7 @@ impl<'a> Printer<'a> {
 
         if let Some(tail) = &block.tail {
             let mut regions = Vec::new();
-            nested_regions(tail, &mut regions);
+            nested_regions(tail, self.source.as_ref(), &mut regions);
             self.leading_hoisted(tail.span, &regions, inner, prev);
             self.push_indent(inner);
             self.expr(tail, 0, inner);
@@ -1912,6 +1974,7 @@ impl<'a> Printer<'a> {
         }
         self.comments_before(block.span.end, inner, prev);
         self.push_indent(indent);
+        self.layout.end_lines(lines, self.out.len());
         self.out.push('}');
     }
 
@@ -2019,7 +2082,7 @@ impl<'a> Printer<'a> {
         if group.mutable {
             self.out.push_str("mut ");
         }
-        self.pattern(group.pattern);
+        self.pattern(group.pattern, indent);
         let mut value = group.scrutinee;
         if let Some((ty, whole)) = whole_value(value) {
             if let Some(ty) = ty {
@@ -2047,11 +2110,12 @@ impl<'a> Printer<'a> {
             .source
             .as_ref()
             .and_then(|source| source.tuple_let_pattern(group.span.start))
-            .filter(|(_, source_names)| *source_names == names)
-            .map(|(pattern, _)| pattern)
-            .unwrap_or_else(|| render_destructure_pattern(group));
+            .filter(|(_, source_names)| *source_names == names);
         self.out.push_str("let ");
-        self.out.push_str(&pattern);
+        match pattern {
+            Some((pattern, _)) => self.let_pattern(pattern, indent),
+            None => self.out.push_str(&render_destructure_pattern(group)),
+        }
         if let Some(ty) = &group.ty {
             self.out.push_str(": ");
             self.out.push_str(&self.display_type(ty));
@@ -2065,6 +2129,13 @@ impl<'a> Printer<'a> {
 
     fn literal_text(&self, span: Span, matches: impl Fn(&TokenKind) -> bool) -> Option<&'a str> {
         self.source.as_ref()?.literal_text(span, matches)
+    }
+
+    /// Prints a literal as the source has it. It can have several lines.
+    fn literal(&mut self, text: &str) {
+        let start = self.out.len();
+        self.layout.token(start..start + text.len());
+        self.out.push_str(text);
     }
 
     /// `'label: ` before a labeled loop.
@@ -2082,6 +2153,22 @@ impl<'a> Printer<'a> {
         let in_head = std::mem::replace(&mut self.in_head, true);
         self.expr(expr, parent_prec, indent);
         self.in_head = in_head;
+    }
+
+    /// Prints an expression and a space before the `{` of a block. When the operands are on
+    /// several lines, the `{` is on the next one: the block has the same indentation.
+    fn head_of_block(&mut self, expr: &ir::Expr, indent: usize) {
+        let ir::ExprKind::Binary { op, .. } = &expr.kind else {
+            self.head(expr, 0, indent);
+            self.out.push(' ');
+            return;
+        };
+        self.layout.open(self.out.len(), GroupKind::Chain, indent);
+        self.chain = Chain::Operators(binop_info(*op).0);
+        self.head(expr, 0, indent);
+        self.layout.last_break(self.out.len(), 1, "");
+        self.out.push(' ');
+        self.layout.close(self.out.len());
     }
 
     /// Prints an expression inside brackets, where the rules of a head do
@@ -2116,6 +2203,7 @@ impl<'a> Printer<'a> {
     }
 
     fn expr(&mut self, expr: &ir::Expr, parent_prec: u8, indent: usize) {
+        let chain = std::mem::take(&mut self.chain);
         // A prefix operator or a negative literal before `.field`, a call,
         // an index or `?` needs parens: `(-1).abs()`, not `-1.abs()`.
         if parent_prec >= POSTFIX_OPERAND_PREC && starts_with_prefix_operator(expr) {
@@ -2139,16 +2227,27 @@ impl<'a> Printer<'a> {
             }
             self.out.push(' ');
             let condition = match &parts.condition.kind {
-                ir::ExprKind::Block { block } if block.stmts.is_empty() => block.tail.as_deref(),
+                ir::ExprKind::Block { block }
+                    if block.stmts.is_empty()
+                        && !self.has_comments_inside(Some(block.span.start)) =>
+                {
+                    block.tail.as_deref()
+                }
                 ir::ExprKind::Block { .. } => None,
                 _ => Some(parts.condition),
             };
             match (condition, &parts.condition.kind) {
                 (None, ir::ExprKind::Block { block }) => self.block(block, indent),
                 (condition, _) => {
-                    self.out.push_str("{ ");
+                    self.out.push('{');
+                    self.layout.open(self.out.len(), GroupKind::Chain, indent);
+                    self.layout.line_break(self.out.len(), 1);
+                    self.out.push(' ');
                     self.nested(condition.unwrap_or(parts.condition), indent);
-                    self.out.push_str(" }");
+                    self.layout.last_break(self.out.len(), 1, "");
+                    self.out.push(' ');
+                    self.layout.close(self.out.len());
+                    self.out.push('}');
                 }
             }
             return;
@@ -2176,7 +2275,7 @@ impl<'a> Printer<'a> {
         }
         if let Some(parts) = if_let_parts(expr) {
             self.out.push_str("if let ");
-            self.pattern(parts.pattern);
+            self.pattern(parts.pattern, indent);
             self.out.push_str(" = ");
             self.head(parts.scrutinee, 0, indent);
             self.out.push(' ');
@@ -2200,7 +2299,7 @@ impl<'a> Printer<'a> {
                 self.loop_label(label.as_deref());
             }
             self.out.push_str("while let ");
-            self.pattern(pattern);
+            self.pattern(pattern, indent);
             self.out.push_str(" = ");
             self.head(scrutinee, 0, indent);
             self.out.push(' ');
@@ -2219,7 +2318,7 @@ impl<'a> Printer<'a> {
                     expr.span,
                     |kind| matches!(kind, TokenKind::Int(token) if token.value == value),
                 ) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else if let Some(meta) = expr.int_literal_metadata() {
                     self.out.push_str(&meta.raw_literal_text);
                     self.out.push_str(&meta.suffix_text);
@@ -2233,7 +2332,7 @@ impl<'a> Printer<'a> {
                     matches!(kind, TokenKind::Float(token)
                         if token.value.to_bits() == value.to_bits())
                 }) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else if let Some(meta) = expr.float_literal_metadata() {
                     self.out.push_str(&meta.raw_literal_text);
                     self.out.push_str(&meta.suffix_text);
@@ -2248,7 +2347,7 @@ impl<'a> Printer<'a> {
                     expr.span,
                     |kind| matches!(kind, TokenKind::Char(c) if *c == value),
                 ) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else {
                     self.out.push_str(&format!("{:?}", v));
                 }
@@ -2259,7 +2358,7 @@ impl<'a> Printer<'a> {
                     matches!(kind, TokenKind::String(s) if s == v)
                         || matches!(kind, TokenKind::Template(_))
                 }) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else {
                     self.out.push('"');
                     self.out.push_str(&escape_aic_string_literal(v));
@@ -2313,6 +2412,7 @@ impl<'a> Printer<'a> {
                 if args.len() == 2
                     && matches!(&callee.kind, ir::ExprKind::Var(name) if name == ast::INDEX_BUILTIN) =>
             {
+                self.chain = calls_of(chain);
                 self.expr(&args[0], POSTFIX_OPERAND_PREC, indent);
                 self.out.push('[');
                 self.nested(&args[1], indent);
@@ -2320,14 +2420,8 @@ impl<'a> Printer<'a> {
             }
             ir::ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ir::ExprKind::Var(name) if name == ast::VEC_LITERAL_BUILTIN) =>
             {
-                self.out.push('[');
-                for (idx, arg) in args.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    self.nested(arg, indent);
-                }
-                self.out.push(']');
+                let items: Vec<_> = args.iter().map(|it| ListItem::Value(None, it)).collect();
+                self.list(("[", "]"), &items, LastComma::OnLines, indent);
             }
             ir::ExprKind::Call { callee, args, .. }
                 if args.is_empty()
@@ -2344,7 +2438,25 @@ impl<'a> Printer<'a> {
                 is_path,
                 ..
             } => {
-                self.expr(callee, POSTFIX_OPERAND_PREC, indent);
+                let is_part = chain == Chain::Calls;
+                let is_chain = is_part || links(expr) >= CHAIN_LINKS;
+                if is_chain && !is_part {
+                    self.layout.open(self.out.len(), GroupKind::Chain, indent);
+                }
+                match &callee.kind {
+                    ir::ExprKind::FieldAccess { base, field } if !ast::is_dereference(field) => {
+                        if is_chain {
+                            self.chain = Chain::Calls;
+                        }
+                        self.expr(base, POSTFIX_OPERAND_PREC, indent);
+                        if is_chain && !names_value(base) {
+                            self.layout.line_break(self.out.len(), 0);
+                        }
+                        self.out.push('.');
+                        self.out.push_str(field);
+                    }
+                    _ => self.expr(callee, POSTFIX_OPERAND_PREC, indent),
+                }
                 if !type_args.is_empty() {
                     self.out.push_str("::[");
                     let rendered = type_args
@@ -2354,27 +2466,23 @@ impl<'a> Printer<'a> {
                     self.out.push_str(&rendered.join(", "));
                     self.out.push(']');
                 }
-                if *is_path {
-                    return;
+                if !*is_path {
+                    let items = args.iter().enumerate().map(|(idx, arg)| {
+                        let name = arg_names.get(idx).and_then(|name| name.as_deref());
+                        ListItem::Value(name, arg)
+                    });
+                    let items: Vec<_> = items.collect();
+                    self.list(("(", ")"), &items, LastComma::OnLines, indent);
                 }
-                self.out.push('(');
-                for (idx, arg) in args.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    if let Some(name) = arg_names.get(idx).and_then(|name| name.as_deref()) {
-                        self.out.push_str(name);
-                        self.out.push_str(": ");
-                    }
-                    self.nested(arg, indent);
+                if is_chain && !is_part {
+                    self.layout.close(self.out.len());
                 }
-                self.out.push(')');
             }
             ir::ExprKind::TemplateLiteral { template, args } => {
                 // The whole template is one token, so its source spelling
                 // (prefix, escapes, interpolation spacing) can be kept as is.
                 match self.literal_text(expr.span, |kind| matches!(kind, TokenKind::Template(_))) {
-                    Some(text) => self.out.push_str(text),
+                    Some(text) => self.literal(text),
                     None => self.template_literal(template, args, indent),
                 }
             }
@@ -2387,18 +2495,13 @@ impl<'a> Printer<'a> {
                 ret_type,
                 body,
             } => {
-                self.out.push('|');
-                for (idx, param) in params.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    self.out.push_str(&param.name);
-                    if let Some(ty) = param.ty {
-                        self.out.push_str(": ");
-                        self.out.push_str(&self.display_type(&ty));
-                    }
-                }
-                self.out.push('|');
+                let params = params.iter().map(|param| {
+                    let ty = param.ty.map(|ty| self.display_type(&ty));
+                    let ty = ty.map_or_else(String::new, |ty| format!(": {ty}"));
+                    ListItem::Text(format!("{}{ty}", param.name), Some(param.span))
+                });
+                let params = params.collect::<Vec<_>>();
+                self.list(("|", "|"), &params, LastComma::OnLines, indent);
                 let inferred_ret = self
                     .type_map
                     .get(ret_type)
@@ -2423,8 +2526,7 @@ impl<'a> Printer<'a> {
                 else_block,
             } => {
                 self.out.push_str("if ");
-                self.head(cond, 0, indent);
-                self.out.push(' ');
+                self.head_of_block(cond, indent);
                 self.block(then_block, indent);
                 // `if` without `else`: the parser's empty, zero-width block.
                 if else_block.stmts.is_empty()
@@ -2443,9 +2545,17 @@ impl<'a> Printer<'a> {
                 self.loop_label(label.as_deref());
                 self.out.push_str("while ");
                 let (invariants, cond) = condition(cond);
+                if invariants.is_empty() && measure(body).is_none() {
+                    self.head_of_block(cond, indent);
+                    self.block(body, indent);
+                    return;
+                }
                 self.head(cond, 0, indent);
-                self.clauses(&invariants, measure(body), indent);
-                self.out.push(' ');
+                let end = self.out.len();
+                self.layout.open(end, GroupKind::Chain, indent);
+                self.contract_clauses(invariants.iter().map(|it| ("invariant", *it)), indent);
+                self.contract_clauses(measure_clause(body), indent);
+                self.end_clauses(end, true);
                 self.block(body, indent);
             }
             ir::ExprKind::Loop { body, label } => {
@@ -2483,8 +2593,9 @@ impl<'a> Printer<'a> {
                 arms,
             } => {
                 self.out.push_str("match ");
-                self.head(scrutinee, 0, indent);
-                self.out.push_str(" {");
+                self.head_of_block(scrutinee, indent);
+                self.out.push('{');
+                let lines = self.layout.start_block(self.out.len());
                 let open = self.open_brace_after(scrutinee.span.end);
                 if open.is_some_and(|open| open < expr.span.end) {
                     self.trailing_after_open_brace(open);
@@ -2495,11 +2606,11 @@ impl<'a> Printer<'a> {
                 for arm in arms {
                     let mut regions = Vec::new();
                     for part in arm.guard.iter().chain(std::iter::once(&arm.body)) {
-                        nested_regions(part, &mut regions);
+                        nested_regions(part, self.source.as_ref(), &mut regions);
                     }
                     self.leading_hoisted(arm.span, &regions, inner, prev);
                     self.push_indent(inner);
-                    self.pattern(&arm.pattern);
+                    self.pattern(&arm.pattern, inner);
                     if let Some(guard) = &arm.guard {
                         self.out.push_str(" if ");
                         self.nested(guard, inner);
@@ -2513,17 +2624,26 @@ impl<'a> Printer<'a> {
                 }
                 self.comments_before(expr.span.end, inner, prev);
                 self.push_indent(indent);
+                self.layout.end_lines(lines, self.out.len());
                 self.out.push('}');
             }
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let (prec, op_str) = binop_info(*op);
                 let needs_paren = prec < parent_prec;
                 let in_head = self.open_paren(needs_paren);
-                self.expr(lhs, prec, indent);
+                let is_part = chain == Chain::Operators(prec) && !needs_paren;
+                if !is_part {
+                    self.layout.open(self.out.len(), GroupKind::Chain, indent);
+                }
+                self.operand(*op, lhs, prec, indent);
+                self.layout.line_break(self.out.len(), 1);
                 self.out.push(' ');
                 self.out.push_str(op_str);
                 self.out.push(' ');
-                self.expr(rhs, prec + 1, indent);
+                self.operand(*op, rhs, prec + 1, indent);
+                if !is_part {
+                    self.layout.close(self.out.len());
+                }
                 self.close_paren(needs_paren, in_head);
             }
             ir::ExprKind::Unary { op, expr } => {
@@ -2565,6 +2685,7 @@ impl<'a> Printer<'a> {
                 let prec = if needs_paren {
                     10
                 } else {
+                    self.chain = calls_of(chain);
                     POSTFIX_OPERAND_PREC
                 };
                 self.expr(expr, prec, indent);
@@ -2592,29 +2713,20 @@ impl<'a> Printer<'a> {
                         })
                         .collect::<Vec<_>>();
                     indexed.sort_by_key(|(idx, _)| *idx);
-                    self.out.push('(');
-                    for (idx, (_field_idx, expr)) in indexed.iter().enumerate() {
-                        if idx > 0 {
-                            self.out.push_str(", ");
-                        }
-                        self.nested(expr, indent);
-                    }
-                    if indexed.len() == 1 {
-                        self.out.push(',');
-                    }
-                    self.out.push(')');
+                    let items = indexed
+                        .iter()
+                        .map(|(_, value)| ListItem::Value(None, value));
+                    let items: Vec<_> = items.collect();
+                    let last_comma = comma_of_tuple(items.len());
+                    self.list(("(", ")"), &items, last_comma, indent);
                 } else {
                     self.out.push_str(name);
-                    self.out.push_str(" {");
-                    for (idx, (field, expr, _)) in fields.iter().enumerate() {
-                        if idx > 0 {
-                            self.out.push_str(", ");
-                        }
-                        self.out.push_str(field);
-                        self.out.push_str(": ");
-                        self.nested(expr, indent);
-                    }
-                    self.out.push('}');
+                    self.out.push(' ');
+                    let items = fields
+                        .iter()
+                        .map(|(field, value, _)| ListItem::Value(Some(field.as_str()), value));
+                    let items: Vec<_> = items.collect();
+                    self.list(("{", "}"), &items, LastComma::OnLines, indent);
                 }
             }
             ir::ExprKind::FieldAccess { base, field } if ast::is_dereference(field) => {
@@ -2622,11 +2734,31 @@ impl<'a> Printer<'a> {
                 self.expr(base, PREFIX_OPERAND_PREC, indent);
             }
             ir::ExprKind::FieldAccess { base, field } => {
+                self.chain = calls_of(chain);
                 self.expr(base, POSTFIX_OPERAND_PREC, indent);
                 self.out.push('.');
                 self.out.push_str(field);
             }
         }
+    }
+
+    /// Prints an operand of `op`. It keeps parentheses that make its order clear, also when
+    /// the precedence says the same.
+    fn operand(&mut self, op: BinOp, operand: &ir::Expr, prec: u8, indent: usize) {
+        if let ir::ExprKind::Binary { op: inner, .. } = &operand.kind {
+            let source = self.source.as_ref();
+            if is_clearer_in_parens(op, *inner)
+                && source.is_some_and(|it| it.has_parentheses(operand.span))
+            {
+                self.parenthesized(operand, indent);
+                return;
+            }
+            let (outer, inner) = (binop_info(op).0, binop_info(*inner).0);
+            if prec == outer && inner == outer {
+                self.chain = Chain::Operators(outer);
+            }
+        }
+        self.expr(operand, prec, indent);
     }
 
     fn template_literal(&mut self, template: &str, args: &[ir::Expr], indent: usize) {
@@ -2643,7 +2775,7 @@ impl<'a> Printer<'a> {
         self.out.push('"');
     }
 
-    fn pattern(&mut self, pattern: &ir::Pattern) {
+    fn pattern(&mut self, pattern: &ir::Pattern, indent: usize) {
         match &pattern.kind {
             ir::PatternKind::Wildcard => self.out.push('_'),
             ir::PatternKind::Var(v) => self.out.push_str(v),
@@ -2653,7 +2785,7 @@ impl<'a> Printer<'a> {
                     matches!(kind, TokenKind::Int(token)
                         if !value.is_negative() && token.value == value.magnitude())
                 }) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else if let Some(meta) = pattern.int_literal_metadata() {
                     // A negative literal pattern keeps the digits of its token.
                     if value.is_negative() && !meta.raw_literal_text.starts_with('-') {
@@ -2690,7 +2822,7 @@ impl<'a> Printer<'a> {
             ir::PatternKind::Binding { name, pattern } => {
                 self.out.push_str(name);
                 self.out.push_str(" @ ");
-                self.pattern(pattern);
+                self.pattern(pattern, indent);
             }
             ir::PatternKind::Char(v) => {
                 let value = *v;
@@ -2698,7 +2830,7 @@ impl<'a> Printer<'a> {
                     pattern.span,
                     |kind| matches!(kind, TokenKind::Char(c) if *c == value),
                 ) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else {
                     self.out.push_str(&format!("{:?}", v));
                 }
@@ -2708,7 +2840,7 @@ impl<'a> Printer<'a> {
                     pattern.span,
                     |kind| matches!(kind, TokenKind::String(s) if s == v),
                 ) {
-                    self.out.push_str(text);
+                    self.literal(text);
                 } else {
                     self.out.push('"');
                     self.out.push_str(&escape_aic_string_literal(v));
@@ -2718,26 +2850,24 @@ impl<'a> Printer<'a> {
             ir::PatternKind::Bool(v) => self.out.push_str(if *v { "true" } else { "false" }),
             ir::PatternKind::Unit => self.out.push_str("()"),
             ir::PatternKind::Or { patterns } => {
+                self.layout.open(self.out.len(), GroupKind::Chain, indent);
                 for (idx, part) in patterns.iter().enumerate() {
                     if idx > 0 {
+                        self.layout.line_break(self.out.len(), 1);
                         self.out.push_str(" | ");
                     }
-                    self.pattern(part);
+                    self.pattern(part, indent);
                 }
+                self.layout.close(self.out.len());
             }
             ir::PatternKind::Variant { name, args } => {
+                fn patterns(args: &[ir::Pattern]) -> Vec<ListItem<'_>> {
+                    let patterns = args.iter().map(|arg| ListItem::Pattern(None, arg));
+                    patterns.collect()
+                }
                 if name == TUPLE_INTERNAL_NAME {
-                    self.out.push('(');
-                    for (idx, arg) in args.iter().enumerate() {
-                        if idx > 0 {
-                            self.out.push_str(", ");
-                        }
-                        self.pattern(arg);
-                    }
-                    if args.len() == 1 {
-                        self.out.push(',');
-                    }
-                    self.out.push(')');
+                    let last_comma = comma_of_tuple(args.len());
+                    self.list(("(", ")"), &patterns(args), last_comma, indent);
                 } else {
                     self.out.push_str(name);
                     // `V((a, b))` is written `V(a, b)`.
@@ -2753,14 +2883,7 @@ impl<'a> Printer<'a> {
                         _ => args,
                     };
                     if !args.is_empty() {
-                        self.out.push('(');
-                        for (idx, arg) in args.iter().enumerate() {
-                            if idx > 0 {
-                                self.out.push_str(", ");
-                            }
-                            self.pattern(arg);
-                        }
-                        self.out.push(')');
+                        self.list(("(", ")"), &patterns(args), LastComma::OnLines, indent);
                     }
                 }
             }
@@ -2770,50 +2893,98 @@ impl<'a> Printer<'a> {
                 has_rest,
             } => {
                 self.out.push_str(name);
-                self.out.push_str(" { ");
-                for (idx, field) in fields.iter().enumerate() {
-                    if idx > 0 {
-                        self.out.push_str(", ");
-                    }
-                    if matches!(&field.pattern.kind, ir::PatternKind::Var(binding) if binding == &field.name)
-                    {
-                        self.out.push_str(&field.name);
-                    } else {
-                        self.out.push_str(&field.name);
-                        self.out.push_str(": ");
-                        self.pattern(&field.pattern);
-                    }
-                }
+                let items = fields
+                    .iter()
+                    .map(|field| ListItem::Pattern(Some(&field.name), &field.pattern));
+                let mut items: Vec<_> = items.collect();
+                let mut last_comma = LastComma::OnLines;
                 if *has_rest {
-                    if !fields.is_empty() {
-                        self.out.push_str(", ");
-                    }
-                    self.out.push_str("..");
+                    items.push(ListItem::Text("..".to_string(), None));
+                    last_comma = LastComma::Never;
                 }
-                self.out.push_str(" }");
+                self.list((" { ", "}"), &items, last_comma, indent);
             }
         }
     }
 }
 
-/// Where a function's signature ends: its body, or the first block nested
-/// in a contract. Comments before this point are printed above the header.
-/// Where the first block in the value of a constant starts, or the end of the item.
-fn const_anchor(f: &ir::Function) -> usize {
-    let value = f.body.tail.as_deref();
-    let region = value.and_then(first_nested_region);
-    region.map_or(f.span.end, |region| region.min(f.span.end))
+/// What is behind the name of a variant.
+struct Payload {
+    brackets: (&'static str, &'static str),
+    items: Vec<ListItem<'static>>,
+    /// The span of the variant has the brackets.
+    is_delimited: bool,
 }
 
-fn signature_anchor(f: &ir::Function) -> usize {
-    f.requires
-        .iter()
-        .chain(f.ensures.iter())
-        .chain(measure(&f.body).map(|it| it.value))
-        .filter_map(first_nested_region)
-        .chain(std::iter::once(f.body.span.start))
-        .min()
-        .unwrap_or(f.body.span.start)
+/// `a.b(1).c(2).d(3)` has two links behind its first call. A shorter chain breaks the
+/// arguments of a call instead.
+const CHAIN_LINKS: usize = 2;
+
+/// The number of method calls in `expr` whose value comes from another call, or from another
+/// expression that is no path.
+fn links(expr: &ir::Expr) -> usize {
+    let mut found = 0;
+    let mut expr = expr;
+    loop {
+        expr = match &expr.kind {
+            ir::ExprKind::Try { expr } => expr,
+            ir::ExprKind::FieldAccess { base, field } if !ast::is_dereference(field) => base,
+            ir::ExprKind::Call { callee, args, .. } => match &callee.kind {
+                ir::ExprKind::Var(name) if name == ast::INDEX_BUILTIN && args.len() == 2 => {
+                    &args[0]
+                }
+                ir::ExprKind::FieldAccess { base, field } if !ast::is_dereference(field) => {
+                    found += usize::from(!names_value(base));
+                    base
+                }
+                _ => return found,
+            },
+            _ => return found,
+        };
+    }
+}
+
+/// `a` and `a.b.c`
+fn names_value(expr: &ir::Expr) -> bool {
+    match &expr.kind {
+        ir::ExprKind::Var(_) => true,
+        ir::ExprKind::FieldAccess { base, field } => {
+            !ast::is_dereference(field) && names_value(base)
+        }
+        _ => false,
+    }
+}
+
+/// The chain of the first part of a call, an index or a `?` in `chain`.
+fn calls_of(chain: Chain) -> Chain {
+    match chain {
+        Chain::Calls => Chain::Calls,
+        Chain::None | Chain::Operators(_) => Chain::None,
+    }
+}
+
+fn comma_of_tuple(items: usize) -> LastComma {
+    match items {
+        1 => LastComma::Always,
+        _ => LastComma::OnLines,
+    }
+}
+
+/// Whether parentheses around `inner`, an operand of `outer`, help a reader: few know the
+/// order of `&&` and `||`, and of the operators for bits and all others.
+fn is_clearer_in_parens(outer: BinOp, inner: BinOp) -> bool {
+    let is_bit = |op| {
+        matches!(
+            op,
+            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr | BinOp::Ushr
+        )
+    };
+    matches!((outer, inner), (BinOp::Or, BinOp::And))
+        || (outer != inner && (is_bit(outer) || is_bit(inner)))
+}
+
+fn measure_clause(body: &ir::Block) -> Option<(&'static str, &ir::Expr)> {
+    measure(body).map(|it| (DECREASES, it.value))
 }
 
 /// The condition of a `while` loop and its clauses, in the order of the source.
@@ -2826,16 +2997,16 @@ fn loop_head<'e>(
     std::iter::once(cond).chain(invariants).chain(measure)
 }
 
-fn stmt_nested_regions(stmt: &ir::Stmt) -> Vec<(usize, usize)> {
+fn stmt_nested_regions(stmt: &ir::Stmt, source: Option<&SourceContext<'_>>) -> Vec<(usize, usize)> {
     let mut regions = Vec::new();
     match stmt {
         ir::Stmt::Let { expr, .. }
         | ir::Stmt::Assign { expr, .. }
         | ir::Stmt::Expr { expr, .. }
-        | ir::Stmt::Assert { expr, .. } => nested_regions(expr, &mut regions),
+        | ir::Stmt::Assert { expr, .. } => nested_regions(expr, source, &mut regions),
         ir::Stmt::Return { expr, .. } => {
             if let Some(expr) = expr {
-                nested_regions(expr, &mut regions);
+                nested_regions(expr, source, &mut regions);
             }
         }
     }
@@ -2846,14 +3017,18 @@ fn stmt_nested_regions(stmt: &ir::Stmt) -> Vec<(usize, usize)> {
 /// with their own comment slots: blocks, and `match` bodies (from the end of
 /// the scrutinee). Each range is exactly what the nested printer consumes
 /// comments from. Nested ranges are not listed separately.
-fn nested_regions(expr: &ir::Expr, out: &mut Vec<(usize, usize)>) {
+fn nested_regions(
+    expr: &ir::Expr,
+    source: Option<&SourceContext<'_>>,
+    out: &mut Vec<(usize, usize)>,
+) {
     let block_region = |block: &ir::Block| (block.span.start, block.span.end);
     if let Some(rendered) = extract_for_syntax(expr) {
         match &rendered.iterable {
-            RenderedIterable::Expr(iterable) => nested_regions(iterable, out),
+            RenderedIterable::Expr(iterable) => nested_regions(iterable, source, out),
             RenderedIterable::Range { start, end, .. } => {
-                nested_regions(start, out);
-                nested_regions(end, out);
+                nested_regions(start, source, out);
+                nested_regions(end, source, out);
             }
         }
         out.push(block_region(&rendered.body));
@@ -2865,20 +3040,23 @@ fn nested_regions(expr: &ir::Expr, out: &mut Vec<(usize, usize)>) {
             then_block,
             else_block,
         } => {
-            nested_regions(cond, out);
+            nested_regions(cond, source, out);
             out.push(block_region(then_block));
             match else_if_expr(else_block) {
-                Some(nested) => nested_regions(nested, out),
+                Some(nested) => nested_regions(nested, source, out),
                 None => out.push(block_region(else_block)),
             }
         }
         ir::ExprKind::While { cond, body, .. } => {
             for expr in loop_head(cond, body) {
-                nested_regions(expr, out);
+                nested_regions(expr, source, out);
             }
             out.push(block_region(body));
         }
-        ir::ExprKind::Loop { body, .. } | ir::ExprKind::Closure { body, .. } => {
+        ir::ExprKind::Loop { body, .. } => out.push(block_region(body)),
+        ir::ExprKind::Closure { params, body, .. } => {
+            let last = params.last().map(|param| param.span.end);
+            out.extend(last.and_then(|end| source?.list_with_comments(end)));
             out.push(block_region(body));
         }
         ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
@@ -2887,35 +3065,57 @@ fn nested_regions(expr: &ir::Expr, out: &mut Vec<(usize, usize)>) {
         ir::ExprKind::Match {
             expr: scrutinee, ..
         } => {
-            nested_regions(scrutinee, out);
+            nested_regions(scrutinee, source, out);
             out.push((scrutinee.span.end, expr.span.end));
         }
-        ir::ExprKind::Call { callee, args, .. } => {
-            nested_regions(callee, out);
-            args.iter().for_each(|arg| nested_regions(arg, out));
+        ir::ExprKind::Call {
+            callee,
+            args,
+            is_path,
+            ..
+        } => {
+            nested_regions(callee, source, out);
+            // An index, a range or a conversion has no list.
+            let name = match &callee.kind {
+                ir::ExprKind::Var(name) => name.as_str(),
+                _ => "",
+            };
+            let is_list = !is_path
+                && name != ast::INDEX_BUILTIN
+                && !name.starts_with(ast::CAST_BUILTIN_PREFIX)
+                && range_builtin_parts(name, args.len()).is_none();
+            let list = args.last().filter(|_| is_list);
+            match list.and_then(|last| source?.list_with_comments(last.span.end)) {
+                Some(list) => out.push(list),
+                None => args.iter().for_each(|arg| nested_regions(arg, source, out)),
+            }
         }
         ir::ExprKind::TemplateLiteral { args, .. } => {
-            args.iter().for_each(|arg| nested_regions(arg, out));
+            args.iter().for_each(|arg| nested_regions(arg, source, out));
         }
         ir::ExprKind::Binary { lhs, rhs, .. } => {
-            nested_regions(lhs, out);
-            nested_regions(rhs, out);
+            nested_regions(lhs, source, out);
+            nested_regions(rhs, source, out);
         }
         ir::ExprKind::Unary { expr, .. }
         | ir::ExprKind::Borrow { expr, .. }
         | ir::ExprKind::Await { expr }
-        | ir::ExprKind::Try { expr } => nested_regions(expr, out),
+        | ir::ExprKind::Try { expr } => nested_regions(expr, source, out),
         ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
             if let Some(expr) = expr {
-                nested_regions(expr, out);
+                nested_regions(expr, source, out);
             }
         }
         ir::ExprKind::StructInit { fields, .. } => {
-            fields
-                .iter()
-                .for_each(|(_, expr, _)| nested_regions(expr, out));
+            let last = fields.last().map(|(_, value, _)| value.span.end);
+            match last.and_then(|end| source?.list_with_comments(end)) {
+                Some(list) => out.push(list),
+                None => fields
+                    .iter()
+                    .for_each(|(_, expr, _)| nested_regions(expr, source, out)),
+            }
         }
-        ir::ExprKind::FieldAccess { base, .. } => nested_regions(base, out),
+        ir::ExprKind::FieldAccess { base, .. } => nested_regions(base, source, out),
         ir::ExprKind::Int(..)
         | ir::ExprKind::Float(..)
         | ir::ExprKind::Bool(_)
@@ -2925,64 +3125,6 @@ fn nested_regions(expr: &ir::Expr, out: &mut Vec<(usize, usize)>) {
         | ir::ExprKind::Var(_)
         | ir::ExprKind::Continue { .. } => {}
     }
-}
-
-/// Start of the first part of `expr` that the printer lays out over several
-/// lines with its own comment slots (a block or a `match`). Comments before
-/// it stay above the line that holds `expr`; later ones go inside.
-fn first_nested_region(expr: &ir::Expr) -> Option<usize> {
-    if let Some(rendered) = extract_for_syntax(expr) {
-        let iterable = match &rendered.iterable {
-            RenderedIterable::Expr(iterable) => first_nested_region(iterable),
-            RenderedIterable::Range { start, end, .. } => {
-                first_nested_region(start).or_else(|| first_nested_region(end))
-            }
-        };
-        return Some(iterable.map_or(rendered.body.span.start, |region| {
-            region.min(rendered.body.span.start)
-        }));
-    }
-    let children: Vec<&ir::Expr> = match &expr.kind {
-        ir::ExprKind::If {
-            cond, then_block, ..
-        } => {
-            let start = then_block.span.start;
-            return Some(first_nested_region(cond).map_or(start, |region| region.min(start)));
-        }
-        ir::ExprKind::While { cond, body, .. } => {
-            let regions = loop_head(cond, body).filter_map(first_nested_region);
-            return regions.chain([body.span.start]).min();
-        }
-        ir::ExprKind::Loop { body, .. } => return Some(body.span.start),
-        ir::ExprKind::Closure { body, .. } => return Some(body.span.start),
-        ir::ExprKind::UnsafeBlock { block } | ir::ExprKind::Block { block } => {
-            return Some(block.span.start)
-        }
-        ir::ExprKind::Match { .. } => return Some(expr.span.start),
-        ir::ExprKind::Call { callee, args, .. } => {
-            std::iter::once(&**callee).chain(args.iter()).collect()
-        }
-        ir::ExprKind::TemplateLiteral { args, .. } => args.iter().collect(),
-        ir::ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
-        ir::ExprKind::Unary { expr, .. }
-        | ir::ExprKind::Borrow { expr, .. }
-        | ir::ExprKind::Await { expr }
-        | ir::ExprKind::Try { expr } => vec![expr],
-        ir::ExprKind::Break { expr, .. } | ir::ExprKind::Return { expr } => {
-            expr.iter().map(|expr| &**expr).collect()
-        }
-        ir::ExprKind::StructInit { fields, .. } => fields.iter().map(|(_, expr, _)| expr).collect(),
-        ir::ExprKind::FieldAccess { base, .. } => vec![base],
-        ir::ExprKind::Int(..)
-        | ir::ExprKind::Float(..)
-        | ir::ExprKind::Bool(_)
-        | ir::ExprKind::Char(_)
-        | ir::ExprKind::String(_)
-        | ir::ExprKind::Unit
-        | ir::ExprKind::Var(_)
-        | ir::ExprKind::Continue { .. } => Vec::new(),
-    };
-    children.into_iter().filter_map(first_nested_region).min()
 }
 
 /// The nested `if` of an `else if` chain. The parser wraps it in a block
@@ -4353,10 +4495,14 @@ impl Point {
     z + w
 }
 "#;
-        let expected = r#"// after x
-fn f(x: Int, y: Int) -> Int {
-    // inside call
-    let z = add(x, y);
+        let expected = r#"fn f(
+    x: Int, // after x
+    y: Int,
+) -> Int {
+    let z = add(
+        x, // inside call
+        y,
+    );
     // in condition
     let w = if x > 0 {
         1
@@ -4367,6 +4513,35 @@ fn f(x: Int, y: Int) -> Int {
 }
 "#;
         assert_eq!(fmt(src), expected);
+    }
+
+    #[test]
+    fn parentheses_that_show_the_order_of_operators_stay() {
+        let program = |value: &str| format!("fn f() -> () {{\n    let x = {value};\n}}\n");
+        for value in [
+            "(a && b) || (c && x > 1.0)",
+            "(1 & 2) | 3",
+            "1 | (2 ^ 3)",
+            "(1 << 2) + 3",
+            "1 << (2 + 3)",
+            "(a & 1) == 0",
+            // The formatter adds none.
+            "a && b || c && x > 1.0",
+            "1 & 2 | 3",
+            "a & 1 == 0",
+        ] {
+            assert_eq!(fmt(&program(value)), program(value));
+        }
+        for (value, expected) in [
+            ("((a && b)) || c", "(a && b) || c"),
+            ("(a + b) + c", "a + b + c"),
+            ("(a * b) + c", "a * b + c"),
+            ("(1 & 2) & 3", "1 & 2 & 3"),
+            ("(a) || (b)", "a || b"),
+            ("(a > b) && (c)", "a > b && c"),
+        ] {
+            assert_eq!(fmt(&program(value)), program(expected));
+        }
     }
 
     #[test]
@@ -4550,22 +4725,22 @@ impl Config {
     }
 
     #[test]
-    fn comment_between_nested_blocks_moves_above_statement() {
+    fn comment_between_nested_blocks_stays_between_the_arguments() {
         let src = "fn main() -> Int {\n    let r = pair(if a { 1 } else { 2 }, // second arg\n        |x| -> Int { x + 1 });\n    r\n}\n";
         let out = fmt(src);
         assert_eq!(
             out,
-            "fn main() -> Int {\n    // second arg\n    let r = pair(if a {\n        1\n    } else {\n        2\n    }, |x| -> Int {\n        x + 1\n    });\n    r\n}\n"
+            "fn main() -> Int {\n    let r = pair(\n        if a {\n            1\n        } else {\n            2\n        }, // second arg\n        |x| -> Int {\n            x + 1\n        },\n    );\n    r\n}\n"
         );
     }
 
     #[test]
     fn hoisted_comment_gets_no_blank_line_from_code_above_it() {
-        let src = "fn main() -> Int {\n    let a = 1;\n    let z = add(\n        a,\n\n        // c\n        a);\n    z\n}\n";
+        let src = "fn main() -> Int {\n    let a = 1;\n    let z = (\n        a\n\n        // c\n        + a);\n    z\n}\n";
         let out = fmt(src);
         assert_eq!(
             out,
-            "fn main() -> Int {\n    let a = 1;\n    // c\n    let z = add(a, a);\n    z\n}\n"
+            "fn main() -> Int {\n    let a = 1;\n    // c\n    let z = a + a;\n    z\n}\n"
         );
     }
 
@@ -4597,9 +4772,53 @@ impl Config {
             "{formatted}"
         );
         assert!(
-            formatted.contains("fn main(n: USize) -> Float64 effects { io } {"),
+            formatted.contains("fn main(n: UInt) -> Float effects { io } {"),
             "{formatted}"
         );
+    }
+
+    #[test]
+    fn a_type_keeps_the_name_of_the_source() {
+        for name in ["Float", "Float64", "UInt", "USize"] {
+            let src = "trait Source {
+    type Item;
+    fn next(self) -> Float;
+}
+impl Source[P] {
+    type Item = Float;
+    fn next(self) -> Float { self.x }
+}
+impl Eq[Float] {}
+type Row = Vec[Float];
+type Small = Float where self < 10;
+newtype Meters = Float;
+const ONE: Float = 1.5;
+struct P { x: Float, all: Map[String, (Float, Vec[Float])] }
+enum E { A(Float), B(Option[Float]) }
+fn g[T: Source[Item = Float]](a: Float, f: Fn(Float) -> Float) -> Result[Float, Ref[Float]] {
+    let b: Float = a as Float;
+    let c = -1.5 as Float + 2.0;
+    let d = |x: Float| -> Float { x };
+    let e = vec.new_vec::[Float]();
+    let h = (a as Int) as Float as Float;
+    Ok(f(b))
+}
+"
+            .replace("Float", name);
+            let formatted = fmt(&src);
+            let words = |text: &str| {
+                let mut words = text.split(|it: char| !it.is_alphanumeric());
+                let words = words.by_ref().filter(|it| *it == name);
+                words.count()
+            };
+            assert_eq!(words(&formatted), words(&src), "{formatted}");
+            assert_eq!(fmt(&formatted), formatted);
+            assert!(formatted.contains(&format!("a as {name};")), "{formatted}");
+            assert!(
+                formatted.contains(&format!("-1.5 as {name} + 2.0")),
+                "{formatted}"
+            );
+        }
     }
 
     #[test]

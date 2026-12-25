@@ -30,6 +30,7 @@ mod effect_names;
 pub mod effects;
 pub mod execution_matrix;
 mod fn_effects;
+pub mod format_files;
 pub mod formatter;
 pub mod fuzzing;
 pub mod impact;

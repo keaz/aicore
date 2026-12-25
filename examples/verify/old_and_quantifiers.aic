@@ -10,14 +10,24 @@ struct Scores {
 }
 
 impl Scores {
-    fn add(&mut self, at: Int, more: Int) -> () requires at >= 0 && at < self.points.len() requires more > 0 ensures self.points[at] == old(self.points[at]) + more ensures forall i in 0..self.points.len() { i == at || self.points[i] == old(self.points)[i] } {
+    fn add(&mut self, at: Int, more: Int) -> ()
+        requires at >= 0 && at < self.points.len()
+        requires more > 0
+        ensures self.points[at] == old(self.points[at]) + more
+        ensures forall i in 0..self.points.len() {
+            i == at || self.points[i] == old(self.points)[i]
+        }
+    {
         let mut points = self.points;
         points[at] = points[at] + more;
         self.points = points;
     }
 }
 
-fn first(items: Vec[Int], wanted: Int) -> Int ensures result == -1 && !exists x in items { x == wanted } || result >= 0 && items[result] == wanted {
+fn first(items: Vec[Int], wanted: Int) -> Int
+    ensures result == -1 && !exists x in items { x == wanted }
+        || result >= 0 && items[result] == wanted
+{
     for i in 0..items.len() {
         if items[i] == wanted {
             return i;
@@ -30,7 +40,10 @@ fn is_sorted(items: Vec[Int]) -> Bool {
     forall i in 1..items.len() { items[i - 1] <= items[i] }
 }
 
-fn smallest(sorted: Vec[Int]) -> Int requires sorted.len() > 0 && is_sorted(sorted) ensures forall x in sorted { result <= x } {
+fn smallest(sorted: Vec[Int]) -> Int
+    requires sorted.len() > 0 && is_sorted(sorted)
+    ensures forall x in sorted { result <= x }
+{
     sorted[0]
 }
 

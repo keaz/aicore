@@ -6,7 +6,11 @@ import std.io;
 // so the call panics with contract_violation{kind:requires,owner:percent}
 // at `part >= 0`, before the body runs. `aic check` refuses `percent(-1, 4)`
 // itself (`E4006`), but does not know the value of `part` in `of_four`.
-fn percent(part: Int, whole: Int) -> Int requires whole > 0 requires part >= 0 requires part <= whole {
+fn percent(part: Int, whole: Int) -> Int
+    requires whole > 0
+    requires part >= 0
+    requires part <= whole
+{
     part * 100 / whole
 }
 

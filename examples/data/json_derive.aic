@@ -100,7 +100,11 @@ fn why(result: Result[Order, JsonError]) -> String {
 
 fn main() -> Int effects { io } capabilities { io } {
     let day = Date {year: 2026, month: 12, day: 25};
-    let shop = Shop {name: "cafe", orders: [Order::Single(Line {at: day, count: 2}), Order::Empty], prices: map.insert(map.insert(map.new_map(), "tea", 3), "juice", 4)};
+    let shop = Shop {
+        name: "cafe",
+        orders: [Order::Single(Line {at: day, count: 2}), Order::Empty],
+        prices: map.insert(map.insert(map.new_map(), "tea", 3), "juice", 4),
+    };
     match shop.to_json() {
         Ok(json) => println_str(json.raw),
         Err(_) => println_str("no JSON"),
@@ -112,7 +116,9 @@ fn main() -> Int effects { io } capabilities { io } {
 
     println_str(why(load("{\"tag\": \"Singel\", \"value\": 0}")));
     println_str(why(load("{\"tag\": \"Single\", \"value\": {\"count\": 1}}")));
-    println_str(why(load("{\"tag\": \"Single\", \"value\": {\"at\": \"2026-12-24\", \"count\": 0}}")));
+    println_str(why(load(
+        "{\"tag\": \"Single\", \"value\": {\"at\": \"2026-12-24\", \"count\": 0}}",
+    )));
     println_str(why(load("{\"tag\": \"Many\", \"value\": [{\"at\": \"today\", \"count\": 1}]}")));
 
     println_int(42);

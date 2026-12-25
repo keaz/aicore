@@ -68,7 +68,8 @@ pub fn build(program: &ast::Program) -> ir::Program {
     build_items(program, None, None, false)
 }
 
-/// Like [`build`], with `Self` as it is written too. The formatter uses it.
+/// Like [`build`], with `Self`, `Float` and `UInt` as they are written too. The formatter
+/// uses it.
 pub fn build_as_written(program: &ast::Program) -> ir::Program {
     build_items(program, None, None, true)
 }
@@ -88,16 +89,16 @@ pub fn build_loaded(
 }
 
 /// `modules` has the modules of all items of the IR. Without them a default body and a
-/// contract stay in their trait. `keeps_self` keeps the word `Self` in an `impl`.
+/// contract stay in their trait. `is_as_written` is for [`build_as_written`].
 fn build_items(
     program: &ast::Program,
     aliases: Option<AliasScope>,
     modules: Option<&[Option<Vec<String>>]>,
-    keeps_self: bool,
+    is_as_written: bool,
 ) -> ir::Program {
     let mut builder = Builder {
         aliases,
-        keeps_self,
+        is_as_written,
         effect_variables: Vec::new(),
         next_symbol: 1,
         next_place_index: 0,
@@ -168,7 +169,8 @@ type Module = Option<Vec<String>>;
 struct Builder {
     /// `None` when all types stay as they are written.
     aliases: Option<AliasScope>,
-    keeps_self: bool,
+    /// See [`build_as_written`].
+    is_as_written: bool,
     /// The effect variables in scope: the written name and the one in the IR.
     effect_variables: Vec<(String, String)>,
     next_symbol: u32,
@@ -501,7 +503,7 @@ impl Builder {
             target: def.trait_args.first().map(|arg| self.lower_type(arg)),
             types: {
                 let mut types = def.types.clone();
-                if !self.keeps_self {
+                if !self.is_as_written {
                     let values = types.iter_mut().filter_map(|it| it.ty.as_mut());
                     values.for_each(|ty| self_in_type(ty, &target));
                 }
@@ -591,7 +593,7 @@ impl Builder {
         target: &ast::TypeExpr,
         target_name: &str,
     ) -> ir::Function {
-        let method = &match self.keeps_self {
+        let method = &match self.is_as_written {
             true => method.clone(),
             false => without_self(method, target, target_name),
         };
@@ -627,7 +629,7 @@ impl Builder {
             is_total: method.is_total,
             is_const: method.is_const,
             default_method: ir::DefaultMethod::None,
-            generics: match self.keeps_self {
+            generics: match self.is_as_written {
                 true => self.lower_generics(&method.generics),
                 false => {
                     let all = def.generics.iter().chain(&method.generics);
@@ -646,7 +648,7 @@ impl Builder {
             body: self.lower_block(&method.body),
             span: method.span,
         };
-        if !self.keeps_self {
+        if !self.is_as_written {
             let target = self.lower_type(target);
             with_self_paths(&mut func, &self.type_text(target));
         }
@@ -655,7 +657,8 @@ impl Builder {
 
     fn lower_type(&mut self, ty: &ast::TypeExpr) -> ir::TypeId {
         let expanded = self.aliases.as_mut().and_then(|scope| scope.expand(ty));
-        let repr = type_repr_with(expanded.as_ref().unwrap_or(ty), &self.effect_variables);
+        let ty = expanded.as_ref().unwrap_or(ty);
+        let repr = type_repr_with(ty, &self.effect_variables, self.is_as_written);
         self.type_id(repr)
     }
 
@@ -1025,19 +1028,26 @@ impl Builder {
 /// The name of a type in the IR. `Float` is `Float64` from here on; only the
 /// AST keeps how the program spells it.
 pub(crate) fn type_repr(ty: &ast::TypeExpr) -> String {
-    type_repr_with(ty, &[])
+    type_repr_with(ty, &[], false)
 }
 
-/// [`type_repr`] in a function with these effect variables, see [`lower_effect`].
-fn type_repr_with(ty: &ast::TypeExpr, variables: &[(String, String)]) -> String {
-    let type_repr = |ty: &ast::TypeExpr| type_repr_with(ty, variables);
+/// [`type_repr`] in a function with these effect variables, see [`lower_effect`]. With
+/// `is_as_written`, `Float` stays `Float`.
+fn type_repr_with(
+    ty: &ast::TypeExpr,
+    variables: &[(String, String)],
+    is_as_written: bool,
+) -> String {
+    let type_repr = |ty: &ast::TypeExpr| type_repr_with(ty, variables, is_as_written);
     if let Some((owner, name)) = crate::ast::associated_type(ty) {
         return format!("{}::{name}", type_repr(owner));
     }
     match &ty.kind {
         ast::TypeKind::Unit => "()".to_string(),
         ast::TypeKind::Named { name, args } => {
-            if args.is_empty() {
+            if args.is_empty() && is_as_written {
+                name.clone()
+            } else if args.is_empty() {
                 ast::canonical_primitive_type_name(name).to_string()
             } else {
                 let args = args.iter().map(&type_repr).collect::<Vec<_>>().join(", ");

@@ -77,7 +77,7 @@ Session lock symbol file segments stay project-relative by design, but still use
 - `aic check`
 - `aic diag`
 - `aic explain` (per-code text from `docs/errors/catalog.md`: cause, wrong and right example or how the code is produced, self-host meaning when the self-host compiler reuses the code, fix strategy, spec refs; `--json` fields `code`, `known`, `title`, `summary`, `mode`, `wrong_example`, `right_example`, `produced_by`, `selfhost_meaning`, `remediation`, `spec_refs`, `examples`)
-- `aic fmt`
+- `aic fmt [file or folder] [--check]` (a folder means each `.aic` file below it, without `.aic`, `.aic-cache`, `target` and other generated folders; `--check` writes `format check failed: <path>` to stderr for each file that would change and exits `1`; a path that cannot be used gives `cannot format <path>: <reason>` and exit code `2`)
 - `aic ir`
 - `aic impact`
 - `aic suggest-effects`

@@ -13,7 +13,10 @@ fn after_a_helper(tx: Sender[Int]) -> () effects { concurrency } capabilities { 
     let _ = send(tx, 1);
 }
 
-fn after_one_branch(rx: Receiver[Int], done: Bool) -> () effects { concurrency } capabilities { concurrency } {
+fn after_one_branch(rx: Receiver[Int], done: Bool) -> ()
+    effects { concurrency }
+    capabilities { concurrency }
+{
     if done {
         let _ = close_receiver(rx);
     };

@@ -371,7 +371,9 @@ fn the_function_keeps_its_contract_and_the_tests_what_they_can_check() {
     }
 
     let (function, tests, notes) = of("even");
-    assert!(function.contains("requires is_even(x) && x > 10 ensures is_even(result) && (result"));
+    // Each clause has its own line, because both do not fit on one.
+    let clauses = "    requires is_even(x) && x > 10\n    ensures is_even(result) && (result";
+    assert!(function.contains(clauses), "{function}");
     assert!(!tests.contains("is_even"), "{tests}");
     assert!(
         tests.contains("requires x > 10 ensures result == x"),

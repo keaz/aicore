@@ -382,6 +382,18 @@ pub fn parse(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
     (program, diagnostics)
 }
 
+/// Like [`parse`], with the names of types as the source has them: `UInt` stays, which is
+/// `USize` in every other program. The formatter uses it.
+pub fn parse_as_written(source: &str, file: &str) -> (Option<Program>, Vec<Diagnostic>) {
+    let (tokens, mut diagnostics) = lex(source, file);
+    let mut parser = Parser::new(file, tokens);
+    parser.source = source;
+    parser.keeps_names = true;
+    let program = parser.parse_program();
+    diagnostics.extend(parser.diagnostics);
+    (program, diagnostics)
+}
+
 /// Like [`parse`], also with the range of each item in the source: from its first token,
 /// which can be an attribute or `pub`, to its last one, such as the `;` of a constant.
 /// `Item::span` leaves some of these out.
@@ -477,6 +489,8 @@ struct Parser<'a> {
     /// What a `{` means in the expression being parsed.
     braces: BraceContext,
     source: &'a str,
+    /// See [`parse_as_written`].
+    keeps_names: bool,
     /// Where the statement starts that begins with a block expression
     /// (`if .. { .. }`), while its first expression is parsed. A `*` on the
     /// line after such a block reads a box and does not multiply, and
@@ -594,6 +608,7 @@ impl<'a> Parser<'a> {
             item_ranges: Vec::new(),
             braces: BraceContext::Operand,
             source: "",
+            keeps_names: false,
             block_statement: None,
             steps: Cell::new(0),
             step_budget,
@@ -3368,9 +3383,8 @@ impl<'a> Parser<'a> {
         let (name, first_span) = self.expect_ident("E1026", "expected type name")?;
         let mut full_name = name;
         let mut end = self.parse_module_path(&mut full_name, first_span.end)?;
-        let canonical = canonical_primitive_type_name(&full_name);
-        if full_name != "Float" {
-            full_name = canonical.to_string();
+        if full_name != "Float" && !self.keeps_names {
+            full_name = canonical_primitive_type_name(&full_name).to_string();
         }
 
         if full_name == "Fn" && self.at_kind(|k| matches!(k, TokenKind::LParen)) {

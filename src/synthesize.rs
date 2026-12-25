@@ -2869,7 +2869,9 @@ mod tests {
             let function = (response.artifacts.iter())
                 .find(|artifact| artifact.kind == "function")
                 .expect("function artifact");
-            assert!(function.content.contains(clauses));
+            // Clauses that do not fit on the line of the head have their own lines.
+            let words = function.content.split_whitespace().collect::<Vec<_>>();
+            assert!(words.join(" ").contains(clauses));
             let has_clause = function.content.contains("capabilities");
             assert_eq!(has_clause, clauses.contains("capabilities"));
             assert!(!response.notes.iter().any(|it| it.contains("capabilit")));
