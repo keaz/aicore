@@ -290,7 +290,8 @@ impl Known {
 
 #[derive(Debug, Clone)]
 struct Local {
-    name: String,
+    /// `None` for a value that waits for others, such as the first argument of a call.
+    name: Option<String>,
     value: Known,
     can_change: bool,
 }
@@ -304,14 +305,14 @@ struct Way {
 
 impl Way {
     fn find(&self, name: &str) -> Option<usize> {
-        self.locals.iter().rposition(|local| local.name == name)
+        let is_it = |local: &Local| local.name.as_deref() == Some(name);
+        self.locals.iter().rposition(is_it)
     }
 
-    /// Keeps a value that waits for others, such as the first argument of a call. No
-    /// program can name it.
+    /// Keeps a value that waits for others.
     fn hold(&mut self, value: Known) {
         self.locals.push(Local {
-            name: String::new(),
+            name: None,
             value,
             can_change: false,
         });
@@ -418,7 +419,7 @@ impl<'p> Walk<'p, '_> {
             false => value,
         };
         way.locals.push(Local {
-            name: name.to_string(),
+            name: Some(name.to_string()),
             value,
             can_change,
         });
@@ -1199,7 +1200,7 @@ impl<'p> Walk<'p, '_> {
                     .with_kind(ty.and_then(IntKind::from_type_name)),
             };
             entry.locals.push(Local {
-                name: param.name.clone(),
+                name: Some(param.name.clone()),
                 value,
                 can_change: false,
             });
@@ -1266,7 +1267,7 @@ impl<'p> Walk<'p, '_> {
         let mut entry = self.enter(&way, callee, values);
         let result = self.any(&mut entry, self.scope.type_name(callee.ret_type));
         entry.locals.push(Local {
-            name: "result".to_string(),
+            name: Some("result".to_string()),
             value: result.clone(),
             can_change: false,
         });
@@ -1464,7 +1465,8 @@ impl<'p> Walk<'p, '_> {
         changes_of_block(body, self.scope, &mut changed);
         let mut limits = Vec::new();
         for index in 0..way.locals.len() {
-            if !changed.contains(&way.locals[index].name) {
+            let name = way.locals[index].name.as_ref();
+            if !name.is_some_and(|name| changed.contains(name)) {
                 continue;
             }
             let before = way.locals[index].value.clone();

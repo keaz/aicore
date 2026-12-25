@@ -1487,4 +1487,17 @@ impl Down[S] {
         errors.iter().all(|it| it.starts_with("E2015 ")) && errors.len() == 1,
         "{errors:?}"
     );
+    // Nor is it another argument of the same call.
+    let of_trait = "const LIMIT: Int = 100;
+fn second(a: Int, b: Int) -> Int { b }
+trait Up[T] { fn up(self: T, n: Int) -> Int requires n < second(n, LIMIT); }
+struct S { have: Int }
+impl Up[S] {
+";
+    let hidden = "    total fn up(self: S, LIMIT: Int) -> Int { LIMIT + 900 }\n}";
+    let errors = diagnostics(&format!("{of_trait}{hidden}"), &[Severity::Error]);
+    assert!(
+        errors.iter().all(|it| it.starts_with("E2015 ")) && errors.len() == 1,
+        "{errors:?}"
+    );
 }
