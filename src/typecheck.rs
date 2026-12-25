@@ -768,6 +768,8 @@ struct ExprContext {
     /// Return type of the innermost enclosing function or closure. `None` in
     /// contract and constant expressions, where `return` is not allowed.
     fn_ret: Option<String>,
+    /// The code belongs to a function with `ensures`, and not to a closure in it.
+    checks_ensures: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3910,6 +3912,7 @@ impl<'a> Checker<'a> {
 
         let mut body_ctx = ExprContext {
             fn_ret: Some(ret_type.clone()),
+            checks_ensures: func.ensures.is_some(),
             ..ExprContext::default()
         };
         let previous_total = self.total.take();
@@ -9811,6 +9814,7 @@ impl<'a> Checker<'a> {
                 // `return` in a closure leaves the closure, and `break`/`continue`
                 // cannot target loops outside it.
                 let outer_fn_ret = ctx.fn_ret.replace(declared_ret.clone());
+                let checks_ensures = std::mem::take(&mut ctx.checks_ensures);
                 let outer_loops = std::mem::take(&mut ctx.loop_stack);
                 let body_diags = self.diagnostics.len();
                 let mut body_ty = self.check_block(
@@ -9857,6 +9861,7 @@ impl<'a> Checker<'a> {
                     declared_ret = inferred;
                 }
                 ctx.fn_ret = outer_fn_ret;
+                ctx.checks_ensures = checks_ensures;
                 ctx.loop_stack = outer_loops;
                 // Runs after the body is checked so `&mut self` method calls
                 // in it are resolved.
@@ -10680,7 +10685,19 @@ impl<'a> Checker<'a> {
                 );
                 let ty_norm = self.normalize_type(&ty);
                 if base_type_name(&ty_norm) == "Option" {
-                    return self.check_option_try(&ty, &ty_norm, inner, expr, ctx);
+                    let value_ty = self.check_option_try(&ty, &ty_norm, inner, expr, ctx);
+                    let function_ret = ctx.fn_ret.clone().filter(|_| ctx.checks_ensures);
+                    if let Some(function_ret) = function_ret.filter(|_| !self.has_failed(&value_ty))
+                    {
+                        let tried = early_exit::TryExpr {
+                            expr,
+                            operand: inner,
+                            operand_ty: &ty_norm,
+                            function_ret: &function_ret,
+                        };
+                        self.write_plain_exit(&tried, locals, allowed_effects, ctx, contract_mode);
+                    }
+                    return value_ty;
                 }
                 if self.has_failed(&ty_norm) {
                     return ty_norm;
@@ -10757,13 +10774,13 @@ impl<'a> Checker<'a> {
 
                 let expr_err = &args[1];
                 let fn_err = &fn_args[1];
+                let tried = early_exit::TryExpr {
+                    expr,
+                    operand: inner,
+                    operand_ty: &ty_norm,
+                    function_ret: &function_ret,
+                };
                 if !self.try_error_types_match(fn_err, expr_err) {
-                    let tried = early_exit::TryExpr {
-                        expr,
-                        operand: inner,
-                        operand_ty: &ty_norm,
-                        function_ret: &function_ret,
-                    };
                     self.check_error_conversion(
                         &tried,
                         (expr_err, fn_err),
@@ -10772,6 +10789,8 @@ impl<'a> Checker<'a> {
                         ctx,
                         contract_mode,
                     );
+                } else if ctx.checks_ensures {
+                    self.write_plain_exit(&tried, locals, allowed_effects, ctx, contract_mode);
                 }
 
                 args[0].clone()

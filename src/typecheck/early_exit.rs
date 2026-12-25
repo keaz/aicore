@@ -1,11 +1,13 @@
-//! The early exit of `?` with an error of another type than the function returns.
+//! The early exit of `?`, when it is more than a return of the same error.
 //!
-//! An `impl IntoError[ParseError, AppError]` (`std.traits`) says how the error
-//! converts, so `x?` means
-//! `match x { Ok(v) => v, Err(e) => return Err(e.into_error()) }`. The checker
-//! makes this code (`TypecheckOutput::expr_rewrites`), and each later pass treats
-//! the early exit like one that the program writes. Without such an `impl`, two
-//! different types are `E1262`.
+//! - The function returns another error type. An `impl IntoError[ParseError,
+//!   AppError]` (`std.traits`) says how the error converts, so `x?` means
+//!   `match x { Ok(v) => v, Err(e) => return Err(e.into_error()) }`. Without such an
+//!   `impl` the two types are `E1262`.
+//! - The function has `ensures`, which `contracts.rs` checks at each `return`.
+//!
+//! The checker makes the `match` (`TypecheckOutput::expr_rewrites`), and each later
+//! pass treats the early exit like one that the program writes.
 
 use super::*;
 use crate::core_traits::MODULE;
@@ -74,23 +76,43 @@ impl Checker<'_> {
             node,
             ..self.synthetic_call(callee, args, span)
         };
-        let err = ir::ExprKind::Var("Result::Err".to_string());
-        let returned = self.synthetic_call(err, vec![converted], span);
-        self.write_exit(tried, returned, locals, allowed_effects, ctx, contract_mode);
+        self.write_exit(
+            tried,
+            Some(converted),
+            locals,
+            allowed_effects,
+            ctx,
+            contract_mode,
+        );
     }
 
-    /// Checks the code that `tried` stands for, in which the function returns
-    /// `returned`. The expression turns into this code.
-    fn write_exit(
+    /// Writes the exit of a `?` that returns its error, or `None`, as it is.
+    pub(super) fn write_plain_exit(
         &mut self,
         tried: &TryExpr,
-        returned: ir::Expr,
         locals: &BTreeMap<String, String>,
         allowed_effects: &BTreeSet<String>,
         ctx: &mut ExprContext,
         contract_mode: bool,
     ) {
-        let mut code = self.explicit_exit(tried.expr, returned);
+        let is_result = base_type_name(&self.normalize_type(tried.operand_ty)) == "Result";
+        let error = ir::ExprKind::Var(ERROR.to_string());
+        let error = is_result.then(|| self.synthetic_expr(error, tried.expr.span));
+        self.write_exit(tried, error, locals, allowed_effects, ctx, contract_mode);
+    }
+
+    /// Checks the code that `tried` stands for, in which the function returns the
+    /// `error`, or `None` for an `Option`. The expression turns into this code.
+    fn write_exit(
+        &mut self,
+        tried: &TryExpr,
+        error: Option<ir::Expr>,
+        locals: &BTreeMap<String, String>,
+        allowed_effects: &BTreeSet<String>,
+        ctx: &mut ExprContext,
+        contract_mode: bool,
+    ) {
+        let mut code = self.explicit_exit(tried.expr, error);
         // The operand is checked already, so a name stands for it.
         let mut operand_ty = self.normalize_type(tried.operand_ty);
         let is_open = contains_unresolved_type(&operand_ty);
@@ -142,44 +164,57 @@ impl Checker<'_> {
         Some(ErrorConversion::Method(module, method.name.clone()))
     }
 
-    /// `match operand { Ok(v) => v, Err(e) => return returned }` in the place of
-    /// `expr`.
-    fn explicit_exit(&mut self, expr: &ir::Expr, returned: ir::Expr) -> ir::Expr {
+    /// `match operand { Ok(v) => v, Err(e) => return Err(error) }` in the place of
+    /// `expr`, or `match operand { Some(v) => v, None => return None }`.
+    fn explicit_exit(&mut self, expr: &ir::Expr, error: Option<ir::Expr>) -> ir::Expr {
         let span = expr.span;
         let operand = self.synthetic_expr(ir::ExprKind::Var(OPERAND.to_string()), span);
         let value = self.synthetic_expr(ir::ExprKind::Var(VALUE.to_string()), span);
+        let variants = match error {
+            Some(_) => [("Ok", Some(VALUE)), ("Err", Some(ERROR))],
+            None => [("Some", Some(VALUE)), ("None", None)],
+        };
+        let returned = match error {
+            Some(error) => {
+                let err = ir::ExprKind::Var("Result::Err".to_string());
+                self.synthetic_call(err, vec![error], span)
+            }
+            None => self.synthetic_expr(ir::ExprKind::Var("Option::None".to_string()), span),
+        };
         let exit = ir::ExprKind::Return {
             expr: Some(Box::new(returned)),
         };
-        let exit = self.synthetic_expr(exit, span);
-        let mut arm = |variant: &str, name: &str, body: ir::Expr| {
-            let binding = ir::Pattern {
-                node: self.synthetic_node(),
-                kind: ir::PatternKind::Var(name.to_string()),
-                span,
-            };
-            let pattern = ir::Pattern {
-                node: self.synthetic_node(),
-                kind: ir::PatternKind::Variant {
+        let bodies = [value, self.synthetic_expr(exit, span)];
+        let arms = (variants.into_iter().zip(bodies))
+            .map(|((variant, name), body)| {
+                let binding = name.map(|name| ir::PatternKind::Var(name.to_string()));
+                let args = binding.map(|kind| self.synthetic_pattern(kind, span));
+                let kind = ir::PatternKind::Variant {
                     name: variant.to_string(),
-                    args: vec![binding],
-                },
-                span,
-            };
-            ir::MatchArm {
-                pattern,
-                guard: None,
-                body,
-                span,
-            }
-        };
-        let arms = vec![arm("Ok", VALUE, value), arm("Err", ERROR, exit)];
+                    args: args.into_iter().collect(),
+                };
+                ir::MatchArm {
+                    pattern: self.synthetic_pattern(kind, span),
+                    guard: None,
+                    body,
+                    span,
+                }
+            })
+            .collect();
         ir::Expr {
             node: expr.node,
             kind: ir::ExprKind::Match {
                 expr: Box::new(operand),
                 arms,
             },
+            span,
+        }
+    }
+
+    fn synthetic_pattern(&mut self, kind: ir::PatternKind, span: crate::span::Span) -> ir::Pattern {
+        ir::Pattern {
+            node: self.synthetic_node(),
+            kind,
             span,
         }
     }

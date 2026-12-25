@@ -1,4 +1,5 @@
-//! `?` converts an error with an `impl IntoError[E, Target]` of `std.traits`.
+//! The early exit of `?`: `impl IntoError[E, Target]` of `std.traits` converts the
+//! error, and `ensures` is checked for what the function returns.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -520,4 +521,83 @@ fn main() -> Int { 0 }
         effects,
         &[("E1108", "fn into_error", &["effects mismatch"])],
     );
+}
+
+/// Before, only the end of the body and each `return` checked `ensures`.
+#[test]
+fn an_early_exit_without_a_conversion_checks_ensures() {
+    let program = |body: &str| {
+        format!(
+            r##"
+import std.io;
+import std.string;
+trait Drop[T] {{ fn drop(self: T) -> () effects {{ io }}; }}
+struct Own {{ id: Int }}
+impl Drop[Own] {{
+    fn drop(self: Own) -> () effects {{ io }} capabilities {{ io }} {{ println_str(f"drop {{self.id}}") }}
+}}
+// The variants of the program have the names of `Result` and `Option`.
+enum Status {{ Ok, Err(Int), Some, None }}
+type Loaded = Result[Int, String];
+fn is_some(o: Option[Int]) -> Bool {{ match o {{ Some(_) => true, None => false }} }}
+fn size(r: Ref[Loaded]) -> Int {{ match *r {{ Ok(n) => n, Err(s) => string.len(s) }} }}
+fn some(x: Int) -> Option[Int] {{ if x > 0 {{ Some(x) }} else {{ None }} }}
+fn load(x: Int) -> Loaded {{ if x > 0 {{ Ok(x) }} else {{ Err(if x == 0 {{ "" }} else {{ "low" }}) }} }}
+fn own(x: Int) -> Result[Own, Own] {{ if x > 0 {{ Ok(Own {{ id: x }}) }} else {{ Err(Own {{ id: x }}) }} }}
+fn option(x: Int) -> Option[Int] ensures is_some(result) || x < 0 {{ Some(some(x)? + 1) }}
+fn alias(x: Int) -> Loaded ensures size(&result) > 2 {{ Ok(load(x)? + 5) }}
+fn in_loop(x: Int) -> Loaded ensures size(&result) > 2 {{
+    let mut n = 3;
+    for i in 0..x {{ n = n + load(3 - i)?; }}
+    Ok(n)
+}}
+// The closure has no `ensures`.
+fn closure(x: Int) -> Loaded ensures size(&result) > 2 {{
+    let half = |n: Int| -> Loaded {{ let n = load(n)?; Ok(n / 2) }};
+    match half(x) {{ Ok(n) => Ok(n + 3), Err(_) => Ok(9) }}
+}}
+fn owned(x: Int) -> Result[Int, Own] effects {{ io }} capabilities {{ io }} ensures x != 0 {{
+    let first = own(4)?;
+    let kept = own(x);
+    let second = kept?;
+    let status: Status = Status::Err(3);
+    match status {{ Err(n) => Ok(first.id + second.id + n), _ => Ok(0) }}
+}}
+fn text(r: Loaded) -> String {{ match r {{ Ok(n) => f"{{n}}", Err(s) => s }} }}
+fn number(o: Option[Int]) -> Int {{ match o {{ Some(n) => n, None => -1 }} }}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    {body}
+    0
+}}
+"##
+        )
+    };
+    let good = r#"println_str(f"{number(option(4))} {number(option(-4))}");
+    println_str(f"{text(alias(1))} {text(alias(-1))} {text(in_loop(2))} {text(closure(8))} {text(closure(0))}");
+    match owned(5) { Ok(n) => println_int(n), Err(o) => println_int(o.id) };
+    match owned(-5) { Ok(n) => println_int(n), Err(o) => println_int(o.id) };"#;
+    let lines = [
+        "5 -1",
+        "6 low 8 7 9",
+        "drop 5",
+        "drop 4",
+        "12",
+        "drop 4",
+        "-5",
+        "drop -5",
+    ];
+    assert_lines(&program(good), &lines);
+    for (owner, bad) in [
+        ("option", "println_int(number(option(0)));"),
+        ("alias", "println_str(text(alias(0)));"),
+        ("in_loop", "println_str(text(in_loop(4)));"),
+        ("owned", "match owned(0) { _ => () };"),
+    ] {
+        let (_dir, entry) = project(&[("main", &program(bad))]);
+        let output = aic(&["run"], &entry);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = format!("contract_violation{{kind:ensures,owner:{owner}}}");
+        assert!(!output.status.success(), "stderr={stderr}");
+        assert!(stderr.contains(&expected), "stderr={stderr}");
+    }
 }
