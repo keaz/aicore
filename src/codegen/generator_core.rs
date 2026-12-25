@@ -252,7 +252,7 @@ impl<'a> Generator<'a> {
             "declare i64 @aic_rt_numeric_decimal_div(i8*, i64, i64, i8*, i64, i64, i8**, i64*, i8**, i64*)\n",
         );
         text.push_str("declare void @aic_rt_string_int_to_string(i64, i8**, i64*)\n");
-        text.push_str("declare void @aic_rt_string_float_to_string(double, i8**, i64*)\n");
+        text.push_str("declare void @aic_rt_string_float_to_string(double, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_string_bool_to_string(i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_string_is_valid_utf8(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_is_ascii(i8*, i64, i64)\n");
@@ -5343,8 +5343,11 @@ impl<'a> Generator<'a> {
                 repr
             };
             fctx.lines.push(format!(
-                "  call void @aic_rt_string_float_to_string(double {}, i8** {}, i64* {})",
-                double, out_ptr_slot, out_len_slot
+                "  call void @aic_rt_string_float_to_string(double {}, i64 {}, i8** {}, i64* {})",
+                double,
+                i64::from(bits == 32),
+                out_ptr_slot,
+                out_len_slot
             ));
         } else if value.ty == LType::Bool {
             let wide = self.new_temp();

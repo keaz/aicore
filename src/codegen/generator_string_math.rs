@@ -2192,7 +2192,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i8*", out_ptr_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!(
-            "  call void @aic_rt_string_float_to_string(double {}, i8** {}, i64* {})",
+            "  call void @aic_rt_string_float_to_string(double {}, i64 0, i8** {}, i64* {})",
             value_repr, out_ptr_slot, out_len_slot
         ));
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)

@@ -78,6 +78,7 @@ Compare or store the output again after the update.
 
 - `UInt64` values from 9223372036854775808 were written as negative numbers, such as `-1` for the largest one. Such a text is `Err(InvalidType)`, as before: write it again from the source of the value.
 - A number that is too large for `Float32` is `Err(InvalidNumber)`. It was infinity before.
+- A float has the shortest text that reads back as the same number: `0.3` and not `0.29999999999999999`, `5e-324` and not `4.9406564584124654e-324`. A `Float32` of `0.1` is `0.1` and not `0.10000000149011612`. Numbers from 1e16 on have an exponent: `1e+16`. Old and new texts read back as the same number, so only a comparison of texts, such as a hash or a golden file, has to change.
 
 All other types have the text that they had.
 

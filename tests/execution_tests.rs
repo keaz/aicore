@@ -25811,3 +25811,221 @@ fn a_function_that_binds_a_large_enum_adds_little_code() {
     let added = (size_with(12) - size_with(2)) / 10;
     assert!(added < 20_000, "each function adds {added} bytes");
 }
+
+/// The number of digits of a float text without zeros at its ends, and the
+/// exponent of the first digit.
+fn float_digits(text: &str) -> (usize, i32) {
+    let text = text.trim_start_matches('-');
+    let (number, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let all = format!("{whole}{fraction}");
+    let zeros = all.len() - all.trim_start_matches('0').len();
+    let exponent = exponent.parse::<i32>().expect("exponent") + whole.len() as i32 - 1;
+    let digits = all[zeros..].trim_end_matches('0');
+    (digits.len(), exponent - zeros as i32)
+}
+
+/// #526: the text of a float was the one with 17 digits.
+#[test]
+fn exec_floats_have_the_shortest_text_that_reads_back() {
+    // Given numbers and no results of the C library, which differ by system.
+    let cases = [
+        ("0.3", "0.3"),
+        ("0.1", "0.1"),
+        ("-0.0", "-0.0"),
+        ("2.0", "2.0"),
+        ("1e-7", "1e-07"),
+        ("0.0001", "0.0001"),
+        ("0.00012345", "0.00012345"),
+        ("0.00001", "1e-05"),
+        ("0.1 + 0.2", "0.30000000000000004"),
+        ("123456789012345680.0", "1.2345678901234568e+17"),
+        ("1e15", "1000000000000000.0"),
+        ("1234567890123456.7", "1234567890123456.8"),
+        ("9007199254740993.0", "9007199254740992.0"),
+        ("9999999999999998.0", "9999999999999998.0"),
+        ("1e16", "1e+16"),
+        ("1e100", "1e+100"),
+        ("5e-324", "5e-324"),
+        ("1.5e-323", "1.5e-323"),
+        ("2.2250738585072014e-308", "2.2250738585072014e-308"),
+        ("-1.7976931348623157e308", "-1.7976931348623157e+308"),
+        // Powers of two, where the closest text with 16 digits is another number.
+        ("5.684341886080802e-14", "5.684341886080802e-14"),
+        ("0.0 / 0.0", "NaN"),
+        ("-1.0 / 0.0", "-inf"),
+        ("0.1f32", "0.1"),
+        ("16777216.0f32", "16777216.0"),
+        ("1e11f32", "100000000000.0"),
+        ("3.4028234663852886e38f32", "3.4028235e+38"),
+        ("1e-45f32", "1e-45"),
+    ];
+    let mut lines = String::new();
+    for (value, _) in cases {
+        lines.push_str(&format!("    println_str(f\"{{{value}}}\");\n"));
+    }
+    let source = format!(
+        r#"
+import std.io;
+import std.json;
+import std.string;
+import std.traits;
+import std.vec;
+#[derive(Debug, Serialize)]
+struct Both {{ wide: Float, narrow: Float32 }}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+{lines}
+    println_str(float_to_string(0.3));
+    print_float(0.3);
+    print_float(0.0 / 0.0);
+    let both = Both {{ wide: 0.3, narrow: 0.1f32 }};
+    println_str(both.debug());
+    for value in [json.encode(both), Ok(json.encode_float(0.3))] {{
+        let Ok(value) = value else {{ return 1; }};
+        let Ok(text) = json.stringify(value) else {{ return 1; }};
+        println_str(text);
+    }};
+    0
+}}
+"#
+    );
+    let (code, stdout, stderr) = compile_and_run(&source);
+    assert_eq!(code, 0, "{stderr}");
+    let mut expected = cases.map(|(_, text)| text).to_vec();
+    expected.extend([
+        "0.3",
+        "0.3",
+        "NaN",
+        "Both { wide: 0.3, narrow: 0.1 }",
+        "{\"narrow\":0.1,\"wide\":0.3}",
+        "0.3",
+    ]);
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
+/// The program reads each text back itself. The test compares the number of
+/// digits with the text of Rust, which is the shortest one, too. The digits can
+/// differ: 0.00024414062 and 0.00024414063 are equally close to 2^-12.
+#[test]
+fn exec_the_text_of_each_finite_float_reads_back() {
+    let source = r#"
+import std.io;
+import std.string;
+
+// `whole` times a power of two.
+fn scaled(whole: UInt64, power: Int) -> Float {
+    let mut number = whole.to_f64();
+    let mut left = power;
+    while left > 0 { number = number * 2.0; left -= 1; };
+    while left < 0 { number = number / 2.0; left += 1; };
+    number
+}
+fn next(state: UInt64) -> UInt64 {
+    let a = state ^ (state << 13u64);
+    let b = a ^ (a >> 7u64);
+    b ^ (b << 17u64)
+}
+fn is_same(text: String, number: Float) -> Bool {
+    match parse_float(text) { Ok(back) => back == number, Err(_) => false }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let mut state = 88172645463325252u64;
+    let mut bad = 0;
+    for i in 0..4500 {
+        state = next(state);
+        // One of three is a power of two, and the last ones are close to zero.
+        let whole = if i % 3 == 0 { 1u64 } else { state >> 11u64 };
+        let power = if i < 3000 { i % 1900 - 1000 } else { -1022 - i % 52 };
+        let number = scaled(whole, power);
+        if number > 1.7976931348623157e308 { continue; };
+        let text = f"{number}";
+        if !is_same(text, number) || !is_same(float_to_string(-number), -number) { bad += 1; };
+        println_str(f"64 {text}");
+
+        let whole = if i % 3 == 0 { 1u64 } else { state >> 40u64 };
+        let power = if i < 3000 { i % 230 - 126 } else { -149 + i % 24 };
+        let number = scaled(whole, power).to_f32();
+        if number > 3.4028235e38f32 { continue; };
+        let text = f"{number}";
+        match parse_float(text) {
+            Ok(back) => { if back.to_f32() != number { bad += 1; }; },
+            Err(_) => { bad += 1; },
+        };
+        println_str(f"32 {text}");
+    };
+    bad
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(source);
+    assert_eq!(code, 0, "{stderr}");
+    let mut count = 0;
+    let mut small = 0;
+    for line in stdout.lines() {
+        let (bits, text) = line.split_once(' ').expect("text");
+        let shortest = if bits == "64" {
+            let number = text.parse::<f64>().expect("f64");
+            small += usize::from(number.is_subnormal());
+            format!("{number:e}")
+        } else {
+            let number = text.parse::<f32>().expect("f32");
+            small += usize::from(number.is_subnormal());
+            format!("{number:e}")
+        };
+        assert_eq!(float_digits(text), float_digits(&shortest), "{line}");
+        count += 1;
+    }
+    assert!(count > 8000 && small > 1000, "{count} texts, {small} small");
+}
+
+#[test]
+fn exec_parse_float_takes_decimal_numbers() {
+    let malformed = "invalid float: malformed";
+    let cases = [
+        ("4.9e-324", "5e-324"),
+        ("1e-310", "1e-310"),
+        ("1e-400", "0.0"),
+        ("-1e-400", "-0.0"),
+        ("1e999", "invalid float: out of range"),
+        ("-1e999", "invalid float: out of range"),
+        (" \\t+2.5E3\\n", "2500.0"),
+        ("1.", "1.0"),
+        (".5", "0.5"),
+        ("007", "7.0"),
+        ("", "invalid float: empty"),
+        ("  ", "invalid float: empty"),
+        (".", malformed),
+        ("-", malformed),
+        ("1e", malformed),
+        ("1e+", malformed),
+        ("e5", malformed),
+        ("0x10", malformed),
+        ("0x1p4", malformed),
+        ("1_000", malformed),
+        ("1.5f32", malformed),
+        ("1 2", malformed),
+        ("1.5\\0", malformed),
+        ("inf", "invalid float: non-finite"),
+        ("NaN", "invalid float: non-finite"),
+    ];
+    let mut lines = String::new();
+    for (text, _) in cases {
+        lines.push_str(&format!("    show(\"{text}\");\n"));
+    }
+    let source = format!(
+        r#"
+import std.io;
+import std.string;
+fn show(text: String) -> () effects {{ io }} capabilities {{ io }} {{
+    println_str(match parse_float(text) {{ Ok(number) => f"{{number}}", Err(reason) => reason }})
+}}
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+{lines}
+    0
+}}
+"#
+    );
+    let (code, stdout, stderr) = compile_and_run(&source);
+    assert_eq!(code, 0, "{stderr}");
+    let expected = cases.map(|(_, text)| text);
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}

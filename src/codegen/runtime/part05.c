@@ -954,31 +954,16 @@ int64_t aic_rt_json_encode_float(double value, char** out_ptr, int64_t* out_len)
     if (!isfinite(value)) {
         return 4;
     }
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%.17g", value);
-    if (written < 0) {
-        return 7;
-    }
-    int has_decimal = 0;
-    for (int i = 0; i < written; ++i) {
-        if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E') {
-            has_decimal = 1;
-            break;
-        }
-    }
-    if (!has_decimal && written < (int)sizeof(buf) - 2) {
-        buf[written++] = '.';
-        buf[written++] = '0';
-        buf[written] = '\0';
-    }
-    char* out = aic_rt_copy_bytes(buf, (size_t)written);
+    char text[AIC_RT_FLOAT_TEXT_MAX];
+    size_t len = aic_rt_float_text(value, 0, text);
+    char* out = aic_rt_copy_bytes(text, len);
     if (out_ptr != NULL) {
         *out_ptr = out;
     } else {
         free(out);
     }
     if (out_len != NULL) {
-        *out_len = (int64_t)written;
+        *out_len = (int64_t)len;
     }
     return 0;
 }
@@ -1550,14 +1535,12 @@ typedef struct {
 /* After the last item of an array or the last entry of an object. */
 #define AIC_RT_JSON_END (-1L)
 
-int64_t aic_rt_json_text_float(void* text, double value) {
-    char* ptr = NULL;
-    int64_t len = 0;
-    int64_t rc = aic_rt_json_encode_float(value, &ptr, &len);
-    if (rc == 0) {
-        aic_rt_text_add_owned(text, ptr, len);
+int64_t aic_rt_json_text_float(void* text, double value, int64_t is_single) {
+    if (!isfinite(value)) {
+        return AIC_RT_JSON_ERR_INVALID_NUMBER;
     }
-    return rc;
+    aic_rt_text_add_float(text, value, is_single);
+    return 0;
 }
 
 void aic_rt_json_text_string(void* text, const char* ptr, int64_t len) {

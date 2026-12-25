@@ -1201,7 +1201,7 @@ impl<'a> Generator<'a> {
         let params = match name {
             "add" => ", i8*, i64",
             "add_int" => ", i128, i64",
-            "add_float" => ", double",
+            "add_float" => ", double, i64",
             "add_char" => ", i32",
             "add_quoted" => ", i8*, i64, i64",
             _ => "",
@@ -1257,10 +1257,10 @@ impl<'a> Generator<'a> {
             LType::Float32 => {
                 let double = self.new_temp();
                 lines.push(format!("  {double} = fpext float {repr} to double"));
-                self.push_text_call("add_float", &format!("double {double}"), lines);
+                self.push_text_call("add_float", &format!("double {double}, i64 1"), lines);
             }
             LType::Float64 => {
-                self.push_text_call("add_float", &format!("double {repr}"), lines);
+                self.push_text_call("add_float", &format!("double {repr}, i64 0"), lines);
             }
             _ if is_integral_type(ty) => {
                 let is_unsigned = is_unsigned_integer_type(ty);

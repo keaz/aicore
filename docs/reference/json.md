@@ -49,7 +49,7 @@ Both write the same text for a type. `import std.json;` is needed for the calls,
 | Type | JSON |
 |---|---|
 | integers, `Bool`, `String` | number, `true` or `false`, string |
-| `Float`, `Float32` | number; infinity and NaN are `Err(InvalidNumber)` |
+| `Float`, `Float32` | number with the [shortest text](./expressions.md) that reads back; infinity and NaN are `Err(InvalidNumber)` |
 | `Char` | its code point as a number |
 | `()` | `null` |
 | struct | object with all fields, sorted by name |

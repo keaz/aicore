@@ -891,18 +891,20 @@ fn parse_int(s: String) -> Result[Int, String] {
     aic_string_parse_int_intrinsic(s)
 }
 
-/// `parse_float` in `std.string`.
+/// Reads a decimal number: `12`, `-0.5`, `.5`, `1.`, `2.5e-3`. Spaces, tabs and line ends
+/// around it do not count.
+///
+/// The result is the closest `Float`. So `1e-400` is `0.0`, because no number above zero is
+/// closer. `parse_float(float_to_string(x))` gives `x` for each finite `x`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `parse_float` with module-specific arguments.
+/// let price = parse_float("0.3"); // Ok(0.3)
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The reason as a text, which begins with `invalid float: `. `1e999` is out of range. Hexadecimal
+/// numbers such as `0x10`, `inf` and `nan` are not taken, and neither is a text around the number.
 fn parse_float(s: String) -> Result[Float, String] {
     aic_string_parse_float_intrinsic(s)
 }
@@ -923,18 +925,14 @@ fn int_to_string(n: Int) -> String {
     aic_string_int_to_string_intrinsic(n)
 }
 
-/// `float_to_string` in `std.string`.
+/// The shortest text that reads back as `v`: `0.3`, `2.0`, `1e-07`. It is the same as in an
+/// f-string. An exponent shows below 0.0001 and from 1e16 on. The text of a number has a point or
+/// an exponent; the other values are `NaN`, `inf` and `-inf`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.string` and call `float_to_string` with module-specific arguments.
+/// let text = float_to_string(0.3); // "0.3"
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn float_to_string(v: Float) -> String {
     aic_string_float_to_string_intrinsic(v)
 }

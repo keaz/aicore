@@ -298,10 +298,11 @@ impl Generator<'_> {
                     double = self.new_temp();
                     lines.push(format!("  {double} = fpext float {repr} to double"));
                 }
-                self.declare_runtime("declare i64 @aic_rt_json_text_float(i8*, double)");
+                self.declare_runtime("declare i64 @aic_rt_json_text_float(i8*, double, i64)");
+                let is_single = i64::from(*ty == LType::Float32);
                 let code = self.new_temp();
                 lines.push(format!(
-                    "  {code} = call i64 @aic_rt_json_text_float(i8* %text, double {double})"
+                    "  {code} = call i64 @aic_rt_json_text_float(i8* %text, double {double}, i64 {is_single})"
                 ));
                 self.push_json_step(&code, lines);
             }

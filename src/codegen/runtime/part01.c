@@ -3350,32 +3350,160 @@ void aic_rt_print_int(int64_t x) {
     }
 }
 
-void aic_rt_print_float(double x) {
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%.17g", x);
-    if (written <= 0) {
-        memcpy(buf, "0.0", 3);
-        written = 3;
-    } else {
-        int has_decimal = 0;
-        for (int i = 0; i < written; ++i) {
-            if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E') {
-                has_decimal = 1;
+/* The largest text of `aic_rt_float_text`: `-1.2345678901234567e-308`. */
+#define AIC_RT_FLOAT_TEXT_MAX 32
+
+/*
+ * Writes the digits of `text`, which "%.*e" made, to `digits` without the
+ * point, and returns the exponent. The point can be another sign than `.`.
+ */
+static int aic_rt_float_digits(const char* text, char* digits) {
+    size_t count = 0;
+    const char* at = text;
+    for (; *at != 'e'; ++at) {
+        if (*at >= '0' && *at <= '9') {
+            digits[count++] = *at;
+        }
+    }
+    digits[count] = '\0';
+    return atoi(at + 1);
+}
+
+/*
+ * Whether the digits `d.ddd` with the exponent read back as `value`. A
+ * `Float32` also has to come back when a program reads a `Float64` and narrows
+ * it, which rounds twice.
+ */
+static int aic_rt_float_reads_back(const char* digits, int exponent, double value, int is_single) {
+    char text[AIC_RT_FLOAT_TEXT_MAX];
+    /* An integer needs no point, whose sign depends on the locale. */
+    int written = snprintf(
+        text, sizeof(text), "%se%d", digits, exponent - (int)strlen(digits) + 1);
+    if (written < 0 || (size_t)written >= sizeof(text)) {
+        return 0;
+    }
+    double back = strtod(text, NULL);
+    if (!is_single) {
+        return back == value;
+    }
+    return (double)(float)back == value && (double)strtof(text, NULL) == value;
+}
+
+/*
+ * Finds the fewest digits that read back as `value`, which is finite and above
+ * zero. Of several texts with that length it takes the closest one. Returns the
+ * exponent of the first digit.
+ */
+static int aic_rt_float_shortest(double value, int is_single, char* digits) {
+    /* Each text with this number of digits belongs to a number of its own, so
+     * the closest one is the shortest text when that has no more digits. Close
+     * to zero the numbers have fewer digits. */
+    int first = is_single ? 6 : 15;
+    int most = is_single ? 9 : 17;
+    if (value < (is_single ? 1.1754943508222875e-38 : 2.2250738585072014e-308)) {
+        first = 1;
+    }
+    int unused = 0;
+    int is_power_of_two = frexp(value, &unused) == 0.5;
+    int exponent = 0;
+    for (int count = first; count <= most; ++count) {
+        char text[AIC_RT_FLOAT_TEXT_MAX];
+        (void)snprintf(text, sizeof(text), "%.*e", count - 1, value);
+        exponent = aic_rt_float_digits(text, digits);
+        if (count == most || aic_rt_float_reads_back(digits, exponent, value, is_single)) {
+            break;
+        }
+        /* The numbers above a power of two are twice as far apart as the ones
+         * below. So the next text above can read back when the closest one,
+         * which is below, does not. Nines do not get here: such a text would
+         * be shorter. */
+        if (is_power_of_two && digits[count - 1] != '9') {
+            digits[count - 1] += 1;
+            if (aic_rt_float_reads_back(digits, exponent, value, is_single)) {
                 break;
             }
         }
-        if (!has_decimal && written < (int)sizeof(buf) - 2) {
-            buf[written++] = '.';
-            buf[written++] = '0';
+    }
+    size_t len = strlen(digits);
+    while (len > 1 && digits[len - 1] == '0') {
+        digits[--len] = '\0';
+    }
+    return exponent;
+}
+
+/*
+ * Writes the text of a float to `out` and returns its length. It is the
+ * shortest one that reads back as the same number, of a `Float32` when
+ * `is_single` is set: `0.3`, `2.0`, `1e-07`, `NaN`, `-inf`. The exponent shows
+ * below 0.0001 and from 1e16 on. Every text of a finite number has a point or
+ * an exponent.
+ */
+static size_t aic_rt_float_text(double value, int is_single, char out[AIC_RT_FLOAT_TEXT_MAX]) {
+    if (isnan(value)) {
+        memcpy(out, "NaN", 4);
+        return 3;
+    }
+    size_t len = 0;
+    if (signbit(value)) {
+        out[len++] = '-';
+        value = -value;
+    }
+    if (isinf(value)) {
+        memcpy(out + len, "inf", 4);
+        return len + 3;
+    }
+    /* All digits of a whole number count as long as the ones next to it are
+     * not further away than 1. */
+    if (value <= (is_single ? 16777216.0 : 9007199254740992.0) && value == floor(value)) {
+        int written = snprintf(
+            out + len, AIC_RT_FLOAT_TEXT_MAX - len, "%" PRId64 ".0", (int64_t)value);
+        return len + (size_t)written;
+    }
+    char digits[AIC_RT_FLOAT_TEXT_MAX];
+    int exponent = aic_rt_float_shortest(value, is_single, digits);
+    int count = (int)strlen(digits);
+    if (exponent < -4 || exponent >= 16) {
+        int written = snprintf(
+            out + len,
+            AIC_RT_FLOAT_TEXT_MAX - len,
+            "%c%s%se%c%02d",
+            digits[0],
+            count > 1 ? "." : "",
+            digits + 1,
+            exponent < 0 ? '-' : '+',
+            exponent < 0 ? -exponent : exponent);
+        return len + (size_t)written;
+    }
+    if (exponent < 0) {
+        out[len++] = '0';
+        out[len++] = '.';
+        for (int zeros = exponent + 1; zeros < 0; ++zeros) {
+            out[len++] = '0';
         }
+        memcpy(out + len, digits, (size_t)count + 1);
+        return len + (size_t)count;
     }
-    if (written < (int)sizeof(buf) - 1) {
-        buf[written++] = '\n';
+    for (int i = 0; i <= exponent || i < count; ++i) {
+        if (i == exponent + 1) {
+            out[len++] = '.';
+        }
+        out[len++] = i < count ? digits[i] : '0';
     }
-    buf[written] = '\0';
-    aic_rt_mock_write_stdout(buf, (size_t)written);
+    if (count <= exponent + 1) {
+        out[len++] = '.';
+        out[len++] = '0';
+    }
+    out[len] = '\0';
+    return len;
+}
+
+void aic_rt_print_float(double x) {
+    char buf[AIC_RT_FLOAT_TEXT_MAX + 1];
+    size_t len = aic_rt_float_text(x, 0, buf);
+    buf[len++] = '\n';
+    aic_rt_mock_write_stdout(buf, len);
     if (!aic_rt_mock_no_real_io()) {
-        fwrite(buf, 1, (size_t)written, stdout);
+        fwrite(buf, 1, len, stdout);
     }
 }
 

@@ -482,7 +482,7 @@ fn each_type_has_one_form_in_both_directions() {
         ),
         ("Float32", "1.5", same),
         ("Float32", "1e60", "InvalidNumber"),
-        ("Float", "4.9406564584124654e-324", same),
+        ("Float", "4.9406564584124654e-324", "5e-324"),
         ("Float", "1e999", "InvalidNumber"),
         ("Char", "8364", same),
         ("Char", "55296", "InvalidType"),

@@ -1,0 +1,52 @@
+// The text of a float is the shortest one that reads back as the same number, in an
+// f-string, with `float_to_string` and in JSON. So a number prints as it was written.
+
+import std.io;
+import std.json;
+import std.string;
+
+fn parsed(text: String) -> String {
+    match parse_float(text) {
+        Ok(number) => f"{number}",
+        Err(reason) => reason,
+    }
+}
+
+fn reads_back(number: Float64) -> Bool {
+    match parse_float(float_to_string(number)) {
+        Ok(back) => back == number,
+        Err(_) => false,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"{0.3} {2.0} {-12.5}"); // 0.3 2.0 -12.5
+
+    // The sum is not the number `0.3`, so its text has more digits.
+    println_str(f"{0.1 + 0.2}"); // 0.30000000000000004
+
+    // A `Float32` needs fewer digits. As a `Float64` it is another number than `0.1`.
+    let narrow = 0.1f32;
+    println_str(f"{narrow} {narrow.to_f64()}"); // 0.1 0.10000000149011612
+
+    // The exponent shows below 0.0001 and from 1e16 on.
+    println_str(f"{0.0001} {0.00001} {9007199254740991.0} {1e16}"); // 0.0001 1e-05 9007199254740991.0 1e+16
+
+    match json.stringify(json.encode_float(0.3)) {
+        Ok(text) => println_str(text), // 0.3
+        Err(_) => println_str("no text"),
+    };
+
+    println_str(parsed(" 4.9e-324 ")); // 5e-324, the smallest number above zero
+    println_str(parsed("1e-400")); // 0.0, because no number is closer
+    println_str(parsed("1e999")); // invalid float: out of range
+    println_str(parsed("0x10")); // invalid float: malformed
+
+    let all = reads_back(0.1 + 0.2) && reads_back(1.0 / 3.0) && reads_back(4.9e-324) && reads_back(-1e300);
+    print_int(if all {
+        42
+    } else {
+        0
+    }); // 42
+    0
+}

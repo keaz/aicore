@@ -970,6 +970,43 @@ static int64_t aic_rt_string_parse_float_error(const char* message, char** out_e
     return 1;
 }
 
+/*
+ * Whether the text is a decimal number: digits with a sign, a point and an
+ * exponent where wanted. `strtod` also takes `0x10`, `nan(1)` and a text that
+ * goes on after a zero byte.
+ */
+static int aic_rt_string_is_decimal_float(const char* text, size_t len) {
+    size_t i = 0;
+    size_t digits = 0;
+    if (i < len && (text[i] == '+' || text[i] == '-')) {
+        ++i;
+    }
+    for (; i < len && text[i] >= '0' && text[i] <= '9'; ++i) {
+        ++digits;
+    }
+    if (i < len && text[i] == '.') {
+        for (++i; i < len && text[i] >= '0' && text[i] <= '9'; ++i) {
+            ++digits;
+        }
+    }
+    if (digits == 0) {
+        return 0;
+    }
+    if (i < len && (text[i] == 'e' || text[i] == 'E')) {
+        ++i;
+        if (i < len && (text[i] == '+' || text[i] == '-')) {
+            ++i;
+        }
+        size_t exponent = i;
+        for (; i < len && text[i] >= '0' && text[i] <= '9'; ++i) {
+        }
+        if (i == exponent) {
+            return 0;
+        }
+    }
+    return i == len;
+}
+
 int64_t aic_rt_string_parse_float(
     const char* s_ptr,
     int64_t s_len,
@@ -999,26 +1036,22 @@ int64_t aic_rt_string_parse_float(
     }
 
     char* text = aic_rt_copy_bytes(s_ptr + start, end - start);
-    errno = 0;
     char* tail = NULL;
     double parsed = strtod(text, &tail);
-    /* `strtod` also stops at a zero byte in the text. */
-    if (tail == text || tail != text + (end - start)) {
-        free(text);
-        return aic_rt_string_parse_float_error("invalid float: malformed", out_err_ptr, out_err_len);
+    int is_finite = isfinite(parsed);
+    int is_whole = tail == text + (end - start);
+    free(text);
+    if (!aic_rt_string_is_decimal_float(s_ptr + start, end - start)) {
+        const char* message = is_whole && !is_finite ? "invalid float: non-finite" : "invalid float: malformed";
+        return aic_rt_string_parse_float_error(message, out_err_ptr, out_err_len);
     }
-    if (errno == ERANGE) {
-        free(text);
+    /* `strtod` also sets ERANGE for a number close to zero, which is right. */
+    if (!is_finite) {
         return aic_rt_string_parse_float_error("invalid float: out of range", out_err_ptr, out_err_len);
-    }
-    if (isnan(parsed) || isinf(parsed)) {
-        free(text);
-        return aic_rt_string_parse_float_error("invalid float: non-finite", out_err_ptr, out_err_len);
     }
     if (out_value != NULL) {
         *out_value = parsed;
     }
-    free(text);
     return 0;
 }
 
@@ -1038,44 +1071,11 @@ void aic_rt_string_int_to_string(int64_t value, char** out_ptr, int64_t* out_len
     aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, (size_t)written));
 }
 
-void aic_rt_string_float_to_string(double value, char** out_ptr, int64_t* out_len) {
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (isnan(value)) {
-        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("NaN", 3));
-        return;
-    }
-    if (isinf(value)) {
-        if (value < 0.0) {
-            aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("-inf", 4));
-        } else {
-            aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes("inf", 3));
-        }
-        return;
-    }
-    char buffer[64];
-    int written = snprintf(buffer, sizeof(buffer), "%.17g", value);
-    if (written < 0 || (size_t)written >= sizeof(buffer)) {
-        aic_rt_string_runtime_panic("float_to_string", "INTERNAL", "snprintf-failed");
-        return;
-    }
-    int has_decimal = 0;
-    for (int i = 0; i < written; ++i) {
-        if (buffer[i] == '.' || buffer[i] == 'e' || buffer[i] == 'E') {
-            has_decimal = 1;
-            break;
-        }
-    }
-    if (!has_decimal && written < (int)sizeof(buffer) - 2) {
-        buffer[written++] = '.';
-        buffer[written++] = '0';
-        buffer[written] = '\0';
-    }
-    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(buffer, (size_t)written));
+/* `is_single` is not zero for a `Float32`, whose text is shorter. */
+void aic_rt_string_float_to_string(double value, int64_t is_single, char** out_ptr, int64_t* out_len) {
+    char text[AIC_RT_FLOAT_TEXT_MAX];
+    size_t len = aic_rt_float_text(value, is_single != 0, text);
+    aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(text, len));
 }
 
 void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_len) {
@@ -1161,11 +1161,10 @@ void aic_rt_text_add_int(void* raw, __int128 value, int64_t is_unsigned) {
     aic_rt_text_add_owned(raw, ptr, len);
 }
 
-void aic_rt_text_add_float(void* raw, double value) {
-    char* ptr = NULL;
-    int64_t len = 0;
-    aic_rt_string_float_to_string(value, &ptr, &len);
-    aic_rt_text_add_owned(raw, ptr, len);
+void aic_rt_text_add_float(void* raw, double value, int64_t is_single) {
+    char text[AIC_RT_FLOAT_TEXT_MAX];
+    size_t len = aic_rt_float_text(value, is_single != 0, text);
+    aic_rt_text_add(raw, text, (int64_t)len);
 }
 
 /*

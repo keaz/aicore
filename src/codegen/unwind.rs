@@ -170,7 +170,6 @@ const PANICS: &[&str] = &[
     "panic",
     "string_byte_substring",
     "string_bytes_to_string_lossy",
-    "string_float_to_string",
     "string_format",
     "string_int_to_string",
     "string_join",
