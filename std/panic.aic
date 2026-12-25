@@ -24,9 +24,12 @@ module std.panic;
 ///
 /// - `message` is the text that the panic also writes to standard error. It is never
 ///   empty: `io.panic("")` gives `panic without a message`.
-/// - `line` and `column` are the place in the file with `main`. Both are 0 when the
-///   place is not known: the panic comes from another file, or from inside of
-///   `std`. Run the program with `AIC_BACKTRACE=1` to see the functions then.
+/// - `file`, `line` and `column` are the place of the panic. `file` is the path from
+///   the folder of the project, such as `src/main.aic`. For a function of `std` that
+///   declares the effect `panic`, such as `assert_eq`, it is the place of the call.
+///   When the panic comes from another function of `std`, `file` is empty, and `line`
+///   and `column` are 0. Run the program with `AIC_BACKTRACE=1` to see the functions
+///   then.
 ///
 /// ## Example
 /// ```aic
@@ -37,6 +40,7 @@ module std.panic;
 /// ```
 struct PanicInfo {
     message: String,
+    file: String,
     line: Int,
     column: Int,
 }

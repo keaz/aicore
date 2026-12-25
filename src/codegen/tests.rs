@@ -2051,7 +2051,7 @@ fn panic_runtime_and_ir_abi_match() {
     let output = emit_llvm(&lowered, "abi_check.aic").expect("llvm");
     assert!(output
         .llvm_ir
-        .contains("declare void @aic_rt_panic(i8*, i64, i64, i64, i64)"));
+        .contains("declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)"));
     assert!(output
         .llvm_ir
         .contains("declare void @aic_rt_log_emit(i64, i8*, i64, i64)"));
@@ -2548,7 +2548,7 @@ fn panic_runtime_and_ir_abi_match() {
         .llvm_ir
         .contains("declare i64 @aic_rt_crypto_secure_eq(i8*, i64, i64, i8*, i64, i64)"));
     assert!(runtime_c_source().contains(
-        "void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column)"
+        "const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file"
     ));
     assert!(runtime_c_source().contains("AIC_BACKTRACE"));
     assert!(runtime_c_source().contains("void* aic_rt_heap_alloc(int64_t size)"));
@@ -3070,12 +3070,12 @@ fn main() -> Int { 0 }
 
 #[test]
 fn library_artifacts_get_a_weak_panic_fallback() {
-    let ir = "declare void @aic_rt_panic(i8*, i64, i64, i64, i64)\n\
-              define i64 @aic_f() {\n  call void @aic_rt_panic(i8* null, i64 0, i64 0, i64 1, i64 2)\n  unreachable\n}\n";
+    let ir = "declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)\n\
+              define i64 @aic_f() {\n  call void @aic_rt_panic(i8* null, i64 0, i64 0, i64 1, i64 2, i8* null)\n  unreachable\n}\n";
     let unix = add_library_panic_fallback(ir, false);
     assert!(!unix.contains("declare void @aic_rt_panic("), "{unix}");
     assert!(unix.contains(
-        "define weak void @aic_rt_panic(i8* %ptr, i64 %len, i64 %cap, i64 %line, i64 %column)"
+        "define weak void @aic_rt_panic(i8* %ptr, i64 %len, i64 %cap, i64 %line, i64 %column, i8* %file)"
     ));
     assert!(unix.contains("declare i64 @write(i32, i8*, i64)"));
     assert!(unix.contains("declare void @exit(i32)"));
@@ -3085,7 +3085,7 @@ fn library_artifacts_get_a_weak_panic_fallback() {
     assert!(!windows.contains("@write("));
 
     // A module that never panics is left alone.
-    let quiet = "declare void @aic_rt_panic(i8*, i64, i64, i64, i64)\ndefine i64 @aic_g() {\n  ret i64 0\n}\n";
+    let quiet = "declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)\ndefine i64 @aic_g() {\n  ret i64 0\n}\n";
     assert_eq!(add_library_panic_fallback(quiet, false), quiet);
 
     // An existing declaration of `exit` is reused, not redeclared.

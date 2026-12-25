@@ -173,7 +173,7 @@ impl TestProgram {
             Some(&front.resolution),
             &front.file,
             CodegenOptions::default(),
-            edited,
+            edited.map(|edited| (source, edited)),
         )
         .map_err(|diags| anyhow::anyhow!("llvm generation failed: {:#?}", diags))?;
         let exe = work.join(name);

@@ -1046,7 +1046,10 @@ fn prop_sum(a: Int, b: Int) -> () {
         }
         // The report says which values make which operation of the file fail.
         let details = failure(&report, "prop_sum");
-        assert!(details.contains("panic at 10:15: "), "{details}");
+        assert!(
+            details.contains("panic at properties.aic:10:15: "),
+            "{details}"
+        );
         assert!(details.contains("Int addition overflows"), "{details}");
         assert!(details.contains(" shrunk={a: "), "{details}");
     }
@@ -1109,7 +1112,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         );
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
         let details = failure(&report, "prop_next");
-        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="AICore panic: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
+        let end = r#"shrunk={x: 0} failure=status=1 stdout="" stderr="AICore panic at properties.aic:6:48: assertion failed: assert_eq\n  left: 1\n  right: 0\n""#;
         assert!(details.ends_with(end), "{details}");
         let details = failure(&report, "prop_long");
         assert!(details.contains(&"ab".repeat(401)), "{details}");
@@ -1136,7 +1139,7 @@ fn prop_long(x: Int) -> () effects { panic } {
         let report = run_file(source);
         let details = failure(&report, "prop_one_line");
         assert!(
-            details.contains("panic at 2:63: assert failed"),
+            details.contains("panic at properties.aic:2:63: assert failed"),
             "{details}"
         );
     }
@@ -1161,8 +1164,9 @@ fn main() -> Int { twice(21) }
 
     #[test]
     fn only_the_backtrace_of_a_panic_is_left_out() {
-        let stderr = "AICore panic at 3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
-        let kept = "AICore panic at 3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
+        let stderr = "AICore panic at a.aic:3:5: no\n  1: a line of the message\nstack backtrace:\n  0: a.out 0x1 f + 4\n  12: ???\nafter: 1\n  2: more\n";
+        let kept =
+            "AICore panic at a.aic:3:5: no\n  1: a line of the message\nafter: 1\n  2: more\n";
         assert_eq!(without_backtrace(stderr), kept);
         assert_eq!(without_backtrace("stack backtrace: unavailable\nx"), "x");
     }

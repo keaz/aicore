@@ -699,7 +699,7 @@ impl<'a> Generator<'a> {
             format!("  {address} = extractvalue {{ i64 }} {value}, 0"),
             format!("  {cell} = inttoptr i64 {address} to i8*"),
         ]);
-        self.push_panic_if_empty(&cell, (0, 0), lines);
+        self.push_panic_if_empty(&cell, &PanicPlace::unknown(), lines);
         lines.extend([
             format!("  {ptr} = bitcast i8* {cell} to {llvm_ty}*"),
             format!("  {result} = load {llvm_ty}, {llvm_ty}* {ptr}"),

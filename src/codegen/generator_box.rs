@@ -238,21 +238,21 @@ impl<'a> Generator<'a> {
     /// value went into a call that panicked, and before the place got the new
     /// value: a `drop` method and whoever opens the lock again can read it.
     pub(super) fn panic_if_empty(&mut self, ptr: &str, span: crate::span::Span, fctx: &mut FnCtx) {
-        let (line, column) = self.span_line_col(span);
-        self.push_panic_if_empty(ptr, (line, column), &mut fctx.lines);
+        let place = self.panic_place(span, fctx);
+        self.push_panic_if_empty(ptr, &place, &mut fctx.lines);
     }
 
     /// `panic_if_empty` for a function that the compiler makes, which has no
-    /// line of the program.
+    /// place in the program.
     pub(super) fn push_panic_if_empty(
         &mut self,
         ptr: &str,
-        (line, column): (u64, u64),
+        place: &PanicPlace,
         lines: &mut Vec<String>,
     ) {
         self.define_panic_if_empty();
         lines.push(format!(
-            "  call void @aic_mem_panic_if_empty(i8* {ptr}, i64 {line}, i64 {column})"
+            "  call void @aic_mem_panic_if_empty(i8* {ptr}, {place})"
         ));
     }
 
@@ -267,12 +267,12 @@ impl<'a> Generator<'a> {
         ));
         self.deferred_fn_defs.push(
             [
-                "define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column) alwaysinline {",
+                "define internal void @aic_mem_panic_if_empty(i8* %ptr, i64 %line, i64 %column, i8* %file) alwaysinline {",
                 "entry:",
                 "  %is_empty = icmp eq i8* %ptr, null",
                 "  br i1 %is_empty, label %empty, label %full",
                 "empty:",
-                "  call void @aic_mem_panic_empty(i64 %line, i64 %column)",
+                "  call void @aic_mem_panic_empty(i64 %line, i64 %column, i8* %file)",
                 "  unreachable",
                 "full:",
                 "  ret void",
@@ -282,14 +282,14 @@ impl<'a> Generator<'a> {
             .into(),
         );
         self.deferred_fn_defs.push(vec![
-            "define internal void @aic_mem_panic_empty(i64 %line, i64 %column) noinline cold {"
+            "define internal void @aic_mem_panic_empty(i64 %line, i64 %column, i8* %file) noinline cold {"
                 .to_string(),
             "entry:".to_string(),
             format!(
                 "  %text = getelementptr inbounds [{len_with_nul} x i8], [{len_with_nul} x i8]* @aic_mem_empty_place, i64 0, i64 0"
             ),
             format!(
-                "  call void @aic_rt_panic(i8* %text, i64 {len}, i64 {len}, i64 %line, i64 %column)"
+                "  call void @aic_rt_panic(i8* %text, i64 {len}, i64 {len}, i64 %line, i64 %column, i8* %file)"
             ),
             "  unreachable".to_string(),
             "}".to_string(),

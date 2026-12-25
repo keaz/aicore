@@ -336,7 +336,10 @@ fn test_sum() -> () {
         fs::write(dir.path().join("panics.aic"), source).expect("write tests");
         let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
         assert_eq!((report.total, report.failed), (2, 2), "{report:#?}");
-        for (name, position) in [("test_sum", "at 12:15: "), ("test_own", "at 6:22: mine")] {
+        for (name, position) in [
+            ("test_sum", "at panics.aic:12:15: "),
+            ("test_own", "at panics.aic:6:22: mine"),
+        ] {
             let case = report.cases.iter().find(|it| it.file.ends_with(name));
             let details = &case.expect("case").details;
             assert!(details.contains(position), "{details}");
@@ -367,12 +370,12 @@ fn main() -> Int { let z = 0; 2 / z }
         fs::write(dir.path().join("panics.aic"), source).expect("write tests");
         let report = run_attribute_tests(dir.path(), None, 7).expect("run tests");
         let expected = [
-            ("first_line", " at 1:65: division_by_zero"),
-            ("of_main", " at 9:31: division_by_zero"),
-            ("on_one_line", " at 12:45: assert failed"),
-            ("generic", " at 13:44: assert_ne failed"),
-            ("with_eq", " at 14:30: assert_eq failed"),
-            ("argument", " at 7:37: division_by_zero"),
+            ("first_line", " at panics.aic:1:65: division_by_zero"),
+            ("of_main", " at panics.aic:9:31: division_by_zero"),
+            ("on_one_line", " at panics.aic:12:45: assert failed"),
+            ("generic", " at panics.aic:13:44: assert_ne failed"),
+            ("with_eq", " at panics.aic:14:30: assert_eq failed"),
+            ("argument", " at panics.aic:7:37: division_by_zero"),
             // The function value does not know who calls it.
             ("function_value", ": assert failed"),
         ];

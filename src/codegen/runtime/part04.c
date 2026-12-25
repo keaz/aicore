@@ -581,7 +581,7 @@ int64_t aic_rt_conc_tl_get(int64_t handle, int64_t* out_value_raw) {
     if (value == NULL) {
         static const char message[] = "tl_get: the thread-local does not exist";
         int64_t len = (int64_t)sizeof(message) - 1;
-        aic_rt_panic(message, len, len, 0, 0);
+        aic_rt_panic(message, len, len, 0, 0, NULL);
     }
     *out_value_raw = (int64_t)(intptr_t)value->block;
     return 0;

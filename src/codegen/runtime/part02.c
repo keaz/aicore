@@ -1612,7 +1612,9 @@ static char* aic_rt_copy_bytes(const char* src, size_t len) {
     return out;
 }
 
-void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column);
+void aic_rt_panic(
+    const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
+);
 
 static void aic_rt_string_runtime_panic(const char* api, const char* code, const char* detail) {
     const char* safe_api = api == NULL ? "unknown" : api;
@@ -1630,13 +1632,13 @@ static void aic_rt_string_runtime_panic(const char* api, const char* code, const
     if (written < 0) {
         const char* fallback = "AIC_RT_STRING_ERROR|api=unknown|code=INTERNAL|detail=format_failed";
         int64_t fallback_len = (int64_t)strlen(fallback);
-        aic_rt_panic(fallback, fallback_len, fallback_len, 0, 0);
+        aic_rt_panic(fallback, fallback_len, fallback_len, 0, 0, NULL);
     }
     size_t message_len = (size_t)written;
     if (message_len >= sizeof(message)) {
         message_len = sizeof(message) - 1;
     }
-    aic_rt_panic(message, (int64_t)message_len, (int64_t)message_len, 0, 0);
+    aic_rt_panic(message, (int64_t)message_len, (int64_t)message_len, 0, 0, NULL);
 }
 
 static int aic_rt_path_is_sep(char ch) {

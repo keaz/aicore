@@ -845,6 +845,7 @@ static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), voi
  */
 typedef struct {
     AicString message;
+    AicString file;
     int64_t line;
     int64_t column;
 } AicRtPanicInfo;
@@ -2408,7 +2409,9 @@ int64_t aic_rt_is_unique(const void* ptr) {
     return ptr != NULL && aic_rt_block_count(aic_rt_block_checked(ptr, "is_unique")) == 1;
 }
 
-void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column);
+void aic_rt_panic(
+    const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
+);
 
 /* Type-erased blocks: the header names the routines for the contents. */
 void* aic_rt_box_alloc(int64_t size, const AicRtBoxOps* ops) {

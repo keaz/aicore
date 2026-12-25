@@ -8241,7 +8241,7 @@
     {
       "module": "std.panic",
       "kind": "struct",
-      "signature": "PanicInfo { message: String, line: Int, column: Int }"
+      "signature": "PanicInfo { message: String, file: String, line: Int, column: Int }"
     },
     {
       "module": "std.path",

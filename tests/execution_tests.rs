@@ -15883,7 +15883,7 @@ fn main() -> Int effects { panic } {
     assert_ne!(output.status.code().unwrap_or(0), 0);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("AICore panic at 4:"),
+        stderr.contains("AICore panic at panic_line_map.aic:4:"),
         "stderr did not contain mapped source line:\n{stderr}"
     );
 }
@@ -18582,7 +18582,7 @@ fn assert_contract_panic_at(src: &str, kind: &str, owner: &str, clause: &str) {
     let (code, _stdout, stderr) = compile_and_run(src);
     assert_ne!(code, 0, "src={src}\nstderr={stderr}");
     let expected = format!(
-        "AICore panic at {}: contract_violation{{kind:{kind},owner:{owner}}}",
+        "AICore panic at main.aic:{}: contract_violation{{kind:{kind},owner:{owner}}}",
         source_location(src, clause)
     );
     assert!(
@@ -19118,7 +19118,7 @@ int main(void) {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "42\n", "{kind:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            "AICore panic at 3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
+            "AICore panic at math.aic:3:5: integer_overflow{op:add,type:Int}: Int addition overflows\n",
             "{kind:?}"
         );
     }

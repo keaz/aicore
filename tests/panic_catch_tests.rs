@@ -132,7 +132,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
         };
         match panic.catch(|| -> Float { if text == "x" { io.panic(f"no {text}"); }; 1.5 }) {
             Ok(_) => println_str("wrong"),
-            Err(info) => println_str(f"{info.message}, {info.line > 50}, {info.column > 0}"),
+            Err(info) => println_str(f"{info.message}, {info.file}, {info.line > 50}, {info.column > 0}"),
         };
         match panic.catch(|| -> Int { io.panic("") }) {
             Ok(_) => println_str("wrong"),
@@ -140,7 +140,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
         };
         match panic.catch(|| string.repeat("ab", 0 - 1)) {
             Ok(value) => println_str(f"[{value}]"),
-            Err(info) => println_str(f"line {info.line}"),
+            Err(info) => println_str(f"[{info.file}] line {info.line}"),
         };
         "#,
         &[
@@ -150,9 +150,9 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
             "body",
             "unit",
             "2",
-            "no x, true, true",
+            "no x, main.aic, true, true",
             "panic without a message",
-            "line 0",
+            "[] line 0",
         ],
     );
     // The message goes to standard error too.

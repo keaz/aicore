@@ -218,7 +218,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     let (_, line) = marked("main.aic", MAIN, "panic")
         .pop_first()
         .expect("panic");
-    let place = format!("AICore panic at {line}:17: index_out_of_bounds");
+    let place = format!("AICore panic at src/main.aic:{line}:17: index_out_of_bounds");
     assert!(message.contains(&place), "{message}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(

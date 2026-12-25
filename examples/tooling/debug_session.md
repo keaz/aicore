@@ -33,7 +33,7 @@ Process ... stopped
 Expected runtime message when not stopping first:
 
 ```text
-AICore panic at 4:11: panic_line_map example
+AICore panic at panic_line_map.aic:4:11: panic_line_map example
 ```
 
 ## GDB session

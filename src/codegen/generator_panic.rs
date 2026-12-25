@@ -22,7 +22,7 @@ fn is_panic_info(ty: &LType) -> bool {
         return false;
     };
     let fields = layout.fields.iter().map(|field| &field.ty);
-    fields.eq([&LType::String, &LType::Int, &LType::Int])
+    fields.eq([&LType::String, &LType::String, &LType::Int, &LType::Int])
 }
 
 impl<'a> Generator<'a> {
@@ -181,7 +181,7 @@ impl<'a> Generator<'a> {
             format!("  %code_raw = extractvalue {pair_ty} %closure, 0"),
             format!("  %env = extractvalue {pair_ty} %closure, 1"),
         ];
-        self.push_panic_if_empty("%code_raw", (0, 0), &mut lines);
+        self.push_panic_if_empty("%code_raw", &PanicPlace::unknown(), &mut lines);
         lines.push(format!(
             "  %code = bitcast i8* %code_raw to {ret_ty} (i8*)*"
         ));

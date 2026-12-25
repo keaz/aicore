@@ -440,7 +440,7 @@ mod tests {
                 message: Some("names differ".to_string()),
             })
         );
-        let located = "AICore panic at 4:5: assertion failed: assert\n";
+        let located = "AICore panic at a_test.aic:4:5: assertion failed: assert\n";
         assert_eq!(
             parse_assertion_failure(located),
             Some(AssertionFailure {

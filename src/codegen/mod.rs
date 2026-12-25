@@ -27,6 +27,7 @@ use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
+use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
 
 mod async_keep;
 mod debug_info;
@@ -66,6 +67,7 @@ mod generator_shared_objects;
 mod generator_string_math;
 mod generator_tail_call;
 mod generator_traits;
+mod panic_place;
 mod reach;
 mod unwind;
 
@@ -2524,20 +2526,20 @@ pub fn emit_llvm_with_resolution_and_options(
     emit_llvm_of_edited_source(program, resolution, file, options, None)
 }
 
-/// The program can panic at a position in the entry file. When that file has the text of
-/// `edited`, the message has the position in the file that `edited` comes from.
+/// When the entry file has the text of `edited`, a panic names a place in the file at the
+/// path, which `edited` comes from.
 pub(crate) fn emit_llvm_of_edited_source(
     program: &ir::Program,
     resolution: Option<&crate::resolver::Resolution>,
     file: &str,
     options: CodegenOptions,
-    edited: Option<&EditedSource>,
+    edited: Option<(&Path, &EditedSource)>,
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
-    if let Some(edited) = edited {
-        gen.use_edited_source(edited);
+    if let Some((path, edited)) = edited {
+        gen.use_edited_source(path, edited);
     }
     gen.generate();
     let mut attrs = BTreeMap::from([
@@ -3033,7 +3035,7 @@ fn pkg_config_flags(kind: &str, package: &str) -> Result<Vec<String>, String> {
 /// module calls it, so that a C program can link the artifact without the
 /// AICore runtime. Integer overflow checks, division guards and bounds
 /// checks panic through `aic_rt_panic`; the fallback prints the same
-/// `AICore panic at <line>:<column>: <message>` line to standard error and
+/// `AICore panic at <file>:<line>:<column>: <message>` line to standard error and
 /// exits with status 1. The definition is weak: when the runtime is linked
 /// too (the runtime object in a `lib` archive, or a runtime library next to
 /// an `obj`), its strong `aic_rt_panic` takes precedence, which adds the
@@ -3100,6 +3102,25 @@ entry:
   ret void
 }}
 
+define internal void @aic_rt_panic_fallback.write_file(i8* %file) {{
+entry:
+  %known = icmp ne i8* %file, null
+  br i1 %known, label %next, label %done
+next:
+  %len = phi i64 [ 0, %entry ], [ %longer, %next ]
+  %slot = getelementptr inbounds i8, i8* %file, i64 %len
+  %char = load i8, i8* %slot
+  %longer = add i64 %len, 1
+  %more = icmp ne i8 %char, 0
+  br i1 %more, label %next, label %write
+write:
+  call void @aic_rt_panic_fallback.write(i8* %file, i64 %len)
+  call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([1 x i8], [1 x i8]* @aic_rt_panic_fallback.colon, i64 0, i64 0), i64 1)
+  br label %done
+done:
+  ret void
+}}
+
 define internal void @aic_rt_panic_fallback.write_u64(i64 %v) {{
 entry:
   %buf = alloca [20 x i8]
@@ -3123,7 +3144,7 @@ done:
   ret void
 }}
 
-define weak void @aic_rt_panic(i8* %ptr, i64 %len, i64 %cap, i64 %line, i64 %column) {{
+define weak void @aic_rt_panic(i8* %ptr, i64 %len, i64 %cap, i64 %line, i64 %column, i8* %file) {{
 entry:
   call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([12 x i8], [12 x i8]* @aic_rt_panic_fallback.prefix, i64 0, i64 0), i64 12)
   %line_known = icmp sgt i64 %line, 0
@@ -3132,6 +3153,7 @@ entry:
   br i1 %located, label %location, label %message
 location:
   call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([4 x i8], [4 x i8]* @aic_rt_panic_fallback.at, i64 0, i64 0), i64 4)
+  call void @aic_rt_panic_fallback.write_file(i8* %file)
   call void @aic_rt_panic_fallback.write_u64(i64 %line)
   call void @aic_rt_panic_fallback.write(i8* getelementptr inbounds ([1 x i8], [1 x i8]* @aic_rt_panic_fallback.colon, i64 0, i64 0), i64 1)
   call void @aic_rt_panic_fallback.write_u64(i64 %column)
@@ -4440,8 +4462,8 @@ struct Generator<'a> {
     program: &'a ir::Program,
     resolution: Option<&'a crate::resolver::Resolution>,
     file: &'a str,
-    source_map: Option<SourceMap>,
-    edited: Option<edited_source::EditedPositions>,
+    source_files: SourceFiles,
+    callers: Callers,
     debug: Option<debug_info::DebugInfo>,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,

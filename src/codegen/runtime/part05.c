@@ -5825,7 +5825,9 @@ static void aic_rt_print_backtrace(void) {
 
 /* Keeps what the panic says for `catch` of std.panic. The function that owns the
  * text is about to go away, so this is a copy. */
-static void aic_rt_panic_note(const char* ptr, int64_t len, int64_t line, int64_t column) {
+static void aic_rt_panic_note(
+    const char* ptr, int64_t len, int64_t line, int64_t column, const char* file
+) {
     AicRtPanicInfo* info = aic_rt_boundary == NULL ? NULL : aic_rt_boundary->info;
     if (info == NULL || aic_rt_is_unwinding()) {
         return;
@@ -5833,19 +5835,30 @@ static void aic_rt_panic_note(const char* ptr, int64_t len, int64_t line, int64_
     info->message.ptr = aic_rt_string_clone(ptr, len);
     info->message.len = len;
     info->message.cap = len;
+    len = (int64_t)strlen(file);
+    info->file.ptr = aic_rt_string_clone(file, len);
+    info->file.len = len;
+    info->file.cap = len;
     info->line = line;
     info->column = column;
 }
 
-void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column) {
+/* `file` is NULL, and `line` and `column` are 0, when the place is not known. */
+void aic_rt_panic(
+    const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file
+) {
     (void)cap;
+    if (file == NULL) {
+        file = "";
+    }
     if (ptr == NULL || len <= 0) {
         ptr = "panic without a message";
         len = (int64_t)strlen(ptr);
     }
     aic_rt_file_lock(stderr);
     if (line > 0 && column > 0) {
-        fprintf(stderr, "AICore panic at %" PRId64 ":%" PRId64 ": ", line, column);
+        const char* colon = file[0] == '\0' ? "" : ":";
+        fprintf(stderr, "AICore panic at %s%s%" PRId64 ":%" PRId64 ": ", file, colon, line, column);
     } else {
         fputs("AICore panic: ", stderr);
     }
@@ -5856,7 +5869,7 @@ void aic_rt_panic(const char* ptr, int64_t len, int64_t cap, int64_t line, int64
         aic_rt_print_backtrace();
     }
     fflush(stderr);
-    aic_rt_panic_note(ptr, len, line, column);
+    aic_rt_panic_note(ptr, len, line, column, file);
     aic_rt_unwind();
     aic_rt_leak_report_disable();
     exit(1);

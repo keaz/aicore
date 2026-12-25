@@ -204,35 +204,35 @@ fn testing_failures_print_structured_reports() {
     let cases = [
         (
             "assert_eq(1 + 2, 4);",
-            "AICore panic: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 3\n  right: 4\n",
         ),
         (
             r#"assert_eq_msg("a\"b\nc\\d", "it's", "names differ");"#,
-            "AICore panic: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: \"a\\\"b\\nc\\\\d\"\n  right: \"it's\"\n  message: names differ\n",
         ),
         (
             r"assert_eq('a', '\n');",
-            "AICore panic: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 'a'\n  right: '\\n'\n",
         ),
         (
             "assert_eq(1.5, 2.25);",
-            "AICore panic: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert_eq\n  left: 1.5\n  right: 2.25\n",
         ),
         (
             r#"assert_ne_msg(7, 7, "ids must differ\nsecond line");"#,
-            "AICore panic: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert_ne\n  left: 7\n  right: 7\n  message: ids must differ\\nsecond line\n",
         ),
         (
             "assert(false);",
-            "AICore panic: assertion failed: assert\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert\n",
         ),
         (
             r#"assert_msg(1 > 2, "one is not above two");"#,
-            "AICore panic: assertion failed: assert\n  message: one is not above two\n",
+            "AICore panic at main.aic:4:5: assertion failed: assert\n  message: one is not above two\n",
         ),
         (
             r#"fail("unreachable branch");"#,
-            "AICore panic: assertion failed: fail\n  message: unreachable branch\n",
+            "AICore panic at main.aic:4:5: assertion failed: fail\n  message: unreachable branch\n",
         ),
     ];
     for (body, expected) in cases {
@@ -607,17 +607,16 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
-fn panics_inside_std_have_no_entry_file_location() {
-    let in_std = failing("assert_eq(1, 2);");
-    assert!(
-        in_std.starts_with("AICore panic: assertion failed"),
-        "{in_std}"
-    );
+fn a_panic_inside_std_has_no_place() {
+    let source =
+        "import std.string;\n\nfn main() -> Int {\n    string.repeat(\"ab\", 0 - 1).byte_length()\n}\n";
+    let in_std = run_panics(source);
+    assert!(in_std.starts_with("AICore panic: "), "{in_std}");
     let source =
         "import std.io;\n\nfn main() -> Int effects { panic } {\n    panic(\"here\");\n    0\n}\n";
     let in_entry = run_panics(source);
     assert!(
-        in_entry.starts_with("AICore panic at 4:11: here"),
+        in_entry.starts_with("AICore panic at main.aic:4:11: here"),
         "{in_entry}"
     );
 }

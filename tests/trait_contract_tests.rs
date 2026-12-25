@@ -692,7 +692,7 @@ fn main() -> Int {{ Free {{}}.take({call}) }}
         let (_dir, entry) = package(&[("main", &main(n)), ("limits", limits)]);
         let output = aic(&["run"], &entry);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let panic = format!("AICore panic at {place}: contract_violation");
+        let panic = format!("AICore panic at main.aic:{place}: contract_violation");
         assert!(stderr.contains(&panic), "{n}: stderr={stderr}");
     }
 }

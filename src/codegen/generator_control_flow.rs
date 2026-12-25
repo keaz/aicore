@@ -3373,28 +3373,6 @@ impl<'a> Generator<'a> {
         self.build_struct_value(layout, &[data_value], span, fctx)
     }
 
-    pub(super) fn span_line_col(&self, span: crate::span::Span) -> (u64, u64) {
-        // Spans are byte offsets into the file of the function being
-        // generated, and the source map is the entry file's. A function from
-        // another module (std, or another file of the package) has no line
-        // here, so it reports none instead of a wrong one.
-        if !self.generating_entry_file_function() {
-            return (0, 0);
-        }
-        self.entry_line_col(span.start)
-    }
-
-    fn generating_entry_file_function(&self) -> bool {
-        let Some(module) = self.current_type_module() else {
-            return true;
-        };
-        let entry = self
-            .resolution
-            .and_then(|resolution| resolution.entry_module.as_deref())
-            .unwrap_or("<root>");
-        module == entry || module == "<root>"
-    }
-
     pub(super) fn emit_panic_call(
         &mut self,
         ptr: &str,
@@ -3403,11 +3381,10 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) {
-        let [line, column] = self.panic_position(span, fctx);
+        let place = self.panic_place(span, fctx);
         let outer = self.note_place(span.start, fctx);
         fctx.lines.push(format!(
-            "  call void @aic_rt_panic(i8* {}, i64 {}, i64 {}, i64 {}, i64 {})",
-            ptr, len, cap, line, column
+            "  call void @aic_rt_panic(i8* {ptr}, i64 {len}, i64 {cap}, {place})"
         ));
         fctx.set_place(outer);
     }

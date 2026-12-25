@@ -93,7 +93,7 @@ fn a_test_that_ends_its_process_does_not_stop_the_others() {
         &many,
         &[
             ("a_marks", true, "passed"),
-            ("b_panics", false, "at 8:25: assert_eq failed"),
+            ("b_panics", false, "at tests.aic:8:25: assert_eq failed"),
             ("c_exits", false, "test exited with status Some(3)"),
             ("d_never_ends", false, "the test did not end within 4s"),
             ("e_panics_as_it_should", true, "panic-observed"),

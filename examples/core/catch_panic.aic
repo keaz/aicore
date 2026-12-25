@@ -6,14 +6,14 @@ module examples.core.catch_panic;
 //
 // Prints:
 //   order 1: 50
-//   order 2 failed: division_by_zero{op:div,type:Int}: integer division by zero
-//   order 3 failed: no price for pears
+//   order 2 failed in line 47: division_by_zero{op:div,type:Int}: integer division by zero
+//   order 3 failed in line 41: no price for pears
 //   order 4: 8
 //   close 5               the panic leaves `work`, which owns the session
-//   order 5 failed: index_out_of_bounds{op:index}: index is out of bounds
+//   order 5 failed in line 74: index_out_of_bounds{op:index}: index is out of bounds
 //   the stock is marked   the last order panicked while it held the lock
 //   42
-// Standard error has the message of each panic, with its line.
+// Standard error has the message of each panic, with its file, line and column.
 import std.concurrent;
 import std.io;
 import std.panic;
@@ -50,7 +50,7 @@ fn share(item: String, people: Int) -> Int effects { panic } {
 fn show(order: Int, result: Result[Int, PanicInfo]) -> () effects { io } capabilities { io } {
     match result {
         Ok(value) => println_str(f"order {order}: {value}"),
-        Err(info) => println_str(f"order {order} failed: {info.message}"),
+        Err(info) => println_str(f"order {order} failed in line {info.line}: {info.message}"),
     }
 }
 

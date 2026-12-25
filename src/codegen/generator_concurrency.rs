@@ -777,7 +777,7 @@ impl<'a> Generator<'a> {
             format!("  %fn_ptr = extractvalue {} %pair, 0", fn_pair_ty),
             format!("  %fn_env = extractvalue {} %pair, 1", fn_pair_ty),
         ];
-        self.push_panic_if_empty("%fn_ptr", (0, 0), &mut lines);
+        self.push_panic_if_empty("%fn_ptr", &PanicPlace::unknown(), &mut lines);
         lines.push(format!(
             "  %fn_typed = bitcast i8* %fn_ptr to {}",
             fn_sig_ty

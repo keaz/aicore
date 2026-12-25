@@ -44,18 +44,17 @@ impl<'a> Generator<'a> {
                     .module_function_infos
                     .iter()
                     .map(|((module, _), info)| (info.symbol, module.clone()))
+                    .chain(modules_of_invariants(program, resolution))
                     .collect::<BTreeMap<_, _>>()
             })
             .unwrap_or_default();
+        let callers = Callers::of_std(program, &function_modules_by_symbol);
         // `file` can be the folder of a package.
         let entry_file = resolution.and_then(|resolution| {
             let module = resolution.entry_module.as_deref().unwrap_or("<root>");
             resolution.module_files.get(module).map(String::as_str)
         });
         let entry_file = entry_file.unwrap_or(file);
-        let source_map = fs::read_to_string(entry_file)
-            .ok()
-            .map(|source| SourceMap::from_source(&source));
         let debug = options.debug_info.then(|| {
             let files = resolution.map(|resolution| resolution.module_files.clone());
             DebugInfo::new(entry_file, files.unwrap_or_default())
@@ -64,8 +63,8 @@ impl<'a> Generator<'a> {
             program,
             resolution,
             file,
-            source_map,
-            edited: None,
+            source_files: SourceFiles::new(entry_file),
+            callers,
             debug,
             diagnostics: Vec::new(),
             out: Vec::new(),
@@ -333,7 +332,7 @@ impl<'a> Generator<'a> {
             "declare void @aic_rt_vec_append(i8**, i64*, i64*, i64, i8*, i64, i64, i8*)\n",
         );
         text.push_str("declare void @aic_rt_vec_clear(i8**, i64*, i64*, i64, i8*)\n");
-        text.push_str("declare void @aic_rt_panic(i8*, i64, i64, i64, i64)\n\n");
+        text.push_str("declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)\n\n");
         text.push_str("declare i64 @aic_rt_time_now_ms()\n");
         text.push_str("declare i64 @aic_rt_time_monotonic_ms()\n");
         text.push_str("declare void @aic_rt_time_sleep_ms(i64)\n\n");
@@ -1426,7 +1425,7 @@ impl<'a> Generator<'a> {
         };
         fctx.lines.push("entry:".to_string());
         fctx.mem.param_modes = self.modes_of_symbol(func.symbol).to_vec();
-        self.take_position(func.symbol, &mut fctx);
+        self.take_call_place(func.symbol, &mut fctx);
 
         for (idx, param) in func.params.iter().enumerate() {
             let Some(ty) = sig.params.get(idx).cloned() else {
@@ -6369,7 +6368,7 @@ impl<'a> Generator<'a> {
 
             let llvm_name = mangle(&instance.mangled);
             self.hand_measure_over(Some(symbol), fctx);
-            self.pass_position(Some(symbol), span, fctx);
+            self.pass_call_place(Some(symbol), span, fctx);
             if instance.ret == LType::Unit {
                 fctx.lines.push(format!(
                     "  call void @{}({})",
@@ -6473,7 +6472,7 @@ impl<'a> Generator<'a> {
         };
         self.finish_borrows(&values, fctx);
         self.hand_measure_over(call_symbol, fctx);
-        self.pass_position(call_symbol, span, fctx);
+        self.pass_call_place(call_symbol, span, fctx);
         if sig.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call void @{}({})",

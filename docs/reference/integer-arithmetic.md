@@ -26,7 +26,7 @@ type's range. The compound forms `+=`, `-=` and `*=` follow the same rule.
 
 The panic message has the form
 `integer_overflow{op:<add|sub|mul|neg>,type:<T>}: <T> <addition|subtraction|multiplication|negation> overflows`.
-It is printed as `AICore panic at <line>:<column>: <message>` on standard error,
+It is printed as `AICore panic at <file>:<line>:<column>: <message>` on standard error,
 and the process exits with a non-zero status. Division follows the same model:
 `MIN / -1` panics with `integer_overflow{op:div,type:<T>}: <T> division
 overflows (<MIN> / -1)`, and a zero divisor panics with
@@ -160,14 +160,14 @@ without the runtime, and the runtime object inside an `--artifact lib` archive
 pulls in the whole runtime (TLS, sockets and their libraries). So that a C
 program can link either artifact on its own, the compiler gives the module a
 weak fallback `aic_rt_panic` whenever the module can panic. The fallback prints
-the same `AICore panic at <line>:<column>: <message>` line to standard error
+the same `AICore panic at <file>:<line>:<column>: <message>` line to standard error
 with `write` (`_write` on Windows) and calls `exit(1)`. It runs no `drop`
 method, because C code has no place where a panic ends:
 
 ```c
 long aic_add(long x, long y);   /* fn add(x: Int, y: Int) -> Int { x + y } */
 aic_add(INT64_MAX, 1);
-/* stderr: AICore panic at <line>:<column>: integer_overflow{op:add,type:Int}: Int addition overflows
+/* stderr: AICore panic at <file>:<line>:<column>: integer_overflow{op:add,type:Int}: Int addition overflows
    exit status: 1 */
 ```
 

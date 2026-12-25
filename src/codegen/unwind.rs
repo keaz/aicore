@@ -824,7 +824,7 @@ mod tests {
             "}",
             "define i64 @g(i8* %a) {",
             "entry:",
-            "  call void @aic_rt_panic(i8* null, i64 0, i64 0, i64 1, i64 1)",
+            "  call void @aic_rt_panic(i8* null, i64 0, i64 0, i64 1, i64 1, i8* null)",
             "  unreachable",
             "}",
             "define void @g2() {",
@@ -953,7 +953,7 @@ unwind.release0:
         let quiet = "declare void @aic_rt_retain(i8*)";
         assert_eq!(declaration(quiet), format!("{quiet} nounwind"));
         for line in [
-            "declare void @aic_rt_panic(i8*, i64, i64, i64, i64)",
+            "declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)",
             "declare void @aic_rt_release(i8*, void (i8*)*)",
             "declare i32 @user_function(i32)",
         ] {
@@ -1172,7 +1172,7 @@ unwind.release0:
         let source = super::super::runtime::runtime_c_source();
         for (body, expected) in [
             (
-                "aic_rt_panic(text, len, len, 1, 1);",
+                "aic_rt_panic(text, len, len, 1, 1, NULL);",
                 Some("aic_rt_planted panics"),
             ),
             ("ops->release(slot);", Some("aic_rt_planted runs code")),

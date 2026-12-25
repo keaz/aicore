@@ -27,12 +27,14 @@ The panic message is a block of lines. The first names the assertion; each
 further line is `  <field>: <value>`:
 
 ```text
-AICore panic: assertion failed: assert_eq
+AICore panic at src/main.aic:12:5: assertion failed: assert_eq
   left: 3
   right: 4
   message: totals differ
 ```
 
+- `src/main.aic:12:5` is the place of the call of the assertion. An assertion that the
+  program calls as a function value has no place.
 - The first line is `assertion failed: <assertion>`, where `<assertion>` is
   `assert`, `assert_eq`, `assert_ne` or `fail` (the `_msg` forms use the name
   without `_msg`).
@@ -208,7 +210,7 @@ fn prop_order(a: Int, b: Int) -> () effects { panic } {
 ```
 
 ```text
-shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="AICore panic at 5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
+shrunk={a: 1, b: 9223372036854775807} failure=status=1 stdout="" stderr="AICore panic at sums_test.aic:5:15: integer_overflow{op:add,type:Int}: Int addition overflows\n"
 ```
 
 The code has this fault for real callers too. When they never use such numbers, say so in the property: take a smaller type (`a: Int32`, and `a as Int` in the sum), or a type of your own whose generator calls `gen.int_in(-1000, 1000)`.

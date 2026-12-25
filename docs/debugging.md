@@ -29,8 +29,15 @@ built target/debug/panic_line_map_dbg
 Running the binary directly (outside a debugger) should still show source-mapped panic locations:
 
 ```text
-AICore panic at 4:11: panic_line_map example
+AICore panic at panic_line_map.aic:4:11: panic_line_map example
 ```
+
+The place is the file, the line and the column of the code that panics, also without `--debug-info`, with `--release` and in `aic test`:
+
+- The path starts at the folder of the project, such as `src/shop/stock.aic`, or at the folder of the file in a program without `aic.toml`. A file of a package in another folder has the name of that folder in front, such as `util/src/half.aic`. The program never contains the other folders of the computer that built it.
+- A failed contract names the clause, a failed invariant the clause at the struct.
+- `assert`, `assert_eq` and `fail` of `std.testing`, `io.panic`, and each other function of `std` that declares the effect `panic` name the place of their call.
+- The message has no place (`AICore panic: <message>`) for a panic in another function of `std`, such as `string.repeat` with a negative count, and for an assertion that the program calls as a function value. Use a stack trace then.
 
 Enable runtime stack traces when needed:
 

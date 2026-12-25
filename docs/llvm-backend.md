@@ -293,22 +293,17 @@ cargo run --quiet --bin aic -- build examples/core/cross_compile_targets.aic --t
 
 Panic runtime signature:
 
-- `aic_rt_panic(i8* ptr, i64 len, i64 cap, i64 line, i64 column)`
+- `aic_rt_panic(i8* ptr, i64 len, i64 cap, i64 line, i64 column, i8* file)`
 
-Codegen computes `line`/`column` from source spans and passes them for:
+The code generator computes the place from source spans. `file` is a C string, and `null`
+when the place is not known (then `line` and `column` are 0). The message has the place in
+front, for example:
 
-- explicit `panic("...")` and `io.panic("...")`
-- lowered contract/assert failure paths
+- `AICore panic at src/main.aic:4:11: <message>`
+- `AICore panic: <message>` without a place
 
-Runtime panic output includes location when available, for example:
-
-- `AICore panic at 4:11: <message>`
-
-The location is a line and column of the entry file, so it is only passed for
-panics inside functions of the entry file. For a package that is named by its
-folder, that is the file of `main` in `aic.toml`. A panic inside a function of another
-module (std, or another file of the package) passes `0, 0` and prints
-`AICore panic: <message>`; `std.testing` assertions report this way.
+The place is in the file of the function that panics. [Debugging](debugging.md) says which
+path the message has, and which functions of `std` name the place of their call.
 
 ## Debug Metadata Mode (E5-T6)
 
