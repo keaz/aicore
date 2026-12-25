@@ -136,7 +136,7 @@ pub fn build_context_report(
     } else {
         // `map.close_map` or `std.map.close_map`: `std` is not a part of the
         // project, and the project does not have to use the module yet.
-        let std_root = default_std_root_for_tools();
+        let std_root = default_std_root_for_tools()?;
         let std_symbols = symbol_query::list_symbols(&std_root)?;
         let found = std_target_selector(&std_symbols, &selector);
         if found.is_some() {

@@ -2766,7 +2766,7 @@ fn run_cli() -> anyhow::Result<i32> {
             }
         }
         Command::StdCompat { check, baseline } => {
-            let current = collect_std_api_snapshot(&default_std_root())?;
+            let current = collect_std_api_snapshot(&default_std_root()?)?;
             if check {
                 let baseline_text = std::fs::read_to_string(&baseline)?;
                 let baseline_snapshot = serde_json::from_str::<StdApiSnapshot>(&baseline_text)?;

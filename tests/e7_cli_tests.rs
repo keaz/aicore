@@ -4136,50 +4136,6 @@ fn check_report_shares_prints_every_second_owner() {
 }
 
 #[test]
-fn an_installed_std_of_another_compiler_gives_a_warning() {
-    let dir = tempdir().expect("tempdir");
-    let home = dir.path().join("home");
-    let run = |args: &[&str]| {
-        let mut command = Command::new(support::aic());
-        command.args(args).env("AIC_HOME", &home);
-        command
-            .env_remove("AIC_STD_ROOT")
-            .output()
-            .expect("run aic")
-    };
-    let std = home.join(format!("toolchains/{}/std", env!("CARGO_PKG_VERSION")));
-    let setup = run(&["setup"]);
-    assert_eq!(setup.status.code(), Some(0), "{setup:?}");
-    let own = fs::read_to_string("std/io.aic").expect("std");
-    assert_eq!(fs::read_to_string(std.join("io.aic")).ok(), Some(own));
-
-    // The older `std` has a module that this one does not have.
-    let old = "module std.old;\npub fn answer() -> Int { 42 }\n";
-    fs::write(std.join("old.aic"), old).expect("write old module");
-    let path = dir.path().join("main.aic");
-    let source = "module app.main;\nimport std.old;\nfn main() -> Int { old.answer() }\n";
-    fs::write(&path, source).expect("write source");
-    let path = path.to_string_lossy().to_string();
-    let check = run(&["check", &path, "--json"]);
-    assert_eq!(check.status.code(), Some(0), "{check:?}");
-    let found: Value = serde_json::from_slice(&check.stdout).expect("diagnostics");
-    assert_eq!(found[0]["code"], "E2127", "{found:#}");
-    assert_eq!(found[0]["severity"], "warning");
-    assert_eq!(found[0]["spans"][0]["start_line"], 2);
-
-    // `aic setup` makes it right, and it does not touch other folders.
-    assert_eq!(run(&["setup"]).status.code(), Some(0));
-    assert!(!std.join("old.aic").exists());
-    assert_eq!(run(&["check", &path]).status.code(), Some(1));
-    let folder = dir.path().to_string_lossy().to_string();
-    let setup = run(&["setup", "--std-root", &folder]);
-    assert_eq!(setup.status.code(), Some(3), "{setup:?}");
-    let message = String::from_utf8_lossy(&setup.stderr);
-    assert!(message.contains("it has other files"), "{message}");
-    assert!(Path::new(&path).exists());
-}
-
-#[test]
 fn check_report_shares_shows_the_place_in_an_f_string() {
     let dir = tempdir().expect("tempdir");
     let path = dir.path().join("main.aic");

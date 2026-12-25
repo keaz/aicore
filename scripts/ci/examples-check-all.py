@@ -100,6 +100,8 @@ def main() -> int:
         concurrent.futures.ThreadPoolExecutor(max_workers=max(1, options.jobs)) as pool,
     ):
         aic = shutil.copy2(options.aic, folder)
+        # Not the `std` of an installed compiler, see example_programs.py.
+        os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
         results = list(pool.map(lambda path: check(aic, path), files + projects))
 
     outcomes = {path: (passed, output) for path, passed, _, output in results}

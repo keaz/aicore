@@ -11,6 +11,8 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 # new file in the place of `target/debug/aic` each time, and a gate that starts
 # the compiler in that moment, as in `make -j ci`, does not find it.
 AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/aic")")
+# A copy counts as an installed compiler, which uses the `std` in the home folder.
+export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   SANDBOX_PROFILE="ci"
@@ -46,7 +48,7 @@ fi
 "${AIC[@]}" lock "$PROJECT_DIR" >/dev/null
 "${AIC[@]}" check "$PROJECT_DIR" --offline >/dev/null
 "${AIC[@]}" doc "$MAIN_FILE" -o "$DOC_DIR" >/dev/null
-AIC_STD_ROOT="$ROOT_DIR/std" "${AIC[@]}" std-compat --check >/dev/null
+"${AIC[@]}" std-compat --check >/dev/null
 "${AIC[@]}" release manifest --root "$ROOT_DIR" --output "$REPRO_MANIFEST" --source-date-epoch 1700000000 >/dev/null
 "${AIC[@]}" release verify-manifest --root "$ROOT_DIR" --manifest "$REPRO_MANIFEST" >/dev/null
 "${AIC[@]}" release sbom --root "$ROOT_DIR" --output "$SBOM_JSON" --source-date-epoch 1700000000 >/dev/null

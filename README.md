@@ -625,11 +625,14 @@ cargo build
 
 ### Toolchain Setup
 
-Install the standard library into the global AIC toolchain location (default: `~/.aic/toolchains/<aic-version>/std`):
+An installed `aic` uses one standard library for all projects, in the global AIC toolchain location (default: `~/.aic/toolchains/<aic-version>/std`). The first program that needs it puts it there. After an update of `aic`, install the new one:
 
 ```bash
-cargo run -- setup
+cargo install --path . --force
+aic setup
 ```
+
+`cargo run -- <command>` uses the `std/` folder of this repository instead.
 
 Overrides:
 - `AIC_STD_ROOT`: use an explicit std install directory.

@@ -13,7 +13,9 @@ MEMORY_SOAK_REQUESTS ?= 1000000
 
 # Puts a copy of the compiler at `$$aic`. With `make -j`, a `cargo` command of
 # another job can replace `target/debug/aic` while a target starts it.
-COPY_AIC = aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/aic)"
+# A copy counts as an installed compiler, so it gets the path of our `std`.
+COPY_AIC = export AIC_STD_ROOT="$(CURDIR)/std"; \
+	aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/aic)"
 
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
@@ -157,6 +159,7 @@ STD_AND_CLI_TESTS := \
 	e7_build_hermetic_tests \
 	ffi_string_return_interop_tests \
 	fixed_width_primitives_tests \
+	installed_std_tests \
 	http_server_streaming_execution_tests \
 	http_server_streaming_unit_tests \
 	impact_tests \
@@ -624,7 +627,7 @@ docs-check:
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs -- --exact
 	@set -e; $(COPY_AIC); \
-	AIC_STD_ROOT="$(CURDIR)/std" "$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null; \
+	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null; \
 	"$$aic" release policy --check >/dev/null; \
 	"$$aic" release lts --check >/dev/null
 

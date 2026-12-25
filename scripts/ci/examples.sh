@@ -10,6 +10,8 @@ ARTIFACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-examples.XXXXXX")"
 # `make -j ci`, can put a new file in the place of `target/debug/aic`, and a
 # program that starts in that moment is not found.
 AIC=("$ARTIFACT_DIR/aic")
+# A copy counts as an installed compiler, which uses the `std` in the home folder.
+export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
 # How many checks run at the same time, as in example_programs.py.
 MAX_JOBS="$(getconf _NPROCESSORS_ONLN)"
 MAX_JOBS="${AIC_GATE_JOBS:-$(( MAX_JOBS < 8 ? MAX_JOBS : 8 ))}"

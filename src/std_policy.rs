@@ -703,7 +703,7 @@ fn mode_changes(current: &StdApiSnapshot, baseline: &StdApiSnapshot) -> Vec<Mode
     changes
 }
 
-pub fn default_std_root() -> PathBuf {
+pub fn default_std_root() -> anyhow::Result<PathBuf> {
     crate::toolchain::default_std_root_for_tools()
 }
 

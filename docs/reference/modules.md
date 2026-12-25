@@ -33,8 +33,10 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - for `std.*` imports, the std roots (first match wins):
     - `AIC_STD_ROOT` when set
     - project-local `std/` (legacy override)
-    - bundled std: the `std/` directory of the source tree the `aic` binary was built from
-    - global toolchain std (`$AIC_HOME/toolchains/<aic-version>/std`, `AIC_HOME` defaulting to `~/.aic`) installed via `aic setup`. When its file is not the one that the compiler was built with, the program gets the warning `E2127`: run `aic setup` again
+    - for an installed compiler, the shared std: `$AIC_HOME/toolchains/<aic-version>/std`, with `AIC_HOME` defaulting to `~/.aic`. All projects use this folder, and "go to definition" opens its files. When it is missing or empty, the compiler writes it from the files that it was built with
+    - for a compiler that still runs from its build folder (`cargo run`, `cargo test`, `target/release/aic`), the `std/` directory of its source tree. It does not look into `AIC_HOME`. An installed compiler never reads its source tree
+  - When a program uses a std file that is not the one that the compiler was built with, it gets the warning `E2127`. This holds for each of these folders. In the `std/` of a project it holds only for files that replace a module of the standard library: a project can add modules. No command but `aic setup` replaces a std that is there
+  - When you check a file of a `std/` directory without a manifest, such as `aic check std/io.aic` in the source tree of the compiler, this directory takes the place of the project-local `std/`
   - for other imports, the conventional file `<root>/a/b.aic` or `<root>/src/a/b.aic` for `import a.b;`, when that file declares `module a.b;`
   - otherwise the loader indexes the project root once, parsing every `.aic` file below it, and resolves the import by its `module` declaration. The index skips hidden directories (`.git`, `.aic-cache`, ...), `target`, `node_modules`, unreadable directories and files, and visits symlinked directories at most once.
   - finally, the conventional file path even if its `module` declaration differs. That file is loaded, but its items belong to the module it declares, which the import does not name, so they are not reachable through this import.
@@ -164,4 +166,4 @@ fn main() -> Int { 0 }
 - `E2104`: ambiguous name: a module alias that several imports share (reported where it is used), an unqualified callable, a method that two visible traits have, an enum variant, or a type, trait, constant or effect that two imports declare
 - `E2105`: duplicate module declaration
 - `E2125` / `E2126`: workspace manifest and cycle errors for multi-package builds
-- `E2127` (warning): the installed std does not belong to the compiler
+- `E2127` (warning): a std file of the program does not belong to the compiler

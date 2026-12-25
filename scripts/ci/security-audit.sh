@@ -9,6 +9,8 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # A copy, because another `cargo` command can replace `target/debug/aic` now.
 AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/aic")")
+# A copy counts as an installed compiler, which uses the `std` in the home folder.
+export AIC_STD_ROOT="${AIC_STD_ROOT:-$ROOT_DIR/std}"
 
 REPORT="$TMP_DIR/security-audit.json"
 "${AIC[@]}" release security-audit --root "$ROOT_DIR" --json >"$REPORT"

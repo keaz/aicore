@@ -87,7 +87,7 @@ pub fn load_entry_with_sources(
     loader.diagnostics.extend(dependency_context.diagnostics);
     loader.index_dependency_roots();
     loader.visit_entry()?;
-    loader.check_installed_std();
+    loader.check_std();
     Ok(loader.finish())
 }
 
@@ -380,35 +380,22 @@ impl<'a> Loader<'a> {
         self.whole_iterator = Some((path.to_path_buf(), whole));
     }
 
-    /// Warns when the program uses a file of an installed std that belongs to
-    /// another compiler, for example an older one. Nothing else shows it: such a
-    /// program can compile and do something else.
-    fn check_installed_std(&mut self) {
-        let Some(root) = toolchain::default_global_std_root().map(canonical_or_self) else {
+    /// Warns when the program uses a `std` that belongs to another compiler, for
+    /// example an older one. Nothing else shows it: such a program can compile and
+    /// do something else.
+    fn check_std(&mut self) {
+        let files = self.ordered.iter().map(PathBuf::as_path);
+        let Some(other) = toolchain::other_std(&self.project_std(), files) else {
             return;
         };
-        let mut files = self.ordered.iter();
-        if !files.any(|it| it.starts_with(&root) && !toolchain::is_own_std_file(&root, it)) {
-            return;
-        }
         let entry = self.parse_cache.get(&self.entry_path);
         let program = entry.and_then(|entry| entry.program.as_ref());
         let mut imports = program.iter().flat_map(|program| &program.imports);
         let import = imports.find(|import| import.path.first().is_some_and(|it| it == "std"));
         let file = machine_paths::normalize_separators_path(&self.entry_path);
-        let message = format!(
-            "the installed standard library in '{}' does not belong to this compiler",
-            machine_paths::normalize_separators_path(&root)
-        );
-        self.diagnostics.push(
-            Diagnostic::warning(
-                "E2127",
-                message,
-                &file,
-                import.map_or_else(|| Span::new(0, 0), |import| import.span),
-            )
-            .with_help("run `aic setup` to install the standard library of this compiler"),
-        );
+        let span = import.map_or_else(|| Span::new(0, 0), |import| import.span);
+        let diagnostic = Diagnostic::warning("E2127", other.message, &file, span);
+        self.diagnostics.push(diagnostic.with_help(other.help));
     }
 
     fn merge_program(&self) -> MergedProgram {
@@ -630,10 +617,13 @@ impl<'a> Loader<'a> {
             return Ok(Some(path));
         }
 
+        let mut help = "create the module file and declaration, or fix the import path".to_string();
         let is_std = import.path.first().map(String::as_str) == Some("std");
         if is_std {
-            if let Some(path) = self.std_fallback(&import.path) {
-                return Ok(Some(path));
+            match self.std_file(&import.path) {
+                Ok(Some(path)) => return Ok(Some(path)),
+                Ok(None) => {}
+                Err(reason) => help = format!("{reason:#}"),
             }
         } else if let Some(path) = self.conventional_module_file(&import.path) {
             return Ok(Some(path));
@@ -644,7 +634,8 @@ impl<'a> Loader<'a> {
             return Ok(Some(path));
         }
 
-        if let Some(path) = self.fallback_by_path(&import.path) {
+        let mut files = self.conventional_candidates(&import.path).into_iter();
+        if let Some(path) = files.find(|file| file.exists()) {
             return Ok(Some(path));
         }
 
@@ -655,34 +646,18 @@ impl<'a> Loader<'a> {
                 &machine_paths::normalize_separators_path(current_file),
                 import.span,
             )
-            .with_help("create the module file and declaration, or fix the import path"),
+            .with_help(help),
         );
         Ok(None)
     }
 
-    fn fallback_by_path(&self, path: &[String]) -> Option<PathBuf> {
-        if path.is_empty() {
-            return None;
+    /// The file of a module of `std`.
+    fn std_file(&self, path: &[String]) -> anyhow::Result<Option<PathBuf>> {
+        if path.len() < 2 {
+            return Ok(None);
         }
-
-        if let Some(candidate) = self.std_fallback(path) {
-            return Some(candidate);
-        }
-
-        self.conventional_candidates(path)
-            .into_iter()
-            .find(|candidate| candidate.exists())
-    }
-
-    fn std_fallback(&self, path: &[String]) -> Option<PathBuf> {
-        if path.len() < 2 || path[0] != "std" {
-            return None;
-        }
-        let rest = path[1..].join("/");
-        self.std_roots()
-            .into_iter()
-            .map(|std_root| std_root.join(format!("{rest}.aic")))
-            .find(|candidate| candidate.exists())
+        let name = format!("{}.aic", path[1..].join("/"));
+        toolchain::std_file(&self.project_std(), &name)
     }
 
     fn conventional_candidates(&self, path: &[String]) -> Vec<PathBuf> {
@@ -719,15 +694,26 @@ impl<'a> Loader<'a> {
         None
     }
 
-    fn std_roots(&self) -> Vec<PathBuf> {
-        toolchain::std_import_roots(&self.project_root)
+    /// The folder with the `std` of the project. When the entry is itself a file of
+    /// a `std` without a manifest, as in the source of the compiler, it is the
+    /// folder of the entry.
+    fn project_std(&self) -> PathBuf {
+        let entry = self.parse_cache.get(&self.entry_path);
+        let program = entry.and_then(|entry| entry.program.as_ref());
+        let module = program.and_then(|program| program.module.as_ref());
+        let of_entry = module.and_then(|module| {
+            let (first, rest) = module.path.split_first()?;
+            let folder = canonical_or_self(project_dir(&self.project_root).to_path_buf());
+            let file = folder.join(format!("{}.aic", rest.join("/")));
+            let is_std = first == "std" && folder.ends_with("std") && file == self.entry_path;
+            is_std.then_some(folder)
+        });
+        of_entry.unwrap_or_else(|| self.project_root.join("std"))
     }
 
     fn is_under_std_root(&self, file: &Path) -> bool {
-        self.std_roots()
-            .into_iter()
-            .map(canonical_or_self)
-            .any(|root| file.starts_with(&root))
+        let roots = toolchain::std_import_roots(&self.project_std());
+        roots.iter().any(|root| file.starts_with(root))
     }
 
     fn ensure_parsed(&mut self, file: &Path) -> anyhow::Result<()> {

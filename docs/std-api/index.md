@@ -29,7 +29,7 @@ AIC_STD_ROOT=$PWD/std cargo run --quiet --bin aic -- std-compat --check --baseli
 
 The check treats removed/changed symbols as breaking and additive symbols as compatible. A function that takes a parameter it only borrowed before is breaking too: restore the borrow, or add a new function.
 
-`aic std-compat` reads the std that a program without an own `std/` uses: `AIC_STD_ROOT`, else the `std/` of the source folder of the compiler, else the installed one (`$AIC_HOME/toolchains/<version>/std`). Point `AIC_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
+`aic std-compat` reads the std that a program without an own `std/` uses: `AIC_STD_ROOT`, else the shared one of an installed compiler (`$AIC_HOME/toolchains/<version>/std`), or the `std/` of the source folder for a compiler that runs from its build folder (`cargo run`). Point `AIC_STD_ROOT` at the `std/` of the repository that you check when the compiler comes from another folder, as `make docs-check` does.
 
 ## Std doc coverage gate
 

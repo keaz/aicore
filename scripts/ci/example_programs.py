@@ -63,6 +63,10 @@ runtime_cache = tempfile.TemporaryDirectory(prefix="aic-runtime.")
 # The compiler that this gate runs, see `compiler`.
 compiler_copy = tempfile.TemporaryDirectory(prefix="aic-compiler.")
 
+# The gates run copies of the compiler. A copy counts as an installed compiler,
+# which would use the `std` in the home folder of the user, or write it there.
+os.environ.setdefault("AIC_STD_ROOT", str(ROOT / "std"))
+
 # The process groups that run now.
 running: set[int] = set()
 running_lock = threading.Lock()

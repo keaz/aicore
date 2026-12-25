@@ -83,15 +83,17 @@ export PATH="$(pwd)/target/release:$PATH"
 
 If you use zsh, add the same `export PATH=...` line to `~/.zshrc` and reload your shell.
 
-## 4. Install the global standard library
+This compiler still runs from its build folder, so it uses the `std/` folder of the repository, and section 4 does not apply to it.
 
-Run setup once after installing the CLI:
+## 4. The standard library for all projects
+
+An installed `aic` uses one folder with the standard library for all projects. The first command that needs it writes it, from the files that this `aic` was built with. To do it now, or after an update of `aic`, run:
 
 ```bash
 aic setup
 ```
 
-Default global std install path:
+The path of the folder:
 
 ```text
 ~/.aic/toolchains/<aic-version>/std
@@ -103,9 +105,11 @@ Optional overrides:
 - `AIC_STD_ROOT`: sets an explicit std directory
 - `aic setup --std-root /absolute/path/to/std`
 
-`aic setup` writes the `std` that this `aic` was built with, also when the source folder is gone. It replaces an older installed `std`, but it does not touch a folder that has other files.
+An installed `aic` never reads the source folder that it was built from, so you can change, move or delete that folder.
 
-Run `aic setup` again after each update of `aic`. When a program uses an installed `std` that does not belong to the compiler, it gets the warning `E2127`.
+The files are read-only, so that nobody changes them by accident, for example in an editor that shows the source of a function. `aic setup` replaces them, but it does not touch a folder that has other files.
+
+Run `aic setup` again after each update of `aic`. No other command replaces a `std` that is there. When a program uses a `std` that does not belong to the compiler, it gets the warning `E2127`.
 
 ## 5. Verify installation
 
@@ -131,7 +135,7 @@ aic run src/main.aic
 
 The package has the name of the folder. A name that no module can have is changed: `my-calc` gives the package `my_calc`, and the output says so. The `.gitignore` hides the files that `aic` writes.
 
-`aic init` does not copy `std/` into the project. `std` imports resolve from the global toolchain install.
+`aic init` does not copy `std/` into the project. `std` imports resolve from the folder of section 4.
 
 ## Troubleshooting
 
@@ -161,6 +165,6 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl)/lib/pkgconfig"
 
 ### `std.*` imports fail
 
+- Read the help of the error `E2100`. It says when `aic` cannot write the folder, or when the folder has the `std` of another compiler.
 - Run `aic setup` again.
-- Confirm the std root contains files like `io.aic`.
 - If needed, pin explicit location with `AIC_STD_ROOT`.

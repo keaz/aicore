@@ -514,7 +514,7 @@ Implementation and test references:
 - Workspace diagnostics:
   - `E2125`: invalid workspace manifest/member metadata
   - `E2126`: workspace package dependency cycle
-  - `E2127` (warning): a loaded module comes from an installed `std` that is not the one of the compiler. `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`); `aic setup` writes them, and `check_installed_std` in `src/package_loader.rs` compares them
+  - `E2127` (warning): a loaded module comes from a `std` that is not the one of the compiler. `src/build.rs` puts the files of `std/` into the binary (`STD_FILES` in `src/toolchain.rs`) and the path of the build folder (`AIC_BUILD_FOLDER`). `Places` in `src/toolchain.rs` has the folders in their order: a compiler outside of its build folder is an installed one, which uses the shared `std` and writes it when it is missing. `aic setup` replaces it, and `check_std` in `src/package_loader.rs` compares the files. A copy of the compiler outside of the build folder counts as installed, so a gate that runs one sets `AIC_STD_ROOT`; a test for the installed compiler sets `AIC_HOME` to a temporary folder
 - CLI integration:
   - `aic check <workspace-root>` runs all members in deterministic order
   - `aic build <workspace-root>` emits artifacts to `target/workspace/<package>/`
