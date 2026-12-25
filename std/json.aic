@@ -63,7 +63,7 @@ enum JsonKind {
 /// gives a struct or an enum the form of its parts:
 ///
 /// - a struct is an object with its fields, sorted by name;
-/// - an enum is `{"tag":"Name","value":..}`, with `null` for a variant without a value;
+/// - an enum is `{"tag":"Name","value":..}`; a variant without a value has `encode_null()` there;
 /// - a `Vec` is an array, and a map is an object in the order of its keys.
 ///
 /// ## Example
@@ -726,7 +726,7 @@ fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
 /// import std.json;
 ///
 /// fn main() -> Int effects { io } capabilities { io } {
-///     match parse("[1, \"two\", null]") {
+///     match parse("[1, \"two\", true]") {
 ///         Ok(array) => match array_items(array) {
 ///             Ok(items) => for item in items { println_str(item.raw); },
 ///             Err(_) => (),

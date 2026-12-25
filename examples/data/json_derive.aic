@@ -2,7 +2,7 @@
 // `impl` gives one a form of its own (TRAIT-T6). `docs/reference/json.md` has the rules.
 //
 // Prints:
-//   {"name":"cafe","orders":[{"tag":"Single","value":{"at":"2026-12-25","count":2}},{"tag":"Empty","value":null}],"prices":{"juice":4,"tea":3}}
+//   the JSON object of the shop, on one line
 //   same: true
 //   unknown variant 'Singel', expected one of 'Empty', 'Single', 'Many'
 //   a field is missing
@@ -110,7 +110,7 @@ fn main() -> Int effects { io } capabilities { io } {
         Err(_) => println_str("no shop"),
     };
 
-    println_str(why(load("{\"tag\": \"Singel\", \"value\": null}")));
+    println_str(why(load("{\"tag\": \"Singel\", \"value\": 0}")));
     println_str(why(load("{\"tag\": \"Single\", \"value\": {\"count\": 1}}")));
     println_str(why(load("{\"tag\": \"Single\", \"value\": {\"at\": \"2026-12-24\", \"count\": 0}}")));
     println_str(why(load("{\"tag\": \"Many\", \"value\": [{\"at\": \"today\", \"count\": 1}]}")));
