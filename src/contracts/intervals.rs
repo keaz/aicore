@@ -167,6 +167,14 @@ pub(super) struct Env<'f> {
     unknown_conditions: Vec<(&'f ir::Expr, bool)>,
 }
 
+/// The places after a condition.
+struct Split<'f> {
+    /// The places where it is true.
+    yes: Vec<Env<'f>>,
+    /// The places where it is false.
+    no: Vec<Env<'f>>,
+}
+
 #[derive(Debug, Clone)]
 struct Name {
     name: Rc<str>,
@@ -269,9 +277,10 @@ impl<'f> Env<'f> {
     /// always true.
     fn verdict(self, clause: &'f ir::Expr) -> ProofState {
         let can_panic = Evaluation::of_clause(clause, &self).logic(clause).panics;
-        if self.is_never_true(clause) {
+        let split = self.split_both(clause, 1);
+        if split.yes.is_empty() {
             ProofState::False
-        } else if !can_panic && self.split(clause, false).is_empty() {
+        } else if !can_panic && split.no.is_empty() {
             ProofState::True
         } else {
             ProofState::Unknown
@@ -285,46 +294,88 @@ impl<'f> Env<'f> {
     /// The places where `cond` is `truth`: none when it cannot be, and several
     /// for `a || b`.
     pub(super) fn split(self, cond: &'f ir::Expr, truth: bool) -> Vec<Self> {
-        let outcomes = Evaluation::of_body(&self).logic(cond);
-        if !(if truth { outcomes.yes } else { outcomes.no }) {
-            return Vec::new();
+        let split = self.split_both(cond, 1);
+        if truth {
+            split.yes
+        } else {
+            split.no
         }
-        match &cond.kind {
+    }
+
+    /// Finds both outcomes in one walk: the right side of `a && b` runs after one
+    /// value of `a`, and the result has the other value of `a` too. A walk for
+    /// each would double the work with each level.
+    ///
+    /// The caller walks `cond` for `places` places. The parts to the right run
+    /// for each place that is left of them, so this number has a limit too.
+    fn split_both(self, cond: &'f ir::Expr, places: usize) -> Split<'f> {
+        let (op, lhs, rhs) = match &cond.kind {
             ir::ExprKind::Unary {
                 op: UnaryOp::Not,
                 expr,
-            } => self.split(expr, !truth),
+            } => {
+                let Split { yes, no } = self.split_both(expr, places);
+                return Split { yes: no, no: yes };
+            }
             ir::ExprKind::Binary {
                 op: op @ (BinOp::And | BinOp::Or),
                 lhs,
                 rhs,
-            } => {
-                let mut unsplit = self.clone();
-                // The right side runs after this value of the left side.
-                let goes_on = *op == BinOp::And;
-                let mut envs = if truth == goes_on {
-                    Vec::new()
-                } else {
-                    self.clone().split(lhs, truth)
-                };
-                for env in self.split(lhs, goes_on) {
-                    envs.extend(env.split(rhs, truth));
-                }
-                if envs.len() > MAX_PLACES {
-                    // `(a || b) && (c || d) && ...` doubles with each part.
-                    unsplit.unknown_conditions.push((cond, truth));
-                    return vec![unsplit];
-                }
-                envs
+            } => (*op, lhs, rhs),
+            _ => {
+                let split = |truth| self.split_simple(cond, truth).into_iter().collect();
+                let (yes, no) = (split(true), split(false));
+                return Split { yes, no };
             }
-            _ if Evaluation::of_clause(cond, &self)
-                .logic(cond)
-                .is_only(truth) =>
-            {
-                vec![self]
-            }
-            _ => self.narrow(cond, truth).into_iter().collect(),
+        };
+        let mut split = self.clone().split_both(lhs, places);
+        // The right side runs after this value of the left side.
+        let after_left = std::mem::take(match op {
+            BinOp::And => &mut split.yes,
+            _ => &mut split.no,
+        });
+        let places = places * after_left.len();
+        if places > MAX_PLACES {
+            let unsplit = |truth| self.unsplit(cond, truth).into_iter().collect();
+            let (yes, no) = (unsplit(true), unsplit(false));
+            return Split { yes, no };
         }
+        for env in after_left {
+            let after_right = env.split_both(rhs, places);
+            split.yes.extend(after_right.yes);
+            split.no.extend(after_right.no);
+        }
+        for (envs, truth) in [(&mut split.yes, true), (&mut split.no, false)] {
+            if envs.len() > MAX_PLACES {
+                // `(a || b) && (c || d) && ...` doubles with each part.
+                *envs = self.unsplit(cond, truth).into_iter().collect();
+            }
+        }
+        split
+    }
+
+    /// This place when `cond`, a condition without `&&`, `||` and `!`, is
+    /// `truth`. `None` when it cannot be.
+    fn split_simple(&self, cond: &'f ir::Expr, truth: bool) -> Option<Self> {
+        if !Evaluation::of_body(self).logic(cond).can_be(truth) {
+            return None;
+        }
+        let of_clause = Evaluation::of_clause(cond, self).logic(cond);
+        match of_clause.is_only(truth) {
+            true => Some(self.clone()),
+            false => self.clone().narrow(cond, truth),
+        }
+    }
+
+    /// This place when `cond` is `truth`, without what its parts say. `None` when
+    /// it cannot be.
+    fn unsplit(&self, cond: &'f ir::Expr, truth: bool) -> Option<Self> {
+        let can_be = Evaluation::of_body(self).logic(cond).can_be(truth);
+        can_be.then(|| {
+            let mut env = self.clone();
+            env.unknown_conditions.push((cond, truth));
+            env
+        })
     }
 
     /// This place after a condition without `&&`, `||` and `!`. A comparison
@@ -426,7 +477,7 @@ impl<'f> Env<'f> {
             [] => true,
             [(cond, truth)] => {
                 let outcomes = Evaluation::of_body(self).logic(cond);
-                self.is_simple(cond) && (if *truth { outcomes.yes } else { outcomes.no })
+                self.is_simple(cond) && outcomes.can_be(*truth)
             }
             _ => false,
         }
@@ -847,16 +898,15 @@ impl<'e, 'f> Evaluation<'e, 'f> {
                 then_block,
                 else_block,
             } => {
-                let mut value: Option<Value> = None;
-                for (block, truth) in [(then_block, true), (else_block, false)] {
-                    for env in self.env.clone().split(cond, truth) {
-                        let of_block = Evaluation::of_body(&env).value_of_block(block);
-                        value = Some(match value {
-                            Some(value) => value.join(&of_block),
-                            None => of_block,
-                        });
-                    }
-                }
+                // One place for each block: more would double with each `if` in a
+                // block.
+                let Split { yes, no } = self.env.clone().split_both(cond, 1);
+                let of_blocks = [(then_block, yes), (else_block, no)].map(|(block, places)| {
+                    let env = Env::join(places)?;
+                    Some(Evaluation::of_body(&env).value_of_block(block))
+                });
+                let values = of_blocks.into_iter().flatten();
+                let value = values.reduce(|value, other| value.join(&other));
                 return value.unwrap_or(Value::Other);
             }
             ir::ExprKind::Block { block } => return self.value_of_block(block),
@@ -1060,6 +1110,43 @@ mod tests {
         let source = format!("fn f(x: Int, y: Int) -> Int ensures result > 0 {{ {body} }}");
         assert_eq!(verdict(&source), "E4003");
         assert_eq!(verdict(&source.replace("{ -1 }", "{ 2 }")), "E4005");
+    }
+
+    /// `levels` conditions inside of each other, in all shapes: the inner one is on
+    /// the left or on the right, and the operators change or stay.
+    fn nested_conditions(levels: usize) -> Vec<String> {
+        let mut conditions = vec!["x > 0".to_string(); 6];
+        for n in 1..levels {
+            let op = if n % 2 == 0 { "&&" } else { "||" };
+            let part = format!("(y > {n} || y < -{n})");
+            for (shape, condition) in conditions.iter_mut().enumerate() {
+                *condition = match shape {
+                    0 => format!("({condition}) {op} y > {n}"),
+                    1 => format!("y > {n} {op} ({condition})"),
+                    2 => format!("({condition}) && {part}"),
+                    3 => format!("{part} && ({condition})"),
+                    4 => format!("!({condition}) {op} {part}"),
+                    _ => format!("{part} {op} !({condition})"),
+                };
+            }
+        }
+        conditions
+    }
+
+    #[test]
+    fn the_work_for_a_condition_does_not_double_with_each_level() {
+        for condition in nested_conditions(60) {
+            // With `!`, each `y` fulfills the clause: a `y` that the outer part
+            // excludes makes an inner one true.
+            let expected = match condition.contains("!(") {
+                true => "E4005",
+                false => "E4003",
+            };
+            let source = format!("fn f(x: Int, y: Int) -> Int requires {condition} {{ 1 }}");
+            assert_eq!(verdict(&source), expected, "{condition}");
+            let source = format!("fn f(x: Int, y: Int) -> Int ensures result > 0 {{ if {condition} {{ 1 }} else {{ 2 }} }}");
+            assert_eq!(verdict(&source), "E4005", "{condition}");
+        }
     }
 
     #[test]

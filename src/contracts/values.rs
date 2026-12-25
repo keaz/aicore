@@ -257,6 +257,13 @@ impl Outcomes {
         }
     }
 
+    pub(super) fn can_be(self, value: bool) -> bool {
+        match value {
+            true => self.yes,
+            false => self.no,
+        }
+    }
+
     /// Whether nothing but `value` can happen.
     pub(super) fn is_only(self, value: bool) -> bool {
         self.yes == value && self.no != value && !self.panics
