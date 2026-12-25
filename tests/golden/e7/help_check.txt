@@ -1,7 +1,7 @@
 Usage: aic check [OPTIONS] [INPUT]
 
 Arguments:
-  [INPUT]  [default: src/main.aic]
+  [INPUT]  [default: .]
 
 Options:
       --json

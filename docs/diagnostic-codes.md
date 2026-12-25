@@ -241,7 +241,7 @@ Recent core-language additions:
 - `E2128`: a line of `aic.toml` cannot be used: a value of another form, or a dependency without a `path`, such as one from a git repository.
 - `E2129`: warning: `aic.toml` has a key or a section that `aic` does not know; it does nothing.
 - `E2130`: the package needs another version of `aic` (`aic = "..."` in `[package]`).
-- `E2131`: the file or the folder on the command line is not there, or it has no program.
+- `E2131`: the file or the folder on the command line is not there, or it has no program. `aic check` and `aic diag` take a package without `main` and `src/main.aic`, but with other files under `src`, as a library.
 - `E4001`: `requires` proved always false, or several `requires` clauses of a function that are never true together. `E4002`: `ensures` proved false, always or for a value that some call returns. `E4004`: struct `invariant`, or the condition of a refinement type, proved always false.
 - `E4003` (note): contract neither proved nor refuted; kept as a runtime assertion. `E4005` (note): contract proved at compile time; no runtime check is emitted.
 - `E4006`: a call that always breaks a `requires` clause, or a constructor (`Port(0)`) that always breaks the condition of its type, with the values that are known there.

@@ -32,8 +32,8 @@ examples/core/drop_single_owner_invalid.aic E1277 # shows uses of a value with a
 examples/core/drop_form_invalid.aic E1342 # shows `drop` methods that the end of a value does not run
 examples/core/drop_target_invalid.aic E1375 # shows types that cannot have a `drop` method
 examples/core/effect_polymorphism_invalid.aic E2001,E2002,E2009,E2016,E2017,E2019,E2020,E4003 # shows the errors about effects in function types and effect variables
-examples/core/equal_method_names/src/main_invalid.aic E2104 # shows a method that two visible traits have
-examples/core/equal_type_names/src/main_invalid.aic E2104 # shows a type name that two imports declare
+examples/core/equal_method_names/main_invalid.aic E2104 # shows a method that two visible traits have
+examples/core/equal_type_names/main_invalid.aic E2104 # shows a type name that two imports declare
 examples/core/explicit_drop_invalid.aic E1374 # shows calls of a `drop` method that only the owner may run
 examples/core/extern_effects_pure_caller_invalid.aic E2001,E2009 # shows a pure function calling an extern that declares io
 examples/core/handle_ownership_invalid.aic E1277,E1327 # shows uses of a handle after it moved
@@ -49,10 +49,10 @@ examples/core/non_generic_type_arguments_invalid.aic E1250 # shows type argument
 examples/core/number_literal_out_of_range_invalid.aic E1204 # shows a literal that takes the type of the value beside it and does not fit
 examples/core/other_language_syntax_invalid.aic E1322,E1323,E1325,E1326 # shows parse errors (with fixes) for syntax from other languages
 examples/core/pub_crate_boundary/app_invalid/src/main.aic E2102 # shows `pub(crate)` items of a dependency package used from another package
-examples/core/private_items/src/main_invalid.aic E1319,E2102 # shows a private type, a private method and JSON for a private field of another module
+examples/core/private_items/main_invalid.aic E1319,E2102 # shows a private type, a private method and JSON for a private field of another module
 examples/core/receiver_missing_comma_invalid.aic E1024 # shows methods without the comma after the receiver
 examples/core/references_invalid.aic E1263,E1265,E1327,E1332,E1333,E1334 # shows references that would outlive their place, arguments that overlap, and a place that would stay empty
-examples/core/shared_import_tails/src/main_invalid.aic E2104 # shows the short alias `util` that two imports (`geometry.util`, `text.util`) share
+examples/core/shared_import_tails/main_invalid.aic E2104 # shows the short alias `util` that two imports (`geometry.util`, `text.util`) share
 examples/core/std_type_without_import_invalid.aic E1313 # shows a std type used without its import
 examples/core/struct_literal_in_head_invalid.aic E1377 # shows struct literals that need parentheses before a block
 examples/core/total_functions_invalid.aic E2012,E2013,E2014,E2015,E4003 # shows one violation of each `total` function rule
@@ -70,7 +70,7 @@ examples/core/try_error_type_widening_invalid.aic E1262 # shows `?` on an error 
 examples/core/unknown_attributes_invalid.aic E1376 # shows attributes that would do nothing: a misspelt `#[test]`, a test in an `impl` block
 examples/core/unknown_type_invalid.aic E1228,E1230 # shows unknown type errors
 examples/core/unused_result_invalid.aic E6008,E6009 # shows a new value and an error that get lost
-examples/core/user_effects/src/main_invalid.aic E2001,E2003,E2009,E2022,E2023,E2102 # shows the errors about declared effects
+examples/core/user_effects/main_invalid.aic E2001,E2003,E2009,E2022,E2023,E2102 # shows the errors about declared effects
 examples/data/generic_map_keys_invalid.aic E1361,E1362 # shows types that cannot be keys or values of a map
 examples/data/json_derive_invalid.aic E1228,E1359,E1360 # shows `#[derive(Serialize, Deserialize)]` for types whose parts give no JSON form
 examples/test/derived_generators_invalid.aic E1258,E1359,E1360,E4003 # shows `#[derive(Arbitrary)]` for types whose values a test cannot make by their parts

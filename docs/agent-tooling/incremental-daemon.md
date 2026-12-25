@@ -36,12 +36,14 @@ Each request is a single JSON line. Each response is a single JSON line.
 {"jsonrpc":"2.0","id":1,"method":"check","params":{"input":"examples/agent/incremental_demo/app/src/main.aic","offline":false}}
 ```
 
+`input` is a file or a directory with `aic.toml`. A directory is checked as `aic check <directory>` does: its main file and each other file under `src`.
+
 `check` response includes:
 
 - `protocol_version`: protocol envelope version (`1.0`)
 - `phase`: fixed value `check`
 - `ok`: `true` when `diagnostics[]` has no errors
-- `cache_hit`: whether frontend output came from daemon cache
+- `cache_hit`: whether frontend output came from daemon cache; for a directory, whether all of it did
 - `fingerprint`: deterministic content-hash key (project + dependency checksums)
 - `has_errors`: compatibility mirror of `!ok`
 - `diagnostics`: frontend diagnostics

@@ -285,6 +285,7 @@
         "src/lib.rs",
         "src/machine_paths.rs",
         "src/main.rs",
+        "src/package_check.rs",
         "src/package_loader.rs",
         "src/package_registry.rs",
         "src/package_workflow.rs",

@@ -1,0 +1,6 @@
+module library_package.area;
+
+/// The area of a rectangle.
+pub fn area(width: Int, height: Int) -> Int requires width >= 0 && height >= 0 {
+    width * height
+}

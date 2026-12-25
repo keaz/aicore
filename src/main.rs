@@ -41,6 +41,7 @@ use aicore::machine_paths::canonical_machine_path;
 use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
+use aicore::package_check::check_package;
 use aicore::package_loader::check_input;
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
@@ -115,7 +116,7 @@ enum Command {
         std_root: Option<PathBuf>,
     },
     Check {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value = ".")]
         input: PathBuf,
         #[arg(long, conflicts_with = "sarif")]
         json: bool,
@@ -315,7 +316,7 @@ enum Command {
     Diag {
         #[command(subcommand)]
         command: Option<DiagSubcommand>,
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value = ".")]
         input: PathBuf,
         #[arg(long, conflicts_with = "sarif")]
         json: bool,
@@ -674,7 +675,7 @@ enum TestgenStrategyArg {
 enum DiagSubcommand {
     #[command(name = "apply-fixes")]
     ApplyFixes {
-        #[arg(default_value = "src/main.aic")]
+        #[arg(default_value = ".")]
         input: PathBuf,
         #[arg(long)]
         dry_run: bool,
@@ -5341,6 +5342,27 @@ struct CheckData {
     shares: Option<Vec<ShareEntry>>,
 }
 
+impl CheckData {
+    /// Adds the result for another program. Both can have files in common.
+    fn add(&mut self, other: Self) {
+        // One warning about the `std` of another compiler is enough.
+        let is_about_std = |it: &Diagnostic| it.code == "E2127";
+        let has_std_warning = self.diagnostics.iter().any(is_about_std);
+        let new = other.diagnostics.into_iter();
+        self.diagnostics
+            .extend(new.filter(|it| !(has_std_warning && is_about_std(it))));
+        self.holes.extend(other.holes);
+        if let Some(new) = other.shares {
+            let shares = self.shares.get_or_insert_default();
+            for share in new {
+                if !shares.contains(&share) {
+                    shares.push(share);
+                }
+            }
+        }
+    }
+}
+
 fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<CheckData> {
     let mut data = collect_check_data_unpositioned(input, options)?;
     aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
@@ -5355,46 +5377,27 @@ fn collect_check_data_unpositioned(
     let frontend = FrontendOptions {
         offline: options.offline,
     };
-    if input.is_dir() {
-        match workspace_build_plan(input) {
-            Ok(Some(plan)) => {
-                let mut all = CheckData::default();
-                for member in &plan.members {
-                    let entry = member.root.join(&member.main);
-                    let front = run_frontend_with_options(&entry, frontend)?;
-                    let member = finalize_frontend_output(front, frontend, options);
-                    all.diagnostics.extend(member.diagnostics);
-                    all.holes.extend(member.holes);
-                    if let Some(shares) = member.shares {
-                        all.shares.get_or_insert_default().extend(shares);
-                    }
-                }
-                if let Some(shares) = &mut all.shares {
-                    // Members can have modules in common.
-                    let mut seen = Vec::with_capacity(shares.len());
-                    shares.retain(|share| {
-                        let is_new = !seen.contains(share);
-                        if is_new {
-                            seen.push(share.clone());
-                        }
-                        is_new
-                    });
-                }
-                Ok(all)
-            }
-            Ok(None) => {
-                let front = run_frontend_with_options(input, frontend)?;
-                Ok(finalize_frontend_output(front, frontend, options))
-            }
-            Err(diag) => Ok(CheckData {
-                diagnostics: vec![diag],
-                ..CheckData::default()
-            }),
-        }
-    } else {
-        let front = run_frontend_with_options(input, frontend)?;
-        Ok(finalize_frontend_output(front, frontend, options))
+    let mut all = CheckData::default();
+    let mut check = |file: &Path| {
+        let front = run_frontend_with_options(file, frontend)?;
+        let files = front.module_files.clone();
+        all.add(finalize_frontend_output(front, frontend, options));
+        Ok(files)
+    };
+    if !input.is_dir() {
+        check(input)?;
+        return Ok(all);
     }
+    match workspace_build_plan(input) {
+        Ok(Some(plan)) => {
+            for member in &plan.members {
+                check_package(&member.root, &mut check)?;
+            }
+        }
+        Ok(None) => check_package(input, &mut check)?,
+        Err(diag) => all.diagnostics.push(diag),
+    }
+    Ok(all)
 }
 
 fn finalize_frontend_output(

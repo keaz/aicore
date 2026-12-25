@@ -14,12 +14,13 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::diagnostics::{Diagnostic, DiagnosticError};
+use crate::diagnostics::{dedup_diagnostics, Diagnostic, DiagnosticError};
 use crate::driver::{
     has_errors, run_frontend_with_options, run_frontend_without_tests, sort_diagnostics,
     FrontendOptions, FrontendOutput,
 };
 use crate::machine_paths;
+use crate::package_check::check_package;
 use crate::package_workflow::{
     compute_package_checksum_for_path, native_link_config, resolve_dependency_context,
     NativeLinkConfig, PackageOptions,
@@ -333,9 +334,21 @@ impl DaemonState {
             .unwrap_or(false);
         let fingerprint = compute_input_fingerprint(&input, offline)?;
 
-        let (front, cache_hit) = self.frontend_output(&input, offline, &fingerprint, false)?;
-        let mut diagnostics = front.diagnostics.clone();
-        diagnostics.extend(unused_variables(&front));
+        let mut diagnostics = Vec::new();
+        let mut cache_hit = true;
+        let mut check = |file: &Path| {
+            let (front, is_hit) = self.frontend_output(file, offline, &fingerprint, false)?;
+            diagnostics.extend(front.diagnostics.iter().cloned());
+            diagnostics.extend(unused_variables(&front));
+            cache_hit &= is_hit;
+            Ok(front.module_files.clone())
+        };
+        if input.is_dir() {
+            check_package(&input, check)?;
+            dedup_diagnostics(&mut diagnostics);
+        } else {
+            check(&input)?;
+        }
         sort_diagnostics(&mut diagnostics);
         let ok = !has_errors(&diagnostics);
 

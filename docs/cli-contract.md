@@ -1036,6 +1036,8 @@ Check mode behavior:
 
 ## Diagnostics output modes
 
+The input is a file, or a directory with `aic.toml`. A directory has the diagnostics of the main file and of each other file under `src`, also of those that `main` does not import. Without an argument it is the working directory. See [Modules](reference/modules.md#semantics-and-rules).
+
 `aic check` and `aic diag` expose stable output modes:
 
 - text (default)

@@ -202,7 +202,7 @@ fn main() -> Int { 0 }
 
 `aic check --warn-unused` reports an effect that no function has (`E2024`). A `///` comment before the declaration is its documentation: `aic doc`, `aic context` and the hover of the language server show it at every function with the effect.
 
-`examples/core/user_effects/` is a runnable project with two effects in two modules; its `src/main_invalid.aic` shows the errors.
+`examples/core/user_effects/` is a runnable project with two effects in two modules; its `main_invalid.aic` shows the errors.
 
 ## Effects in function types
 

@@ -1,0 +1,16 @@
+// No file of this package imports this one. `aic check examples/pkg/library_package`
+// checks it all the same, because it is under `src`.
+module library_package.square;
+
+import library_package.area;
+import std.testing;
+
+/// The area of a square.
+pub fn square(side: Int) -> Int requires side >= 0 {
+    area.area(side, side)
+}
+
+#[test]
+fn a_square_has_two_equal_sides() -> () effects { panic } {
+    assert_eq(square(4), 16);
+}

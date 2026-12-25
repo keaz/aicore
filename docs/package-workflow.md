@@ -42,6 +42,8 @@ A value is on one line; only a list, such as `libs = ["foo", "bar"]`, can have s
 
 Examples: `examples/pkg/policy_enforced_project/aic.toml`, and `examples/pkg/invalid_manifest/aic.toml` for the errors.
 
+A package without a program, a library, needs no `main` and no `src/main.aic`. `aic check <project-dir>` checks each file under `src`, also the ones that no other file imports. Example: `examples/pkg/library_package/`.
+
 ## Lockfile
 
 Generated with:

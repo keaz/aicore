@@ -440,7 +440,7 @@ const WITH_EQUAL_NAMES: [&str; 10] = [
     "core/element_references.aic",
     "core/equal_type_names/",
     "core/generic_argument_inference.aic",
-    "core/user_effects/src/main_invalid.aic",
+    "core/user_effects/main_invalid.aic",
     "data/math_functions.aic",
     "e3/generic_id.aic",
     "e3/result_payloads.aic",

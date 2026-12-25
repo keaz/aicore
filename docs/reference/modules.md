@@ -23,9 +23,15 @@ visibility       = "pub" | "pub" "(" "crate" ")" | "priv" ;   (* before `fn`, `s
   - file input path, or
   - directory input resolved to `aic.toml` main entry, else `src/main.aic`
 - The project root is the nearest directory at or above the entry file that contains `aic.toml`. Without a manifest it is the entry file's own directory.
-  - Every way to write the entry path gives the same result: `aic check` (`src/main.aic`), `aic check ./src/main.aic`, `aic check .`, an absolute path, `aic check main.aic` inside `src/`, and `aic check ../src/main.aic` from another directory of the project. The search starts from the working directory for a relative path, and a `..` in the path leaves the directory before it.
+  - Every way to write the entry path gives the same root: `aic build` (`src/main.aic`), `aic build ./src/main.aic`, `aic build .`, an absolute path, `aic build main.aic` inside `src/`, and `aic build ../src/main.aic` from another directory of the project. The search starts from the working directory for a relative path, and a `..` in the path leaves the directory before it.
   - The search follows the path as written, so a symlinked source directory belongs to the project that contains the link. Only when no `aic.toml` is found that way does the search repeat from the real path, with symlinks resolved. The working directory is always its real path: inside a symlinked `src/`, `aic check main.aic` sees only the link's target, so pass the project directory or an absolute path there.
   - All commands that take an entry path, a directory or `--project` use this root, also for the lockfile, dependencies, `[native]` paths, `[metrics]` limits and the `.aic-cache/` directory. `examples/core/relative_entry_paths/` is a runnable project for it.
+- `aic check` of a directory with `aic.toml` checks a package, not only a program: the main file with its imports, and then each other file under `src`, as `aic check <file>` does.
+  - So an error in a module that nothing imports is found, and a library needs no `src/main.aic`. A `main` with another name in `aic.toml` must exist.
+  - `aic check` and `aic check .` are the same. So are `aic diag`, `aic diag apply-fixes` and the `check` request of `aic daemon` for a directory. A workspace checks each member like this.
+  - A directory under `src` with its own `aic.toml` is another package, and is left out. Files outside of `src` are checked only when something imports them, so an example that has an error on purpose belongs there.
+  - `aic check src/main.aic` checks the program with that main file, as `aic build` compiles it. All other commands read only the program too.
+  - Without `aic.toml` a directory is only its `src/main.aic`.
 - The loader parses only what the entry needs. It never walks the project directory up front, so checking a single file costs the same in a large or cluttered directory (for example `/tmp`) as in an empty one, regardless of path form or working directory.
 - Non-entry imported modules must declare `module ...;` (`E2101`).
 - Import resolution order (first match wins):
@@ -108,7 +114,7 @@ A type can have several methods with one name: an inherent one, and one of each 
 - A `for` loop calls an inherent `iter` or `next`, or the one of the traits of `std.iterator`. Other traits with such a method do not change the loop.
 - Only the method of a trait `Drop` runs at the end of a value. Another trait can have a method `drop`.
 
-`examples/core/equal_method_names/` is a runnable project; its `src/main_invalid.aic` has the ambiguous call. `examples/core/trait_method_types.aic` has such methods in one module.
+`examples/core/equal_method_names/` is a runnable project; its `main_invalid.aic` has the ambiguous call. `examples/core/trait_method_types.aic` has such methods in one module.
 
 ## Example
 
@@ -133,9 +139,9 @@ fn main() -> Int {
 
 `main` returns `0`. Calling `math.helper(1)` from `src/main.aic` is `E2102`, because `helper` is not `pub`.
 
-`examples/core/private_items/` is a runnable project with a private struct, a private trait and a private method; its `src/main_invalid.aic` shows the `E2102` and `E1319` for a use from another module.
+`examples/core/private_items/` is a runnable project with a private struct, a private trait and a private method; its `main_invalid.aic` shows the `E2102` and `E1319` for a use from another module.
 
-Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `src/main_invalid.aic` shows the `E2104` for the short alias:
+Two modules that end in the same segment are called by their full paths. `examples/core/shared_import_tails/` is a runnable project (`geometry.util` and `text.util`, both with a `scale` function); its `main_invalid.aic` shows the `E2104` for the short alias:
 
 ```aic fragment
 // src/main.aic
@@ -147,7 +153,7 @@ fn main() -> Int {
 }
 ```
 
-`examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `src/main_invalid.aic` writes one of the names without its module, which is `E2104`.
+`examples/core/equal_type_names/` is a runnable project with two modules that both declare an `Item`, a `State` and a `LIMIT`; its `main_invalid.aic` writes one of the names without its module, which is `E2104`.
 
 An import that no file provides is `E2100`:
 

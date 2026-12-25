@@ -10380,17 +10380,14 @@ fn a_path_that_is_not_there_is_an_error_with_its_name() {
         );
     }
 
-    // A folder is there, but its program is not.
+    // A folder is there, but its program is not. With another file in `src` the package
+    // would be a library.
     let message = |path: &str| {
         let output = run_aic_in_dir(dir.path(), &["check", path, "--json"]);
         let diagnostic = expect_package_diagnostic(&output, "E2131");
         diagnostic["message"].as_str().expect("message").to_string()
     };
-    fs::rename(
-        dir.path().join("src/main.aic"),
-        dir.path().join("src/app.aic"),
-    )
-    .expect("rename main");
+    fs::rename(dir.path().join("src/main.aic"), dir.path().join("app.aic")).expect("rename main");
     assert_eq!(message("."), "the package has no file `src/main.aic`");
     for command in [
         "suggest-contracts",
@@ -11153,7 +11150,7 @@ fn write_relative_entry_project(root: &std::path::Path) {
             "module app.inner;\n\nimport util.helper;\n\nfn main() -> Int {\n    helper.twice(0)\n}\n",
         ),
         (
-            "src/broken.aic",
+            "lib/broken.aic",
             "module app.broken;\n\nimport util.missing;\n\nfn main() -> Int {\n    0\n}\n",
         ),
         (
@@ -11210,7 +11207,7 @@ fn every_entry_path_form_finds_the_project_root() {
         String::from_utf8_lossy(&out.stdout).to_string()
     };
 
-    // The default entry path is `src/main.aic`.
+    // Without a path the input is the folder.
     assert_eq!(expect_ok("app", &["check"]), "check: ok\n");
     for (cwd, path) in relative_entry_forms(&app) {
         assert_eq!(
@@ -11341,13 +11338,13 @@ fn relative_entry_paths_keep_the_path_form_of_diagnostics() {
     };
 
     // Source files are named by their real path, for every path form.
-    let broken = format!("{real}/src/broken.aic");
+    let broken = format!("{real}/lib/broken.aic");
     for (cwd, path) in [
-        ("app", "src/broken.aic"),
-        ("app", "./src/broken.aic"),
-        ("app/src", "broken.aic"),
-        ("app/lib", "../src/broken.aic"),
-        ("", "app/src/broken.aic"),
+        ("app", "lib/broken.aic"),
+        ("app", "./lib/broken.aic"),
+        ("app/lib", "broken.aic"),
+        ("app/src", "../lib/broken.aic"),
+        ("", "app/lib/broken.aic"),
     ] {
         assert_eq!(
             files_of(cwd, &["check", path, "--json"], "E2100"),
