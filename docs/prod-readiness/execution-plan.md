@@ -525,6 +525,8 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 
 Done, issues closed on 2026-12-25: 4.1, 4.2, 4.3, 4.4, 4.7, 4.8 and 4.9.
 
+Done, the issue is still open: 4.6.
+
 Notes:
 
 - **4.1** `std.traits` declares `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`. The operators use `Eq` and `Ord`, `f"{x}"` uses `Display`, and `vec.contains` and `vec.index_of` use `Eq`. The types of the language and of `std` have the traits by a rule of the compiler. [Core Traits](../reference/core-traits.md) has the table and the reasons.
@@ -562,8 +564,8 @@ Notes:
   - *Step 0, done.* Defects of JSON that a derive would build on: a text kept only what was before a NUL character, `config.load_json` read a file with several entries wrongly, `std` handles were written as numbers (`E1319` now), and `decode_with` did not check the `invariant` of a struct.
   - *Step 1, done.* `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`. A derive is the rule by parts that tuples have, and not a hidden `impl`. `Display` is only for a struct with one field and an enum without payloads. A derive next to an `impl` of the same trait is `E1351`. `Hash` and `Ord` are not derived next to an `impl Eq`, and `Clone` not for a type with `drop`. A map protects keys with a derived `Hash` against chosen keys, which it cannot do for an `impl Hash`.
   - *Step 2, done.* `Serialize` and `Deserialize` in `std.json`. [JSON Forms of Types](../reference/json.md) has the rules. `Vec` and `Map[String, V]` have a form, also for `encode` and `decode_with`. A variant is written with its name; its number, which older programs wrote, can be read. An unknown name is the new error `JsonError::UnknownVariant(text)`. A type has an `impl` for both traits or for none. Integers of all widths are exact now: `encode` wrote a large `UInt64` as a negative number, and a field of the type `Int128` stopped the build.
-  - *Step 3, open.* `Arbitrary` in `std.testing` and property tests with derived generators. It uses `T::method(..)` of 4.5.
-  - Codes `E1358` to `E1360`. Examples `examples/core/derive.aic` and `examples/data/json_derive.aic` (print 42 last), `examples/core/derive_invalid.aic` and `examples/data/json_derive_invalid.aic`.
+  - *Step 3, done.* `Arbitrary` in `std.testing` and property tests with derived generators. [Property tests](../std-api/testing.md#property-tests) has the rules. The program makes the values, and `aic test` only sends a seed or a list of numbers, so a property can take every type with `Arbitrary`. The counterexample shrinks for each type and each written generator, and keeps what the generator promises. `Vec` and `Option` parameters work now; they were a compile error before. A derive for a struct with an `invariant`, or for a type without a first value, is `E1360`.
+  - Codes `E1358` to `E1360`. Examples `examples/core/derive.aic` and `examples/data/json_derive.aic` (print 42 last), `examples/test/derived_generators.aic` (for `aic test`), `examples/core/derive_invalid.aic`, `examples/data/json_derive_invalid.aic` and `examples/test/derived_generators_invalid.aic`.
 - **4.7** A `Map` takes every key type with `Hash` and `Eq`, and every value type that is data; a `Set` the same types as members. [Maps and Sets](../reference/maps-and-sets.md) has the rules.
   - *Order:* ascending keys when the key type has `Ord`, otherwise the order in which the keys came. It never depends on hashes, so it is the same in each run and on each platform. `UInt64` keys from 2^63 on came first before, because they were compared as signed numbers.
   - *Runtime:* one map for all types, with a hash index. The five kinds of entries, the short strings inside of entries and `AIC_RT_DISABLE_MAP_SSO` are gone. An operation of a large map took O(n) before.

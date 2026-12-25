@@ -1,0 +1,105 @@
+/// Property tests with values of the types of the program.
+///
+/// `aic test examples/test --filter derived_generators --seed 123` runs each property with
+/// many values. When one fails, the report shows the smallest values that still fail.
+module examples.test.derived_generators;
+
+import std.box;
+import std.iterator;
+import std.testing;
+import std.vec;
+
+/// Not every number is a percentage, so a derive is an error here (`E1360`). The author
+/// writes the generator.
+#[derive(Debug)]
+struct Percent {
+    value: Int,
+} invariant value >= 0 && value <= 100
+
+impl Arbitrary[Percent] {
+    fn arbitrary(gen: RefMut[Gen]) -> Percent {
+        Percent {value: gen.int_in(0, 100)}
+    }
+}
+
+#[derive(Debug, Arbitrary)]
+enum Discount {
+    Full,
+    Reduced(Percent),
+    /// Every `size`-th item is free, when `size` is not 0.
+    OneFree { size: UInt8 },
+}
+
+#[derive(Debug, Arbitrary)]
+struct Line {
+    name: String,
+    count: UInt8,
+    price: UInt16,
+    discount: Option[Discount],
+}
+
+fn full_price(line: Line) -> Int {
+    line.count as Int * (line.price as Int)
+}
+
+fn price(line: Line) -> Int {
+    let full = full_price(line);
+    match line.discount {
+        Some(Reduced(percent)) => full - full * percent.value / 100,
+        Some(OneFree { size }) if size > 0u8 => {
+            let free = line.count as Int / (size as Int);
+            full - free * (line.price as Int)
+        },
+        _ => full,
+    }
+}
+
+fn total(lines: Vec[Line]) -> Int {
+    let mut sum = 0;
+    for line in lines {
+        sum += price(line);
+    };
+    sum
+}
+
+#[property]
+fn prop_a_discount_never_makes_a_line_cost_more(line: Line) -> () effects { panic } {
+    assert(price(line) >= 0);
+    assert(price(line) <= full_price(line));
+}
+
+#[property]
+fn prop_the_order_of_the_lines_does_not_matter(lines: Vec[Line], last: Line) -> () effects { panic } {
+    let mut other = [last];
+    for line in lines {
+        other = vec.push(other, line);
+    };
+    assert_eq(total(vec.push(lines, last)), total(other));
+}
+
+/// A recursive type: the values stay small, because deep in a value `aic test` chooses
+/// only the variant that ends.
+#[derive(Debug, Arbitrary)]
+enum Sum {
+    Number(Int),
+    Add(Box[Sum], Box[Sum]),
+}
+
+fn value_of(sum: Sum) -> Int {
+    match sum {
+        Number(n) => n,
+        Add(left, right) => value_of(*left) + value_of(*right),
+    }
+}
+
+fn mirror(sum: Sum) -> Sum {
+    match sum {
+        Number(n) => Number(n),
+        Add(left, right) => Add(new_box(mirror(*right)), new_box(mirror(*left))),
+    }
+}
+
+#[property]
+fn prop_a_mirrored_sum_has_the_same_value(sum: Sum) -> () effects { panic } {
+    assert_eq(value_of(mirror(sum)), value_of(sum));
+}

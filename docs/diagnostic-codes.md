@@ -154,7 +154,7 @@ Recent core-language additions:
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
 - `E1358`: `#[derive(..)]` has no names, an unknown name or one name twice, or is not before a struct or enum (see [Derive](reference/core-traits.md#derive)).
 - `E1359`: a trait is derived for a struct or enum with a field or payload that does not have it. The error shows all of these parts. A type parameter is no error; the use is checked with its type.
-- `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`, `Serialize` or `Deserialize` for a type with an `impl` of the other one.
+- `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`, `Serialize` or `Deserialize` for a type with an `impl` of the other one, `Arbitrary` for a struct with an `invariant` or for a type without a first value.
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
 - `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.

@@ -1,0 +1,43 @@
+/// Types for which `#[derive(Arbitrary)]` is an error.
+module examples.test.derived_generators_invalid;
+
+import std.box;
+import std.map;
+import std.testing;
+
+/// E1360: a random number breaks the invariant. Write an `impl Arbitrary`.
+#[derive(Arbitrary)]
+struct Percent {
+    value: Int,
+} invariant value >= 0 && value <= 100
+
+/// E1359: a `Map` has no `Arbitrary`. Take a `Vec` in the property, and make the map
+/// from it.
+#[derive(Arbitrary)]
+struct Stock {
+    counts: Map[String, Int],
+}
+
+/// E1360: each value needs another one first. `next: Option[Box[Endless]]` is good.
+#[derive(Arbitrary)]
+struct Endless {
+    next: Box[Endless],
+}
+
+struct Plain {
+    value: Int,
+}
+
+fn first[T: Arbitrary](seed: UInt64) -> T {
+    let mut gen = seeded_gen(seed);
+    T::arbitrary(&mut gen)
+}
+
+/// E1258: `Plain` has neither the derive nor an `impl`.
+fn plain() -> Plain {
+    first::[Plain](1u64)
+}
+
+fn main() -> Int {
+    plain().value
+}

@@ -380,6 +380,8 @@ fmt_check_pass=(
   "examples/data/json_derive.aic"
   "examples/data/json_handles_invalid.aic"
   "examples/data/json_derive_invalid.aic"
+  "examples/test/derived_generators.aic"
+  "examples/test/derived_generators_invalid.aic"
   "examples/core/trait_method_types.aic"
   "examples/core/trait_default_methods_invalid.aic"
   "examples/core/supertraits_invalid.aic"
@@ -528,6 +530,7 @@ check_fail=(
   "examples/data/generic_map_keys_invalid.aic"
   "examples/data/json_handles_invalid.aic"
   "examples/data/json_derive_invalid.aic"
+  "examples/test/derived_generators_invalid.aic"
   "examples/core/no_share_invalid.aic"
   "examples/core/unknown_attributes_invalid.aic"
   "examples/core/moved_by_call_invalid.aic"
@@ -608,6 +611,7 @@ run_pass=(
   "examples/crypto/pg_scram_auth.aic"
   "examples/crypto/secure_token.aic"
   "examples/test/std_testing_asserts.aic"
+  "examples/test/derived_generators.aic"
   "examples/data/bitwise_protocol.aic"
   "examples/data/binary_protocol.aic"
   "examples/data/buffer_untyped_literals.aic"
@@ -1749,6 +1753,10 @@ grep -q "error: --times needs a value" "$EXAMPLE_ERR"
     python3 -m json.tool "$ARTIFACT_DIR/std_testing_report.json" >/dev/null
     grep -q '"failed": 0' "$ARTIFACT_DIR/std_testing_report.json"
     grep -q '"total": 2' "$ARTIFACT_DIR/std_testing_report.json"
+    "${AIC[@]}" test "examples/test" --filter "derived_generators" --seed 123 --json >"$ARTIFACT_DIR/derived_generators_report.json"
+    python3 -m json.tool "$ARTIFACT_DIR/derived_generators_report.json" >/dev/null
+    grep -q '"failed": 0' "$ARTIFACT_DIR/derived_generators_report.json"
+    grep -q '"total": 3' "$ARTIFACT_DIR/derived_generators_report.json"
     if "${AIC[@]}" test "examples/test" --filter "replay_failure" --seed 777 --json >"$ARTIFACT_DIR/replay_failure_report.json"; then
       echo "expected replay_failure example to fail but passed" >&2
       exit 1

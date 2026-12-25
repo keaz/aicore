@@ -73,6 +73,8 @@ fn prop_generators_cover_all(
 }
 ```
 
+A parameter can have every type with the trait `Arbitrary`: also `Vec`, `Option`, tuples, and a struct or enum with `#[derive(Arbitrary)]`. [Property tests](../std-api/testing.md#property-tests) has the rules.
+
 ## Mock IO tests
 
 ```aic
@@ -100,6 +102,7 @@ cargo run --quiet --bin aic -- test examples/e7/test_framework --json
 cargo run --quiet --bin aic -- test examples/e7/property_framework --seed 123 --json
 cargo run --quiet --bin aic -- test examples/test --seed 123 --json
 cargo run --quiet --bin aic -- test examples/test --filter std_testing --json
+cargo run --quiet --bin aic -- test examples/test --filter derived_generators --seed 123 --json
 ```
 
 ## Run filtered subset
@@ -147,7 +150,7 @@ PY
 
 - JSON mode prints a machine-readable report to stdout.
 - Attribute/property runs also write `test_results.json` to the selected test root.
-- Property failure details include iteration, seed, counterexample, and shrunk input.
+- Property failure details include iteration, seed, counterexample, and shrunk input, for example `iteration=3 seed=.. counterexample={line: Line { name: "kP", count: 7 }} shrunk={line: Line { name: "", count: 5 }} failure=..`.
 - Failing runs emit replay metadata (`replay_id`, artifact path, seed/time/mock profile/trace id) and persist an artifact under `.aic-replay/`.
 - Test runner sets deterministic defaults for tests (`AIC_TEST_SEED`, `AIC_TEST_TIME_MS`) and can run with mocked IO isolation (`AIC_TEST_NO_REAL_IO`, `AIC_TEST_IO_CAPTURE`).
 - In mock isolation mode, accidental real `fs`/`net`/`proc` side effects are rejected with structured diagnostics.

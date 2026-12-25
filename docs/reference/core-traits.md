@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Generics](./generics.md), [Memory and Mutability](./memory.md)
 
-The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. [`#[derive(..)]`](#derive) gives a struct or enum the six traits by its parts, and also the traits [`Serialize` and `Deserialize`](./json.md) of `std.json`. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
+The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. [`#[derive(..)]`](#derive) gives a struct or enum the six traits by its parts, the traits [`Serialize` and `Deserialize`](./json.md) of `std.json`, and [`Arbitrary`](../std-api/testing.md#property-tests) of `std.testing`. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
 
 | Trait | Method | Used by |
 |---|---|---|
@@ -83,15 +83,17 @@ fn main() -> Int effects { io } capabilities { io } {
 | `Display` | For a struct with exactly one field, the text of this field. For an enum without payloads, the name of the variant. For every other type it is `E1360`, because the text for a reader is a decision of the author. |
 | `Clone` | Clones each part. |
 | `Serialize`, `Deserialize` | Write and read the parts as JSON. See [JSON Forms of Types](./json.md). |
+| `Arbitrary` | Makes a value for [property tests](../std-api/testing.md#property-tests): one variant by chance, and then each part. |
 
-- **Only these eight names** (`E1358`). They always mean the traits of `std.traits` and `std.json`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
+- **Only these nine names** (`E1358`). They always mean the traits of `std.traits`, `std.json` and `std.testing`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
 - **Each part needs the trait** (`E1359`). The error is at the name in the derive and shows all fields and payloads without the trait.
 - **Type parameters are no error.** `#[derive(Ord)] struct Pair[T] { a: T, b: T }` gives `Pair[Int]` an order, and `Pair[Float]` none. A bound on `T` is not needed. The use of the trait is checked with the type arguments, and the help names the part (`field 'Pair.a': 'Float64' has no `Ord``). The same holds for a part with an [associated type](./generics.md#associated-types), such as `item: S::Item`: a generic function needs `where S::Item: Ord` to use the order.
 - **An `impl` of a part decides** inside the derived type too, for example an `impl Debug` that hides a password.
 - **Derive or `impl`, not both** (`E1351`), also when the `impl` is for one instance such as `Pair[Int]`.
 - **`Hash` and `Ord` next to an `impl Eq`** are `E1360`: equal values need the same hash, and `cmp` must be `Equal` exactly for them. The derive cannot know which parts the `impl Eq` reads. Write all of them.
-- **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it.
+- **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it or make a new value.
 - **`Serialize` next to an `impl Deserialize`**, or the other way round, is `E1360`: one reads what the other writes. Write both.
+- **`Arbitrary` for a struct with an `invariant`** is `E1360`, because values by chance would break it. It is `E1360` too for a type such as `struct Endless { next: Box[Endless] }`, where each value needs another one first. A `Map`, `Set`, `Deque` or `Bytes` has no `Arbitrary` (`E1359`).
 - **Total functions.** A derived trait is total when the methods of its parts are.
 - **Keys from outside.** A derived `Hash` is protected in a map, and an `impl Hash` is not (see [Maps and Sets](maps-and-sets.md#keys-from-outside)).
 
@@ -278,4 +280,4 @@ The trait is `trait IntoError[E, Target] { fn into_error(self: E) -> Target; }`.
 | `E1262` | `?` on an error of another type, without an `impl IntoError` for the two types. |
 | `E1365` | An `impl IntoError` between two types that are not structs or enums of the program. |
 
-[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules, and [`derive.aic`](../../examples/core/derive.aic) and [`derive_invalid.aic`](../../examples/core/derive_invalid.aic) those of a derive.
+[`box_expression_ast.aic`](../../examples/core/box_expression_ast.aic) uses the traits on a tree. The programs [`core_traits.aic`](../../examples/core/core_traits.aic) and [`core_traits_invalid.aic`](../../examples/core/core_traits_invalid.aic) show the rules, and [`derive.aic`](../../examples/core/derive.aic) and [`derive_invalid.aic`](../../examples/core/derive_invalid.aic) those of a derive. [`derived_generators.aic`](../../examples/test/derived_generators.aic) uses `#[derive(Arbitrary)]` in property tests.

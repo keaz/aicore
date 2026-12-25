@@ -754,7 +754,7 @@ Diagnostics:
 - Property-based test discovery (mode `all`):
   - `#[property]` runs with default deterministic iterations
   - `#[property(iterations = N)]` overrides iteration count per property
-  - supported generated input types: `Int`, `Float`, `Bool`, `String`, `Vec[T]`, `Option[T]`
+  - a parameter can have every type with the trait `Arbitrary` of `std.testing`, also a derived one; see [Property tests](#arbitrary-and-property-tests)
   - failing runs report seed + counterexample and perform shrinking for smaller repro inputs
 - Effect mocking support (mode `all`):
   - `std.io` exposes `MockReader` / `MockWriter` helpers (`mock_reader_from_lines`, `install_mock_reader`, `mock_writer_take`)
@@ -775,6 +775,7 @@ Diagnostics:
   - `examples/test/mock_io.aic`
   - `examples/test/replay_failure.aic`
   - `examples/test/mock_isolation_violation.aic`
+  - `examples/test/derived_generators.aic`
 
 ### Deterministic incremental daemon (AG-T4)
 
@@ -1539,12 +1540,25 @@ User-facing rules: `docs/reference/core-traits.md#derive` and `docs/reference/js
 - **Parser.** `validate_derives` reports `E1358`. It knows only names, so a trait of the program with the name `Ord` does not change what `#[derive(Ord)]` means.
 - **Checker (`src/typecheck/derives.rs`).** `check_struct_derives` and `check_enum_derives` run once for each declaration without another error, in this order: `E1351` (an `impl` of the trait for any instance of the type), `E1360` (`derive_refusal`), `E1359` with all parts that have no trait. `part_gap` sets `trusts_derives`: a part whose type has a derive with an error of its own counts as good, so one wrong field gives one error, and a type parameter counts as good. The use of the type is checked by `core_gap` with its type arguments.
 - **Text (`src/codegen/generator_derives.rs`).** `push_debug_struct` and `push_debug_enum` write the names of the source (`type_names::written`), not the unique ones. `Line(A, B)` and `One(T)` with a tuple for `T` have the same layout; only the declaration (`visible_enum_template`) says whether to write `Line(1, 2)` or `One((1, 2))`. The derived `Display` of an enum is a function of its own (`text_fn` with `CoreTrait::Display`), and that of a struct shows its only field.
-- **JSON.** `Serialize` and `Deserialize` are core traits of the module `std.json` (`CoreTrait::is_json`, `CoreTrait::module`). `Deserialize` has no receiver: `T::from_json(v)` becomes a call of `aic_json_from_value::[T](v)` (`rewrite_from_json_call`), and `member_by_rule` (`src/typecheck/associated.rs`) finds a function of a core trait that a type has without an `impl`.
+- **JSON.** `Serialize` and `Deserialize` are core traits of the module `std.json` (`CoreTrait::is_json`, `CoreTrait::module`). `Deserialize` has no receiver: `T::from_json(v)` becomes a call of `aic_json_from_value::[T](v)` (`CoreTrait::maker`, `rewrite_maker_call`), and `member_by_rule` (`src/typecheck/associated.rs`) finds a function of a core trait that a type has without an `impl`.
 - **Two questions, one rule.** `core_gap` answers both. The traits ask whether each part has the trait. `encode`, `decode_with` and `schema` set `CoreNeeds::by_form`, so a struct or enum counts by its parts without a derive (`src/typecheck/json_types.rs`, `E1319`). `json_refusal` has the reasons that both share: keys of a map, `Set` and `Deque`, handles, functions, and an `impl` of only one of the two traits.
 - **Code (`src/codegen/generator_json_write.rs`, `generator_json_read.rs`, `generator_json_schema.rs`).** One function per type writes into one text buffer, or reads a part of the checked text into a slot. The functions return a code in the order of `JsonError`, and `HAS_ERROR` (8) means that the slot `%error` has the value. Each function has one exit, `finish:`, which releases what it owns, so everything that `cleanup` reads must be set before the first step that can fail. The slot starts as zeros and is a value at each moment. `arm_drop_flags_fn` sets the drop flags after the last step, so `drop` never runs for a value that the program did not get. A new variant of `JsonError` needs a code in `src/codegen/runtime/part05.c`.
 - **Depth.** `aic_rt_json_enter` counts the functions of types that contain themselves and of types with an `impl`, which protects the stack. The exact limit is that of the validator of the text.
 
 Verification: `tests/json_types_tests.rs` (the form of each type in both directions, depth, `drop`, panics), `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic`, `examples/core/derive_invalid.aic`, `examples/data/json_derive.aic` and `examples/data/json_derive_invalid.aic`.
+
+### `Arbitrary` and property tests
+
+User-facing rules: `docs/std-api/testing.md#property-tests`.
+
+- **The program makes the values.** A `Gen` hands out choices, which are numbers (`UInt64`), and records them. `Arbitrary` turns them into a value. `aic test` (`src/property_test_runner.rs`) knows no types: it only sends a seed or a list of choices (`AIC_PROP_SOURCE`, read by `gen_from_text`). The generated `main` calls `testing.Arbitrary::arbitrary::[T](&mut gen)` for each parameter.
+- **`Arbitrary` is a core trait** of the module `std.testing` without a receiver. `T::arbitrary(gen)` becomes `aic_arbitrary_value::[T](gen)`, whose intrinsic the code generator fills in for each type (`src/codegen/generator_arbitrary.rs`). The functions `aic_arbitrary_*` of `std/testing.aic` make numbers, texts and lists; the generated ones only put structs, tuples, enums and boxes together. An `impl` of the program goes first (`core_impl`).
+- **0 is the simplest choice.** Everything depends on this rule. After the end of a list, and after 2000 random choices, every choice is 0. So variant 0 has to end: `steps_to_make` sorts the variants by the number of enums that a value needs at least, and `can_be_made` (`src/typecheck/derives.rs`) refuses a type without such a value (`E1360`). In a value of a recursive type, `Gen.depth` makes lists shorter, and from depth 5 on only the variants with the fewest steps are left. `is_a_level` says which types count: the enums of the program and not their payloads, boxes and `Option`s.
+- **Shrinking.** After a failure the program runs once more with `AIC_PROP_VALUES`. It prints its choices and the texts of the values (`property_choices`, `property_value`), and does not call the property. `aic_rt_test_report` writes them, because the test isolation drops all other output. `Shrinker` then deletes blocks of choices and does a binary search for each number. When that finds nothing more, it sets blocks to 0, for numbers that have to change together. `MAX_SHRINK_RUNS` (2000) limits the runs of the property; too low a limit gives a longer counterexample for some seeds. A list counts only when the generators work with it, and the choices that the program printed replace it, because a shorter list can lead to other parts.
+- **A new generator in `std`** must ask `aic_gen_int_in` or `aic_gen_one_more` for each decision. A list asks "one more item?" before each item and not for its length first, so that deleting two choices next to each other deletes one item.
+- **Contracts of `std`.** `Gen::int_in` and `Gen::pick` are the first functions of `std` with `requires`. `verify_static_with_context` leaves out the notes `E4003` and `E4005` for modules of `std`, which would come with each program that imports `std.testing`.
+
+Verification: the unit tests in `src/property_test_runner.rs` (the shrinker without a program, properties with all kinds of types), `tests/arbitrary_tests.rs` (values, order, depth, `drop`, panics, errors). Examples: `examples/test/derived_generators.aic` and `examples/test/derived_generators_invalid.aic`.
 
 ## Generic Maps (TRAIT-T7, #483)
 

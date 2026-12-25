@@ -1,6 +1,7 @@
-# Test assertions (`std.testing`)
+# Tests (`std.testing`)
 
-`std.testing` provides assertions for tests. A failed assertion panics
+`std.testing` provides assertions for tests, and the values for
+[property tests](#property-tests). A failed assertion panics
 (`effects { panic }`) with a structured report.
 
 ```aic fragment
@@ -69,6 +70,99 @@ A test file that does not import `std.testing` keeps the older behaviour: the
 runner renames `assert`, `assert_eq` and `assert_ne` calls to built-in helpers
 that report only `assert_eq failed: left != right`, and the file fails a plain
 `aic check` with `E1218`.
+
+## Property tests
+
+`aic test` runs a function with `#[property]` many times (100, or `#[property(iterations = N)]`), each time with other arguments. A parameter can have every type with the trait `Arbitrary`:
+
+```aic
+import std.iterator;
+import std.testing;
+
+#[derive(Debug, Arbitrary)]
+enum Size { Small, Large }
+
+#[derive(Debug, Arbitrary)]
+struct Parcel { size: Size, weight: UInt8, labels: Vec[String] }
+
+fn price(parcel: Parcel) -> Int {
+    let base = match parcel.size { Small => 5, Large => 9 };
+    base + (parcel.weight as Int) / 10
+}
+
+#[property]
+fn prop_more_parcels_cost_more(parcels: Vec[Parcel], one: Parcel) -> () effects { panic } {
+    let mut sum = 0;
+    for parcel in parcels { sum += price(parcel); };
+    assert(sum + price(one) > sum);
+}
+```
+
+| Type | Values |
+|---|---|
+| `Int` and all signed integers | -100 to 100 |
+| unsigned integers | 0 to 100 |
+| `Float`, `Float32` | fractions from -10000 to 10000, never NaN or infinite |
+| `Bool`, `()` | all |
+| `Char` | the 95 printable characters of ASCII |
+| `String` | up to 12 of these characters |
+| `Vec[T]` | up to 8 items |
+| `Option[T]`, `Result[T, E]` | each variant |
+| tuples, `Box[T]` | by the parts |
+| a struct or enum | `#[derive(Arbitrary)]`, or an `impl` |
+
+A `Map`, `Set`, `Deque`, `Bytes`, function, reference or handle has no `Arbitrary`. Take a `Vec` and make the value from it: `fn prop(entries: Vec[(String, Int)])`. `aic test` reports a parameter without `Arbitrary` as `E1258`.
+
+### Own generators
+
+Write an `impl` when a type allows only some values, or when a test needs other ones. A `Gen` makes the choices:
+
+| Method | Result |
+|---|---|
+| `gen.int_in(low, high)` | a number from `low` to `high`, with both ends; a wide range gives small numbers and its ends more often |
+| `gen.pick(count)` | a number from 0 to `count - 1` |
+| `gen.bool()` | `false` or `true` |
+
+`T::arbitrary(gen)` makes a part. For a type with type arguments, write `Arbitrary::arbitrary::[Vec[Int]](gen)`.
+
+```aic
+import std.testing;
+
+#[derive(Debug)]
+struct Range { low: Int, high: Int } invariant low <= high
+
+impl Arbitrary[Range] {
+    fn arbitrary(gen: RefMut[Gen]) -> Range {
+        let low = Int::arbitrary(gen);
+        Range { low: low, high: low + gen.int_in(0, 50) }
+    }
+}
+```
+
+- A struct with an `invariant` needs such an `impl`. A derive is `E1360`.
+- 0 is the simplest choice. Give the simplest way the number 0: `match gen.pick(3) { 0 => .., 1 => .., _ => .. }`. In the generator of a recursive type, the way 0 has to end, because after 2000 choices all others are 0. For a derive, the simplest variant is the one that needs the fewest other enums, and the first of these in the declaration. The values of a recursive type with a derive have at most five levels.
+- A generator should decide everything with its `gen`, so that the same choices give the same value again.
+- `requires` protects both methods: `gen.int_in(5, 1)` is `E4006`.
+
+`seeded_gen(seed)` gives a `Gen` to code that runs without `aic test`.
+
+### A failing property
+
+`aic test` looks for a simpler counterexample. It runs the property again with fewer and smaller choices, up to 2000 times. So the `shrunk` values have the shortest lists and the smallest numbers that it found, for each type, and they still keep what the generator promises:
+
+```text
+iteration=3 seed=5164 counterexample={parcel: Parcel { size: Large, weight: 88, labels: ["k#", "9"] }} shrunk={parcel: Parcel { size: Small, weight: 51, labels: [] }} failure=status=1 ..
+```
+
+- The values are `debug()` texts. A type without `Debug` is shown as `<Parcel>`, so derive both traits.
+- `--seed N` makes a run with the same arguments again.
+- `gen_from_text`, `property_choices` and `property_value` are the functions of `std.testing` that `aic test` uses for this.
+
+A generator that panics fails the property too, and the report has no values then.
+
+The derive and the parameters of a property need no import. An `impl Arbitrary` needs `import std.testing;`.
+
+A complete example is `examples/test/derived_generators.aic`. `examples/test/derived_generators_invalid.aic` shows the errors.
 
 ## Example
 
