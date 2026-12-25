@@ -359,6 +359,9 @@ fn a_contract_runs_no_drop_with_effects() {
         fn f(l: Lease) -> Int requires count([l, make(1)]) > 0 { l.id } // a value that nothing keeps goes away
         fn f(n: Int) -> Int effects { io } capabilities { io } requires make(n).id > 0 { n } // a value that nothing keeps goes away
         struct Seat { n: Int } invariant make(n).id > 0 // a value that nothing keeps goes away
+        type Seat = Int where make(self).id > 0; // a value that nothing keeps goes away
+        newtype Seat = Int where Lease { id: self }.id > 0; // a value that nothing keeps goes away
+        type Seat = Int where Quiet { id: self }.id > 0;
         fn f(n: Int) -> () { let mut i = 0; while i < n invariant make(i).id >= 0 { i += 1; } } // a value that nothing keeps goes away
         fn f(n: Int) -> () { let mut i = 0; while i < n decreases make(n).id - i { i += 1; } } // a value that nothing keeps goes away
         fn f(n: Int) -> Int decreases make(n).id { if n <= 0 { 0 } else { f(n - 1) } } // a value that nothing keeps goes away

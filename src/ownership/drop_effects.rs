@@ -183,7 +183,10 @@ pub fn drop_effects(
             continue;
         }
         let walked = search.walk(info);
-        if !walked.points.is_empty() {
+        // Only the condition is in `Port::try_new`, which nobody can give a clause. The
+        // error of the condition has the place.
+        let is_try_new = crate::ir_builder::is_generated_try_new(info.func, program);
+        if !walked.points.is_empty() && !is_try_new {
             found.functions.insert(*symbol, listed(walked.points));
         }
         if !walked.closures.is_empty() {
