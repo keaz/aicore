@@ -961,7 +961,7 @@ Semantic comparisons include:
 - function signature components: generics, params, return type
 - effect-set changes
 - contract changes (`requires`, `ensures`)
-- structs with their fields and invariants, enums with their variants, and type aliases
+- structs with their fields and invariants, newtypes and refinement types with the values that their conditions allow, enums with their variants, and type aliases
 - methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/aic-diff.md#output-model)
 
 Check mode behavior:

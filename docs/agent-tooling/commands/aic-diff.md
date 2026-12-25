@@ -53,7 +53,7 @@ Common `changes[].kind` values:
 - `type_added`, `type_removed`, `type_changed`: an associated type
 - `trait_added`, `trait_removed`, `supertraits_changed`
 - `impl_added`, `impl_removed`: the `impl` of a trait, also a derived one
-- `struct_added`, `struct_removed`, `shape_changed` (for example from a tuple struct to a newtype), `invariant_changed` (also the condition of a refinement type)
+- `struct_added`, `struct_removed`, `shape_changed` (for example from a tuple struct to a newtype), `invariant_changed` (also the condition after `where` of a newtype or a refinement type)
 - `field_added`, `field_removed`, `field_type_changed`, `field_default_changed`
 - `enum_added`, `enum_removed`, `variant_added`, `variant_removed`, `variant_changed`
 - `alias_added`, `alias_removed`, `alias_type_changed`
@@ -103,7 +103,13 @@ Contract-classification detail values:
 - `constant_type_changed`, `type_changed`, `supertraits_changed`: breaking
 - `trait_removed`, `impl_removed`: breaking
 - `trait_added`, `impl_added`: non-breaking
-- `struct_removed`, `enum_removed`, `alias_removed`, `alias_type_changed`, `shape_changed`, `invariant_changed`: breaking
+- `struct_removed`, `enum_removed`, `alias_removed`, `alias_type_changed`, `shape_changed`, `invariant_changed`: breaking, except for `same_values` below
+- `invariant_changed`: `detail.classification` compares what the old and the new condition allow
+  - `allows_less`: breaking for the code that makes values. An alias that gets a condition is this too
+  - `allows_more`: breaking for the code that relies on the condition
+  - `allows_others`: breaking for both
+  - `same_values`: non-breaking, only the text is different
+  - `condition_changed`: breaking, because the values are not known. They are known when the condition of a newtype or a refinement type compares `self`, a number, a `Char` or a `Bool`, with constants of the same file. Then a new value of such a constant is a change too
 - `struct_added`, `enum_added`, `alias_added`: non-breaking
 - `field_type_changed`, `field_removed`: breaking, except for a private field of a struct that other modules can name, because they cannot use the field
 - `field_added`: breaking, because a pattern such as `Point { x, y }` needs the new field, and a literal too when it has no default value. Non-breaking when the old struct has a private field, because then no other module writes such a pattern or a literal

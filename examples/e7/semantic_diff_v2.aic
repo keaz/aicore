@@ -18,6 +18,10 @@ fn parse_number(text: String) -> Result[Int, String] {
 
 const LIMIT: Int = 20;
 
+type Port = Int where 1024 <= self && self <= 65535;
+
+type Share = Int where 0 <= self && self < 101;
+
 trait Shape[T] {
     type Unit;
     fn area(self: T) -> Int;

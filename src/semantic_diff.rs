@@ -11,6 +11,7 @@ use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
 
+mod conditions;
 mod members;
 mod types;
 
@@ -140,6 +141,7 @@ fn collect_declarations_recursive(
         .map(|module| module.path.join("."))
         .unwrap_or_else(|| "<root>".to_string());
 
+    let values = conditions::allowed_values(&program);
     for item in program.items {
         match item {
             ast::Item::Function(function) => {
@@ -171,7 +173,7 @@ fn collect_declarations_recursive(
             ast::Item::Trait(def) => declarations.add_trait(&module, &def),
             ast::Item::Impl(def) => declarations.add_impl(&module, &def),
             ast::Item::Struct(def) => {
-                declarations.add_struct(&module, &def);
+                declarations.add_struct(&module, &def, &values);
                 declarations.add_derives(&module, &def.name, &def.attrs);
             }
             ast::Item::Enum(def) => {

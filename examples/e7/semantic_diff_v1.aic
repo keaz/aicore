@@ -10,6 +10,10 @@ fn unchanged() -> Int {
 
 const LIMIT: Int = 10;
 
+type Port = Int where 0 < self && self <= 65535;
+
+type Share = Int where self >= 0 && self <= 100;
+
 trait Shape[T] {
     fn area(self: T) -> Int;
 }

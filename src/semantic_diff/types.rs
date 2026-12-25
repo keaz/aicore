@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+use super::conditions::Invariant;
 use super::{render_expr, render_generic_param, render_type, Declarations, SemanticChange};
 use crate::ast::{self, StructShape, Visibility};
+use crate::condition_ranges::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TypeItem {
@@ -24,7 +26,7 @@ enum Body {
         /// How the program makes a value.
         shape: &'static str,
         fields: Fields,
-        invariant: Option<String>,
+        invariant: Invariant,
     },
     Enum(BTreeMap<String, Variant>),
 }
@@ -78,6 +80,13 @@ impl TypeItem {
         }
     }
 
+    /// Whether a change from one to the other is a change of parts, and not a new type.
+    fn is_like(&self, other: &Self) -> bool {
+        self.kind() == other.kind()
+            || as_struct(&self.body, &other.body).is_some()
+            || as_struct(&other.body, &self.body).is_some()
+    }
+
     fn payload(&self) -> Value {
         let mut payload = json!({
             "visibility": visibility_name(self.visibility),
@@ -96,7 +105,7 @@ impl TypeItem {
             } => {
                 payload["shape"] = json!(shape);
                 payload["fields"] = json!(field_payloads(fields));
-                payload["invariant"] = json!(invariant);
+                payload["invariant"] = json!(invariant.text);
             }
         }
         payload
@@ -104,7 +113,13 @@ impl TypeItem {
 }
 
 impl Declarations {
-    pub(super) fn add_struct(&mut self, module: &str, def: &ast::StructDef) {
+    /// `values` are those of [`super::conditions::allowed_values`].
+    pub(super) fn add_struct(
+        &mut self,
+        module: &str,
+        def: &ast::StructDef,
+        values: &BTreeMap<String, Vec<Range>>,
+    ) {
         let fields = def.fields.iter().map(|field| {
             let field_of = Field {
                 visibility: field.visibility,
@@ -122,7 +137,10 @@ impl Declarations {
                 StructShape::Refined => "refinement",
             },
             fields: fields.collect(),
-            invariant: def.invariant.as_ref().map(render_expr),
+            invariant: Invariant {
+                text: def.invariant.as_ref().map(render_expr),
+                values: values.get(&def.name).cloned(),
+            },
         };
         self.add_type(module, &def.name, def.visibility, &def.generics, body);
     }
@@ -138,7 +156,8 @@ impl Declarations {
 
     pub(super) fn add_alias(&mut self, module: &str, name: &str, alias: &ast::Function) {
         let body = Body::Alias(render_type(&alias.ret_type));
-        self.add_type(module, name, alias.visibility, &alias.generics, body);
+        // It has no visibility: each module that sees this one can name it.
+        self.add_type(module, name, Visibility::Public, &alias.generics, body);
     }
 
     /// The parser puts the fields of `Circle { r: Int }` into a struct of their own. This
@@ -193,6 +212,35 @@ impl Declarations {
     }
 }
 
+/// A type alias is a type with a condition that allows each value, when the other version is
+/// a newtype or a refinement type.
+fn as_struct(body: &Body, other: &Body) -> Option<Body> {
+    let Body::Struct { shape, .. } = other else {
+        return None;
+    };
+    let shape = match *shape {
+        "refinement" => "refinement",
+        "newtype" => "alias",
+        _ => return None,
+    };
+    let Body::Alias(ty) = body else {
+        return None;
+    };
+    let field = Field {
+        visibility: Visibility::Public,
+        ty: ty.clone(),
+        default: None,
+    };
+    Some(Body::Struct {
+        shape,
+        fields: BTreeMap::from([("0".to_string(), field)]),
+        invariant: Invariant {
+            text: None,
+            values: None,
+        },
+    })
+}
+
 fn visibility_name(visibility: Visibility) -> &'static str {
     match visibility {
         Visibility::Private => "private",
@@ -221,7 +269,7 @@ pub(super) fn type_changes(old: &Declarations, new: &Declarations) -> Vec<Semant
             changes: &mut changes,
         };
         match (old.types.get(&key), new.types.get(&key)) {
-            (Some(before), Some(after)) if before.kind() == after.kind() => {
+            (Some(before), Some(after)) if before.is_like(after) => {
                 found.compare_types(name, before, after);
             }
             (before, after) => {
@@ -282,7 +330,13 @@ impl Found<'_> {
         self.compare_visibility(name, old.visibility, new.visibility);
         let (before, after) = (json!(old.generics), json!(new.generics));
         self.compare("generics_changed", name, true, before, after);
-        match (&old.body, &new.body) {
+        let old_body = as_struct(&old.body, &new.body);
+        let new_body = as_struct(&new.body, &old.body);
+        let (old_body, new_body) = (
+            old_body.as_ref().unwrap_or(&old.body),
+            new_body.as_ref().unwrap_or(&new.body),
+        );
+        match (old_body, new_body) {
             (Body::Alias(before), Body::Alias(after)) => {
                 self.compare(
                     "alias_type_changed",
@@ -308,8 +362,16 @@ impl Found<'_> {
                 self.compare("shape_changed", name, true, json!(before), json!(after));
                 // The code that makes a value has to fulfill it, and the code that reads
                 // one can count on it.
-                let (before, after) = (json!(old_invariant), json!(new_invariant));
-                self.compare("invariant_changed", name, true, before, after);
+                if let Some((breaking, classification)) = old_invariant.change(new_invariant) {
+                    let (before, after) = (json!(old_invariant.text), json!(new_invariant.text));
+                    let kind = "invariant_changed";
+                    self.push(kind, name, breaking, Some(before), Some(after));
+                    let change = self
+                        .changes
+                        .last_mut()
+                        .expect("the change of the invariant");
+                    change.detail = Some(json!({ "classification": classification }));
+                }
                 let is_private = reach(old.visibility) == 0;
                 self.compare_fields(name, is_private, old_fields, new_fields);
             }
@@ -475,6 +537,84 @@ enum Less { One }
                 ("field_removed", "Shape::Square.name", true),
                 ("field_type_changed", "Shape::Square.side", true),
             ],
+        );
+    }
+
+    /// The changes with the classification of a condition.
+    fn assert_type_changes(old: &str, new: &str, expected: &[(&str, &str, &str, bool)]) {
+        let report = diff(old, new);
+        let changes = report.changes.iter();
+        let changes = changes.filter(|it| !it.kind.starts_with("constant_"));
+        let found: Vec<_> = changes
+            .map(|it| {
+                let detail = it.detail.as_ref().map(|it| &it["classification"]);
+                let detail = detail.and_then(|it| it.as_str()).unwrap_or_default();
+                let item = it.item.as_deref().unwrap_or_default();
+                (it.kind.as_str(), item, detail, it.breaking)
+            })
+            .collect();
+        assert_eq!(found, expected, "{old} and {new}");
+    }
+
+    #[test]
+    fn a_condition_is_compared_by_the_values_that_it_allows() {
+        let condition = |old: &str, new: &str, classification: &str, breaking: bool| {
+            let whole = |condition: &str| format!("type Port = Int where {condition};");
+            let expected = [("invariant_changed", "Port", classification, breaking)];
+            assert_type_changes(&whole(old), &whole(new), &expected);
+        };
+        condition("self > 0", "1 <= self", "same_values", false);
+        condition("self > 0", "self > 0 && self < 9", "allows_less", true);
+        condition("self != 0", "true", "allows_more", true);
+        condition("self > 0", "self < 0", "allows_others", true);
+        condition(
+            "self % 2 == 0",
+            "2 * (self / 2) == self",
+            "condition_changed",
+            true,
+        );
+        assert_type_changes(
+            "type Port = Float where self >= 0.0;",
+            "type Port = Float where !(self < 0.0);",
+            &[("invariant_changed", "Port", "condition_changed", true)],
+        );
+        // The value of a constant changes the condition too.
+        let with_constant = |value: &str| {
+            format!("const TOP: Int = {value};\ntype Port = Int where 0 < self && self <= TOP;")
+        };
+        assert_type_changes(
+            &with_constant("65535"),
+            &with_constant("1 << 10"),
+            &[("invariant_changed", "Port", "allows_less", true)],
+        );
+        assert_type_changes(&with_constant("8"), &with_constant("4 + 4"), &[]);
+    }
+
+    #[test]
+    fn an_alias_that_gets_a_condition_is_no_new_type() {
+        let less = ("invariant_changed", "Port", "allows_less", true);
+        let more = ("invariant_changed", "Port", "allows_more", true);
+        let plain = "type Port = Int;";
+        let refined = "type Port = Int where self > 0;";
+        assert_type_changes(plain, refined, &[less]);
+        assert_type_changes(refined, plain, &[more]);
+        assert_type_changes(
+            "newtype Port = Int where self > 0;",
+            "newtype Port = Int;",
+            &[more],
+        );
+        let of_field = ("field_type_changed", "Port.0", "", true);
+        assert_type_changes(
+            plain,
+            "type Port = UInt16 where self > 0;",
+            &[less, of_field],
+        );
+        let shape = ("shape_changed", "Port", "", true);
+        assert_type_changes(plain, "pub newtype Port = pub Int;", &[shape]);
+        assert_type_changes(
+            "pub newtype Port = pub Int where self > 0;",
+            refined,
+            &[shape],
         );
     }
 
