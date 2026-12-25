@@ -56,7 +56,7 @@ pub(super) fn without_old(expr: &ir::Expr) -> &ir::Expr {
 }
 
 /// Calls `f` for `expr` and each expression in it, in the order of the source.
-fn visit<'e>(expr: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
+pub(crate) fn visit<'e>(expr: &'e ir::Expr, f: &mut dyn FnMut(&'e ir::Expr)) {
     f(expr);
     for_each_child(expr, &mut |child| match child {
         Child::Expr(expr) => visit(expr, f),
@@ -121,11 +121,11 @@ pub(super) fn take_old_values(clause: &mut ir::Expr) -> Vec<ir::Stmt> {
 }
 
 /// What is wrong with an old value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum Misuse<'e> {
-    /// It uses this name, which gets its value later: `result`, or a name that the
-    /// clause binds.
-    LaterName(&'e str),
+    /// It uses `name`, which gets its value later: `result`, or a name that the
+    /// clause binds. `value` is all of the old value.
+    LaterName { name: &'e str, value: &'e ir::Expr },
     /// It has another old value in it.
     Nested,
 }
@@ -144,7 +144,10 @@ pub(crate) fn misuses(clause: &ir::Expr) -> Vec<(&ir::Expr, Misuse<'_>)> {
         }
         let later = uses.into_iter().filter(is_later);
         found.extend(later.filter_map(|expr| match &expr.kind {
-            ir::ExprKind::Var(name) => Some((expr, Misuse::LaterName(name))),
+            ir::ExprKind::Var(name) => {
+                let value = old.value;
+                Some((expr, Misuse::LaterName { name, value }))
+            }
             _ => None,
         }));
     }

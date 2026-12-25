@@ -3848,7 +3848,7 @@ impl<'a> Checker<'a> {
                 );
             }
             self.check_contract_changes(ensures, &names, errors);
-            self.check_old_values(ensures);
+            self.check_old_values(ensures, &names);
         }
 
         let mut body_ctx = ExprContext {
