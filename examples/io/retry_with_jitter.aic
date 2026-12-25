@@ -31,7 +31,8 @@ fn main() -> Int effects { io, time, rand } capabilities { io, time, rand  } {
     };
 
     let retried = run_retry_int(config, | | -> Result[Int, String] { connect_flaky() });
-    let timed = with_timeout(30, | | -> Int {
+    // Far more than the 5 ms of the sleep: on a busy computer it can take much longer.
+    let timed = with_timeout(10000, | | -> Int {
         sleep_ms(5);
         7
     });
