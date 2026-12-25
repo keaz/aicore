@@ -114,11 +114,7 @@ fn f(x: Bool, allow: Bool) -> Int {
 }
 ```
 
-Backend note:
-
-- LLVM backend currently rejects guarded match lowering with `E5023`.
-- `aic check` supports guard typing/exhaustiveness analysis.
-- Guarded matches are still type-checked even when backend lowering is unavailable.
+A guard that is `false` goes on with the next arm. `aic build` compiles guards in every `match`. See [Pattern Matching](reference/pattern-matching.md) for the details.
 
 ## Diagnostics You Will See Often
 
@@ -127,7 +123,7 @@ Backend note:
 - `E1260-E1262`: invalid Result propagation (`?`)
 - `E1263-E1269`: borrow/mutability/assignment discipline
 - `E1270-E1272`: guard/or-pattern correctness
-- `E5023`: backstop when the backend cannot evaluate a `const` initializer after a clean check (guarded matches are lowered; see [Pattern Matching](reference/pattern-matching.md))
+- `E5023`: backstop when the backend cannot evaluate a `const` initializer after a clean check
 
 ## Implementation Map
 

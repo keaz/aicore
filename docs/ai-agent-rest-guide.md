@@ -108,7 +108,6 @@ Follow this sequence for every REST issue:
 | `E2005` | Transitive effect missing in caller chain | Propagate effect declaration to calling boundaries |
 | `E1248` | Non-exhaustive `Result` match for REST parse/network results | Cover both `Ok` and `Err` branches explicitly |
 | `E1270` | Match guard is non-boolean | Ensure guard expression has `Bool` type |
-| `E5023` | Guarded match reached backend lowering path | Hoist guard logic outside `match` in codegen-targeted flows |
 
 ## 6. Runnable REST Example Set
 

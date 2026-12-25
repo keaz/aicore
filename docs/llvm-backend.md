@@ -159,7 +159,7 @@ Built-in templates are included:
 Match lowering notes:
 
 - Bool/enum `match` supports top-level or-pattern alternatives (`p1 | p2`).
-- Guarded arms (`pattern if cond => ...`) are currently frontend-only; backend emits `E5023`.
+- A guarded arm (`pattern if cond => ...`) tests its guard after its pattern, and goes on with the next arm when the guard is `false`.
 
 ## Generic Monomorphization (E5-T3)
 
