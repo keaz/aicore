@@ -62,7 +62,9 @@
         "trait",
         "impl",
         "module",
-        "effect"
+        "effect",
+        "type",
+        "const"
       ]
     },
     "location": {

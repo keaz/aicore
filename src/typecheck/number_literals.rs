@@ -25,7 +25,7 @@ impl Checker<'_> {
 
     /// `ty`, when it can say the type of a literal next to a value of this type.
     pub(super) fn literal_context(&self, ty: &str) -> Option<String> {
-        let ty = self.normalize_type(ty);
+        let ty = self.normalize_type(&self.base_or_self(ty));
         let is_number = parse_integer_kind(&ty).is_some() || parse_float_kind(&ty).is_some();
         // `Some(3) == o` and `[(1, 2.5), pair]`
         let has_parts = ty.contains('[') && !contains_unresolved_type(&ty);
@@ -73,7 +73,11 @@ impl Checker<'_> {
                 return Some(expected);
             }
         }
-        if !args.first()?.has_untyped_number() {
+        // A number is no value of a refinement type: `[port, 3]` has the type of the values
+        // inside, like `[3, port]`.
+        let can_widen =
+            self.refinements.are_used && args.iter().any(|arg| arg.has_untyped_number());
+        if !args.first()?.has_untyped_number() && !can_widen {
             return None;
         }
         let typed = args.iter().find(|arg| !arg.has_untyped_number())?;

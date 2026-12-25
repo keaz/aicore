@@ -123,7 +123,7 @@ Stable `context` flags include:
 Stable `query` flags include:
 
 - `--project <path>` (project root used for deterministic workspace symbol indexing)
-- `--kind <kind>` (`function|struct|enum|variant|trait|impl|module|effect`)
+- `--kind <kind>` (`function|struct|enum|variant|trait|impl|module|effect|type|const`)
 - `--name <pattern>` (exact or wildcard symbol-name filter)
 - `--module <pattern>` (exact or wildcard module-name filter)
 - `--effects <effect[,effect...]>` (comma-delimited effect filter; all listed effects must be present; `db` also finds an effect with a path, such as `storage.db`)

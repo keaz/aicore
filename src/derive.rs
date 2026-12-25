@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{struct_variant_payload_name, Attribute, AttributeArg, AttributeValueKind};
+use crate::ast::{
+    struct_variant_payload_name, Attribute, AttributeArg, AttributeValueKind, StructShape,
+};
 use crate::core_traits::CoreTrait;
 use crate::ir;
 use crate::span::Span;
@@ -39,7 +41,16 @@ pub fn core_traits(attrs: &[Attribute]) -> impl Iterator<Item = (CoreTrait, Span
     names(attrs).filter_map(|(name, span)| Some((CoreTrait::from_name(name)?, span)))
 }
 
-/// The derived core traits of the structs and enums of a program.
+/// Whether a refinement type (`type Port = Int where ..`) has the trait when its base
+/// has it. A value of the base can break the condition, so a function that makes values
+/// from nothing is not one of the type.
+pub fn is_of_base(core: CoreTrait) -> bool {
+    core != CoreTrait::Arbitrary
+}
+
+/// The derived core traits of the structs and enums of a program. A refinement type
+/// counts as one that derives the traits of its base; the type checker knows which of
+/// them the base has.
 #[derive(Debug, Clone, Default)]
 pub struct Derives(BTreeMap<String, BTreeSet<CoreTrait>>);
 
@@ -52,7 +63,10 @@ impl Derives {
                 ir::Item::Enum(def) => (&def.name, &def.attrs),
                 _ => continue,
             };
-            let traits: BTreeSet<_> = core_traits(attrs).map(|(core, _)| core).collect();
+            let mut traits: BTreeSet<_> = core_traits(attrs).map(|(core, _)| core).collect();
+            if matches!(item, ir::Item::Struct(def) if def.shape == StructShape::Refined) {
+                traits.extend(CoreTrait::ALL.into_iter().filter(|core| is_of_base(*core)));
+            }
             if traits.is_empty() {
                 continue;
             }

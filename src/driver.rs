@@ -559,6 +559,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     apply_expr_rewrites(ir, &checked.expr_rewrites, &element_places);
     apply_reference_assignments(ir, &checked.reference_assignments);
     apply_dereferences(ir, &checked.dereferences);
+    apply_refinement_reads(ir, &checked.refinement_reads);
     for item in &mut ir.items {
         if let ir::Item::Struct(strukt) = item {
             let fields = strukt
@@ -567,7 +568,7 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
                 .map(|f| f.name.clone())
                 .collect::<Vec<_>>();
             if let Some(invariant) = strukt.invariant.as_mut() {
-                ir::resolve_invariant_self(invariant, &fields);
+                ir::resolve_invariant_self(invariant, strukt.shape, &fields);
             }
         }
     }
@@ -1259,6 +1260,33 @@ fn apply_dereferences(program: &mut ir::Program, dereferences: &BTreeMap<ir::Nod
             *expr = place;
             inside = None;
         }
+    });
+}
+
+/// Writes `port.0` where the program uses the value inside of a refinement type,
+/// see `TypecheckOutput::refinement_reads`.
+fn apply_refinement_reads(program: &mut ir::Program, reads: &BTreeMap<ir::NodeId, ir::NodeId>) {
+    if reads.is_empty() {
+        return;
+    }
+    // The value in the access that was written last: the walk visits it next.
+    let mut inside = None;
+    ir::visit_exprs_mut(program, &mut |expr| {
+        let written = inside.take() == Some(expr.node);
+        let Some(node) = reads.get(&expr.node).filter(|_| !written) else {
+            return;
+        };
+        inside = Some(expr.node);
+        let value = ir::Expr {
+            node: expr.node,
+            kind: std::mem::replace(&mut expr.kind, ir::ExprKind::Unit),
+            span: expr.span,
+        };
+        expr.node = *node;
+        expr.kind = ir::ExprKind::FieldAccess {
+            base: Box::new(value),
+            field: "0".to_string(),
+        };
     });
 }
 

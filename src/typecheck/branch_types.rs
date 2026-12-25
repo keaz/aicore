@@ -5,6 +5,7 @@
 //! way a value becomes a `dyn Trait` value where one is expected.
 //! A function with fewer effects stands in for one with more.
 //! `break None` in one path gets its type from `break Some(n)` in another.
+//! A value of a refinement type becomes one of its base (see `refinements.rs`).
 
 use super::*;
 
@@ -20,6 +21,22 @@ impl Checker<'_> {
         self.dyn_type_of_paths(paths, expected_ty)
             .or_else(|| self.integer_type_of_paths(paths, expected_ty))
             .or_else(|| self.function_type_of_paths(paths, expected_ty))
+            .or_else(|| self.base_type_of_paths(paths, expected_ty))
+    }
+
+    /// The type of `paths` that have different types, when one of them is a refinement
+    /// type: the one that fits the values inside.
+    fn base_type_of_paths(&self, paths: &[&str], expected_ty: Option<&str>) -> Option<String> {
+        let is_one_type = paths.windows(2).all(|pair| pair[0] == pair[1]);
+        if is_one_type || !paths.iter().any(|ty| self.refined_base(ty).is_some()) {
+            return None;
+        }
+        let bases: Vec<_> = paths.iter().map(|ty| self.base_or_self(ty)).collect();
+        if bases.windows(2).all(|pair| pair[0] == pair[1]) {
+            return bases.into_iter().next();
+        }
+        let bases: Vec<_> = bases.iter().map(String::as_str).collect();
+        self.integer_type_of_paths(&bases, expected_ty)
     }
 
     /// The function type that fits all `paths`: the expected one, or the one with the

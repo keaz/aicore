@@ -7,8 +7,20 @@ use crate::docgen::render_expr;
 use crate::ir;
 use crate::quantifiers::quantifier;
 
+/// `text` about the clause of a type, as its declaration writes it: in the condition of a
+/// type with one value, `self` is the value.
+pub(crate) fn in_type(def: &ir::StructDef, text: String) -> String {
+    match def.shape.is_one_value() {
+        true => text.replace("self.0", "self"),
+        false => text,
+    }
+}
+
 /// `expr` as a program writes it: `x >= 0 && !on`.
 pub(crate) fn expr(expr: &ir::Expr) -> String {
+    if let Some(value) = ir::value_read_as_base(expr) {
+        return self::expr(value);
+    }
     let nested = |inner: &ir::Expr| match inner.kind {
         ir::ExprKind::Binary { .. } => format!("({})", self::expr(inner)),
         _ => self::expr(inner),
@@ -33,10 +45,6 @@ pub(crate) fn expr(expr: &ir::Expr) -> String {
             _ if crate::ast::is_dereference(field) => format!("*{}", nested(base)),
             _ => format!("{}.{field}", nested(base)),
         },
-        // The field of a tuple struct in its invariant, see `ir::resolve_invariant_self`.
-        ir::ExprKind::Var(name) if name.starts_with(|it: char| it.is_ascii_digit()) => {
-            format!("self.{name}")
-        }
         ir::ExprKind::Call {
             callee,
             is_path: true,

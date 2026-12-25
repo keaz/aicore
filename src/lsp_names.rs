@@ -598,9 +598,9 @@ impl<'a> Walk<'a> {
         let program = self.program;
         let (attrs, span) = match &program.front.ast.items[item] {
             ast::Item::Function(def) => (&def.attrs, def.span),
-            ast::Item::Struct(def) if def.shape == ast::StructShape::Newtype => {
+            ast::Item::Struct(def) if def.shape.is_one_value() => {
                 // The name can be `newtype` too.
-                let from = def.span.start + "newtype".len();
+                let from = def.span.start + def.shape.keyword().len();
                 let after_keyword = Span::new(from, def.span.end);
                 return self.place_in(item, &def.attrs, after_keyword, &self.source.word);
             }
@@ -2881,6 +2881,65 @@ mod tests {
                     "main.aic: const FIRST: Int = Q.0 + 1;",
                     "main.aic: let UserId(c): UserId = Q;",
                     "main.aic: let UserId(_) = Q;",
+                ],
+            ),
+        ];
+        for (mark, new, expected) in cases {
+            assert_eq!(
+                project.changed_lines("src/main.aic", mark, new),
+                *expected,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_covers_types_with_a_condition() {
+        let project = one_file(
+            "module app.main;\n\
+             const LOW: Int = 1;\n\
+             type Port = Int where LOW <= self && is_low(self);\n\
+             newtype Rank = Int where self > LOW;\n\
+             fn is_low(n: Int) -> Bool { n < 9 }\n\
+             fn next(port: Port) -> Option[Port] { Port::try_new(port + 1) }\n\
+             fn read(port: Port) -> Int { match port { Port(n) => n } }\n\
+             fn main() -> Int { let r = Rank::try_new(3); read(Port(LOW)) }\n",
+        );
+        let cases: &[(&str, &str, &[&str])] = &[
+            (
+                "type ^Port",
+                "Q",
+                &[
+                    "main.aic: type Q = Int where LOW <= self && is_low(self);",
+                    "main.aic: fn next(port: Q) -> Option[Q] { Q::try_new(port + 1) }",
+                    "main.aic: fn read(port: Q) -> Int { match port { Q(n) => n } }",
+                    "main.aic: fn main() -> Int { let r = Rank::try_new(3); read(Q(LOW)) }",
+                ],
+            ),
+            (
+                "newtype ^Rank",
+                "Q",
+                &[
+                    "main.aic: newtype Q = Int where self > LOW;",
+                    "main.aic: fn main() -> Int { let r = Q::try_new(3); read(Port(LOW)) }",
+                ],
+            ),
+            (
+                "const ^LOW",
+                "Q",
+                &[
+                    "main.aic: const Q: Int = 1;",
+                    "main.aic: type Port = Int where Q <= self && is_low(self);",
+                    "main.aic: newtype Rank = Int where self > Q;",
+                    "main.aic: fn main() -> Int { let r = Rank::try_new(3); read(Port(Q)) }",
+                ],
+            ),
+            (
+                "fn ^is_low",
+                "q",
+                &[
+                    "main.aic: type Port = Int where LOW <= self && q(self);",
+                    "main.aic: fn q(n: Int) -> Bool { n < 9 }",
                 ],
             ),
         ];

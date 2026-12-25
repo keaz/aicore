@@ -69,7 +69,9 @@
         "trait",
         "impl",
         "module",
-        "effect"
+        "effect",
+        "type",
+        "const"
       ]
     },
     "parameter_mode": {

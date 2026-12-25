@@ -8,8 +8,10 @@ use crate::self_type::{self_in_type, with_self_paths, without_self};
 
 mod default_methods;
 mod method_names;
+mod try_new;
 
 pub(crate) use default_methods::rename_types_of_path;
+pub(crate) use try_new::{is_generated_try_new, TRY_NEW};
 
 /// Name prefix of the hidden `Int` bindings that hold place-assignment
 /// indexes (`v[i] = x`). The prefix cannot be written in source.
@@ -33,15 +35,21 @@ fn has_functions_of_trait(item: &ast::Item) -> bool {
 
 /// Adds the modules of the functions that [`build_loaded`] puts after the items of
 /// the program, so that `item_modules` has the module of every item of the IR:
-/// first the `default` functions of the structs, then the functions for the default
-/// bodies and contracts of trait methods.
+/// first the `default` and `try_new` functions of the structs, then the functions for
+/// the default bodies and contracts of trait methods.
 pub fn add_modules_of_default_functions(
     program: &ast::Program,
     item_modules: &mut Vec<Option<Vec<String>>>,
 ) {
     item_modules.resize(program.items.len(), None);
     for (index, item) in program.items.iter().enumerate() {
-        if matches!(item, ast::Item::Struct(def) if has_default_function(def)) {
+        let ast::Item::Struct(def) = item else {
+            continue;
+        };
+        for _ in [has_default_function(def), try_new::has_try_new(def)]
+            .iter()
+            .filter(|it| **it)
+        {
             item_modules.push(item_modules[index].clone());
         }
     }
@@ -111,6 +119,8 @@ fn build_items(
         items.push(builder.lower_item(item));
         if let ast::Item::Struct(def) = item {
             let function = builder.lower_struct_default_fn(def);
+            default_functions.extend(function.map(ir::Item::Function));
+            let function = builder.lower_try_new(def);
             default_functions.extend(function.map(ir::Item::Function));
         }
     }

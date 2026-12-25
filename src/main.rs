@@ -586,6 +586,8 @@ enum QueryKindArg {
     Trait,
     Impl,
     Effect,
+    Type,
+    Const,
     Module,
 }
 
@@ -599,6 +601,8 @@ impl QueryKindArg {
             QueryKindArg::Trait => symbol_query::SymbolKind::Trait,
             QueryKindArg::Impl => symbol_query::SymbolKind::Impl,
             QueryKindArg::Effect => symbol_query::SymbolKind::Effect,
+            QueryKindArg::Type => symbol_query::SymbolKind::Type,
+            QueryKindArg::Const => symbol_query::SymbolKind::Const,
             QueryKindArg::Module => symbol_query::SymbolKind::Module,
         }
     }

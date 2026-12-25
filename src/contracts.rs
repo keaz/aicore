@@ -24,6 +24,7 @@ pub(crate) mod solver;
 pub(crate) mod text;
 mod values;
 
+use calls::Callee;
 pub(crate) use inherit::{inherit, requires_for_ranges, TraitContracts};
 pub(crate) use intervals::TypeNames;
 use intervals::{
@@ -86,31 +87,31 @@ pub fn verify_static_with_context(
             }
             ir::Item::Struct(strukt) => {
                 if let Some(inv) = &strukt.invariant {
+                    let condition = strukt.shape.condition_of(&strukt.name);
                     match prove_invariant(&strukt.fields, inv, &program.types) {
                         ProofState::False => diagnostics.push(
                             Diagnostic::error(
                                 "E4004",
-                                format!("invariant for struct '{}' is always false", strukt.name),
+                                format!("{condition} is always false"),
                                 item_file,
                                 inv.span,
                             )
-                            .with_help("fix the invariant expression"),
+                            .with_help(match strukt.shape.is_one_value() {
+                                true => {
+                                    "change the condition, so that at least one value fulfills it"
+                                }
+                                false => "fix the invariant expression",
+                            }),
                         ),
                         ProofState::True => diagnostics.push(discharge_note(
                             item_file,
                             inv.span,
-                            format!(
-                                "invariant for struct '{}' discharged at compile time",
-                                strukt.name
-                            ),
+                            format!("{condition} discharged at compile time"),
                         )),
                         ProofState::Unknown => diagnostics.push(residual_note(
                             item_file,
                             inv.span,
-                            format!(
-                                "invariant for struct '{}' kept as residual runtime obligation",
-                                strukt.name
-                            ),
+                            format!("{condition} kept as residual runtime obligation"),
                         )),
                     }
                 }
@@ -177,7 +178,10 @@ pub fn check_calls(
             ir::Item::Enum(_) | ir::Item::Trait(_) | ir::Item::Effect(_) => Vec::new(),
         };
         for call in broken {
-            let callee_file = files.of_requires(call.callee);
+            let callee_file = match call.callee {
+                Callee::Function(callee) => files.of_requires(callee),
+                Callee::Type(def) => files.of_symbol(def.symbol),
+            };
             diagnostics.push(broken_call_error(&call, files.of_item(index), callee_file));
         }
     }
@@ -356,7 +360,10 @@ fn weaker_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
 fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
     let file = files.of_symbol(finding.func.symbol);
     let name = &finding.func.name;
-    let text = text::expr(finding.clause);
+    let mut text = text::expr(finding.clause);
+    if let Place::Struct { owner, .. } = finding.place {
+        text = text::in_type(owner, text);
+    }
     if let Place::Return = finding.place {
         let of_trait = OfTrait::of_method(finding.func.symbol, files);
         let clauses = finding.func.ensures_clauses();
@@ -398,8 +405,8 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             file,
             span,
             format!(
-                "the invariant `{text}` of '{}' is always true here; the solver proved it, and \
-                 {stays}",
+                "the {} `{text}` of '{}' is always true here; the solver proved it, and {stays}",
+                clause_of(owner),
                 owner.name
             ),
         ),
@@ -420,7 +427,8 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             file,
             span,
             format!(
-                "the invariant `{text}` of '{}' stays a runtime check here; {reason}",
+                "the {} `{text}` of '{}' stays a runtime check here; {reason}",
+                clause_of(owner),
                 owner.name
             ),
         ),
@@ -433,6 +441,19 @@ fn finding_diagnostic(finding: &Finding, files: SourceFiles) -> Diagnostic {
             let values = example_text(example);
             let message = format!("'{}' requires `{text}`, {values}", callee.name);
             let clause_file = files.of_requires(callee);
+            let label = "the call can break this clause";
+            let error = Diagnostic::error("E4007", message, file, span).with_help(help);
+            with_place(error, clause_file, finding.clause.span, label)
+        }
+        (Verdict::Broken(example), Place::Struct { owner, .. }) if owner.shape.is_one_value() => {
+            let name = &owner.name;
+            let help = format!(
+                "make the value only from one that fits, take `{name}::try_new(..)`, or \
+                 exclude the arguments that lead here with a `requires` clause"
+            );
+            let values = text::in_type(owner, example_text(example));
+            let message = format!("'{name}' requires `{text}`, {values}");
+            let clause_file = files.of_symbol(owner.symbol);
             let label = "the call can break this clause";
             let error = Diagnostic::error("E4007", message, file, span).with_help(help);
             with_place(error, clause_file, finding.clause.span, label)
@@ -566,6 +587,14 @@ fn without_repeated<'f, 'p>(findings: &'f [Finding<'p>]) -> impl Iterator<Item =
         })
 }
 
+/// What a message calls the clause of a type.
+fn clause_of(def: &ir::StructDef) -> &'static str {
+    match def.shape.is_one_value() {
+        true => "condition",
+        false => "invariant",
+    }
+}
+
 /// "but `x` is `-4` here for `n = -1`".
 fn example_text(example: &solver::BrokenExample) -> String {
     let values = example.values.iter();
@@ -631,13 +660,28 @@ fn broken_call_error(call: &calls::BrokenCall, file: &str, callee_file: &str) ->
         true => "which is never true for this call".to_string(),
         false => format!("but {values} here"),
     };
-    let message = format!("'{}' requires `{clause}`, {reason}", call.callee.name);
-    let help = match call.callee.default_method.is_function_of_trait() {
-        true => {
-            "the type behind this call is not known here, so the contract of the trait counts; \
-             pass other arguments, or call the method only when they fit"
+    let needs = format!("requires `{clause}`, {reason}");
+    let (message, help) = match call.callee {
+        Callee::Function(callee) => {
+            let help = match callee.default_method.is_function_of_trait() {
+                true => {
+                    "the type behind this call is not known here, so the contract of the trait \
+                     counts; pass other arguments, or call the method only when they fit"
+                }
+                false => {
+                    "this call always panics; pass other arguments, or call it only when they fit"
+                }
+            };
+            (format!("'{}' {needs}", callee.name), help.to_string())
         }
-        false => "this call always panics; pass other arguments, or call it only when they fit",
+        Callee::Type(def) => (
+            text::in_type(def, format!("'{}' {needs}", def.name)),
+            format!(
+                "this call always panics; `{}::try_new(..)` gives an `Option` for a value that \
+                 may not fit",
+                def.name
+            ),
+        ),
     };
     let error = Diagnostic::error("E4006", message, file, call.span).with_help(help);
     let label = "the call breaks this clause";

@@ -5,6 +5,7 @@ use crate::ast::{
 };
 use crate::diagnostics::Diagnostic;
 use crate::ir;
+use crate::ir_builder::TRY_NEW;
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -224,6 +225,46 @@ pub(crate) fn effective_visibility(
     Visibility::Private
 }
 
+/// Which structs of a program have a condition, by module and name.
+struct WithCondition(BTreeMap<(String, String), bool>);
+
+impl WithCondition {
+    fn of(program: &ir::Program, item_modules: Option<&[Option<Vec<String>>]>) -> Self {
+        let items = program.items.iter().enumerate();
+        let structs = items.filter_map(|(index, item)| match item {
+            ir::Item::Struct(def) => {
+                let module = module_for_item(program, item_modules, index);
+                let has_condition = def.shape.is_one_value() && def.invariant.is_some();
+                Some(((module, def.name.clone()), has_condition))
+            }
+            _ => None,
+        });
+        Self(structs.collect())
+    }
+
+    /// Whether `method` of the type `ty` has the name of the function that the compiler
+    /// makes for the type. A type of the own module comes before the others.
+    fn has_try_new(&self, module: &str, ty: &str, method: &ir::Function) -> bool {
+        if method_name_key(&method.name) != TRY_NEW {
+            return false;
+        }
+        let own = self.0.get(&(module.to_string(), ty.to_string()));
+        own.copied().unwrap_or_else(|| {
+            let mut others = self.0.iter().filter(|((_, name), _)| name == ty);
+            others.any(|(_, has_condition)| *has_condition)
+        })
+    }
+}
+
+fn own_try_new_error(ty: &str, method: &ir::Function, file: &str) -> Diagnostic {
+    let message = format!(
+        "'{ty}' has the function '{TRY_NEW}' already: the compiler makes it for a type with a \
+         condition"
+    );
+    Diagnostic::error("E1369", message, file, method.span)
+        .with_help("give this function another name, such as `parse` or `from_config`")
+}
+
 fn register_function_item(
     module_name: &str,
     f: &ir::Function,
@@ -427,6 +468,7 @@ pub fn resolve_with_package_context(
         BTreeMap::new();
 
     let mut declared_effects = BTreeSet::new();
+    let with_condition = WithCondition::of(program, item_modules);
     for (index, item) in program.items.iter().enumerate() {
         let module_name = module_for_item(program, item_modules, index);
         let item_file = file_for_module(module_files, &module_name, file);
@@ -670,6 +712,10 @@ pub fn resolve_with_package_context(
                         ));
                     }
                     for method in &impl_def.methods {
+                        if with_condition.has_try_new(&module_name, &target_name, method) {
+                            diagnostics.push(own_try_new_error(&target_name, method, item_file));
+                            continue;
+                        }
                         register_function_item(
                             &module_name,
                             method,
@@ -909,7 +955,13 @@ pub fn resolve_with_package_context(
                     }
                 }
 
+                let target = impl_def.target.and_then(|ty| type_repr_by_id.get(&ty));
+                let target = target.map_or("", |ty| ty.split('[').next().unwrap_or_default());
                 for method in &impl_def.methods {
+                    if with_condition.has_try_new(&module_name, target, method) {
+                        diagnostics.push(own_try_new_error(target, method, item_file));
+                        continue;
+                    }
                     register_function_item(
                         &module_name,
                         method,

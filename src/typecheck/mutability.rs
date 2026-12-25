@@ -484,6 +484,10 @@ impl Checker<'_> {
         let mut found = None;
         for (base, _) in ir::fields_around(borrowed) {
             let ty = self.type_with_fields(base);
+            let change = format!("cannot take a mutable borrow of '{place}'");
+            if self.refuse_change_of_part(&ty, change, span) {
+                return;
+            }
             let info = self.resolution.structs.get(base_type_name(&ty));
             if info.is_some_and(|info| info.invariant.is_some()) {
                 found = self.borrowed_path(base).map(|(_, around)| (around, ty));
@@ -531,6 +535,12 @@ impl Checker<'_> {
             return;
         }
         let method = &receiver_call.method;
+        if let Some(receiver) = receiver {
+            let change = format!("cannot call `&mut self` method '{method}' on '{place}'");
+            if self.refuse_change_inside(receiver, change, call.span) {
+                return;
+            }
+        }
         if binding.origin == Origin::OutsideContract {
             let change = format!("the `&mut self` method '{method}' can change '{place}'");
             return self.report_change_in_contract(change, (root, binding), call.span);

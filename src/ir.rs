@@ -1353,16 +1353,37 @@ fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// `port` when `expr` is the number inside of `port` that the compiler reads for `port + 1`.
+/// A program writes the name of a field after the value, so only the compiler makes a
+/// field access with the span of its base.
+pub(crate) fn value_read_as_base(expr: &Expr) -> Option<&Expr> {
+    match &expr.kind {
+        ExprKind::FieldAccess { base, field } if field == "0" && base.span == expr.span => {
+            Some(base)
+        }
+        _ => None,
+    }
+}
+
 /// In a struct invariant, `self.field` names the field like the bare
 /// field name does (the only way to name tuple struct fields: `self.0`).
-pub fn resolve_invariant_self(invariant: &mut Expr, fields: &[String]) {
-    visit_expr_mut(invariant, &mut |e| {
-        if let ExprKind::FieldAccess { base, field } = &e.kind {
-            if matches!(&base.kind, ExprKind::Var(name) if name == "self") && fields.contains(field)
-            {
-                e.kind = ExprKind::Var(field.clone());
-            }
+/// In the condition of a newtype or a refinement type, `self` is the value.
+pub fn resolve_invariant_self(
+    invariant: &mut Expr,
+    shape: crate::ast::StructShape,
+    fields: &[String],
+) {
+    let is_self = |e: &Expr| matches!(&e.kind, ExprKind::Var(name) if name == "self");
+    visit_expr_mut(invariant, &mut |e| match &e.kind {
+        ExprKind::Var(_) if shape.is_one_value() && is_self(e) => {
+            e.kind = ExprKind::Var("0".to_string());
         }
+        ExprKind::FieldAccess { base, field }
+            if !shape.is_one_value() && is_self(base) && fields.contains(field) =>
+        {
+            e.kind = ExprKind::Var(field.clone());
+        }
+        _ => {}
     });
 }
 

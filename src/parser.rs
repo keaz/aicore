@@ -536,6 +536,7 @@ enum AttributeTarget {
     Impl,
     Param,
     TypeAlias,
+    RefinementType,
     Const,
     Effect,
 }
@@ -678,19 +679,18 @@ impl<'a> Parser<'a> {
             self.parse_intrinsic_function(attrs, visibility)
                 .map(Item::Function)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwType)) {
-            self.validate_attributes(&attrs, AttributeTarget::TypeAlias);
             if visibility != Visibility::Private {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1091",
-                        "visibility modifiers are not supported on `type` aliases",
+                        "visibility modifiers are not supported on `type` declarations",
                         self.file,
                         self.current_span(),
                     )
-                    .with_help("remove the visibility modifier from this `type` alias"),
+                    .with_help("remove the visibility modifier from this `type`"),
                 );
             }
-            self.parse_type_alias(attrs).map(Item::Function)
+            self.parse_type_item(attrs)
         } else if self.at_kind(|k| matches!(k, TokenKind::KwConst)) {
             self.validate_attributes(&attrs, AttributeTarget::Const);
             if visibility != Visibility::Private {
@@ -999,10 +999,17 @@ impl<'a> Parser<'a> {
         for attr in attrs.iter().filter(|attr| attr.name == DERIVE) {
             if !matches!(target, AttributeTarget::Struct | AttributeTarget::Enum) {
                 let label = self.attribute_target_label(target);
+                let help = match target {
+                    AttributeTarget::RefinementType => {
+                        "remove it: the type has the traits of its base already; a `newtype` \
+                         has only the ones that it derives"
+                    }
+                    _ => "write `#[derive(..)]` before a struct or an enum",
+                };
                 self.report_derive(
                     attr.span,
                     format!("`#[derive(..)]` is not supported on {label}"),
-                    "write `#[derive(..)]` before a struct or an enum".to_string(),
+                    help.to_string(),
                 );
                 continue;
             }
@@ -1270,6 +1277,7 @@ impl<'a> Parser<'a> {
             AttributeTarget::Impl => "an impl block",
             AttributeTarget::Param => "a parameter",
             AttributeTarget::TypeAlias => "a type alias",
+            AttributeTarget::RefinementType => "a refinement type",
             AttributeTarget::Const => "a const item",
             AttributeTarget::Effect => "an effect",
         }
@@ -2571,8 +2579,8 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_type_alias(&mut self, attrs: Vec<Attribute>) -> Option<Function> {
-        let start = self.current_span().start;
+    /// `type Item = Int`, before the `;` or the `where`.
+    fn parse_type_alias_head(&mut self) -> Option<(String, Vec<GenericParam>, TypeExpr)> {
         self.bump(); // type
         let (alias_name, _) = self.expect_ident("E1075", "expected alias name after `type`")?;
         let generics = self.parse_generics();
@@ -2581,7 +2589,17 @@ impl<'a> Parser<'a> {
             "E1076",
             "expected '=' in type alias declaration",
         )?;
-        let target_ty = self.parse_type()?;
+        Some((alias_name, generics, self.parse_type()?))
+    }
+
+    fn finish_type_alias(
+        &mut self,
+        start: usize,
+        attrs: Vec<Attribute>,
+        alias_name: String,
+        generics: Vec<GenericParam>,
+        target_ty: TypeExpr,
+    ) -> Option<Function> {
         let semi = self.expect(
             |k| matches!(k, TokenKind::Semi),
             "E1077",
@@ -8224,6 +8242,43 @@ mod tests {
             ("E1076", "newtype Id;"),
             ("E1076", "newtype Id(Int);"),
             ("E1077", "newtype Id = Int fn f() -> Int { 1 }"),
+        ] {
+            let (_, diagnostics) = parse(src, "test.aic");
+            let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();
+            assert_eq!(codes, [code], "{src}: {diagnostics:#?}");
+        }
+    }
+
+    #[test]
+    fn a_type_with_a_condition_is_a_type_of_its_own() {
+        let src = "type Port = Int where 1 <= self && self <= 9;\n\
+                   pub newtype Id = pub Int where self > 0;\ntype Count = Int;";
+        let (program, diagnostics) = parse(src, "test.aic");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let program = program.expect("program");
+        let [Item::Struct(port), Item::Struct(id), Item::Function(alias)] =
+            program.items.as_slice()
+        else {
+            panic!("{:?}", program.items);
+        };
+        assert_eq!(port.shape, StructShape::Refined);
+        assert!(port.invariant.is_some());
+        assert_eq!(port.fields[0].name, "0");
+        assert_eq!(id.shape, StructShape::Newtype);
+        assert!(id.invariant.is_some());
+        assert!(crate::ast::decode_internal_type_alias(&alias.name).is_some());
+        for (code, src) in [
+            (
+                "E1077",
+                "type Port = Int where self > 0 fn f() -> Int { 1 }",
+            ),
+            (
+                "E1077",
+                "newtype Id = Int where self > 0 fn f() -> Int { 1 }",
+            ),
+            ("E1091", "pub type Port = Int where self > 0;"),
+            ("E1358", "#[derive(Eq)] type Port = Int where self > 0;"),
+            ("E2027", "#[must_end(end)] type Port = Int where self > 0;"),
         ] {
             let (_, diagnostics) = parse(src, "test.aic");
             let codes: Vec<_> = diagnostics.iter().map(|it| it.code.as_str()).collect();

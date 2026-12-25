@@ -137,8 +137,17 @@ impl Checker<'_> {
             result => {
                 let error = result.err().map(Box::new);
                 let strukt = constructor.name;
+                let info = self.core_struct(&strukt);
+                let clause = match info.is_some_and(|it| it.shape.is_one_value()) {
+                    true => "condition",
+                    false => "invariant",
+                };
                 return ConstLookup::Error(ConstEvalError {
-                    kind: ConstEvalErrorKind::Invariant { strukt, error },
+                    kind: ConstEvalErrorKind::Invariant {
+                        strukt,
+                        clause,
+                        error,
+                    },
                     span: expr.span,
                 });
             }

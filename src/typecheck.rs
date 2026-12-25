@@ -49,6 +49,7 @@ mod old_values;
 mod projections;
 mod quantifiers;
 mod references;
+mod refinements;
 mod states;
 mod struct_values;
 mod supertraits;
@@ -62,6 +63,7 @@ use effect_names::with_clause_fix;
 use fn_effects::{effects_of, EffectVariables, Effects, Holders, Place};
 use for_loops::LoopStart;
 use generic_parts::GenericPart;
+use refinements::Refinements;
 pub use trait_methods::MethodImpls;
 pub(crate) use trait_methods::{matches_type, types_of_impl};
 /// Type of expressions that never produce a value: `return`, `break`,
@@ -189,6 +191,10 @@ pub struct TypecheckOutput {
     /// uses the value behind it (`p.x`, `v.len()`), with the node of the
     /// dereference that the driver puts around each.
     pub dereferences: BTreeMap<ir::NodeId, ir::NodeId>,
+    /// The expressions of a refinement type where the program uses the value inside
+    /// (`port + 1`), with the node of the field access that the driver puts around each.
+    /// A key can be the node of a dereference.
+    pub refinement_reads: BTreeMap<ir::NodeId, ir::NodeId>,
     /// The nodes of the values that an assignment writes through a reference
     /// (`*r = v`, `r.x = v`).
     pub reference_assignments: BTreeSet<ir::NodeId>,
@@ -770,6 +776,7 @@ struct Checker<'a> {
     expr_rewrites: BTreeMap<ir::NodeId, ir::Expr>,
     /// See `TypecheckOutput::dereferences`.
     dereferences: BTreeMap<ir::NodeId, ir::NodeId>,
+    refinements: Refinements,
     /// See `TypecheckOutput::reference_assignments`.
     reference_assignments: BTreeSet<ir::NodeId>,
     /// See `TypecheckOutput::vec_elements`.
@@ -884,6 +891,8 @@ struct ExprContext {
 struct LoopContext {
     /// The type and the place of each `break` of the loop.
     breaks: Vec<(String, crate::span::Span)>,
+    /// The nodes of the values of the breaks.
+    break_values: Vec<ir::NodeId>,
     /// The type that the context expects of the loop.
     expected_ty: Option<String>,
     /// `'label` of a labeled loop, without the quote.
@@ -1239,6 +1248,10 @@ impl match_usefulness::PatternTypes for Checker<'_> {
         self.find_struct(&self.without_boxes(ty))
             .map(|info| info.fields.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    fn reads_as_its_field(&self, ty: &str) -> bool {
+        self.refined_base(&self.without_boxes(ty)).is_some()
     }
 }
 
@@ -1598,6 +1611,7 @@ impl<'a> Checker<'a> {
             pattern_rewrites: BTreeMap::new(),
             expr_rewrites: BTreeMap::new(),
             dereferences: BTreeMap::new(),
+            refinements: Refinements::of(program),
             reference_assignments: BTreeSet::new(),
             vec_elements: BTreeSet::new(),
             reference_argument: None,
@@ -1681,7 +1695,7 @@ impl<'a> Checker<'a> {
                         self.check_type_alias_item(func);
                     } else if decode_internal_const(&func.name).is_some() {
                         self.check_const_item(func);
-                    } else {
+                    } else if !self.has_wrong_condition(func) {
                         if func.name == "main" && self.should_enforce_import_visibility(func.symbol)
                         {
                             self.check_entry_main_signature(func);
@@ -1695,7 +1709,11 @@ impl<'a> Checker<'a> {
                     self.check_generic_param_bounds(&strukt.generics, strukt.span);
                     self.check_declared_item_bounds(&strukt.generics);
                     self.report_recursive_type(&strukt.name, strukt.span);
+                    let errors = self.error_count();
                     self.check_struct_invariant(strukt);
+                    if self.error_count() != errors {
+                        self.note_wrong_condition(strukt);
+                    }
                     self.check_must_end(&strukt.name, &strukt.attrs);
                     if self.diagnostics.len() == before {
                         self.check_struct_derives(strukt);
@@ -2923,6 +2941,7 @@ impl<'a> Checker<'a> {
             pattern_rewrites: self.pattern_rewrites,
             expr_rewrites: self.expr_rewrites,
             dereferences: self.dereferences,
+            refinement_reads: self.refinements.reads,
             reference_assignments: self.reference_assignments,
             vec_elements: self.vec_elements,
             mutable_receiver_calls: self.mutable_receiver_calls,
@@ -3421,18 +3440,17 @@ impl<'a> Checker<'a> {
         let context = format!("const '{const_name}' initializer");
         self.refuse_function_paths(&context, expr, errors_before);
         if !self.types_compatible(&declared_ty, &expr_ty) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "E1288",
-                    format!(
-                        "const '{}' expects type '{}', found '{}'",
-                        const_name, declared_ty, expr_ty
-                    ),
-                    self.file,
-                    func.span,
-                )
-                .with_help("make the const initializer type match its annotation"),
-            );
+            let error = Diagnostic::error(
+                "E1288",
+                format!(
+                    "const '{}' expects type '{}', found '{}'",
+                    const_name, declared_ty, expr_ty
+                ),
+                self.file,
+                func.span,
+            )
+            .with_help("make the const initializer type match its annotation");
+            self.push_type_mismatch(&declared_ty, &expr_ty, error);
         }
         if self.error_count() == errors_before {
             self.compile_time_evals.consts.insert(
@@ -3827,6 +3845,7 @@ impl<'a> Checker<'a> {
                 &mut contract_ctx,
                 true,
             );
+            let ty = self.operand_type(requires, ty);
             if self.normalize_type(&ty) != "Bool" {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -3854,6 +3873,7 @@ impl<'a> Checker<'a> {
                 &mut contract_ctx,
                 true,
             );
+            let ty = self.operand_type(ensures, ty);
             if self.normalize_type(&ty) != "Bool" {
                 self.diagnostics.push(
                     Diagnostic::error(
@@ -4243,6 +4263,10 @@ impl<'a> Checker<'a> {
         )
         .with_help(if is_const {
             format!("mark '{module}.{name}' as `pub const` or use it within module '{module}'.")
+        } else if let Some(owner) = self.owner_of_try_new(&name) {
+            format!(
+                "it is as private as the value of '{owner}': write `newtype {owner} = pub ..`, or call it within module '{module}'"
+            )
         } else {
             format!("mark '{module}.{name}' as `pub fn` or call it within module '{module}'.")
         })
@@ -5736,7 +5760,7 @@ impl<'a> Checker<'a> {
                     self.observe_struct_field_hole(&strukt.name, &field.name, &default_ty);
                 }
                 if !self.types_compatible(&ty, &default_ty) {
-                    self.diagnostics.push(Diagnostic::error(
+                    let error = Diagnostic::error(
                         "E1226",
                         format!(
                             "default value for field '{}.{}' expects '{}', found '{}'",
@@ -5744,7 +5768,8 @@ impl<'a> Checker<'a> {
                         ),
                         self.file,
                         default_expr.span,
-                    ));
+                    );
+                    self.push_type_mismatch(&ty, &default_ty, error);
                 }
                 if self.error_count() == errors_before && !contains_unresolved_type(&ty) {
                     self.compile_time_evals
@@ -5759,14 +5784,15 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if let Some(inv) = &strukt.invariant {
+        let can_check = self.check_condition_base(strukt);
+        if let Some(inv) = strukt.invariant.as_ref().filter(|_| can_check) {
             let field_names = strukt
                 .fields
                 .iter()
                 .map(|f| f.name.clone())
                 .collect::<Vec<_>>();
             let mut resolved = inv.clone();
-            ir::resolve_invariant_self(&mut resolved, &field_names);
+            ir::resolve_invariant_self(&mut resolved, strukt.shape, &field_names);
             let inv = &resolved;
             self.record_invariant(&strukt.name, inv);
             let mut locals = BTreeMap::new();
@@ -5785,10 +5811,11 @@ impl<'a> Checker<'a> {
             self.current_invariant = Some(self.invariant_key(None, &strukt.name));
             let ty = self.check_expr(inv, &mut locals, &BTreeSet::new(), &mut ctx, true);
             self.current_invariant = None;
+            let ty = self.operand_type(inv, ty);
             if self.normalize_type(&ty) != "Bool" {
                 self.diagnostics.push(Diagnostic::error(
                     "E1203",
-                    format!("invariant for struct '{}' must be Bool", strukt.name),
+                    format!("{} must be Bool", strukt.shape.condition_of(&strukt.name)),
                     self.file,
                     inv.span,
                 ));
@@ -6083,6 +6110,9 @@ impl<'a> Checker<'a> {
                             contract_mode,
                             other_bound.as_deref(),
                         );
+                        if name.starts_with(crate::ir_builder::PLACE_INDEX_BINDING_PREFIX) {
+                            expr_ty = self.operand_type(expr, expr_ty);
+                        }
                         let mut whole = pattern.as_deref();
                         if self.is_never_type(&expr_ty) {
                             // `let x = return 1;` never binds; code after it is
@@ -6168,6 +6198,9 @@ impl<'a> Checker<'a> {
                         );
                     }
                     if let Some(op) = op {
+                        if self.refuse_refined_update(target, path, *op, &target_ty, *span) {
+                            continue;
+                        }
                         // `place op= expr` stores `place op expr`.
                         expr_ty =
                             self.check_binary(*op, &target_ty, &expr_ty, contract_mode, *span);
@@ -6214,6 +6247,7 @@ impl<'a> Checker<'a> {
                             )
                             .with_help("ensure assignment value matches the binding type"),
                         );
+                        self.explain_refined_variable(target, path, &target_ty);
                     }
                 }
                 ir::Stmt::Expr { expr, .. } => {
@@ -6244,6 +6278,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                     let ty = self.check_expr(expr, &mut scope, allowed_effects, ctx, contract_mode);
+                    let ty = self.operand_type(expr, ty);
                     if self.normalize_type(&ty) != "Bool" {
                         self.diagnostics.push(Diagnostic::error(
                             "E1206",
@@ -7133,7 +7168,8 @@ impl<'a> Checker<'a> {
         integer_literal_fits_kind(value, kind)
     }
 
-    fn argument_type_compatible(&self, expected: &str, found: &str, arg: &ir::Expr) -> bool {
+    fn argument_type_compatible(&mut self, expected: &str, found: &str, arg: &ir::Expr) -> bool {
+        let found = &self.widened_type(arg, found.to_string(), Some(expected));
         self.types_compatible(expected, found)
             || self.integer_literal_fits_expected_type(arg, expected)
     }
@@ -7282,6 +7318,7 @@ impl<'a> Checker<'a> {
             ir::ExprKind::If { .. } | ir::ExprKind::Match { .. } | ir::ExprKind::Loop { .. }
         ) {
             self.record_branching_expr_type(expr, &ty, expected_ty);
+            self.widen_paths(expr, &ty);
         }
         if ty == "<?>" {
             // The error is in this expression, or in the binding that it names.
@@ -7308,6 +7345,7 @@ impl<'a> Checker<'a> {
             }
         }
         let ty = self.dereferenced_type(expr, ty);
+        let ty = self.widened_type(expr, ty, expected_ty);
         if let ir::ExprKind::StructInit { name, .. } = &expr.kind {
             self.record_struct_write(name);
         }
@@ -7348,6 +7386,7 @@ impl<'a> Checker<'a> {
                         contract_mode,
                         Some("String"),
                     );
+                    let arg_ty = self.operand_type(arg, arg_ty);
                     // Integers, floats, Bool and Char are shown as text.
                     let arg_norm = self.normalize_type(&arg_ty);
                     if parse_integer_kind(&arg_norm).is_some()
@@ -8575,6 +8614,7 @@ impl<'a> Checker<'a> {
                                 &generic_set,
                                 &mut generic_bindings,
                             );
+                            self.widen_for_literals(&sig, &written_bindings, &mut generic_bindings);
                         }
                         let param_idx = arg_to_param.get(arg_idx).copied().flatten();
                         let expected_hint =
@@ -9810,6 +9850,7 @@ impl<'a> Checker<'a> {
                 else_block,
             } => {
                 let cond_ty = self.check_expr(cond, locals, allowed_effects, ctx, contract_mode);
+                let cond_ty = self.operand_type(cond, cond_ty);
                 if self.normalize_type(&cond_ty) != "Bool" && !self.has_failed(&cond_ty) {
                     self.report_condition(cond, &cond_ty);
                 }
@@ -9923,6 +9964,7 @@ impl<'a> Checker<'a> {
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
                     breaks: vec![("()".to_string(), expr.span)],
+                    break_values: Vec::new(),
                     expected_ty: None,
                     label: label.clone(),
                 });
@@ -9941,6 +9983,7 @@ impl<'a> Checker<'a> {
                 self.check_new_loop_label(label.as_deref(), expr.span, ctx);
                 ctx.loop_stack.push(LoopContext {
                     breaks: Vec::new(),
+                    break_values: Vec::new(),
                     expected_ty: expected_ty.map(str::to_string),
                     label: label.clone(),
                 });
@@ -9949,7 +9992,9 @@ impl<'a> Checker<'a> {
                 // A `loop` without `break` only exits through `return` or a
                 // panic, so it never produces a value.
                 let ty = self.type_of_breaks(&loop_ctx.breaks, expected_ty);
-                ty.unwrap_or_else(|| NEVER_TYPE.to_string())
+                let ty = ty.unwrap_or_else(|| NEVER_TYPE.to_string());
+                self.widen_values(loop_ctx.break_values, &ty);
+                ty
             }
             ir::ExprKind::Break {
                 expr: break_expr,
@@ -9998,6 +10043,8 @@ impl<'a> Checker<'a> {
                     break_ty
                 };
                 ctx.loop_stack[target].breaks.push((break_ty, expr.span));
+                let value = break_expr.iter().map(|value| self.node_of_value(value));
+                ctx.loop_stack[target].break_values.extend(value);
                 // `break` transfers control to the loop exit; the expression
                 // itself never produces a value.
                 NEVER_TYPE.to_string()
@@ -10145,6 +10192,7 @@ impl<'a> Checker<'a> {
                             ctx,
                             contract_mode,
                         );
+                        let guard_ty = self.operand_type(guard, guard_ty);
                         if self.normalize_type(&guard_ty) != "Bool" && !self.has_failed(&guard_ty) {
                             self.diagnostics.push(
                                 Diagnostic::error(
@@ -10332,6 +10380,7 @@ impl<'a> Checker<'a> {
                     contract_mode,
                     expected_numeric.as_deref(),
                 );
+                let first_ty = self.operand_type(first, first_ty);
                 let mut second_expected = expected_numeric;
                 if second_expected.is_none()
                     && matches!(
@@ -10373,6 +10422,7 @@ impl<'a> Checker<'a> {
                     contract_mode,
                     second_expected.as_deref(),
                 );
+                let second_ty = self.operand_type(second, second_ty);
                 let (mut left_ty, mut right_ty) = if right_first {
                     (second_ty, first_ty)
                 } else {
@@ -10423,6 +10473,7 @@ impl<'a> Checker<'a> {
                     contract_mode,
                     operand_expected.as_deref(),
                 );
+                let ty = self.operand_type(inner, ty);
                 let ty_norm = self.normalize_type(&ty);
                 if self.has_failed(&ty_norm) {
                     return match op {
@@ -11093,6 +11144,10 @@ impl<'a> Checker<'a> {
                     self.record_struct_write(&normalized);
                     let deref = rendered.starts_with('*');
                     rendered = crate::ast::render_field_access(&rendered, deref, name);
+                    let change = format!("cannot assign to '{rendered}'");
+                    if self.refuse_change_of_part(&normalized, change, *span) {
+                        return None;
+                    }
                     current = field_ty;
                 }
                 ir::PlaceProjection::Index { binding, span } => {
@@ -11556,6 +11611,7 @@ impl<'a> Checker<'a> {
     ) -> String {
         let base_ty =
             self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
+        let base_ty = self.receiver_type(base, base_ty, field, call_expr);
         let receiver_ty = self.normalize_type(&base_ty);
 
         if let Some(dyn_trait) = parse_dyn_trait_name(&receiver_ty) {
@@ -12752,6 +12808,9 @@ impl<'a> Checker<'a> {
             return;
         };
         let target = self.normalize_type(target);
+        if self.refuse_drop_of_refined(&target, impl_def.span) {
+            return;
+        }
         let name = base_type_name(&target);
         let structs = self.visible_struct_candidates(name);
         let enums = self.visible_enum_candidates(name);
@@ -13533,6 +13592,10 @@ impl<'a> Checker<'a> {
                 self.struct_meant_by(name, pattern.span);
             }
         }
+        if let Some(base) = self.matched_base(pattern, &normalized_scrutinee_ty) {
+            self.rewrite_value_pattern(pattern, &normalized_scrutinee_ty);
+            return self.check_pattern(pattern, &base, locals, bound_names);
+        }
         match self.tuple_struct_pattern(pattern, &normalized_scrutinee_ty) {
             Some(Ok(rewritten)) => {
                 self.pattern_rewrites
@@ -14240,6 +14303,10 @@ impl<'a> Checker<'a> {
     fn pattern_to_usefulness(&self, pattern: &ir::Pattern, ty: &str) -> match_usefulness::Pat {
         use match_usefulness::{Ctor, Pat};
         let ty = self.without_boxes(ty);
+        if let Some(base) = self.matched_base(pattern, &ty) {
+            let value = self.pattern_to_usefulness(pattern, &base);
+            return Pat::Ctor(Ctor::Struct(base_type_name(&ty).to_string()), vec![value]);
+        }
         if let Some(rewritten) = self.struct_variant_pattern(pattern, &ty, pattern.node) {
             return self.pattern_to_usefulness(&rewritten, &ty);
         }
@@ -15648,6 +15715,7 @@ impl<'a> Checker<'a> {
             return "<?>".to_string();
         };
         let source = self.check_expr(operand, locals, allowed_effects, ctx, contract_mode);
+        let source = self.operand_type(operand, source);
         // The target is a written type: `x as Int[Bool]` is E1250 like the
         // same type in an annotation (#511). The parser puts the target's
         // span on the callee.
@@ -16190,7 +16258,8 @@ impl<'a> Checker<'a> {
             },
             span: expr.span,
         };
-        let ty = self.check_expr_with_expected(
+        // The caller reads the value inside of a refinement type where it needs that.
+        let ty = self.check_expr_with_expected_inner(
             &init,
             locals,
             allowed_effects,
@@ -17091,6 +17160,13 @@ impl<'a> Checker<'a> {
             Some((expected_arg, found_arg)) => diagnostic.with_help(format!(
                 "type arguments are invariant: a '{found_arg}' value widens to '{expected_arg}', but '{found}' is not '{expected}'; use the same integer type in both, or build the value from converted elements (`x as {expected_arg}`)"
             )),
+            None if self.refined_argument_mismatch(&expected_norm, &found_norm).is_some() => {
+                let mismatch = self.refined_argument_mismatch(&expected_norm, &found_norm);
+                let (expected_arg, found_arg) = mismatch.unwrap_or_default();
+                diagnostic.with_help(format!(
+                    "type arguments are invariant: a '{found_arg}' value becomes a '{expected_arg}', but '{found}' is not '{expected}'; use the same type in both, or build the value from its elements"
+                ))
+            }
             None => match self.trait_object_argument_mismatch(&expected_norm, &found_norm) {
                 Some((expected_arg, found_arg)) => {
                     let container = strip_reference_types(&expected_norm);

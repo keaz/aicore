@@ -67,6 +67,12 @@ pub trait PatternTypes {
         None
     }
 
+    /// Whether a pattern for the only field of the struct type `ty` is also a pattern for
+    /// `ty` itself: `80` for a `Port`, which is a refinement type.
+    fn reads_as_its_field(&self, _ty: &str) -> bool {
+        false
+    }
+
     /// Source form of the encoded value `value` of `ty` (`-3`, `'a'`).
     fn render_int(&self, _ty: &str, value: i128) -> String {
         value.to_string()
@@ -304,6 +310,9 @@ fn render_with(pat: &Pat, ty: &str, types: &dyn PatternTypes, open_bounds: bool)
                 Ctor::Bool(value) => value.to_string(),
                 Ctor::Unit => "()".to_string(),
                 Ctor::Tuple(_) => format!("({})", rendered_args.join(", ")),
+                Ctor::Struct(_) if rendered_args.len() == 1 && types.reads_as_its_field(ty) => {
+                    rendered_args[0].clone()
+                }
                 Ctor::Struct(name) => {
                     let names = types.struct_field_names(ty);
                     if names.iter().all(|name| name.parse::<usize>().is_ok()) && !names.is_empty() {

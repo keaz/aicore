@@ -442,7 +442,8 @@ pub struct ClosureParam {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StructDef {
     pub name: String,
-    /// `struct S { .. }`, `struct S(Int, Bool);`, `struct S;` or `newtype S = Int;`.
+    /// `struct S { .. }`, `struct S(Int, Bool);`, `struct S;`, `newtype S = Int;` or
+    /// `type S = Int where self > 0;`.
     #[serde(default, skip_serializing_if = "StructShape::is_named")]
     pub shape: StructShape,
     #[serde(default)]
@@ -451,12 +452,13 @@ pub struct StructDef {
     pub attrs: Vec<Attribute>,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<Field>,
+    /// The `invariant`, or the condition after `where` of a type with one value.
     pub invariant: Option<Expr>,
     pub span: Span,
 }
 
 /// How a struct is declared. Tuple struct fields are named `0`, `1`, ...;
-/// a unit struct has none, and a newtype has the one field `0`.
+/// a unit struct has none, and a newtype or a refinement type has the one field `0`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StructShape {
     #[default]
@@ -464,6 +466,8 @@ pub enum StructShape {
     Tuple,
     Unit,
     Newtype,
+    /// `type Port = Int where 1 <= self;`: each value is also one of the base type.
+    Refined,
 }
 
 impl StructShape {
@@ -473,7 +477,38 @@ impl StructShape {
 
     /// Whether `Meters(5)` makes a value.
     pub fn has_constructor(&self) -> bool {
-        matches!(self, StructShape::Tuple | StructShape::Newtype)
+        matches!(self, StructShape::Tuple) || self.is_one_value()
+    }
+
+    /// The word that starts the declaration.
+    pub fn keyword(&self) -> &'static str {
+        match self {
+            StructShape::Named | StructShape::Tuple | StructShape::Unit => "struct",
+            StructShape::Newtype => "newtype",
+            StructShape::Refined => "type",
+        }
+    }
+
+    /// The word before the `invariant` of the declaration.
+    pub fn condition_keyword(&self) -> &'static str {
+        match self.is_one_value() {
+            true => "where",
+            false => "invariant",
+        }
+    }
+
+    /// The `invariant` of the type `name` in a message.
+    pub fn condition_of(&self, name: &str) -> String {
+        match self.is_one_value() {
+            true => format!("the condition of '{name}'"),
+            false => format!("invariant for struct '{name}'"),
+        }
+    }
+
+    /// Whether the type stands for one value of another type. `self` in its condition is
+    /// that value.
+    pub fn is_one_value(&self) -> bool {
+        matches!(self, StructShape::Newtype | StructShape::Refined)
     }
 }
 
@@ -498,6 +533,7 @@ pub fn struct_text(
         StructShape::Tuple => format!("struct {name}{generics}({types}){bounds}"),
         StructShape::Unit => format!("struct {name}{generics}{bounds}"),
         StructShape::Newtype => format!("newtype {name}{generics} = {types}"),
+        StructShape::Refined => format!("type {name}{generics} = {types}"),
     }
 }
 

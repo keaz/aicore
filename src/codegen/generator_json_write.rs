@@ -354,14 +354,14 @@ impl Generator<'_> {
         name
     }
 
-    /// The type of the value in a newtype. In JSON a newtype is that value.
+    /// The type of the value in a newtype or a refinement type. In JSON they are that value.
     pub(super) fn newtype_contents(&self, ty: &LType) -> Option<LType> {
         let LType::Struct(layout) = ty else {
             return None;
         };
         let template = self.struct_templates.get(base_type_name(&layout.repr))?;
-        let is_newtype = template.shape == crate::ast::StructShape::Newtype;
-        is_newtype.then(|| layout.fields.first().map(|field| field.ty.clone()))?
+        let is_one_value = template.shape.is_one_value();
+        is_one_value.then(|| layout.fields.first().map(|field| field.ty.clone()))?
     }
 
     /// Returns the code that gives back what the function owns.

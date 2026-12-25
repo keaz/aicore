@@ -173,6 +173,10 @@ impl Checker<'_> {
             needs.params.insert(ty.to_string());
             return None;
         }
+        let base = self.refined_base(ty);
+        if let Some(base) = base.filter(|_| crate::derive::is_of_base(core)) {
+            return self.core_gap(core, &base, needs, visited);
+        }
         let what = match needs.by_form {
             true => "JSON form".to_string(),
             false => format!("`{}`", core.name()),
@@ -880,8 +884,12 @@ impl Checker<'_> {
         let module = (self.core_struct(&target).map(|info| &info.module))
             .or_else(|| self.core_enum(&target).map(|info| &info.module));
         let has_reference = contains_reference_type(&target);
+        let refined = self
+            .refined_base(&target)
+            .filter(|_| crate::derive::is_of_base(core));
         let what = match module {
             _ if has_reference => "a type with a reference in it",
+            _ if refined.is_some() => "a refinement type",
             Some(module) if !is_std_module_name(module) || self.module_matches_current(module) => {
                 return;
             }
@@ -893,7 +901,13 @@ impl Checker<'_> {
         self.impl_table.set_hidden(item, true);
         let built_in = self.core_trait_failure(core, &target).is_none();
         self.impl_table.set_hidden(item, false);
-        let help = if built_in {
+        let help = if let Some(base) = refined {
+            let has = match built_in {
+                true => format!("'{target}' has `{name}` already, from its base '{base}'"),
+                false => format!("a refinement type has the core traits of its base '{base}'"),
+            };
+            format!("{has}; `newtype {target} = {base} where ..` makes a type with `impl` blocks of its own for them")
+        } else if built_in {
             format!("'{target}' has `{name}` already")
         } else {
             format!(

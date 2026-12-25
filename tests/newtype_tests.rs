@@ -7,6 +7,9 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
+#[path = "newtype_tests/refinements.rs"]
+mod refinements;
+
 /// A project with the modules `files`, such as `("ports", source)`. The entry is the
 /// module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {

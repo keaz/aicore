@@ -31,6 +31,10 @@ pub enum SymbolKind {
     Trait,
     Impl,
     Effect,
+    /// `type Bytes = Vec[UInt8];`, another name for a type. A type with a condition of
+    /// its own is a `Struct`.
+    Type,
+    Const,
     Module,
 }
 
@@ -44,6 +48,8 @@ impl SymbolKind {
             SymbolKind::Trait => "trait",
             SymbolKind::Impl => "impl",
             SymbolKind::Effect => "effect",
+            SymbolKind::Type => "type",
+            SymbolKind::Const => "const",
             SymbolKind::Module => "module",
         }
     }
@@ -645,9 +651,21 @@ fn function_symbol_record(
     let requires = contract_snippet(source, &function.requires_clauses());
     let ensures = contract_snippet(source, &function.ensures_clauses());
 
+    // The parser keeps an alias and a constant as a function.
+    let alias = ast::decode_internal_type_alias(&function.name);
+    let constant = ast::decode_internal_const(&function.name);
+    let kind = if alias.is_some() {
+        SymbolKind::Type
+    } else if constant.is_some() || function.is_const {
+        SymbolKind::Const
+    } else {
+        SymbolKind::Function
+    };
+    let name = alias.or(constant).unwrap_or(&function.name);
+
     SymbolRecord {
-        name: function.name.clone(),
-        kind: SymbolKind::Function,
+        name: name.to_string(),
+        kind,
         signature: render_function_signature(function, requires.as_deref(), ensures.as_deref()),
         module: module.clone(),
         location: location_for_span(file, source, function.span),
@@ -977,9 +995,14 @@ fn render_function_signature(
     requires: Option<&str>,
     ensures: Option<&str>,
 ) -> String {
-    if function.is_const {
-        let ty = render_type_expr(&function.ret_type);
-        return format!("const {}: {ty}", function.name);
+    let ty = render_type_expr(&function.ret_type);
+    if let Some(name) = ast::decode_internal_type_alias(&function.name) {
+        let generics = render_generic_params(&function.generics);
+        return format!("type {name}{generics} = {ty}");
+    }
+    let constant = ast::decode_internal_const(&function.name);
+    if constant.is_some() || function.is_const {
+        return format!("const {}: {ty}", constant.unwrap_or(&function.name));
     }
     let params = function
         .params
@@ -1047,8 +1070,8 @@ fn render_struct_signature(strukt: &ast::StructDef, invariant: Option<&str>) -> 
     );
 
     if let Some(invariant) = invariant {
-        signature.push_str(" invariant ");
-        signature.push_str(invariant);
+        let keyword = strukt.shape.condition_keyword();
+        signature.push_str(&format!(" {keyword} {invariant}"));
     }
 
     signature

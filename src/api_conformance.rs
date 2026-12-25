@@ -1076,6 +1076,8 @@ fn kind_priority(kind: SymbolKind) -> u8 {
         SymbolKind::Module => 5,
         SymbolKind::Impl => 6,
         SymbolKind::Effect => 7,
+        SymbolKind::Type => 8,
+        SymbolKind::Const => 9,
     }
 }
 

@@ -1,7 +1,7 @@
 //! The values of the walk: what it knows about each part of a struct or an enum.
 
 use super::{Local, State, Walk};
-use crate::ast::{BinOp, IntPatternValue as ExactInt, RangeBound};
+use crate::ast::{BinOp, IntPatternValue as ExactInt, RangeBound, StructShape};
 use crate::const_eval::IntKind;
 use crate::contracts::solver::program::{Data, DataName, Type};
 use crate::contracts::solver::terms::{Domain, Term, Unknown};
@@ -117,8 +117,11 @@ impl Source {
         Some(Unknown { what })
     }
 
-    fn field(&self, name: &str) -> Source {
+    /// The source of the field `name` of the struct `def`, or of a tuple. A program does
+    /// not name the number inside of a `Port`, which is itself a number.
+    fn field(&self, def: Option<&ir::StructDef>, name: &str) -> Source {
         match self {
+            _ if def.is_some_and(|def| def.shape == StructShape::Refined) => self.clone(),
             Source::Place(text) => Source::Place(format!("{text}.{name}")),
             other => other.clone(),
         }
@@ -148,10 +151,11 @@ impl<'p> Walk<'p, '_> {
             Type::Data(_) | Type::Never | Type::Other(_) => return Value::Other,
         };
         match self.program.data(ty) {
-            Data::Struct { fields, .. } => {
+            Data::Struct { def, fields } => {
                 let mut values = Vec::new();
                 for (name, field) in fields {
-                    let value = self.fresh_part(&field, &source.field(&name), depth + 1, room);
+                    let source = source.field(def, &name);
+                    let value = self.fresh_part(&field, &source, depth + 1, room);
                     values.push((name, value));
                 }
                 Value::Struct {
@@ -246,12 +250,12 @@ impl<'p> Walk<'p, '_> {
             (Value::Struct { ty: old, fields }, Type::Data(new))
                 if base_of(&old) == base_of(new) =>
             {
-                let Data::Struct { fields: types, .. } = self.program.data(new) else {
+                let Data::Struct { def, fields: types } = self.program.data(new) else {
                     return self.fresh(ty, source);
                 };
                 let mut converted = Vec::new();
                 for ((name, value), (_, ty)) in fields.into_iter().zip(types) {
-                    let value = self.converted(value, &ty, &source.field(&name));
+                    let value = self.converted(value, &ty, &source.field(def, &name));
                     converted.push((name, value));
                 }
                 Value::Struct {

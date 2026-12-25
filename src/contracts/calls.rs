@@ -3,13 +3,15 @@
 //! The walk follows the places of a body in the order in which the program
 //! reaches them, with what is known about each name there. A call is an error
 //! when no value that its arguments can have fulfills a clause. A call that may
-//! be right stays a check at run time.
+//! be right stays a check at run time. `Port(0)` counts as a call whose clause is the
+//! condition of the type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::intervals::{
-    contradicting_requires, prove_requires, Constants, Env, Evaluation, ProofState, TypeNames,
+    contradicting_requires, prove_invariant, prove_requires, Constants, Env, Evaluation,
+    ProofState, TypeNames,
 };
 use super::values::{IntRange, Outcomes, Value};
 use crate::ast::{decode_internal_const, BinOp, IntPatternValue, RangeBound};
@@ -18,9 +20,16 @@ use crate::ir;
 use crate::span::Span;
 use crate::totality::{for_each_child, loop_never_exits, Child};
 
+/// What a call names: a function, or a type with a condition that it makes a value of.
+#[derive(Clone, Copy)]
+pub(super) enum Callee<'p> {
+    Function(&'p ir::Function),
+    Type(&'p ir::StructDef),
+}
+
 /// A call whose arguments never fulfill `clause` of `callee`.
 pub(super) struct BrokenCall<'p> {
-    pub(super) callee: &'p ir::Function,
+    pub(super) callee: Callee<'p>,
     pub(super) clause: &'p ir::Expr,
     pub(super) span: Span,
     /// The names and fields in the clause that something is known about.
@@ -31,6 +40,8 @@ pub(super) struct BrokenCall<'p> {
 /// no call can fulfill (`E4001`).
 pub(super) struct Callees<'p> {
     functions: BTreeMap<ir::SymbolId, &'p ir::Function>,
+    /// The refinement types and the newtypes with a condition, by name.
+    conditions: BTreeMap<&'p str, &'p ir::StructDef>,
     constants: Rc<Constants>,
     types: BTreeMap<ir::TypeId, String>,
     program: &'p ir::Program,
@@ -54,7 +65,16 @@ impl<'p> Callees<'p> {
             let known = inherited.for_callers.as_deref().filter(has_requires);
             functions.extend(known.map(|known| (*method, known)));
         }
-        if functions.is_empty() {
+        let conditions = program.items.iter().filter_map(|item| match item {
+            ir::Item::Struct(def) if def.shape.is_one_value() => {
+                let condition = def.invariant.as_ref()?;
+                let state = prove_invariant(&def.fields, condition, &program.types);
+                (state != ProofState::False).then_some((def.name.as_str(), def))
+            }
+            _ => None,
+        });
+        let conditions = conditions.collect::<BTreeMap<_, _>>();
+        if functions.is_empty() && conditions.is_empty() {
             return None;
         }
         let types = program.types.iter();
@@ -62,6 +82,7 @@ impl<'p> Callees<'p> {
         let constants = Rc::new(constants(program, &types));
         Some(Self {
             functions,
+            conditions,
             constants,
             types,
             program,
@@ -140,6 +161,10 @@ impl<'p> Callees<'p> {
             if symbol.is_some_and(|symbol| self.functions.contains_key(&symbol)) {
                 return true;
             }
+        }
+        if matches!(&expr.kind, ir::ExprKind::StructInit { name, .. } if self.conditions.contains_key(name.as_str()))
+        {
+            return true;
         }
         let mut found = false;
         for_each_child(expr, &mut |child| {
@@ -389,6 +414,9 @@ impl<'p> Walk<'p, '_> {
                     Child::Expr(expr) => self.expr(expr),
                     Child::Block(block) => self.block(block),
                 });
+                if let ir::ExprKind::StructInit { name, fields } = &expr.kind {
+                    self.make(name, fields, expr.span);
+                }
                 if let ir::ExprKind::Call {
                     callee,
                     args,
@@ -484,7 +512,40 @@ impl<'p> Walk<'p, '_> {
             }
             entry.bind(&param.name, value, true);
         }
-        let clauses = callee.requires_clauses();
+        let callee = *callee;
+        self.check_clauses(
+            Callee::Function(callee),
+            callee.requires_clauses(),
+            entry,
+            span,
+        );
+    }
+
+    /// `Port(0)`: the constructor checks the condition of the type `name`.
+    fn make(&mut self, name: &str, fields: &[(String, ir::Expr, Span)], span: Span) {
+        let (Some(def), Some(_)) = (self.callees.conditions.get(name).copied(), &self.env) else {
+            return;
+        };
+        let mut entry = Env::checked(self.callees.constants.clone());
+        for (field, (_, arg, _)) in def.fields.iter().zip(fields) {
+            let value = Value::of_type(field.ty, &self.callees.types).when(&self.value(arg));
+            if value.is_impossible() {
+                return;
+            }
+            entry.bind(&field.name, value, true);
+        }
+        let clauses = def.invariant.iter().collect();
+        self.check_clauses(Callee::Type(def), clauses, entry, span);
+    }
+
+    /// Notes the first of `clauses` that is never true for the values in `entry`.
+    fn check_clauses(
+        &mut self,
+        callee: Callee<'p>,
+        clauses: Vec<&'p ir::Expr>,
+        entry: Env,
+        span: Span,
+    ) {
         let Some(clause) = clauses.into_iter().find(|it| entry.is_never_true(it)) else {
             return;
         };

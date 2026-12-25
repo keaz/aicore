@@ -1491,8 +1491,8 @@ impl LspServer {
                 }
                 ast::Item::Struct(strukt) => {
                     let mut name_from = strukt.span.start;
-                    if strukt.shape == ast::StructShape::Newtype {
-                        name_from += "newtype".len();
+                    if strukt.shape.is_one_value() {
+                        name_from += strukt.shape.keyword().len();
                         push_offset_semantic_token(
                             &mut tokens,
                             &source,

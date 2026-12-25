@@ -982,7 +982,9 @@ impl<'a> Printer<'a> {
         let mut last_end = None;
         for item in &program.items {
             if let ir::Item::Function(f) = item {
-                if is_synthesized_struct_default(f, program) {
+                if is_synthesized_struct_default(f, program)
+                    || ir_builder::is_generated_try_new(f, program)
+                {
                     continue;
                 }
             }
@@ -1537,34 +1539,43 @@ impl<'a> Printer<'a> {
 
     fn struct_def(&mut self, s: &ir::StructDef) {
         if s.shape != ast::StructShape::Named {
-            // `struct S;` / `struct S(Int, pub Bool);` / `newtype S = Int;`
+            // `struct S;` / `struct S(Int, pub Bool);` / `newtype S = Int;` /
+            // `type S = Int where self > 0;`
             self.attributes(&s.attrs, s.span.start, s.span.start, 0, None);
-            self.out.push_str(visibility_prefix(s.visibility));
-            let is_newtype = s.shape == ast::StructShape::Newtype;
-            self.out
-                .push_str(if is_newtype { "newtype " } else { "struct " });
+            // The visibility of a refinement type is the one of an alias.
+            let is_refined = s.shape == ast::StructShape::Refined;
+            let visibility = |it| {
+                if is_refined {
+                    ""
+                } else {
+                    visibility_prefix(it)
+                }
+            };
+            self.out.push_str(visibility(s.visibility));
+            self.out.push_str(s.shape.keyword());
+            self.out.push(' ');
             self.out.push_str(&s.name);
             self.out.push_str(&self.generic_params(&s.generics));
             let fields = s
                 .fields
                 .iter()
                 .map(|field| {
-                    format!(
-                        "{}{}",
-                        visibility_prefix(field.visibility),
-                        self.display_type(&field.ty)
-                    )
+                    let visibility = visibility(field.visibility);
+                    format!("{visibility}{}", self.display_type(&field.ty))
                 })
                 .collect::<Vec<_>>();
             let fields = fields.join(", ");
             match s.shape {
-                ast::StructShape::Newtype => self.out.push_str(&format!(" = {fields}")),
+                ast::StructShape::Newtype | ast::StructShape::Refined => {
+                    self.out.push_str(&format!(" = {fields}"))
+                }
                 ast::StructShape::Tuple => self.out.push_str(&format!("({fields})")),
                 ast::StructShape::Unit | ast::StructShape::Named => {}
             }
             self.where_clause(&s.generics);
             if let Some(inv) = &s.invariant {
-                self.out.push_str(" invariant ");
+                let keyword = s.shape.condition_keyword();
+                self.out.push_str(&format!(" {keyword} "));
                 self.expr(inv, 0, 0);
             }
             self.out.push(';');
@@ -3836,6 +3847,14 @@ mod tests {
         assert_formats_to(
             "pub newtype UserId=Int;\nnewtype Id[T:Eq] = pub(crate) (T,Int);\nfn f(u: UserId, t: Two) -> Int { let UserId(n)=u; let Two(a, UserId(b)): Two = t; let UserId(_) = u; let P{ id: UserId(c), .. } = g(); let whole @ UserId(d) = u; let mut all @ Two(x, y) = t; let mut id @ UserId(_) = u; let Some(e) = h() else { return 1; }; n }",
             "pub newtype UserId = Int;\n\nnewtype Id[T: Eq] = pub(crate) (T, Int);\n\nfn f(u: UserId, t: Two) -> Int {\n    let UserId(n) = u;\n    let Two(a, UserId(b)): Two = t;\n    let UserId(_) = u;\n    let P { id: UserId(c), .. } = g();\n    let whole @ UserId(d) = u;\n    let mut all @ Two(x, y) = t;\n    let mut id @ UserId(_) = u;\n    let Some(e) = h() else {\n        return 1;\n    };\n    n\n}\n",
+        );
+    }
+
+    #[test]
+    fn types_with_a_condition_round_trip() {
+        assert_formats_to(
+            "type Port=Int where 1<=self&&(self<=9);\npub newtype Id[T] = pub Int where self>0||f(self);\ntype Name = String where self!=\"\";\nfn f(p: Port) -> Int { p }",
+            "type Port = Int where 1 <= self && self <= 9;\n\npub newtype Id[T] = pub Int where self > 0 || f(self);\n\ntype Name = String where self != \"\";\n\nfn f(p: Port) -> Int {\n    p\n}\n",
         );
     }
 

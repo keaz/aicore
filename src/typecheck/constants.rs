@@ -108,8 +108,8 @@ impl Checker<'_> {
         if !self.types_compatible(declared, &ty) {
             let message = format!("{context} expects type '{declared}', found '{ty}'");
             let error = Diagnostic::error("E1288", message, self.file, value.span);
-            self.diagnostics
-                .push(error.with_help("make the const initializer type match its annotation"));
+            let error = error.with_help("make the const initializer type match its annotation");
+            self.push_type_mismatch(declared, &ty, error);
         }
         if self.error_count() == errors {
             let item = ConstantItem {
@@ -474,6 +474,23 @@ impl Checker<'_> {
     /// What the name, the path or the constructor call `expr` in a compile-time
     /// expression stands for.
     pub(super) fn look_up_constant(
+        &mut self,
+        expr: &ir::Expr,
+        types: &BTreeMap<String, String>,
+        stack: &mut Vec<String>,
+    ) -> ConstLookup {
+        match self.look_up_written_constant(expr, types, stack) {
+            // The program reads the value inside of a refinement type here.
+            ConstLookup::Value(ConstValue::Struct(mut fields))
+                if self.refinements.reads.contains_key(&expr.node) =>
+            {
+                fields.pop().map_or(ConstLookup::Failed, ConstLookup::Value)
+            }
+            found => found,
+        }
+    }
+
+    fn look_up_written_constant(
         &mut self,
         expr: &ir::Expr,
         types: &BTreeMap<String, String>,

@@ -36,7 +36,7 @@ pub(super) fn invariants(
             };
             let mut clause = def.invariant.clone()?;
             let names: Vec<_> = def.fields.iter().map(|field| field.name.clone()).collect();
-            ir::resolve_invariant_self(&mut clause, &names);
+            ir::resolve_invariant_self(&mut clause, def.shape, &names);
             let module = item_modules.and_then(|modules| modules.get(index)?.as_ref());
             let module = module.or(program.module.as_ref());
             let of_module = module.and_then(|module| module_files?.get(&module.join(".")));

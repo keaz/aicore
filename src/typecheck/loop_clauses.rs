@@ -17,6 +17,7 @@ impl Checker<'_> {
         let (invariants, written) = condition(cond);
         for invariant in &invariants {
             let ty = self.check_loop_clause(invariant, locals, allowed_effects);
+            let ty = self.operand_type(invariant, ty);
             if self.normalize_type(&ty) != "Bool" && !self.has_failed(&ty) {
                 let message = "the `invariant` of a loop must have type Bool";
                 let span = invariant.span;
@@ -26,6 +27,7 @@ impl Checker<'_> {
             }
         }
         let ty = self.check_expr(written, locals, allowed_effects, ctx, contract_mode);
+        let ty = self.operand_type(written, ty);
         if !invariants.is_empty() {
             self.expr_types.insert(cond.node, ty.clone());
         }
@@ -40,6 +42,7 @@ impl Checker<'_> {
         allowed_effects: &BTreeSet<String>,
     ) {
         let ty = self.check_loop_clause(value, locals, allowed_effects);
+        let ty = self.widened_type(value, ty, Some("Int"));
         if self.types_compatible("Int", &ty) || self.has_failed(&ty) {
             return;
         }

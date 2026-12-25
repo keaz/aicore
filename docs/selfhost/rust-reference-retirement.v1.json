@@ -139,6 +139,7 @@
         "src/ir_builder.rs",
         "src/ir_builder/default_methods.rs",
         "src/ir_builder/method_names.rs",
+        "src/ir_builder/try_new.rs",
         "src/last_use.rs",
         "src/lexer.rs",
         "src/loop_clauses.rs",
@@ -202,6 +203,7 @@
         "src/typecheck/projections.rs",
         "src/typecheck/quantifiers.rs",
         "src/typecheck/references.rs",
+        "src/typecheck/refinements.rs",
         "src/typecheck/states.rs",
         "src/typecheck/struct_values.rs",
         "src/typecheck/supertraits.rs",
@@ -349,7 +351,8 @@
       "class": "rust-test-suites",
       "description": "Rust integration and regression tests that define the behavior contract during cutover and must be replaced, migrated, or explicitly retained.",
       "patterns": [
-        "tests/*.rs"
+        "tests/*.rs",
+        "tests/newtype_tests/*.rs"
       ],
       "removal_allowed": false,
       "replacement_owner": "post-retirement test harness or retained Rust test crate with documented scope",

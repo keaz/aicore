@@ -1,4 +1,5 @@
-//! `newtype UserId = Int;`: a struct with one field that has no name.
+//! `newtype UserId = Int;` and `type Port = Int where 1 <= self;`: structs with one field
+//! that has no name.
 
 use super::*;
 
@@ -36,6 +37,7 @@ impl Parser<'_> {
         let field_start = self.current_span().start;
         let field_visibility = self.parse_tuple_field_visibility();
         let ty = self.parse_type()?;
+        let invariant = self.parse_condition()?;
         let field = Field {
             name: "0".to_string(),
             visibility: field_visibility,
@@ -47,7 +49,7 @@ impl Parser<'_> {
         let semi = self.expect(
             |k| matches!(k, TokenKind::Semi),
             "E1077",
-            "expected ';' after the type of a `newtype`",
+            "expected ';' after the declaration of a `newtype`",
         )?;
         Some(StructDef {
             name,
@@ -56,8 +58,58 @@ impl Parser<'_> {
             attrs,
             generics,
             fields: vec![field],
-            invariant: None,
+            invariant,
             span: Span::new(start, semi.end),
         })
+    }
+
+    /// `where 1 <= self`, when there is one.
+    fn parse_condition(&mut self) -> Option<Option<Expr>> {
+        if !self.at_kind(|k| matches!(k, TokenKind::KwWhere)) {
+            return Some(None);
+        }
+        self.bump(); // where
+        self.parse_expr().map(Some)
+    }
+
+    /// Parses `type Bytes = Vec[UInt8];`, which is another name for the type, or
+    /// `type Port = Int where 1 <= self;`, which is a type of its own. Like an alias, it
+    /// has no visibility: each module that sees this one can name it.
+    pub(super) fn parse_type_item(&mut self, attrs: Vec<Attribute>) -> Option<Item> {
+        let start = self.current_span().start;
+        let (name, generics, ty) = self.parse_type_alias_head()?;
+        let condition = self.parse_condition()?;
+        let target = match condition {
+            Some(_) => AttributeTarget::RefinementType,
+            None => AttributeTarget::TypeAlias,
+        };
+        self.validate_attributes(&attrs, target);
+        let Some(condition) = condition else {
+            let alias = self.finish_type_alias(start, attrs, name, generics, ty);
+            return alias.map(Item::Function);
+        };
+        let semi = self.expect(
+            |k| matches!(k, TokenKind::Semi),
+            "E1077",
+            "expected ';' after the condition of a type",
+        )?;
+        let field = Field {
+            name: "0".to_string(),
+            visibility: Visibility::Public,
+            attrs: Vec::new(),
+            span: ty.span,
+            ty,
+            default_value: None,
+        };
+        Some(Item::Struct(StructDef {
+            name,
+            shape: StructShape::Refined,
+            visibility: Visibility::Public,
+            attrs,
+            generics,
+            fields: vec![field],
+            invariant: Some(condition),
+            span: Span::new(start, semi.end),
+        }))
     }
 }

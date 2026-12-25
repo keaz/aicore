@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::ast::{self, BinOp};
-use crate::contracts::old::old_value;
+use crate::contracts::{self, old::old_value};
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
 use crate::fn_effects::{in_source_form, result_in_source_form};
@@ -161,19 +161,29 @@ pub fn generate_docs(
                     ))
                     .cloned()
                     .unwrap_or_default();
+                // The compiler keeps an alias and a constant as a function.
+                let alias = crate::ast::decode_internal_type_alias(&func.name);
+                let constant = crate::ast::decode_internal_const(&func.name);
+                let (kind, name) = match (alias, constant) {
+                    (Some(name), _) => ("type", name),
+                    (None, Some(name)) => ("const", name),
+                    (None, None) => ("fn", func.name.as_str()),
+                };
+                let of_condition = crate::ir_builder::is_generated_try_new(func, &front.ir)
+                    .then(|| try_new_text(&func.name));
                 DocItem {
-                    kind: "fn".to_string(),
-                    name: func.name.clone(),
+                    kind: kind.to_string(),
+                    name: name.to_string(),
                     link_name: String::new(),
                     signature: render_function_signature(func, &type_map),
-                    summary: meta.summary,
+                    summary: meta.summary.or(of_condition),
                     doc: meta.doc,
                     examples: meta.examples,
                     effects,
                     requires,
                     ensures,
                     invariant: None,
-                    return_type: Some(ret_type),
+                    return_type: (kind == "fn").then_some(ret_type),
                     return_type_link: None,
                     source_path: if meta.source_path.is_empty() {
                         None
@@ -196,7 +206,8 @@ pub fn generate_docs(
                 "struct",
                 &strukt.name,
                 render_struct_signature(strukt, &type_map),
-                strukt.invariant.as_ref().map(render_expr),
+                (strukt.invariant.as_ref())
+                    .map(|clause| contracts::text::in_type(strukt, render_expr(clause))),
             ),
             ir::Item::Enum(enm) => build_non_function_doc_item(
                 &source_meta,
@@ -252,7 +263,7 @@ pub fn generate_docs(
     let known_types = module_docs
         .iter()
         .flat_map(|module| module.items.iter())
-        .filter(|item| item.kind == "struct" || item.kind == "enum" || item.kind == "trait")
+        .filter(|item| is_type_kind(&item.kind))
         .map(|item| item.name.clone())
         .collect::<BTreeSet<_>>();
     for module in &mut module_docs {
@@ -699,7 +710,7 @@ fn item_anchor(item: &DocItem) -> String {
 }
 
 fn anchor_of(kind: &str, name: &str) -> String {
-    if kind == "struct" || kind == "enum" || kind == "trait" {
+    if is_type_kind(kind) {
         return format!("type-{}", anchor_token(name));
     }
     format!("item-{}-{}", anchor_token(kind), anchor_token(name))
@@ -847,6 +858,18 @@ fn escape_html_attr(raw: &str) -> String {
     escape_html(raw).replace('"', "&quot;")
 }
 
+/// Whether an item of this kind declares a type.
+fn is_type_kind(kind: &str) -> bool {
+    matches!(kind, "struct" | "enum" | "trait" | "type")
+}
+
+/// What the function `Port::try_new` does, which the compiler makes.
+fn try_new_text(name: &str) -> String {
+    let owner = name.rsplit_once("::").map_or(name, |(owner, _)| owner);
+    let owner = written(owner);
+    format!("Makes a value of `{owner}`, or gives `None` when the condition of the type is false.")
+}
+
 fn render_function_signature(func: &ir::Function, types: &BTreeMap<ir::TypeId, String>) -> String {
     render_signature(func, &func.generics, types)
 }
@@ -856,9 +879,15 @@ fn render_signature(
     generics: &[ir::GenericParam],
     types: &BTreeMap<ir::TypeId, String>,
 ) -> String {
-    if func.is_const {
+    let ty = types.get(&func.ret_type).map_or("<?>", String::as_str);
+    if let Some(name) = crate::ast::decode_internal_type_alias(&func.name) {
+        let generics = render_generic_params(generics, types);
+        return format!("type {name}{generics} = {}", in_source_form(ty.to_string()));
+    }
+    let constant = crate::ast::decode_internal_const(&func.name);
+    if constant.is_some() || func.is_const {
         let name = func.name.rsplit("::").next().unwrap_or(&func.name);
-        let ty = types.get(&func.ret_type).map_or("<?>", String::as_str);
+        let name = constant.unwrap_or(name);
         return format!("const {name}: {}", in_source_form(ty.to_string()));
     }
     let where_clause = render_where_clause(generics, types);
@@ -925,7 +954,14 @@ fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, 
             (field.name.clone(), ty)
         })
         .collect::<Vec<_>>();
-    ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields)
+    let text = ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields);
+    match &strukt.invariant {
+        Some(clause) if strukt.shape.is_one_value() => {
+            let clause = contracts::text::in_type(strukt, contracts::text::expr(clause));
+            format!("{text} where {clause}")
+        }
+        _ => text,
+    }
 }
 
 fn render_enum_signature(enm: &ir::EnumDef, types: &BTreeMap<ir::TypeId, String>) -> String {
@@ -1091,6 +1127,10 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
         ir::ExprKind::Char(v) => format!("{:?}", v),
         ir::ExprKind::String(s) => format!("\"{}\"", s),
         ir::ExprKind::Unit => "()".to_string(),
+        // The field of a tuple struct in its invariant, see `ir::resolve_invariant_self`.
+        ir::ExprKind::Var(name) if name.starts_with(|it: char| it.is_ascii_digit()) => {
+            format!("self.{name}")
+        }
         ir::ExprKind::Var(name) => name.clone(),
         ir::ExprKind::Call {
             callee,
@@ -1178,6 +1218,9 @@ pub(crate) fn render_expr(expr: &ir::Expr) -> String {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!("{} {{ {} }}", name, rendered)
+        }
+        ir::ExprKind::FieldAccess { base, .. } if ir::value_read_as_base(expr).is_some() => {
+            render_expr(base)
         }
         ir::ExprKind::FieldAccess { base, field } => {
             let deref = matches!(&base.kind, ir::ExprKind::FieldAccess { field, .. }

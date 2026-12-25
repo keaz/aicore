@@ -240,6 +240,8 @@ pub enum ConstEvalErrorKind {
     /// The invariant of a struct is false for the value, or has no value itself.
     Invariant {
         strukt: String,
+        /// "invariant", or "condition" for a type with one value.
+        clause: &'static str,
         error: Option<Box<ConstEvalErrorKind>>,
     },
     /// The invariant of the struct builds a value whose invariant builds the next one,
@@ -303,13 +305,17 @@ impl ConstEvalErrorKind {
             ConstEvalErrorKind::UnknownConst(name) => {
                 format!("references unknown constant '{name}'")
             }
-            ConstEvalErrorKind::Invariant { strukt, error } => {
+            ConstEvalErrorKind::Invariant {
+                strukt,
+                clause,
+                error,
+            } => {
                 let strukt = crate::type_names::written(strukt);
                 match error {
-                    None => format!("breaks the invariant of '{strukt}'"),
+                    None => format!("breaks the {clause} of '{strukt}'"),
                     Some(error) => {
                         let why = error.message();
-                        format!("needs the invariant of '{strukt}', which {why}")
+                        format!("needs the {clause} of '{strukt}', which {why}")
                     }
                 }
             }
