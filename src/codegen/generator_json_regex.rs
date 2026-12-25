@@ -2652,6 +2652,7 @@ impl<'a> Generator<'a> {
                 (7, "Io"),
                 (8, "Timeout"),
                 (9, "Cancelled"),
+                (10, "ServerNameMissing"),
             ],
             "Io",
             err_code,

@@ -11767,6 +11767,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -20576,31 +20577,7 @@ fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs
 "#;
     let (code, stdout, stderr) = compile_and_run_with_setup(program, |dir| {
         let make = |name: &str, issuer: Option<&str>, extensions: &[&str]| {
-            let mut command = Command::new("openssl");
-            command
-                .current_dir(dir)
-                .args(["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes"])
-                .args(["-days", "8", "-subj", &format!("/CN={name}")])
-                .args([
-                    "-keyout",
-                    &format!("{name}.key"),
-                    "-out",
-                    &format!("{name}.pem"),
-                ]);
-            for extension in extensions {
-                command.args(["-addext", extension]);
-            }
-            if let Some(issuer) = issuer {
-                command.args([
-                    "-CA",
-                    &format!("{issuer}.pem"),
-                    "-CAkey",
-                    &format!("{issuer}.key"),
-                ]);
-            }
-            let made = command.output().expect("run openssl");
-            assert!(made.status.success(), "{made:?}");
-            std::fs::read_to_string(dir.join(format!("{name}.pem"))).expect("read certificate")
+            make_tls_certificate(dir, name, issuer, extensions)
         };
         make("root", None, &[]);
         let middle = make(
@@ -20624,6 +20601,221 @@ fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs
         "server: connected\nclient: connected\ninvalid certificate\ninvalid certificate\n\
          protocol error\nprotocol error\nprotocol error\n",
         "stderr={stderr}"
+    );
+}
+
+/// Makes `<name>.key` and `<name>.pem` in `dir`, signed by the certificate `issuer` or by
+/// itself, and returns the certificate.
+fn make_tls_certificate(
+    dir: &Path,
+    name: &str,
+    issuer: Option<&str>,
+    extensions: &[&str],
+) -> String {
+    let mut command = Command::new("openssl");
+    command
+        .current_dir(dir)
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes"])
+        .args(["-days", "8", "-subj", &format!("/CN={name}")])
+        .args(["-keyout", &format!("{name}.key")])
+        .args(["-out", &format!("{name}.pem")]);
+    for extension in extensions {
+        command.args(["-addext", extension]);
+    }
+    if let Some(issuer) = issuer {
+        command
+            .args(["-CA", &format!("{issuer}.pem")])
+            .args(["-CAkey", &format!("{issuer}.key")]);
+    }
+    let made = command.output().expect("run openssl");
+    assert!(made.status.success(), "{made:?}");
+    std::fs::read_to_string(dir.join(format!("{name}.pem"))).expect("read certificate")
+}
+
+/// A client that checks the certificate wants one for the host that it connects to, and not only
+/// one of an issuer that it trusts. All certificates here come from the same issuer.
+#[test]
+fn exec_tls_accepts_only_a_certificate_for_the_host_of_the_connection() {
+    if !(tls_backend_enabled_for_tests() && openssl_cli_available_for_tests()) {
+        return;
+    }
+    let program = r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.net;
+import std.string;
+import std.tls;
+import std.vec;
+
+fn text(path: String) -> String effects { fs } capabilities { fs } {
+    match fs.read_text(path) { Ok(text) => text, Err(_) => "" }
+}
+
+fn server(name: String) -> TlsConfig effects { fs } capabilities { fs } {
+    TlsConfig {
+        verify_server: false,
+        ca_cert_pem: None(),
+        client_cert_pem: Some(text(f"{name}.pem")),
+        client_key_pem: Some(text(f"{name}.key")),
+        server_name: None(),
+    }
+}
+
+fn client(verify: Bool, name: Option[String]) -> TlsConfig effects { fs } capabilities { fs } {
+    TlsConfig {
+        verify_server: verify,
+        ca_cert_pem: Some(text("root.pem")),
+        client_cert_pem: None(),
+        client_key_pem: None(),
+        server_name: name,
+    }
+}
+
+fn shown(result: Result[TlsStream, TlsError]) -> String {
+    match result {
+        Ok(_) => "connected",
+        Err(HostnameMismatch) => "another host",
+        Err(ServerNameMissing) => "no name",
+        Err(ProtocolError) => "wrong argument",
+        Err(_) => "another error",
+    }
+}
+
+// Connects to `host` in one of the three ways. The server there has the configuration `own`.
+fn attempt(way: String, host: String, own: TlsConfig, config: TlsConfig) -> String effects { net, concurrency } capabilities { net, concurrency } {
+    let place = if host == "[::1]" { host } else { "127.0.0.1" };
+    let Ok(listener) = net.tcp_listen(f"{place}:0") else { return "no listener" };
+    let Ok(bound) = net.tcp_local_addr(listener) else { return "no address" };
+    let port = string.substring(bound, string.len(place) + 1, string.len(bound));
+    let addr = f"{host}:{port}";
+    let Ok(serving) = try_spawn(|| -> Bool {
+        match tls_accept_timeout(listener, own, 10000) { Ok(_) => true, Err(_) => false }
+    }) else { return "no task" };
+    let result = if way == "address" {
+        shown(tls_connect_addr(addr, config, 10000))
+    } else {
+        let Ok(stream) = net.tcp_connect(addr, 10000) else { return "no connection" };
+        if way == "open" {
+            shown(tls_connect_with_config(stream, config))
+        } else {
+            shown(tls_connect_timeout(stream, config, 10000))
+        }
+    };
+    let _served = join_value(serving);
+    result
+}
+
+fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs, concurrency } {
+    let name = Some("localhost");
+    let number = Some("127.0.0.1");
+    for way in ["address", "open", "limit"] {
+        println_str(f"{way}: {attempt(way, "127.0.0.1", server("host"), client(true, name))}, {attempt(way, "127.0.0.1", server("other"), client(true, name))}");
+        println_str(f"{way}: {attempt(way, "localhost", server("number"), client(true, number))}, {attempt(way, "localhost", server("host"), client(true, number))}");
+        println_str(f"{way}: {attempt(way, "127.0.0.1", server("host"), client(true, Some("localhost.")))}, {attempt(way, "127.0.0.1", server("host"), client(true, Some("")))}");
+        println_str(f"{way}: {attempt(way, "localhost", server("other"), client(false, None()))}, {attempt(way, "localhost", server("other"), client(false, name))}");
+        println_str(f"{way}: {attempt(way, "127.0.0.1", server("other"), client(true, Some(".invalid")))}, {attempt(way, "127.0.0.1", server("number"), client(true, Some("127.0.0.1.")))}");
+        println_str(f"{way}: {attempt(way, "localhost", server("host"), client(true, None()))}, {attempt(way, "localhost", server("other"), client(true, None()))}");
+    };
+    println_str(f"{attempt("address", "127.0.0.1", server("number"), client(true, None()))}, {attempt("address", "127.0.0.1", server("host"), client(true, None()))}");
+    println_str(f"{attempt("address", "[::1]", server("number"), client(true, None()))}, {attempt("address", "[::1]", server("host"), client(true, None()))}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_setup(program, |dir| {
+        make_tls_certificate(dir, "root", None, &[]);
+        for (name, names) in [
+            ("host", "DNS:localhost,DNS:127.0.0.1,DNS:::1"),
+            ("other", "DNS:other.invalid"),
+            ("number", "IP:127.0.0.1,IP:::1"),
+        ] {
+            let names = format!("subjectAltName={names}");
+            let extensions = ["basicConstraints=critical,CA:FALSE", names.as_str()];
+            make_tls_certificate(dir, name, Some("root"), &extensions);
+        }
+    });
+    assert_eq!(code, 0, "stderr={stderr}");
+    let mut expected = String::new();
+    for way in ["address", "open", "limit"] {
+        let without_a_name = match way {
+            "address" => "connected, another host",
+            _ => "no name, no name",
+        };
+        expected.push_str(&format!(
+            "{way}: connected, another host\n{way}: connected, another host\n\
+             {way}: connected, no name\n{way}: connected, connected\n\
+             {way}: wrong argument, connected\n{way}: {without_a_name}\n"
+        ));
+    }
+    expected.push_str("connected, another host\n");
+    // Not every machine has an IPv6 address.
+    expected.push_str(match std::net::TcpListener::bind("[::1]:0") {
+        Ok(_) => "connected, another host\n",
+        Err(_) => "no listener, no listener\n",
+    });
+    assert_eq!(stdout, expected, "stderr={stderr}");
+}
+
+/// The first message of a client has the name of the server in it, but no IP address.
+#[test]
+fn exec_tls_tells_the_server_the_name_that_the_client_wants() {
+    if !tls_backend_enabled_for_tests() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let program = r#"
+import std.io;
+import std.net;
+import std.tls;
+
+fn client(verify: Bool, name: Option[String]) -> TlsConfig {
+    TlsConfig {verify_server: verify, ca_cert_pem: None(), client_cert_pem: None(), client_key_pem: None(), server_name: name}
+}
+
+fn connects(host: String, config: TlsConfig) -> () effects { io, net } capabilities { io, net } {
+    println_str(match tls_connect_addr(f"{host}:PORT", config, 10000) { Ok(_) => "connected", Err(_) => "no" });
+}
+
+fn main() -> Int effects { io, net } capabilities { io, net } {
+    connects("localhost", client(true, None()));
+    connects("127.0.0.1", client(true, None()));
+    connects("127.0.0.1", client(true, Some("localhost")));
+    connects("localhost", client(true, Some("127.0.0.1")));
+    connects("localhost", client(false, None()));
+    connects("127.0.0.1", client(false, Some("localhost")));
+    connects("localhost", client(false, Some("::1%lo0")));
+    let Ok(stream) = net.tcp_connect("127.0.0.1:PORT", 10000) else { return 1 };
+    let _refused = tls_connect_timeout(stream, client(true, Some("localhost.")), 10000);
+    0
+}
+"#
+    .replace("PORT", &port.to_string());
+    let server = std::thread::spawn(move || {
+        let mut names = Vec::new();
+        for _ in 0..8 {
+            let (mut client, _) = listener.accept().expect("accept");
+            let mut head = [0u8; 5];
+            client.read_exact(&mut head).expect("read a record");
+            let mut hello = vec![0u8; usize::from(head[3]) << 8 | usize::from(head[4])];
+            client.read_exact(&mut hello).expect("read a hello");
+            let has = |name: &[u8]| hello.windows(name.len()).any(|part| part == name);
+            names.push(
+                match (has(b"localhost"), has(b"127.0.0.1") || has(b"::1")) {
+                    (true, false) if !has(b"localhost.") => "name",
+                    (false, false) => "none",
+                    _ => "wrong",
+                },
+            );
+        }
+        names
+    });
+    let (code, stdout, stderr) = compile_and_run(&program);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "no\n".repeat(7), "stderr={stderr}");
+    assert_eq!(
+        server.join().expect("server"),
+        ["name", "none", "name", "none", "none", "name", "none", "name"]
     );
 }
 
@@ -20672,6 +20864,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -20786,6 +20979,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -20894,6 +21088,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -21032,6 +21227,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -21197,6 +21393,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -21506,6 +21703,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 
@@ -22296,6 +22494,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 

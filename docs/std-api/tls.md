@@ -18,6 +18,7 @@ enum TlsError {
     Cancelled,
     Io,
     Timeout,
+    ServerNameMissing,
 }
 
 enum TlsVersion {
@@ -317,13 +318,22 @@ fn main() -> Int effects { net, fs } capabilities { net, fs } {
 }
 ```
 
-## OpenSSL Versions and Host Name Verification
+## OpenSSL
 
 The TLS runtime is built against the OpenSSL that `pkg-config openssl` reports when `aic` compiles a program. Without it, `aic build`, `aic run` and `aic test` stop with the error `E5040`.
 
 Only a program that can open a TLS connection needs OpenSSL. `aic` follows the calls from `main`, or from the functions of a library that C code can call. When none of them reaches `tls_connect`, `tls_connect_addr`, `tls_connect_timeout`, `tls_connect_with_config`, `tls_upgrade`, `tls_accept`, `tls_accept_timeout` or `tls_accept_stream`, the program has no OpenSSL in it and loads none, also when it imports `std.tls`.
 
-A program that opens TLS connections loads the shared libraries of OpenSSL (`libssl` and `libcrypto`) when it starts. A computer that runs the program needs the same major version of OpenSSL at the place where the program looks for it. `otool -L <program>` on macOS and `readelf -d <program>` on Linux show the names.
+### Where the Program Runs
+
+A program that opens TLS connections needs OpenSSL of the same major version on the computer that runs it. It has no OpenSSL inside, and loads the shared libraries `libssl` and `libcrypto` when it starts. Without them it does not start.
+
+| System | What the computer needs | Show the names |
+|---|---|---|
+| macOS | The library at the path of the computer that built the program. With Homebrew, this is the same formula, for example `openssl@3`, and the same kind of processor | `otool -L <program>` |
+| Linux | The package with `libssl.so.3` for a program that was built with OpenSSL 3 | `readelf -d <program>` |
+
+### Versions
 
 | OpenSSL | Status | Evidence |
 |---|---|---|
@@ -339,7 +349,23 @@ PATH="$O3/bin:$PATH" PKG_CONFIG_PATH="$O3/lib/pkgconfig" \
   RUST_MIN_STACK=33554432 cargo test --locked --test execution_tests -- --test-threads=1 tls
 ```
 
-With `verify_server: true` and a server name (`server_name`, or the `hostname` argument of `tls_connect`/`tls_upgrade`), the host name is matched against the certificate's `subjectAltName` DNS entries only (RFC 6125). The subject common name (CN) is never used, on any OpenSSL version. OpenSSL 3.x would fall back to the CN when a certificate has no DNS `subjectAltName`, and OpenSSL 4.1 stopped doing that, so the runtime sets `X509_CHECK_FLAG_NEVER_CHECK_SUBJECT` to give the same result on both. A certificate whose only identity is the CN fails with `TlsError::HostnameMismatch`.
+## The Name of the Server
+
+With `verify_server: true`, a client accepts a certificate only when it comes from an issuer that the client trusts and names the server. Each function has the name from another place:
+
+| Function | The certificate has to name |
+|---|---|
+| `tls_connect_addr` | `config.server_name`, or the host of `addr` when it is `None()` |
+| `tls_connect`, `tls_upgrade` | the parameter `hostname` |
+| `tls_connect_with_config`, `tls_connect_timeout` | `config.server_name`. When it is `None()`, they return `TlsError::ServerNameMissing`, because they do not know the host of an open connection |
+
+An empty name is `ServerNameMissing` everywhere, and a name that starts with a dot is `ProtocolError`. The server gets the host name in the first message too (SNI), so a server with more than one name can choose the right certificate.
+
+For an IP address, as in `"127.0.0.1:443"`, `"[::1]:443"` or `server_name: Some("::1")`, the certificate needs an IP entry with this address in `subjectAltName`. A DNS entry with the same text does not count, and the server gets no name. When such a server has a certificate for a host name, put this name into `server_name`.
+
+With `verify_server: false`, a client accepts every certificate and needs no name. It sends `server_name` to the server when there is one.
+
+A host name is matched against the certificate's `subjectAltName` DNS entries only (RFC 6125). The subject common name (CN) is never used, on any OpenSSL version. OpenSSL 3.x would fall back to the CN when a certificate has no DNS `subjectAltName`, and OpenSSL 4.1 stopped doing that, so the runtime sets `X509_CHECK_FLAG_NEVER_CHECK_SUBJECT` to give the same result on both. A certificate whose only identity is the CN fails with `TlsError::HostnameMismatch`.
 
 Certificates for local testing therefore need a `subjectAltName`:
 
@@ -351,7 +377,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 
 ## Operational Notes
 
-- `default_tls_config()` is secure-by-default (`verify_server: true`).
+- `default_tls_config()` is secure-by-default (`verify_server: true`). It has no `server_name`: use it with `tls_connect_addr`, `tls_connect` and `tls_upgrade`.
 - `unsafe_insecure_tls_config(...)` must only be used in explicitly audited scenarios.
 - `tls_recv` / `tls_recv_bytes` surface peer EOF/close as `TlsError::ConnectionClosed`; timeout remains the non-close path (`TlsError::Timeout`).
 - `tls_recv_exact*`, `tls_recv_framed*` and the functions of `ByteStream` with these names take everything or nothing. A call that fails leaves the bytes that came in the stream, also the length of a frame. So the same call can come again after a `Timeout`, and `tls_recv_bytes` can read the part.

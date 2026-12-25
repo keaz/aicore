@@ -39,7 +39,7 @@ python3 --version
 pkg-config --modversion openssl
 ```
 
-Without the last one, `aic` still builds and runs programs that open no TLS connections. For the others, `aic build` stops with the error `E5040`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
+Without the last one, `aic` still builds and runs programs that open no TLS connections. For the others, `aic build` stops with the error `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 
 ### Optional: `z3`
 

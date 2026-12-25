@@ -235,6 +235,21 @@ The fields `ca_cert_path`, `client_cert_path` and `client_key_path` are now `ca_
 
 The function that reads the file needs `effects { fs }` and `capabilities { fs }`. The function that connects does not. A missing file is now an `FsError` of `read_text`.
 
+### 13. A TLS client checks the name of the server
+
+With `verify_server: true` and no `server_name`, a client accepted the certificate of every other host, as long as it came from an issuer that the client trusts. So somebody between the client and the server could show a certificate of their own host. This was a security defect. Now the certificate has to name the server, and these programs fail:
+
+| Program | Result now | What to write |
+|---|---|---|
+| `tls_connect_with_config` or `tls_connect_timeout` with `verify_server: true` and `server_name: None()`, also through `default_tls_config()` | `ServerNameMissing` | `server_name: Some("db.example.com")`, or `tls_connect(stream, "db.example.com", config)` |
+| `tls_connect_addr("10.0.0.5:5432", config, ms)` with `server_name: None()`, and the certificate of the server has a host name | `HostnameMismatch` | `server_name: Some("db.example.com")`, the name in the certificate |
+| `tls_connect_addr("db:5432", config, ms)` with `server_name: None()`, and the certificate has another name than `db` | `HostnameMismatch` | the same |
+| `server_name: Some("10.0.0.5")`, and the certificate has the number only as a DNS entry | `HostnameMismatch` | a certificate with `subjectAltName=IP:10.0.0.5`. Before, this right one was refused |
+| `server_name: Some("")` with `verify_server: true` | `ServerNameMissing`, before `ProtocolError` | the name of the server |
+| a `match` that names every variant of `TlsError` | an error of the check, `ServerNameMissing` is not handled | an arm for `ServerNameMissing` |
+
+`openssl x509 -in cert.pem -noout -ext subjectAltName` shows the names in a certificate. Programs with `verify_server: false` still connect without a name. They stay open to an attacker between the client and the server. No setting checks the issuer of a certificate and not its name, as `sslmode=verify-ca` of PostgreSQL does. `server_name: None()` did that before.
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |

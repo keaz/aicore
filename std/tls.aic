@@ -30,7 +30,7 @@ enum TlsError {
     CertificateInvalid,
     /// `CertificateExpired` enum variant.
     CertificateExpired,
-    /// `HostnameMismatch` enum variant.
+    /// The certificate is for another host name or IP address.
     HostnameMismatch,
     /// An argument is wrong, for example a negative number of bytes or a text without a
     /// certificate.
@@ -43,6 +43,10 @@ enum TlsError {
     Io,
     /// The time was over. The bytes that came before that stay in the stream.
     Timeout,
+    /// A client checks the certificate of the server (`verify_server: true`), and
+    /// `TlsConfig.server_name` is `None()` or empty. So no host name is known that the
+    /// certificate has to be good for.
+    ServerNameMissing,
 }
 
 /// `TlsVersion` is a `enum` in `std.tls`.
@@ -70,6 +74,17 @@ enum TlsVersion {
 /// - `client_cert_pem`: the own certificate, also for a server. More
 ///   certificates after it go to the other side with it.
 /// - `client_key_pem`: the private key of the own certificate.
+///
+/// With `verify_server: true`, a client accepts only a certificate from an issuer
+/// that it trusts, and only one for `server_name`. This is a host name such as
+/// `"example.com"`, or an IP address without brackets such as `"::1"`. The
+/// server gets a host name too (SNI), and never an IP address. With `None()`,
+/// `tls_connect_addr` uses the host of its address, `tls_connect` and
+/// `tls_upgrade` have a parameter for it, and the other functions of a client
+/// return `ServerNameMissing`.
+///
+/// For a server, `verify_server: true` asks each client for a certificate, and
+/// `server_name` has no meaning.
 ///
 /// ## Example
 /// ```aic
@@ -507,18 +522,9 @@ intrinsic fn aic_tls_peer_san_entries_intrinsic(handle: Int) -> Result[Vec[Strin
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_tls_version_intrinsic(handle: Int) -> Result[Int, TlsError] effects { net };
 
-/// `default_tls_config` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `default_tls_config` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// A client that trusts the certificates of the system, checks the certificate of the server,
+/// and has no certificate of its own. It has no `server_name`: `tls_connect_addr` takes it from
+/// the address, and `tls_connect` and `tls_upgrade` from a parameter.
 fn default_tls_config() -> TlsConfig {
     TlsConfig {
         verify_server: true,
@@ -597,7 +603,8 @@ fn option_present(value: Option[String]) -> Bool {
 /// ## Errors
 /// `ConnectionClosed` when the peer ends the connection or the program closed `stream`, and
 /// `ProtocolError` for a wrong configuration, and when the peer sent bytes before the handshake.
-/// The others say why the certificate is not good.
+/// `ServerNameMissing` when `config` has `verify_server: true` and no `server_name`. The others say
+/// why the certificate is not good.
 fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_connect_intrinsic(
         stream.handle,
@@ -638,6 +645,10 @@ fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 
 /// Connects to `addr`, for example `"example.com:443"`, and makes the TLS handshake. Both
 /// together take at most `timeout_ms`.
+///
+/// With `verify_server: true` and no `server_name`, the certificate has to be good for the host of
+/// `addr`. For `"127.0.0.1:443"` and `"[::1]:443"` this is the IP address. Give a `server_name`
+/// when the certificate of the server has another name than the address.
 ///
 /// ## Errors
 /// `Timeout` when the time is over, also when the peer accepts the connection and then sends

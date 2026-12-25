@@ -10400,7 +10400,7 @@
     {
       "module": "std.tls",
       "kind": "enum",
-      "signature": "TlsError { HandshakeFailed, CertificateInvalid, CertificateExpired, HostnameMismatch, ProtocolError, ConnectionClosed, Cancelled, Io, Timeout }"
+      "signature": "TlsError { HandshakeFailed, CertificateInvalid, CertificateExpired, HostnameMismatch, ProtocolError, ConnectionClosed, Cancelled, Io, Timeout, ServerNameMissing }"
     },
     {
       "module": "std.tls",

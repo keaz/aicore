@@ -25,8 +25,8 @@ fn server_config() -> TlsConfig {
 }
 
 // The client trusts the certificate of this server, and checks the name in it.
-fn client_config() -> TlsConfig {
-    TlsConfig {verify_server: true, ca_cert_pem: Some(certificate()), client_cert_pem: None, client_key_pem: None, server_name: Some("localhost")}
+fn client_config(name: Option[String]) -> TlsConfig {
+    TlsConfig {verify_server: true, ca_cert_pem: Some(certificate()), client_cert_pem: None, client_key_pem: None, server_name: name}
 }
 
 fn answer(connections: Receiver[TcpStream]) -> () effects { concurrency, net } capabilities { concurrency, net } {
@@ -60,7 +60,7 @@ fn greeting(address: String) -> Result[String, TlsError] effects { net } capabil
     let Ok(connection) = tcp_connect(address, 5000) else {
         return Err(Io());
     };
-    let server = tls_connect_timeout(connection, client_config(), 5000)?;
+    let server = tls_connect_timeout(connection, client_config(Some("localhost")), 5000)?;
     tls_recv(server, 64, 5000)
 }
 
@@ -72,7 +72,7 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
         return 1;
     };
     let _server = try_spawn(|| -> () {
-        serve(listener, 2)
+        serve(listener, 3)
     });
 
     // This client is the first one, and sends nothing.
@@ -82,6 +82,12 @@ fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io
     println_str(match greeting(address) {
         Ok(text) => text,
         Err(_) => "no greeting",
+    });
+    // Without a name, the certificate has to be good for the host of the address. This one
+    // names `localhost`, and not 127.0.0.1.
+    println_str(match tls_connect_addr(address, client_config(None), 5000) {
+        Err(HostnameMismatch) => "the certificate is for another host",
+        _ => "no check of the host",
     });
     println_str(match tcp_recv(silent, 1, 10000) {
         Err(ConnectionClosed) => "the silent client is out",

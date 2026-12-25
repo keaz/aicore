@@ -72,7 +72,7 @@ The backend maps runtime status codes to typed error enums in the Rust code gene
 | `EnvError` | `1=NotFound`, `2=PermissionDenied`, `3=InvalidInput`, `4=Io` |
 | `ProcError` | `1=NotFound`, `2=PermissionDenied`, `3=InvalidInput`, `4=Io`, `5=UnknownProcess` |
 | `NetError` | `1=NotFound`, `2=PermissionDenied`, `3=Refused`, `4=Timeout`, `5=AddressInUse`, `6=InvalidInput`, `7=Io`, `8=ConnectionClosed` |
-| `TlsError` | `1=HandshakeFailed`, `2=CertificateInvalid`, `3=CertificateExpired`, `4=HostnameMismatch`, `5=ProtocolError`, `6=ConnectionClosed`, `7=Io`, `8=Timeout` |
+| `TlsError` | `1=HandshakeFailed`, `2=CertificateInvalid`, `3=CertificateExpired`, `4=HostnameMismatch`, `5=ProtocolError`, `6=ConnectionClosed`, `7=Io`, `8=Timeout`, `9=Cancelled`, `10=ServerNameMissing` |
 | `TimeError` | `1=InvalidFormat`, `2=InvalidDate`, `3=InvalidTime`, `4=InvalidOffset`, `5=InvalidInput`, `6=Internal` |
 | `SignalError` | `1=UnsupportedPlatform`, `2=InvalidSignal`, `3=PermissionDenied`, `4=Internal` |
 | `BufferError` | `1=Underflow`, `2=Overflow`, `3=InvalidUtf8`, `4=InvalidInput` |
@@ -728,6 +728,7 @@ enum TlsError {
     Cancelled,
     Io,
     Timeout,
+    ServerNameMissing,
 }
 
 struct TlsConfig {
@@ -850,7 +851,8 @@ Notes:
 - Machine-readable policy contract: `docs/security-ops/tls-policy.v1.json`.
 - The three `_pem` fields of `TlsConfig` hold the text of a PEM file, not its path. The program reads the file with `std.fs`, so only the function that reads it needs the effect and the capability `fs`. Text without a certificate is `CertificateInvalid` in `ca_cert_pem` and `ProtocolError` in the other two.
 - More certificates after the first one in `client_cert_pem` go to the other side too, so it can check the whole chain. A server uses the same two fields for its own certificate and key.
-- `tls_connect_with_config` upgrades an existing TCP connection handle using `config.server_name` when provided.
+- With `verify_server: true`, the certificate has to name the server. `tls_connect_addr` takes the name from `config.server_name` or, without one, from its address; `tls_connect_with_config` and `tls_connect_timeout` return `TlsError::ServerNameMissing` when `config.server_name` is `None()`. For an IP address, the certificate has to name the address: [The Name of the Server](std-api/tls.md#the-name-of-the-server).
+- `tls_connect_with_config` makes the handshake on an open TCP connection, with the name in `config.server_name`.
 - `tls_connect` / `tls_upgrade` are explicit hostname-aware wrappers for StartTLS-style upgrades over existing TCP handles.
 - With `verify_server: true`, the host name is matched against `subjectAltName` DNS entries only, never the subject CN, on OpenSSL 3.x and 4.x alike; a CN-only certificate fails with `TlsError::HostnameMismatch`. Supported OpenSSL versions: see `docs/std-api/tls.md`.
 - `tls_connect_addr` performs TCP connect + TLS handshake in one call, and `timeout_ms` is the limit for both together.
@@ -887,7 +889,7 @@ Notes:
 - `tls_peer_cn` extracts the peer certificate common name from the subject string.
 - Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
-- A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl-versions-and-host-name-verification).
+- A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).
 - Scalar taxonomy artifact for prior wave baseline: `docs/io-fixed-width-taxonomy-wave2.md`.
 - Wave 5A adoption matrix artifacts: `docs/numeric-api-adoption-wave5.md` and `docs/numeric-api-adoption-wave5.json`.
 

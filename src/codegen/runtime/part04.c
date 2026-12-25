@@ -5493,6 +5493,10 @@ static int64_t aic_rt_tls_map_verify_error(int64_t verify_error) {
         case X509_V_ERR_HOSTNAME_MISMATCH:
             return 4;
 #endif
+#ifdef X509_V_ERR_IP_ADDRESS_MISMATCH
+        case X509_V_ERR_IP_ADDRESS_MISMATCH:
+            return 4;
+#endif
         default:
             return 2;
     }
@@ -5633,6 +5637,44 @@ static int aic_rt_tls_use_key(SSL_CTX* ctx, const char* pem) {
     EVP_PKEY_free(key);
     return ok;
 }
+
+/* Tells the server which `name` the client wants (SNI), and with `verify` accepts only a
+ * certificate for it. For an IP address, the certificate has to name the address, and the
+ * server gets no name (RFC 6066). Changes `name`. */
+static int aic_rt_tls_set_server_name(SSL* ssl, char* name, int64_t verify) {
+    X509_VERIFY_PARAM* param = SSL_get0_param(ssl);
+    size_t len = strlen(name);
+    if (len > 1 && name[len - 1] == '.') {
+        /* `example.com.` is the full form of `example.com`, and no certificate has the dot. */
+        name[len - 1] = '\0';
+    }
+    char* zone = strchr(name, ':') == NULL ? NULL : strchr(name, '%');
+    if (zone != NULL) {
+        /* The zone of an IPv6 address has a meaning on this computer only. */
+        *zone = '\0';
+    }
+    unsigned char address[sizeof(struct in6_addr)];
+    if (inet_pton(AF_INET, name, address) == 1 || inet_pton(AF_INET6, name, address) == 1) {
+        return verify == 0 || X509_VERIFY_PARAM_set1_ip_asc(param, name) == 1;
+    }
+    if (SSL_set_tlsext_host_name(ssl, name) != 1) {
+        return 0;
+    }
+    if (verify == 0) {
+        return 1;
+    }
+    if (name[0] == '.') {
+        /* No host has such a name. OpenSSL takes it for every host below the domain. */
+        return 0;
+    }
+    /* Match the host against subjectAltName only (RFC 6125). OpenSSL 3.x
+       falls back to the subject CN when the certificate has no DNS SAN;
+       OpenSSL 4.1 does not. The flag gives one behavior on both. */
+#ifdef X509_CHECK_FLAG_NEVER_CHECK_SUBJECT
+    X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+#endif
+    return X509_VERIFY_PARAM_set1_host(param, name, 0) == 1;
+}
 #endif
 
 static int64_t aic_rt_tls_connect_core(
@@ -5677,6 +5719,10 @@ static int64_t aic_rt_tls_connect_core(
     if ((has_client_cert == 1 && has_client_key == 0) ||
         (has_client_cert == 0 && has_client_key == 1)) {
         return 5;
+    }
+    if (verify_server == 1 && (has_server_name == 0 || server_name_len == 0)) {
+        /* Without a name, the certificate of every other host would be good too. */
+        return 10;
     }
 
     AIC_RT_USE_SOCKET(net_slot, tcp_handle);
@@ -5823,29 +5869,12 @@ static int64_t aic_rt_tls_connect_core(
             result = 5;
             goto cleanup;
         }
-        if (SSL_set_tlsext_host_name(ssl, server_name) != 1) {
+        if (!aic_rt_tls_set_server_name(ssl, server_name, verify_server)) {
             SSL_free(ssl);
             SSL_CTX_free(ctx);
             result = 5;
             goto cleanup;
         }
-#if OPENSSL_VERSION_NUMBER >= 0x10002000L
-        if (verify_server != 0) {
-            X509_VERIFY_PARAM* param = SSL_get0_param(ssl);
-            if (param == NULL || X509_VERIFY_PARAM_set1_host(param, server_name, 0) != 1) {
-                SSL_free(ssl);
-                SSL_CTX_free(ctx);
-                result = 5;
-                goto cleanup;
-            }
-            /* Match the host against subjectAltName only (RFC 6125). OpenSSL 3.x
-               falls back to the subject CN when the certificate has no DNS SAN;
-               OpenSSL 4.1 does not. The flag gives one behavior on both. */
-#ifdef X509_CHECK_FLAG_NEVER_CHECK_SUBJECT
-            X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
-#endif
-        }
-#endif
     }
 
     result = aic_rt_tls_handshake(ssl, net_slot, 0, verify_server, deadline_ms);
@@ -6146,6 +6175,8 @@ int64_t aic_rt_tls_connect(
     );
 }
 
+/* Connects to `addr` and makes the handshake. A certificate that the client checks has to be
+ * good for the host of `addr`, when the caller gives no other name. */
 int64_t aic_rt_tls_connect_addr(
     const char* addr_ptr,
     int64_t addr_len,
@@ -6181,6 +6212,20 @@ int64_t aic_rt_tls_connect_addr(
     if (connect_rc != 0) {
         return aic_rt_tls_map_net_error(connect_rc);
     }
+    char* host = NULL;
+    if (verify_server == 1 && has_server_name == 0) {
+        char* port = NULL;
+        char* addr = aic_rt_fs_copy_name(addr_ptr, addr_len);
+        (void)aic_rt_net_split_host_port(addr, &host, &port);
+        free(addr);
+        free(port);
+        if (host != NULL) {
+            server_name_ptr = host;
+            server_name_len = (int64_t)strlen(host);
+            server_name_cap = server_name_len;
+            has_server_name = 1;
+        }
+    }
     int64_t tls_rc = aic_rt_tls_connect_core(
         tcp_handle,
         verify_server,
@@ -6203,6 +6248,7 @@ int64_t aic_rt_tls_connect_addr(
         deadline_ms,
         out_tls_handle
     );
+    free(host);
     if (tls_rc != 0) {
         (void)aic_rt_net_tcp_close(tcp_handle);
     }

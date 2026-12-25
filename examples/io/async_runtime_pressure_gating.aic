@@ -32,6 +32,7 @@ fn tls_code(err: TlsError) -> Int {
         Io => 7,
         Timeout => 8,
         Cancelled => 9,
+        ServerNameMissing => 10,
     }
 }
 

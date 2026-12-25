@@ -132,6 +132,7 @@ fn tls_error_info(err: TlsError) -> SecureErrorInfo {
         Cancelled => secure_error_info("tls", "TLS_CANCELLED", "lifecycle", false),
         Io => secure_error_info("tls", "TLS_IO", "transport", true),
         Timeout => secure_error_info("tls", "TLS_TIMEOUT", "timeout", true),
+        ServerNameMissing => secure_error_info("tls", "TLS_SERVER_NAME_MISSING", "security", false),
     }
 }
 

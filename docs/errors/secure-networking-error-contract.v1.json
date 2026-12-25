@@ -23,6 +23,7 @@
       "TLS_CONNECTION_CLOSED": { "category": "transport", "retryable": true },
       "TLS_CANCELLED": { "category": "lifecycle", "retryable": false },
       "TLS_TIMEOUT": { "category": "timeout", "retryable": true },
+      "TLS_SERVER_NAME_MISSING": { "category": "security", "retryable": false },
       "TLS_IO": { "category": "transport", "retryable": true }
     },
     "pool": {

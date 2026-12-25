@@ -77,7 +77,7 @@ Treat error enums as control-flow boundaries, not exceptions.
 - Sockets, listeners, TLS streams and routers close with their owner, on success and error paths. Call `tcp_close`, `udp_close` or `tls_close` only to close one early.
 - Give a task its own stream by moving it into the closure. For a listener that several tasks use, put it into an `Arc` with `try_arc_new`, give each task a `try_arc_clone`, and call `arc_get` in the task (`examples/io/shared_listener.aic`). When the task has to close the socket or wait for a process, send the value to it through a channel.
 - A program cannot make a handle (`FileHandle { handle: 0 }`) or read its number: `E2102`. After a failure, return the `Result`, or leave with `let Ok(file) = open_read(path) else { return 1; };`.
-- Use `default_tls_config()` unless a ticket explicitly requires unsafe override mode.
+- Use `default_tls_config()` unless a ticket explicitly requires unsafe override mode. Give it to `tls_connect_addr`, `tls_connect` or `tls_upgrade`, which know the host. `tls_connect_with_config` and `tls_connect_timeout` need a `server_name` in the configuration, and return `TlsError::ServerNameMissing` without one. Do not set `verify_server: false` to get rid of this error.
 - Unsafe override mode must be explicit via `unsafe_insecure_tls_config(...)` and is auditable via `AIC_TLS_POLICY_UNSAFE` warning output.
 - A `ProcHandle` that goes away lets the process run on. Call `wait` for the exit status or `kill` to stop it. Both take the handle over, so call only one of them.
 - Keep temp files/dirs cleaned up in examples and tests.
