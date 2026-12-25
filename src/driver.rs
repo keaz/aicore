@@ -535,6 +535,13 @@ fn run_frontend_passes(
             Some(&item_modules),
             Some(&load.module_files),
         ));
+        diagnostics.extend(contracts::check_tests(
+            &ir,
+            &typecheck,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
         diagnostics.extend(contracts::check_contracts_of_traits(
             &ir,
             &typecheck,

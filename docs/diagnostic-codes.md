@@ -247,6 +247,9 @@ Recent core-language additions:
 - `E4015`: a method of an `impl` requires more than the [trait method](reference/contracts.md#contracts-of-trait-methods), with values that the trait allows and the `impl` does not. It is also the error for a `requires` clause in an `impl` when the trait method has none: before, that was allowed. Move the clause to the trait method, or test the value in the body.
 - `E4016` (note): a `requires` clause in an `impl` that the compiler cannot compare with those of the trait method. It stays a check at run time.
 - `E4017`: a `requires` clause on `drop` of the trait `Drop`, in the trait or in an `impl`. Nobody can fulfill it, because the owner of a value runs `drop`.
+- `E4018` (warning): a `requires`, `ensures` or `invariant` clause, or the condition of a refinement type, that no value breaks, so it says nothing. `ensures result >= 0 || result < 0` is one. It is not a proof about the function, so it does not get `E4005`.
+- `E4019` (warning): a `#[test]` or `#[property]` function that checks nothing: no assertion, no contract, no `panic` and no returned `Result`, also not in the functions that it calls.
+- `E4020` (warning): an assertion that is always true: about constants only (`assert(true)`), a comparison of a value with itself (`assert_eq(x, x)`), or one that is true for each value of its type.
 - `E5021`: backend lowering failure for invalid `?` operand/result layout.
 - `E5022`: backend lowering failure for incompatible function `Result` return layout.
 - `E5023`: backstop for a const initializer the backend could not evaluate; the checker reports cycles (`E1316`), missing initializers (`E1288`), unsupported forms (`E1287`) and operand failures (`E1317`) first.

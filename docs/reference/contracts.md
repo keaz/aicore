@@ -71,7 +71,8 @@ fn main() -> Int {
   - statically false: compile-time error (`E4001`, `E4002`, `E4004`), for example `requires 1 > 2`, or `requires x < 0` for a `UInt8`
     - The parts of a clause count together: no `x` fulfills `requires x > 5 && x < 3`. The same holds for all `requires` clauses of a function. `requires x > 5 requires x < 3` is `E4001` at the second one.
     - `E4002` is also the error for an `ensures` clause that is false for a value which some call returns. It shows the place of that value.
-  - statically true: compile-time discharge note (`E4005`), for example `requires true`, or `requires x < 5 || x >= 5` for an `Int`
+  - statically true: compile-time discharge note (`E4005`), for example `ensures result > 0` for the body `{ 1 }`
+  - true for each value: a warning (`E4018`), because the clause says nothing, for example `requires true`, or `requires x < 5 || x >= 5` for an `Int`. See [Clauses that say nothing](#clauses-that-say-nothing).
   - unknown: residual runtime obligation note (`E4003`)
 - A clause counts as true only when it is true for each value of its names and cannot panic itself. `requires x + 1 > x` stays a run-time check, because `x + 1` overflows for the largest `Int`.
 - The verifier knows the ranges of integers: the limits of the type, and what the conditions on a path say (`if x > 0 && x < 9 { ... }`). A body only runs when its `requires` clauses are true, so they count as such conditions for `ensures`. The verifier splits an `if` at the end of the body into its paths and follows `+`, `-`, `*`, `/`, `%` and comparisons. Everything else is an unknown value: calls, fields, `match`, statements, and all values of other types.
@@ -430,12 +431,12 @@ Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counte
 
 | Clause | `aic check` and `aic build` | `aic check --solver` also | At run time |
 |---|---|---|---|
-| `requires` of a function | true for each argument: `E4005`; never true: `E4001`; else `E4003` | nothing | a check when the function starts, unless the interval verifier proved the clause |
+| `requires` of a function | true for each argument: `E4018`; never true: `E4001`; else `E4003` | nothing | a check when the function starts, unless the interval verifier proved the clause |
 | `requires` at a call | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | no check of its own: the called function checks its clauses |
 | `requires` of an `impl` against its trait | broken by values that the trait allows: `E4015`; proved: nothing; else `E4016` | the same for the clauses with `E4016` | no check of its own: the method checks its clauses |
-| `ensures` | proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
-| `invariant` of a struct | true for each value: `E4005`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `aic build` proved it for this literal |
-| the condition of a type | true for each value: `E4005`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
+| `ensures` | true for each result: `E4018`; proved: `E4005`; broken by some call: `E4002`; else `E4003` | the same for the clauses with `E4003`: `E4005`, `E4008` or `E4003` | a check at each exit, unless the interval verifier proved the clause |
+| `invariant` of a struct | true for each value: `E4018`; never true: `E4004`; else `E4003` | proved at one place: `E4005`; can be broken there: `E4008`; else `E4003` | a check at each literal and each change, unless the interval verifier proved the clause, or `aic build` proved it for this literal |
+| the condition of a type | true for each value: `E4018`; never true: `E4004`; else `E4003` | nothing | a check for each `Port(n)`, unless the interval verifier proved the condition for all values |
 | the condition of a type at `Port(n)` | always broken: `E4006`; else nothing | proved: `E4005`; can be broken: `E4007`; else `E4003` | the check of the line above, unless `aic build` proved the condition there |
 | `invariant` of a loop | proved when the loop starts and after each pass: `E4005`; always false at one of them: `E4012`; else `E4003` | proved: `E4005`; can be broken: `E4012`; else `E4003` | a check each time before the condition, unless `aic build` proved the clause |
 | `decreases` | proved: `E4005`; never gets smaller: `E4013`; else `E4003` | proved: `E4005`; can be broken: `E4013`; else `E4003` | a check at each pass, or at each call that leads back, unless `aic build` proved it |
@@ -447,6 +448,29 @@ Only the interval verifier and the proofs about loops, recursion and values with
 - The solver follows much more of the language than the other two. If it is wrong about a rule, the program still stops at the broken clause.
 
 So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant` or a value of a type with a condition, when the compiler proves the clause at this place. The called function still checks its clause, and the check cannot fail there.
+
+## Clauses that say nothing
+
+A clause is a promise only when some value would break it. `aic check` warns about one that is true for each value (`E4018`):
+
+```aic
+fn half(n: Int) -> Int ensures result >= 0 || result < 0 { n / 2 }
+
+fn main() -> Int { half(0) }
+```
+
+```text
+warning[E4018]: ensures contract for 'half' is true for each result, so it says nothing
+```
+
+- For `ensures`, `result` can be each value of its type here, not only one that the body returns. So `ensures result >= 1` with the body `{ n + 1 }` is a proof (`E4005`) when `requires n >= 0` stands there: another body could break it.
+- An `ensures` clause that only repeats what `requires` says is one too: `requires n > 3 ensures n > 1`.
+- The limits of the type count: `requires n >= 0` says nothing about a `UInt8`, and `requires port >= 1` nothing about a `Port` with this condition.
+- `requires true` in an `impl` has a meaning when the trait method requires something: the `impl` asks for nothing. So there is no warning.
+- The clause of a trait gets the warning at the trait. An `impl` where such a clause happens to be always true has none.
+- The program does not change: such a clause has no check at run time, as before.
+
+[Tests](../std-api/testing.md#tests-that-check-nothing) that check nothing have warnings too (`E4019`, `E4020`). Example: `examples/verify/says_nothing.aic`.
 
 ## Diagnostic mapping
 
@@ -468,3 +492,6 @@ So a clause of a `total` function needs a proof without the solver: a check that
 - `E4015`: an `impl` that requires more than its trait
 - `E4016`: an `impl` that perhaps requires more than its trait (note)
 - `E4017`: a `requires` clause on `drop` of the trait `Drop`
+- `E4018`: a clause that no value breaks, so it says nothing (warning)
+- `E4019`: a test that checks nothing (warning)
+- `E4020`: an assertion that is always true (warning)

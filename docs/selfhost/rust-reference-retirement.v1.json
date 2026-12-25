@@ -127,6 +127,7 @@
         "src/contracts/solver/z3.rs",
         "src/contracts/text.rs",
         "src/contracts/values.rs",
+        "src/contracts/weak_tests.rs",
         "src/core_traits.rs",
         "src/default_values.rs",
         "src/derive.rs",

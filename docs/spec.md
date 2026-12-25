@@ -56,7 +56,7 @@ import std.io;
 import std.string;
 import std.fs;
 
-fn abs(x: Int) -> Int requires true ensures result >= 0 {
+fn abs(x: Int) -> Int ensures result >= 0 {
     if x >= 0 { x } else { 0 - x }
 }
 

@@ -363,6 +363,7 @@ check_pass=(
   "examples/verify/must_end.aic"
   "examples/verify/conn_states.aic"
   "examples/verify/net_proc_protocol_ok.aic"
+  "examples/verify/says_nothing.aic"
   "examples/verify/range_proofs.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
@@ -1980,6 +1981,9 @@ PY
     "${AIC[@]}" test "examples/test" --filter "edge_values" --release --json >"$ARTIFACT_DIR/optimized_tests_report.json"
     grep -q '"failed": 0' "$ARTIFACT_DIR/optimized_tests_report.json"
     grep -q '"opt_level": "O2"' "$ARTIFACT_DIR/optimized_tests_report.json"
+    "${AIC[@]}" test "examples/verify/says_nothing.aic" --json >"$ARTIFACT_DIR/says_nothing_report.json"
+    grep -q '"passed": 3' "$ARTIFACT_DIR/says_nothing_report.json"
+    test "$(grep -c '"code": "E40\(18\|19\|20\)"' "$ARTIFACT_DIR/says_nothing_report.json")" -eq 4
     if "${AIC[@]}" test "examples/test" --filter "endless_loop" --timeout 2 --json >"$ARTIFACT_DIR/endless_loop_report.json"; then
       echo "expected endless_loop example to fail but passed" >&2
       exit 1

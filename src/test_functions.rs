@@ -19,6 +19,7 @@ use crate::program_tests::imported_assertions;
 /// adds a `main` that calls the test.
 pub(crate) const PROGRAM_MAIN: &str = "main_of_program_under_test";
 
+#[derive(Debug, Clone)]
 pub(crate) struct TestFunction {
     pub(crate) name: String,
     pub(crate) kind: TestKind,
@@ -26,6 +27,8 @@ pub(crate) struct TestFunction {
     pub(crate) signature: String,
     /// It is no `#[test]` with parameters or type parameters (`E1376`).
     pub(crate) is_callable: bool,
+    /// Whether it returns a `Result`, so that an `Err` is a failure.
+    pub(crate) returns_result: bool,
     /// The function in the file, with its attributes.
     pub(crate) range: Range<usize>,
 }
@@ -35,6 +38,9 @@ pub(crate) enum TestKind {
     Test { should_panic: bool },
     Property { iterations: Option<usize> },
 }
+
+/// More names for one type than this mean a circle, which the compiler reports.
+const MAX_ALIASES: usize = 8;
 
 struct Edit {
     start: usize,
@@ -59,6 +65,18 @@ struct TestAttribute {
     start: usize,
     end: usize,
     kind: TestKind,
+}
+
+impl TestFunction {
+    /// The statement that runs the test. A test with `#[should_panic]` has to panic, so an
+    /// `Err` is not enough there.
+    pub(crate) fn call(&self, args: &str) -> String {
+        let should_panic = self.kind == TestKind::Test { should_panic: true };
+        match self.returns_result && !should_panic {
+            true => format!("        testing.test_result({}({args}));\n", self.name),
+            false => format!("        {}({args});\n", self.name),
+        }
+    }
 }
 
 /// The errors of attributes that do nothing. `aic test` reports them, because a
@@ -286,14 +304,38 @@ impl<'a> TestFile<'a> {
         let is_callable = matches!(kind, TestKind::Property { .. })
             || matches!(after_name, (TokenKind::LParen, TokenKind::RParen));
         let (body, signature) = self.read_signature(index);
+        let arrow = (index..body).find(|it| matches!(self.kind(*it), TokenKind::Arrow));
+        let returns_result = arrow.is_some_and(|it| self.is_result(it + 1, 0));
         self.functions.push(TestFunction {
             name,
             kind,
             signature,
             is_callable,
+            returns_result,
             range: self.tokens[first].span.start..self.function_end(body),
         });
         body
+    }
+
+    /// Whether the type at `index` is a `Result`, or a name that the file gives to one, at
+    /// most `depth` names away from it.
+    fn is_result(&self, mut index: usize, depth: usize) -> bool {
+        while matches!(self.kind(index + 1), TokenKind::Dot) {
+            index += 2;
+        }
+        let TokenKind::Ident(name) = self.kind(index) else {
+            return false;
+        };
+        let names_it = |at: &usize| {
+            matches!(self.kind(*at), TokenKind::KwType)
+                && matches!(self.kind(at + 1), TokenKind::Ident(it) if it == name)
+        };
+        let Some(alias) = (0..self.tokens.len()).find(names_it) else {
+            return name == "Result";
+        };
+        let is_equals = |at: &usize| matches!(self.kind(*at), TokenKind::Eq);
+        let value = (alias..self.tokens.len()).find(is_equals);
+        depth < MAX_ALIASES && value.is_some_and(|it| self.is_result(it + 1, depth + 1))
     }
 
     /// The end of the function whose signature ends before the token at `index`. The

@@ -201,6 +201,7 @@ STD_AND_CLI_TESTS := \
 	programs_with_tests_tests \
 	check_and_test_agree_tests \
 	run_options_tests \
+	weak_tests_tests \
 	work_dir_tests
 
 test-std-and-cli:

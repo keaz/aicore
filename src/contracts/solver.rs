@@ -21,9 +21,7 @@ use self::program::{Data, TypedProgram};
 use self::terms::{Answer, Example, Term};
 use self::walk::{Obligation, Questions};
 use self::z3::Solver;
-use super::intervals::{
-    prove_ensures, prove_invariant, prove_requires, EnsuresProof, ProofState, TypeNames,
-};
+use super::intervals::{prove_ensures, prove_invariant, prove_requires, ProofState, TypeNames};
 use super::rounds::Question;
 use crate::ast::IntPatternValue as ExactInt;
 use crate::driver::COMPILER_THREAD_STACK_BYTES;
@@ -155,7 +153,7 @@ pub(crate) fn check<'p>(
         let is_requires = |it: &&ir::Expr| std::ptr::eq(*it, clause);
         match func.requires_clauses().iter().any(is_requires) {
             true => prove_requires(func, clause, types) == ProofState::True,
-            false => prove_ensures(func, clause, types) == EnsuresProof::True,
+            false => prove_ensures(func, clause, types).is_proved(),
         }
     };
     let program = TypedProgram::new(program, checked);

@@ -59,6 +59,13 @@ impl<'p> OfTrait<'p> {
         })
     }
 
+    /// Whether the trait method has a `requires` clause. One in the `impl` goes in its
+    /// place, so `requires true` says something there.
+    pub(super) fn requires_something(&self) -> bool {
+        let contract = self.contract.map(ir::Function::requires_clauses);
+        contract.is_some_and(|clauses| !clauses.is_empty())
+    }
+
     /// The clause of the trait with the number `index`, when the `ensures` clause of the
     /// method with this number is a copy of it.
     pub(super) fn ensures(&self, index: usize) -> Option<&'p ir::Expr> {
@@ -157,7 +164,7 @@ impl<'p> OfTrait<'p> {
                 let message = format!("'{name}' can return a value that breaks {promise}");
                 broken(message, *result)
             }
-            EnsuresProof::True => {
+            EnsuresProof::SaysNothing | EnsuresProof::True => {
                 let message = format!("'{name}' always fulfills {promise}");
                 discharge_note(file, head, message)
             }
@@ -335,7 +342,7 @@ pub(super) fn check_total_methods(files: SourceFiles) -> Vec<Diagnostic> {
                 let Some(written) = of_trait.ensures(number) else {
                     break;
                 };
-                if prove_ensures(method, clause, program) == EnsuresProof::True {
+                if prove_ensures(method, clause, program).is_proved() {
                     continue;
                 }
                 let message = format!(

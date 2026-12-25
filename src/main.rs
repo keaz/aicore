@@ -2985,6 +2985,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         merge_harness_reports(&mut report, prop_report);
                     }
                 }
+                report.warnings = settings.take_warnings();
                 Ok(report)
             })();
             restore_test_runtime_env(isolation);
@@ -5187,6 +5188,7 @@ fn print_harness_report(report: &aicore::test_harness::HarnessReport) {
             status, case.category, case.file, details
         );
     }
+    print!("{}", diagnostics_pretty(&report.warnings));
     if let Some(replay) = &report.replay {
         println!(
             "replay: id={} artifact={}",

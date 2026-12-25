@@ -43,6 +43,8 @@ Diagnostics:
 - `E4014`: a wrong condition of `forall` or `exists`.
 - `E4015`: an `impl` that requires more than its trait. `E4016`: the same, but the compiler cannot decide it (note severity).
 - `E4017`: a `requires` clause on `drop` of the trait `Drop`.
+- `E4018`: a clause that no value breaks (warning).
+- `E4019`: a test that checks nothing. `E4020`: an assertion that is always true (warnings).
 
 Reference example:
 

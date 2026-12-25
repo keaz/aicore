@@ -149,12 +149,14 @@ fn main() -> Int { p(1) + q(2) }";
     assert!(!found.contains('$'), "{found}");
 }
 
-/// The clauses that the compiler proves, without those of `requires`.
+/// The clauses that the compiler proves, without those of `requires`. One that says
+/// nothing (`E4018`) is proved too.
 fn proved(source: &str) -> Vec<String> {
     let errors = diagnostics(source, &[Severity::Error]);
     assert!(errors.is_empty(), "{errors:#?}");
-    let notes = diagnostics(source, &[Severity::Note]);
-    let notes = notes.iter().filter(|it| it.starts_with("E4005 "));
+    let notes = diagnostics(source, &[Severity::Note, Severity::Warning]);
+    let is_proof = |it: &&String| it.starts_with("E4005 ") || it.starts_with("E4018 ");
+    let notes = notes.iter().filter(is_proof);
     notes
         .map(|it| it.rsplit_once(" | ").expect("a clause").1.to_string())
         .collect()

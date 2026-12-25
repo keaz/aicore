@@ -54,10 +54,12 @@ A test file that imports `std.testing` uses these functions:
 ```aic
 import std.testing;
 
+fn half(n: Int) -> Int { n / 2 }
+
 #[test]
-fn test_addition() -> () {
-    assert_eq(1 + 1, 2);
-    assert_ne_msg(1, 2, "different numbers");
+fn test_half() -> () {
+    assert_eq(half(4), 2);
+    assert_ne_msg(half(6), half(4), "different numbers");
 }
 ```
 
@@ -84,6 +86,66 @@ same places of the file:
 
 A failed `assert` that the test calls through a function value
 (`let check = assert; check(false)`) has no position.
+
+## Tests that check nothing
+
+A test that cannot fail finds no mistake. `aic check` and `aic test` warn about it. The test still passes:
+
+```aic
+import std.testing;
+
+fn half(n: Int) -> Int { n / 2 }
+
+#[test]
+fn test_constant() -> () effects { panic } { assert(true); }
+
+#[test]
+fn test_itself() -> () effects { panic } { let x = half(4); assert_eq(x, x); }
+
+#[test]
+fn test_empty() -> () { let x = half(4); }
+```
+
+```text
+warning[E4020]: this assertion is about constants only, so it always passes
+warning[E4020]: this assertion compares a value with itself, so it always passes
+warning[E4019]: test 'test_empty' checks nothing, so it does not see a wrong result
+```
+
+- `E4019` is about a function with `#[test]` or `#[property]`. It has no warning when it can fail, or a function that it reaches: with an assertion, `panic`, a clause of a contract, a value of a type with a condition, a call of C code, or `env.exit`.
+- An overflow or an index out of range is no check in a `#[test]`: it says that the code stopped, not that a result is right. It is one for `#[should_panic]`, and in a `#[property]` with parameters that calls or calculates something, because there it finds the values for which the code does not work.
+- A clause that says nothing (`E4018`) is no check. See [Clauses that say nothing](../reference/contracts.md#clauses-that-say-nothing).
+- `E4020` is about each assertion outside of `std`, also in a helper function. It is always true when it has only literals, when both sides read the same name or field, or when each value of the types fulfills it (`assert(n >= 0)` for a `UInt8`).
+- There is no `E4020` for a value that can be different from itself (a `Float`, or a type with its own `Eq`), for a comparison of two calls, or for an assertion that is always false: the run shows that one.
+- `aic test --json` has them in `warnings`, with the same fields as `aic check --json`. They do not change the exit code. `--filter` leaves out those in tests that do not run.
+
+Example: `examples/verify/says_nothing.aic`.
+
+## A test that returns a `Result`
+
+A test or property can return a `Result`, so that `?` works in it. An `Err` is a failure:
+
+```aic
+import std.string;
+
+fn port_of(text: String) -> Result[Int, String] {
+    if text == "80" { Ok(80) } else { Err("no port") }
+}
+
+#[test]
+fn test_ports() -> Result[(), String] {
+    port_of("80")?;
+    port_of("eighty")?;
+    Ok(())
+}
+```
+
+```text
+AICore panic: assertion failed: fail
+  message: the test returned Err("no port")
+```
+
+The report shows the `debug()` text of the error, or `<Type>` for a type without `Debug`. `aic test` does not look at a value of another type, such as `Bool` or `Option`: compare it with an assertion. With `#[should_panic]` a test has to panic, so an `Err` is not enough.
 
 ## Property tests
 

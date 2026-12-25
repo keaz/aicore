@@ -17,6 +17,7 @@ use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 use crate::codegen::EditedSource;
+use crate::contracts::is_about_weak_checks;
 use crate::diagnostics::{attach_positions, Diagnostic};
 use crate::driver::{has_errors, run_frontend_on_text, FrontendOutput, Tests};
 use crate::effects::every_effect_clause;
@@ -223,7 +224,10 @@ impl Builder<'_> {
     fn attempt(&self, group: &[usize], left_out: &BTreeSet<usize>) -> Result<Suite, Fault> {
         let other = |error: String| Fault::Elsewhere(BuildError::Other(error));
         let checked = self.tests.checkable(left_out);
-        self.load(&checked, &[], left_out, Tests::OfEntry)?;
+        let front = self.load(&checked, &[], left_out, Tests::OfEntry)?;
+        self.options
+            .settings
+            .add_warnings(self.warnings(front, &checked));
         let named = named_tests(&checked.text);
         let (program, calls) = self.program(group, left_out, &named);
         let options = self.options;
@@ -251,6 +255,21 @@ impl Builder<'_> {
             text: program.text,
             _work: work,
         })
+    }
+
+    /// What says nothing, without the tests of the file that are no case.
+    fn warnings(&self, front: FrontendOutput, checked: &EditedSource) -> Vec<Diagnostic> {
+        let mut found = front.diagnostics;
+        found.retain_mut(|diagnostic| {
+            let function = self.function_at(diagnostic, &front.file, checked, &[]);
+            let is_case = |it| self.cases.iter().any(|case| case.function == it);
+            let is_shown = is_about_weak_checks(diagnostic) && function.is_none_or(is_case);
+            if is_shown {
+                self.move_to_file(diagnostic, &front.file, checked);
+            }
+            is_shown
+        });
+        found
     }
 
     /// The program with `source` in the place of the text of the file. So it imports the

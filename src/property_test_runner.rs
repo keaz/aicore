@@ -16,7 +16,7 @@ use std::process::Output;
 use crate::diagnostics::Severity;
 use crate::driver::{diagnostics_pretty, run_frontend_on_text, Tests};
 use crate::project_root::path_in_project;
-use crate::test_functions::{TestFile, TestKind};
+use crate::test_functions::{TestFile, TestFunction, TestKind};
 use crate::test_harness::{collect_aic_files, HarnessCase, HarnessMode, HarnessReport};
 use crate::test_program::{RunError, RunSettings};
 use crate::test_suite::{self, run_files, BuildError, Case, CaseProgram, SuiteOptions};
@@ -49,7 +49,7 @@ fn env_truthy(name: &str, default: bool) -> bool {
 #[derive(Debug, Clone)]
 struct PropertyCase {
     file: PathBuf,
-    name: String,
+    test: TestFunction,
     /// The position in the test functions of the file.
     function: usize,
     iterations: usize,
@@ -132,7 +132,7 @@ pub fn run_property_tests_with_settings(
         let needle = raw_filter.trim().to_ascii_lowercase();
         if !needle.is_empty() {
             discovered.retain(|case| {
-                case.name.to_ascii_lowercase().contains(&needle)
+                case.test.name.to_ascii_lowercase().contains(&needle)
                     || case
                         .file
                         .to_string_lossy()
@@ -151,6 +151,7 @@ pub fn run_property_tests_with_settings(
         failed: 0,
         by_category: BTreeMap::new(),
         cases: Vec::new(),
+        warnings: Vec::new(),
         replay: None,
     };
 
@@ -177,7 +178,7 @@ pub fn run_property_tests_with_settings(
         lhs.0
             .file
             .cmp(&rhs.0.file)
-            .then(lhs.0.name.cmp(&rhs.0.name))
+            .then(lhs.0.test.name.cmp(&rhs.0.test.name))
     });
 
     for (case, result) in finished {
@@ -201,7 +202,7 @@ pub fn run_property_tests_with_settings(
         };
         report.cases.push(HarnessCase {
             category: PROPERTY_CATEGORY.to_string(),
-            file: format!("{}::{}", case.file.to_string_lossy(), case.name),
+            file: format!("{}::{}", case.file.to_string_lossy(), case.test.name),
             passed,
             details,
             assertion,
@@ -217,7 +218,7 @@ fn run_property_case(
     seed: u64,
     settings: &RunSettings,
 ) -> Result<String, CaseFailure> {
-    let case_seed = compute_case_seed(seed, &case.file, &case.name);
+    let case_seed = compute_case_seed(seed, &case.file, &case.test.name);
 
     for iteration in 0..case.iterations {
         let run = PropertyRun {
@@ -638,7 +639,7 @@ fn discover_property_tests(source: &str, file: &Path) -> Vec<PropertyCase> {
         };
         out.push(PropertyCase {
             file: file.to_path_buf(),
-            name: test.name.clone(),
+            test: test.clone(),
             function,
             iterations: iterations.unwrap_or(DEFAULT_ITERATIONS),
             params,
@@ -772,9 +773,8 @@ fn call_of_property(case: &PropertyCase) -> String {
             testing.property_choices(&property_gen);
 {shown}            return 0;
         }};
-        {}({args});
-"#,
-        case.name
+{}"#,
+        case.test.call(&args)
     )
 }
 
@@ -1192,9 +1192,9 @@ fn prop_default(x: Int) -> () {
 "#;
         let discovered = discover_property_tests(source, std::path::Path::new("tests.aic"));
         assert_eq!(discovered.len(), 2);
-        assert_eq!(discovered[0].name, "prop_default");
+        assert_eq!(discovered[0].test.name, "prop_default");
         assert_eq!(discovered[0].iterations, 100);
-        assert_eq!(discovered[1].name, "prop_custom");
+        assert_eq!(discovered[1].test.name, "prop_custom");
         assert_eq!(discovered[1].iterations, 12);
     }
 

@@ -10,16 +10,19 @@ forms and `fail`:
 ```aic
 import std.testing;
 
+fn share(total: Int, parts: Int) -> Int {
+    total / parts
+}
+
 #[test]
-fn test_addition() -> () {
-    assert_eq(1 + 1, 2);
-    assert(true);
+fn test_share() -> () {
+    assert_eq(share(6, 3), 2);
 }
 
 #[test]
 #[should_panic]
 fn test_division_by_zero() -> () {
-    assert_eq(1, 2);
+    let _ = share(6, 0);
 }
 ```
 
@@ -61,6 +64,10 @@ Anywhere else these attributes, like an unknown one (`#[tset]`), are `E1376`:
 `aic check` refuses the file, and `aic test` has a failed case
 `<file>::<attributes>`.
 
+A test that cannot fail gets a warning: an empty one (`E4019`), or an assertion
+such as `assert(true)` or `assert_eq(x, x)` (`E4020`). A test that returns an `Err`
+fails. See [Tests that check nothing](../std-api/testing.md#tests-that-check-nothing).
+
 A test may run for 60 seconds. Then `aic test` stops it, and it fails with
 `the test did not end within 60s and was stopped`. `--timeout <SECONDS>` sets
 another limit, and `--timeout 0` none. A test that writes more than 64 MiB is
@@ -91,11 +98,16 @@ cargo run --quiet --bin aic -- test examples/test/edge_values.aic --release
 ## Property tests
 
 ```aic
+import std.string;
 import std.testing;
 
+fn swapped(pair: (Int, Int)) -> (Int, Int) {
+    (pair.1, pair.0)
+}
+
 #[property(iterations = 32)]
-fn prop_reverse_reverse(x: Int) -> () effects { panic } {
-    assert_eq(x, x);
+fn prop_two_swaps_change_nothing(a: Int, b: Int) -> () effects { panic } {
+    assert(swapped(swapped((a, b))) == (a, b));
 }
 
 #[property(iterations = 16)]
@@ -105,8 +117,8 @@ fn prop_generators_cover_all(
     b: Bool,
     s: String
 ) -> () effects { panic } {
-    assert_eq(i, i);
-    assert(b || !b);
+    let shown = f"{i} {f} {b} {s}";
+    assert(string.byte_length(shown) >= string.byte_length(s) + 7);
 }
 ```
 

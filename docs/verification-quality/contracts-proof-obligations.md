@@ -20,6 +20,7 @@ Diagnostics:
 - `E4006`: a call that always breaks a `requires` clause
 - `E4015`: an `impl` that requires more than its trait
 - `E4016`: an `impl` that perhaps requires more than its trait (note)
+- `E4018`: a clause that is true for each value, so it says nothing (warning)
 
 ## Theorem Subset (Supported)
 

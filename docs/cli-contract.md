@@ -300,6 +300,8 @@ Stable `test` flags include:
 
 The report names the level of the test programs: `level=O1` in the text and `"opt_level": "O1"` in the JSON. A replay file has it too, so `--replay` runs the tests at the same level. `--release` or `-O` next to `--replay` chooses another one. The values of a property test do not depend on the level. `aic run` and `aic test` keep no program for a later run, so a result is always from the level of the command.
 
+The report has warnings about contracts and tests that say nothing (`E4018`, `E4019`, `E4020`): after the cases in the text, and in `warnings` in the JSON, with the fields of a diagnostic of `aic check --json`. They do not change the exit code. See [Tests that check nothing](std-api/testing.md#tests-that-check-nothing). A test that returns an `Err` fails.
+
 Test programs:
 
 - `aic test` compiles one program for the `#[test]` functions of a file, and one for its `#[property]`

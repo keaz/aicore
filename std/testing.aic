@@ -26,9 +26,9 @@
 /// ```aic
 /// import std.testing;
 ///
-/// fn check_sum() -> () effects { panic } {
-///     assert_eq(1 + 2, 3);
-///     assert_ne_msg("a", "b", "names must differ");
+/// fn check_order(count: Int, name: String) -> () effects { panic } {
+///     assert_eq(count, 3);
+///     assert_ne_msg(name, "", "an order needs a name");
 /// }
 /// ```
 module std.testing;
@@ -764,6 +764,14 @@ fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
 fn property_value[T](value: T) -> () effects { io } capabilities { io } {
     let text = aic_debug_text_intrinsic(value);
     aic_test_report_intrinsic(f"aic-property\n{string.byte_length(text)}\n{text}\n");
+}
+
+/// Fails when a test function returned an `Err`. `aic test` calls it with the result.
+fn test_result[T, E](result: Result[T, E]) -> () effects { panic } {
+    match result {
+        Ok(_) => (),
+        Err(error) => fail(f"the test returned Err({aic_debug_text_intrinsic(error)})"),
+    }
 }
 
 /// Writes `text` to the standard output, also when `aic test` hides the output of the test.

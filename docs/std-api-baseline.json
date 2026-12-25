@@ -10028,6 +10028,14 @@
     },
     {
       "module": "std.testing",
+      "kind": "fn",
+      "signature": "test_result[T, E](result: Result[T, E]) -> () effects { panic }",
+      "modes": {
+        "result": "borrows"
+      }
+    },
+    {
+      "module": "std.testing",
       "kind": "impl",
       "signature": "AssertValue[Bool];"
     },

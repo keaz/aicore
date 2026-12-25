@@ -24,6 +24,7 @@ mod rounds;
 pub(crate) mod solver;
 pub(crate) mod text;
 mod values;
+mod weak_tests;
 
 use calls::Callee;
 use constructors::Constructors;
@@ -38,6 +39,7 @@ pub(crate) use names::{free_paths, rename_in_block};
 use of_trait::OfTrait;
 use rounds::Question;
 use solver::{Finding, Place, Verdict};
+pub(crate) use weak_tests::is_about_weak_checks;
 
 const ROOT_MODULE: &str = "<root>";
 
@@ -111,10 +113,10 @@ pub fn verify_static_with_context(
                                 false => "fix the invariant expression",
                             }),
                         ),
-                        ProofState::True => diagnostics.push(discharge_note(
+                        ProofState::True => diagnostics.push(empty_clause_warning(
                             item_file,
                             inv.span,
-                            format!("{condition} discharged at compile time"),
+                            format!("{condition} is true for each value"),
                         )),
                         ProofState::Unknown => diagnostics.push(residual_note(
                             item_file,
@@ -153,6 +155,24 @@ pub fn check_measures(
         item_modules,
         module_files,
     })
+}
+
+/// Reports the tests that check nothing (`E4019`) and the assertions that are always true
+/// (`E4020`), in a program that the type checker accepted.
+pub fn check_tests(
+    program: &ir::Program,
+    checked: &TypecheckOutput,
+    file: &str,
+    item_modules: Option<&[Option<Vec<String>>]>,
+    module_files: Option<&BTreeMap<String, String>>,
+) -> Vec<Diagnostic> {
+    let files = SourceFiles {
+        program,
+        file,
+        item_modules,
+        module_files,
+    };
+    weak_tests::check(files, checked)
 }
 
 /// Reports each call that always breaks a `requires` clause (`E4006`), in a program
@@ -766,11 +786,21 @@ fn verify_function_contracts(
                 )
                 .with_help("fix the contract or function preconditions"),
             ),
-            ProofState::True => diagnostics.push(discharge_note(
+            ProofState::True if of_trait.is_some_and(OfTrait::requires_something) => {
+                diagnostics.push(discharge_note(
+                    item_file,
+                    req.span,
+                    format!(
+                        "requires contract for '{}' discharged at compile time",
+                        func.name
+                    ),
+                ));
+            }
+            ProofState::True => diagnostics.push(empty_clause_warning(
                 item_file,
                 req.span,
                 format!(
-                    "requires contract for '{}' discharged at compile time",
+                    "requires contract for '{}' is true for each argument",
                     func.name
                 ),
             )),
@@ -787,8 +817,9 @@ fn verify_function_contracts(
 
     for (index, ens) in func.ensures_clauses().into_iter().enumerate() {
         let proof = prove_ensures(func, ens, types);
-        if func.default_method == ir::DefaultMethod::Contract && proof != EnsuresProof::AlwaysFalse
-        {
+        let is_about_each_result =
+            matches!(proof, EnsuresProof::AlwaysFalse | EnsuresProof::SaysNothing);
+        if func.default_method == ir::DefaultMethod::Contract && !is_about_each_result {
             // Each `impl` has a result.
             continue;
         }
@@ -829,6 +860,14 @@ fn verify_function_contracts(
                 });
                 diagnostics.push(diagnostic);
             }
+            EnsuresProof::SaysNothing => diagnostics.push(empty_clause_warning(
+                item_file,
+                ens.span,
+                format!(
+                    "ensures contract for '{}' is true for each result",
+                    func.name
+                ),
+            )),
             EnsuresProof::True => diagnostics.push(discharge_note(
                 item_file,
                 ens.span,
@@ -847,6 +886,15 @@ fn verify_function_contracts(
             )),
         }
     }
+}
+
+/// Whether one of the clauses of `func` can be false for some argument or result.
+fn says_something(func: &ir::Function, types: &dyn TypeNames) -> bool {
+    let requires = func.requires_clauses().into_iter();
+    let ensures = func.ensures_clauses().into_iter();
+    let is_required = |clause| prove_requires(func, clause, types) != ProofState::True;
+    let is_ensured = |clause| prove_ensures(func, clause, types) != EnsuresProof::SaysNothing;
+    { requires }.any(is_required) || { ensures }.any(is_ensured)
 }
 
 /// Whether `func`'s `requires` clause stays a runtime check at entry: it
@@ -870,7 +918,7 @@ pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNa
     }
     func.ensures
         .as_ref()
-        .is_some_and(|ens| prove_ensures(func, ens, types) != EnsuresProof::True)
+        .is_some_and(|ens| !prove_ensures(func, ens, types).is_proved())
 }
 
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
@@ -966,7 +1014,7 @@ fn lower_function_contracts(
     let mut residual_ensures = func
         .ensures_clauses()
         .into_iter()
-        .filter(|ens| prove_ensures(func, ens, types) != EnsuresProof::True)
+        .filter(|ens| !prove_ensures(func, ens, types).is_proved())
         .cloned()
         .collect::<Vec<_>>();
 
@@ -1009,6 +1057,13 @@ fn discharge_note(file: &str, span: crate::span::Span, message: String) -> Diagn
     let mut diag = Diagnostic::error("E4005", message, file, span);
     diag.severity = Severity::Note;
     diag
+}
+
+/// A clause that no value breaks. It is proved too, so there is no check at run time.
+fn empty_clause_warning(file: &str, span: Span, fact: String) -> Diagnostic {
+    let message = format!("{fact}, so it says nothing");
+    Diagnostic::warning("E4018", message, file, span)
+        .with_help("write what a wrong value breaks, or remove the clause")
 }
 
 fn residual_note(file: &str, span: crate::span::Span, message: String) -> Diagnostic {

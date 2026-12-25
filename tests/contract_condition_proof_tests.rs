@@ -675,6 +675,11 @@ fn runs(cases: &[&Case], wrong: &mut Vec<String>) -> BTreeMap<String, Runs> {
     runs
 }
 
+/// A clause that no value breaks (`E4018`) is proved too.
+fn is_proof_code(code: &str) -> bool {
+    matches!(code, "E4005" | "E4018")
+}
+
 fn check(with_solver: bool) -> BTreeMap<&'static str, usize> {
     let mut random = Random(0x494);
     let cases = (0..CASES).map(|index| random_case(&mut random, index));
@@ -685,7 +690,7 @@ fn check(with_solver: bool) -> BTreeMap<&'static str, usize> {
         let mut errors = Vec::new();
         for (code, message, text) in all.about(case) {
             match code.as_str() {
-                "E4003" | "E4005" => {}
+                "E4003" | "E4005" | "E4018" => {}
                 code if is_verdict(code) => errors.push(code),
                 _ => panic!("{code} {message}: {text}\n{}", case.function(true, "")),
             }
@@ -731,7 +736,7 @@ fn check(with_solver: bool) -> BTreeMap<&'static str, usize> {
         for (code, message, text) in about {
             let is_ensures =
                 Some(text) == case.ensures.as_ref().map(|it| version(it, true)).as_ref();
-            if code == "E4005" && is_ensures {
+            if is_proof_code(code) && is_ensures {
                 count("proved ensures", 1);
                 let failed = runs.panic("kind:ensures");
                 wrong.extend(failed.map(|run| format!("{} {message}, and {run}", case.name)));
@@ -741,7 +746,7 @@ fn check(with_solver: bool) -> BTreeMap<&'static str, usize> {
         if with_solver {
             // An open or broken clause of a call, or one of a value of a type.
             let mut open = BTreeSet::new();
-            for (_, message, _) in about.iter().filter(|(code, ..)| code != "E4005") {
+            for (_, message, _) in about.iter().filter(|(code, ..)| !is_proof_code(code)) {
                 let mut names = TYPES.iter().map(|ty| format!("'{}' requires", ty.name));
                 let is_made = message.contains("condition")
                     || message.contains("invariant")

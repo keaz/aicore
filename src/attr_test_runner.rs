@@ -36,6 +36,9 @@ struct AttributeTestCase {
     /// The position in the test functions of the file.
     function: usize,
     should_panic: bool,
+    returns_result: bool,
+    /// The statement that runs the test.
+    call: String,
     /// The errors to report in place of a run.
     attribute_errors: Vec<Diagnostic>,
 }
@@ -94,6 +97,7 @@ pub fn run_attribute_tests_with_settings(
         failed: 0,
         by_category: BTreeMap::new(),
         cases: Vec::new(),
+        warnings: Vec::new(),
         replay: None,
     };
 
@@ -156,22 +160,31 @@ pub fn run_attribute_tests_with_settings(
 }
 
 fn discover_attribute_tests(source: &str, file: &Path) -> Vec<AttributeTestCase> {
-    let case = |name: &str, function, should_panic, attribute_errors| AttributeTestCase {
-        file: file.to_path_buf(),
-        name: name.to_string(),
-        function,
-        should_panic,
-        attribute_errors,
-    };
     let errors = attribute_errors(source, &file.to_string_lossy());
-    let errors = (!errors.is_empty()).then(|| case(ATTRIBUTES_CASE, 0, false, errors));
+    let errors = (!errors.is_empty()).then(|| AttributeTestCase {
+        file: file.to_path_buf(),
+        name: ATTRIBUTES_CASE.to_string(),
+        function: 0,
+        should_panic: false,
+        returns_result: false,
+        call: String::new(),
+        attribute_errors: errors,
+    });
     let tests = TestFile::new(source);
     // The case with the errors of the attributes has theirs.
     let not_callable = tests.not_callable("");
     let tests = tests.functions().iter().enumerate();
     let tests = tests.filter(|(index, _)| !not_callable.contains_key(index));
     let tests = tests.filter_map(|(index, test)| match test.kind {
-        TestKind::Test { should_panic } => Some(case(&test.name, index, should_panic, Vec::new())),
+        TestKind::Test { should_panic } => Some(AttributeTestCase {
+            file: file.to_path_buf(),
+            name: test.name.clone(),
+            function: index,
+            should_panic,
+            returns_result: test.returns_result,
+            call: test.call(""),
+            attribute_errors: Vec::new(),
+        }),
         TestKind::Property { .. } => None,
     });
     errors.into_iter().chain(tests).collect()
@@ -185,11 +198,15 @@ fn build_programs(
 ) -> Vec<Result<CaseProgram, Result<String, String>>> {
     let calls = cases.iter().map(|case| Case {
         function: case.function,
-        call: format!("        {}();\n", case.name),
+        call: case.call.clone(),
     });
+    let imports: &[_] = match cases.iter().any(|case| case.returns_result) {
+        true => &["std.io", "std.testing"],
+        false => &["std.io"],
+    };
     let options = SuiteOptions {
         file,
-        imports: &["std.io"],
+        imports,
         folder: "aicore-attr-test",
         keeps_folder: env_truthy("AIC_TEST_KEEP_HARNESS", false),
         settings,

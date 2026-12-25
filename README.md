@@ -333,7 +333,7 @@ fn divide(a: Int, b: Int) -> Int requires b != 0 {
     a / b
 }
 
-fn abs(x: Int) -> Int requires true ensures result >= 0 {
+fn abs(x: Int) -> Int ensures result >= 0 {
     if x >= 0 { x } else { 0 - x }
 }
 

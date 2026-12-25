@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::codegen::{ArtifactKind, OptimizationLevel};
+use crate::diagnostics::Diagnostic;
 use crate::driver::{has_errors, run_frontend, run_frontend_without_tests};
 use crate::formatter::format_program;
 use crate::ir_builder;
@@ -111,6 +112,9 @@ pub struct HarnessReport {
     pub failed: usize,
     pub by_category: BTreeMap<String, usize>,
     pub cases: Vec<HarnessCase>,
+    /// Clauses, tests and assertions that say nothing. They do not make a test fail.
+    #[serde(default)]
+    pub warnings: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMetadata>,
 }
@@ -151,6 +155,7 @@ pub fn run_harness_with_settings(
         failed: 0,
         by_category: BTreeMap::new(),
         cases: Vec::new(),
+        warnings: Vec::new(),
         replay: None,
     };
 

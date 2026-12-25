@@ -35,6 +35,9 @@ pub(super) enum ProofState {
 /// What is known about an `ensures` clause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EnsuresProof {
+    /// The clause is true for each value of the type of the result, also for one that no
+    /// call returns. So it says nothing about the function.
+    SaysNothing,
     /// The clause is true for each value that a call returns, and cannot panic
     /// itself.
     True,
@@ -44,6 +47,13 @@ pub(super) enum EnsuresProof {
     /// it.
     BrokenAt(Span),
     Unknown,
+}
+
+impl EnsuresProof {
+    /// Whether the clause needs no check at run time.
+    pub(super) fn is_proved(self) -> bool {
+        matches!(self, Self::SaysNothing | Self::True)
+    }
 }
 
 /// The names of the types of a program.
@@ -159,7 +169,7 @@ pub(super) fn prove_ensures(
     let env = Env::of_params(func, types);
     let returned = Value::of_type(func.ret_type, types);
     match env.clone().with_result(returned.clone()).verdict(clause) {
-        ProofState::True => return EnsuresProof::True,
+        ProofState::True => return EnsuresProof::SaysNothing,
         ProofState::False => return EnsuresProof::AlwaysFalse,
         ProofState::Unknown => {}
     }
@@ -168,6 +178,14 @@ pub(super) fn prove_ensures(
         Some(requires) => env.split(requires, true),
         None => vec![env],
     };
+    let follows = |start: &Env| {
+        let any_result = start.clone().with_result(returned.clone());
+        any_result.verdict(clause) == ProofState::True
+    };
+    if !starts.is_empty() && starts.iter().all(follows) {
+        // It only repeats what `requires` says.
+        return EnsuresProof::SaysNothing;
+    }
     let mut paths = Vec::new();
     for start in starts {
         collect_block_paths(&func.body, start, &mut paths);
@@ -248,7 +266,7 @@ struct Name {
 }
 
 impl<'f> Env<'f> {
-    fn new<'n>(
+    pub(super) fn new<'n>(
         names: impl Iterator<Item = (&'n String, ir::TypeId)>,
         types: &'f dyn TypeNames,
     ) -> Self {
@@ -353,7 +371,7 @@ impl<'f> Env<'f> {
 
     /// Whether `clause` is true at this place. A clause that can panic is not
     /// always true.
-    fn verdict(self, clause: &'f ir::Expr) -> ProofState {
+    pub(super) fn verdict(self, clause: &'f ir::Expr) -> ProofState {
         let can_panic = Evaluation::of_clause(clause, &self).logic(clause).panics;
         let split = self.split_both(clause, 1);
         if split.yes.is_empty() {
@@ -937,10 +955,9 @@ impl<'e, 'f> Evaluation<'e, 'f> {
             BinOp::Ne | BinOp::Lt | BinOp::Gt => false,
             _ => return Outcomes::ANY,
         };
-        if let (ir::ExprKind::Var(left), ir::ExprKind::Var(right)) = (&lhs.kind, &rhs.kind) {
+        if is_same_place(lhs, rhs) {
             let value = self.env.value_of_place(lhs);
-            let is_same = matches!(value, Value::Int { .. } | Value::Bool(_) | Value::Plain);
-            if left == right && is_same {
+            if matches!(value, Value::Int { .. } | Value::Bool(_) | Value::Plain) {
                 return Outcomes::only(holds_for_equal);
             }
         }
@@ -1124,6 +1141,29 @@ fn is_place(expr: &ir::Expr) -> bool {
     }
 }
 
+/// Whether both expressions read the same name, or the same field of it.
+fn is_same_place(lhs: &ir::Expr, rhs: &ir::Expr) -> bool {
+    match (&lhs.kind, &rhs.kind) {
+        (ir::ExprKind::Var(left), ir::ExprKind::Var(right)) => left == right,
+        (
+            ir::ExprKind::FieldAccess {
+                base: left,
+                field: left_field,
+            },
+            ir::ExprKind::FieldAccess {
+                base: right,
+                field: right_field,
+            },
+        ) => left_field == right_field && is_same_place(left, right),
+        _ => false,
+    }
+}
+
+/// Whether both expressions are the same, without a call.
+pub(super) fn is_same_value(lhs: &ir::Expr, rhs: &ir::Expr) -> bool {
+    is_same_place(lhs, rhs) || same_int_expr(lhs, rhs)
+}
+
 /// Whether the operator of `expr` gives a `Bool`.
 fn is_condition(expr: &ir::Expr) -> bool {
     match &expr.kind {
@@ -1279,6 +1319,43 @@ mod tests {
     }
 
     #[test]
+    fn a_clause_that_no_result_breaks_says_nothing() {
+        assert_verdicts(
+            "E4018",
+            &[
+                "fn f(n: Int) -> Int ensures result >= 0 || result < 0 { n / 2 }",
+                "fn f(n: Int) -> Int ensures true { g(n) }",
+                "fn f(n: Int) -> UInt8 ensures result >= 0 { g(n) }",
+                "struct S { v: UInt8 } invariant v >= 0",
+            ],
+        );
+        // Another result would break these.
+        assert_verdicts(
+            "E4005",
+            &[
+                "fn f(n: Int) -> Int ensures result >= 1 { 1 }",
+                "fn f(n: Int) -> Int ensures result >= 0 || n < 0 { if n < 0 { n } else { 3 } }",
+            ],
+        );
+        let last_verdict = |source: &str| {
+            let (program, _) = parse(source, "test.aic");
+            let mut verdicts = verify_static(&build(&program.expect("program")), "test.aic");
+            verdicts.pop().expect("a verdict").code
+        };
+        for (clauses, code) in [
+            ("requires n >= 0 && n < 100 ensures result >= 1", "E4005"),
+            // They only repeat what `requires` says.
+            ("requires n > 3 ensures n > 3", "E4018"),
+            ("requires n > 3 ensures n > 1 || result > 1", "E4018"),
+            // Only some arguments break it.
+            ("requires n > 3 ensures n > 4", "E4003"),
+        ] {
+            let source = format!("fn next(n: Int) -> Int {clauses} {{ n + 1 }}");
+            assert_eq!(last_verdict(&source), code, "{clauses}");
+        }
+    }
+
+    #[test]
     fn a_long_condition_is_not_split_without_limit() {
         let parts = (0..40).map(|n| format!("(x < {n} || y > {n})"));
         let condition = parts.collect::<Vec<_>>().join(" && ");
@@ -1315,7 +1392,7 @@ mod tests {
             // With `!`, each `y` fulfills the clause: a `y` that the outer part
             // excludes makes an inner one true.
             let expected = match condition.contains("!(") {
-                true => "E4005",
+                true => "E4018",
                 false => "E4003",
             };
             let source = format!("fn f(x: Int, y: Int) -> Int requires {condition} {{ 1 }}");
@@ -1359,7 +1436,7 @@ mod tests {
             ],
         );
         assert_verdicts(
-            "E4005",
+            "E4018",
             &[
                 "fn f(x: UInt8) -> Int requires x == x { 1 }",
                 "fn f(x: String) -> Int requires x == x { 1 }",
@@ -1384,9 +1461,12 @@ mod tests {
             ],
         );
         assert_verdicts(
+            "E4018",
+            &["fn f(x: Int) -> Int requires true || 10 / x > 1 { 1 }"],
+        );
+        assert_verdicts(
             "E4005",
             &[
-                "fn f(x: Int) -> Int requires true || 10 / x > 1 { 1 }",
                 "fn f(x: Int) -> Int ensures result - 1 > 4 { if x > 5 { x } else { 6 } }",
                 // The sum in the body ends the call when it overflows.
                 "fn f(x: Int) -> Int ensures result > 5 { if x > 5 { x + 1 } else { 6 } }",
@@ -1411,7 +1491,7 @@ mod tests {
         );
         assert_verdicts("E4004", &["struct S { v: Int } invariant v > 5 && v < 3"]);
         assert_verdicts(
-            "E4005",
+            "E4018",
             &[
                 "fn f(x: Int) -> Int requires x < 5 || x >= 5 { 1 }",
                 "fn f(x: Int) -> Int requires !(x > 5 && x < 3) { 1 }",
@@ -1480,7 +1560,7 @@ mod tests {
     #[test]
     fn types_limit_integers() {
         assert_verdicts(
-            "E4005",
+            "E4018",
             &[
                 "fn f(x: UInt8) -> Int requires x >= 0 && x <= 255 { 1 }",
                 "fn f(x: Int8) -> Int8 ensures result >= -128 { g(x) }",

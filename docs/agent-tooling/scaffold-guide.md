@@ -114,6 +114,8 @@ fn test_process_user_run_pass() -> () {
 // }
 ```
 
+The test is a start, not a check: `aic check` and `aic test` warn that `assert(true)` is always true (`E4020`) until a comparison with a result is there. `--requires true` and `--ensures true` give clauses that say nothing (`E4018`).
+
 ## Validation
 
 The runnable example project for these command shapes lives at `examples/e7/scaffold_examples` and is exercised by CI with:

@@ -1,0 +1,33 @@
+// Contracts and tests that say nothing. Each one passes, and nobody would see a mistake
+// in `half`. `aic check` and `aic test` have a warning for each of them.
+module nothing;
+
+import std.testing;
+
+// E4018: each number is at least 0 or below it.
+fn half(n: Int) -> Int ensures result >= 0 || result < 0 {
+    n / 2
+}
+
+// E4020: an assertion about constants only.
+#[test]
+fn test_constant() -> () effects { panic } {
+    assert(true);
+}
+
+// E4020: a comparison of a value with itself.
+#[test]
+fn test_itself() -> () effects { panic } {
+    let x = half(4);
+    assert_eq(x, x);
+}
+
+// E4019: nothing looks at the result.
+#[test]
+fn test_empty() -> () {
+    let x = half(4);
+}
+
+fn main() -> Int {
+    0
+}

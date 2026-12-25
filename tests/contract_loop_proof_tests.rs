@@ -640,13 +640,13 @@ fn verdicts(
     let mut verdicts = Vec::new();
     for diagnostic in &front.diagnostics {
         let is_expected = [
-            "E4001", "E4003", "E4005", "E4006", "E4007", "E4012", "E4013",
+            "E4001", "E4003", "E4005", "E4006", "E4007", "E4012", "E4013", "E4018",
         ];
         let code = diagnostic.code.as_str();
         let line = source[..diagnostic.spans[0].start].lines().last().unwrap();
         assert!(is_expected.contains(&code), "{line}\n{diagnostic:?}");
         let name = line.trim_start_matches("fn ").split('(').next().unwrap();
-        if !matches!(code, "E4003" | "E4005") {
+        if !matches!(code, "E4003" | "E4005" | "E4018") {
             errors.insert(name.to_string());
         }
         verdicts.extend(verdict(cases, &source, diagnostic));
@@ -1012,7 +1012,8 @@ fn check_clauses_after_loops(with_solver: bool) -> [usize; 2] {
 
     let mut proofs = [0; 2];
     let mut wrong = Vec::new();
-    for diagnostic in diagnostics.iter().filter(|it| it.code == "E4005") {
+    let is_proof = |it: &&Diagnostic| matches!(it.code.as_str(), "E4005" | "E4018");
+    for diagnostic in diagnostics.iter().filter(is_proof) {
         let at = diagnostic.spans[0].start;
         let name = name_at(&source, at);
         let line = source[..at].lines().last().unwrap();

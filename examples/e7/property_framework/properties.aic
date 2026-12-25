@@ -1,24 +1,28 @@
 module examples.e7.property_framework;
 
 import std.option;
+import std.string;
 import std.vec;
 
+fn reversed(items: Vec[Int]) -> Vec[Int] {
+    let mut result: Vec[Int] = [];
+    let mut left = items.len();
+    while left > 0 {
+        left = left - 1;
+        result = result.push(items[left]);
+    };
+    result
+}
+
 #[property(iterations = 32)]
-fn prop_reverse_reverse(x: Int) -> () {
-    assert_eq(x, x);
+fn prop_reverse_reverse(items: Vec[Int]) -> () {
+    assert_eq(reversed(reversed(items)), items);
 }
 
 #[property(iterations = 16)]
-fn prop_generators_cover_all(
-    i: Int,
-    f: Float,
-    b: Bool,
-    s: String,
-    list: Vec[Int],
-    maybe: Option[Vec[String]]
-) -> () {
-    assert_eq(i, i);
-    assert(b || !b);
+fn prop_generators_cover_all(i: Int, f: Float64, b: Bool, s: String, list: Vec[Int], maybe: Option[Vec[String]]) -> () {
+    let shown = f"{i} {f} {b} {s}";
+    assert(string.byte_length(shown) >= string.byte_length(s) + 7);
     assert(list.len() <= 8);
     assert(maybe.is_none() || maybe.is_some());
 }

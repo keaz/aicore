@@ -15,7 +15,8 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_of_edited_source, ArtifactKind,
     CodegenOptions, CompileOptions, EditedSource, LinkOptions, OptimizationLevel,
 };
-use crate::driver::{FrontendOptions, FrontendOutput};
+use crate::diagnostics::{dedup_diagnostics, Diagnostic};
+use crate::driver::{sort_diagnostics, FrontendOptions, FrontendOutput};
 use crate::ir;
 use crate::span::Span;
 use crate::test_functions::PROGRAM_MAIN;
@@ -73,6 +74,8 @@ pub struct RunSettings {
     pub jobs: NonZeroUsize,
     /// How much clang optimizes the programs.
     pub opt_level: OptimizationLevel,
+    /// The clauses and tests that say nothing, in the files of the tests.
+    pub warnings: Arc<Mutex<Vec<Diagnostic>>>,
 }
 
 impl RunSettings {
@@ -83,7 +86,23 @@ impl RunSettings {
             time_limit: (seconds > 0).then(|| Duration::from_secs(seconds)),
             jobs: default_jobs(),
             opt_level: OptimizationLevel::O0,
+            warnings: Arc::default(),
         }
+    }
+
+    pub(crate) fn add_warnings(&self, found: Vec<Diagnostic>) {
+        let mut warnings = self.warnings.lock().expect("warnings of the tests");
+        warnings.extend(found);
+    }
+
+    /// The warnings since the last call, each one once: a file has a program for its tests
+    /// and one for its properties, and files can have a module in common.
+    pub fn take_warnings(&self) -> Vec<Diagnostic> {
+        let mut warnings = self.warnings.lock().expect("warnings of the tests");
+        let mut warnings = std::mem::take(&mut *warnings);
+        sort_diagnostics(&mut warnings);
+        dedup_diagnostics(&mut warnings);
+        warnings
     }
 
     pub(crate) fn frontend_options(&self) -> FrontendOptions {

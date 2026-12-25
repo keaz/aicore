@@ -151,7 +151,7 @@ fn main() -> Int { Port(0) }
 
 - A check that is always true is left out: `Port(port - 1)` below `if port > 1`, also in a loop. So are the guards of an operation that cannot fail: `100 / port` needs no check for zero, and `port + 1` none for an overflow.
 - So a [total function](./effects.md#total-functions) can make such values and calculate with them. It can call `Port::try_new` when the condition only compares and calculates with operators that cannot fail (`self % 2 == 0`). A condition that calls a function or has `self + 1` can panic, so then `try_new` is not `total` (`E2013`).
-- A clause such as `requires port >= 1` is proved for each `Port` (`E4005`).
+- A clause such as `ensures result >= 1` is proved for each function that returns a `Port`. It says nothing about the function, because no `Port` breaks it, so it gets the warning `E4018`.
 - The compiler knows a condition that compares `self` with constants, with `&&`, `||` and `!`. Of other ones, such as `self % 2 == 0`, it knows only what the code around `Even(n)` asks in the same way: `if n % 2 == 0 { Even(n) }`. `aic check --solver` counts on the whole condition of an argument.
 - This holds only for a value of the type. An `Int` that was a `Port` before, or an `Int` in a field, has no condition.
 

@@ -443,7 +443,8 @@ fn verdicts(cases: &[Case]) -> BTreeMap<String, String> {
     let front = run_frontend(&file).expect("frontend");
     let mut verdicts = BTreeMap::new();
     for diagnostic in &front.diagnostics {
-        assert!(diagnostic.code.starts_with("E400"), "{diagnostic:#?}");
+        let is_clause = diagnostic.code.starts_with("E400") || diagnostic.code == "E4018";
+        assert!(is_clause, "{diagnostic:#?}");
         if diagnostic.code == "E4006" {
             let name = function_with(&source, diagnostic);
             assert!(name.starts_with("caller"), "{diagnostic:#?}");
@@ -538,7 +539,7 @@ fn solver_verdicts(
             "E4007" | "E4008" => {
                 examples.push(Example::new(cases, function.clone(), message));
             }
-            "E4003" | "E4005" => continue,
+            "E4003" | "E4005" | "E4018" => continue,
             _ => panic!("{diagnostic:#?}"),
         }
         let before = verdicts.insert(function, code.clone());
@@ -673,7 +674,7 @@ fn assert_agrees(
         let fails = if is_path { FALSE } else { FALSE | PANIC };
         let agrees = match code.as_str() {
             // Proved: true each time, and the clause cannot panic.
-            "E4005" => seen & fails == 0,
+            "E4005" | "E4018" => seen & fails == 0,
             // `requires` is never true, or both clauses together are not. No call
             // that is reached fulfills it.
             "E4001" | "E4006" => seen & TRUE == 0,
