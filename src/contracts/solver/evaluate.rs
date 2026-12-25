@@ -200,7 +200,7 @@ pub(super) fn first_broken<'p>(
         depth_of_broken: 0,
     };
     for arg in &args {
-        // Nobody can make a struct whose invariant is false.
+        // Only a panic can leave a struct whose invariant is false.
         if !matches!(run.has_true_invariants(arg), Ok(true)) {
             return None;
         }

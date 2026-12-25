@@ -158,7 +158,7 @@ error[E4008]: 'Account' has the invariant `balance >= (0 - limit)`, but `balance
 ```
 
 - After a call, the solver knows the `requires` and `ensures` clauses of the function. It also looks into the body when this is short and has no loop, no closure and no recursion. An `ensures` clause says what callers can count on when the body is longer.
-- An invariant is no fact about an argument: a value that `json.decode_with` made can break it. A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
+- An invariant is no fact about an argument, because a panic can leave a struct whose invariant is false: the check comes after the change, and a place that waits for its new value is empty. A `drop` method that the panic runs can see the struct then, and so can the code that opens a lock again with `clear_panic` (see [Memory](./memory.md)). A clause that is true only with it stays open, and the note says "the solver does not rely on the invariant of an argument". Write a `requires` clause when the function needs the fact.
 - A part of an argument that has no role in an example is `..` or `_`: `Account { balance: -1, .. }`.
 
 A `requires` clause itself keeps its note `E4003`: whether it is true depends on the caller, and the program checks it when the function starts.

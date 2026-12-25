@@ -83,8 +83,8 @@ pub(super) struct Questions<'p> {
     /// The parameters of the function, with free names for their parts.
     pub(super) params: Vec<(&'p ir::Param, Value)>,
     /// True when the invariants of all structs in the parameters are true. This is
-    /// no fact for a proof: a caller that stops a panic can keep a struct whose
-    /// invariant is false.
+    /// no fact for a proof: after a panic, a `drop` method or the code that opens a
+    /// lock again can get a struct whose invariant is false.
     pub(super) invariants: Term,
     pub(super) obligations: Vec<Obligation<'p>>,
 }

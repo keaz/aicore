@@ -814,6 +814,55 @@ fn new_state() -> State {
     );
 }
 
+/// The check of an invariant comes after the change, and a panic can leave a place
+/// empty. So a `drop` method and a lock whose mark the program removed can show a
+/// struct whose invariant is false. This is why `aic check --solver` does not take the invariant of an argument as a fact.
+#[test]
+fn a_panic_can_leave_a_struct_whose_invariant_is_false() {
+    assert_output_with(
+        r#"
+struct Counter { count: Int } invariant count > 0
+impl Drop[Counter] {
+    fn drop(self: Counter) -> () effects { concurrency, io } { println_int(self.count); }
+}
+struct Names { all: Vec[Int], limit: Int } invariant vec_len(all) > 0 && limit > 0
+fn longer(names: Names, n: Int) -> Names {
+    let more = fail(n);
+    Names { all: vec.push(names.all, more), limit: names.limit }
+}
+fn change(r: RefMut[Names]) -> () { *r = longer(*r, 1); }
+fn show(m: Mutex[Names]) -> () effects { concurrency, io } capabilities { concurrency, io } {
+    let _ = clear_panic(m);
+    match lock(m) {
+        Ok(guard) => println_str(f"{vec_len(guard.value.all)} {guard.value.limit}"),
+        Err(_) => println_str("wrong"),
+    }
+}
+"#,
+        r#"
+        let _ = panic.catch(|| -> Int { let mut c = Counter { count: 1 }; c.count = -7; 0 });
+        let emptied = new_mutex(Names { all: [1], limit: 1 });
+        let _ = panic.catch(|| -> Int {
+            let Ok(guard) = lock(emptied) else { return 0; };
+            let mut g = guard;
+            change(&mut g.value);
+            0
+        });
+        show(emptied);
+        let changed = new_mutex(Names { all: [1], limit: 1 });
+        let _ = panic.catch(|| -> Int {
+            let Ok(guard) = lock(changed) else { return 0; };
+            let mut g = guard;
+            g.value.limit = -8;
+            0
+        });
+        show(changed);
+        "#,
+        &["-7", "0 0", "1 -8"],
+        0,
+    );
+}
+
 /// The acceptance of #474: the loop holds each kind of value when it panics.
 #[test]
 fn ten_thousand_caught_panics_release_everything() {

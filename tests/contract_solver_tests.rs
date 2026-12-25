@@ -294,7 +294,7 @@ fn an_unknown_value_leaves_the_check_and_is_named() {
             "fn f(p: Named) -> Bool ensures result { p.name == \"a\" }",
             format!("{clause} the solver does not know what `p.name == \"a\"` does"),
         ),
-        // A value that `json.decode_with` made can break its invariant.
+        // A panic can leave a struct whose invariant is false.
         (
             "fn f(s: Span) -> Int { pos(s.size()) }",
             "E4003 'pos' requires `x >= 0`, which stays a runtime check for this call; the solver does not rely on the invariant of an argument".to_string(),
