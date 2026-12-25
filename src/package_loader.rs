@@ -95,7 +95,19 @@ pub fn load_entry_with_sources(
 struct ParsedModule {
     program: Option<ast::Program>,
     diagnostics: Vec<Diagnostic>,
+    /// The text has a name of one of the [`COLLECTIONS`].
+    names_collections: bool,
 }
+
+const ITERATOR_MODULE: &str = "std.iterator";
+
+/// The modules that `std.iterator` imports only for its functions and `impl` blocks
+/// about their types.
+const COLLECTIONS: [(&str, &str); 3] = [
+    ("std.map", "Map"),
+    ("std.set", "Set"),
+    ("std.deque", "Deque"),
+];
 
 /// The program, the module of each item, the imports of each module, and the two
 /// maps from a module to its file and to its package.
@@ -114,6 +126,11 @@ struct Loader<'a> {
     module_roots: Vec<PathBuf>,
     project_excluded_roots: Vec<PathBuf>,
     parse_cache: BTreeMap<PathBuf, ParsedModule>,
+    /// `std.iterator` as in its file, while `parse_cache` has it without its parts about
+    /// the [`COLLECTIONS`].
+    whole_iterator: Option<(PathBuf, ast::Program)>,
+    /// The program needs all parts of `std.iterator`.
+    needs_whole_iterator: bool,
     module_index: BTreeMap<String, PathBuf>,
     module_path_by_file: BTreeMap<PathBuf, Vec<String>>,
     // Later declarations of an already indexed module name. Reported as E2105
@@ -164,6 +181,8 @@ impl<'a> Loader<'a> {
             module_roots,
             project_excluded_roots,
             parse_cache: BTreeMap::new(),
+            whole_iterator: None,
+            needs_whole_iterator: false,
             module_index: BTreeMap::new(),
             module_path_by_file: BTreeMap::new(),
             duplicate_modules: BTreeMap::new(),
@@ -318,8 +337,47 @@ impl<'a> Loader<'a> {
         Some(path)
     }
 
+    /// Loads the program. A `for` loop or a range needs `std.iterator`, but most programs
+    /// with one use no map, set or deque. So the first try leaves these parts out, until a
+    /// file needs them. When that file comes after `std.iterator`, a second try loads the
+    /// program with all of them.
     fn visit_entry(&mut self) -> anyhow::Result<()> {
+        let earlier_diagnostics = self.diagnostics.len();
+        self.visit_path(self.entry_path.clone(), true)?;
+        if !self.needs_whole_iterator {
+            return Ok(());
+        }
+        let Some((path, program)) = self.whole_iterator.take() else {
+            return Ok(());
+        };
+        if let Some(parsed) = self.parse_cache.get_mut(&path) {
+            parsed.program = Some(program);
+        }
+        self.diagnostics.truncate(earlier_diagnostics);
+        self.reported_duplicates.clear();
+        self.reported_cycles.clear();
+        self.visited.clear();
+        self.ordered.clear();
         self.visit_path(self.entry_path.clone(), true)
+    }
+
+    /// Takes the parts about the [`COLLECTIONS`] out of `path` when it is `std.iterator`.
+    fn leave_collections_out(&mut self, path: &Path) {
+        let parsed = self.parse_cache.get_mut(path);
+        let program = parsed.and_then(|parsed| parsed.program.as_mut());
+        let Some(program) = program.filter(|program| {
+            let module = program.module.as_ref();
+            module.is_some_and(|module| module.path.join(".") == ITERATOR_MODULE)
+        }) else {
+            return;
+        };
+        let whole = program.clone();
+        let is_collection = |module: &str| COLLECTIONS.iter().any(|(name, _)| *name == module);
+        program
+            .imports
+            .retain(|import| !is_collection(&import.path.join(".")));
+        program.items.retain(|item| !is_about_collections(item));
+        self.whole_iterator = Some((path.to_path_buf(), whole));
     }
 
     /// Warns when the program uses a file of an installed std that belongs to
@@ -455,14 +513,26 @@ impl<'a> Loader<'a> {
         }
 
         self.ensure_parsed(&canonical)?;
-        let Some(parsed) = self.parse_cache.get(&canonical).cloned() else {
+        if !is_entry && !self.needs_whole_iterator {
+            self.leave_collections_out(&canonical);
+        }
+        let Some(parsed) = self.parse_cache.get(&canonical) else {
             return Ok(());
         };
         self.diagnostics.extend(parsed.diagnostics.clone());
 
-        let Some(program) = parsed.program else {
+        let Some(program) = &parsed.program else {
             self.visited.insert(canonical);
             return Ok(());
+        };
+        self.needs_whole_iterator |= needs_collections(program, parsed.names_collections);
+        let uses_iterator = program_uses_compiler_iterator_helpers(program);
+        // The rest needs no copy of the items.
+        let program = ast::Program {
+            module: program.module.clone(),
+            imports: program.imports.clone(),
+            items: Vec::new(),
+            span: program.span,
         };
 
         if let Some(module) = &program.module {
@@ -524,12 +594,10 @@ impl<'a> Loader<'a> {
             .and_then(|module| module.path.first())
             .map(|root| root == "std")
             .unwrap_or(false);
-        if !module_is_std
-            && program_uses_compiler_iterator_helpers(&program)
-            && !imports.iter().any(|(key, _)| key == "std.iterator")
+        if !module_is_std && uses_iterator && !imports.iter().any(|(key, _)| key == ITERATOR_MODULE)
         {
             imports.push((
-                "std.iterator".to_string(),
+                ITERATOR_MODULE.to_string(),
                 ast::ImportDecl {
                     path: vec!["std".to_string(), "iterator".to_string()],
                     span: program.span,
@@ -678,6 +746,7 @@ impl<'a> Loader<'a> {
             ParsedModule {
                 program,
                 diagnostics,
+                names_collections: names_collections(&source),
             },
         );
         Ok(())
@@ -860,6 +929,49 @@ fn canonicalize_cycle(cycle: &[String]) -> (String, String) {
     (key, display)
 }
 
+/// The file is the module of a map, set or deque, or it is outside of `std` and can see
+/// that parts of `std.iterator` are missing: it has a name of the [`COLLECTIONS`], or it
+/// imports one of the modules.
+fn needs_collections(program: &ast::Program, has_name: bool) -> bool {
+    let is_collection = |module: &str| COLLECTIONS.iter().any(|(name, _)| *name == module);
+    let module = program.module.as_ref().map(|it| it.path.join("."));
+    match module.filter(|module| module.starts_with("std.")) {
+        Some(module) => is_collection(&module),
+        None => {
+            let mut imports = program.imports.iter().map(|import| import.path.join("."));
+            has_name || imports.any(|it| it == ITERATOR_MODULE || is_collection(&it))
+        }
+    }
+}
+
+/// `source` has the name of a type of the [`COLLECTIONS`], or its module before a `.`.
+/// A comment counts too: it only makes the program load what it does not need.
+fn names_collections(source: &str) -> bool {
+    let is_word = |it: char| it.is_alphanumeric() || it == '_';
+    COLLECTIONS.iter().any(|(module, name)| {
+        let module = module.trim_start_matches("std.");
+        source.match_indices(name).any(|(at, _)| {
+            !source[..at].ends_with(is_word) && !source[at + name.len()..].starts_with(is_word)
+        }) || source.match_indices(module).any(|(at, _)| {
+            let rest = source[at + module.len()..].trim_start();
+            !source[..at].ends_with(is_word) && rest.starts_with('.')
+        })
+    })
+}
+
+/// A function of `std.iterator` that takes a map, set or deque, or an `impl` for one.
+fn is_about_collections(item: &ast::Item) -> bool {
+    let is_collection = |ty: &ast::TypeExpr| match &ty.kind {
+        ast::TypeKind::Named { name, .. } => COLLECTIONS.iter().any(|(_, it)| it == name),
+        _ => false,
+    };
+    match item {
+        ast::Item::Function(function) => function.params.iter().any(|it| is_collection(&it.ty)),
+        ast::Item::Impl(implementation) => implementation.trait_args.iter().any(is_collection),
+        _ => false,
+    }
+}
+
 fn program_uses_compiler_iterator_helpers(program: &ast::Program) -> bool {
     program
         .items
@@ -1008,7 +1120,7 @@ mod tests {
 
     use crate::package_workflow::generate_and_write_lockfile;
 
-    use super::{load_entry, load_entry_with_options, LoadOptions};
+    use super::{load_entry, load_entry_with_options, LoadOptions, COLLECTIONS, ITERATOR_MODULE};
 
     #[test]
     fn loads_multi_file_package_deterministically() {
@@ -1409,6 +1521,83 @@ main = "src/math.aic"
             "parsed {} modules",
             loaded.parsed_module_count
         );
+    }
+
+    #[test]
+    fn a_loop_loads_maps_sets_and_deques_only_for_a_program_that_can_use_them() {
+        let load = |source: &str, other: &str| {
+            let dir = tempdir().expect("tempdir");
+            let main = dir.path().join("main.aic");
+            fs::write(&main, source).expect("write main");
+            fs::write(dir.path().join("other.aic"), other).expect("write other");
+            let loaded = load_entry(&main).expect("load");
+            assert!(loaded.diagnostics.is_empty(), "{:#?}", loaded.diagnostics);
+            let program = loaded.program.expect("program");
+            let of_iterator = |module: &Option<Vec<String>>| {
+                module
+                    .as_ref()
+                    .is_some_and(|it| it.join(".") == ITERATOR_MODULE)
+            };
+            let items = program.items.iter().zip(&loaded.item_modules);
+            let items = items.filter(|(_, module)| of_iterator(module)).count();
+            let modules = loaded.module_order.iter().map(|it| it.join("."));
+            let modules = modules.collect::<Vec<_>>();
+            let collections = COLLECTIONS
+                .iter()
+                .filter(|(it, _)| modules.contains(&it.to_string()));
+            let collections = collections.count();
+            // The order of the modules does not depend on the first try.
+            let place = |name: &str| modules.iter().position(|it| it == name);
+            if collections == 3 {
+                assert!(place("std.map") < place(ITERATOR_MODULE), "{modules:?}");
+            }
+            let imports = loaded.module_imports.get(ITERATOR_MODULE);
+            let imports = imports.map_or(0, |it| it.len());
+            (items, collections, imports)
+        };
+        let of_loop = |rest: &str| format!("{rest}fn main() -> Int {{ for x in [1] {{ }}; 0 }}\n");
+        let (whole, ..) = load("import std.iterator;\nfn main() -> Int { 0 }\n", "");
+        let without = (whole - 9, 0, 2);
+        let with = (whole, 3, 5);
+        let cases = [
+            ("import std.vec;\n", "", without),
+            ("import std.range;\n", "", without),
+            ("import std.string;\n", "", without),
+            (
+                "// a Mapping, a Settled `x.map(f)` and set_all.\n",
+                "",
+                without,
+            ),
+            ("import std.map;\n", "", with),
+            ("import std.json;\n", "", without),
+            // It comes before `std.iterator` and imports `std.map`.
+            ("import std.args;\n", "", with),
+            // It comes after `std.iterator`, so the loader needs a second try.
+            ("import std.router;\n", "", with),
+            ("import std.iterator;\n", "", with),
+            ("fn f(x: Set[Int]) -> Int { 0 }\n", "", with),
+            ("fn f() -> Int { deque . new_deque(); 0 }\n", "", with),
+            // Another file of the program can be the one that needs them.
+            (
+                "import other;\n",
+                "module other;\nfn f() -> Int { 0 }\n",
+                without,
+            ),
+            (
+                "import other;\n",
+                "module other;\nimport std.set;\nfn f() -> Int { 0 }\n",
+                with,
+            ),
+            (
+                "import other;\n",
+                "module other;\nfn f(x: Map[Int, Int]) -> Int { 0 }\n",
+                with,
+            ),
+        ];
+        for (rest, other, expected) in cases {
+            assert_eq!(load(&of_loop(rest), other), expected, "{rest} {other}");
+        }
+        assert_eq!(load("fn main() -> Int { 0 }\n", ""), (0, 0, 0));
     }
 
     #[test]
