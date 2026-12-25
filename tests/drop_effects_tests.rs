@@ -498,6 +498,112 @@ fn a_total_function_runs_no_drop_that_can_panic() {
     );
 }
 
+/// The end of a value runs `drop` of the trait `Drop`, in one form only.
+#[test]
+fn another_form_of_drop_is_reported() {
+    let lease = "struct Lease { id: Int }\nfn main() -> Int { let l = Lease { id: 1 }; l.id }";
+    let in_trait = |method: &str| format!("trait Drop[T] {{ {method} }}\n{lease}\n");
+    let own = |of_impl: &str, method: &str| format!("{of_impl} {{ {method} }}\n{lease}\n");
+    let not_run = "the end of a value does not run this method `drop`: it is not in an";
+    for (source, is_error, message) in [
+        (
+            in_trait("fn close(self: T) -> ();"),
+            true,
+            "the trait `Drop` has no method `drop`",
+        ),
+        (
+            in_trait("async fn drop(self: T) -> ();"),
+            true,
+            "is `async`",
+        ),
+        (
+            in_trait("fn drop[U](self: T) -> ();"),
+            true,
+            "has type parameters of its own",
+        ),
+        (
+            in_trait("fn drop(self: T, why: Int) -> ();"),
+            true,
+            "does not take the value alone",
+        ),
+        (
+            in_trait("fn drop(n: Int) -> ();"),
+            true,
+            "does not take the value alone",
+        ),
+        (
+            in_trait("fn drop() -> ();"),
+            true,
+            "does not take the value alone",
+        ),
+        (
+            in_trait("fn drop(self: T) -> Int;"),
+            true,
+            "returns a value",
+        ),
+        (
+            own("impl Lease", "fn drop(self) -> () { () }"),
+            false,
+            &format!("{not_run} `impl Drop[Lease]`"),
+        ),
+        (
+            own(
+                "struct Box2[T] { t: T }\nimpl[T] Box2[T]",
+                "fn drop(self: Box2[T]) -> () { () }",
+            ),
+            false,
+            &format!("{not_run} `impl[T] Drop[Box2[T]]`"),
+        ),
+        (in_trait("fn drop(self: T) -> ();"), false, ""),
+        (in_trait("fn drop(self) -> ();"), false, ""),
+        (in_trait("fn drop(&mut self) -> ();"), false, ""),
+        (
+            in_trait("fn drop(self: T) -> (); fn more(self: T) -> Int;"),
+            false,
+            "",
+        ),
+        (
+            format!("trait Drop {{ fn drop(self: Self) -> (); }}\n{lease}\n"),
+            false,
+            "",
+        ),
+        (own("impl Lease", "fn drop(self) -> Int { 1 }"), false, ""),
+        (
+            own("impl Lease", "fn drop(self, n: Int) -> () { () }"),
+            false,
+            "",
+        ),
+        (
+            own(
+                "trait Bin[T] { fn drop(self: T) -> (); }\nimpl Bin[Lease]",
+                "fn drop(self: Lease) -> () { () }",
+            ),
+            false,
+            "",
+        ),
+    ] {
+        let (_dir, file) = write_program(&source);
+        let front = run_on_compiler_stack("form of drop", move || run_frontend(&file));
+        let mut found = front
+            .expect("start the checker")
+            .expect("run the checker")
+            .diagnostics;
+        found.retain(|it| it.code == "E1342" || it.is_error());
+        if message.is_empty() {
+            assert!(found.is_empty(), "{source}: {found:#?}");
+            continue;
+        }
+        assert_eq!(found.len(), 1, "{source}: {found:#?}");
+        assert_eq!(
+            (&*found[0].code, found[0].is_error()),
+            ("E1342", is_error),
+            "{source}"
+        );
+        assert!(found[0].message.contains(message), "{source}: {found:#?}");
+        assert!(found[0].help[0].contains("Drop["), "{source}: {found:#?}");
+    }
+}
+
 /// The end of a value counts like a call of its `drop` method.
 #[test]
 fn a_circle_through_a_drop_method_is_found() {

@@ -572,6 +572,7 @@ check_fail=(
   "examples/core/capability_clause_invalid.aic"
   "examples/core/drop_single_owner_invalid.aic"
   "examples/core/explicit_drop_invalid.aic"
+  "examples/core/drop_form_invalid.aic"
   "examples/core/drop_target_invalid.aic"
   "examples/core/core_traits_invalid.aic"
   "examples/core/derive_invalid.aic"

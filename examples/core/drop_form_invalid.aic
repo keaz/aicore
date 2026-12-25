@@ -1,0 +1,23 @@
+module examples.core.drop_form_invalid;
+
+// The end of a value runs `drop` of the trait `Drop`, with the value alone. `aic check`
+// reports E1342 for another form of the method, because it would never run.
+import std.io;
+
+trait Drop[T] {
+    async fn drop(self: T) -> () effects { io }; // E1342: `drop` cannot be `async`
+}
+
+struct Lease { id: Int }
+
+// E1342 as a warning: an ordinary method, because it is not in an `impl Drop[Lease]`.
+impl Lease {
+    fn drop(self) -> () effects { io } capabilities { io } {
+        println_int(self.id);
+    }
+}
+
+fn main() -> Int {
+    let lease = Lease { id: 1 };
+    lease.id
+}

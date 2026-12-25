@@ -589,7 +589,7 @@ Examples: [`references.aic`](../../examples/core/references.aic), [`change_behin
   - for a generic struct, `impl[T] Drop[Lease[T]] { fn drop(self: Lease[T]) -> () { ... } }` gives all instances a `drop`. It cannot ask for more than the struct does: `impl[T: Show] Drop[Lease[T]]` is `E1353`, except when the struct has the bound too (`struct Lease[T: Show]`). Otherwise some values would end without a `drop`, and nothing would say so
   - `impl Drop[Lease[Int]]` is for this instance alone. **All other leases end without a `drop`**, also in a generic function that takes a `Lease[T]`
   - an `impl[T] Drop[T]` for all types is `E1353`
-  - `drop` in the trait ends with `;`. A default body is `E1342`, because each type needs its own end. Other traits can have default bodies, and a value with one owner that such a body takes is dropped as in every other function
+  - `drop` in the trait ends with `;`. A default body is `E1342`, because each type needs its own end. A trait `Drop` with another form of the method, or without it, is `E1342` too. Other traits can have default bodies, and a value with one owner that such a body takes is dropped as in every other function
   - a value of the type has one owner: `drop` runs once, when that owner goes away, wherever the value lives (a local, field, container, closure or async frame). A value that moved runs `drop` in the scope of its new owner, and one that moved on some paths only runs it at the end of its scope on the others
   - after `drop` returns, the memory of the value is freed and the handles in the fields of `self` are closed, unless `drop` closed them
   - the value itself needs no heap storage: creating and dropping a `struct Lease { id: Int }` allocates nothing
@@ -674,7 +674,7 @@ fn main() -> Int effects { io } capabilities { io } {
 
 ## Calling `drop`
 
-Only the owner of a value runs its `drop` method. A call in the program would run it a second time, so it is `E1374` in every form: `x.drop()`, `Lease::drop(x)`, on a field, an element or `self`, on a `dyn` value, on a type parameter with a `Drop` bound, and `Lease::drop` as a function value. A method named `drop` that belongs to another trait or to an inherent `impl` is an ordinary method.
+Only the owner of a value runs its `drop` method. A call in the program would run it a second time, so it is `E1374` in every form: `x.drop()`, `Lease::drop(x)`, on a field, an element or `self`, on a `dyn` value, on a type parameter with a `Drop` bound, and `Lease::drop` as a function value. A method named `drop` that belongs to another trait or to an inherent `impl` is an ordinary method. The end of a value does not run it, so `fn drop(self) -> ()` in an inherent `impl` gets the warning `E1342`.
 
 - To end a value earlier, put its local into a block of its own: `{ let x = ..; .. }`. `let _ = x;` does not end it (see [Discarded values](#discarded-values)).
 - To do the work at a chosen point, write a method with another name that `drop` can also call. The owner still runs `drop` later, so record that the work is done. `aic run` prints `finish first`, `end of main`, then `finish second`:
@@ -1035,7 +1035,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1336`: reference to the number (`handle`) of a handle type of `std`
 - `E1340`: a closure with a captured `RefMut` runs in `panic.catch`
 - `E1341`: the closure for `panic.catch` changes a captured variable
-- `E1342`: `drop` of a trait `Drop` has a default body
+- `E1342`: `drop` of a trait `Drop` has a default body or another form than `fn drop(self: T) -> ();`; as a warning, `drop` is in an `impl` without the trait
 - `E1353`: a `Drop` implementation for all types, or with a bound that the struct does not have
 - `E1357`: a method of `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone` takes such a value over
 - `E1362`: a `Map` or `Set` should keep such a value

@@ -30,6 +30,7 @@ mod constants;
 mod core_traits;
 mod derives;
 pub mod drop_effects;
+mod drop_shape;
 mod early_exit;
 mod effect_mismatch;
 mod effect_names;
@@ -1789,6 +1790,7 @@ impl<'a> Checker<'a> {
                         self.refuse_reference_argument(&ty, impl_def.span);
                     }
                     if impl_def.is_inherent {
+                        self.warn_about_own_drop(impl_def);
                         // `impl Option { ... }` names a generic type without
                         // arguments, so only the name itself is checked.
                         let target = impl_def.target.and_then(|ty| self.types.get(&ty));
@@ -2208,6 +2210,7 @@ impl<'a> Checker<'a> {
         self.check_generic_param_bounds(&trait_def.generics, trait_def.span);
         self.check_types_of_trait(trait_def);
         self.check_supertraits(trait_def);
+        self.refuse_other_drop(trait_def);
         for method in &trait_def.methods {
             self.check_generic_param_bounds(&method.generics, method.span);
             self.refuse_default_drop(trait_def, method);

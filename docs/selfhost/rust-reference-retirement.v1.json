@@ -184,6 +184,7 @@
         "src/typecheck/core_traits.rs",
         "src/typecheck/derives.rs",
         "src/typecheck/drop_effects.rs",
+        "src/typecheck/drop_shape.rs",
         "src/typecheck/early_exit.rs",
         "src/typecheck/effect_mismatch.rs",
         "src/typecheck/effect_names.rs",
