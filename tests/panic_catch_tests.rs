@@ -410,7 +410,7 @@ fn cleared(result: Result[Bool, ConcurrencyError]) -> String {
 #[test]
 fn a_panic_in_a_request_handler_gives_status_500() {
     let items = r#"
-fn answer(m: Mutex[Int], request: Request) -> ResponseView effects { concurrency } capabilities { concurrency } {
+fn answer(m: Mutex[Int], request: Request) -> ResponseView effects { io, concurrency } capabilities { io, concurrency } {
     let _held = lease(string.len(request.path));
     let Ok(guard) = lock(m) else { return text_response(503, "locked"); };
     let mut g = guard;

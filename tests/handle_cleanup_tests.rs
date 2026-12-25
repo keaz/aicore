@@ -184,8 +184,8 @@ fn call(fails: Bool) -> Result[Int, String] effects { io } capabilities { io } {
     Ok(both(open("a"), check(fails)?, open("b")))
 }
 fn part(fails: Bool) -> Result[Res, String] { if fails { Err("no part") } else { Ok(open("p2")) } }
-fn build(fails: Bool) -> Result[Pair, String] { Ok(Pair { a: open("p1"), b: part(fails)? }) }
-fn choose(p: Pair, first: Bool) -> Res { if first { p.a } else { p.b } }
+fn build(fails: Bool) -> Result[Pair, String] effects { io } capabilities { io } { Ok(Pair { a: open("p1"), b: part(fails)? }) }
+fn choose(p: Pair, first: Bool) -> Res effects { io } capabilities { io } { if first { p.a } else { p.b } }
 fn id[T](x: T) -> T { x }
 fn down(n: Int, r: Res) -> Res { if n == 0 { r } else { down(n - 1, r) } }
 
@@ -235,7 +235,7 @@ fn nested(a: Bool, b: Bool) -> () effects { io } capabilities { io } {
     if a { if b { take(r); } else { () }; } else { let keep = r; look(keep); };
     println_str("nested");
 }
-fn value(first: Bool) -> Res {
+fn value(first: Bool) -> Res effects { io } capabilities { io } {
     let x = open("x");
     let y = open("y");
     if first { x } else { y }
@@ -277,7 +277,7 @@ fn returns(early: Bool) -> Int effects { io } capabilities { io } {
     println_str("late");
     2
 }
-fn unwrap(fails: Bool) -> Result[Res, String] {
+fn unwrap(fails: Bool) -> Result[Res, String] effects { io } capabilities { io } {
     let outer = open("outer");
     let inner = (if fails { Err("bad") } else { Ok(open("inner")) })?;
     Ok(inner)
@@ -395,7 +395,7 @@ struct Slot { r: Res, n: Int }
 struct Pool { items: Vec[Res], spare: Option[Res] }
 impl Pool {
     fn add(&mut self, r: Res) -> () { self.items = vec.push(self.items, r); }
-    fn set_spare(&mut self, r: Res) -> () { self.spare = Some(r); }
+    fn set_spare(&mut self, r: Res) -> () effects { io } capabilities { io } { self.spare = Some(r); }
     fn count(self) -> Int { self.items.len }
     fn drain(self) -> Vec[Res] { self.items }
 }
@@ -464,16 +464,16 @@ fn main() -> Int effects { io } capabilities { io } {
 fn closures_and_trait_objects_own_what_they_hold() {
     assert_output(
         r#"
-trait Shape { fn area(self: Self) -> Int; }
+trait Shape { fn area(self: Self) -> Int effects { io }; }
 struct Square { r: Res, n: Int }
 impl Shape[Square] { fn area(self: Square) -> Int { self.n + map.size(self.r.m) } }
-fn call(f: Fn() -> Int) -> Int { f() }
-fn sum(shapes: Vec[dyn Shape]) -> Int {
+fn call(f: Fn() -> Int effects { io }) -> Int effects { io } capabilities { io } { f() }
+fn sum(shapes: Vec[dyn Shape]) -> Int effects { io } capabilities { io } {
     let mut total = 0;
     for s in shapes { total = total + s.area(); };
     total
 }
-fn counter(r: Res) -> Fn() -> Int { || -> Int { map.size(r.m) + 1 } }
+fn counter(r: Res) -> (Fn() -> Int effects { io }) { || -> Int { map.size(r.m) + 1 } }
 fn main() -> Int effects { io } capabilities { io } {
     let a = open("a");
     let f = || -> Int { map.size(a.m) };
@@ -689,7 +689,7 @@ fn put(names: Mutex[Map[String, String]], name: String) -> Int effects { concurr
     }
 }
 fn peek(g: MutexGuard[Vec[Int]]) -> Int { g.value.len }
-fn held(m: Mutex[Res]) -> Option[MutexGuard[Res]] effects { concurrency } capabilities { concurrency } {
+fn held(m: Mutex[Res]) -> Option[MutexGuard[Res]] effects { io, concurrency } capabilities { io, concurrency } {
     match lock(m) { Ok(g) => Some(g), Err(_) => None() }
 }
 fn state[T](m: Mutex[T]) -> String effects { concurrency } capabilities { concurrency } {

@@ -1,0 +1,468 @@
+//! The effects of `drop` methods: a function needs the effects of every written `drop`
+//! that runs in it when it does not panic. A function value and a `dyn` value show in
+//! their types what they let go.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use aicore::diagnostics::Diagnostic;
+use aicore::driver::{run_frontend, run_on_compiler_stack};
+use tempfile::{tempdir, TempDir};
+
+const PRELUDE: &str = "import std.box;
+import std.concurrent;
+import std.io;
+import std.vec;
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Lease { id: Int }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { print_int(self.id) } }
+struct Quiet { id: Int }
+impl Drop[Quiet] { fn drop(self: Quiet) -> () { () } }
+struct Pair { a: Lease, b: Lease }
+struct Slot[T] { item: Option[T], count: Int }
+enum Spot { Taken(Lease), Free }
+fn make(id: Int) -> Lease { Lease { id: id } }
+fn desk(l: Lease) -> Int { l.id }
+fn pass(l: Lease) -> Lease { l }
+fn pick(l: Lease, m: Lease) -> (Lease, Lease) { (l, m) }
+fn swallow[T](x: T) -> Int { let kept = [x]; 1 }
+fn look[T](x: T) -> Int { let same = x; 1 }
+fn keep[T](x: T) -> T { x }
+fn main() -> Int { 0 }
+";
+
+fn write_program(source: &str) -> (TempDir, PathBuf) {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    std::fs::write(&file, source).expect("write program");
+    (dir, file)
+}
+
+fn errors(source: &str) -> Vec<Diagnostic> {
+    let (_dir, file) = write_program(source);
+    let front = run_on_compiler_stack("drop effects", move || run_frontend(&file));
+    let front = front.expect("start the checker").expect("run the checker");
+    let mut found = front.diagnostics;
+    found.retain(Diagnostic::is_error);
+    found
+}
+
+/// Each line that starts with `fn` is a function after [`PRELUDE`]. The comment says
+/// what lets a value go in it, in the words of `E2001`. A function without one needs no
+/// effects.
+fn assert_places(functions: &str) {
+    let found = errors(&format!("{PRELUDE}{functions}\n"));
+    let mut wrong = Vec::new();
+    for error in &found {
+        if !["E2001", "E2009"].contains(&error.code.as_str()) {
+            wrong.push(format!("{} {}", error.code, error.message));
+        }
+    }
+    for line in functions
+        .lines()
+        .map(str::trim)
+        .filter(|it| it.starts_with("fn "))
+    {
+        let (code, expected) = line.split_once("// ").unwrap_or((line, ""));
+        let name = code
+            .split("fn ")
+            .nth(1)
+            .and_then(|it| it.split(['(', '[']).next());
+        let name = name.expect("a function");
+        let place = format!(
+            " in '{name}', and the `drop` method of 'Lease' requires undeclared effects: io"
+        );
+        let mut places: Vec<_> = found
+            .iter()
+            .filter_map(|error| error.message.strip_suffix(&place))
+            .collect();
+        places.sort_unstable();
+        let needs_clause = found
+            .iter()
+            .any(|error| error.message == format!("function '{name}' uses undeclared effects: io"));
+        if places.join("; ") != expected || needs_clause == expected.is_empty() {
+            wrong.push(format!("{code}: {places:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_owner_of_a_value_needs_the_effects_of_its_drop() {
+    assert_places(
+        "fn reads(l: Lease) -> Int { l.id + desk(l) }
+        fn returns() -> Lease { let g = make(1); g }
+        fn returns_new() -> Lease { Lease { id: 1 } }
+        fn hands_over() -> Lease { pass(make(1)) }
+        fn quiet() -> Int { let q = Quiet { id: 1 }; q.id }
+        fn local() -> Int { let g = make(1); g.id } // 'g' goes away
+        fn two() -> Int { let g = make(1); let h = make(2); g.id + h.id } // 'g' goes away; 'h' goes away
+        fn second_name(l: Lease) -> Int { let g = l; g.id }
+        fn takes(l: Lease) -> Int { let v = [l]; v.len() } // 'v' goes away
+        fn some_of(l: Lease) -> Int { let o = Some(l); 1 }
+        fn argument() -> Int { desk(make(1)) } // a value that nothing keeps goes away
+        fn field_of_new() -> Int { make(1).id } // a value that nothing keeps goes away
+        fn statement() -> () { make(1); } // a value that nothing keeps goes away
+        fn discarded() -> () { let _ = make(1); } // a value that nothing keeps goes away
+        fn inner() -> Int { let n = { let g = make(1); g.id }; n } // 'g' goes away
+        fn replaced() -> Lease { let mut g = make(1); g = make(2); g } // the old value of 'g' goes away
+        fn refilled(l: Lease) -> (Lease, Lease) { let mut g = l; let old = g; g = make(2); (old, g) }",
+    );
+}
+
+#[test]
+fn parts_of_a_value_count() {
+    assert_places(
+        "fn struct_with() -> Int { let p = Pair { a: make(1), b: make(2) }; p.a.id } // 'p' goes away
+        fn first(p: Pair) -> Lease { p.a }
+        fn first_of_new() -> Lease { let p = Pair { a: make(1), b: make(2) }; p.a } // the rest of 'p' goes away
+        fn first_of_call() -> Lease { first(Pair { a: make(1), b: make(2) }) } // a value that nothing keeps goes away
+        fn part_of_parameter(l: Lease) -> Int { let p = Pair { a: l, b: make(2) }; p.a.id } // the rest of 'p' goes away
+        fn element(v: Vec[Lease]) -> Int { v[0].id }
+        fn both(p: Pair) -> (Lease, Lease) { (p.a, p.b) }
+        fn swapped(p: Pair) -> Pair { let Pair { a, b } = p; Pair { a: b, b: a } }
+        fn half(p: Pair) -> Lease { let (a, b) = both(p); a } // 'b' goes away
+        fn options() -> Int { let o = Some(make(1)); 1 } // 'o' goes away
+        fn empty() -> Int { let o: Option[Lease] = None; 1 }
+        fn vectors() -> Int { let v = [make(1), make(2)]; v.len() } // 'v' goes away
+        fn boxes() -> Int { let b = box.new_box(make(1)); 1 } // 'b' goes away
+        fn field_replaced(p: Pair) -> Pair { let mut q = p; q.a = make(3); q } // the old value of 'q.a' goes away
+        fn field_refilled(p: Pair) -> (Lease, Pair) { let mut q = p; let a = q.a; q.a = make(3); (a, q) }",
+    );
+}
+
+#[test]
+fn every_path_counts() {
+    assert_places(
+        "fn on_one_path(l: Lease, keep: Bool) -> Option[Lease] { if keep { Some(l) } else { None } } // 'l' goes away
+        fn on_both_paths(l: Lease, first: Bool) -> Lease { if first { l } else { pass(l) } }
+        fn early(b: Bool) -> Option[Lease] { let g = make(1); if b { return None; }; Some(g) } // 'g' goes away
+        fn with_error(r: Result[Int, Int]) -> Result[Lease, Int] { let g = make(1); let n = r?; Ok(g) } // 'g' goes away
+        fn before_the_error(r: Result[Int, Int]) -> Result[Lease, Int] { let n = r?; let g = make(n); Ok(g) }
+        fn matched(o: Option[Lease]) -> Lease { match o { Some(l) => l, None => make(0) } }
+        fn unmatched(o: Option[Lease]) -> Int { match o { Some(l) => l.id, None => 0 } }
+        fn payload(s: Spot) -> Option[Lease] { match s { Taken(l) => Some(l), Free => None } }
+        fn turns(n: Int) -> Int { let mut i = 0; while i < n { let g = make(i); i = i + g.id; }; i } // 'g' goes away
+        fn first_turn() -> Lease { loop { let g = make(1); break g; } }
+        fn stops(n: Int) -> Int { for i in 0..n { let g = make(i); if g.id > 2 { break; }; }; n } // 'g' goes away
+        fn all_items(v: Vec[Lease]) -> Vec[Lease] { let mut out = vec.new_vec(); for l in v { out = vec.push(out, l); }; out }
+        fn read_items(v: Vec[Lease]) -> Int { let mut n = 0; for l in v { n = n + l.id; }; n } // the items of the loop go away",
+    );
+}
+
+#[test]
+fn an_early_exit_ends_the_finished_operands() {
+    assert_places(
+        "struct Num { l: Lease, n: Int }
+        fn num(ok: Bool) -> Result[Int, String] { if ok { Ok(1) } else { Err(\"no\") } }
+        fn build(l: Lease, n: Int) -> Num { Num { l: l, n: n } }
+        fn field() -> Result[Num, String] { Ok(Num { l: make(1), n: num(true)? }) } // a value goes away when an operand after it leaves early
+        fn argument() -> Result[Num, String] { Ok(build(make(1), num(true)?)) } // a value goes away when an operand after it leaves early
+        fn parameter(l: Lease) -> Result[Num, String] { Ok(build(l, num(true)?)) } // a value goes away when an operand after it leaves early
+        fn element() -> Result[Vec[Lease], String] { Ok([make(1), make(num(true)?)]) } // a value goes away when an operand after it leaves early
+        fn tuple() -> Result[(Lease, Int), String] { Ok((make(1), num(true)?)) } // a value goes away when an operand after it leaves early
+        fn value(f: Fn(Lease, Int) -> Num) -> Result[Num, String] { Ok(f(make(1), num(true)?)) } // a value goes away when an operand after it leaves early
+        fn stops() -> Int { loop { let n = build(make(1), { break; }); let _ = pass(n.l); }; 1 } // a value goes away when an operand after it leaves early
+        fn exit_first() -> Result[Num, String] { Ok(Num { n: num(true)?, l: make(1) }) }
+        fn exit_before() -> Result[Num, String] { let n = num(true)?; Ok(build(make(1), n)) }
+        fn no_exit(b: Bool) -> Num { build(make(1), if b { 1 } else { 2 }) }",
+    );
+}
+
+#[test]
+fn a_call_with_a_type_argument_needs_the_effects_of_what_it_lets_go() {
+    assert_places(
+        "fn generic[T](x: T) -> Int { swallow(x) }
+        fn with_int() -> Int { swallow(1) + generic(2) }
+        fn looks_only(l: Lease) -> Int { look(l) }
+        fn with_lease(l: Lease) -> Int { swallow(l) } // 'swallow' lets a value go
+        fn through_two(l: Lease) -> Int { generic(l) } // 'generic' lets a value go
+        fn inside(l: Lease) -> Int { swallow(Some(l)) } // 'swallow' lets a value go
+        fn kept(l: Lease) -> Lease { keep(l) }
+        fn cleared(v: Vec[Lease]) -> Vec[Lease] { vec.clear(v) } // 'clear' lets a value go
+        fn pushed(v: Vec[Lease]) -> Vec[Lease] { vec.push(v, make(1)) }
+        fn taken(v: Vec[Lease]) -> (Option[Lease], Vec[Lease]) { vec.take_at(v, 0) }",
+    );
+}
+
+#[test]
+fn an_associated_type_stands_for_what_the_impl_says() {
+    assert_places(
+        "trait Source[S] { type Item; fn item(self: S) -> Self::Item; }
+        struct Desk { id: Int }
+        impl Source[Desk] { type Item = Lease; fn item(self: Desk) -> Lease { make(self.id) } }
+        struct Counter { id: Int }
+        impl Source[Counter] { type Item = Int; fn item(self: Counter) -> Int { self.id } }
+        fn skip_one[S: Source](s: S) -> Int { let x = s.item(); 1 }
+        fn next_one[S: Source](s: S) -> S::Item { s.item() }
+        fn skip_int(c: Counter) -> Int { skip_one(c) }
+        fn skip_lease(d: Desk) -> Int { skip_one(d) } // 'skip_one' lets a value go
+        fn next_lease(d: Desk) -> Lease { next_one(d) }",
+    );
+}
+
+#[test]
+fn a_method_of_a_trait_counts_for_all_its_impls() {
+    assert_places(
+        "struct A { n: Int }
+        struct B { n: Int }
+        trait Bite { fn eat(self: Self, l: Lease, into: Vec[Lease]) -> Vec[Lease]; }
+        impl Bite[A] { fn eat(self: A, l: Lease, into: Vec[Lease]) -> Vec[Lease] { vec.push(into, l) } }
+        impl Bite[B] { fn eat(self: B, l: Lease, into: Vec[Lease]) -> Vec[Lease] { into } }
+        trait Chew[T] { fn chew(self: T, l: Lease) -> Vec[Lease]; }
+        impl Chew[A] { fn chew(self: A, l: Lease) -> Vec[Lease] { [l] } }
+        impl Chew[B] { fn chew(self: B, l: Lease) -> Vec[Lease] { [] } }
+        trait Swap[T] { fn swap(self: T, l: Lease) -> Lease; }
+        impl Swap[A] { fn swap(self: A, l: Lease) -> Lease { l } }
+        trait Peek[T] { fn peek(self: T, l: Lease) -> Int; }
+        impl Peek[A] { fn peek(self: A, l: Lease) -> Int { l.id } }
+        impl Peek[B] { fn peek(self: B, l: Lease) -> Int { self.n } }
+        fn through_dyn(d: dyn Bite, l: Lease) -> Vec[Lease] { d.eat(l, vec.new_vec()) } // 'eat' lets a value go
+        fn through_bound[T: Chew](t: T, l: Lease) -> Vec[Lease] { t.chew(l) } // 'chew' lets a value go
+        fn known(a: A, l: Lease) -> Vec[Lease] { a.eat(l, vec.new_vec()) }
+        fn swaps[T: Swap](t: T, l: Lease) -> Lease { t.swap(l) }
+        fn peeks[T: Peek](t: T, l: Lease) -> Int { t.peek(l) }",
+    );
+}
+
+#[test]
+fn a_method_with_a_contract_gives_its_result_to_the_caller() {
+    assert_places(
+        "trait Shelf {
+            fn lend(self: Self) -> Lease ensures result.id > 0;
+            fn swap(self: Self, l: Lease) -> Lease requires l.id > 0 ensures result.id > 0;
+        }
+        struct One { n: Int }
+        impl Shelf[One] { fn lend(self: One) -> Lease { make(self.n) } fn swap(self: One, l: Lease) -> Lease { l } }
+        struct Two { l: Lease }
+        impl Shelf[Two] {
+            fn lend(self: Two) -> Lease ensures result.id > 1 { make(self.l.id + 1) }
+            fn swap(self: Two, l: Lease) -> Lease { make(l.id + 1) }
+        }
+        fn reads(d: dyn Shelf) -> Int { d.lend().id } // a value that nothing keeps goes away
+        fn gets(d: dyn Shelf) -> Lease { d.lend() }
+        fn swaps(d: dyn Shelf, l: Lease) -> Lease { d.swap(l) } // a value that nothing keeps goes away",
+    );
+}
+
+/// `impl Drop[Keep[Int]]` says nothing about a `Keep[T]`, so the caller decides.
+#[test]
+fn a_drop_for_one_type_of_a_generic_struct_counts_where_the_type_is_known() {
+    let source = "struct Keep[T] { v: T, n: Int }
+        impl Drop[Keep[Int]] { fn drop(self: Keep[Int]) -> () effects { io } { print_int(self.v) } }
+        fn apart[T](k: Keep[T]) -> Int { let Keep { v, n } = k; n }
+        fn held[T](k: Keep[T]) -> Int { let all = [k]; all.len() }
+        fn text() -> Int { held(Keep { v: 1.5, n: 1 }) + apart(Keep { v: true, n: 1 }) }";
+    let found = errors(&format!("{PRELUDE}{source}\n"));
+    assert!(found.is_empty(), "{found:#?}");
+    assert_error(
+        &format!("{source} fn number() -> Int {{ held(Keep {{ v: 1, n: 1 }}) }}"),
+        "E2001",
+        "'held' lets a value go in 'number', and the `drop` method of 'Keep[Int]' requires",
+        "add `effects { io }`",
+    );
+    // The struct of a `let` with a pattern has no name in the program.
+    assert_error(
+        &format!("{source} fn apart_int(id: Int) -> Int {{ let Keep {{ v, n }} = Keep {{ v: id, n: 1 }}; n }}"),
+        "E2001",
+        "a value that nothing keeps goes away in 'apart_int'",
+        "add `effects { io }`",
+    );
+}
+
+#[test]
+fn an_iterator_without_items_lets_nothing_go() {
+    assert_places(
+        "fn gather[I: Iterator](it: I) -> Vec[I::Item] { let mut out: Vec[I::Item] = vec.new_vec(); for x in it { out = vec.push(out, x); }; out }
+        fn count[I: Iterator](it: I) -> Int { let mut n = 0; for x in it { n = n + 1; }; n }
+        fn collected() -> Vec[Lease] { gather([make(1), make(2)].iter()) }
+        fn counted() -> Int { count([make(1), make(2)].iter()) } // 'count' lets a value go
+        fn numbers() -> Int { count([1, 2].iter()) }
+        fn some_of() -> Vec[Lease] { gather([make(1), make(2)].iter().take(1)) } // 'gather' lets a value go",
+    );
+}
+
+/// The errors of the program as `code message`, with the help that has `help`.
+fn assert_error(source: &str, code: &str, message: &str, help: &str) {
+    let found = errors(&format!("{PRELUDE}{source}\n"));
+    let is_it = |it: &&Diagnostic| {
+        it.code == code
+            && it.message.contains(message)
+            && it.help.iter().any(|line| line.contains(help))
+    };
+    assert!(found.iter().any(|it| is_it(&it)), "{source}: {found:#?}");
+}
+
+#[test]
+fn a_closure_shows_what_it_lets_go() {
+    let call = "fn call(f: Fn() -> Int) -> Int { f() }";
+    assert_error(
+        &format!("{call} fn run(l: Lease) -> Int {{ call(|| l.id) }}"),
+        "E2016",
+        "io",
+        "the closure owns 'l', and the `drop` method of 'Lease' has the effects io",
+    );
+    assert_error(
+        &format!("{call} fn run() -> Int {{ call(|| {{ let g = make(1); g.id }}) }}"),
+        "E2016",
+        "io",
+        "in the closure 'g' goes away, and the `drop` method of 'Lease' has the effects io",
+    );
+    let allowed =
+        "fn call(f: Fn() -> Int effects { io }) -> Int effects { io } capabilities { io } { f() }
+        fn run(l: Lease) -> Int effects { io } capabilities { io } { call(|| l.id) }
+        fn quiet(q: Quiet) -> Int { let f = || q.id; f() }
+        fn gives(id: Int) -> Lease { let f = || make(id); f() }";
+    let found = errors(&format!("{PRELUDE}{allowed}\n"));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_function_value_owns_its_arguments() {
+    let call = "fn call(f: Fn(Lease) -> Int, l: Lease) -> Int { f(l) }";
+    assert_error(
+        &format!("{call} fn run(l: Lease) -> Int {{ call(desk, l) }}"),
+        "E2016",
+        "found 'Fn(Lease) -> Int effects { io }'",
+        "as a value, 'desk' owns its arguments, and the `drop` method of 'Lease' has the effects io",
+    );
+    let allowed = "fn call(f: Fn(Lease) -> Int effects { io }, l: Lease) -> Int effects { io } capabilities { io } { f(l) }
+        fn run(l: Lease) -> Int effects { io } capabilities { io } { call(desk, l) }
+        fn change(f: Fn(Lease) -> Lease, l: Lease) -> Lease { f(l) }
+        fn gives_back(l: Lease) -> Lease { change(pass, l) }";
+    let found = errors(&format!("{PRELUDE}{allowed}\n"));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn an_inherited_method_names_the_trait() {
+    let source = "trait Count[T] { fn count(self: T) -> Int { let v = [self]; vec.vec_len(v) } }
+        impl Count[Lease] { }";
+    assert_error(
+        source,
+        "E2001",
+        "the default body of 'Count::count' lets a value go in 'Lease::count'",
+        "add `effects { io }` on 'count' in the trait 'Count'",
+    );
+    // No text of the program is a place for a fix, and the function has one error.
+    let found = errors(&format!("{PRELUDE}{source}\n"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].suggested_fixes.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_dyn_value_needs_a_method_with_the_effects() {
+    let impls = "impl Named[Lease] { fn number(self: Lease) -> Int { self.id } }
+        impl Named[Quiet] { fn number(self: Quiet) -> Int { self.id } }
+        fn quiet(q: Quiet) -> dyn Named { q }
+        fn hide(l: Lease) -> dyn Named { l }
+        struct Wrapper[T] { item: T }
+        impl[T] Named[Wrapper[T]] { fn number(self: Wrapper[T]) -> Int { 1 } }
+        fn wrap[T](x: T) -> dyn Named { Wrapper { item: x } }
+        fn through(l: Lease) -> dyn Named { wrap(l) }";
+    let hides = format!("trait Named {{ fn number(self: Self) -> Int; }} {impls}");
+    let found = errors(&format!("{PRELUDE}{hides}\n"));
+    let codes: Vec<_> = found.iter().map(|it| it.code.as_str()).collect();
+    assert_eq!(codes, ["E2018", "E2018"], "{found:#?}");
+    assert_error(
+        &hides,
+        "E2018",
+        "a 'dyn Named' value would hide the effects of the `drop` method of 'Lease': io",
+        "declare `effects { io }` on a method of 'Named'",
+    );
+    for shows in [
+        "trait Named { fn number(self: Self) -> Int effects { io }; }",
+        "trait Loud { fn say(self: Self) -> Int effects { io }; }
+        impl Loud[Lease] { fn say(self: Lease) -> Int { 1 } }
+        impl Loud[Quiet] { fn say(self: Quiet) -> Int { 1 } }
+        impl[T] Loud[Wrapper[T]] { fn say(self: Wrapper[T]) -> Int { 1 } }
+        trait Named: Loud { fn number(self: Self) -> Int; }",
+    ] {
+        let found = errors(&format!("{PRELUDE}{shows} {impls}\n"));
+        assert!(found.is_empty(), "{shows}: {found:#?}");
+    }
+}
+
+#[test]
+fn a_total_function_runs_no_drop_that_can_panic() {
+    let prelude = "struct Bomb { id: Int }
+        trait End[T] { fn end(self: T) -> (); }
+        impl Drop[Bomb] { fn drop(self: Bomb) -> () effects { panic } { if self.id > 1 { panic(\"late\") } else { () } } }";
+    assert_error(
+        &format!("{prelude} total fn f() -> Int {{ let b = Bomb {{ id: 1 }}; b.id }}"),
+        "E2012",
+        "total function 'f' runs the `drop` method of 'Bomb', which may panic",
+        "remove `total`",
+    );
+}
+
+#[test]
+fn the_clause_of_the_impl_counts() {
+    // `Quiet::drop` has no effects, although the trait allows `io`.
+    let source = "fn end(q: Quiet) -> Int { let v = [q]; v.len() }";
+    let found = errors(&format!("{PRELUDE}{source}\n"));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Runs the program with `aic run` and returns what it prints.
+fn run(source: &str) -> String {
+    let (dir, file) = write_program(source);
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&file)
+        .current_dir(dir.path())
+        .env(
+            "AIC_STD_ROOT",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("std"),
+        )
+        .output()
+        .expect("run aic");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// What the check says fits with what the program does: a function without a clause ends
+/// no lease between the lines `<` and `>`, and one with a clause does.
+#[test]
+fn a_function_without_the_effect_runs_no_drop() {
+    let prelude = PRELUDE.replace("fn main() -> Int { 0 }", "");
+    let source = format!(
+        "{prelude}
+        fn first(p: Pair) -> Lease {{ p.a }}
+        fn second_name(l: Lease) -> Int {{ let g = l; g.id }}
+        fn some_of(l: Lease) -> Int {{ let o = Some(l); 1 }}
+        fn element(v: Vec[Lease]) -> Int {{ v[0].id }}
+        fn all_items(v: Vec[Lease]) -> Vec[Lease] {{ let mut out = vec.new_vec(); for l in v {{ out = vec.push(out, l); }}; out }}
+        fn takes(l: Lease) -> Int effects {{ io }} capabilities {{ io }} {{ let v = [l]; v.len() }}
+        fn half(p: Pair) -> Lease effects {{ io }} capabilities {{ io }} {{ let (a, b) = (p.a, p.b); a }}
+        fn read_items(v: Vec[Lease]) -> Int effects {{ io }} capabilities {{ io }} {{ let mut n = 0; for l in v {{ n = n + l.id; }}; n }}
+        fn on_one_path(l: Lease, keep: Bool) -> Option[Lease] effects {{ io }} capabilities {{ io }} {{ if keep {{ Some(l) }} else {{ None }} }}
+        fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+            let pair = Pair {{ a: make(1), b: make(2) }};
+            let one = make(3);
+            let two = [make(4), make(5)];
+            let three = [make(6), make(7)];
+            print_str(\"<\");
+            let a = first(pair);
+            let b = second_name(one) + some_of(one) + element(two);
+            let c = all_items(two);
+            print_str(\"> takes<\");
+            let d = takes(make(8));
+            print_str(\"> half<\");
+            let e = half(Pair {{ a: make(10), b: make(9) }});
+            print_str(\"> read_items<\");
+            let f = read_items(three);
+            print_str(\"> on_one_path<\");
+            let g = on_one_path(make(8), false);
+            println_str(\">\");
+            0
+        }}\n"
+    );
+    let printed = run(&source).replace('\n', "");
+    let expected = "<> takes<8> half<9> read_items<67> on_one_path<8>";
+    assert!(printed.starts_with(expected), "{printed}");
+}

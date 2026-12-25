@@ -1196,8 +1196,8 @@ fn the_owner_releases_what_a_reference_names() {
     assert_output(
         r#"
 struct W { d: D, n: Int }
-fn swap_in(w: RefMut[W], d: D) -> () { w.d = d; }
-fn put(d: RefMut[D], v: D) -> () { *d = v; }
+fn swap_in(w: RefMut[W], d: D) -> () effects { io } capabilities { io } { w.d = d; }
+fn put(d: RefMut[D], v: D) -> () effects { io } capabilities { io } { *d = v; }
 fn id(d: Ref[D]) -> Int { d.id }
 fn note(m: RefMut[Map[String, Int]], k: String, v: Int) -> () effects { io } capabilities { io } { map.insert(*m, k, v); }
 fn reset(m: RefMut[Map[String, Int]]) -> () effects { io } capabilities { io } { *m = map.new_map(); }
@@ -1251,8 +1251,8 @@ fn put(m: RefMut[Map[String, Int]], k: String, v: Int) -> () { *m = map.insert(*
 fn append[T](v: RefMut[Vec[T]], x: T) -> () { *v = vec.push(*v, x); }
 fn replace[T](r: RefMut[T], x: T) -> T { let mut old = x; *r = { let t = old; old = *r; t }; old }
 fn turn(t: RefMut[Two]) -> () { t.m = map.insert(t.m, "n", t.n); *t = Two { a: up(t.b), b: t.a, m: t.m, n: t.n + 1 }; }
-fn work(s: RefMut[Option[D]]) -> () { *s = match *s { Some(d) => if d.id > 21 { None() } else { Some(up(d)) }, None => Some(D { id: 30 }) }; }
-fn cut(c: RefMut[Chain]) -> () { *c = match *c { End => End(), Link(_, rest) => *rest }; }
+fn work(s: RefMut[Option[D]]) -> () effects { io } capabilities { io } { *s = match *s { Some(d) => if d.id > 21 { None() } else { Some(up(d)) }, None => Some(D { id: 30 }) }; }
+fn cut(c: RefMut[Chain]) -> () effects { io } capabilities { io } { *c = match *c { End => End(), Link(_, rest) => *rest }; }
 fn size(c: Ref[Chain]) -> Int { match *c { End => 0, Link(_, rest) => 1 + size(&*rest) } }
 fn fail(n: Int) -> Int effects { panic } { if n > 0 { panic("stop") } else { n } }
 fn later(d: RefMut[D], n: Int) -> () effects { panic } { *d = { let mut e = *d; e.id = e.id + fail(n); e }; }

@@ -396,7 +396,7 @@ fn branch(moves: Bool) -> () effects { io } capabilities { io } {
     if moves { finish(one); }
     println_str("after branch");
 }
-fn check(n: Noisy, fails: Bool) -> Result[Noisy, String] {
+fn check(n: Noisy, fails: Bool) -> Result[Noisy, String] effects { io } capabilities { io } {
     if fails { Err("failed") } else { Ok(n) }
 }
 fn passed(fails: Bool) -> Result[Int, String] effects { io } capabilities { io } {
@@ -410,7 +410,7 @@ async fn frame(n: Noisy) -> Int effects { io } capabilities { io } {
     println_str(f"frame {own.name}");
     1
 }
-fn keeper(n: Noisy) -> Fn() -> Int { || -> Int { len(n.name) } }
+fn keeper(n: Noisy) -> (Fn() -> Int effects { io }) { || -> Int { len(n.name) } }
 
 async fn main() -> Int effects { io } capabilities { io } {
     branch(true);
@@ -554,14 +554,14 @@ fn greeter(name: String) -> Fn(String) -> String {
     |suffix: String| -> String { f"{greeting}{suffix}" }
 }
 
-fn holder() -> Fn() -> Int {
+fn holder() -> (Fn() -> Int effects { io }) {
     let held = make("captured");
     let numbers = [1, 2, 3];
     let inner = || -> Int { numbers.len + len(held.name) };
     || -> Int { inner() + 1 }
 }
 
-fn apply(f: Fn() -> Int, times: Int) -> Int {
+fn apply(f: Fn() -> Int effects { io }, times: Int) -> Int effects { io } capabilities { io } {
     if times == 0 { 0 } else { f() + apply(f, times - 1) }
 }
 
@@ -597,7 +597,7 @@ fn println_int(n: Int) -> () effects { io } capabilities { io } { println_str(f"
 fn trait_objects_generics_and_recursion_release_their_values() {
     assert_drop_order(
         r#"
-trait Animal { fn name(self: Self) -> String; fn part(self: Self) -> Noisy; }
+trait Animal { fn name(self: Self) -> String effects { io }; fn part(self: Self) -> Noisy; }
 struct Dog { tag: Noisy }
 struct Cat { names: Vec[String] }
 impl Animal[Dog] {
@@ -648,7 +648,7 @@ fn main() -> Int effects { io } capabilities { io } {
 fn async_frames_release_captures_and_locals_once() {
     assert_drop_order(
         r#"
-async fn leaf(name: String) -> Noisy { let local = make(f"local {name}"); make(name) }
+async fn leaf(name: String) -> Noisy effects { io } capabilities { io } { let local = make(f"local {name}"); make(name) }
 
 async fn middle(n: Noisy, fail: Bool) -> Result[Int, String] effects { io } capabilities { io } {
     let before = make("before");
@@ -1147,7 +1147,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
 fn closing_a_mutex_drops_its_value_once() {
     assert_drop_order(
         r#"
-fn state(m: Mutex[Noisy]) -> String effects { concurrency } capabilities { concurrency } {
+fn state(m: Mutex[Noisy]) -> String effects { io, concurrency } capabilities { io, concurrency } {
     match lock(m) {
         Ok(guard) => { unlock_guard(guard); "open" },
         Err(Closed) => "closed",
@@ -5069,7 +5069,7 @@ fn boxed(n: Node) -> Option[Box[Node]] {
 }
 
 // A chain of `depth` nodes that hangs in different places, with leaves beside it.
-fn chain(depth: Int, start: Int) -> Chain {
+fn chain(depth: Int, start: Int) -> Chain effects { io } capabilities { io } {
     let mut seed = start;
     let mut node = leaf(0);
     let mut order = one(0);
@@ -5314,7 +5314,7 @@ fn main() -> Int effects { io } capabilities { io } {
 fn the_right_side_of_a_logical_operator_is_a_path_of_its_own() {
     assert_drop_order(
         r#"
-fn keep(n: Noisy) -> Bool { let kept = [n]; kept.len() == 1 }
+fn keep(n: Noisy) -> Bool effects { io } capabilities { io } { let kept = [n]; kept.len() == 1 }
 fn is_long(n: Noisy) -> Bool { string.len(n.name) > 1 }
 fn close(m: Map[String, Int]) -> Bool { map.close_map(m); true }
 

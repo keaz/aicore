@@ -46,6 +46,7 @@ use loans::{join_loans, Access, Broken, Loans};
 
 mod calls;
 mod data;
+mod drop_effects;
 mod intrinsics;
 mod loans;
 mod modes;
@@ -57,6 +58,7 @@ pub use calls::{call_plan, CallModes};
 pub use data::{
     analyze_data, check_captured_references, DataOwnership, Keeper, KeptValue, Share, ShareReason,
 };
+pub use drop_effects::{drop_effects, has_drop_with_effects, DropEffects, DropPoint, Ending};
 pub use intrinsics::known_summary;
 pub use modes::{parameter_modes, Mode, ParameterMode, ValueKind};
 pub use no_share::{check_no_share, NO_SHARE};

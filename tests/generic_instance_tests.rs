@@ -136,7 +136,7 @@ fn queued[A, T](a: A, text: String) -> Int effects { concurrency } capabilities 
     let list: Vec[Option[T]] = [found, found];
     sent + vec.vec_len(list) * 10
 }
-fn through[T](x: T, text: String) -> Int effects { concurrency } capabilities { concurrency } { queued::[T, Guard](x, text) + queued::[T, String](x, text) }
+fn through[T](x: T, text: String) -> Int effects { io, concurrency } capabilities { io, concurrency } { queued::[T, Guard](x, text) + queued::[T, String](x, text) }
 
 fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let guard = "{\"id\": 7}";

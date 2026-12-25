@@ -32,7 +32,7 @@ import std.vec;
 
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
 
-trait Say { fn say(self: Self, z: String) -> String; }
+trait Say { fn say(self: Self, z: String) -> String effects { io } capabilities { io }; }
 
 struct User { name: String, tags: Vec[String], best: Option[String] }
 
@@ -92,7 +92,7 @@ fn pick[T](a: T, b: T, first: Bool) -> T { if first { a } else { b } }
 
 fn first_or[T](v: Vec[T], other: T) -> T { match vec.first(v) { Some(x) => x, None => other } }
 
-fn call(f: Fn(String) -> String, s: String) -> String { f(s) }
+fn call[effect E](f: Fn(String) -> String effects { E }, s: String) -> String effects { E } { f(s) }
 
 fn joiner(a: String, v: Vec[String]) -> Fn(String) -> String { |z: String| -> String { both(both(a, z), at(v, 0)) } }
 

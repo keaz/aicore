@@ -221,8 +221,8 @@ pub fn run() -> () effects { io } capabilities { io } {
 #[test]
 fn a_value_with_one_owner_ends_as_with_a_written_body() {
     let bodies = r#"
-    fn when(self: T, b: Bool) -> Option[T] { if b { Some(self) } else { None() } }
-    fn renew_twice(self: T) -> T { self.renew().renew() }
+    fn when(self: T, b: Bool) -> Option[T] effects { io } capabilities { io } { if b { Some(self) } else { None() } }
+    fn renew_twice(self: T) -> T effects { io } capabilities { io } { self.renew().renew() }
     fn end(self: T, b: Bool) -> Int { if b { return 1; } else { () }; self.tag() }
     fn fill(&mut self, by: T) -> () { self = by; }
     fn listed(self: T, other: T) -> Vec[T] { [self, other] }
@@ -674,7 +674,7 @@ trait Drop[T] {
 }
 struct Conn { id: Int }
 impl Drop[Conn] {}
-fn main() -> Int { let c = Conn { id: 1 }; 0 }
+fn main() -> Int effects { io } capabilities { io } { let c = Conn { id: 1 }; 0 }
 "#,
         &[("E1342", "{ println_str", "`drop` of the trait `Drop`")],
     );

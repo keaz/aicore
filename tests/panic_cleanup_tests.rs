@@ -37,7 +37,7 @@ struct Pair { a: Lease, b: Lease }
 fn fail(n: Int) -> Int { let v = [n]; v[n] }
 fn lease(id: Int) -> Lease { Lease { id: id } }
 fn look(l: Lease, n: Int) -> Int { l.id + fail(n) }
-fn keep(l: Lease, n: Int) -> Int { (vec.vec_of(l)).len + fail(n) }
+fn keep(l: Lease, n: Int) -> Int effects { io } capabilities { io } { (vec.vec_of(l)).len + fail(n) }
 
 fn run(work: Fn() -> Int effects { io, concurrency }) -> () effects { io, concurrency } capabilities { io, concurrency } {
     match try_spawn(work) {
@@ -225,8 +225,8 @@ fn a_panic_at_an_element_releases_the_vector_and_the_arguments() {
     let items = r#"
 struct Mark { n: Int, name: String }
 impl Mark {
-    fn hit(&mut self, l: Lease, s: String, n: Int) -> Int { self.n = l.id; self.name = s; (vec.vec_of(l)).len + fail(n) }
-    fn copy[T](&mut self, l: Lease, x: T, n: Int) -> Int { self.n = (vec.vec_of(x)).len; (vec.vec_of(l)).len + fail(n) }
+    fn hit(&mut self, l: Lease, s: String, n: Int) -> Int effects { io } capabilities { io } { self.n = l.id; self.name = s; (vec.vec_of(l)).len + fail(n) }
+    fn copy[T](&mut self, l: Lease, x: T, n: Int) -> Int effects { io } capabilities { io } { self.n = (vec.vec_of(x)).len; (vec.vec_of(l)).len + fail(n) }
 }
 fn marks() -> Vec[Mark] { [Mark { n: 1, name: f"a{1}" }, Mark { n: 2, name: f"b{2}" }] }
 fn swap(r: RefMut[Lease], l: Lease, n: Int) -> Int effects { io } capabilities { io } { *r = l; fail(n) }
@@ -260,7 +260,7 @@ struct Part { n: Int }
 impl Part { fn put(&mut self, l: Lease, n: Int) -> Lease { self.n = n; lease(l.id + 1) } }
 struct Whole { name: String, part: Part, boxed: Box[Part], parts: Vec[Part], own: Lease }
     invariant self.part.n > 0 && (*self.boxed).n > 0 && self.parts[0].n > 0 && string.len(self.name) == 2
-impl Whole { fn low(&mut self) -> Int { self.part.put(lease(3), 0).id } }
+impl Whole { fn low(&mut self) -> Int effects { io } capabilities { io } { self.part.put(lease(3), 0).id } }
 struct Outer { whole: Whole } invariant self.whole.part.n < 10
 struct Beside[T] { part: Part, other: T } invariant self.part.n > 0
 fn whole() -> Whole {
@@ -299,7 +299,7 @@ impl Turn[Turner] {
 fn see(r: Ref[Lease], n: Int) -> Int { r.id + fail(n) }
 fn size(r: Ref[String]) -> Int { fail(string.len(*r)) }
 fn put(r: RefMut[String], s: String, n: Int) -> Int { *r = f"{s}{*r}"; fail(n) }
-fn down(r: Ref[Lease], l: Lease, n: Int) -> Int { if n == 0 { fail(r.id) } else { down(r, lease(l.id + 1), n - 1) } }
+fn down(r: Ref[Lease], l: Lease, n: Int) -> Int effects { io } capabilities { io } { if n == 0 { fail(r.id) } else { down(r, lease(l.id + 1), n - 1) } }
 "#;
     assert_cases_with(
         items,
@@ -426,12 +426,12 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 #[test]
 fn a_panic_ends_a_lock_a_channel_and_a_task() {
     let source = r#"
-fn locked() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+fn locked() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
     let m = try_new_mutex(lease(1))?;
     let g = lock(m)?;
     Ok(guard_value(g).id + fail(1))
 }
-fn sent() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
+fn sent() -> Result[Int, ConcurrencyError] effects { io, concurrency } capabilities { io, concurrency } {
     let (tx, rx): (Sender[Lease], Receiver[Lease]) = buffered_channel(2);
     let _ = send(tx, lease(2));
     let _ = send(tx, lease(3));

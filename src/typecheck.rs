@@ -27,6 +27,7 @@ mod branch_types;
 mod constants;
 mod core_traits;
 mod derives;
+pub mod drop_effects;
 mod early_exit;
 mod effect_mismatch;
 mod effect_names;
@@ -206,6 +207,8 @@ pub struct TypecheckOutput {
     /// effects. `expr_types` leaves the effects out, as the program does after the
     /// check: only the type check and the tools need them.
     pub types_with_effects: BTreeMap<ir::NodeId, String>,
+    /// For the check with the effects of `drop` methods.
+    pub(crate) first_check: Option<drop_effects::FirstCheck>,
     /// Type aliases by name: their type parameters and their target.
     pub type_aliases: BTreeMap<String, (Vec<String>, String)>,
 }
@@ -371,7 +374,18 @@ pub fn check(program: &ir::Program, resolution: &Resolution, file: &str) -> Type
         &output.open_operations,
         &mut output.diagnostics,
     );
-    let found = crate::ownership::check(&mut checked, &output, file, None, None);
+    let mut found = crate::ownership::check(&mut checked, &output, file, None, None);
+    if crate::ownership::has_drop_with_effects(program) {
+        let around = drop_effects::Surroundings {
+            resolution,
+            file,
+            item_modules: None,
+            module_files: None,
+            sources: &ON_DISK,
+        };
+        let more = drop_effects::add_drop_effects(&mut output, program, &checked, around, &found);
+        found.extend(more);
+    }
     output.diagnostics.extend(found);
     output
 }
@@ -652,6 +666,7 @@ struct Checker<'a> {
     function_spans: BTreeMap<String, FunctionSpanInfo>,
     /// The effects that the fixes of `E2016` write into a type, by its file and place.
     effects_of_fixes: BTreeMap<(String, usize), Effects>,
+    drops: drop_effects::DropsInCheck,
     current_function: Option<String>,
     /// The struct invariant that is checked now, as `Type::invariant`.
     current_invariant: Option<String>,
@@ -1515,6 +1530,7 @@ impl<'a> Checker<'a> {
             let_types_from_later_use: BTreeSet::new(),
             function_spans: BTreeMap::new(),
             effects_of_fixes: BTreeMap::new(),
+            drops: drop_effects::DropsInCheck::default(),
             current_function: None,
             current_invariant: None,
             pending_match_arm_fixes: Vec::new(),
@@ -1752,6 +1768,7 @@ impl<'a> Checker<'a> {
         }
         self.enter_type_params(&[]);
         self.evaluate_compile_time_values();
+        self.remember_first_check();
         self.check_transitive_effects();
         self.check_capability_authority();
         self.check_total_recursion();
@@ -2753,9 +2770,11 @@ impl<'a> Checker<'a> {
                     .and_then(|files| files.get(module_name).map(|path| path.as_str()))
             })
             .unwrap_or(self.entry_file);
-        let active_file_owned = active_file.to_string();
-        self.file = active_file;
-        self.source = self.cached_source(&active_file_owned);
+        // The items of a file follow each other, and its text can be long.
+        if self.source.is_none() || self.file != active_file {
+            self.file = active_file;
+            self.source = self.cached_source(active_file);
+        }
     }
 
     fn module_name_for_item(&self, index: usize) -> String {
@@ -2832,6 +2851,7 @@ impl<'a> Checker<'a> {
             })
             .collect::<BTreeMap<_, _>>();
         let resolved = |ty: &String| !contains_unresolved_type(ty);
+        let first_check = self.drops.first.take();
         let hole_types = TypedHoleTypes {
             fn_params: self
                 .fn_param_inferred
@@ -2895,6 +2915,7 @@ impl<'a> Checker<'a> {
             expr_types: self.expr_types,
             plain_expr_types: self.plain_expr_types,
             types_with_effects,
+            first_check,
             type_aliases: self
                 .type_aliases
                 .into_iter()
@@ -3599,6 +3620,9 @@ impl<'a> Checker<'a> {
     }
 
     fn check_function(&mut self, func: &ir::Function) {
+        if self.repeat_first_check(func) {
+            return;
+        }
         // The signature of a generated function is the one in the trait, which
         // `check_trait_signatures` checks. The limits of `async` are for a body.
         let has_own_signature = func.default_method.is_none();
@@ -3635,12 +3659,7 @@ impl<'a> Checker<'a> {
         let previous_unsafe_depth = self.unsafe_depth;
         let previous_match_arm_fixes = std::mem::take(&mut self.pending_match_arm_fixes);
         self.enforce_import_visibility = self.should_enforce_import_visibility(func.symbol);
-        self.current_module = self
-            .function_module_by_symbol
-            .get(&func.symbol)
-            .cloned()
-            .or_else(|| self.resolution.entry_module.clone())
-            .or_else(|| Some("<root>".to_string()));
+        self.current_module = Some(self.module_of_function(func.symbol));
         let active_module = self.current_module.clone();
         self.activate_module_file(active_module.as_deref());
         let current_function_key = self.current_function_key_for(&func.name);
@@ -3648,6 +3667,7 @@ impl<'a> Checker<'a> {
         self.current_function_is_async = func.is_async;
         self.current_function_is_unsafe = func.is_unsafe;
         self.unsafe_depth = 0;
+        self.forget_drops_of_closures();
         self.call_graph
             .entry(current_function_key.clone())
             .or_default();
@@ -3845,6 +3865,7 @@ impl<'a> Checker<'a> {
             )
         };
         self.total = previous_total;
+        self.use_drops_of_function(func, &declared_effects, &mut body_ctx);
         let match_arm_fixes =
             std::mem::replace(&mut self.pending_match_arm_fixes, previous_match_arm_fixes);
         // Inserted `unreachable(..)` arms need the `panic` effect.
@@ -3884,7 +3905,8 @@ impl<'a> Checker<'a> {
             .filter(|effect| !(func.is_total && crate::effects::is_control_effect(effect)))
             .cloned()
             .collect::<Vec<_>>();
-        if !undeclared.is_empty() {
+        // An inherited method has no text. `report_drop` names the place for the clause.
+        if !undeclared.is_empty() && self.inherited_from.is_none() {
             let missing = self.effect_names(&undeclared);
             let required_effects = declared_effects.union(&body_ctx.effects_used);
             let required_effects = self.effect_names(required_effects);
@@ -3960,6 +3982,12 @@ impl<'a> Checker<'a> {
         self.current_function_generics = previous_generics;
         self.current_function_ret_type = previous_ret;
         self.unsafe_depth = previous_unsafe_depth;
+    }
+
+    fn module_of_function(&self, function: ir::SymbolId) -> String {
+        let module = self.function_module_by_symbol.get(&function);
+        let module = module.or(self.resolution.entry_module.as_ref());
+        module.map_or("<root>", String::as_str).to_string()
     }
 
     fn should_enforce_import_visibility(&self, function_symbol: ir::SymbolId) -> bool {
@@ -4067,19 +4095,7 @@ impl<'a> Checker<'a> {
     }
 
     fn resolution_has_function_key(&self, key: &str) -> bool {
-        if let Some((module, name)) = key.split_once("::") {
-            if self
-                .resolution
-                .module_function_infos
-                .contains_key(&(module.to_string(), name.to_string()))
-            {
-                return true;
-            }
-        }
-        self.resolution
-            .module_function_infos
-            .contains_key(&("<root>".to_string(), key.to_string()))
-            || self.resolution.functions.contains_key(key)
+        has_function_key(self.resolution, key)
     }
 
     /// Package that declares `module`. `None` for std modules (exempt from
@@ -5364,40 +5380,7 @@ impl<'a> Checker<'a> {
     }
 
     fn find_effect_path(&self, start: &str, effect: &str) -> Option<EffectPath> {
-        let mut queue = VecDeque::new();
-        let mut visited = BTreeSet::new();
-        visited.insert(start.to_string());
-        queue.push_back((start.to_string(), vec![start.to_string()], None));
-
-        while let Some((node, path, first_site)) = queue.pop_front() {
-            let Some(edges) = self.call_graph.get(&node) else {
-                continue;
-            };
-            for edge in edges.iter().filter(|edge| !edge.in_closure) {
-                let mut next_path = path.clone();
-                next_path.push(edge.callee.clone());
-                let first_site = first_site
-                    .clone()
-                    .unwrap_or_else(|| (edge.file.clone(), edge.span));
-
-                if edge.effects.contains(effect) {
-                    return Some(EffectPath {
-                        nodes: next_path,
-                        file: first_site.0,
-                        span: first_site.1,
-                    });
-                }
-
-                if edge.is_value || !self.resolution_has_function_key(&edge.callee) {
-                    continue;
-                }
-                if visited.insert(edge.callee.clone()) {
-                    queue.push_back((edge.callee.clone(), next_path, Some(first_site)));
-                }
-            }
-        }
-
-        None
+        find_effect_path(&self.call_graph, self.resolution, start, effect)
     }
 
     fn effect_declaration_fix(
@@ -7579,7 +7562,8 @@ impl<'a> Checker<'a> {
                     if sig.is_async {
                         ret = format!("Async[{ret}]");
                     }
-                    return render_fn_type(&sig.params, &ret, &sig.effects);
+                    let effects = self.effects_of_value(&sig, expr.span);
+                    return render_fn_type(&sig.params, &ret, &effects);
                 }
                 let variant = self.unit_variant_callee(name).filter(|_| {
                     expected_ty.is_some_and(|ty| self.is_variant_of(name, ty))
@@ -9694,8 +9678,9 @@ impl<'a> Checker<'a> {
                     }
                     declared_ret = inferred;
                 }
+                let mut own_effects = std::mem::replace(&mut ctx.effects_used, outer_effects);
+                self.use_drops_of_closure(expr.node, &mut own_effects);
                 self.closure_depth -= 1;
-                let own_effects = std::mem::replace(&mut ctx.effects_used, outer_effects);
                 ctx.fn_ret = outer_fn_ret;
                 ctx.checks_ensures = checks_ensures;
                 ctx.loop_stack = outer_loops;
@@ -18270,6 +18255,60 @@ fn collect_pattern_bindings(pattern: &ir::Pattern, out: &mut BTreeSet<String>) {
 
 /// The name of the entry module of a program without `module`.
 pub(crate) const ROOT_MODULE: &str = "<root>";
+
+/// Whether `key` is a function of the program, see `Checker::qualified_function_key`.
+fn has_function_key(resolution: &Resolution, key: &str) -> bool {
+    let functions = &resolution.module_function_infos;
+    let has =
+        |module: &str, name: &str| functions.contains_key(&(module.to_string(), name.to_string()));
+    let in_module = key.split_once("::");
+    in_module.is_some_and(|(module, name)| has(module, name))
+        || has("<root>", key)
+        || resolution.functions.contains_key(key)
+}
+
+/// The shortest way from the function `start` to a call with `effect`.
+fn find_effect_path(
+    call_graph: &BTreeMap<String, Vec<CallEdge>>,
+    resolution: &Resolution,
+    start: &str,
+    effect: &str,
+) -> Option<EffectPath> {
+    let mut queue = VecDeque::new();
+    let mut visited = BTreeSet::new();
+    visited.insert(start.to_string());
+    queue.push_back((start.to_string(), vec![start.to_string()], None));
+
+    while let Some((node, path, first_site)) = queue.pop_front() {
+        let Some(edges) = call_graph.get(&node) else {
+            continue;
+        };
+        for edge in edges.iter().filter(|edge| !edge.in_closure) {
+            let mut next_path = path.clone();
+            next_path.push(edge.callee.clone());
+            let first_site = first_site
+                .clone()
+                .unwrap_or_else(|| (edge.file.clone(), edge.span));
+
+            if edge.effects.contains(effect) {
+                return Some(EffectPath {
+                    nodes: next_path,
+                    file: first_site.0,
+                    span: first_site.1,
+                });
+            }
+
+            if edge.is_value || !has_function_key(resolution, &edge.callee) {
+                continue;
+            }
+            if visited.insert(edge.callee.clone()) {
+                queue.push_back((edge.callee.clone(), next_path, Some(first_site)));
+            }
+        }
+    }
+
+    None
+}
 
 fn is_std_module_name(module: &str) -> bool {
     module == "std" || module.starts_with("std.")

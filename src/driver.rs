@@ -390,11 +390,12 @@ fn run_frontend_passes(
         sources,
     );
     timings.typecheck_ms = elapsed_ms(typecheck_started);
+    let unapplied = ownership::has_drop_with_effects(&ir).then(|| ir.clone());
     apply_typecheck_output(&mut ir, &typecheck);
     contracts::operations::drop_proved(&ir, &typecheck.open_operations, &mut typecheck.diagnostics);
     associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
-    diagnostics.extend(typecheck.diagnostics.iter().cloned());
-    if !has_errors(&diagnostics) {
+    let has_errors_so_far = has_errors(&diagnostics) || has_errors(&typecheck.diagnostics);
+    if !has_errors_so_far {
         contracts::inherit(
             &mut ir,
             &mut typecheck,
@@ -403,13 +404,33 @@ fn run_frontend_passes(
             &load.module_files,
         );
     }
-    diagnostics.extend(ownership::check(
+    let mut ownership_diagnostics = ownership::check(
         &mut ir,
         &typecheck,
         &file,
         Some(&item_modules),
         Some(&load.module_files),
-    ));
+    );
+    if let Some(unapplied) = unapplied {
+        let around = typecheck::drop_effects::Surroundings {
+            resolution: &resolution,
+            file: &file,
+            item_modules: Some(&item_modules),
+            module_files: Some(&load.module_files),
+            sources,
+        };
+        let more = typecheck::drop_effects::add_drop_effects(
+            &mut typecheck,
+            &unapplied,
+            &ir,
+            around,
+            &ownership_diagnostics,
+        );
+        associated_types::drop_hole_diagnostics(&type_errors, &mut typecheck.diagnostics);
+        ownership_diagnostics.extend(more);
+    }
+    diagnostics.extend(typecheck.diagnostics.iter().cloned());
+    diagnostics.extend(ownership_diagnostics);
 
     // The analysis of data relies on a program without errors.
     if !has_errors(&diagnostics) {

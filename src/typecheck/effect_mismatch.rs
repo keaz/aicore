@@ -128,6 +128,7 @@ impl Checker<'_> {
             };
             return self.with_type_fix(diagnostic, place, &effects);
         }
+        let diagnostic = self.explain_drops(diagnostic, &too_many);
         self.help_with_effects(&wider, &all, declared, diagnostic)
     }
 
