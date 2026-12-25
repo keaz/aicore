@@ -1,7 +1,11 @@
 module examples.e7.semantic_diff_v2;
 
 fn normalize[T](x: T, default_value: Int) -> Int effects { io, fs } capabilities { io, fs } requires true ensures result >= 0 {
-    default_value
+    if default_value >= 0 {
+        default_value
+    } else {
+        0
+    }
 }
 
 fn unchanged() -> Int {

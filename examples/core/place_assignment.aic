@@ -14,7 +14,7 @@ struct Stock {
 } invariant qty >= 0
 
 impl Stock {
-    fn add(&mut self, amount: Int) -> () {
+    fn add(&mut self, amount: Int) -> () requires amount >= 0 {
         self.qty += amount;
     }
 }
