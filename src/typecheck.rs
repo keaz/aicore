@@ -3076,18 +3076,22 @@ impl<'a> Checker<'a> {
             instantiated_params.iter().zip(arg_types.iter()).enumerate()
         {
             if !self.types_compatible(expected, found) {
-                self.diagnostics.push(Diagnostic::error(
+                let callee = preflight_render_target(module.as_deref(), &name);
+                let diagnostic = Diagnostic::error(
                     "E1214",
                     format!(
-                        "argument {} to '{}' expected '{}', found '{}'",
-                        index + 1,
-                        preflight_render_target(module.as_deref(), &name),
-                        expected,
-                        found
+                        "argument {} to '{callee}' expected '{expected}', found '{found}'",
+                        index + 1
                     ),
                     self.file,
                     crate::span::Span::new(0, 0),
-                ));
+                );
+                let declared = Declared::Param {
+                    callee: &callee,
+                    function: sig.symbol,
+                    index,
+                };
+                self.push_type_mismatch_at(expected, found, &declared, diagnostic);
             }
         }
 

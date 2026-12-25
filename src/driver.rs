@@ -288,6 +288,7 @@ fn run_frontend_passes(
                 types: Vec::new(),
                 generic_instantiations: Vec::new(),
                 expr_type_hints: Default::default(),
+                types_with_effects: Default::default(),
                 call_type_args: Default::default(),
                 value_symbols: Default::default(),
                 constant_values: Default::default(),
@@ -592,7 +593,8 @@ pub(crate) fn apply_typecheck_output(ir: &mut ir::Program, checked: &TypecheckOu
     apply_call_target_modules(ir, &checked.call_target_modules);
     for ty in &mut ir.types {
         if let Cow::Owned(erased) = crate::fn_effects::erase(&ty.repr) {
-            ty.repr = erased;
+            let written = std::mem::replace(&mut ty.repr, erased);
+            ir.types_with_effects.insert(ty.id, written);
         }
     }
 }

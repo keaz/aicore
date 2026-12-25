@@ -693,7 +693,14 @@ impl LspServer {
 
         let found = match self.symbol_at(&path, &symbol, start) {
             SymbolAt::Symbol(decl) => vec![*decl],
-            SymbolAt::Place(..) => Vec::new(),
+            SymbolAt::Place(file, span) => {
+                let text = self.text_of(&file);
+                let about = effects::variable_markdown(&text, &file, span);
+                return Ok(about.map_or(
+                    Value::Null,
+                    |markdown| json!({ "contents": { "kind": "markdown", "value": markdown } }),
+                ));
+            }
             SymbolAt::Unknown => symbols_named(&path, &symbol)?,
         };
         // A guess between equal names of several modules helps nobody.
@@ -727,6 +734,14 @@ impl LspServer {
         }))
     }
 
+    /// The text of a file, from the editor when it has the file open.
+    fn text_of(&self, file: &Path) -> String {
+        let open = self.open_files();
+        let text = open.get(&machine_paths::canonical_machine_path_buf(file));
+        let text = text.cloned().or_else(|| fs::read_to_string(file).ok());
+        text.unwrap_or_default()
+    }
+
     fn definition_response(&self, message: &Value) -> anyhow::Result<Value> {
         let (uri, line, character) = request_position(message)?;
         let text = self.document_text(&uri)?;
@@ -737,14 +752,11 @@ impl LspServer {
             return Ok(Value::Null);
         };
 
-        let open = self.open_files();
         let location = |file: &Path, span: Span| {
-            let text = open.get(&machine_paths::canonical_machine_path_buf(file));
-            let text = text.cloned().or_else(|| fs::read_to_string(file).ok());
             let end = span.end.max(span.start + 1);
             json!({
                 "uri": path_to_uri(file),
-                "range": offset_range_to_lsp_range(&text.unwrap_or_default(), span.start, end)
+                "range": offset_range_to_lsp_range(&self.text_of(file), span.start, end)
             })
         };
         Ok(match self.symbol_at(&path, &symbol, start) {
@@ -1260,10 +1272,11 @@ impl LspServer {
         let attribute_context = completion_attribute_context(message, &source);
         let import_context = completion_import_context(&source, &uri);
         let declarations = build_symbol_index(&path)?;
-        if let Some(known) = completion_offset(message, &source)
+        if let Some((known, variables)) = completion_offset(message, &source)
             .and_then(|offset| effects::known_names_at(&source, offset))
         {
-            let items = effects::completion_items(known, &declarations, &import_context);
+            let mut items = effects::completion_items(known, &declarations, &import_context);
+            items.extend(effects::variable_items(&variables));
             return Ok(json!(items));
         }
         let mut items = Vec::new();
@@ -4433,13 +4446,48 @@ fn infer_expr_type(
     }
 }
 
+/// The text of a signature after its parameters. The types of the parameters can have
+/// `->` and `effects` too.
+fn signature_after_parameters(signature: &str) -> Option<&str> {
+    let mut depth = 0;
+    let mut has_parameters = false;
+    for (at, c) in signature.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                has_parameters |= c == ')' && depth == 0;
+            }
+            '-' if depth == 0 && has_parameters => return signature[at..].strip_prefix("->"),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where the return type at the start of `text` ends.
+fn end_of_return_type(text: &str) -> usize {
+    let mut depth = 0;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ' ' if depth == 0 => {
+                let rest = &text[at..];
+                let clauses = [" where ", " effects {", " capabilities {"];
+                if clauses.iter().any(|clause| rest.starts_with(clause)) {
+                    return at;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
 fn parse_signature_return_type(signature: &str) -> Option<String> {
-    let (_, tail) = signature.split_once("->")?;
-    let return_ty = tail
-        .split(" effects ")
-        .next()
-        .map(str::trim)
-        .unwrap_or_default();
+    let tail = signature_after_parameters(signature)?;
+    let return_ty = tail[..end_of_return_type(tail)].trim();
     if return_ty.is_empty() {
         None
     } else {
@@ -4448,7 +4496,8 @@ fn parse_signature_return_type(signature: &str) -> Option<String> {
 }
 
 fn parse_signature_effects(signature: &str) -> Option<String> {
-    let (_, tail) = signature.split_once(" effects {")?;
+    let tail = signature_after_parameters(signature)?;
+    let (_, tail) = tail[end_of_return_type(tail)..].split_once(" effects {")?;
     let body = tail.split('}').next().map(str::trim).unwrap_or_default();
     if body.is_empty() {
         None

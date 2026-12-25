@@ -6,7 +6,9 @@ use crate::ast::{decode_internal_const, decode_internal_type_alias};
 use crate::driver::FrontendOutput;
 use crate::effect_names::EffectIndex;
 use crate::effects::{is_control_effect, order};
+use crate::fn_effects::is_variable;
 use crate::ir;
+use crate::type_names::shown_string;
 use crate::typecheck::ROOT_MODULE;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -71,9 +73,10 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
             .iter()
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
-        // `panic` and `diverge` grant no authority: `capabilities { panic }` is `E2007`.
+        // `panic` and `diverge` grant no authority: `capabilities { panic }` is `E2007`. An
+        // effect variable is no capability either (`E2019`).
         let required_capabilities = (required.iter())
-            .filter(|effect| !is_control_effect(effect))
+            .filter(|effect| !is_control_effect(effect) && !is_variable(effect))
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
         let missing_capabilities = required_capabilities
@@ -88,9 +91,9 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
         let imports = front.resolution.module_imports.get(own);
         let all = (current.iter().chain(&required)).chain(&current_capabilities);
         let names = effect_index.names_in(all, own, imports.unwrap_or(&front.resolution.imports));
+        let name_of = |effect: &String| shown_string(names.written[effect].clone());
         let written = |effects: Vec<String>| -> Vec<String> {
-            let mut written: Vec<String> =
-                effects.iter().map(|it| names.written[it].clone()).collect();
+            let mut written: Vec<String> = effects.iter().map(name_of).collect();
             written.sort_by(|a, b| order(a, b));
             written
         };
@@ -109,7 +112,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
                     .cloned()
                     .unwrap_or_else(|| vec![function.name.clone()]);
                 (
-                    names.written[effect].clone(),
+                    name_of(effect),
                     chain
                         .into_iter()
                         .map(|node| display_function_name(&node))
@@ -126,7 +129,7 @@ pub fn analyze(front: &FrontendOutput) -> SuggestEffectsResponse {
                     .cloned()
                     .unwrap_or_else(|| vec![function.name.clone()]);
                 (
-                    names.written[capability].clone(),
+                    name_of(capability),
                     chain
                         .into_iter()
                         .map(|node| display_function_name(&node))
@@ -181,10 +184,17 @@ fn qualified_function_key(module: &str, name: &str) -> String {
     }
 }
 
+/// The name of a function without its module. A `drop` method has the name of its type in
+/// front, because no code names it: `Lease::drop`.
 fn display_function_name(name: &str) -> String {
-    name.rsplit_once("::")
-        .map(|(_, function)| function.to_string())
-        .unwrap_or_else(|| name.to_string())
+    let mut segments = name.rsplit("::");
+    let function = segments.next().unwrap_or(name);
+    match segments.next() {
+        Some(ty) if function == "drop" && ty.starts_with(char::is_uppercase) => {
+            format!("{ty}::drop")
+        }
+        _ => function.to_string(),
+    }
 }
 
 fn collect_user_functions(front: &FrontendOutput) -> Vec<(&ir::Function, Option<String>)> {

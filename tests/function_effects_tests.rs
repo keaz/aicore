@@ -623,6 +623,90 @@ fn the_call_validator_fills_effect_variables() {
     assert_eq!(resolved["effects"], serde_json::json!(["io"]));
 }
 
+/// The tools show an effect variable with its name, and know that it is no capability.
+#[test]
+fn tools_know_effect_variables_and_drop_methods() {
+    let source = "module app.main;
+import std.io;
+import std.vec;
+trait Drop[T] { fn drop(self: T) -> () effects { io }; }
+struct Lease { id: Int }
+impl Drop[Lease] { fn drop(self: Lease) -> () effects { io } { print_int(self.id) } }
+fn full[effect E](f: Fn(Int) -> Int effects { E }) -> Int effects { E } { f(1) }
+fn lacks[effect E](f: Fn(Int) -> Int effects { E }) -> Int { f(1) }
+fn pure_only(f: Fn(Int) -> Int) -> Int { f(1) }
+fn quiet(id: Int) -> Int { let l = Lease { id: id }; l.id }
+fn main() -> Int { 0 }
+";
+    let (dir, file) = write_program(source);
+    let answer = |output: Output| -> serde_json::Value {
+        serde_json::from_slice(&output.stdout).expect("an answer")
+    };
+    let found = answer(aic(&["suggest-effects"], &file));
+    let found = found["suggestions"].as_array().expect("suggestions");
+    let of = |name: &str| found.iter().find(|it| it["function"] == name);
+    assert!(of("full").is_none(), "{found:#?}");
+    let lacks = of("lacks").expect("a missing variable");
+    assert_eq!(lacks["missing_effects"], serde_json::json!(["E"]));
+    assert_eq!(lacks["missing_capabilities"], serde_json::json!([]));
+    assert_eq!(lacks["reason"], serde_json::json!({"E": "lacks -> f"}));
+    let quiet = of("quiet").expect("a missing effect");
+    assert_eq!(quiet["missing_effects"], serde_json::json!(["io"]));
+    assert_eq!(
+        quiet["reason"],
+        serde_json::json!({"io": "quiet -> Lease::drop"})
+    );
+
+    std::fs::write(
+        dir.path().join("aic.toml"),
+        "[package]\nname = \"app\"\nmain = \"main.aic\"\n",
+    )
+    .expect("write aic.toml");
+    let found = answer(aic(
+        &[
+            "validate-call",
+            "pure_only",
+            "--arg",
+            "Fn(Int) -> Int effects { io }",
+            "--project",
+        ],
+        dir.path(),
+    ));
+    let error = &found["diagnostics"][0];
+    assert_eq!(error["code"], "E2016", "{found:#}");
+    let help = error["help"][0].as_str().expect("a help line");
+    assert!(help.contains("f: Fn(Int) -> Int effects { io }"), "{help}");
+}
+
+/// `effects` in the type of a parameter is no clause of the function.
+#[test]
+fn a_spec_says_what_is_wrong_with_a_function_type() {
+    let dir = tempdir().expect("tempdir");
+    let package = "[package]\nname = \"app\"\nmain = \"main.aic\"\n";
+    std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
+    std::fs::write(dir.path().join("main.aic"), "fn main() -> Int { 0 }\n").expect("write main");
+    std::fs::create_dir(dir.path().join("specs")).expect("create specs");
+    for (header, message) in [
+        (
+            "f[effect E](g: Fn(Int) -> Int effects { E }) -> Int",
+            "function types are not supported in the parameter `g`",
+        ),
+        (
+            "f(x: Int) -> (Fn() -> Int effects { io })",
+            "function types are not supported in the return type",
+        ),
+        ("f(x: Int) -> Int effects { io }", "inside the spec body"),
+    ] {
+        let spec = format!("spec fn {header} {{\n    effects {{ io }}\n}}\n");
+        std::fs::write(dir.path().join("specs/f.aic"), spec).expect("write the spec");
+        let args = ["synthesize", "--from", "spec", "f", "--project"];
+        let output = aic(&args, dir.path());
+        assert!(!output.status.success(), "{header}");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(text.contains(message), "{header}: {text}");
+    }
+}
+
 #[test]
 fn the_formatter_keeps_effects_and_parentheses() {
     let source = "fn compose[A, B, effect E, effect F](f: Fn(A) -> B effects { E }, g: Fn(B) -> (Fn() -> Int effects { F }) effects { E }) -> (Fn(A) -> Int effects { E, F }) {

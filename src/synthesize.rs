@@ -512,8 +512,8 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
             ),
         ));
     }
-    for keyword in [" effects ", " capabilities ", " requires ", " ensures "] {
-        if let Some(relative) = header.text.find(keyword.trim()) {
+    for keyword in ["effects", "capabilities", "requires", "ensures"] {
+        if let Some(relative) = find_clause(&header.text, keyword) {
             return Err(single_synthesize_error(
                 "invalid spec declaration",
                 render_manual_synthesize_diagnostic(
@@ -524,7 +524,7 @@ fn parse_spec_at(source: &str, file: &Path, start: usize) -> anyhow::Result<(Par
                     source,
                     Span::new(
                         header.span.start + relative,
-                        header.span.start + relative + keyword.trim().len(),
+                        header.span.start + relative + keyword.len(),
                     ),
                     None,
                     vec![
@@ -597,6 +597,30 @@ fn find_spec_body_start(source: &str, start: usize) -> anyhow::Result<usize> {
     }
 
     bail!("unterminated spec header")
+}
+
+/// Where the clause `keyword` of the function starts in its header. The type of a
+/// parameter or of the result can have `effects` too: `Fn(T) -> Int effects { E }`.
+fn find_clause(header: &str, keyword: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut word_start = None;
+    for (at, ch) in header.char_indices().chain([(header.len(), ' ')]) {
+        if ch.is_alphanumeric() || ch == '_' {
+            word_start.get_or_insert(at);
+            continue;
+        }
+        if let Some(start) = word_start.take() {
+            if depth == 0 && &header[start..at] == keyword {
+                return Some(start);
+            }
+        }
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn find_matching_brace(source: &str, open_brace: usize) -> anyhow::Result<usize> {
@@ -1112,6 +1136,22 @@ fn validate_signature_type(
                     "The current synthesize flow only supports concrete named and builtin types in spec signatures.".to_string(),
                 ],
                 vec!["Replace the dynamic trait type with a concrete project type.".to_string()],
+            ),
+        )),
+        TypeKind::Named { name, .. } if name == "Fn" => Err(single_synthesize_error(
+            "invalid spec type",
+            render_manual_synthesize_diagnostic(
+                None,
+                "error",
+                format!("function types are not supported in the {context} for `aic synthesize`"),
+                &spec.file,
+                &spec.source,
+                spec.source_map.resolve_span(ty.span).span,
+                None,
+                vec![
+                    "The generated test needs a value for each parameter, and `aic synthesize` cannot make up a function.".to_string(),
+                ],
+                vec!["Write this function and its tests without a spec.".to_string()],
             ),
         )),
         TypeKind::Named { name, args } => {

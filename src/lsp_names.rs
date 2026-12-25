@@ -521,6 +521,8 @@ struct Walk<'a> {
     new: Option<&'a str>,
     item: usize,
     generics: Vec<TypeParameter>,
+    /// The ones of the function: `E` of `[effect E]`.
+    effect_variables: Vec<Variable>,
     /// The type that `Self` is in an `impl`.
     self_type: Option<&'a str>,
     locals: Vec<Variable>,
@@ -555,6 +557,7 @@ impl<'a> Walk<'a> {
         };
         let is_new = |it: &Variable| Some(it.name.as_str()) == self.new;
         let generics = self.generics.iter().map(|it| &it.variable);
+        let generics = generics.chain(&self.effect_variables);
         if self.locals.iter().chain(generics).any(is_new) {
             self.taken.insert(start);
         }
@@ -867,9 +870,15 @@ impl<'a> Walk<'a> {
             return;
         }
         let mut generics = self.generics.iter().rev().map(|it| &it.variable);
-        let meaning = match generics.find(|it| self.is(&it.name)) {
-            Some(generic) if modules.is_empty() && group == Group::Types => generic.meaning.clone(),
-            _ => self.one_item(path, group).map(|it| self.item_meaning(it)),
+        let parameter = match group {
+            _ if !modules.is_empty() => None,
+            Group::Types => generics.find(|it| self.is(&it.name)),
+            Group::Effects => self.effect_variables.iter().find(|it| self.is(&it.name)),
+            _ => None,
+        };
+        let meaning = match parameter {
+            Some(parameter) => parameter.meaning.clone(),
+            None => self.one_item(path, group).map(|it| self.item_meaning(it)),
         };
         let unknown = if group == Group::Effects && KNOWN_EFFECTS.contains(name) {
             Meaning::Fixed("an effect of the language")
@@ -1258,6 +1267,18 @@ impl<'a> Walk<'a> {
 
     fn walk_function(&mut self, func: &ast::Function) {
         self.push_generics(&func.generics);
+        for variable in &func.effect_variables {
+            let start = variable.span.start;
+            let is_here = self.is(&variable.name) && self.source.is_word(start);
+            let meaning = is_here.then(|| Meaning::new(self.here(start), Kind::Local));
+            self.effect_variables.push(Variable {
+                name: variable.name.clone(),
+                meaning: meaning.clone(),
+            });
+            if let Some(meaning) = meaning {
+                self.claim(Some(start), meaning);
+            }
+        }
         for param in &func.params {
             self.ty(&param.ty);
             if param.name == "self" {
@@ -1286,6 +1307,7 @@ impl<'a> Walk<'a> {
         contracts.for_each(|expr| self.expr(expr));
         self.locals.clear();
         self.header(func.span.start, func.body.span.start);
+        self.effect_variables.clear();
     }
 
     fn ty(&mut self, ty: &ast::TypeExpr) {
@@ -2041,6 +2063,7 @@ impl Names {
                 new: self.new.as_deref(),
                 item: 0,
                 generics: Vec::new(),
+                effect_variables: Vec::new(),
                 self_type: None,
                 locals: Vec::new(),
                 lets: BTreeMap::new(),

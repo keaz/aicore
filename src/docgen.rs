@@ -125,6 +125,7 @@ pub fn generate_docs(
     for ty in &front.ir.types {
         type_map.insert(ty.id, ty.repr.clone());
     }
+    type_map.extend(front.ir.types_with_effects.clone());
     let source_meta = collect_source_doc_meta(input_path)?;
     let mut parameter_modes = front.parameter_modes().unwrap_or_default();
 
@@ -1275,6 +1276,30 @@ mod tests {
     use crate::driver::{has_errors, run_frontend};
 
     use super::{generate_docs, DocFormat};
+
+    #[test]
+    fn docgen_keeps_the_effects_of_function_types() {
+        let dir = tempdir().expect("tempdir");
+        let src = dir.path().join("main.aic");
+        let signatures = [
+            "fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E }",
+            "fn loud() -> (Fn(Int) -> Int effects { io })",
+            "struct Button { on_click: Fn() -> () effects { io } }",
+        ];
+        let [apply, loud, button] = signatures;
+        let source = format!(
+            "module app.main;\nimport std.io;\n{apply} {{ f(x) }}\n{loud} {{ |x| {{ print_int(x); x }} }}\n{button}\nfn main() -> Int {{ 0 }}\n"
+        );
+        fs::write(&src, source).expect("write source");
+        let front = run_frontend(&src).expect("frontend");
+        assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+        let output = dir.path().join("docs");
+        generate_docs(&front, &output, &src, DocFormat::Markdown).expect("write the docs");
+        let text = fs::read_to_string(output.join("index.md")).expect("read the docs");
+        for signature in signatures {
+            assert!(text.contains(signature), "{signature}\n{text}");
+        }
+    }
 
     #[test]
     fn docgen_emits_signatures_effects_and_contracts() {

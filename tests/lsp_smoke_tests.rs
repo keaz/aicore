@@ -891,3 +891,94 @@ fn lsp_knows_declared_effects() {
     let status = child.wait().expect("wait lsp");
     assert!(status.success(), "status={status:?}");
 }
+
+/// An effect variable is a name of its function: hover says whose effects it stands
+/// for, rename changes it in each clause, and a clause offers it.
+#[test]
+fn lsp_knows_effect_variables() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let main = "module app.main;\n\
+                fn apply[T, effect E](f: Fn(T) -> Int effects { E }, x: T) -> Int effects { E } { f(x) }\n\
+                fn other[effect E](g: Fn() -> Int effects { E }) -> Int effects { E } { g() }\n\
+                fn main() -> Int { apply(|n: Int| -> Int { n }, 1) + other(|| -> Int { 2 }) }\n";
+    fs::write(&path, main).expect("main");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let uri = file_uri(&path);
+    let mut id = 0;
+    let mut ask = |method: &str, params: Value| {
+        id += 1;
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        send_message(&mut stdin, &message);
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer;
+            }
+        }
+    };
+    let root = file_uri(dir.path());
+    ask("initialize", json!({"rootUri": root, "capabilities": {}}));
+    // The last letter of `text`.
+    let at = |line: usize, text: &str| {
+        let row = main.lines().nth(line).expect("line");
+        let character = row.find(text).expect("text") + text.len() - 1;
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
+    };
+
+    let hover = ask("textDocument/hover", at(1, "x: T) -> Int effects { E"));
+    let shown = hover["result"]["contents"]["value"].as_str();
+    assert!(
+        shown.is_some_and(|it| it.contains("effect E") && it.contains("of `f` in a call of `apply`")),
+        "{hover:#}"
+    );
+    let definition = ask("textDocument/definition", at(1, "Fn(T) -> Int effects { E"));
+    let start = &definition["result"]["range"]["start"];
+    assert_eq!(*start, at(1, "[T, effect E")["position"], "{definition:#}");
+
+    let completion = ask("textDocument/completion", at(1, "x: T) -> Int effects { E"));
+    let items = &completion["result"];
+    let items = items["items"].as_array().or(items.as_array());
+    let labels: Vec<_> = (items.expect("items").iter())
+        .filter_map(|it| it["label"].as_str())
+        .collect();
+    assert!(
+        labels.contains(&"E") && labels.contains(&"io"),
+        "{labels:?}"
+    );
+
+    // The variable of the other function keeps its name.
+    let mut params = at(1, "[T, effect E");
+    params["newName"] = json!("Work");
+    let rename = ask("textDocument/rename", params);
+    let changes = rename["result"]["changes"].as_object().expect("changes");
+    let edits = changes
+        .values()
+        .flat_map(|it| it.as_array().expect("edits"));
+    let mut places: Vec<_> = edits.map(|edit| edit["range"]["start"].clone()).collect();
+    places.sort_by_key(|it| it["character"].as_u64());
+    let expected = [
+        "[T, effect E",
+        "Fn(T) -> Int effects { E",
+        "x: T) -> Int effects { E",
+    ];
+    let expected = expected.map(|text| at(1, text)["position"].clone());
+    assert_eq!(places, expected, "{rename:#}");
+    let mut params = at(1, "[T, effect E");
+    params["newName"] = json!("T");
+    let refused = ask("textDocument/rename", params);
+    assert!(refused["error"]["message"].is_string(), "{refused:#}");
+
+    ask("shutdown", Value::Null);
+    drop(stdin);
+    assert!(child.wait().expect("lsp exit").success());
+}

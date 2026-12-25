@@ -99,6 +99,11 @@ pub struct Program {
     /// driver after type checking; not part of the serialized IR.
     #[serde(skip)]
     pub expr_type_hints: BTreeMap<NodeId, String>,
+    /// The types with effects in a function type, as the program writes them. `types`
+    /// leaves these effects out after the type check, because only the check and the
+    /// tools need them. Not part of the serialized IR.
+    #[serde(skip)]
+    pub types_with_effects: BTreeMap<TypeId, String>,
     /// The type arguments that the checker chose for each call of a generic
     /// function, by the node of the call. The types of the arguments and of
     /// the result do not always name them (`none_of::[Int](3)`). Filled by the
