@@ -180,13 +180,16 @@ variant_payload    = "(" type_list ")"
                    | "{" ( variant_field ( "," variant_field )* ","? )? "}" ;
 variant_field      = ident ":" type ;
 
-(* Associated types and constants (E1084, E1085), contracts (E1089) and `total`
-   (E1371) are errors in a trait. A method with a block has a default body. *)
+(* Associated types (E1084), contracts (E1089) and `total` (E1371) are errors in a
+   trait. A method with a block has a default body, and a constant with a value a
+   default value. *)
 trait_decl         = "trait" ident generics? supertraits? ( ";" | "{" trait_member* "}" ) ;
 supertraits        = ":" supertrait ( "+" supertrait )* ;
 supertrait         = module_path type_args? ;
-trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method_signature
+trait_member       = attribute* visibility? ( trait_method | trait_const ) ;
+trait_method       = "async"? "unsafe"? "fn" ident method_signature
                      effects_clause? capabilities_clause? ( ";" | block ) ;
+trait_const        = "const" ident ":" type ( "=" expr )? ";" ;
 
 (* `impl Trait[Type]` implements a trait; `impl Type` adds methods. Both have one
    form: the name of `type_path` is a trait or a type. `impl` right before a `[`
@@ -195,8 +198,8 @@ trait_member       = attribute* visibility? "async"? "unsafe"? "fn" ident method
 impl_decl          = "impl" impl_head ( ";" | "{" impl_member* "}" ) ;
 impl_head          = generics? type_path type_args?
                    | "[" generic_list "]" type_path type_args? where_clause ;
-impl_member        = attribute* visibility? ( "total" "unsafe"? | "async"? "unsafe"? )
-                     method_decl ;
+impl_member        = attribute* visibility? ( impl_method | const_decl ) ;
+impl_method        = ( "total" "unsafe"? | "async"? "unsafe"? ) method_decl ;
 
 (* `effect` is a name except before another name at the start of an item. *)
 effect_decl        = "effect" ident ";" ;
@@ -299,7 +302,9 @@ simple_primary     = literal | path_expr | struct_literal ;
 (* `null` is reserved: the parser rejects it (E1051). *)
 literal            = int | float | string | template | char | "true" | "false" ;
 (* `util.f` and `util.LIMIT` are a `postfix_expr`, like the field of a value. *)
-path_expr          = ident ( "::" ident )* | module_path ( "::" ident )+ ;
+path_expr          = ident ( "::" ident )* | module_path ( "::" ident )+ | const_path ;
+(* `Packet::SIZE::[Header]` is a constant, so no arguments follow. *)
+const_path         = module_path ( "::" ident )+ "::" "[" type_list "]" ;
 paren_expr         = "(" ")" | "(" expr ")"
                    | "(" expr "," ( expr ( "," expr )* ","? )? ")" ;
 list_literal       = "[" ( expr_nb ( "," expr_nb )* ","? )? "]" ;

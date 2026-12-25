@@ -544,7 +544,11 @@ Notes:
   - *Memory:* `impl[T] Drop[Lease[T]]` ends every lease once. `impl Drop[Lease[Int]]` is for this instance, and other leases end without a `drop`.
   - *Limits:* a recursion through two functions that needs endlessly many types passes `aic check` and fails in `aic build` (`E5037`), as for other generic functions. `Iterator::next` and `Iterable::iter` keep their two spare type parameters until 4.5.
   - Codes `E1351` to `E1353`. Examples `examples/core/generic_impls.aic` (prints 42 last) and `examples/core/generic_impls_invalid.aic`.
-- **4.5** Includes reworking the iterator protocol to use an associated `Item` type.
+- **4.5** In parts. Includes reworking the iterator protocol to use an associated `Item` type.
+  - *Part 1, constants:* a trait can declare constants with or without a default value, and `T::SIZE`, `Self::SIZE`, `Header::SIZE` and `Packet::SIZE::[Header]` use them. An `impl` without a trait can have constants too. `T::zero()` calls a function without `self` through a bound; before, only a value could reach the methods of a bound. [Generics](../reference/generics.md#associated-constants) has the rules.
+  - *Decisions:* the value is a constant expression, as for a module constant. An overflow that only a generic function meets is a panic at run time, so a `total` function cannot use a constant that an `impl` with type parameters computes with arithmetic (`E2015`). A trait with a constant cannot be `dyn`. In `impl[T] Stack[T]`, `Self::new()` is the function for this `Stack[T]`; before, `Self` stood for `Stack` there, and the call could make a stack of another type.
+  - Codes `E1345` to `E1348`; `E1085` is retired. Examples `examples/core/associated_constants.aic` (prints 42 last) and `examples/core/associated_constants_invalid.aic`.
+  - *Open:* associated types and the iterator protocol.
 - **4.7** A `Map` takes every key type with `Hash` and `Eq`, and every value type that is data; a `Set` the same types as members. [Maps and Sets](../reference/maps-and-sets.md) has the rules.
   - *Order:* ascending keys when the key type has `Ord`, otherwise the order in which the keys came. It never depends on hashes, so it is the same in each run and on each platform. `UInt64` keys from 2^63 on came first before, because they were compared as signed numbers.
   - *Runtime:* one map for all types, with a hash index. The five kinds of entries, the short strings inside of entries and `AIC_RT_DISABLE_MAP_SSO` are gone. An operation of a large map took O(n) before.

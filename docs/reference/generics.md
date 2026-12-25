@@ -20,11 +20,12 @@ call_type_args   = "::" type_args ;   (* before a call's arguments: f::[Int](x) 
 fn_decl          = "fn" ident generics? "(" ... ")" "->" type where_clause? ... ;
 struct_decl      = "struct" ident generics? "{" ... "}" ... ;
 enum_decl        = "enum" ident generics? "{" ... "}" ;
-trait_decl       = "trait" ident generics? supertraits? (";" | "{" trait_method* "}") ;
+trait_decl       = "trait" ident generics? supertraits? (";" | "{" (trait_method | trait_const)* "}") ;
 supertraits      = ":" supertrait ("+" supertrait)* ;
 supertrait       = trait_name type_args? ;         (* `Shape`, `Convert[T, Int]` *)
 trait_method     = ("async" | "unsafe")* "fn" ident generics? "(" ... ")" "->" type where_clause? ... (";" | block) ;
-impl_decl        = "impl" generics? type where_clause? (";" | "{" impl_method* "}") ;
+trait_const      = "const" ident ":" type ("=" expr)? ";" ;
+impl_decl        = "impl" generics? type where_clause? (";" | "{" (impl_method | const_decl)* "}") ;
 ```
 
 ## Semantics and Rules
@@ -75,7 +76,8 @@ impl_decl        = "impl" generics? type where_clause? (";" | "{" impl_method* "
 - Trait methods participate in the same static resolution path as trait-bounded generic calls.
 - A trait method can have a body, which an `impl` can leave out: see [Default method bodies](#default-method-bodies).
 - A trait can ask for other traits: see [Supertraits](#supertraits).
-- Traits do not support associated types (`E1084`) or associated constants (`E1085`) yet. Model an associated type as an extra trait generic parameter (`trait Shape[T, Output]`). They are roadmap Wave 4, item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
+- A trait can declare constants and functions without `self`, and `T::SIZE` and `T::zero()` use them: see [Associated constants](#associated-constants).
+- Traits do not support associated types (`E1084`) yet. Model one as an extra trait generic parameter (`trait Shape[T, Output]`). They are roadmap Wave 4, item 4.5 ([#478](https://github.com/keaz/aicore/issues/478)).
 - Built-in constructor behavior participates in generic inference:
   - `Some(v)` => `Option[T]`
   - `None` => `Option[<?>]` until constrained
@@ -285,6 +287,78 @@ fn main() -> Int effects { io } capabilities { io } {
 - The bounds of the other type parameters of a trait (`trait Convert[T, U: Shape]`) hold at each `impl` too. A type that does not satisfy one is `E1258` there.
 
 `examples/core/supertraits.aic` is a runnable program, and `examples/core/supertraits_invalid.aic` shows the errors.
+
+## Associated constants
+
+A trait can declare constants. Each `impl` gives them a value, and a generic function uses the one of its type parameter.
+
+```aic
+import std.io;
+
+trait Packet[T] {
+    const SIZE: Int;
+    const BITS: Int = Self::SIZE * 8;
+    fn empty() -> T;
+}
+
+struct Header { id: Int }
+
+struct Pair[A, B] { first: A, second: B }
+
+impl Packet[Header] {
+    const SIZE: Int = 12;
+    fn empty() -> Header { Header { id: 0 } }
+}
+
+impl[A: Packet, B: Packet] Packet[Pair[A, B]] {
+    const SIZE: Int = A::SIZE + B::SIZE;
+    fn empty() -> Pair[A, B] { Pair { first: A::empty(), second: B::empty() } }
+}
+
+impl Header {
+    pub const FIRST_ID: Int = 100;
+}
+
+fn buffer_size[T: Packet](count: Int) -> Int { count * T::SIZE }
+
+const FRAME: Int = Header::SIZE + 4;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_int(buffer_size::[Header](3)); // 36
+    println_int(Packet::BITS::[Pair[Header, Header]]); // 192
+    println_int(Header::FIRST_ID + FRAME); // 116
+    println_int(Packet::empty::[Header]().id); // 0
+    0
+}
+```
+
+- **In the trait** a constant has a type, and can have a default value. **In the `impl`** it has the same type (`E1348`) and a value. An `impl` can leave out a constant with a default value and no other one. `E1345` is a constant that is missing, that the trait does not declare, that is a method on the other side, or that the trait declares twice.
+- **Without a trait.** `impl Header { const FIRST_ID: Int = 100; }` gives a type constants of its own. Other modules see them with `pub const` (`E2102` otherwise). A constant of a trait is as visible as the trait.
+- **The value** has the rules of a [module constant](./types.md): literals, operators and other constants (`E1287`, `E1288`), computed by `aic check` (`E1317` for an overflow or a division by zero). It can use the constants of `Self`, of the type parameters of the block, of other types and of the module. A module constant, a field default and a contract can use the constants of a type.
+- **An open type.** The value in an `impl` with type parameters is known once they are. `aic check` computes it for each type that the program writes out, as in `Packet::SIZE::[Pair[Header, Header]]`. When only a generic function knows the type, an overflow is a panic at run time, never a wrong number.
+- **Cycles.** Constants that need each other are `E1347`, also when one of them is a default value, or when the way goes through a block for other types. The message shows the way: `Body::SIZE -> Body::HALF -> Body::SIZE`.
+- A constant is no pattern in a `match` (`E1245`). Compare it in a guard: `n if n == Header::SIZE => ..`.
+- A trait with a constant, or with a function without `self`, cannot be `dyn` (`E1370`): the value of a `dyn` type does not say which one is meant.
+
+### Paths by a type
+
+A path names a constant or a function without `self`:
+
+| Path | Meaning |
+|---|---|
+| `T::SIZE`, `T::empty()` | the one of the type parameter `T`, by a bound or its supertraits |
+| `Self::SIZE`, `Self::empty()` | in a trait the one of the type that implements it, in an `impl` the one of its type |
+| `Header::SIZE`, `Header::empty()` | the one of a type: first its own, then those of its traits |
+| `Stack::SIZE::[Int]`, `Stack::empty::[Int]()` | the one of `Stack[Int]`; the type arguments come last |
+| `Packet::SIZE::[Header]`, `Packet::empty::[Header]()` | the one that the trait `Packet` gives to `Header`, with all type arguments of the trait |
+
+- A constant has no parentheses (`E1218`), and a function needs them.
+- A path that fits two traits is an error that names the full form of both: `T::SIZE` with `T: Packet + Frame` is `E1347`, with the help ``name the trait: `Packet::SIZE::[T]` or `Frame::SIZE::[T]` ``. For a function it is `E2104`.
+- `T::LENGTH` that no bound of `T` declares is `E1346`. A type that does not have the trait of the path is `E1258`.
+- A module can stand in front: `shapes.Header::SIZE`, `shapes.Packet::SIZE::[Header]`.
+- `Self::new()` in `impl[T] Stack[T]` is the function for this `Stack[T]`. For another type, name it: `Stack::new::[Int]()`.
+
+`examples/core/associated_constants.aic` is a runnable program, and `examples/core/associated_constants_invalid.aic` shows the errors.
 
 ## Example
 

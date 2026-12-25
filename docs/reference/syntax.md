@@ -146,9 +146,8 @@ highest
   - `impl[T] Stack[T] { ... }`, `impl[T: Show] Show[Stack[T]] { ... }` and `impl[T] Show[Stack[T]] where T: Show { ... }` have type parameters: see [Generic implementations](./generics.md#generic-implementations).
   - `impl Trait for Type` is an error with a fix (`E1324`).
 - A trait can name [supertraits](./generics.md#supertraits) after a colon: `trait Solid[T]: Shape + Convert[T, Int] { .. }`.
-- A trait block holds methods only. A method ends with `;`, or has a [default body](./generics.md#default-method-bodies): `fn twice(self: T) -> Int { self.area() * 2 }`. These members are errors; the parser skips the member and keeps parsing the file:
-  - associated types (`type Output;`, `type Output = Int;`) in trait or impl blocks: `E1084`
-  - associated constants (`const MAX: Int;`) in trait or impl blocks: `E1085`
+- A trait block holds methods and [constants](./generics.md#associated-constants). A method ends with `;`, or has a [default body](./generics.md#default-method-bodies): `fn twice(self: T) -> Int { self.area() * 2 }`. A constant can have a default value: `const LIMIT: Int = Self::SIZE * 8;`. An `impl` block holds methods with a body and constants with a value.
+- Associated types (`type Output;`, `type Output = Int;`) in trait or impl blocks are `E1084`. The parser skips the member and keeps parsing the file.
 - The names in one parameter list or one list of generic parameters are different: `fn f(a: Int, a: Int)`, `fn f[T, T](..)` and `|a, a| ..` are `E1111`.
 - Generic parameters and arguments use square brackets: `fn pick[T: Ord](a: T) -> T`, `Vec[Int]`. Angle brackets (`Vec<Int>`) are an error with a fix (`E1323`). Each name in a `where` clause must be a generic parameter of the same declaration (`E1259`).
 - AICore has no macros. `name!(..)` is an error (`E1322`); the fix removes the `!`.
