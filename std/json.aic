@@ -271,6 +271,17 @@ intrinsic fn aic_json_object_get_intrinsic(object: JsonValue, key: String) -> Re
 /// See `object_keys`.
 intrinsic fn aic_json_object_keys_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
 
+/// `aic_json_object_value_texts_intrinsic` in `std.json`: the runtime part of `object_values`.
+///
+/// ## Example
+/// ```aic
+/// // Call `object_values` instead.
+/// ```
+///
+/// ## Errors
+/// See `object_values`.
+intrinsic fn aic_json_object_value_texts_intrinsic(object: JsonValue) -> Result[Vec[String], JsonError];
+
 /// `aic_json_kind_intrinsic` in `std.json`.
 ///
 /// ## Example
@@ -585,6 +596,49 @@ fn object_get(object: JsonValue, key: String) -> Result[Option[JsonValue], JsonE
 /// `InvalidType` if the value is no object, and `InvalidInput` if a key is in the object twice.
 fn object_keys(object: JsonValue) -> Result[Vec[String], JsonError] {
     aic_json_object_keys_intrinsic(object)
+}
+
+/// `object_values` in `std.json`: the values of an object, in the order of its text, which is the order
+/// of `object_keys` too. For many keys this is much faster than an `object_get` for each one.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.json;
+/// import std.vec;
+///
+/// fn main() -> Int effects { io } capabilities { io } {
+///     let first = match parse("{\"port\": 80, \"host\": \"localhost\"}") {
+///         Ok(object) => match object_values(object) {
+///             Ok(values) => match vec.get(values, 0) {
+///                 Some(value) => value.raw,
+///                 None => "",
+///             },
+///             Err(_) => "",
+///         },
+///         Err(_) => "",
+///     };
+///     println_str(first);
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// `InvalidType` if the value is no object, and `InvalidInput` if a key is in the object twice.
+fn object_values(object: JsonValue) -> Result[Vec[JsonValue], JsonError] {
+    let texts = aic_json_object_value_texts_intrinsic(object)?;
+    let mut values: Vec[JsonValue] = vec.new_vec();
+    let mut index = 0;
+    while index < vec.vec_len(texts) {
+        match vec.get(texts, index) {
+            Some(text) => {
+                values = vec.push(values, parse(text)?);
+            },
+            None => (),
+        };
+        index = index + 1;
+    };
+    Ok(values)
 }
 
 /// `kind` in `std.json`.

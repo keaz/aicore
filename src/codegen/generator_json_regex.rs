@@ -42,6 +42,7 @@ impl<'a> Generator<'a> {
             "object_set" | "aic_json_object_set_intrinsic" => "object_set",
             "object_get" | "aic_json_object_get_intrinsic" => "object_get",
             "object_keys" | "aic_json_object_keys_intrinsic" => "object_keys",
+            "aic_json_object_value_texts_intrinsic" => "object_value_texts",
             "kind" | "aic_json_kind_intrinsic" => "kind",
             _ => return None,
         };
@@ -129,14 +130,14 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_json_object_get_call(name, args, span, fctx))
             }
-            "object_keys"
+            "object_keys" | "object_value_texts"
                 if self.sig_matches_shape(
                     name,
                     &["JsonValue"],
                     "Result[Vec[String], JsonError]",
                 ) =>
             {
-                Some(self.gen_json_object_keys_call(name, args, span, fctx))
+                Some(self.gen_json_object_parts_call(name, canonical, args, span, fctx))
             }
             "kind" if self.sig_matches_shape(name, &["JsonValue"], "JsonKind") => {
                 Some(self.gen_json_kind_call(args, span, fctx))

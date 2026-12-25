@@ -480,6 +480,22 @@ fn keys(text: String) -> () effects { io } capabilities { io } {
     }
 }
 
+fn values(text: String) -> Result[String, JsonError] {
+    let values = object_values(parse(text)?)?;
+    let mut shown = "";
+    let mut index = 0;
+    while index < vec.vec_len(values) {
+        match vec.get(values, index) {
+            Some(value) => {
+                shown = f"{shown}[{stringify(value)?}]";
+            },
+            None => (),
+        };
+        index = index + 1;
+    };
+    Ok(shown)
+}
+
 fn main() -> Int effects { io } capabilities { io } {
     // The order is the one of the text.
     keys("{\"port\": 80, \"\": 1, \"host\": {\"port\": 1}, \"\\u00e4\": 2}");
@@ -488,6 +504,12 @@ fn main() -> Int effects { io } capabilities { io } {
     keys("{\"a\": 1, \"b\": 2, \"\\u0061\": 1}");
     // Keys can have a NUL character, and are different after it.
     keys("{\"a\\u0000b\": 1, \"a\\u0000c\": 2}");
+    for text in ["{\"b\": {\"c\": [1, 2]} , \"a\": \"\\u0000\", \"d\": null}", "{}", "3", "{\"a\": 1, \"a\": 1}"] {
+        match values(text) {
+            Ok(shown) => println_str(shown),
+            Err(error) => println_str(name(error)),
+        };
+    };
     let point: Option[Point] = None();
     show("{\"x\": 1, \"y\": 2, \"z\": 3}", point);
     show("{\"x\": 1, \"y\": 2, \"y\": 2}", point);
@@ -514,6 +536,10 @@ fn main() -> Int effects { io } capabilities { io } {
             "InvalidType",
             "InvalidInput",
             "2: a\0b a\0c",
+            "[{\"c\": [1, 2]}][\"\\u0000\"][null]",
+            "",
+            "InvalidType",
+            "InvalidInput",
             "{\"x\":1,\"y\":2}",
             "InvalidInput",
             "{\"x\":1,\"y\":2}",

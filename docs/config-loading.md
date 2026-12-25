@@ -42,7 +42,7 @@ fn require(config: Map[String, String], key: String) -> Result[String, ConfigErr
 - `load_json`:
   - reads the file via `std.fs.read_text`
   - parses JSON via `std.json.parse`
-  - reads each entry of the object via `std.json.object_keys` and `std.json.object_get`; each value must be a string
+  - reads each entry of the object via `std.json.object_keys` and `std.json.object_values`; each value must be a string
   - maps filesystem/JSON failures into `ConfigError`
 - `load_env_prefix`:
   - iterates `std.env.all_vars()`

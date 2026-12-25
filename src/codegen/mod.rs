@@ -1905,6 +1905,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_json_object_get_intrinsic",
     "aic_json_object_keys_intrinsic",
     "aic_json_object_set_intrinsic",
+    "aic_json_object_value_texts_intrinsic",
     "aic_json_parse_intrinsic",
     "aic_json_serde_decode_intrinsic",
     "aic_json_serde_encode_intrinsic",

@@ -2712,6 +2712,7 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_json_object_set("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_object_get("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_object_keys("));
+    assert!(runtime_c_source().contains("int64_t aic_rt_json_object_value_texts("));
     assert!(runtime_c_source().contains("int64_t aic_rt_regex_compile("));
     assert!(runtime_c_source().contains("int64_t aic_rt_regex_captures("));
     assert!(runtime_c_source().contains("int64_t aic_rt_regex_find("));

@@ -1461,16 +1461,15 @@ int64_t aic_rt_json_object_get(
     return 0;
 }
 
-/* The keys of an object, in the order of the text, as the elements of a
- * `Vec[String]`. */
-int64_t aic_rt_json_object_keys(
+/* The keys of an object, or the JSON texts of its values, in the order of the
+ * text, as the elements of a `Vec[String]`. */
+static int64_t aic_rt_json_object_parts(
     const char* object_ptr,
     int64_t object_len,
-    int64_t object_cap,
+    int wants_values,
     char** out_items,
     int64_t* out_count
 ) {
-    (void)object_cap;
     *out_items = NULL;
     *out_count = 0;
     if (object_len < 0 || (object_len > 0 && object_ptr == NULL)) {
@@ -1493,16 +1492,44 @@ int64_t aic_rt_json_object_keys(
     if (count > 0) {
         AicString* items = (AicString*)malloc(count * sizeof(AicString));
         for (size_t i = 0; i < count; ++i) {
-            items[i].ptr = entries[i].key;
-            items[i].len = (int64_t)entries[i].key_len;
-            items[i].cap = (int64_t)entries[i].key_len;
-            entries[i].key = NULL;
+            AicJsonObjectEntry* entry = &entries[i];
+            if (wants_values) {
+                items[i].ptr = aic_rt_copy_bytes(entry->value_ptr, entry->value_len);
+                items[i].len = (int64_t)entry->value_len;
+            } else {
+                items[i].ptr = entry->key;
+                items[i].len = (int64_t)entry->key_len;
+                entry->key = NULL;
+            }
+            items[i].cap = items[i].len;
         }
         *out_items = (char*)items;
         *out_count = (int64_t)count;
     }
     aic_rt_json_free_entries(entries, count);
     return 0;
+}
+
+int64_t aic_rt_json_object_keys(
+    const char* object_ptr,
+    int64_t object_len,
+    int64_t object_cap,
+    char** out_items,
+    int64_t* out_count
+) {
+    (void)object_cap;
+    return aic_rt_json_object_parts(object_ptr, object_len, 0, out_items, out_count);
+}
+
+int64_t aic_rt_json_object_value_texts(
+    const char* object_ptr,
+    int64_t object_len,
+    int64_t object_cap,
+    char** out_items,
+    int64_t* out_count
+) {
+    (void)object_cap;
+    return aic_rt_json_object_parts(object_ptr, object_len, 1, out_items, out_count);
 }
 
 #define AIC_RT_REGEX_FLAG_CASE_INSENSITIVE 1L

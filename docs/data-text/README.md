@@ -41,7 +41,7 @@ Core APIs:
 
 - `parse`, `stringify`
 - scalar helpers: `encode_int`, `encode_bool`, `encode_string`, `encode_null`, `decode_int`, `decode_bool`, `decode_string`
-- object helpers: `object_empty`, `object_set`, `object_get`, `object_keys`, `kind`, `is_null`
+- object helpers: `object_empty`, `object_set`, `object_get`, `object_keys`, `object_values`, `kind`, `is_null`
 
 Rules:
 
@@ -51,8 +51,8 @@ Rules:
 - `object_get` null handling:
   - `Ok(None())`: key not present
   - `Ok(Some(v))` with `kind(v) == NullValue`: key present with explicit `null`
-- `object_keys` returns the keys in the order of the text.
-- An object with a key that is there twice is `Err(InvalidInput)` for `object_get`, `object_set`, `object_keys` and `decode_with`.
+- `object_keys` returns the keys in the order of the text, and `object_values` the values in the same order. Use them to go through all entries: `object_get` reads the whole object for each key.
+- An object with a key that is there twice is `Err(InvalidInput)` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`.
 - `stringify` output is deterministic for a given value.
 
 ### `std.json` serde helpers

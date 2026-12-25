@@ -199,11 +199,12 @@ fn map_json_error(err: JsonError) -> ConfigError {
 /// in the object twice.
 fn decode_json_map(parsed: JsonValue) -> Result[Map[String, String], ConfigError] {
     let keys = object_keys(parsed).map_err(map_json_error)?;
+    let values = object_values(parsed).map_err(map_json_error)?;
     let mut config: Map[String, String] = map.new_map();
     let mut index = 0;
     while index < vec.vec_len(keys) {
         match vec.get(keys, index) {
-            Some(key) => match object_get(parsed, key).map_err(map_json_error)? {
+            Some(key) => match vec.get(values, index) {
                 Some(value) => {
                     let text = decode_string(value).map_err(map_json_error)?;
                     config = map.insert(config, key, text);

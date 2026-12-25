@@ -7588,7 +7588,7 @@ fn unit_std_config_load_json_has_success_and_error_paths() {
     assert!(source.contains("match read_text(path)"));
     assert!(source.contains("match parse(text)"));
     assert!(source.contains("object_keys(parsed).map_err(map_json_error)?"));
-    assert!(source.contains("object_get(parsed, key).map_err(map_json_error)?"));
+    assert!(source.contains("object_values(parsed).map_err(map_json_error)?"));
     assert!(source.contains("decode_string(value).map_err(map_json_error)?"));
     assert!(source.contains("Err(err) => Err(map_fs_error(err))"));
     assert!(source.contains("Err(err) => Err(map_json_error(err))"));

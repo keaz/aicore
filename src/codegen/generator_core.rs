@@ -662,7 +662,10 @@ impl<'a> Generator<'a> {
         text.push_str(
             "declare i64 @aic_rt_json_object_get(i8*, i64, i64, i8*, i64, i64, i8**, i64*, i64*, i64*)\n",
         );
-        text.push_str("declare i64 @aic_rt_json_object_keys(i8*, i64, i64, i8**, i64*)\n\n");
+        text.push_str(
+            "declare i64 @aic_rt_json_object_keys(i8*, i64, i64, i8**, i64*)\n\
+             declare i64 @aic_rt_json_object_value_texts(i8*, i64, i64, i8**, i64*)\n\n",
+        );
         text.push_str("declare i64 @aic_rt_regex_compile(i8*, i64, i64, i64)\n");
         text.push_str(
             "declare i64 @aic_rt_regex_is_match(i8*, i64, i64, i64, i8*, i64, i64, i64*)\n",
