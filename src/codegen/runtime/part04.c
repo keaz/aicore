@@ -4232,6 +4232,22 @@ static void aic_rt_tls_limits_ensure(void) {
     (void)pthread_once(&aic_rt_tls_limits_once, aic_rt_tls_limits_init);
 }
 
+/* Reads what the peer has sent and nobody will read. When a socket closes with such bytes,
+ * Linux resets the connection, and the peer loses the data that it has not read yet. A TLS
+ * 1.3 server sends session tickets, so this would happen to each client that only writes. */
+static void aic_rt_tls_discard_input(aic_rt_socket_t fd) {
+    char bytes[4096];
+    if (aic_rt_net_set_nonblocking_state(fd, 1) != 0) {
+        return;
+    }
+    /* The limit is for a peer that sends without an end. */
+    for (int round = 0; round < 256; ++round) {
+        if (recv(fd, bytes, sizeof(bytes), 0) <= 0) {
+            return;
+        }
+    }
+}
+
 /* Leaves a stream. The last thread that leaves a closed stream releases it.
  * Returns the result of closing the socket, or 0. */
 static int64_t aic_rt_tls_stream_leave(AicTlsSlot* slot) {
@@ -4249,6 +4265,7 @@ static int64_t aic_rt_tls_stream_leave(AicTlsSlot* slot) {
     aic_rt_kept_clear(&slot->kept);
     pthread_mutex_destroy(&slot->mutex);
     aic_rt_slot_put(&aic_rt_tls_streams, slot);
+    aic_rt_tls_discard_input(fd);
     return aic_rt_net_close_fd(fd);
 }
 
