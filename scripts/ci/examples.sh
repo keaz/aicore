@@ -367,6 +367,7 @@ fmt_check_pass=(
   "examples/core/extern_effects.aic"
   "examples/core/total_functions.aic"
   "examples/core/number_literal_out_of_range_invalid.aic"
+  "examples/core/total_drop_invalid.aic"
   "examples/core/total_functions_invalid.aic"
   "examples/core/unreachable_arms.aic"
   "examples/core/repeated_contract_clauses.aic"

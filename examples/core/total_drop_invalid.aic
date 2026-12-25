@@ -1,0 +1,55 @@
+module examples.core.total_drop_invalid;
+
+// The end of a value runs its `drop` method like a call. This example shows the errors
+// when such a method leads back to a function that promises to end.
+
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+struct Ticket {
+    number: Int,
+}
+
+impl Drop[Ticket] {
+    fn drop(self: Ticket) -> () {
+        let _ = issue(self.number);
+        let _ = count(self.number);
+    }
+}
+
+struct Label {
+    text: String,
+}
+
+impl Drop[Label] {
+    fn drop(self: Label) -> () {
+        ()
+    }
+}
+
+// E2014: 'ticket' goes away, and its `drop` calls `issue` again.
+total fn issue(number: Int) -> Int {
+    let ticket = Ticket {number: number};
+    number
+}
+
+// E4011: `drop` calls `count` again, and no measure is compared there.
+fn count(number: Int) -> Int decreases number {
+    let ticket = Ticket {number: number};
+    if number <= 0 {
+        0
+    } else {
+        count(number - 1)
+    }
+}
+
+// E2013: `drop` of 'Label' is not `total`.
+total fn name(number: Int) -> Int {
+    let label = Label {text: "ticket"};
+    number
+}
+
+fn main() -> Int {
+    issue(1) + count(1) + name(1)
+}

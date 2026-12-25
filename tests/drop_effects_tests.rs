@@ -498,6 +498,73 @@ fn a_total_function_runs_no_drop_that_can_panic() {
     );
 }
 
+/// The end of a value counts like a call of its `drop` method.
+#[test]
+fn a_circle_through_a_drop_method_is_found() {
+    let prelude = "import std.vec;
+        trait Drop[T] { fn drop(self: T) -> (); }
+        struct P { k: Int }
+        struct Holder { p: P, n: Int }
+        trait Shown { fn text(self: Self) -> Int; }
+        impl Shown[P] { fn text(self: P) -> Int { self.k } }
+        total fn show(d: dyn Shown) -> Int { 1 }
+        total fn swallow[T](x: T) -> Int { 1 }
+        fn main() -> Int { go(3) - 3 }";
+    let back = "impl Drop[P] { total fn drop(self: P) -> () { let _ = go(self.k); } }";
+    let plain_back = "impl Drop[P] { fn drop(self: P) -> () { let _ = go(self.k); } }";
+    let quiet = "impl Drop[P] { total fn drop(self: P) -> () { () } }";
+    let plain_quiet = "impl Drop[P] { fn drop(self: P) -> () { () } }";
+    let again = "impl Drop[P] { total fn drop(self: P) -> () { let _ = P { k: self.k }; } }";
+    let in_go = "(go -> P::drop -> go)";
+    let cases = [
+        (back, "total fn go(n: Int) -> Int { let p = P { k: n }; n }", "E2014", in_go),
+        (plain_back, "total fn go(n: Int) -> Int { let p = P { k: n }; n }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { P { k: n }.k }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { let h = Holder { p: P { k: n }, n: n }; h.n }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { Some(P { k: n }).is_some(); n }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { let d: dyn Shown = P { k: n }; n }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { show(P { k: n }) }", "E2014", in_go),
+        (back, "total fn make(n: Int) -> dyn Shown { P { k: n } }
+            total fn go(n: Int) -> Int { let d = make(n); n }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { swallow(P { k: n }) }", "E2014", in_go),
+        (back, "total fn go(n: Int) -> Int { let p = P { k: n }; let f = |x: Int| -> Int { p.k }; n }", "E2014", in_go),
+        (back, "total fn make(n: Int) -> Fn(Int) -> Int { let p = P { k: n }; |x: Int| -> Int { p.k } }
+            total fn go(n: Int) -> Int { let f = make(n); n }", "E2014", in_go),
+        (back, "total fn help(n: Int) -> Int { let p = P { k: n }; n }
+            total fn go(n: Int) -> Int { help(n) }", "E2014", "(help -> P::drop -> go -> help)"),
+        // A measure is not compared there.
+        (back, "total fn go(n: Int) -> Int decreases n { let p = P { k: n }; if n <= 0 { 0 } else { go(n - 1) } }", "E2014", in_go),
+        (plain_back, "fn go(n: Int) -> Int decreases n { let p = P { k: n }; if n <= 0 { 0 } else { go(n - 1) } }", "E4011", in_go),
+        (plain_back, "fn go(n: Int) -> Int decreases n { let v = [P { k: n }]; if n <= 0 { 0 } else { go(n - 1) } }", "E4011", in_go),
+        (plain_back, "fn help(n: Int) -> Int { let p = P { k: n }; n }
+            fn go(n: Int) -> Int decreases n { if n <= 0 { help(1) } else { go(n - 1) } }", "E4011", "(go -> help -> P::drop -> go)"),
+        // `go` is not on the circle, but it does not end either.
+        (again, "total fn go(n: Int) -> Int { let p = P { k: n }; n }", "E2014", "(P::drop -> P::drop)"),
+        (plain_quiet, "total fn go(n: Int) -> Int { let p = P { k: n }; n }", "E2013", "'p' goes away, and the `drop` method of 'P' is not `total`"),
+        // Nothing leads back, or the value goes away somewhere else.
+        (quiet, "total fn go(n: Int) -> Int { let p = P { k: n }; p.k }", "", ""),
+        (plain_quiet, "total fn make(n: Int) -> P { P { k: n } }
+            total fn read(p: P) -> Int { p.k }
+            total fn go(n: Int) -> Int { n }", "", ""),
+        (plain_quiet, "fn go(n: Int) -> Int decreases n { let p = P { k: n }; if n <= 0 { 0 } else { go(n - 1) } }", "", ""),
+        (plain_back, "fn go(n: Int) -> Int { if n <= 0 { return 0; }; let p = P { k: n - 1 }; n }
+            fn count(n: Int) -> Int decreases n { if n <= 0 { go(2) } else { count(n - 1) } }", "", ""),
+    ];
+    for (method, functions, code, message) in cases {
+        let found = errors(&format!("{prelude}\n{method}\n{functions}\n"));
+        match code {
+            "" => assert!(found.is_empty(), "{functions}: {found:#?}"),
+            code => {
+                assert_eq!(found.len(), 1, "{functions}: {found:#?}");
+                let (error, help) = (&found[0], &found[0].help);
+                assert_eq!(error.code, code, "{functions}: {error:#?}");
+                assert!(error.message.contains(message), "{functions}: {error:#?}");
+                assert!(help.iter().any(|it| it.contains("drop")), "{help:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_clause_of_the_impl_counts() {
     // `Quiet::drop` has no effects, although the trait allows `io`.

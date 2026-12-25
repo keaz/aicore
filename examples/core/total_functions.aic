@@ -70,6 +70,26 @@ total fn score(value: Option[Int]) -> Int {
     pick(value).saturating_add(average(10, 6))
 }
 
+// The end of a value runs its `drop` method like a call, so the method is total too.
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+struct Meter {
+    value: Int,
+}
+
+impl Drop[Meter] {
+    total fn drop(self: Meter) -> () {
+        let _ = clamp(self.value, 0, 9);
+    }
+}
+
+total fn measured(value: Int) -> Int {
+    let meter = Meter {value: value};
+    clamp(meter.value, 0, 100)
+}
+
 // A function that can fail declares `panic`; it needs no capability.
 fn checked_score(value: Option[Int]) -> Int effects { panic } {
     match value {
@@ -85,7 +105,7 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     print_int(doubled_sum(4));
     print_int(score(Some(15)));
     print_int(checked_score(Some(3)));
-    print_int(average(50, 34));
+    print_int(measured(average(50, 34)));
     if half_or_zero(9) != 4 || port_or_http(0) != 80 || port_or_http(443) != 443 {
         panic("a total function is wrong");
     };

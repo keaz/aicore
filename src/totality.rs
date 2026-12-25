@@ -464,6 +464,11 @@ pub fn recursive_edges<'a>(
     for edge in edges {
         graph.entry(edge.caller).or_default().push(edge);
     }
+    let ways = graph.iter().map(|(caller, edges)| {
+        let callees = edges.iter().map(|edge| edge.callee);
+        (*caller, callees.collect())
+    });
+    let ways = ways.collect();
     let name_of = |symbol: ir::SymbolId| {
         names
             .get(&symbol)
@@ -473,7 +478,7 @@ pub fn recursive_edges<'a>(
     let mut found = Vec::new();
     for (caller, caller_edges) in &graph {
         for edge in caller_edges {
-            let Some(path) = shortest_path(&graph, edge.callee, *caller) else {
+            let Some(path) = shortest_path(&ways, edge.callee, *caller) else {
                 continue;
             };
             let mut cycle = vec![name_of(*caller)];
@@ -487,8 +492,8 @@ pub fn recursive_edges<'a>(
 
 /// The symbols on the shortest call path from `from` to `to`, both
 /// included.
-fn shortest_path(
-    graph: &BTreeMap<ir::SymbolId, Vec<&TotalCallEdge>>,
+pub(crate) fn shortest_path(
+    ways: &BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
     from: ir::SymbolId,
     to: ir::SymbolId,
 ) -> Option<Vec<ir::SymbolId>> {
@@ -506,10 +511,10 @@ fn shortest_path(
             path.reverse();
             return Some(path);
         }
-        for edge in graph.get(&node).into_iter().flatten() {
-            if seen.insert(edge.callee) {
-                previous.insert(edge.callee, node);
-                queue.push_back(edge.callee);
+        for next in ways.get(&node).into_iter().flatten() {
+            if seen.insert(*next) {
+                previous.insert(*next, node);
+                queue.push_back(*next);
             }
         }
     }

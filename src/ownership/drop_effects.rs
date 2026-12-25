@@ -22,11 +22,14 @@
 //!   runs do not count, and neither does the closing of a handle of `std`.
 //! - A contract is pure, so no such method can run in a clause (`contracts`).
 
+mod circles;
 mod contracts;
 
 use super::*;
 use crate::loop_clauses;
 use contracts::Invariant;
+
+pub use circles::check_drop_circles;
 
 /// The struct that `next` of an iterator returns.
 const ITERATOR_STEP: &str = "IterStep";
@@ -167,7 +170,7 @@ pub fn drop_effects(
     errors: &[&Diagnostic],
 ) -> DropEffects {
     let analysis = Analysis::new(program, checked, file, item_modules, module_files);
-    let mut search = Search::new(&analysis, program);
+    let mut search = Search::new(&analysis, program, |method| !method.effects.is_empty());
     search.invariants = contracts::invariants(program, file, item_modules, module_files);
     search.solve();
     let mut found = DropEffects::default();
@@ -311,8 +314,11 @@ struct TraitMethods {
 struct Search<'a> {
     analysis: &'a Analysis<'a>,
     program: &'a ir::Program,
-    /// The `drop` methods with effects, by the name of the type.
+    /// The `drop` methods that the search is for, by the name of the type.
     drops: BTreeMap<String, Vec<DropMethod>>,
+    /// The ones that the end of a `dyn` value or a closure can run, by the name of the
+    /// trait or `Fn`. For effects it is empty, because the type shows them.
+    hidden: BTreeMap<String, BTreeSet<ir::SymbolId>>,
     traits: BTreeMap<String, TraitMethods>,
     followed: Vec<ir::SymbolId>,
     ends: BTreeMap<ir::SymbolId, Ends>,
@@ -339,7 +345,12 @@ impl<'s> TypesWithDrops<'s> {
         let analysis = search.analysis;
         let mut types = Self {
             search,
-            names: search.drops.keys().map(String::as_str).collect(),
+            names: search
+                .drops
+                .keys()
+                .chain(search.hidden.keys())
+                .map(String::as_str)
+                .collect(),
             all: false,
             known: RefCell::default(),
         };
@@ -434,13 +445,17 @@ impl<'s> TypesWithDrops<'s> {
 }
 
 impl<'a> Search<'a> {
-    fn new(analysis: &'a Analysis<'a>, program: &'a ir::Program) -> Self {
+    fn new(
+        analysis: &'a Analysis<'a>,
+        program: &'a ir::Program,
+        is_wanted: impl Fn(&ir::Function) -> bool,
+    ) -> Self {
         let mut drops: BTreeMap<String, Vec<DropMethod>> = BTreeMap::new();
         for info in analysis.functions.values().filter(|info| info.drops) {
             let Some(own) = info.func.params.first() else {
                 continue;
             };
-            if info.func.effects.is_empty() {
+            if !is_wanted(info.func) {
                 continue;
             }
             let ty = analysis.expand(&analysis.type_of_id(own.ty));
@@ -455,6 +470,7 @@ impl<'a> Search<'a> {
             analysis,
             program,
             drops,
+            hidden: BTreeMap::new(),
             traits: methods_of_traits(program),
             followed: Vec::new(),
             ends: BTreeMap::new(),
@@ -601,13 +617,18 @@ impl<'a> Search<'a> {
                 ..Facts::default()
             };
         }
-        // A closure shows the effects in its type, and a `dyn` value in its trait. The
-        // end of a guard gives the value back to its lock, and the end of a sender
+        if let name @ ("Fn" | "dyn") = short_name(&ty) {
+            let of_trait = ty.strip_prefix("dyn ").map(|it| last_segment(base_of(it)));
+            let methods = self.hidden.get(of_trait.unwrap_or(name)).cloned();
+            return Facts {
+                methods: methods.unwrap_or_default(),
+                ..Facts::default()
+            };
+        }
+        // The end of a guard gives the value back to its lock, and the end of a sender
         // leaves the values to the receiver.
-        if matches!(
-            short_name(&ty),
-            "Fn" | "dyn" | "Ref" | "RefMut" | "MutexGuard" | "Sender"
-        ) || open.contains(&ty)
+        if matches!(short_name(&ty), "Ref" | "RefMut" | "MutexGuard" | "Sender")
+            || open.contains(&ty)
             || open.len() > 24
         {
             return Facts::default();
@@ -1244,7 +1265,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
         match self.boxes(&from, to) {
             true => {
                 self.check_boxed(&from, to, expr.span);
-                Value::Plain
+                self.new_value(self.analysis.expand(to))
             }
             false => value,
         }
@@ -1509,7 +1530,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             } => self.eval_call(expr, callee, args, *symbol),
             ir::ExprKind::Closure { params, body, .. } => {
                 self.eval_closure(expr, params, body);
-                Value::Plain
+                self.new_value(self.expr_type(expr))
             }
             ir::ExprKind::If {
                 cond,
@@ -2081,18 +2102,17 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             let slot = slots
                 .get(index)
                 .filter(|slot| self.boxes(&types[index], slot));
-            if let Some(slot) = slot {
-                self.eval_into(operand, slot);
-                continue;
-            }
+            let boxed = slot.map(|slot| self.eval_into(operand, slot));
             if summary.takes(index) {
                 let closed = handle_owner(operand).filter(|owner| {
                     let ty = self.expr_type(owner);
                     self.analysis.holds(&ty, &self.generics).any()
                 });
                 let operand = closed.unwrap_or(operand);
-                let value = self.eval(operand, Want::Value);
-                let value = self.own(value, operand);
+                let value = boxed.unwrap_or_else(|| {
+                    let value = self.eval(operand, Want::Value);
+                    self.own(value, operand)
+                });
                 self.hold(&value, operand.span, &mut held);
                 if self.in_contract {
                     // A clause only lends a parameter, so `[a, b]` does not own its items.
@@ -2107,7 +2127,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                 }
                 continue;
             }
-            let value = self.eval(operand, Want::Value);
+            let value = boxed.unwrap_or_else(|| self.eval(operand, Want::Value));
             let returned = summary.returned.get(&index);
             self.hold(&value, operand.span, &mut held);
             match value {

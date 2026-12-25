@@ -444,6 +444,13 @@ fn run_frontend_passes(
             Some(&item_modules),
             Some(&load.module_files),
         ));
+        diagnostics.extend(ownership::check_drop_circles(
+            &ir,
+            &typecheck,
+            &file,
+            Some(&item_modules),
+            Some(&load.module_files),
+        ));
         diagnostics.extend(ownership::check_no_share(
             &mut ir,
             &typecheck,

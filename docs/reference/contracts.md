@@ -218,7 +218,8 @@ fn main() -> Int { if is_even(10) { gcd(48, 18) - 6 } else { 1 } }
 ```
 
 - When functions call each other in a circle and one has a `decreases` clause, all of them need one (`E4011`). Their measures are compared with each other. A clause on a function that no call leads back to is a warning (`E4011`).
-- The compiler sees calls by name, in the body and in its closures. It does not compare the measures when a function comes back to itself in another way: through a function value, a `dyn` value, a method of a bound (`T: Step`) or a `drop` method. Calls inside of `requires` and `ensures` clauses do not count either. So a `decreases` clause is no promise that such a function ends. A `total` function cannot call function values, `dyn` values and methods of bounds (`E2013`).
+- The compiler sees calls by name, in the body and in its closures. It does not compare the measures when a function comes back to itself in another way: through a function value, a `dyn` value or a method of a bound (`T: Step`). Calls inside of `requires` and `ensures` clauses do not count either. So a `decreases` clause is no promise that such a function ends. A `total` function cannot call function values, `dyn` values and methods of bounds (`E2013`).
+- The end of a value runs its `drop` method, and no measure is compared there. So a circle with a `decreases` clause that goes through a `drop` method is an error (`E4011`), and in a `total` function each such circle is (`E2014`).
 - The first call from outside can have any measure, also a negative one. Only a call that goes on needs 0 or more.
 - An `async fn` and a method of a trait have no `decreases` clause (`E4011`). A method of an `impl` can have one, also when the method is of a trait.
 - A check at run time costs one comparison for each call. A call whose measure is proved costs nothing, and a tail call stays one.
