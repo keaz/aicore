@@ -906,9 +906,11 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `effects_changed`, `requires_changed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `effects_changed`, `requires_changed`, `constant_type_changed`, `impl_removed`)
   - `module`
-  - `function`
+  - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
+  - `effect` instead, for a declared effect
+  - `item` instead, for a constant (`LIMIT`, `Shape::SIDES`), an associated type (`Shape::Unit`), a trait or an `impl` (`Shape[Circle]`)
   - `breaking` (`true|false`)
   - `old` (optional, prior semantic payload/value)
   - `new` (optional, new semantic payload/value)
@@ -922,6 +924,7 @@ Semantic comparisons include:
 - function signature components: generics, params, return type
 - effect-set changes
 - contract changes (`requires`, `ensures`)
+- methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/aic-diff.md#output-model)
 
 Check mode behavior:
 

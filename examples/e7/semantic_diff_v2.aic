@@ -1,6 +1,6 @@
-module examples.e7.semantic_diff_v2;
+module examples.e7.semantic_diff;
 
-fn normalize[T](x: T, default_value: Int) -> Int effects { io, fs } capabilities { io, fs } requires true ensures result >= 0 {
+fn normalize[T](x: T, default_value: Int) -> Int effects { fs, io } capabilities { fs, io } requires true ensures result >= 0 {
     if default_value >= 0 {
         default_value
     } else {
@@ -14,4 +14,32 @@ fn unchanged() -> Int {
 
 fn parse_number(text: String) -> Result[Int, String] {
     Ok(0)
+}
+
+const LIMIT: Int = 20;
+
+trait Shape[T] {
+    type Unit;
+    fn area(self: T) -> Int;
+    fn is_flat(self: T) -> Bool {
+        self.area() == 0
+    }
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Square {
+    fn grow(self: Square, by: Int, times: Int) -> Square {
+        Square {side: self.side + by * times}
+    }
+}
+
+impl Shape[Square] {
+    type Unit = Int;
+
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
 }

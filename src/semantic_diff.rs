@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
 use crate::parser;
 
+mod members;
+
+use members::{Item, ItemKey, Place};
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SemanticDiffReport {
     pub changes: Vec<SemanticChange>,
@@ -25,11 +29,14 @@ pub struct SemanticDiffSummary {
 pub struct SemanticChange {
     pub kind: String,
     pub module: String,
-    /// Empty for a change of an effect.
+    /// The function or method. Empty for a change of something else.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub function: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
+    /// The constant, associated type, trait or `impl`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
     pub breaking: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old: Option<Value>,
@@ -58,6 +65,7 @@ struct FunctionSemantic {
     effects: Vec<String>,
     requires: Option<String>,
     ensures: Option<String>,
+    place: Place,
 }
 
 /// What the files of a program declare.
@@ -66,6 +74,7 @@ struct Declarations {
     functions: BTreeMap<FunctionKey, FunctionSemantic>,
     /// The effects that another module can name: module, name and visibility.
     effects: BTreeMap<(String, String), &'static str>,
+    items: BTreeMap<ItemKey, Item>,
 }
 
 pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDiffReport> {
@@ -124,7 +133,15 @@ fn collect_declarations_recursive(
 
     for item in program.items {
         match item {
-            ast::Item::Function(function) if !is_internal_generated_function(&function.name) => {
+            ast::Item::Function(function) => {
+                if let Some(name) = ast::decode_internal_const(&function.name) {
+                    let name = name.to_string();
+                    declarations.add_constant(&module, name, &function, Place::Own);
+                    continue;
+                }
+                if ast::decode_internal_type_alias(&function.name).is_some() {
+                    continue;
+                }
                 let key = FunctionKey {
                     module: module.clone(),
                     function: function.name.clone(),
@@ -141,7 +158,10 @@ fn collect_declarations_recursive(
                 let key = (module.clone(), effect.name);
                 declarations.effects.insert(key, visibility);
             }
-            _ => {}
+            ast::Item::Trait(def) => declarations.add_trait(&module, &def),
+            ast::Item::Impl(def) => declarations.add_impl(&module, &def),
+            ast::Item::Struct(def) => declarations.add_derives(&module, &def.name, &def.attrs),
+            ast::Item::Enum(def) => declarations.add_derives(&module, &def.name, &def.attrs),
         }
     }
 
@@ -181,10 +201,6 @@ fn resolve_import_path(base_dir: &Path, import_path: &[String]) -> Option<PathBu
     None
 }
 
-fn is_internal_generated_function(name: &str) -> bool {
-    ast::decode_internal_type_alias(name).is_some() || ast::decode_internal_const(name).is_some()
-}
-
 fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
     let mut effects = function.effects.clone();
     effects.sort();
@@ -203,6 +219,7 @@ fn build_function_semantic(function: &ast::Function) -> FunctionSemantic {
         effects,
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
+        place: Place::Own,
     }
 }
 
@@ -225,6 +242,7 @@ fn effect_changes(old: &Declarations, new: &Declarations) -> Vec<SemanticChange>
             module,
             function: String::new(),
             effect: Some(effect),
+            item: None,
             breaking,
             old: before.map(|visibility| json!({ "visibility": visibility })),
             new: after.map(|visibility| json!({ "visibility": visibility })),
@@ -237,6 +255,7 @@ fn effect_changes(old: &Declarations, new: &Declarations) -> Vec<SemanticChange>
 fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
     let (old_functions, new_functions) = (&old.functions, &new.functions);
     let mut changes = effect_changes(old, new);
+    changes.extend(members::item_changes(old, new));
     let keys = old_functions
         .keys()
         .chain(new_functions.keys())
@@ -245,25 +264,55 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
 
     for key in keys {
         match (old_functions.get(&key), new_functions.get(&key)) {
-            (Some(old_function), None) => push_change(
-                &mut changes,
-                "function_removed",
-                &key,
-                true,
-                Some(function_payload(old_function)),
-                None,
-                None,
-            ),
-            (None, Some(new_function)) => push_change(
-                &mut changes,
-                "function_added",
-                &key,
-                false,
-                None,
-                Some(function_payload(new_function)),
-                None,
-            ),
+            (Some(old_function), None) => {
+                let is_of_impl = matches!(old_function.place, Place::Impl(_));
+                if is_of_impl && old.is_new_block(&key.module, &old_function.place, new) {
+                    continue;
+                }
+                // Without its own method, the `impl` has the default body of the trait.
+                push_change(
+                    &mut changes,
+                    "function_removed",
+                    &key,
+                    !is_of_impl,
+                    Some(function_payload(old_function)),
+                    None,
+                    None,
+                );
+            }
+            (None, Some(new_function)) => {
+                let is_new = new.is_new_block(&key.module, &new_function.place, old);
+                if is_new && matches!(new_function.place, Place::Impl(_)) {
+                    continue;
+                }
+                // Each `impl` of the trait needs the method.
+                let is_missing = matches!(new_function.place, Place::Trait(_, false)) && !is_new;
+                push_change(
+                    &mut changes,
+                    "function_added",
+                    &key,
+                    is_missing,
+                    None,
+                    Some(function_payload(new_function)),
+                    None,
+                );
+            }
             (Some(old_function), Some(new_function)) => {
+                if let (Place::Trait(_, had_body), Place::Trait(_, has_body)) =
+                    (&old_function.place, &new_function.place)
+                {
+                    if had_body != has_body {
+                        push_change(
+                            &mut changes,
+                            "default_changed",
+                            &key,
+                            !has_body,
+                            Some(json!(had_body)),
+                            Some(json!(has_body)),
+                            None,
+                        );
+                    }
+                }
                 if old_function.signature.generics != new_function.signature.generics {
                     push_change(
                         &mut changes,
@@ -319,11 +368,13 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                     .cloned()
                     .collect::<Vec<_>>();
                 if !added_effects.is_empty() || !removed_effects.is_empty() {
+                    // An `impl` cannot have more effects than the trait.
+                    let is_of_trait = matches!(new_function.place, Place::Trait(..));
                     push_change(
                         &mut changes,
                         "effects_changed",
                         &key,
-                        !added_effects.is_empty(),
+                        !added_effects.is_empty() || is_of_trait,
                         Some(json!(&old_function.effects)),
                         Some(json!(&new_function.effects)),
                         Some(json!({
@@ -378,14 +429,18 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
 }
 
 fn function_payload(function: &FunctionSemantic) -> Value {
-    json!({
+    let mut payload = json!({
         "generics": &function.signature.generics,
         "params": &function.signature.params,
         "return": &function.signature.return_type,
         "effects": &function.effects,
         "requires": &function.requires,
         "ensures": &function.ensures
-    })
+    });
+    if let Place::Trait(_, has_body) = function.place {
+        payload["default"] = json!(has_body);
+    }
+    payload
 }
 
 fn push_change(
@@ -402,6 +457,7 @@ fn push_change(
         module: key.module.clone(),
         function: key.function.clone(),
         effect: None,
+        item: None,
         breaking,
         old,
         new,

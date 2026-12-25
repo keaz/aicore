@@ -56,6 +56,43 @@ fn semantic_diff_cli_emits_json_changes_and_summary() {
 }
 
 #[test]
+fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
+    let output = run_aic(&[
+        "diff",
+        "--semantic",
+        "examples/e7/semantic_diff_v1.aic",
+        "examples/e7/semantic_diff_v2.aic",
+    ]);
+    assert_eq!(output.status.code(), Some(0));
+    let payload: Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
+    let changes: Vec<_> = (payload["changes"].as_array().expect("changes array").iter())
+        .map(|it| {
+            let name = it.get("item").unwrap_or(&it["function"]);
+            let text = |value: &Value| value.as_str().expect("text").to_string();
+            (text(&it["kind"]), text(name), it["breaking"] == true)
+        })
+        .collect();
+    let changes: Vec<_> = (changes.iter())
+        .map(|(kind, name, breaking)| (kind.as_str(), name.as_str(), *breaking))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("constant_value_changed", "LIMIT", false),
+            ("type_added", "Shape::Unit", true),
+            ("type_added", "Shape[Square]::Unit", false),
+            ("function_added", "Shape::is_flat", false),
+            ("params_changed", "Square::grow", true),
+            ("generics_changed", "normalize", true),
+            ("params_changed", "normalize", true),
+            ("effects_changed", "normalize", true),
+            ("requires_changed", "normalize", true),
+            ("function_added", "parse_number", false),
+        ]
+    );
+}
+
+#[test]
 fn semantic_diff_cli_fail_on_breaking_returns_non_zero() {
     let dir = tempdir().expect("tempdir");
     let old_file = dir.path().join("old.aic");

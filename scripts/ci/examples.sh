@@ -163,6 +163,8 @@ check_pass=(
   "examples/e7/scaffold_examples"
   "examples/e7/test_harness_sample.aic"
   "examples/e7/lsp_project"
+  "examples/e7/semantic_diff_v1.aic"
+  "examples/e7/semantic_diff_v2.aic"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
   "examples/e7/agent_commands"

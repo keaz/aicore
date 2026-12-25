@@ -1,4 +1,4 @@
-module examples.e7.semantic_diff_v1;
+module examples.e7.semantic_diff;
 
 fn normalize(x: Int) -> Int effects { io } capabilities { io } requires x >= 0 ensures result >= 0 {
     x
@@ -6,4 +6,26 @@ fn normalize(x: Int) -> Int effects { io } capabilities { io } requires x >= 0 e
 
 fn unchanged() -> Int {
     7
+}
+
+const LIMIT: Int = 10;
+
+trait Shape[T] {
+    fn area(self: T) -> Int;
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Square {
+    fn grow(self: Square, by: Int) -> Square {
+        Square {side: self.side + by}
+    }
+}
+
+impl Shape[Square] {
+    fn area(self: Square) -> Int {
+        self.side * self.side
+    }
 }

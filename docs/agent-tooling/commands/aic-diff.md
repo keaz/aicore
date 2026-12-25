@@ -7,7 +7,7 @@ Related docs:
 
 ## What it does
 
-`aic diff --semantic <old-file> <new-file>` compares semantic function-level API behavior between two AIC inputs and emits deterministic JSON.
+`aic diff --semantic <old-file> <new-file>` compares the API of two AIC inputs and emits deterministic JSON: functions and methods, traits and `impl` blocks, constants, associated types and declared effects.
 
 Implementation source: [`src/semantic_diff.rs`](../../../src/semantic_diff.rs).
 
@@ -48,6 +48,24 @@ Common `changes[].kind` values:
 - `effects_changed`
 - `requires_changed`
 - `ensures_changed`
+- `default_changed`: a method of a trait has a default body now, or no more
+- `constant_added`, `constant_removed`, `constant_type_changed`, `constant_value_changed`
+- `type_added`, `type_removed`, `type_changed`: an associated type
+- `trait_added`, `trait_removed`, `supertraits_changed`
+- `impl_added`, `impl_removed`: the `impl` of a trait, also a derived one
+- `effect_added`, `effect_removed`, `effect_visibility_changed`
+
+A change of a function or a method has its name in `changes[].function`, one of an effect in `effect`, and one of a constant, type, trait or `impl` in `item`:
+
+| Name | Meaning |
+|---|---|
+| `Circle::area`, `Stack::push`, `Stack[Int]::total` | a method of `impl Circle`, `impl[T] Stack[T]` and `impl Stack[Int]` |
+| `Shape::area` | the method in the trait `Shape` |
+| `Shape[Circle]::area` | the one in `impl Shape[Circle]` |
+| `Shape[Circle]`, `Describe[_]` | `impl Shape[Circle]` and `impl[T: Shape] Describe[T]`, whose type parameter is `_` |
+| `LIMIT`, `Shape::SIDES`, `Circle::MAX` | a constant of the module, of a trait and of an `impl` |
+
+An `impl` that is new or gone is one change, without its methods. `self`, `self: Self` and `self: Circle` are equal.
 
 Contract-classification detail values:
 
@@ -68,6 +86,15 @@ Contract-classification detail values:
   - adding postconditions is non-breaking
   - removing/changing postconditions is breaking
 - `function_added`: non-breaking
+- In a trait, a change counts for the callers and for the types with an `impl`:
+  - a new method, constant or type is breaking, except with a default body or value: each `impl` needs it
+  - `default_changed` is breaking when the default is gone
+  - `effects_changed` is always breaking, because an `impl` cannot have more effects than the trait
+- In an `impl` of a trait, a method or constant that is gone is non-breaking: the default of the trait takes its place
+- `constant_value_changed`: non-breaking, except when the trait has no value any more
+- `constant_type_changed`, `type_changed`, `supertraits_changed`: breaking
+- `trait_removed`, `impl_removed`: breaking
+- `trait_added`, `impl_added`: non-breaking
 
 ## Practical gate pattern
 
