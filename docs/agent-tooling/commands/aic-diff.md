@@ -90,6 +90,7 @@ Contract-classification detail values:
   - a new method, constant or type is breaking, except with a default body or value: each `impl` needs it
   - `default_changed` is breaking when the default is gone
   - `effects_changed` is always breaking, because an `impl` cannot have more effects than the trait
+  - `requires_changed` and `ensures_changed` are always breaking: an `impl` cannot require more than the trait, and it has to fulfill each `ensures` clause
 - In an `impl` of a trait, a method or constant that is gone is non-breaking: the default of the trait takes its place
 - `constant_value_changed`: non-breaking, except when the trait has no value any more
 - `constant_type_changed`, `type_changed`, `supertraits_changed`: breaking

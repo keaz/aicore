@@ -535,7 +535,7 @@ Notes:
   - Codes `E1355` (`<` without `Ord`), `E1356` (an `impl` for a type that is not of the program) and `E1357` (a method that takes a value with one owner). `E1204`, `E1228` and `E1291` name the part that has no trait. Examples `examples/core/core_traits.aic` (prints 42 last) and `examples/core/core_traits_invalid.aic`.
 - **4.2** A trait method can have a default body, and an `impl` can leave the method out. [Generics](../reference/generics.md#default-method-bodies) has the rules.
   - *Checks:* the body is checked once, with the trait, also without an `impl`. In a loaded program it is a generic function in the module of the trait, and an `impl` that leaves the method out gets a method that calls it. So bounds, `dyn`, `async`, `&mut self`, ownership and leak checks work as for every other method.
-  - *Decisions:* `drop` of the trait `Drop` cannot have a default body. Contracts on trait methods stay an error with a body too (`E1089`), until [#491]. In a default body `self.name()` always means the method of the trait. Two traits can give one type the same method; only a call that does not say which one is an error (`E2104`).
+  - *Decisions:* `drop` of the trait `Drop` cannot have a default body. Contracts on trait methods came with 5.3. In a default body `self.name()` always means the method of the trait. Two traits can give one type the same method; only a call that does not say which one is an error (`E2104`).
   - Code `E1342`; `E1098` is retired, and `E1343` and `E1344` are not used. Examples `examples/core/trait_default_methods.aic` (prints `end of lease 2` last) and `examples/core/trait_default_methods_invalid.aic`.
 - **4.3** A trait can name supertraits: `trait Solid[T]: Shape + Convert[T, Int]`. [Generics](../reference/generics.md#supertraits) has the rules.
   - *Checks:* an `impl` without the `impl` of a supertrait is an error at the `impl`. A bound gives the methods of all supertraits, and a trait that two paths reach counts once. The bounds of the other type parameters of a trait now hold at each `impl` (`E1258`); before, only an inherited default body checked them. A private trait of another module is `E2102` in a bound, a supertrait, an `impl` and a `dyn` type; before, only traits with `pub(crate)` were checked.
@@ -634,6 +634,8 @@ Notes:
 
 Done, issues closed on 2026-12-25: 5.1 and 5.7.
 
+Done, the issue is still open: 5.3.
+
 Notes:
 
 - **5.1** Done, issue closed on 2026-12-25:
@@ -646,6 +648,12 @@ Notes:
   - *Limits:* the solver does not know `Float`, strings, containers, bit operations, closures, `dyn`, functions with effects, and what a loop writes. It does not count on the invariant of an argument, because a panic in the middle of a change can leave a struct whose invariant is false (a `drop` method or `clear_panic` shows it). A `total` function needs a proof by the interval verifier.
   - Codes `E4006` to `E4009`. Examples `examples/verify/checked_calls.aic`, `checked_calls_invalid.aic`, `contract_exits.aic`, `solver_proofs.aic` and `solver_counterexamples.aic`.
 - **5.2** Unblocks `total` functions from 2.3.
+- **5.3** A trait method can have `requires` and `ensures`, and each `impl` takes them over. [Contracts](../reference/contracts.md#contracts-of-trait-methods) has the rules.
+  - *Checks:* a clause is checked once, with the trait. An `impl` can require less and ensure more; one that requires more is `E4015` with a value that the trait allows, and a note (`E4016`) says when the compiler cannot tell. `aic check --solver` decides more of these. A call through a bound or on a `dyn` value must fulfill the contract of the trait (`E4006`, `E4007`).
+  - *Decisions:* at run time a method checks only its own contract, so a value that the `impl` allows and the trait does not is an error of `aic check` where only the trait is known, and never a panic. A `requires` clause in an `impl` is an error when the trait method has none; before, code that only knew the trait could not see it. `drop` cannot require anything.
+  - *Tools:* `aic doc` shows the clauses in the trait, and `aic impact`, rename and the unused warnings know them.
+  - *Limits:* the compiler does not compare clauses that use a constant of a generic `impl` (`Pair[A]::MAX`); they get the note. The frozen self-host compiler still refuses contracts in a trait (`E1089`).
+  - Codes `E4015` to `E4017`. Examples `examples/verify/trait_contracts.aic` (prints 14 last) and `examples/verify/trait_contracts_invalid.aic`.
 - **5.5** Done locally (not pushed) on branch `claude/kind-solomon-cf028a`:
   - *Before:* `aic testgen` wrote `assert(true)`, called a copy of the target, and read only clauses with one parameter and one number. A target that broke its `ensures` clause passed.
   - *Now:* the compiler runs the target with many arguments, one change at a time and a fixed number of steps, and keeps the arguments at the edges: of clauses with several parameters, fields and calls, of each `if` and loop, and of each arm of a `match`. The tests call the real target and assert each `ensures` clause, or expect the panic.

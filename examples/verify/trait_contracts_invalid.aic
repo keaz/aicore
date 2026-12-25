@@ -1,0 +1,47 @@
+module examples.verify.trait_contracts_invalid;
+import std.io;
+
+// What an `impl` cannot do with the contract of its trait, and calls that break one.
+
+trait Tank[T] {
+    fn fill(self: T, liters: Int) -> Int requires liters > 0 ensures result > 0;
+    fn empty(self: T, liters: Int) -> Int;
+}
+
+struct Small {}
+struct Large {}
+
+impl Tank[Small] {
+    // E4015: the trait allows `liters = 1`.
+    fn fill(self: Small, liters: Int) -> Int requires liters > 9 {
+        liters
+    }
+    // E4015: the trait requires nothing.
+    fn empty(self: Small, liters: Int) -> Int requires liters >= 0 {
+        liters
+    }
+}
+
+impl Tank[Large] {
+    // E4002: the trait promises a result above 0.
+    fn fill(self: Large, liters: Int) -> Int requires liters >= 0 {
+        if liters > 500 {
+            0
+        } else {
+            liters + 1
+        }
+    }
+    fn empty(self: Large, liters: Int) -> Int {
+        0
+    }
+}
+
+// E4006: `Large` allows 0, but another type behind `T` can rely on the trait.
+fn fill_nothing[T: Tank](tank: T) -> Int {
+    tank.fill(0)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(fill_nothing(Large {}));
+    0
+}

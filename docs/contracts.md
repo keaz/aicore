@@ -6,6 +6,8 @@ Supported clauses:
 - `ensures <bool-expr>` (`result` available)
 - `invariant <bool-expr>` on structs
 
+A method of a trait can have `requires` and `ensures` too; each `impl` takes them over. [The reference](reference/contracts.md#contracts-of-trait-methods) has the rules.
+
 Pipeline:
 
 1. Parse and type-check contracts (`Bool` required).
@@ -13,7 +15,7 @@ Pipeline:
    - proven false => compile-time error
    - proven true => compile-time discharge note
    - unknown => emit residual-obligation note and keep runtime checks
-3. Check the calls: one that always breaks a `requires` clause is a compile-time error.
+3. Check the calls: one that always breaks a `requires` clause is a compile-time error. So is an `impl` that requires more than its trait.
 4. With `aic check --solver`, ask the program `z3` about the clauses and calls that are still open. This removes no check.
 5. Lower `requires`/`ensures` to runtime asserts:
    - `requires` runs once at function entry
@@ -30,9 +32,12 @@ Diagnostics:
 - `E4005`: obligation discharged statically (note severity).
 - `E4006`: a call that always breaks a `requires` clause.
 - `E4007`, `E4008`, `E4009`: from `aic check --solver`; see [the reference](reference/contracts.md).
+- `E4015`: an `impl` that requires more than its trait. `E4016`: the same, but the compiler cannot decide it (note severity).
+- `E4017`: a `requires` clause on `drop` of the trait `Drop`.
 
 Reference example:
 
 - `examples/verify/range_proofs.aic` (mixed discharged and residual obligations)
 - `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic` (calls against `requires`)
+- `examples/verify/trait_contracts.aic`, `examples/verify/trait_contracts_invalid.aic` (contracts of trait methods)
 - `examples/verify/solver_proofs.aic`, `examples/verify/solver_counterexamples.aic` (`aic check --solver`)

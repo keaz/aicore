@@ -332,6 +332,7 @@ struct PositiveInt {
 - `ensures` is checked at all function exits (explicit `return` and implicit tail expression)
 - `invariant` is validated statically for typing and enforced at runtime on construction
 - A restricted static verifier can prove/discharge some integer obligations at compile time
+- A trait method can have a contract too: each `impl` takes it over, and can require less or ensure more
 
 ### Async / Await
 

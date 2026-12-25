@@ -8,6 +8,7 @@ This runbook documents the static verifier model in the Rust compiler (`src/cont
 - `ensures`: checked against all explicit returns and implicit tail return.
 - `invariant`: checked on struct construction through synthesized helper constructors.
 - calls: the arguments are checked against each `requires` clause of the called function.
+- trait methods: the `requires` clauses of an `impl` are checked against those of the trait, and its body against the `ensures` clauses of the trait.
 
 Diagnostics:
 
@@ -17,6 +18,8 @@ Diagnostics:
 - `E4004`: statically false `invariant`
 - `E4005`: obligation discharged at compile time
 - `E4006`: a call that always breaks a `requires` clause
+- `E4015`: an `impl` that requires more than its trait
+- `E4016`: an `impl` that perhaps requires more than its trait (note)
 
 ## Theorem Subset (Supported)
 

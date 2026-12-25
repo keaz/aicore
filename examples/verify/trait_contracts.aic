@@ -1,0 +1,91 @@
+module examples.verify.trait_contracts;
+import std.io;
+
+// A trait method can have a contract. Each `impl` takes it over, with its own names for
+// the parameters. The method checks its contract, whoever calls it: directly, through a
+// bound, or through a `dyn` value.
+
+const LIMIT: Int = 100;
+
+trait Store[T] {
+    fn take(self: T, amount: Int) -> Int
+        requires amount > 0
+        requires amount <= LIMIT
+        ensures result >= 0
+        ensures result <= amount;
+
+    // A default body has the contract too.
+    fn take_one(self: T) -> Int ensures result <= 1 {
+        self.take(1)
+    }
+}
+
+struct Shelf {
+    items: Int,
+}
+
+struct Well {}
+
+impl Store[Shelf] {
+    // Both `requires` and both `ensures` clauses of the trait hold here.
+    fn take(self: Shelf, wanted: Int) -> Int {
+        if self.items < 0 {
+            0
+        } else if wanted < self.items {
+            wanted
+        } else {
+            self.items
+        }
+    }
+}
+
+impl Store[Well] {
+    // This `impl` requires less than the trait and ensures more. Its `requires` clause
+    // replaces those of the trait; its `ensures` clause comes after them.
+    fn take(self: Well, amount: Int) -> Int
+        requires amount >= 0
+        ensures result == amount
+    {
+        amount
+    }
+}
+
+fn take_twice[T: Store](store: T, amount: Int) -> Int
+    requires amount > 0 && amount <= LIMIT
+{
+    store.take(amount) + store.take(amount)
+}
+
+trait Shape {
+    fn scaled(self: Self, by: Int) -> Int requires by > 0 ensures result >= by;
+}
+
+struct Square {
+    side: Int,
+}
+
+impl Shape[Square] {
+    fn scaled(self: Square, by: Int) -> Int {
+        if self.side > 0 {
+            self.side * by
+        } else {
+            by
+        }
+    }
+}
+
+fn double(shape: dyn Shape) -> Int {
+    shape.scaled(2)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let shelf = Shelf { items: 5 };
+    print_int(shelf.take(3));
+    print_int(shelf.take_one());
+    print_int(take_twice(shelf, 40));
+    // Only the `impl` allows this call, and the type is known here.
+    print_int(Well {}.take(0));
+    print_int(take_twice(Well {}, 40));
+    print_int(double(Square { side: 7 }));
+    0
+}

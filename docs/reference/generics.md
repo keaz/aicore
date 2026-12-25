@@ -233,7 +233,8 @@ fn main() -> Int effects { io } capabilities { io } {
 - The names in a default body mean what they mean in the module of the trait. It can use private functions, constants and types of that module, and the `impl` can be in another one. The method is as visible as the trait.
 - Everything else works as for a method that the `impl` writes: calls through a bound, by the path (`Square::describe(s)`), as a function value and on a `dyn` value; `self`, `&self` and `&mut self`; type parameters of the method; `async`; `#[no_share]`. A value with one owner has one owner in the default body too, and its `drop` runs at the same place.
 - An `impl` must fit the bodies that it takes. A type without a [supertrait](#supertraits) of the trait is `E1349` there, also when the `impl` takes no body. A type with one owner is `E1328` when a body copies a value of the type (`[self, self]`): write the method in this `impl`, or change the body so that it moves the value.
-- The method `drop` of a trait `Drop` cannot have a default body (`E1342`), because each type needs its own end. A method of a trait cannot have a contract, with a body or without one (`E1089`).
+- The method `drop` of a trait `Drop` cannot have a default body (`E1342`), because each type needs its own end.
+- A method of a trait can have `requires` and `ensures` clauses, with a body or without one. A method that an `impl` writes takes them over, and the default body has them too: see [Contracts of trait methods](./contracts.md#contracts-of-trait-methods).
 - When a type has the same method from the default bodies of two traits, a call on a value is `E2104`, as for [methods with equal names](./modules.md#methods-with-equal-names). A function with a bound says which one.
 - A default body is a generic function, so a recursion through it needs stack for each call: there is no [guaranteed tail call](../runtime-performance/tail-call-optimization.md).
 
