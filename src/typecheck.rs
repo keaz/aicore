@@ -17998,7 +17998,7 @@ fn numeric_type_for_suffix(suffix: &str) -> Option<&'static str> {
 }
 
 /// Conversion method suffix of a numeric type (`UInt8` → `u8`).
-fn numeric_method_suffix(ty: &str) -> Option<&'static str> {
+pub(crate) fn numeric_method_suffix(ty: &str) -> Option<&'static str> {
     Some(match base_type_name(ty) {
         "Int" => "int",
         "ISize" => "isize",

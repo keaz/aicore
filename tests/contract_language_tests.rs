@@ -135,6 +135,20 @@ fn assert_messages(source: &str, expected: &[&str]) {
     assert_eq!(diagnostics(source, &severities), expected, "{source}");
 }
 
+#[test]
+fn a_message_shows_a_conversion_as_the_program_writes_it() {
+    let source = "fn p(n: Int8) -> Int requires n as Int > 3 && -(n as Int) < 9 { 1 }
+fn q(n: Int) -> Int requires n.wrapping_add(1) > 4 requires (n + 1).saturating_to_i8() > 3i8
+    requires n.to_f64() > 1.5 { 1 }
+fn main() -> Int { p(1) + q(2) }";
+    let found = diagnostics(source, &[Severity::Error, Severity::Note]).join("\n");
+    assert!(
+        found.contains("'p' requires `n as Int > 3`, but `n` is `1` here"),
+        "{found}"
+    );
+    assert!(!found.contains('$'), "{found}");
+}
+
 /// The clauses that the compiler proves, without those of `requires`.
 fn proved(source: &str) -> Vec<String> {
     let errors = diagnostics(source, &[Severity::Error]);
