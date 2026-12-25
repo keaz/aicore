@@ -1,0 +1,133 @@
+# JSON Forms of Types
+
+See also: [Core Traits and Derive](./core-traits.md), [Types](./types.md), [`std.json` API](../data-text/README.md#stdjson)
+
+`std.json` writes a value of any plain type as JSON and reads it back. The form follows the parts of the type. An `impl` of `Serialize` and `Deserialize` gives a type another form. The rules are in `src/typecheck/core_traits.rs` and `src/typecheck/json_types.rs`; `src/codegen/generator_json_write.rs`, `generator_json_read.rs` and `generator_json_schema.rs` make the functions.
+
+```aic
+import std.io;
+import std.json;
+import std.map;
+import std.vec;
+
+#[derive(Serialize, Deserialize, Eq, Debug)]
+struct Item { name: String, tags: Vec[String] }
+
+#[derive(Serialize, Deserialize, Eq, Debug)]
+enum Order { Empty, Single(Item), Many { items: Vec[Item], prices: Map[String, Int] } }
+
+fn load(text: String) -> Result[Order, JsonError] {
+    Order::from_json(parse(text)?)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let order = Order::Single(Item { name: "tea", tags: ["hot"] });
+    // {"tag":"Single","value":{"name":"tea","tags":["hot"]}}
+    match order.to_json() {
+        Ok(json) => println_str(json.raw),
+        Err(_) => (),
+    };
+    match load("{\"tag\": \"Singel\", \"value\": null}") {
+        Err(UnknownVariant(text)) => println_str(text),
+        _ => (),
+    };
+    0
+}
+```
+
+## Two ways to use it
+
+| | Needs | Use |
+|---|---|---|
+| `encode(value)`, `decode_with(json, marker)`, `schema(marker)` | nothing: each type whose parts have a form | data of one program |
+| `value.to_json()`, `Type::from_json(json)`, the bounds `T: Serialize` and `T: Deserialize` | `#[derive(Serialize, Deserialize)]` or the two `impl` blocks | an interface: the derive says that the form is a promise |
+
+Both write the same text for a type. `import std.json;` is needed for the calls, the bounds and an `impl`, and not for the derive. For a type with type arguments, write `Deserialize::from_json::[Page[Int]](json)` or call it through a type alias.
+
+## The forms
+
+| Type | JSON |
+|---|---|
+| integers, `Bool`, `String` | number, `true` or `false`, string |
+| `Float`, `Float32` | number; infinity and NaN are `Err(InvalidNumber)` |
+| `Char` | its code point as a number |
+| `()` | `null` |
+| struct | object with all fields, sorted by name |
+| tuple, tuple struct | object with the names `"0"`, `"1"`, .. |
+| enum, also `Option` and `Result` | `{"tag":"Name","value":..}`, with `null` for a variant without a payload |
+| `Vec[T]` | array |
+| `Map[String, V]` | object in the order of the keys |
+| `Box[T]` | the value in it |
+| `JsonValue` | the JSON that it has |
+| a type with an `impl` | what `to_json` returns |
+
+- **The text is the same in each run.** It depends on the value and the declaration only, and not on the order in which a map got its entries.
+- **Other keys than `String`, `Set` and `Deque` have no form** (`E1319`, `E1359`). Use a `Vec`, for example `Vec[(Int, String)]` for a map with numbers as keys.
+- **Nor do values that stand for something of the running program** (`E1319`, `E1359`): a function, a `dyn` value, an `Async` value, and the types of `std` with a handle, such as `FileHandle`, `TcpStream`, `Task` and `Mutex`. A number from a text would be a second owner of the handle. A field with the name `handle` in a struct of the program is an ordinary field.
+- **`schema`** returns a JSON text that describes the form. A type that contains itself is a `ref` to its name, a `JsonValue` has the kind `any`, and a type with an `impl` the kind `custom`.
+
+## Reading
+
+| Error | When |
+|---|---|
+| `MissingField` | A field of a struct is not there, or the `tag` or the `value` of an enum. |
+| `InvalidType` | The JSON has another kind, or the number does not fit into the type. |
+| `InvalidNumber` | An integer has a fraction or is too large for 64 bits (128 for `Int128` and `UInt128`), or a float is out of range. |
+| `UnknownVariant(text)` | No variant has the name. The text names it and the variants: `unknown variant 'Cirle', expected 'Circle' or 'Square'`. |
+| `InvalidInput` | The `invariant` of a struct is false, a key is in an object twice, or the value is nested deeper than 128 levels (`AIC_RT_LIMIT_JSON_DEPTH`). |
+
+- **Other fields are no error.** So a program can read what a newer one wrote with more fields. A field that is new in the program is `MissingField` in an older text.
+- **A variant can also be a number**, its place in the declaration. Older versions of `std.json` wrote numbers. **They cannot read the names** that this version writes: update the programs that read first. The [migration guide](../json-migration.md) has the other changes.
+- **Renaming a field or a variant changes the form**, and moving it does not.
+- **No half value.** After an error, or a panic in an `impl`, the parts that were read are released, and their `drop` does not run.
+
+Values that are nested too deep are `Err(InvalidInput)` for `encode` and `to_json`, too, and no end of the program.
+
+## An `impl` for a form of its own
+
+```aic
+import std.io;
+import std.json;
+
+struct Celsius { degrees: Float }
+
+impl Serialize[Celsius] {
+    fn to_json(self: Celsius) -> Result[JsonValue, JsonError] {
+        Ok(encode_float(self.degrees))
+    }
+}
+
+impl Deserialize[Celsius] {
+    fn from_json(value: JsonValue) -> Result[Celsius, JsonError] {
+        Ok(Celsius { degrees: decode_float(value)? })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Reading { place: String, value: Celsius }
+
+fn main() -> Int effects { io } capabilities { io } {
+    // {"place":"roof","value":21.5}
+    match encode(Reading { place: "roof", value: Celsius { degrees: 21.5 } }) {
+        Ok(json) => println_str(json.raw),
+        Err(_) => (),
+    };
+    0
+}
+```
+
+- **The `impl` counts everywhere**: in a derived type, in a `Vec`, and for `encode` and `decode_with`.
+- **Write both or none.** `from_json` reads what `to_json` writes. A derive next to one of them is `E1360`, and the direction without an `impl` has no form (`E1319`, `E1359`).
+- An `impl` can fail: its error is the result of the whole call. `array_of`, `array_items`, `object_set` and `object_get` build and read the parts.
+
+## Diagnostics
+
+| Code | Meaning |
+|---|---|
+| `E1319` | `encode`, `decode_with` or `schema` with a type without a JSON form, also through a generic function. The help names the part and the reason. |
+| `E1359` | `Serialize` or `Deserialize` is derived, and a field or payload does not have it. |
+| `E1360` | One of the two is derived, and the other one has an `impl`. |
+| `E1351` | The trait is derived and has an `impl`. |
+| `E1228`, `E1218`, `E1258` | `to_json`, `from_json` or a bound with a type that has no such trait. The help shows the derive and the `impl`. |
+
+Examples: [`json_derive.aic`](../../examples/data/json_derive.aic), [`json_derive_invalid.aic`](../../examples/data/json_derive_invalid.aic), [`json_checked_decoding.aic`](../../examples/data/json_checked_decoding.aic).

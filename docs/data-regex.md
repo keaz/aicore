@@ -102,19 +102,20 @@ Notes:
 
 - `decode_with` and `schema` use `Option[T]` markers to disambiguate target types in the current IR/codegen model.
 - Marker value is typically `None()` with an explicit marker type annotation.
-- A type with a function value, a `dyn` value, an `Async` value, a `Vec` or a `std` type that stands for a resource (`Map`, `FileHandle`, ...) in it has no JSON form (`E1319`).
+- [JSON Forms of Types](reference/json.md) has the forms, the types without one (`E1319`), and the traits `Serialize` and `Deserialize`.
 
 ### Derived wire format
 
 - Structs are encoded as JSON objects keyed by field names.
-- Enums use deterministic indexed tagging:
-  - object key `"tag"` stores variant index (`Int`)
-  - object key `"value"` stores payload JSON (`null` for no-payload variants)
+- Enums are objects with two keys:
+  - `"tag"` stores the name of the variant (`String`)
+  - `"value"` stores payload JSON (`null` for no-payload variants)
+- A `Vec` is an array, and a `Map` with `String` keys is an object.
 
 ### Deterministic ordering contract
 
 - Struct field schema entries are emitted in lexicographic field-name order.
-- Enum tag assignment is declaration-order index (`0..n-1`).
+- The entries of a map are in the order of the keys.
 - Runtime object writes remain deterministic (object keys canonically sorted by runtime object builder).
 - Schema strings are deterministic across runs for identical sources.
 
@@ -123,12 +124,13 @@ Notes:
 `decode_with` emits stable `JsonError` values for common wire/schema drift:
 
 - `MissingField` when required struct fields or enum keys are absent.
-- `InvalidType` for unknown enum tags or incompatible payload kinds.
+- `UnknownVariant` for a tag that names no variant. Its text names the variants.
+- `InvalidType` for incompatible payload kinds, and for a tag that is a number without a variant.
 - `InvalidInput` for a struct whose `invariant` is false, for a key that is in an object twice, and for a value that is nested too deep.
 
 ### Example
 
-See `examples/data/serde_models.aic` and `examples/data/json_checked_decoding.aic`.
+See `examples/data/serde_models.aic`, `examples/data/json_derive.aic` and `examples/data/json_checked_decoding.aic`.
 
 ## URL + HTTP Types (`std.url`, `std.http`) - DT-T4
 

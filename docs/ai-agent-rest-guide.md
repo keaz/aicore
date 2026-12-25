@@ -58,7 +58,7 @@ tests/unit_tests.rs
 | New REST stdlib API shape | `std/*.aic` + intrinsic mapping in `src/codegen/mod.rs` | Unit delegate tests + execution behavior test + example |
 | HTTP parse/serialize behavior | runtime C in `src/codegen/runtime/` + `std/http_server.aic` | Execution test with malformed and valid requests |
 | Route dispatch semantics | `std/router.aic` + router runtime calls in `src/codegen/` | Deterministic route precedence tests + example |
-| JSON payload behavior for REST | `std/json.aic` + JSON lowering in `src/codegen/generator_json_regex.rs` | Roundtrip and negative-path execution tests |
+| JSON payload behavior for REST | `std/json.aic` + JSON lowering in `src/codegen/generator_json_regex.rs` (calls), `generator_json_write.rs` and `generator_json_read.rs` (types) | Roundtrip and negative-path execution tests |
 | Async REST networking behavior | `std/net.aic` + async runtime in `src/codegen/runtime/` | Multi-connection test + backpressure test + perf gate |
 
 ### REST + Async Support Matrix

@@ -229,8 +229,8 @@ Notes:
 - `std.time.now` is compatibility API and intentionally deprecated in policy metadata.
 - `std.fs` public APIs delegate to runtime intrinsic wrappers (`aic_fs_*_intrinsic`) and should not be replaced with constant placeholders.
 - `std.config` composes file + JSON + env capabilities for app config loading (`load_json`, `load_env_prefix`, `get_or_default`, `require`).
-- Types without a JSON form (`E1319`) are in `src/typecheck/json_types.rs`. A new type of `std` with a number goes into one of the two lists of `tests/json_types_tests.rs`: it stands for a handle, or its number is only a number. A handle type has a field with the name `handle`, which the rule looks for.
-- `json.decode_with` checks the `invariant` of each struct through `__aic_invariant_holds_<Struct>` (`src/contracts.rs`, `Generator::check_decoded_invariant`). New code that builds a value from outside data has to do the same.
+- Types without a JSON form (`E1319`): see [Derive](#derive-trait-t6-482). A new type of `std` with a number goes into one of the lists of `tests/json_types_tests.rs`: it stands for a handle, or its number is only a number. A handle type has a field with the name `handle`, which the rule looks for.
+- `json.decode_with` checks the `invariant` of each struct through `__aic_invariant_holds_<Struct>` (`src/contracts.rs`, `Generator::json_invariant_fn`). New code that builds a value from outside data has to do the same.
 - The runtime functions for strings hand over a text with its length (`aic_rt_write_text_out`). `aic_rt_write_string_out` measures a C string, which ends at the first NUL byte, so it is only for texts that cannot have one.
 - `std.set` mutator/query APIs are `add`, `has`, and `discard`; `union`/`intersection`/`difference` preserve deterministic ordering via `to_vec`.
 - `std.vec` capacity APIs are production-facing: `new_vec_with_capacity`, `reserve`, `try_reserve`, `shrink_to_fit`; runtime growth remains 2x and capacity behavior is exercised in `tests/execution_tests.rs` and `examples/core/vec_capacity.aic`.
@@ -288,6 +288,8 @@ Notes:
   - `examples/data/serde_models.aic`
   - `examples/data/serde_negative_cases.aic`
   - `examples/data/json_checked_decoding.aic`
+  - `examples/data/json_derive.aic`
+  - `examples/data/json_derive_invalid.aic`
   - `examples/data/json_handles_invalid.aic`
   - `examples/data/http_types.aic`
   - `examples/data/audit_timestamps.aic`
@@ -1387,7 +1389,7 @@ User-facing rules: "`Box` and recursive types" in `docs/reference/types.md`, "`B
 - **The way to another thread (`aic_rt_walks`).** The same with a list of values to walk through, and a table for blocks that the value holds more than once. See [Values Between Threads](#values-between-threads-trait-t8).
 - **Patterns.** The type checker replaces the scrutinee type by the contents of the box (`box_pattern`), also for exhaustiveness. The generator loads the contents as a borrowed value whose owner is the box. A part that is kept leaves the cell when the box has one owner and ends there: `take_from_cells` in `src/codegen/generator_box.rs` leaves zeros behind for the release of the cell. A change goes through `own_cell`, which copies a shared cell first.
 - **Changes in a box.** A change of any part of a box can give the box another cell, and the old cell ends with its last owner. So a name that looks into the old cell is lost, not only one for the changed part. `ast::copied_storage` is the part of a path whose storage a change can replace: the path up to its first box. `src/ownership/data.rs` and `src/last_use.rs` treat a change as a change of that storage.
-- **JSON (`src/codegen/generator_json_box.rs`).** One encode and one decode function per type in a box, with a count of levels (`aic_rt_json_enter`). Decoded values get their drop flags after the whole value is read, so a failed decode runs no `drop`.
+- **JSON.** A box is written and read as its contents. See the JSON points of [Derive](#derive-trait-t6-482).
 - **Tail calls.** A function with a large result returns it through a pointer when it takes part in a tail call (`src/codegen/generator_tail_call.rs`): LLVM has no `musttail` for a result in memory, and how many registers there are depends on the target.
 - **`==` at any depth (`aic_rt_equals` in `part01.c`).** A type is *recursive* when it contains itself without an `impl Eq` on the way (`contains_recursive_type` in `generator_traits.rs`). For a `Box`, `Vec` or `Deque` with such a type the comparison function calls `aic_rt_eq_step`. It runs `@<name>.run` at once in the first `AIC_RT_RELEASE_DEPTH` levels. A comparison below that is put on a list, counts as equal for now, and runs from the outermost call. The list copies the two values and no counts, because the operands of the outermost comparison stay alive. Every `==` of the program goes through `push_whole_eq`, which starts a list of its own (`aic_rt_eq_suspend`), because it can be in an `impl Eq` that another comparison calls. A comparison of temporaries that end before the outermost one has to use it too.
 - **Objects without the runtime.** The weak `aic_rt_box_release` in `LIBRARY_MEMORY_FALLBACKS` has its own loop with the same order, and `aic_rt_eq_step` one for comparisons.
@@ -1519,15 +1521,19 @@ Verification: `tests/core_traits_tests.rs`; `equality_needs_eq_in_every_part` an
 
 ## Derive (TRAIT-T6, #482)
 
-User-facing rules: `docs/reference/core-traits.md#derive`.
+User-facing rules: `docs/reference/core-traits.md#derive` and `docs/reference/json.md`.
 
 - **No hidden `impl`.** A derive makes no code of its own. A derived type has the trait by its parts, by the rule that tuples, `Option` and `==` on a struct already use. So `core_gap` (checker) and `has_trait` (code generator) each ask `Derives::has`, and nothing else in the compiler has to know the attribute: ownership, `total`, leak checks and the seeded hash of maps work as for a tuple.
 - **`src/derive.rs`** reads the attribute. `Derives::of(&ir::Program)` collects the derived types once for the checker, and `CoreImpls` carries the result to the code generator. The payload `Move { x: Int }` of a derived enum is a hidden struct `Enum__Move`, which counts as derived too. The loader has given types with equal names unique ones before, so the name is enough as a key. Programs without a derive do no work here.
 - **Parser.** `validate_derives` reports `E1358`. It knows only names, so a trait of the program with the name `Ord` does not change what `#[derive(Ord)]` means.
 - **Checker (`src/typecheck/derives.rs`).** `check_struct_derives` and `check_enum_derives` run once for each declaration without another error, in this order: `E1351` (an `impl` of the trait for any instance of the type), `E1360` (`derive_refusal`), `E1359` with all parts that have no trait. `part_gap` sets `trusts_derives`: a part whose type has a derive with an error of its own counts as good, so one wrong field gives one error, and a type parameter counts as good. The use of the type is checked by `core_gap` with its type arguments.
 - **Text (`src/codegen/generator_derives.rs`).** `push_debug_struct` and `push_debug_enum` write the names of the source (`type_names::written`), not the unique ones. `Line(A, B)` and `One(T)` with a tuple for `T` have the same layout; only the declaration (`visible_enum_template`) says whether to write `Line(1, 2)` or `One((1, 2))`. The derived `Display` of an enum is a function of its own (`text_fn` with `CoreTrait::Display`), and that of a struct shows its only field.
+- **JSON.** `Serialize` and `Deserialize` are core traits of the module `std.json` (`CoreTrait::is_json`, `CoreTrait::module`). `Deserialize` has no receiver: `T::from_json(v)` becomes a call of `aic_json_from_value::[T](v)` (`rewrite_from_json_call`), and `member_by_rule` (`src/typecheck/associated.rs`) finds a function of a core trait that a type has without an `impl`.
+- **Two questions, one rule.** `core_gap` answers both. The traits ask whether each part has the trait. `encode`, `decode_with` and `schema` set `CoreNeeds::by_form`, so a struct or enum counts by its parts without a derive (`src/typecheck/json_types.rs`, `E1319`). `json_refusal` has the reasons that both share: keys of a map, `Set` and `Deque`, handles, functions, and an `impl` of only one of the two traits.
+- **Code (`src/codegen/generator_json_write.rs`, `generator_json_read.rs`, `generator_json_schema.rs`).** One function per type writes into one text buffer, or reads a part of the checked text into a slot. The functions return a code in the order of `JsonError`, and `HAS_ERROR` (8) means that the slot `%error` has the value. Each function has one exit, `finish:`, which releases what it owns, so everything that `cleanup` reads must be set before the first step that can fail. The slot starts as zeros and is a value at each moment. `arm_drop_flags_fn` sets the drop flags after the last step, so `drop` never runs for a value that the program did not get. A new variant of `JsonError` needs a code in `src/codegen/runtime/part05.c`.
+- **Depth.** `aic_rt_json_enter` counts the functions of types that contain themselves and of types with an `impl`, which protects the stack. The exact limit is that of the validator of the text.
 
-Verification: `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic` and `examples/core/derive_invalid.aic`.
+Verification: `tests/json_types_tests.rs` (the form of each type in both directions, depth, `drop`, panics), `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic`, `examples/core/derive_invalid.aic`, `examples/data/json_derive.aic` and `examples/data/json_derive_invalid.aic`.
 
 ## Generic Maps (TRAIT-T7, #483)
 

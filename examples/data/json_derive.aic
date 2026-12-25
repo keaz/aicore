@@ -1,0 +1,120 @@
+// `#[derive(Serialize, Deserialize)]` gives a type a JSON form by its parts, and an
+// `impl` gives one a form of its own (TRAIT-T6). `docs/reference/json.md` has the rules.
+//
+// Prints:
+//   {"name":"cafe","orders":[{"tag":"Single","value":{"at":"2026-12-25","count":2}},{"tag":"Empty","value":null}],"prices":{"juice":4,"tea":3}}
+//   same: true
+//   unknown variant 'Singel', expected one of 'Empty', 'Single', 'Many'
+//   a field is missing
+//   the value breaks a rule
+//   the date is wrong
+//   42
+import std.io;
+import std.json;
+import std.map;
+import std.string;
+import std.vec;
+
+// A date is one text in JSON.
+#[derive(Eq)]
+struct Date {
+    year: Int,
+    month: Int,
+    day: Int,
+}
+
+fn two(n: Int) -> String {
+    if n < 10 {
+        f"0{n}"
+    } else {
+        f"{n}"
+    }
+}
+
+impl Serialize[Date] {
+    fn to_json(self: Date) -> Result[JsonValue, JsonError] {
+        Ok(encode_string(f"{self.year}-{two(self.month)}-{two(self.day)}"))
+    }
+}
+
+impl Deserialize[Date] {
+    fn from_json(value: JsonValue) -> Result[Date, JsonError] {
+        let mut parts: Vec[Int] = [];
+        for part in split(decode_string(value)?, "-") {
+            match parse_int(part) {
+                Ok(number) => {
+                    parts = vec.push(parts, number);
+                },
+                Err(_) => {
+                    return Err(InvalidString);
+                },
+            };
+        };
+        if vec.vec_len(parts) == 3 {
+            Ok(Date {year: parts[0], month: parts[1], day: parts[2]})
+        } else {
+            Err(InvalidString)
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Eq)]
+struct Line {
+    at: Date,
+    count: Int,
+} invariant count > 0
+
+#[derive(Serialize, Deserialize, Eq)]
+enum Order {
+    Empty,
+    Single(Line),
+    Many(Vec[Line]),
+}
+
+#[derive(Serialize, Deserialize, Eq)]
+struct Shop {
+    name: String,
+    orders: Vec[Order],
+    prices: Map[String, Int],
+}
+
+// The bounds say that the type promises a form in both directions.
+fn again[T: Serialize + Deserialize](value: T) -> Result[T, JsonError] {
+    T::from_json(value.to_json()?)
+}
+
+fn load(text: String) -> Result[Order, JsonError] {
+    Order::from_json(parse(text)?)
+}
+
+fn why(result: Result[Order, JsonError]) -> String {
+    match result {
+        Ok(_) => "an order",
+        Err(UnknownVariant(text)) => text,
+        Err(MissingField) => "a field is missing",
+        Err(InvalidInput) => "the value breaks a rule",
+        Err(InvalidString) => "the date is wrong",
+        Err(_) => "no order",
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let day = Date {year: 2026, month: 12, day: 25};
+    let shop = Shop {name: "cafe", orders: [Order::Single(Line {at: day, count: 2}), Order::Empty], prices: map.insert(map.insert(map.new_map(), "tea", 3), "juice", 4)};
+    match shop.to_json() {
+        Ok(json) => println_str(json.raw),
+        Err(_) => println_str("no JSON"),
+    };
+    match again(shop) {
+        Ok(copy) => println_str(f"same: {copy == shop}"),
+        Err(_) => println_str("no shop"),
+    };
+
+    println_str(why(load("{\"tag\": \"Singel\", \"value\": null}")));
+    println_str(why(load("{\"tag\": \"Single\", \"value\": {\"count\": 1}}")));
+    println_str(why(load("{\"tag\": \"Single\", \"value\": {\"at\": \"2026-12-24\", \"count\": 0}}")));
+    println_str(why(load("{\"tag\": \"Many\", \"value\": [{\"at\": \"today\", \"count\": 1}]}")));
+
+    println_int(42);
+    0
+}

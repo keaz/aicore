@@ -2,7 +2,7 @@
 
 See also: [Types](./types.md), [Expressions](./expressions.md), [Generics](./generics.md), [Memory and Mutability](./memory.md)
 
-The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. [`#[derive(..)]`](#derive) gives a struct or enum the six traits by its parts. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
+The module `std.traits` declares six core traits, which the operators, the interpolation and the maps use, and the trait [`IntoError`](#error-conversion), which `?` uses. [`#[derive(..)]`](#derive) gives a struct or enum the six traits by its parts, and also the traits [`Serialize` and `Deserialize`](./json.md) of `std.json`. The rules are in `src/core_traits.rs` and `src/typecheck/core_traits.rs`, and `src/codegen/generator_traits.rs` makes the functions.
 
 | Trait | Method | Used by |
 |---|---|---|
@@ -82,14 +82,16 @@ fn main() -> Int effects { io } capabilities { io } {
 | `Debug` | Writes the value like the code that makes it: `Version { major: 1, minor: 9 }`, `UserId(7)` for a tuple struct, `Start`, `Resize(80, 24)`, `Release { version: .., notes: [..] }`. |
 | `Display` | For a struct with exactly one field, the text of this field. For an enum without payloads, the name of the variant. For every other type it is `E1360`, because the text for a reader is a decision of the author. |
 | `Clone` | Clones each part. |
+| `Serialize`, `Deserialize` | Write and read the parts as JSON. See [JSON Forms of Types](./json.md). |
 
-- **Only these six names** (`E1358`). They always mean the traits of `std.traits`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
+- **Only these eight names** (`E1358`). They always mean the traits of `std.traits` and `std.json`, also in a module with an own trait of this name. A trait of the program needs an `impl`. One attribute can have several names, a type can have several attributes, and no name can be there twice.
 - **Each part needs the trait** (`E1359`). The error is at the name in the derive and shows all fields and payloads without the trait.
 - **Type parameters are no error.** `#[derive(Ord)] struct Pair[T] { a: T, b: T }` gives `Pair[Int]` an order, and `Pair[Float]` none. A bound on `T` is not needed. The use of the trait is checked with the type arguments, and the help names the part (`field 'Pair.a': 'Float64' has no `Ord``).
 - **An `impl` of a part decides** inside the derived type too, for example an `impl Debug` that hides a password.
 - **Derive or `impl`, not both** (`E1351`), also when the `impl` is for one instance such as `Pair[Int]`.
 - **`Hash` and `Ord` next to an `impl Eq`** are `E1360`: equal values need the same hash, and `cmp` must be `Equal` exactly for them. The derive cannot know which parts the `impl Eq` reads. Write all of them.
 - **`Clone` for a type with a `drop` method** is `E1360`. `drop` would run for the value and for its copy, for example for one lease twice. The other derives work for such a type, because they only read it.
+- **`Serialize` next to an `impl Deserialize`**, or the other way round, is `E1360`: one reads what the other writes. Write both.
 - **Total functions.** A derived trait is total when the methods of its parts are.
 - **Keys from outside.** A derived `Hash` is protected in a map, and an `impl Hash` is not (see [Maps and Sets](maps-and-sets.md#keys-from-outside)).
 

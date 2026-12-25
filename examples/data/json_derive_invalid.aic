@@ -1,0 +1,45 @@
+// JSON forms that a derive cannot give (TRAIT-T6). `json_derive.aic` has valid ones.
+import std.json;
+import std.map;
+import std.set;
+
+// A type of the program says itself that it has a JSON form.
+struct Price {
+    cents: Int,
+}
+
+// E1359: `Price` has no `Serialize`. Derive it there, too.
+#[derive(Serialize)]
+struct Article {
+    name: String,
+    price: Price,
+}
+
+// E1359: the names in a JSON object are texts, and JSON has no set. Use a
+// `Vec[(Int, String)]` and a `Vec[String]`.
+#[derive(Serialize)]
+struct Shelf {
+    places: Map[Int, String],
+    labels: Set[String],
+}
+
+// E1360: `from_json` has to read what this `to_json` writes, so it needs an `impl`.
+#[derive(Deserialize)]
+struct Color {
+    red: Int,
+}
+
+impl Serialize[Color] {
+    fn to_json(self: Color) -> Result[JsonValue, JsonError] {
+        Ok(encode_string(f"#{self.red}"))
+    }
+}
+
+// E1228: `to_json` needs the trait. `encode(price)` would write the parts of any type.
+fn text(price: Price) -> Result[JsonValue, JsonError] {
+    price.to_json()
+}
+
+fn main() -> Int {
+    0
+}

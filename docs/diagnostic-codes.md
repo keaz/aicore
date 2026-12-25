@@ -139,7 +139,7 @@ Recent core-language additions:
 - `E1316`: constants that depend on each other in a cycle.
 - `E1317`: a const initializer or struct field default without a compile-time value: division or modulo by zero, an integer result that overflows the declared type, or a shift by a negative amount or at least the bit width.
 - `E1318`: a type alias that expands to itself, directly or through other aliases or type arguments.
-- `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value, `Vec`, or a type of `std` that stands for a resource (`Map`, `FileHandle`, `Task`, ...). The rule for the last ones is structural: a struct of `std` with a field `handle` (`src/typecheck/json_types.rs`).
+- `E1319`: a `std.json` serialization call (`encode`, `decode_with`, `schema`, or a generic function that passes its type parameter to one) instantiated with a type that contains a function value, `dyn` trait object, `Async` value, a type of `std` that stands for a resource (`FileHandle`, `Task`, ...), a `Set`, a `Deque`, or a `Map` with other keys than `String`. The help names the part and the reason. See [JSON Forms of Types](reference/json.md).
 - `E1320`: integer arithmetic (`+`, `-`, `*`, `/`) whose operands are all integer literals and whose result does not fit its type (`let b: UInt8 = 200 + 100;`). At run time the same overflow traps (see `docs/reference/integer-arithmetic.md`); a `const` initializer or field default reports `E1317` instead.
 - `E1321`: misuse of an integer overflow-policy method (`wrapping_*`, `checked_*`, `saturating_*`): a float receiver, an operand of another integer type, a method that does not exist (`wrapping_div`, `wrapping_rem`, `saturating_div`, `saturating_rem`), or `saturating_neg` on an unsigned type.
 - `E1322`: a Rust-style macro call `name!(..)` (`println!`, `format!`, `vec!`, `assert!`). AICore has no macros; the fix removes the `!` and the help names the std function to call.
@@ -154,7 +154,7 @@ Recent core-language additions:
 - `E1357`: a method of a core trait keeps, returns or ends a parameter that has one owner. The methods only borrow their operands (see [Core Traits](reference/core-traits.md#memory)).
 - `E1358`: `#[derive(..)]` has no names, an unknown name or one name twice, or is not before a struct or enum (see [Derive](reference/core-traits.md#derive)).
 - `E1359`: a trait is derived for a struct or enum with a field or payload that does not have it. The error shows all of these parts. A type parameter is no error; the use is checked with its type.
-- `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`.
+- `E1360`: a trait is derived whose rule the parts do not give: `Display` for a type with several parts, `Clone` for a type with a `drop` method, `Hash` or `Ord` for a type with an `impl Eq`, `Serialize` or `Deserialize` for a type with an `impl` of the other one.
 - `E1361`: a key of a `Map` or a member of a `Set` has a type without `Hash` or `Eq` (see [Maps and Sets](reference/maps-and-sets.md)).
 - `E1362`: a key or value of a `Map`, or a member of a `Set`, has one owner or is a reference. Keep the values in a `Vec` and store their indexes.
 - `E1365`: an `impl IntoError` between two types that are not structs or enums of the program, such as `impl IntoError[Int, String]`. The outer type counts, so `Vec[AppError]` is not one of them.
@@ -246,7 +246,7 @@ Recent core-language additions:
 - `E5033`: closure parameter type is missing during backend lowering.
 - `E5034`: backend cannot lower the referenced function as a first-class function value.
 - `E5035`: closure helper return type mismatch during backend lowering.
-- `E5036`: backstop for JSON encode/decode of a function, `dyn`, `Async` or `Vec` value; the checker reports `E1319` first.
+- `E5036`: backstop for JSON encode/decode of a value without a JSON form, such as a function; the checker reports `E1319` first.
 - `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch.
 - `E5038`: backstop for a `let` whose initializer code generation could not lower without reporting why; it is reported at the `let` instead of dropping the binding or storing a default value.
 - `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `aic test`.
@@ -341,7 +341,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1316` | Cyclic const dependency. | Give one constant in the cycle an initializer that does not refer back. |
 | `E1317` | Const initializer or field default has no compile-time value. | Avoid division by zero and keep the result in the declared type's range. |
 | `E1318` | Cyclic type alias. | Make one alias in the cycle name a concrete type. |
-| `E1319` | JSON serialization of a type that contains a function, `dyn`, `Async` or `Vec` value, or a `std` type that stands for a resource. | Serialize plain data; keep closures, handles and vectors out of encoded types, and encode the elements of a vector one by one. |
+| `E1319` | JSON serialization of a type without a JSON form: it contains a function, `dyn` or `Async` value, a `std` type that stands for a resource, a `Set`, a `Deque`, or a `Map` with other keys than `String`. | Serialize plain data, use a `Vec` for a set or for a map with other keys, or write `impl Serialize` and `impl Deserialize` for the type. |
 | `E1320` | Integer arithmetic on literals always overflows its type. | Use a wider type, or an explicit `wrapping_*`, `checked_*` or `saturating_*` method. |
 | `E1321` | Invalid integer overflow-policy method call. | Call it on an integer, with an operand of the same type; use `checked_div` / `checked_rem` for division. |
 | `E1322` | Macro call `name!(..)`. | Call the function without `!` (`println!` -> `println_str`, `format!` -> `f"..{x}.."` interpolation). |
@@ -373,7 +373,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1355` | `<`, `<=`, `>` or `>=` on a type without `Ord`. | Implement `Ord` from `std.traits` for the struct or enum, or add the bound `T: Ord`. |
 | `E1356` | A core trait is implemented for a type that is not a struct or enum of the program. | Put the value into a struct of the program and implement the trait for the struct. |
 | `E1357` | A method of a core trait takes a value with one owner over. | Read the fields of the parameter; in `clone`, build a new value. |
-| `E1358` | `#[derive(..)]` is written wrong. | Name one or more of `Eq`, `Ord`, `Hash`, `Display`, `Debug` and `Clone`, each once, before a struct or enum. Write an `impl` for a trait of the program. |
+| `E1358` | `#[derive(..)]` is written wrong. | Name one or more of `Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone`, `Serialize` and `Deserialize`, each once, before a struct or enum. Write an `impl` for a trait of the program. |
 | `E1359` | A part of the type has no trait that is derived. | Derive the trait for the type of the part too, change the part, or write the `impl`. |
 | `E1360` | The parts of the type do not decide what the derived trait does. | Write the `impl` that the help shows. For a text of all parts, derive `Debug`. |
 | `E1361` | A key type of a `Map` or a member type of a `Set` has no `Hash` or no `Eq`. | Derive or implement `Hash` for the struct or enum that the help names. Use a number, a text or a rounded value in place of a `Float`. |

@@ -42,6 +42,7 @@ Core APIs:
 - `parse`, `stringify`
 - scalar helpers: `encode_int`, `encode_bool`, `encode_string`, `encode_null`, `decode_int`, `decode_bool`, `decode_string`
 - object helpers: `object_empty`, `object_set`, `object_get`, `object_keys`, `object_values`, `kind`, `is_null`
+- array helpers: `array_of`, `array_items`
 
 Rules:
 
@@ -62,18 +63,20 @@ Core APIs:
 - `encode[T](value: T)`
 - `decode_with[T](value: JsonValue, marker: Option[T])`
 - `schema[T](marker: Option[T])`
+- the traits `Serialize` (`value.to_json()`) and `Deserialize` (`Type::from_json(json)`), by `#[derive(Serialize, Deserialize)]` or by an `impl`
 
 Rules:
 
 - Marker must be `Option[T]`; use `None()` with explicit marker type annotations.
-- `T` must have a JSON form (`E1319`): no function, `dyn`, `Async` or `Vec` value, and no `std` type that stands for a resource (`Map`, `Set`, `FileHandle`, `TcpStream`, ...).
+- `T` must have a JSON form (`E1319`). [JSON Forms of Types](../reference/json.md) has the forms and the types without one.
 - `decode_with` checks the `invariant` of each struct. A false one is `Err(InvalidInput)`.
 - Struct wire format: JSON object keyed by field name.
 - Enum wire format: object with deterministic keys:
-  - `"tag"`: declaration-order variant index
+  - `"tag"`: name of the variant (a number, its place in the declaration, can be read, too)
   - `"value"`: payload value (`null` for no-payload variants)
 - Schema generation is deterministic for identical source.
-- Backward/forward drift surfaces stable `JsonError` variants (`MissingField`, `InvalidType`, etc.).
+- A `Vec` is an array, and a `Map` with `String` keys is an object in the order of the keys.
+- Backward/forward drift surfaces stable `JsonError` variants (`MissingField`, `UnknownVariant`, `InvalidType`, etc.).
 
 ### `std.url` and `std.http`
 
@@ -163,8 +166,9 @@ Rules:
 - Keep struct field names stable in serialized contracts.
 - Additive evolution strategy:
   - add new struct fields only when consumers can tolerate `MissingField` on old payloads
-  - add new enum variants only with explicit compatibility plans (variant tags are declaration-order)
-- Avoid reordering enum variants: it changes wire `tag` values.
+  - add new enum variants only when consumers can tolerate `UnknownVariant`
+- Keep the names of enum variants stable: they are the wire `tag` values. Their order is free.
+- Programs from before `Serialize` wrote the number of a variant. This version reads the numbers, but those programs cannot read the names, so update the readers first. The [migration guide](../json-migration.md) lists all changes.
 - Treat schema output as a deterministic compatibility artifact.
 - Prefer explicit migration paths over silent coercion when parse/decode errors occur.
 
