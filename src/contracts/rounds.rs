@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::calls::{all_args, functions};
 use super::intervals::TypeNames;
-use super::linear::{Atom, Facts, Sum};
+use super::linear::{Atom, Effort, Facts, Sum};
 use super::old::old_values;
 use crate::ast::{decode_internal_const, is_dereference, BinOp, IntPatternValue, UnaryOp};
 use crate::ast::{RangeBound, CAST_BUILTIN_PREFIX, FOR_RANGE_STEP_BUILTIN};
@@ -29,6 +29,9 @@ use crate::totality::{for_each_child, Child, Operation};
 
 /// More ways than this at one place become one, which knows what they have in common.
 const MAX_WAYS: usize = 24;
+/// The work for one function. Long before it is used up, the walk goes through each
+/// expression only once. The functions that people write need less than a hundredth.
+const MAX_EFFORT: usize = 200_000;
 /// How many functions with one expression are read inside of each other.
 const MAX_INLINED: usize = 4;
 /// How many loops around a loop leave time to look for limits of its variables.
@@ -191,6 +194,15 @@ pub(super) fn examine<'p>(
     cycle: &BTreeSet<ir::SymbolId>,
     operations: &BTreeMap<Operation, IntKind>,
 ) -> Answers {
+    walked(scope, func, cycle, operations).answers
+}
+
+fn walked<'p, 'c>(
+    scope: &'c Scope<'p>,
+    func: &'p ir::Function,
+    cycle: &'c BTreeSet<ir::SymbolId>,
+    operations: &'c BTreeMap<Operation, IntKind>,
+) -> Walk<'p, 'c> {
     let mut changed = BTreeSet::new();
     changes_in_closures(&func.body, scope, &mut changed);
     let mut walk = Walk {
@@ -208,6 +220,7 @@ pub(super) fn examine<'p>(
         can_panic: false,
         silent: 0,
         inlined: 0,
+        effort: Effort::new(MAX_EFFORT),
         answers: Answers::default(),
     };
     let mut way = Way::default();
@@ -222,7 +235,7 @@ pub(super) fn examine<'p>(
     for way in ways {
         walk.block(way, &func.body);
     }
-    walk.answers
+    walk
 }
 
 /// The local and the fields that `a.b.c` names.
@@ -288,6 +301,16 @@ impl Way {
     fn find(&self, name: &str) -> Option<usize> {
         self.locals.iter().rposition(|local| local.name == name)
     }
+
+    /// Keeps a value that waits for others, such as the first argument of a call. No
+    /// program can name it.
+    fn hold(&mut self, value: Known) {
+        self.locals.push(Local {
+            name: String::new(),
+            value,
+            can_change: false,
+        });
+    }
 }
 
 /// The ways on which an expression has a value, with the value on each.
@@ -327,6 +350,7 @@ struct Walk<'p, 'c> {
     /// Above 0 where the answers do not count.
     silent: usize,
     inlined: usize,
+    effort: Effort,
     answers: Answers,
 }
 
@@ -475,36 +499,62 @@ impl<'p> Walk<'p, '_> {
     }
 
     /// Keeps the number of ways small.
-    fn joined(&mut self, mut ways: Values<Known>) -> Values<Known> {
-        if ways.len() > MAX_WAYS / 2 {
-            ways.retain(|(way, _)| !way.facts.has_conflict());
+    fn joined(&mut self, ways: Values<Known>) -> Values<Known> {
+        let ways = ways.into_iter().map(|(mut way, value)| {
+            way.hold(value);
+            way
+        });
+        let ways = self.joined_ways(ways.collect()).into_iter();
+        ways.map(|mut way| {
+            let value = way.locals.pop();
+            (way, value.map_or(Known::Nothing, |held| held.value))
+        })
+        .collect()
+    }
+
+    fn joined_ways(&mut self, mut ways: Vec<Way>) -> Vec<Way> {
+        let most = if self.is_brief() { 1 } else { MAX_WAYS };
+        if ways.len() > 1 && ways.len() > most / 2 {
+            ways.retain(|way| !way.facts.has_conflict(&self.effort));
         }
-        if ways.len() <= MAX_WAYS {
+        if ways.len() <= most {
             return ways;
         }
-        let mut ways = ways.into_iter();
-        let Some((mut all, mut value)) = ways.next() else {
-            return Vec::new();
-        };
-        for (way, other) in ways {
-            all.facts = all.facts.common(&way.facts);
-            if value != other {
-                value = match (&value, &other) {
-                    (Known::Int(_, kind), Known::Int(_, other)) => {
-                        let kind = kind.filter(|kind| *other == Some(*kind));
-                        self.any_int(&mut all, kind)
-                    }
-                    _ => Known::Nothing,
-                };
+        let others = ways.split_off(1);
+        for all in &mut ways {
+            for way in &others {
+                all.facts = all.facts.common(&way.facts);
             }
             for index in 0..all.locals.len() {
-                let known = all.locals[index].value.clone();
-                if way.locals.get(index).map(|it| &it.value) != Some(&known) {
-                    all.locals[index].value = self.any_like(&mut all, &known);
-                }
+                let value = all.locals[index].value.clone();
+                let values = others.iter().map(|way| &way.locals[index].value);
+                let differs = values.clone().any(|other| *other != value);
+                let has_type = values.clone().all(|other| self.is_alike(&value, other));
+                all.locals[index].value = match (differs, has_type) {
+                    (false, _) => value,
+                    (true, true) => self.any_like(all, &value),
+                    (true, false) => Known::Nothing,
+                };
             }
         }
-        vec![(all, value)]
+        ways
+    }
+
+    /// Whether both are integers, or values with one type.
+    fn is_alike(&self, value: &Known, other: &Known) -> bool {
+        match (value, other) {
+            (Known::Int(_, kind), Known::Int(_, other)) => kind == other,
+            (Known::Data(atom), Known::Data(other)) => {
+                self.atoms[*atom as usize] == self.atoms[*other as usize]
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the walk has to come to its end. From now on it goes through each
+    /// expression once.
+    fn is_brief(&self) -> bool {
+        self.effort.is_low()
     }
 
     fn block(&mut self, way: Way, block: &'p ir::Block) -> Values<Known> {
@@ -512,8 +562,8 @@ impl<'p> Walk<'p, '_> {
         let mut ways = vec![way];
         for stmt in &block.stmts {
             let next = ways.into_iter().flat_map(|way| self.stmt(way, stmt));
-            let next = next.map(|way| (way, Known::Nothing)).collect();
-            ways = self.joined(next).into_iter().map(|(way, _)| way).collect();
+            let next = next.collect();
+            ways = self.joined_ways(next);
         }
         let ends = ways.into_iter().flat_map(|way| match &block.tail {
             Some(tail) => self.expr(way, tail),
@@ -522,7 +572,7 @@ impl<'p> Walk<'p, '_> {
         let mut ends = ends.collect::<Vec<_>>();
         ends.iter_mut()
             .for_each(|(way, _)| way.locals.truncate(depth));
-        ends
+        self.joined(ends)
     }
 
     fn stmt(&mut self, way: Way, stmt: &'p ir::Stmt) -> Vec<Way> {
@@ -628,7 +678,8 @@ impl<'p> Walk<'p, '_> {
                 no
             }
         });
-        ways.collect()
+        let ways = ways.collect();
+        self.joined_ways(ways)
     }
 
     /// The ways on which `cond` is true, and those on which it is false.
@@ -674,7 +725,7 @@ impl<'p> Walk<'p, '_> {
                         no.push(compared(&way, *op, &lhs, &rhs, false));
                     }
                 }
-                (yes, no)
+                (self.joined_ways(yes), self.joined_ways(no))
             }
             _ => {
                 let ways = self.expr(way, cond).into_iter().map(|(way, _)| way);
@@ -684,37 +735,37 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    fn joined_ways(&mut self, ways: Vec<Way>) -> Vec<Way> {
-        let ways = ways.into_iter().map(|way| (way, Known::Nothing)).collect();
-        let ways = self.joined(ways).into_iter();
-        ways.map(|(way, _)| way).collect()
-    }
-
     /// The values of `exprs`, worked out one after the other.
     fn exprs(
         &mut self,
         way: Way,
         exprs: impl IntoIterator<Item = &'p ir::Expr>,
     ) -> Values<Vec<Known>> {
-        let mut ways = vec![(way, Vec::new())];
+        let depth = way.locals.len();
+        let mut ways = vec![way];
         for expr in exprs {
             let mut next = Vec::new();
-            for (way, values) in ways {
-                for (way, value) in self.expr(way, expr) {
-                    let values = values.iter().cloned().chain([value]);
-                    next.push((way, values.collect::<Vec<_>>()));
+            for way in ways {
+                for (mut way, value) in self.expr(way, expr) {
+                    way.hold(value);
+                    next.push(way);
                 }
             }
-            ways = next;
+            ways = self.joined_ways(next);
         }
-        ways
+        let ends = ways.into_iter().map(|mut way| {
+            let held = way.locals.split_off(depth).into_iter();
+            (way, held.map(|held| held.value).collect())
+        });
+        ends.collect()
     }
 
     fn expr(&mut self, way: Way, expr: &'p ir::Expr) -> Values<Known> {
+        self.effort.spend(1);
         let kind = self.scope.integer_type(expr);
         let ends = self.ends(way, expr).into_iter();
-        ends.map(|(way, value)| (way, value.with_kind(kind)))
-            .collect()
+        let ends = ends.map(|(way, value)| (way, value.with_kind(kind)));
+        self.joined(ends.collect())
     }
 
     fn ends(&mut self, way: Way, expr: &'p ir::Expr) -> Values<Known> {
@@ -920,34 +971,61 @@ impl<'p> Walk<'p, '_> {
             let mut left = vec![way];
             for arm in arms {
                 let mut next = Vec::new();
+                let mut taken = Vec::new();
                 for way in left {
-                    let (fitting, other) = fitting_ways(&way, &arm.pattern, &value);
+                    let (fitting, other) = self.fitting_ways(way, &arm.pattern, &value);
                     next.extend(other);
                     for mut way in fitting {
                         self.bind_pattern(&mut way, &arm.pattern, &value);
-                        let taken = match &arm.guard {
-                            None => vec![way],
-                            Some(guard) => {
-                                let (yes, no) = self.branches(way, guard);
-                                next.extend(no.into_iter().map(|mut way| {
-                                    way.locals.truncate(depth);
-                                    way
-                                }));
-                                yes
-                            }
+                        let Some(guard) = &arm.guard else {
+                            taken.push(way);
+                            continue;
                         };
-                        for way in taken {
-                            let mut results = self.expr(way, &arm.body);
-                            let ways = results.iter_mut();
-                            ways.for_each(|(way, _)| way.locals.truncate(depth));
-                            ends.extend(results);
-                        }
+                        let (yes, no) = self.branches(way, guard);
+                        taken.extend(yes);
+                        next.extend(no.into_iter().map(|mut way| {
+                            way.locals.truncate(depth);
+                            way
+                        }));
                     }
+                }
+                for way in self.joined_ways(taken) {
+                    let mut results = self.expr(way, &arm.body);
+                    let ways = results.iter_mut();
+                    ways.for_each(|(way, _)| way.locals.truncate(depth));
+                    ends.extend(results);
                 }
                 left = self.joined_ways(next);
             }
         }
-        self.joined(ends)
+        ends
+    }
+
+    /// The ways on which `pattern` fits `value`, and those on which it does not.
+    fn fitting_ways(
+        &mut self,
+        way: Way,
+        pattern: &ir::Pattern,
+        value: &Known,
+    ) -> (Vec<Way>, Vec<Way>) {
+        match &pattern.kind {
+            ir::PatternKind::Binding { pattern, .. } => self.fitting_ways(way, pattern, value),
+            ir::PatternKind::Or { patterns } => {
+                let mut fitting = Vec::new();
+                let mut left = vec![way];
+                for pattern in patterns {
+                    let mut next = Vec::new();
+                    for way in left {
+                        let (yes, no) = self.fitting_ways(way, pattern, value);
+                        fitting.extend(yes);
+                        next.extend(no);
+                    }
+                    left = self.joined_ways(next);
+                }
+                (self.joined_ways(fitting), left)
+            }
+            _ => fitting_ways(&way, pattern, value),
+        }
     }
 
     fn bind_pattern(&mut self, way: &mut Way, pattern: &ir::Pattern, value: &Known) {
@@ -1097,7 +1175,7 @@ impl<'p> Walk<'p, '_> {
             let length = self.part(&mut way, &length, LEN);
             return vec![(way, length)];
         }
-        let is_plain = !callee.is_async && self.inlined < MAX_INLINED;
+        let is_plain = !callee.is_async && self.inlined < MAX_INLINED && !self.is_brief();
         let has_clauses = callee.requires.is_some() || callee.ensures.is_some();
         self.silent += 1;
         self.inlined += 1;
@@ -1171,11 +1249,12 @@ impl<'p> Walk<'p, '_> {
     }
 
     fn answer(&mut self, way: &Way, question: Question, proved: &[Sum], refuted: &[Sum]) {
-        if self.silent > 0 || way.facts.has_conflict() {
+        if self.silent > 0 || way.facts.has_conflict(&self.effort) {
             return;
         }
-        let is_proved = !proved.is_empty() && proved.iter().all(|sum| way.facts.prove(sum));
-        let is_refuted = || refuted.iter().any(|sum| way.facts.prove(sum));
+        let is_proved =
+            !proved.is_empty() && proved.iter().all(|sum| way.facts.prove(sum, &self.effort));
+        let is_refuted = || refuted.iter().any(|sum| way.facts.prove(sum, &self.effort));
         let ways = self.answers.0.entry(question).or_default();
         match is_proved {
             true => ways.yes = true,
@@ -1240,7 +1319,7 @@ impl<'p> Walk<'p, '_> {
 
     /// Says that the clause can panic here.
     fn trap(&mut self, way: &Way) {
-        self.can_panic |= self.is_strict && !way.facts.has_conflict();
+        self.can_panic |= self.is_strict && !way.facts.has_conflict(&self.effort);
     }
 
     /// What `read` finds out about a clause, and whether the clause can panic.
@@ -1284,16 +1363,18 @@ impl<'p> Walk<'p, '_> {
     }
 
     fn answer_invariant(&mut self, way: &Way, invariant: &'p ir::Expr, question: Question) {
-        if way.facts.has_conflict() {
+        if way.facts.has_conflict(&self.effort) {
             return;
         }
         let ((yes, no), can_panic) = self.clause(|walk| walk.branches(way.clone(), invariant));
-        let is_possible = |ways: &[Way]| ways.iter().any(|way| !way.facts.has_conflict());
+        let is_possible =
+            |ways: &[Way]| ways.iter().any(|way| !way.facts.has_conflict(&self.effort));
         let (can_be_true, can_be_false) = (is_possible(&yes), is_possible(&no));
         let ways = self.answers.0.entry(question).or_default();
         match (can_be_true, can_be_false) {
             (_, false) if !can_panic => ways.yes = true,
-            (false, true) => ways.no = true,
+            // Without more work, a way that is not possible looks like one that is.
+            (false, true) if !self.effort.is_used_up() => ways.no = true,
             _ => ways.unknown = true,
         }
     }
@@ -1371,7 +1452,7 @@ impl<'p> Walk<'p, '_> {
         }
         self.silent += 1;
         for _ in 0..MAX_SEARCHES {
-            if limits.is_empty() {
+            if limits.is_empty() || self.is_brief() {
                 break;
             }
             let mut start = way.clone();
@@ -1380,7 +1461,7 @@ impl<'p> Walk<'p, '_> {
                 .for_each(|limit| limit.add_to(&mut start, None));
             let (ends, _) = self.round(start, parts);
             let count = limits.len();
-            limits.retain(|limit| ends.iter().all(|end| limit.holds(end)));
+            limits.retain(|limit| ends.iter().all(|end| limit.holds(end, &self.effort)));
             if limits.len() == count {
                 self.silent -= 1;
                 return limits;
@@ -1457,7 +1538,7 @@ impl<'p> Walk<'p, '_> {
             next.extend(yes);
             left.extend(no);
         }
-        (next, left)
+        (self.joined_ways(next), self.joined_ways(left))
     }
 
     /// Asks the questions about the end of a round, where the measure was `before` at the
@@ -1501,7 +1582,7 @@ impl<'p> Walk<'p, '_> {
             return;
         };
         let questions = [Question::Divisor(operation), Question::Fits(operation)];
-        if way.facts.has_conflict() {
+        if way.facts.has_conflict(&self.effort) {
             // Nothing gets here.
             for question in questions {
                 self.answers.0.entry(question).or_default();
@@ -1527,13 +1608,8 @@ impl<'p> Walk<'p, '_> {
         let (Known::Int(a, _), Known::Int(b, _)) = (lhs, rhs) else {
             return [!is_division, false];
         };
-        let is_never = |sum: Option<Sum>| {
-            sum.is_some_and(|sum| {
-                let mut facts = way.facts.clone();
-                facts.add_zero(sum);
-                facts.has_conflict()
-            })
-        };
+        let is_never =
+            |sum: Option<Sum>| sum.is_some_and(|sum| way.facts.exclude_zero(&sum, &self.effort));
         let has_divisor = !is_division || is_never(Some(b.clone()));
         if kind.bits > 64 {
             return [has_divisor, false];
@@ -1558,7 +1634,7 @@ impl<'p> Walk<'p, '_> {
             let limits = within(operand, kind).into_iter().flatten();
             limits.for_each(|limit| facts.add(limit));
         }
-        let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum));
+        let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum, &self.effort));
         let result = match (op, a.as_number(), b.as_number()) {
             (BinOp::Add, _, _) => a.plus(1, b),
             (BinOp::Sub, _, _) => a.plus(-1, b),
@@ -1621,7 +1697,8 @@ impl<'p> Walk<'p, '_> {
         let Known::Int(value, _) = &result else {
             return result;
         };
-        let facts = facts_about(&way.facts, op, &a, &b, value);
+        let proves = |sum: &Sum| way.facts.prove(sum, &self.effort);
+        let facts = facts_about(proves, op, &a, &b, value);
         facts.into_iter().for_each(|fact| way.facts.add(fact));
         result
     }
@@ -1657,11 +1734,11 @@ impl Limit {
         }
     }
 
-    fn holds(&self, end: &Way) -> bool {
+    fn holds(&self, end: &Way, effort: &Effort) -> bool {
         match end.locals.get(self.index).map(|local| &local.value) {
-            Some(Known::Int(value, _)) => {
-                self.fact(value).is_some_and(|fact| end.facts.prove(&fact))
-            }
+            Some(Known::Int(value, _)) => self
+                .fact(value)
+                .is_some_and(|fact| end.facts.prove(&fact, effort)),
             _ => false,
         }
     }
@@ -1673,15 +1750,21 @@ fn negative(sum: &Sum) -> Option<Sum> {
 }
 
 /// What is true for the result of an operation that has no sum.
-fn facts_about(known: &Facts, op: BinOp, a: &Sum, b: &Sum, value: &Sum) -> Vec<Sum> {
+fn facts_about(
+    proves: impl Fn(&Sum) -> bool,
+    op: BinOp,
+    a: &Sum,
+    b: &Sum,
+    value: &Sum,
+) -> Vec<Sum> {
     let minus = |left: &Sum, right: &Sum| left.plus(-1, right);
     let less = |left: &Sum, right: &Sum| minus(right, left)?.plus(-1, &Sum::number(1));
     let zero = Sum::number(0);
-    let is_positive = |sum: &Sum| less(&zero, sum).is_some_and(|fact| known.prove(&fact));
-    let a_from_0 = known.prove(a);
+    let is_positive = |sum: &Sum| less(&zero, sum).is_some_and(|fact| proves(&fact));
+    let a_from_0 = proves(a);
     let mut facts = Vec::new();
     match op {
-        BinOp::Mul if a_from_0 && known.prove(b) => facts.push(Some(value.clone())),
+        BinOp::Mul if a_from_0 && proves(b) => facts.push(Some(value.clone())),
         // The remainder has the sign of `a`.
         BinOp::Mod if is_positive(b) => {
             facts.push(less(value, b));
@@ -1705,7 +1788,7 @@ fn facts_about(known: &Facts, op: BinOp, a: &Sum, b: &Sum, value: &Sum) -> Vec<S
             _ if a_from_0 && is_positive(b) => {
                 facts.extend([Some(value.clone()), minus(a, value)]);
                 let is_above_1 = less(&Sum::number(1), b);
-                if is_above_1.is_some_and(|fact| known.prove(&fact)) {
+                if is_above_1.is_some_and(|fact| proves(&fact)) {
                     facts.push(value.times(2).and_then(|twice| minus(a, &twice)));
                 }
             }
@@ -1722,7 +1805,7 @@ fn facts_about(known: &Facts, op: BinOp, a: &Sum, b: &Sum, value: &Sum) -> Vec<S
         }
         BinOp::BitAnd => {
             for side in [a, b] {
-                if known.prove(side) {
+                if proves(side) {
                     facts.extend([Some(value.clone()), minus(side, value)]);
                 }
             }
@@ -1763,7 +1846,8 @@ fn compared(way: &Way, op: BinOp, lhs: &Known, rhs: &Known, truth: bool) -> Way 
     way
 }
 
-/// The ways on which `pattern` fits `value`, and those on which it does not.
+/// The ways on which a pattern without patterns in it fits `value`, and those on which it
+/// does not.
 fn fitting_ways(way: &Way, pattern: &ir::Pattern, value: &Known) -> (Vec<Way>, Vec<Way>) {
     let number = |value: IntPatternValue| {
         let value = value.to_i128()?;
@@ -1772,7 +1856,6 @@ fn fitting_ways(way: &Way, pattern: &ir::Pattern, value: &Known) -> (Vec<Way>, V
     let both = || (vec![way.clone()], vec![way.clone()]);
     match &pattern.kind {
         ir::PatternKind::Wildcard | ir::PatternKind::Var(_) => (vec![way.clone()], Vec::new()),
-        ir::PatternKind::Binding { pattern, .. } => fitting_ways(way, pattern, value),
         ir::PatternKind::Int(literal, _) => match number(*literal) {
             Some(literal) => (
                 vec![compared(way, BinOp::Eq, value, &literal, true)],
@@ -1780,20 +1863,6 @@ fn fitting_ways(way: &Way, pattern: &ir::Pattern, value: &Known) -> (Vec<Way>, V
             ),
             None => both(),
         },
-        ir::PatternKind::Or { patterns } => {
-            let mut fitting = Vec::new();
-            let mut left = vec![way.clone()];
-            for pattern in patterns {
-                let mut next = Vec::new();
-                for way in left {
-                    let (yes, no) = fitting_ways(&way, pattern, value);
-                    fitting.extend(yes);
-                    next.extend(no);
-                }
-                left = next;
-            }
-            (fitting, left)
-        }
         ir::PatternKind::Range {
             start,
             end,
@@ -1899,4 +1968,201 @@ fn changes_in_closures(block: &ir::Block, scope: &Scope, changed: &mut BTreeSet<
         each_expr(expr, &mut |expr| visit(expr, scope, changed));
     }
     each_expr_of_block(block, &mut |expr| visit(expr, scope, changed));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::{functions, walked, Answer, Question, Scope, MAX_EFFORT};
+    use crate::driver::run_frontend;
+    use crate::ir;
+    use crate::loop_clauses::condition;
+
+    /// The work for the function `f`, and whether the invariant of its last loop is proved.
+    fn work(name: &str, items: &str, body: &str) -> (usize, bool) {
+        let source = format!(
+            "{items}fn f(a: Int, b: Int) -> Int {{ {body} let mut last = 0; \
+             while last < 3 invariant last <= 3 decreases 3 - last {{ last += 1; }}; last }}\n\
+             fn two(a: Int, b: Int) -> Int {{ a + b }}\nfn main() -> Int {{ 0 }}\n"
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("test.aic");
+        std::fs::write(&file, source).expect("write source");
+        let front = run_frontend(&file).expect("frontend");
+        let errors = front.diagnostics.iter().filter(|it| it.is_error());
+        let errors = errors.map(|it| &it.message).collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{name}: {errors:#?}");
+        let scope = Scope::of_program(&front.ir);
+        let func = functions(&front.ir).find(|func| func.name == "f").unwrap();
+        let (none, no_operations) = (BTreeSet::new(), BTreeMap::new());
+        let walk = walked(&scope, func, &none, &no_operations);
+        let Some(ir::Stmt::Expr { expr, .. }) = func.body.stmts.last() else {
+            panic!("the last loop");
+        };
+        let ir::ExprKind::While { cond, .. } = &expr.kind else {
+            panic!("the last loop");
+        };
+        let invariant = condition(cond).0[0].node;
+        let questions = [Question::Start(invariant), Question::Again(invariant)];
+        let answers = questions.map(|question| walk.answers.to(question));
+        (walk.effort.done(), answers == [Answer::Yes; 2])
+    }
+
+    /// Each part of these functions has two or more ways, so all ways through `count`
+    /// parts are far too many.
+    #[test]
+    fn the_work_for_a_function_has_a_limit() {
+        let either = |k: usize| format!("(if a > {k} {{ {k} }} else {{ b }})");
+        let list = |count: usize, separator: &str, part: &dyn Fn(usize) -> String| {
+            (0..count).map(part).collect::<Vec<_>>().join(separator)
+        };
+        let nested = |count: usize, part: &dyn Fn(usize, String) -> String| {
+            (0..count).fold("0".to_string(), |inner, k| part(k, inner))
+        };
+        for count in [24, 120] {
+            let fields = list(count, ", ", &|k| format!("p{k}: Int"));
+            let clauses = |kind: &str, name: &str| {
+                list(count, " ", &|k| {
+                    format!("{kind} ({name} > -{k} || a < {k})")
+                })
+            };
+            let cases = [
+                (
+                    "a sum",
+                    String::new(),
+                    format!("let s = {};", list(count, " + ", &either)),
+                ),
+                (
+                    "a sum in a sum",
+                    String::new(),
+                    format!(
+                        "let s = {};",
+                        nested(count, &|k, s| format!("{} + ({s})", either(k)))
+                    ),
+                ),
+                (
+                    "a call in a call",
+                    String::new(),
+                    format!(
+                        "let s = {};",
+                        nested(count, &|k, s| format!("two({}, {s})", either(k)))
+                    ),
+                ),
+                (
+                    "the arguments of a call",
+                    format!("fn many({fields}) -> Int {{ p0 }}\n"),
+                    format!("let s = many({});", list(count, ", ", &either)),
+                ),
+                (
+                    "a struct",
+                    format!("struct Many {{ {fields} }}\n"),
+                    format!(
+                        "let s = Many {{ {} }};",
+                        list(count, ", ", &|k| format!("p{k}: {}", either(k)))
+                    ),
+                ),
+                (
+                    "a text",
+                    String::new(),
+                    format!(
+                        "let s = f\"{}\";",
+                        list(count, " ", &|k| format!("{{{}}}", either(k)))
+                    ),
+                ),
+                (
+                    "a block in a block",
+                    String::new(),
+                    format!(
+                        "let s = {};",
+                        nested(count, &|k, s| format!(
+                            "{{ let x{k} = {}; {s} }}",
+                            either(k)
+                        ))
+                    ),
+                ),
+                (
+                    "a match in a match",
+                    String::new(),
+                    format!(
+                        "let s = {};",
+                        nested(count, &|k, s| format!(
+                            "match (a + {k}) {{ 1 | 2 | 3 => {}, x if x > b => x, _ => {s} }}",
+                            either(k)
+                        ))
+                    ),
+                ),
+                (
+                    "ranges",
+                    String::new(),
+                    format!(
+                        "let s = match a {{ {} => 1, _ => 2 }};",
+                        list(count, " | ", &|k| format!("{}..={}", 3 * k, 3 * k + 1))
+                    ),
+                ),
+                (
+                    "a condition",
+                    String::new(),
+                    format!(
+                        "let s = {};",
+                        nested(count, &|k, s| format!(
+                            "if a > {k} && (b < {k} || a == b) {{ {s} }} else {{ b }}"
+                        ))
+                    ),
+                ),
+                (
+                    "invariants",
+                    String::new(),
+                    format!(
+                        "let mut s = 0; while s < 9 {} {{ s += 1; }};",
+                        clauses("invariant", "s")
+                    ),
+                ),
+                (
+                    "what a function promises",
+                    format!(
+                        "fn promise(a: Int) -> Int {} {} {{ 7 }}\n",
+                        clauses("requires", "a"),
+                        clauses("ensures", "result")
+                    ),
+                    "let s = promise(1) + promise(2);".to_string(),
+                ),
+                (
+                    "a loop in a loop",
+                    String::new(),
+                    format!(
+                        "let mut s = 0; {}",
+                        nested(count / 2, &|k, inner| format!(
+                            "for i{k} in 0..a {{ if i{k} > s {{ s = i{k}; }}; {inner}; }}"
+                        )) + ";"
+                    ),
+                ),
+                (
+                    "a function in a function",
+                    (0..5).fold(
+                        format!(
+                            "fn f0(x: Int) -> Int {{ {} }}\n",
+                            either(0).replace(['a', 'b'], "x")
+                        ),
+                        |text, k| {
+                            let call = |_| format!("f{k}(x)");
+                            format!(
+                                "{text}fn f{}(x: Int) -> Int {{ {} }}\n",
+                                k + 1,
+                                list(count, " + ", &call)
+                            )
+                        },
+                    ),
+                    "let s = f5(a);".to_string(),
+                ),
+            ];
+            for (name, items, body) in cases {
+                let (work, is_proved) = work(name, &items, &body);
+                println!("{count} {name}: {work}");
+                assert!(work < 2 * MAX_EFFORT, "{count} {name}: {work}");
+                // With too many ways, a clause can stay a check.
+                assert!(is_proved || count > 24, "{count} {name}: {work}");
+            }
+        }
+    }
 }

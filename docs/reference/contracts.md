@@ -244,6 +244,7 @@ error[E4013]: the measure `n - i` does not get smaller in this loop
 - After the first pass, the compiler knows about a name that the loop changes only what the invariants say, and simple limits that it finds itself: `i` that starts at 0 and only grows is 0 or more.
 - A clause that can panic is never proved. `decreases 10 - i` needs a lower limit for `i`, because `10 - i` does not fit into an `Int` for each `i`. Add `invariant i >= 0`, or a `requires` clause.
 - What needs a product of two names, a value from a vector or the result of a longer function stays a check at run time, with the note `E4003`. `aic check --solver` proves more of them.
+- The work for the proofs of one function has a limit. It counts steps and no time, so a program has the same proofs on each computer. A function gets there only with very many conditions inside of each other; its clauses can stay checks.
 
 A `total` function can have `while` loops and recursion when the compiler proves their measures. See [Total functions](./effects.md#total-functions).
 

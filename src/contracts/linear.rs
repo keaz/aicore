@@ -3,34 +3,76 @@
 //! Each fact says that a sum is at least 0. [`Facts::has_conflict`] combines facts
 //! until one is about no name and wrong, such as `-1 >= 0`. The numbers here have no
 //! limits, so a fact about an `Int` holds whatever its type is. A calculation that is
-//! too large gives no answer, which means "not proved".
+//! too large gives no answer, which means "not proved". The same is true when the
+//! [`Effort`] is used up.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A number that no program can change: the value of a name at one moment.
 pub(super) type Atom = u32;
 
 /// So many facts at a time are enough for the loops that people write.
 const MAX_FACTS: usize = 300;
+/// An atom that no value has.
+const WHOLE: Atom = Atom::MAX;
+
+/// The work for one function. It counts sums and expressions and no time, so a program
+/// gets the same answers on each computer.
+#[derive(Debug)]
+pub(super) struct Effort {
+    most: usize,
+    done: Cell<usize>,
+}
+
+impl Effort {
+    pub(super) fn new(most: usize) -> Self {
+        Self {
+            most,
+            done: Cell::new(0),
+        }
+    }
+
+    /// Whether there was enough left for `work`.
+    pub(super) fn spend(&self, work: usize) -> bool {
+        self.done.set(self.done.get().saturating_add(work));
+        !self.is_used_up()
+    }
+
+    /// Whether less than half is left.
+    pub(super) fn is_low(&self) -> bool {
+        self.done.get() > self.most / 2
+    }
+
+    pub(super) fn is_used_up(&self) -> bool {
+        self.done.get() > self.most
+    }
+
+    #[cfg(test)]
+    pub(super) fn done(&self) -> usize {
+        self.done.get()
+    }
+}
 
 /// The sum of a number and of atoms, each with its factor.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub(super) struct Sum {
-    factors: BTreeMap<Atom, i128>,
+    /// In the order of the atoms, without a factor 0.
+    factors: Vec<(Atom, i128)>,
     number: i128,
 }
 
 impl Sum {
     pub(super) fn number(number: i128) -> Self {
         Self {
-            factors: BTreeMap::new(),
+            factors: Vec::new(),
             number,
         }
     }
 
     pub(super) fn atom(atom: Atom) -> Self {
         Self {
-            factors: BTreeMap::from([(atom, 1)]),
+            factors: vec![(atom, 1)],
             number: 0,
         }
     }
@@ -41,40 +83,54 @@ impl Sum {
     }
 
     pub(super) fn atoms(&self) -> impl Iterator<Item = Atom> + '_ {
-        self.factors.keys().copied()
+        self.factors.iter().map(|(atom, _)| *atom)
+    }
+
+    fn factor_of(&self, atom: Atom) -> i128 {
+        let index = self.factors.binary_search_by_key(&atom, |(atom, _)| *atom);
+        index.map_or(0, |index| self.factors[index].1)
     }
 
     /// `self + factor * other`.
     pub(super) fn plus(&self, factor: i128, other: &Sum) -> Option<Sum> {
-        let mut sum = self.clone();
-        sum.number = sum.number.checked_add(factor.checked_mul(other.number)?)?;
+        let number = self.number.checked_add(factor.checked_mul(other.number)?)?;
+        let mut factors = Vec::with_capacity(self.factors.len() + other.factors.len());
+        let mut own = self.factors.iter().copied().peekable();
         for (atom, times) in &other.factors {
-            let known = sum.factors.entry(*atom).or_insert(0);
-            *known = known.checked_add(factor.checked_mul(*times)?)?;
-            if *known == 0 {
-                sum.factors.remove(atom);
+            while let Some(before) = own.next_if(|(known, _)| known < atom) {
+                factors.push(before);
+            }
+            let known = own.next_if(|(known, _)| known == atom);
+            let known = known.map_or(0, |(_, times)| times);
+            let sum = known.checked_add(factor.checked_mul(*times)?)?;
+            if sum != 0 {
+                factors.push((*atom, sum));
             }
         }
-        Some(sum)
+        factors.extend(own);
+        Some(Sum { factors, number })
     }
 
     pub(super) fn times(&self, factor: i128) -> Option<Sum> {
         Sum::default().plus(factor, self)
     }
 
-    /// The fact with the smallest factors that says the same about whole numbers.
-    fn reduced(mut self) -> Sum {
-        let divisor = self.factors.values().fold(0u128, |divisor, factor| {
+    /// The largest number that divides all factors, and 0 without a factor.
+    fn divisor(&self) -> Option<i128> {
+        let factors = self.factors.iter();
+        let divisor = factors.fold(0u128, |divisor, (_, factor)| {
             greatest_common_divisor(divisor, factor.unsigned_abs())
         });
-        match i128::try_from(divisor) {
-            Ok(divisor) if divisor > 1 => {
-                self.factors.values_mut().for_each(|it| *it /= divisor);
-                self.number = self.number.div_euclid(divisor);
-                self
-            }
-            _ => self,
+        i128::try_from(divisor).ok()
+    }
+
+    /// The fact with the smallest factors that says the same about whole numbers.
+    fn reduced(mut self) -> Sum {
+        if let Some(divisor) = self.divisor().filter(|divisor| *divisor > 1) {
+            self.factors.iter_mut().for_each(|(_, it)| *it /= divisor);
+            self.number = self.number.div_euclid(divisor);
         }
+        self
     }
 }
 
@@ -123,128 +179,245 @@ impl Facts {
 
     /// `atoms`, and all atoms that a chain of facts connects with them.
     pub(super) fn connected(&self, atoms: impl IntoIterator<Item = Atom>) -> BTreeSet<Atom> {
-        let mut connected = atoms.into_iter().collect::<BTreeSet<_>>();
-        loop {
-            let before = connected.len();
-            for fact in self.at_least_zero.iter().chain(&self.not_zero) {
-                if fact.atoms().any(|atom| connected.contains(&atom)) {
-                    connected.extend(fact.atoms());
-                }
-            }
-            if connected.len() == before {
-                return connected;
+        let mut with_atom = BTreeMap::<Atom, Vec<&Sum>>::new();
+        for fact in self.at_least_zero.iter().chain(&self.not_zero) {
+            for atom in fact.atoms() {
+                with_atom.entry(atom).or_default().push(fact);
             }
         }
+        let mut connected = BTreeSet::new();
+        let mut open = atoms.into_iter().collect::<Vec<_>>();
+        while let Some(atom) = open.pop() {
+            if connected.insert(atom) {
+                let facts = with_atom.remove(&atom).unwrap_or_default();
+                open.extend(facts.into_iter().flat_map(Sum::atoms));
+            }
+        }
+        connected
     }
 
     /// Whether `sum >= 0` follows from the facts.
-    pub(super) fn prove(&self, sum: &Sum) -> bool {
+    pub(super) fn prove(&self, sum: &Sum, effort: &Effort) -> bool {
         // The opposite is `-sum - 1 >= 0`.
         let opposite = sum.times(-1).and_then(|sum| sum.plus(-1, &Sum::number(1)));
-        opposite.is_some_and(|opposite| {
-            let mut facts = self.clone();
-            facts.at_least_zero.insert(opposite.reduced());
-            facts.has_conflict()
-        })
+        opposite.is_some_and(|opposite| self.excludes([opposite], effort))
+    }
+
+    /// Whether `sum == 0` is not possible.
+    pub(super) fn exclude_zero(&self, sum: &Sum, effort: &Effort) -> bool {
+        let negated = sum.times(-1);
+        negated.is_some_and(|negated| self.excludes([sum.clone(), negated], effort))
+    }
+
+    /// Whether the facts are not possible together with `more`, sums that are at least 0.
+    fn excludes<const N: usize>(&self, more: [Sum; N], effort: &Effort) -> bool {
+        let mut at_least_zero = self.at_least_zero.iter().cloned().collect::<Vec<_>>();
+        at_least_zero.extend(more.map(Sum::reduced));
+        is_impossible(at_least_zero, &self.not_zero, effort)
     }
 
     /// Whether no numbers fulfill the facts. `false` can also mean that the answer is
     /// not known.
-    pub(super) fn has_conflict(&self) -> bool {
-        let mut facts = self.at_least_zero.clone();
-        let mut not_zero = self.not_zero.iter().collect::<Vec<_>>();
-        // `a != 0` says something as soon as one of the sides is known.
-        loop {
-            if is_impossible(&facts) {
+    pub(super) fn has_conflict(&self, effort: &Effort) -> bool {
+        self.excludes([], effort)
+    }
+}
+
+/// Whether no numbers make all of `facts` at least 0 and none of `not_zero` 0.
+fn is_impossible(mut facts: Vec<Sum>, not_zero: &BTreeSet<Sum>, effort: &Effort) -> bool {
+    if !effort.spend(not_zero.len()) {
+        return false;
+    }
+    // The sums without their number, and the values that they do not have.
+    let mut excluded = BTreeMap::<Sum, BTreeSet<i128>>::new();
+    for sum in not_zero {
+        let is_negative = sum.factors.first().is_some_and(|(_, factor)| *factor < 0);
+        let sum = if is_negative {
+            sum.times(-1)
+        } else {
+            Some(sum.clone())
+        };
+        let Some((mut sum, divisor)) = sum.and_then(|sum| sum.divisor().map(|it| (sum, it))) else {
+            continue;
+        };
+        if divisor == 0 {
+            if sum.number == 0 {
                 return true;
             }
-            let before = not_zero.len();
-            not_zero.retain(|sum| {
-                let one = Sum::number(1);
-                let (Some(above), Some(below)) = (
-                    sum.plus(-1, &one),
-                    sum.times(-1).and_then(|sum| sum.plus(-1, &one)),
-                ) else {
-                    return false;
-                };
-                let excludes = |side: &Sum| {
-                    let mut facts = facts.clone();
-                    facts.insert(side.clone().reduced());
-                    is_impossible(&facts)
-                };
-                match (excludes(&above), excludes(&below)) {
-                    (false, false) => return true,
-                    (true, _) => facts.insert(below.reduced()),
-                    (false, true) => facts.insert(above.reduced()),
-                };
-                false
-            });
-            if not_zero.len() == before {
-                return false;
-            }
+            continue;
+        }
+        // `2 * a + 1` is never 0.
+        if sum.number % divisor != 0 {
+            continue;
+        }
+        let Some(value) = (sum.number / divisor).checked_neg() else {
+            continue;
+        };
+        sum.number = 0;
+        excluded.entry(sum.reduced()).or_default().insert(value);
+    }
+    if excluded.is_empty() {
+        return matches!(limits(&facts, None, effort), Limits::Impossible);
+    }
+    // `a != 0` says something as soon as 0 is the smallest or the largest value of `a`.
+    loop {
+        let before = facts.len();
+        for (sum, values) in &excluded {
+            let (lowest, highest) = match limits(&facts, Some(sum), effort) {
+                Limits::Impossible => return true,
+                Limits::Unknown => return false,
+                Limits::Between(lowest, highest) => (lowest, highest),
+            };
+            let next = |limit: Option<i128>, step: i128| {
+                let mut value = limit?;
+                while values.contains(&value) {
+                    value = value.checked_add(step)?;
+                }
+                (Some(value) != limit).then_some(value)
+            };
+            let above = next(lowest, 1).and_then(|it| sum.plus(-1, &Sum::number(it)));
+            let below = next(highest, -1).and_then(|it| Sum::number(it).plus(-1, sum));
+            facts.extend(above.into_iter().chain(below));
+        }
+        if facts.len() == before {
+            return false;
         }
     }
 }
 
-/// Removes one atom after the other: a fact with `a` and one with `-a` give one
-/// without it. What is left at the end are facts about numbers.
-fn is_impossible(facts: &BTreeSet<Sum>) -> bool {
-    // Only the lowest number counts among facts with the same factors.
-    let mut known = BTreeMap::new();
-    let add = |known: &mut BTreeMap<BTreeMap<Atom, i128>, i128>, sum: Sum| {
-        let sum = sum.reduced();
-        let number = known.entry(sum.factors).or_insert(sum.number);
-        *number = sum.number.min(*number);
-    };
-    facts.iter().for_each(|sum| add(&mut known, sum.clone()));
-    loop {
-        if known.get(&BTreeMap::new()).is_some_and(|it| *it < 0) {
-            return true;
-        }
-        let mut uses = BTreeMap::<Atom, (usize, usize)>::new();
-        for factors in known.keys() {
-            for (atom, factor) in factors {
-                let (above, below) = uses.entry(*atom).or_default();
-                match *factor > 0 {
-                    true => *above += 1,
-                    false => *below += 1,
-                }
-            }
-        }
-        let cheapest = uses
-            .into_iter()
-            .min_by_key(|(_, (above, below))| above * below);
-        let Some((atom, _)) = cheapest else {
-            return false;
+/// What facts say about the values of a sum.
+enum Limits {
+    /// No numbers fulfill the facts.
+    Impossible,
+    Unknown,
+    /// The smallest and the largest value, if there are such limits.
+    Between(Option<i128>, Option<i128>),
+}
+
+/// The limits of `sum`. Removes one atom after the other: a fact with `a` and one with
+/// `-a` give one without it. What is left at the end are facts about numbers, and about
+/// `sum`.
+fn limits(facts: &[Sum], sum: Option<&Sum>, effort: &Effort) -> Limits {
+    if !effort.spend(facts.len()) {
+        return Limits::Unknown;
+    }
+    let mut open = OpenFacts::default();
+    for fact in facts {
+        open.add(fact.clone());
+    }
+    if let Some(sum) = sum {
+        // `WHOLE - sum == 0`
+        let is_sum = Sum::atom(WHOLE).plus(-1, sum);
+        let negated = is_sum.as_ref().and_then(|it| it.times(-1));
+        let (Some(is_sum), Some(negated)) = (is_sum, negated) else {
+            return Limits::Unknown;
         };
-        let (with, without): (Vec<_>, Vec<_>) = known
-            .into_iter()
-            .map(|(factors, number)| Sum { factors, number })
-            .partition(|sum| sum.factors.contains_key(&atom));
-        known = BTreeMap::new();
-        without.into_iter().for_each(|sum| add(&mut known, sum));
-        let (above, below): (Vec<_>, Vec<_>) =
-            with.into_iter().partition(|sum| sum.factors[&atom] > 0);
+        open.add(is_sum);
+        open.add(negated);
+    }
+    loop {
+        if open.is_impossible {
+            return Limits::Impossible;
+        }
+        let uses = open.uses.iter().filter(|(atom, _)| **atom != WHOLE);
+        let cheapest = uses.min_by_key(|(_, uses)| uses.above * uses.below);
+        let Some(atom) = cheapest.map(|(atom, _)| *atom) else {
+            break;
+        };
+        let (above, below) = open.take(atom);
+        if !effort.spend(1 + above.len() * below.len()) {
+            return Limits::Unknown;
+        }
         for above in &above {
             for below in &below {
-                let factor = below.factors[&atom].checked_neg();
+                let factor = below.factor_of(atom).checked_neg();
                 let sum = factor.and_then(|factor| above.times(factor));
-                let sum = sum.and_then(|sum| sum.plus(above.factors[&atom], below));
+                let sum = sum.and_then(|sum| sum.plus(above.factor_of(atom), below));
                 let Some(sum) = sum else {
-                    return false;
+                    return Limits::Unknown;
                 };
-                add(&mut known, sum);
+                open.add(sum);
             }
         }
-        if known.len() > MAX_FACTS {
-            return false;
+        if open.numbers.len() > MAX_FACTS {
+            return Limits::Unknown;
         }
+    }
+    // Only facts about `WHOLE` are left, with the factors 1 and -1.
+    let limit = |factor| open.numbers.get(&vec![(WHOLE, factor)]).copied();
+    match (limit(1).and_then(i128::checked_neg), limit(-1)) {
+        (Some(lowest), Some(highest)) if lowest > highest => Limits::Impossible,
+        (lowest, highest) => Limits::Between(lowest, highest),
+    }
+}
+
+/// Facts that lose one atom after the other.
+#[derive(Default)]
+struct OpenFacts {
+    /// The factors of each fact, and its number. Only the lowest number counts among facts
+    /// with the same factors.
+    numbers: HashMap<Vec<(Atom, i128)>, i128>,
+    uses: BTreeMap<Atom, Uses>,
+    is_impossible: bool,
+}
+
+#[derive(Default)]
+struct Uses {
+    /// How many facts have the atom with a positive factor.
+    above: usize,
+    below: usize,
+    /// The factors of the facts that had the atom when they came.
+    facts: Vec<Vec<(Atom, i128)>>,
+}
+
+impl OpenFacts {
+    fn add(&mut self, sum: Sum) {
+        let sum = sum.reduced();
+        if sum.factors.is_empty() {
+            self.is_impossible |= sum.number < 0;
+            return;
+        }
+        if let Some(number) = self.numbers.get_mut(&sum.factors) {
+            *number = sum.number.min(*number);
+            return;
+        }
+        for (atom, factor) in &sum.factors {
+            let uses = self.uses.entry(*atom).or_default();
+            match *factor > 0 {
+                true => uses.above += 1,
+                false => uses.below += 1,
+            }
+            uses.facts.push(sum.factors.clone());
+        }
+        self.numbers.insert(sum.factors, sum.number);
+    }
+
+    /// Removes the facts with `atom`. Gives those with a positive factor, and the others.
+    fn take(&mut self, atom: Atom) -> (Vec<Sum>, Vec<Sum>) {
+        let uses = self.uses.remove(&atom).unwrap_or_default();
+        let mut taken = Vec::new();
+        for factors in uses.facts {
+            // Another atom may have taken the fact away.
+            let Some(number) = self.numbers.remove(&factors) else {
+                continue;
+            };
+            for (other, factor) in &factors {
+                if let Some(uses) = self.uses.get_mut(other) {
+                    match *factor > 0 {
+                        true => uses.above -= 1,
+                        false => uses.below -= 1,
+                    }
+                }
+            }
+            taken.push(Sum { factors, number });
+        }
+        taken.into_iter().partition(|sum| sum.factor_of(atom) > 0)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Facts, Sum};
+    use super::{Effort, Facts, Sum};
 
     /// `a * x0 + b * x1 + c`.
     fn sum(a: i128, b: i128, c: i128) -> Sum {
@@ -253,34 +426,38 @@ mod tests {
         with_y.plus(1, &Sum::number(c)).expect("c")
     }
 
+    fn effort() -> Effort {
+        Effort::new(10_000)
+    }
+
     #[test]
     fn combines_facts() {
         let mut facts = Facts::default();
         facts.add(sum(-1, 1, -1)); // x < y
         facts.add(sum(1, 0, 0)); // x >= 0
-        assert!(facts.prove(&sum(0, 1, -1)), "y >= 1");
-        assert!(!facts.prove(&sum(0, 1, -2)), "y >= 2");
-        assert!(!facts.has_conflict());
+        assert!(facts.prove(&sum(0, 1, -1), &effort()), "y >= 1");
+        assert!(!facts.prove(&sum(0, 1, -2), &effort()), "y >= 2");
+        assert!(!facts.has_conflict(&effort()));
         facts.add(sum(0, -1, 0)); // y <= 0
-        assert!(facts.has_conflict());
+        assert!(facts.has_conflict(&effort()));
     }
 
     #[test]
     fn knows_that_numbers_are_whole() {
         let mut facts = Facts::default();
         facts.add(sum(2, 0, -1)); // 2 * x >= 1
-        assert!(facts.prove(&sum(1, 0, -1)), "x >= 1");
+        assert!(facts.prove(&sum(1, 0, -1), &effort()), "x >= 1");
     }
 
     #[test]
     fn uses_an_inequality_when_one_side_is_known() {
         let mut facts = Facts::default();
         facts.add_not_zero(sum(1, 0, 0)); // x != 0
-        assert!(!facts.prove(&sum(1, 0, -1)));
+        assert!(!facts.prove(&sum(1, 0, -1), &effort()));
         facts.add(sum(1, 0, 0)); // x >= 0
-        assert!(facts.prove(&sum(1, 0, -1)), "x >= 1");
+        assert!(facts.prove(&sum(1, 0, -1), &effort()), "x >= 1");
         facts.add_zero(sum(1, 0, 0));
-        assert!(facts.has_conflict());
+        assert!(facts.has_conflict(&effort()));
     }
 
     #[test]
@@ -288,7 +465,7 @@ mod tests {
         let mut facts = Facts::default();
         facts.add(sum(i128::MAX, 1, 0));
         facts.add(sum(-(i128::MAX - 1), 1, i128::MIN));
-        assert!(!facts.prove(&sum(0, 1, 0)));
+        assert!(!facts.prove(&sum(0, 1, 0), &effort()));
         assert_eq!(Sum::number(i128::MAX).plus(1, &Sum::number(1)), None);
     }
 
@@ -300,7 +477,7 @@ mod tests {
         let mut right = Facts::default();
         right.add(sum(1, 0, 0));
         let both = left.common(&right);
-        assert!(both.prove(&sum(1, 0, 0)));
-        assert!(!both.prove(&sum(0, 1, 0)));
+        assert!(both.prove(&sum(1, 0, 0), &effort()));
+        assert!(!both.prove(&sum(0, 1, 0), &effort()));
     }
 }
