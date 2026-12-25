@@ -798,20 +798,24 @@ impl<'a> Generator<'a> {
         let mut name_counts: BTreeMap<String, usize> = BTreeMap::new();
         for item in &self.program.items {
             if let ir::Item::Function(func) = item {
-                self.collect_function_sig_item(
-                    func,
-                    &mut function_items_by_symbol,
-                    &mut function_items_by_name,
-                    &mut name_counts,
-                );
-            } else if let ir::Item::Impl(impl_def) = item {
-                for method in &impl_def.methods {
-                    self.collect_function_sig_item(
-                        method,
+                self.with_file_of(func.symbol, |gen| {
+                    gen.collect_function_sig_item(
+                        func,
                         &mut function_items_by_symbol,
                         &mut function_items_by_name,
                         &mut name_counts,
                     );
+                });
+            } else if let ir::Item::Impl(impl_def) = item {
+                for method in &impl_def.methods {
+                    self.with_file_of(method.symbol, |gen| {
+                        gen.collect_function_sig_item(
+                            method,
+                            &mut function_items_by_symbol,
+                            &mut function_items_by_name,
+                            &mut name_counts,
+                        );
+                    });
                 }
             }
         }
@@ -852,75 +856,7 @@ impl<'a> Generator<'a> {
             let Some(func) = func else {
                 continue;
             };
-            let _module_guard = self.type_module_guard_for_symbol(func.symbol);
-            if func.generics.len() != inst.type_args.len() {
-                self.diagnostics.push(Diagnostic::error(
-                    "E5019",
-                    format!(
-                        "generic arity mismatch for function '{}': expected {}, found {}",
-                        func.name,
-                        func.generics.len(),
-                        inst.type_args.len()
-                    ),
-                    self.file,
-                    func.span,
-                ));
-                continue;
-            }
-
-            let bindings = func
-                .generics
-                .iter()
-                .zip(inst.type_args.iter())
-                .map(|(generic, arg)| (generic.name.clone(), arg.clone()))
-                .collect::<BTreeMap<_, _>>();
-
-            let params = func
-                .params
-                .iter()
-                .map(|param| {
-                    let raw = self
-                        .type_map
-                        .get(&param.ty)
-                        .cloned()
-                        .unwrap_or_else(|| "<?>".to_string());
-                    let concrete = substitute_type_vars(&raw, &bindings);
-                    self.parse_type_repr(&concrete, param.span)
-                })
-                .collect::<Option<Vec<_>>>();
-            let ret = {
-                let raw = self
-                    .type_map
-                    .get(&func.ret_type)
-                    .cloned()
-                    .unwrap_or_else(|| "<?>".to_string());
-                let concrete = substitute_type_vars(&raw, &bindings);
-                self.parse_type_repr(&concrete, func.span)
-            };
-            let (Some(params), Some(mut ret)) = (params, ret) else {
-                continue;
-            };
-            if func.is_async {
-                ret = LType::Async(Box::new(ret));
-            }
-
-            let instance = GenericFnInstance {
-                symbol: func.symbol,
-                mangled: inst.mangled.clone(),
-                params,
-                ret,
-                bindings,
-            };
-            self.generic_fn_instances
-                .entry(func.name.clone())
-                .or_default()
-                .push(instance.clone());
-            if let Some(symbol) = inst.symbol {
-                self.generic_fn_instances_by_symbol
-                    .entry(symbol)
-                    .or_default()
-                    .push(instance);
-            }
+            self.with_file_of(func.symbol, |gen| gen.collect_instance(func, inst));
         }
         for instances in self.generic_fn_instances.values_mut() {
             instances.sort_by(|a, b| a.mangled.cmp(&b.mangled));
@@ -1003,6 +939,79 @@ impl<'a> Generator<'a> {
                 ret: LType::Unit,
             },
         );
+    }
+
+    /// Adds the instance `inst` of the generic function `func`, which the checker chose.
+    fn collect_instance(&mut self, func: &ir::Function, inst: &ir::GenericInstantiation) {
+        let _module_guard = self.type_module_guard_for_symbol(func.symbol);
+        if func.generics.len() != inst.type_args.len() {
+            self.diagnostics.push(Diagnostic::error(
+                "E5019",
+                format!(
+                    "generic arity mismatch for function '{}': expected {}, found {}",
+                    func.name,
+                    func.generics.len(),
+                    inst.type_args.len()
+                ),
+                self.file,
+                func.span,
+            ));
+            return;
+        }
+
+        let bindings = func
+            .generics
+            .iter()
+            .zip(inst.type_args.iter())
+            .map(|(generic, arg)| (generic.name.clone(), arg.clone()))
+            .collect::<BTreeMap<_, _>>();
+
+        let params = func
+            .params
+            .iter()
+            .map(|param| {
+                let raw = self
+                    .type_map
+                    .get(&param.ty)
+                    .cloned()
+                    .unwrap_or_else(|| "<?>".to_string());
+                let concrete = substitute_type_vars(&raw, &bindings);
+                self.parse_type_repr(&concrete, param.span)
+            })
+            .collect::<Option<Vec<_>>>();
+        let ret = {
+            let raw = self
+                .type_map
+                .get(&func.ret_type)
+                .cloned()
+                .unwrap_or_else(|| "<?>".to_string());
+            let concrete = substitute_type_vars(&raw, &bindings);
+            self.parse_type_repr(&concrete, func.span)
+        };
+        let (Some(params), Some(mut ret)) = (params, ret) else {
+            return;
+        };
+        if func.is_async {
+            ret = LType::Async(Box::new(ret));
+        }
+
+        let instance = GenericFnInstance {
+            symbol: func.symbol,
+            mangled: inst.mangled.clone(),
+            params,
+            ret,
+            bindings,
+        };
+        self.generic_fn_instances
+            .entry(func.name.clone())
+            .or_default()
+            .push(instance.clone());
+        if let Some(symbol) = inst.symbol {
+            self.generic_fn_instances_by_symbol
+                .entry(symbol)
+                .or_default()
+                .push(instance);
+        }
     }
 
     pub(super) fn collect_function_sig_item<'b>(
@@ -1126,187 +1135,189 @@ impl<'a> Generator<'a> {
             let ir::Item::Function(func) = item else {
                 continue;
             };
-            if !func.is_extern {
-                continue;
+            if func.is_extern {
+                self.with_file_of(func.symbol, |gen| gen.gen_extern_wrapper(func));
             }
+        }
+    }
 
-            let Some(sig) = self.function_signature(func) else {
-                continue;
-            };
-            if !sig.is_extern {
-                continue;
-            }
-            let abi = sig.extern_abi.clone().unwrap_or_else(|| "<?>".to_string());
-            if abi != "C" {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "E5024",
-                        format!(
-                            "backend only supports extern \"C\"; function '{}' uses extern \"{}\"",
-                            func.name, abi
-                        ),
-                        self.file,
-                        func.span,
-                    )
-                    .with_help("change the declaration to `extern \"C\" fn ...;`"),
-                );
-                continue;
-            }
-
-            let Some(raw_symbol) = sig.extern_symbol.clone() else {
-                self.diagnostics.push(Diagnostic::error(
+    fn gen_extern_wrapper(&mut self, func: &ir::Function) {
+        let Some(sig) = self.function_signature(func) else {
+            return;
+        };
+        if !sig.is_extern {
+            return;
+        }
+        let abi = sig.extern_abi.clone().unwrap_or_else(|| "<?>".to_string());
+        if abi != "C" {
+            self.diagnostics.push(
+                Diagnostic::error(
                     "E5024",
                     format!(
-                        "extern function '{}' is missing a native symbol name",
-                        func.name
+                        "backend only supports extern \"C\"; function '{}' uses extern \"{}\"",
+                        func.name, abi
                     ),
                     self.file,
                     func.span,
-                ));
-                continue;
-            };
+                )
+                .with_help("change the declaration to `extern \"C\" fn ...;`"),
+            );
+            return;
+        }
 
-            // A `()` parameter carries no data: the C function declares no
-            // parameter for it and the wrapper does not pass it.
-            let raw_params = sig
-                .params
-                .iter()
-                .flat_map(|ty| match ty {
-                    LType::String => vec!["i8*".to_string(), "i64".to_string(), "i64".to_string()],
-                    LType::Unit => Vec::new(),
-                    _ => vec![llvm_type(ty)],
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            if sig.ret == LType::String {
-                self.extern_decls.insert(format!(
-                    "declare void @{}({}* sret({}){})",
-                    raw_symbol,
-                    llvm_type(&sig.ret),
-                    llvm_type(&sig.ret),
-                    if raw_params.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", {}", raw_params)
-                    }
-                ));
-            } else {
-                self.extern_decls.insert(format!(
-                    "declare {} @{}({})",
-                    llvm_type(&sig.ret),
-                    raw_symbol,
-                    raw_params
-                ));
-            }
-
-            let wrapper_name = self.llvm_name_for_function(func);
-            let wrapper_params = sig
-                .params
-                .iter()
-                .enumerate()
-                .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.out.push(format!(
-                "define {} @{}({}) {{",
-                llvm_type(&sig.ret),
-                wrapper_name,
-                wrapper_params
+        let Some(raw_symbol) = sig.extern_symbol.clone() else {
+            self.diagnostics.push(Diagnostic::error(
+                "E5024",
+                format!(
+                    "extern function '{}' is missing a native symbol name",
+                    func.name
+                ),
+                self.file,
+                func.span,
             ));
-            self.out.push("entry:".to_string());
-            let mut call_args = Vec::new();
-            for (idx, ty) in sig.params.iter().enumerate() {
-                if *ty == LType::String {
-                    let ptr = self.new_temp();
-                    let len = self.new_temp();
-                    let cap = self.new_temp();
-                    self.out.push(format!(
-                        "  {} = extractvalue {} %arg{}, 0",
-                        ptr,
-                        llvm_type(ty),
-                        idx
-                    ));
-                    self.out.push(format!(
-                        "  {} = extractvalue {} %arg{}, 1",
-                        len,
-                        llvm_type(ty),
-                        idx
-                    ));
-                    self.out.push(format!(
-                        "  {} = extractvalue {} %arg{}, 2",
-                        cap,
-                        llvm_type(ty),
-                        idx
-                    ));
-                    call_args.push(format!("i8* {}", ptr));
-                    call_args.push(format!("i64 {}", len));
-                    call_args.push(format!("i64 {}", cap));
-                } else if *ty != LType::Unit {
-                    call_args.push(format!("{} %arg{}", llvm_type(ty), idx));
+            return;
+        };
+
+        // A `()` parameter carries no data: the C function declares no
+        // parameter for it and the wrapper does not pass it.
+        let raw_params = sig
+            .params
+            .iter()
+            .flat_map(|ty| match ty {
+                LType::String => vec!["i8*".to_string(), "i64".to_string(), "i64".to_string()],
+                LType::Unit => Vec::new(),
+                _ => vec![llvm_type(ty)],
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        if sig.ret == LType::String {
+            self.extern_decls.insert(format!(
+                "declare void @{}({}* sret({}){})",
+                raw_symbol,
+                llvm_type(&sig.ret),
+                llvm_type(&sig.ret),
+                if raw_params.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", raw_params)
                 }
-            }
-            let call_args = call_args.join(", ");
-            if sig.ret == LType::Unit {
-                self.out
-                    .push(format!("  call void @{}({})", raw_symbol, call_args));
-                self.out.push("  ret void".to_string());
-            } else if sig.ret == LType::String {
-                let raw_slot = self.new_temp();
-                self.out
-                    .push(format!("  {} = alloca {}", raw_slot, llvm_type(&sig.ret)));
-                self.out.push(format!(
-                    "  call void @{}({}* sret({}) {}{})",
-                    raw_symbol,
-                    llvm_type(&sig.ret),
-                    llvm_type(&sig.ret),
-                    raw_slot,
-                    if call_args.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", {}", call_args)
-                    }
-                ));
-                let raw_loaded = self.new_temp();
-                self.out.push(format!(
-                    "  {} = load {}, {}* {}",
-                    raw_loaded,
-                    llvm_type(&sig.ret),
-                    llvm_type(&sig.ret),
-                    raw_slot
-                ));
-                // C keeps the storage it returned: the caller gets a copy in a
-                // counted block of its own.
-                self.extern_decls
-                    .insert("declare i8* @aic_rt_string_clone(i8*, i64)".to_string());
-                let string_ty = llvm_type(&sig.ret);
+            ));
+        } else {
+            self.extern_decls.insert(format!(
+                "declare {} @{}({})",
+                llvm_type(&sig.ret),
+                raw_symbol,
+                raw_params
+            ));
+        }
+
+        let wrapper_name = self.llvm_name_for_function(func);
+        let wrapper_params = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(idx, ty)| format!("{} %arg{}", llvm_slot_type(ty), idx))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.out.push(format!(
+            "define {} @{}({}) {{",
+            llvm_type(&sig.ret),
+            wrapper_name,
+            wrapper_params
+        ));
+        self.out.push("entry:".to_string());
+        let mut call_args = Vec::new();
+        for (idx, ty) in sig.params.iter().enumerate() {
+            if *ty == LType::String {
                 let ptr = self.new_temp();
                 let len = self.new_temp();
-                let copy = self.new_temp();
-                let with_ptr = self.new_temp();
-                let owned = self.new_temp();
-                self.out.extend([
-                    format!("  {ptr} = extractvalue {string_ty} {raw_loaded}, 0"),
-                    format!("  {len} = extractvalue {string_ty} {raw_loaded}, 1"),
-                    format!("  {copy} = call i8* @aic_rt_string_clone(i8* {ptr}, i64 {len})"),
-                    format!("  {with_ptr} = insertvalue {string_ty} {raw_loaded}, i8* {copy}, 0"),
-                    format!("  {owned} = insertvalue {string_ty} {with_ptr}, i64 {len}, 2"),
-                    format!("  ret {string_ty} {owned}"),
-                ]);
-            } else {
-                let out = self.new_temp();
+                let cap = self.new_temp();
                 self.out.push(format!(
-                    "  {} = call {} @{}({})",
-                    out,
-                    llvm_type(&sig.ret),
-                    raw_symbol,
-                    call_args
+                    "  {} = extractvalue {} %arg{}, 0",
+                    ptr,
+                    llvm_type(ty),
+                    idx
                 ));
-                self.out
-                    .push(format!("  ret {} {}", llvm_type(&sig.ret), out));
+                self.out.push(format!(
+                    "  {} = extractvalue {} %arg{}, 1",
+                    len,
+                    llvm_type(ty),
+                    idx
+                ));
+                self.out.push(format!(
+                    "  {} = extractvalue {} %arg{}, 2",
+                    cap,
+                    llvm_type(ty),
+                    idx
+                ));
+                call_args.push(format!("i8* {}", ptr));
+                call_args.push(format!("i64 {}", len));
+                call_args.push(format!("i64 {}", cap));
+            } else if *ty != LType::Unit {
+                call_args.push(format!("{} %arg{}", llvm_type(ty), idx));
             }
-            self.out.push("}".to_string());
-            self.out.push(String::new());
         }
+        let call_args = call_args.join(", ");
+        if sig.ret == LType::Unit {
+            self.out
+                .push(format!("  call void @{}({})", raw_symbol, call_args));
+            self.out.push("  ret void".to_string());
+        } else if sig.ret == LType::String {
+            let raw_slot = self.new_temp();
+            self.out
+                .push(format!("  {} = alloca {}", raw_slot, llvm_type(&sig.ret)));
+            self.out.push(format!(
+                "  call void @{}({}* sret({}) {}{})",
+                raw_symbol,
+                llvm_type(&sig.ret),
+                llvm_type(&sig.ret),
+                raw_slot,
+                if call_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", call_args)
+                }
+            ));
+            let raw_loaded = self.new_temp();
+            self.out.push(format!(
+                "  {} = load {}, {}* {}",
+                raw_loaded,
+                llvm_type(&sig.ret),
+                llvm_type(&sig.ret),
+                raw_slot
+            ));
+            // C keeps the storage it returned: the caller gets a copy in a
+            // counted block of its own.
+            self.extern_decls
+                .insert("declare i8* @aic_rt_string_clone(i8*, i64)".to_string());
+            let string_ty = llvm_type(&sig.ret);
+            let ptr = self.new_temp();
+            let len = self.new_temp();
+            let copy = self.new_temp();
+            let with_ptr = self.new_temp();
+            let owned = self.new_temp();
+            self.out.extend([
+                format!("  {ptr} = extractvalue {string_ty} {raw_loaded}, 0"),
+                format!("  {len} = extractvalue {string_ty} {raw_loaded}, 1"),
+                format!("  {copy} = call i8* @aic_rt_string_clone(i8* {ptr}, i64 {len})"),
+                format!("  {with_ptr} = insertvalue {string_ty} {raw_loaded}, i8* {copy}, 0"),
+                format!("  {owned} = insertvalue {string_ty} {with_ptr}, i64 {len}, 2"),
+                format!("  ret {string_ty} {owned}"),
+            ]);
+        } else {
+            let out = self.new_temp();
+            self.out.push(format!(
+                "  {} = call {} @{}({})",
+                out,
+                llvm_type(&sig.ret),
+                raw_symbol,
+                call_args
+            ));
+            self.out
+                .push(format!("  ret {} {}", llvm_type(&sig.ret), out));
+        }
+        self.out.push("}".to_string());
+        self.out.push(String::new());
     }
 
     pub(super) fn gen_function(&mut self, func: &ir::Function) {
@@ -1314,7 +1325,9 @@ impl<'a> Generator<'a> {
             return;
         };
         let llvm_name = self.llvm_name_for_function(func);
-        self.gen_function_with_signature(func, &sig, &llvm_name, None);
+        self.with_file_of(func.symbol, |gen| {
+            gen.gen_function_with_signature(func, &sig, &llvm_name, None);
+        });
     }
 
     pub(super) fn gen_monomorphized_function(
@@ -1331,12 +1344,14 @@ impl<'a> Generator<'a> {
             params: inst.params.clone(),
             ret: inst.ret.clone(),
         };
-        self.gen_function_with_signature(
-            func,
-            &sig,
-            &mangle(&inst.mangled),
-            Some(inst.bindings.clone()),
-        );
+        self.with_file_of(func.symbol, |gen| {
+            gen.gen_function_with_signature(
+                func,
+                &sig,
+                &mangle(&inst.mangled),
+                Some(inst.bindings.clone()),
+            );
+        });
     }
 
     pub(super) fn gen_function_with_signature(
@@ -9231,6 +9246,22 @@ impl<'a> Generator<'a> {
                 pushed: false,
             }
         }
+    }
+
+    /// Runs `work` for the function `symbol`. Its positions are places in the file of
+    /// its module, so a diagnostic has to name that file.
+    pub(super) fn with_file_of<R>(
+        &mut self,
+        symbol: ir::SymbolId,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let module = self.function_modules_by_symbol.get(&symbol);
+        let file = module.and_then(|module| self.resolution?.module_files.get(module));
+        let outer = self.file;
+        self.file = file.map_or(outer, String::as_str);
+        let result = work(self);
+        self.file = outer;
+        result
     }
 
     pub(super) fn current_type_module(&self) -> Option<&str> {

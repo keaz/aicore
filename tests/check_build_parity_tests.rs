@@ -185,6 +185,75 @@ fn codegen_error_codes(front: &aicore::driver::FrontendOutput, path: &Path) -> V
 }
 
 #[test]
+fn an_error_of_a_build_names_the_file_of_the_function() {
+    // `E5037` is an error that only a build finds. Each file has it on another line. An
+    // instance of a function in `main.aic` is made while `loops.aic` is generated.
+    let looping = |name: &str| {
+        format!(
+            "pub fn {name}[T](x: T, n: Int) -> Int {{ if n == 0 {{ 0 }} else {{ {name}_next(Some(x), n - 1) }} }}\nfn {name}_next[T](x: T, n: Int) -> Int {{ {name}(x, n) }}\n"
+        )
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let src = dir.path().join("src");
+    fs::create_dir_all(&src).expect("create src");
+    let files = [
+        (
+            "aic.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n".to_string(),
+        ),
+        (
+            "src/loops.aic",
+            format!(
+                "module app.loops;\n\n// This file is longer.\n{}\npub trait Step[S] {{ fn step(self: S) -> Int; }}\npub fn run[S: Step](s: S) -> Int {{ s.step() }}\n",
+                looping("far")
+            ),
+        ),
+        (
+            "src/main.aic",
+            format!(
+                "module app.main;\nimport app.loops;\n{}struct One[T] {{ value: T }}\nimpl[T] Step[One[T]] {{ fn step(self: One[T]) -> Int {{ near(self.value, 1) }} }}\nfn main() -> Int {{ far(1, 1) + run(One {{ value: 1 }}) }}\n",
+                looping("near")
+            ),
+        ),
+    ];
+    for (name, text) in &files {
+        fs::write(dir.path().join(name), text).expect("write file");
+    }
+    let main = src.join("main.aic");
+    for input in [main.as_path(), dir.path()] {
+        let front = run_frontend(input).expect("frontend");
+        assert!(error_codes(&front).is_empty(), "{:#?}", front.diagnostics);
+        let llvm = emit_llvm_with_resolution_and_options(
+            &front.lowered(),
+            Some(&front.resolution),
+            &input.to_string_lossy(),
+            CodegenOptions::default(),
+        );
+        let errors = llvm
+            .err()
+            .expect("the program needs endlessly many instances");
+        let found: Vec<_> = errors
+            .iter()
+            .map(|error| {
+                let span = &error.spans[0];
+                let text = fs::read_to_string(&span.file).expect("the file of the error");
+                let name = Path::new(&span.file).file_name().expect("name");
+                let call = text[span.start..].split('(').next().expect("call");
+                (error.code.as_str(), name.to_owned(), call.to_string())
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("E5037", "loops.aic".into(), "far_next".to_string()),
+                ("E5037", "main.aic".into(), "near_next".to_string())
+            ],
+            "{errors:#?}"
+        );
+    }
+}
+
+#[test]
 fn literal_suffixes_survive_imports() {
     // Suffix metadata used to live in a per-parse table keyed by byte
     // offsets, so parsing an imported module dropped the entry file's
