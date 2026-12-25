@@ -235,10 +235,12 @@ selfhost-stage-matrix:
 	@args=(--stage-compiler "$${SELFHOST_STAGE_COMPILER:-target/selfhost-bootstrap/stage2/aic_selfhost}" --manifest "$${SELFHOST_STAGE_MATRIX_MANIFEST:-tests/selfhost/stage_matrix_manifest.json}" --artifact-dir "$${SELFHOST_STAGE_MATRIX_ARTIFACT_DIR:-target/selfhost-stage-matrix}" --report "$${SELFHOST_STAGE_MATRIX_REPORT:-target/selfhost-stage-matrix/report.json}" --timeout "$${SELFHOST_STAGE_MATRIX_TIMEOUT:-90}"); \
 	python3 scripts/selfhost/stage_matrix.py "$${args[@]}"
 
-selfhost-bootstrap:
+# `stage0` starts the compiler with `cargo run`. It has a time budget, which is not for the
+# build of the Rust code, so that is done before.
+selfhost-bootstrap: build
 	python3 scripts/selfhost/bootstrap.py --mode supported --timeout "$(AIC_SELFHOST_BOOTSTRAP_TIMEOUT)"
 
-selfhost-bootstrap-report:
+selfhost-bootstrap-report: build
 	python3 scripts/selfhost/bootstrap.py --mode experimental --allow-incomplete --timeout "$(AIC_SELFHOST_BOOTSTRAP_TIMEOUT)"
 
 selfhost-release-provenance:
