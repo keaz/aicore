@@ -8,11 +8,11 @@ Use `aic check --json` for machine-readable diagnostics.
 
 | Code | Meaning | Typical cause | Suggested remediation |
 |---|---|---|---|
+| `E1277` | use after the end of a handle | operation on a handle after a call that closed, joined or consumed it | reorder lifecycle calls or allocate a fresh handle before reuse |
 | `E2001` | undeclared effect usage | called effectful API from function missing `effects { ... }` | add required effects on the enclosing function |
 | `E2003` | unknown effect declaration | typo in effect name | use an effect of the language (`io, fs, net, time, rand, env, proc, concurrency`), or declare it: `effect db;` |
 | `E2004` | duplicate effect declaration | same effect listed twice | remove duplicates; canonical order is auto-normalized |
 | `E2005` | transitive effect path missing | indirect calls reach effectful leaf | add effect on top-level caller or split pure/effectful paths |
-| `E2006` | resource protocol violation | operation on closed/consumed resource handle | reorder lifecycle calls or allocate a fresh handle before reuse |
 | `E2007` | unknown capability declaration | typo in capability name | use known taxonomy: `io, fs, net, time, rand, env, proc, concurrency` |
 | `E2008` | duplicate capability declaration | same capability listed twice | remove duplicates; canonical order is auto-normalized |
 | `E2009` | missing capability authority | effect declaration/call path lacks matching capability | add `capabilities { ... }` and thread authority through callers |
@@ -107,7 +107,7 @@ fn wait_retry(base: Int, attempt: Int) -> () effects { time, rand } capabilities
 ## Negative Example (CI)
 
 - `examples/io/effect_misuse_fs.aic` intentionally triggers `E2001` to validate effect enforcement.
-- `examples/verify/file_protocol_invalid.aic` intentionally triggers `E2006` to validate protocol enforcement.
-- `examples/verify/generic_channel_protocol_invalid.aic` intentionally triggers `E2006` for generic sender/receiver terminal-reuse diagnostics.
+- `examples/verify/file_protocol_invalid.aic` intentionally triggers `E1277` for a file handle after `file_close`.
+- `examples/verify/generic_channel_protocol_invalid.aic` intentionally triggers `E1277` for a sender and a receiver after their close.
 - `examples/verify/capability_missing_invalid.aic` intentionally triggers `E2009` to validate capability enforcement.
 - `examples/e5/panic_line_map.aic` validates runtime panic surfacing and panic-location diagnostics.

@@ -61,7 +61,7 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
 Notes:
 - `run` and `pipe` always return `Ok(ProcResult)` for successful launch, even when process exit status is non-zero.
 - `ProcResult.status` carries bounded `Int32` process exit codes.
-- A `ProcHandle` has one owner. `wait` and `kill` take it over, and using it afterwards is an error (`E2006` or `E1277`). When it goes away without them, the process runs on and the runtime collects its exit status later.
+- A `ProcHandle` has one owner. `wait` and `kill` take it over, and using it afterwards is an error (`E1277`). When it goes away without them, the process runs on and the runtime collects its exit status later.
 - `current_pid` returns the process number of this program, not a handle.
 - Public wrappers validate runtime `Int` values before exposing `ProcExitStatus`.
 - `stderr` is captured independently from `stdout`.

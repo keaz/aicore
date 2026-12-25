@@ -51,6 +51,7 @@ mod loans;
 mod modes;
 mod no_share;
 mod report;
+mod used_up;
 
 pub use calls::{call_plan, CallModes};
 pub use data::{
@@ -274,6 +275,9 @@ pub struct FnOwnership {
     pub returned: BTreeMap<usize, BTreeSet<Vec<String>>>,
     /// Parameters the result only refers to: their owner does not change.
     pub viewed: BTreeSet<usize>,
+    /// The parts of each parameter with a shared value that the function uses up, see
+    /// `used_up.rs`.
+    uses_up: BTreeMap<usize, BTreeSet<Vec<String>>>,
     /// The parts of each parameter that the function reads. A caller can pass
     /// a value whose other parts were moved out.
     read: BTreeMap<usize, BTreeSet<Vec<String>>>,
@@ -287,6 +291,12 @@ pub struct FnOwnership {
 impl FnOwnership {
     pub fn takes(&self, index: usize) -> bool {
         self.params.get(index) == Some(&ParamMode::Take)
+    }
+
+    /// Whether the function uses up the shared value in this parameter.
+    pub fn uses_up(&self, index: usize) -> bool {
+        let parts = self.uses_up.get(&index);
+        parts.is_some_and(|parts| parts.contains(&Vec::new()))
     }
 
     /// Returning a parameter takes it over.
@@ -315,6 +325,10 @@ impl FnOwnership {
                 .extend(paths.iter().map(shorten));
         }
         self.viewed.extend(other.viewed.iter().copied());
+        for (index, parts) in &other.uses_up {
+            let known = self.uses_up.entry(*index).or_default();
+            known.extend(parts.iter().cloned());
+        }
         for (index, paths) in &other.read {
             self.read
                 .entry(*index)
@@ -350,20 +364,6 @@ pub fn check(
     let (mut diagnostics, moves) = analysis.report();
     let captures_references = analysis.captures_references.get();
     diagnostics.extend(analysis.check_core_impls());
-    // A call on a closed channel or lock is already an error of its own.
-    diagnostics.retain(|found| {
-        found.code != "E1277"
-            || !checked.diagnostics.iter().any(|known| {
-                known.code == "E2006"
-                    && known
-                        .spans
-                        .first()
-                        .zip(found.spans.first())
-                        .is_some_and(|(known, found)| {
-                            known.start <= found.start && found.end <= known.end
-                        })
-            })
-    });
     program.ownership = Ownership {
         functions: analysis.summaries,
         moves,
@@ -670,6 +670,8 @@ impl Flow {
 struct State {
     unreachable: bool,
     moved: BTreeMap<Place, Moved>,
+    /// Shared values that a call used up.
+    used_up: BTreeMap<Place, Moved>,
     /// Bindings that refer to a value of another owner.
     views: BTreeMap<RootId, Views>,
     carried: BTreeMap<RootId, BTreeSet<Carried>>,
@@ -693,6 +695,9 @@ impl State {
         for (place, moved) in other.moved {
             self.moved.entry(place).or_insert(moved);
         }
+        for (place, used) in other.used_up {
+            self.used_up.entry(place).or_insert(used);
+        }
         for (root, owners) in other.views {
             join_views(self.views.entry(root).or_default(), owners);
         }
@@ -710,6 +715,7 @@ impl State {
 
     fn forget_root(&mut self, root: RootId) {
         self.moved.retain(|place, _| place.root != root);
+        self.used_up.retain(|place, _| place.root != root);
         self.views.remove(&root);
         self.carried.remove(&root);
         self.loans.remove(&root);
@@ -785,6 +791,8 @@ struct Analysis<'a> {
     moves_without_error: BTreeMap<ir::SymbolId, BTreeMap<ir::NodeId, MovedParts>>,
     /// Answers of `holds`, by the type parameters in scope and the type.
     known_holds: RefCell<HashMap<BTreeSet<String>, HashMap<String, Holds>>>,
+    /// Answers of `can_be_used_up`.
+    known_used_up: RefCell<HashMap<String, bool>>,
 }
 
 /// The functions of a program in call order: a function comes after the ones
@@ -845,6 +853,7 @@ impl<'a> Analysis<'a> {
             summaries_read: RefCell::default(),
             moves_without_error: BTreeMap::new(),
             known_holds: RefCell::default(),
+            known_used_up: RefCell::default(),
         };
         let open = analysis.types.iter();
         let open = open.filter(|(_, ty)| projection::has_projection(ty));
@@ -1125,11 +1134,11 @@ impl<'a> Analysis<'a> {
         (diagnostics, moves)
     }
 
-    /// Whether any value in the function can hold a handle. Most functions
-    /// have none and need no analysis.
+    /// Whether any value in the function can hold a handle, or a shared value that
+    /// a call uses up. Most functions have none and need no analysis.
     fn touches_handles(&self, func: &ir::Function) -> bool {
         let generics: BTreeSet<_> = func.generics.iter().map(|g| g.name.clone()).collect();
-        let holds = |ty: &str| self.holds(ty, &generics).any();
+        let holds = |ty: &str| self.holds(ty, &generics).any() || self.can_be_used_up(ty);
         if func
             .params
             .iter()
@@ -1190,29 +1199,33 @@ impl<'a> Analysis<'a> {
             return Holds::No;
         }
         open.push(ty.to_string());
-        let mut found = Holds::No;
-        if let Some((params, target)) = self.alias(short) {
-            found = self.holds_at(&self.substitute(target, params, &args), generics, open);
-        } else {
-            for def in self.structs.get(short).into_iter().flatten() {
-                for (_, field) in &def.fields {
-                    let field = self.substitute(field, &def.generics, &args);
-                    found = found.join(self.holds_at(&field, generics, open));
-                }
-            }
-            for def in self.enums.get(short).into_iter().flatten() {
-                for payload in def
-                    .variants
-                    .iter()
-                    .filter_map(|(_, payload)| payload.as_ref())
-                {
-                    let payload = self.substitute(payload, &def.generics, &args);
-                    found = found.join(self.holds_at(&payload, generics, open));
-                }
-            }
-        }
+        let parts = self.declared_parts(short, &args);
+        let found = parts.iter().fold(Holds::No, |found, part| {
+            found.join(self.holds_at(part, generics, open))
+        });
         open.pop();
         found
+    }
+
+    /// The type that the alias `short` stands for, or the types of all fields and
+    /// payloads of the declared type `short`.
+    fn declared_parts(&self, short: &str, args: &[String]) -> Vec<String> {
+        if let Some((params, target)) = self.alias(short) {
+            return vec![self.substitute(target, params, args)];
+        }
+        let mut parts = Vec::new();
+        for def in self.structs.get(short).into_iter().flatten() {
+            let fields = def.fields.iter();
+            parts.extend(fields.map(|(_, field)| self.substitute(field, &def.generics, args)));
+        }
+        for def in self.enums.get(short).into_iter().flatten() {
+            let payloads = def
+                .variants
+                .iter()
+                .filter_map(|(_, payload)| payload.as_ref());
+            parts.extend(payloads.map(|ty| self.substitute(ty, &def.generics, args)));
+        }
+        parts
     }
 
     /// Whether `GuardKind` is the type of `std.concurrent` and not one of the
@@ -2178,6 +2191,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 })
                 .map(|(moved, why)| (moved.clone(), why.clone()));
             let Some((moved, why)) = hit else {
+                if self.refuse_used_up(place, &alias, &read, span) {
+                    return;
+                }
                 continue;
             };
             if let Some(params) = &why.only_if {
@@ -2221,6 +2237,11 @@ impl<'w, 'a> Walker<'w, 'a> {
             None => "a value with a resource handle",
         };
         let help = match &why.how {
+            MovedHow::Call(Taker { name, .. })
+                if self.analysis.can_be_used_up(&ty) && self.holds(&ty) == Holds::No =>
+            format!(
+                "'{name}' uses up '{moved_name}'; use the value before the call, or assign a new value to '{moved_name}' first"
+            ),
             MovedHow::Call(Taker { name, param }) => {
                 let help = format!(
                     "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
@@ -2826,6 +2847,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.assign_loans(root, path.is_empty(), flow.borrows.clone());
         let place_ty = self.place_type(&place).unwrap_or_default();
         self.note_changed(&place, span);
+        self.state.used_up.retain(|gone, _| !gone.is_within(&place));
         if !self.holds(&place_ty).any() && !self.holds(&expr_ty).any() {
             if !path.is_empty() {
                 self.use_place(&place, span);
@@ -3002,6 +3024,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if self.state.unreachable || self.closures > 0 {
             return;
         }
+        self.note_used_up_parameters();
         let missing: Vec<_> = self
             .state
             .moved
@@ -3393,6 +3416,8 @@ impl<'w, 'a> Walker<'w, 'a> {
                     ..Flow::default()
                 };
                 self.absorb(flow, &ty, expr.span, &MovedHow::Closure);
+            } else {
+                self.refuse_used_up(&place, &place, &[], expr.span);
             }
             captured.push((name, ty));
         }
@@ -3933,6 +3958,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.refuse_overlap(&held, operands);
         self.use_held(held, expr.span);
         self.check_copied_type_params(expr, callee, &types);
+        self.use_up_arguments(callee, operands);
         if is_never(&self.expr_type(expr)) {
             self.state.unreachable = true;
             return Flow::default();

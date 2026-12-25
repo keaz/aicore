@@ -43,16 +43,10 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
 - Async does not bypass effect accounting:
   - calling `async fn` still contributes the callee effect set
   - `await` does not erase effect obligations
-- Resource protocol checks detect invalid use-after-close/double-close patterns for selected handles:
-  - `Sender[T]`: `send`, `try_send`, terminal `close_sender`
-  - `Receiver[T]`: `recv`, `try_recv`, `recv_timeout`, terminal `close_receiver`
-  - `IntChannel`: `send_int`, `recv_int`, terminal `close_channel`
-  - `IntMutex`: `lock_int`, `unlock_int`, terminal `close_mutex`
-  - `Task`: terminal `join_task` or `cancel_task`
-  - `FileHandle`: `file_read_line`, `file_write_str`, terminal `file_close`
-  - TCP/UDP/process handles (`TcpStream`, `UdpSocket`, `ProcHandle`): terminal lifecycle via `tcp_close`, `udp_close`, `wait`, `kill`
-  - async net operation handles: terminal wait via `async_wait_int` / `async_wait_string`
-- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability, protocol and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), and `E2021`..`E2024` for [declared effects](#declared-effects).
+- A call that closes, joins or consumes a handle is the last use of it. A use afterwards is `E1277`:
+  - `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_channel`, `file_close`, `wait` and the other closing functions take them over
+  - `Sender[T]`, `Receiver[T]` and `Task[T]` are shared, and `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get; see [Ownership of resource handles](./memory.md#ownership-of-resource-handles)
+- Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), and `E2021`..`E2024` for [declared effects](#declared-effects).
 
 ## Declared effects
 

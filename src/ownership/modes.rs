@@ -21,6 +21,10 @@ pub struct ParameterMode {
     /// the result keeps the value. Only for a value that can be unique.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub only_if_result_kept: bool,
+    /// The function uses up a shared value, such as the `Sender` in
+    /// `close_sender(tx)`: the caller cannot use its name afterwards.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uses_up: bool,
     /// For a method that a trait declares: the number of implementations in
     /// the program. The method takes a parameter when one of them does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,6 +59,10 @@ impl ParameterMode {
     /// The mode in words, with what it means for a caller.
     pub fn describe(&self) -> String {
         let (verb, effect) = match (self.mode, self.value) {
+            _ if self.uses_up => (
+                "uses up",
+                "the caller cannot use the value afterwards, and a copy of it gets an error",
+            ),
             (Mode::Takes, ValueKind::Data) => (
                 "takes",
                 "the caller can still use the value, which then gets a second owner",
@@ -150,6 +158,8 @@ pub fn parameter_modes(
                 )
             };
             modes.push(ParameterMode {
+                uses_up: value == ValueKind::Data
+                    && summaries.iter().any(|summary| summary.uses_up(index)),
                 name: param.name.clone(),
                 mode: if takes || returns {
                     Mode::Takes

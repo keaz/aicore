@@ -308,7 +308,7 @@ fn write_config(path: String) -> () effects { fs } capabilities { fs } {
 }
 ```
 
-**Resource protocol verification** ensures handles (files, sockets, channels, mutexes) are used correctly — use-after-close and double-close are compile-time errors.
+**Handles have an end.** Using a file, socket, channel, lock or task after a call that closed or joined it is a compile-time error (`E1277`), also through helper functions and branches.
 
 ### Design by Contract
 

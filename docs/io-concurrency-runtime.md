@@ -709,7 +709,7 @@ Use these curated examples as the migration and implementation baseline for agen
 - Migration from legacy Int-only channel APIs:
   - `examples/io/channel_migration_compat.aic`
 - Misuse diagnostics (expected to fail under `aic check`):
-  - `examples/verify/generic_channel_protocol_invalid.aic` (resource protocol misuse; `E2006`)
+  - `examples/verify/generic_channel_protocol_invalid.aic` (use after close; `E1277`)
 
 CI integration:
 - `scripts/ci/examples.sh check` validates positive examples plus negative diagnostics.
@@ -723,9 +723,9 @@ Common agent-facing failures and fixes:
 - `E1258` (`Send` bound failure):
   - Cause: sending/spawning non-`Send` payloads (for example runtime handles) across threads.
   - Fix: move only `Send` values across thread boundaries; wrap shared mutable state as `Arc[Mutex[T]]` or pass serializable data.
-- `E2006` (resource protocol violation):
-  - Cause: illegal operation order (for example using a closed channel handle).
-  - Fix: enforce lifecycle protocol in control flow; prefer wrappers that encode close/join ordering.
+- `E1277` (use of a value after a call that closed, joined or consumed it):
+  - Cause: wrong order of the calls (for example `send` after `close_sender`), or a second join of one task.
+  - Fix: move the use before the call. For a shared value that has to be closed here and used elsewhere, make a copy first (`let other = tx;`).
 - `Err(Timeout)` on blocking channel/lock operations:
   - Cause: insufficient capacity, missing consumer, or lock contention beyond timeout budget.
   - Fix: increase channel capacity, ensure consumer/task liveness, or use non-blocking `try_*` APIs with retry policy.
@@ -749,4 +749,4 @@ Common agent-facing failures and fixes:
 - `examples/io/select_multi_channel.aic`
 - `examples/io/async_await_submit_bridge.aic`
 - `examples/verify/generic_channel_protocol_ok.aic` (`aic check`)
-- `examples/verify/generic_channel_protocol_invalid.aic` (`aic check`, expected `E2006`)
+- `examples/verify/generic_channel_protocol_invalid.aic` (`aic check`, expected `E1277`)

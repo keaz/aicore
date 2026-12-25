@@ -304,7 +304,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 8 \
 - `default_tls_config()` is secure-by-default (`verify_server: true`).
 - `unsafe_insecure_tls_config(...)` must only be used in explicitly audited scenarios.
 - `tls_recv` / `tls_recv_bytes` surface peer EOF/close as `TlsError::ConnectionClosed`; timeout remains the non-close path (`TlsError::Timeout`).
-- `TlsStream` participates in resource protocol checking (`E2006`) after `tls_close`.
+- `tls_close` takes the `TlsStream` over. Using it afterwards is `E1277`.
 - `TlsStream` also participates in runtime handle cleanup on scope drop (RAII close path).
 - `ByteStream` provides protocol-agnostic byte I/O by adapting `TcpStream` and `TlsStream`.
 - `tls_send_timeout`/`tls_send_bytes_timeout` enforce timeout-bounded TLS writes.

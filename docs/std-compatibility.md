@@ -49,4 +49,5 @@ and document rationale in the related issue/PR.
 
 | Change | What to do |
 |---|---|
+| `join`, `join_value`, `join_task`, `cancel_task`, `close_sender` and `close_receiver` use up the variable that they get, also through a helper function or in only one branch (#495). A second join of the same variable, or a `send` after the close, gets `E1277`. Such a call always failed at run time, except a join after `cancel_task`, which returned `Cancelled`. | Move the use before the call. To wait for the end of a cancelled task, or to look at the error of a closed channel, make a copy before the call and use the copy (`let ends = task;`). |
 | `Iterator[State, Item]` and `Iterable[Collection, Item, State]` have only their first type parameter, and the types `Item` and `State` in the block. `next` and `iter` have no type parameters (#478). A program that writes an own `impl` of one of them gets `E1345`. Calls, loops and adapters do not change. | Run `aic diag apply-fixes` on the file. [Iterators](reference/iterators.md#from-the-former-traits) shows both forms. |

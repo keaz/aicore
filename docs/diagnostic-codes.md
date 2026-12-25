@@ -15,7 +15,7 @@ policy and notable codes.
 Codes that are registered but not reported by the Rust compiler:
 
 - Reserved (never emitted): `E1056`, `E1057`, `E1207`.
-- Retired: `E1085`, `E1283`, `E1292`, `E6007`.
+- Retired: `E1085`, `E1283`, `E1292`, `E2006`, `E6007`.
 - Unreachable backstops (`internal` in the catalog): for example `E0007`, `E1061`, `E1099`, `E1206`,
   and the code generation checks the type checker always pre-empts.
 - Self-host only: `E1042`, `E1060` and `E1071` are emitted only by the self-host parser (with self-host
@@ -189,7 +189,7 @@ Recent core-language additions:
 - `E1274`: `break` expression type does not match enclosing loop break type (a `while` loop's break type is `()`).
 - `E1275`: `break` used outside loop context.
 - `E1276`: `continue` used outside loop context.
-- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved. When a call moved it, the error also has the place in the called function that keeps the parameter, and for a chain of calls the place in the last function. An `intrinsic` or `extern` function and a function value have no such place.
+- `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, was moved. All other values are shared and never moved. The variable that `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` or `cancel_task` gets is gone too, although these values are shared. When a call moved it, the error also has the place in the called function that keeps the parameter, and for a chain of calls the place in the last function. An `intrinsic` or `extern` function and a function value have no such place.
 - `E1278`: move of a value with a resource handle or a `drop` method while a reference to it or to a part of it is still used.
 - `E1332`: a reference is stored, returned, captured by a closure that something keeps, held across `await`, given to another thread, or used as a type argument.
 - `E1333`: an argument overlaps with what the same call can change through a `RefMut` argument.
@@ -289,7 +289,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E2003` | Unknown effect name in a function signature. | Use an effect of the language (`io, fs, net, time, rand, env, proc, concurrency, panic, diverge`), or declare it: `effect db;`. |
 | `E2004` | Duplicate effect listed in one function signature. | Remove duplicates; keep one declaration per effect. |
 | `E2005` | Transitive effect required through call graph but not declared at caller boundary. | Declare the transitive effect at the root function or refactor call boundaries. |
-| `E2006` | Resource protocol violation: an operation on a handle binding after a terminal operation (such as close) on it. | Recreate resource before reuse or reorder close/use lifecycle. |
+| `E2006` (retired) | An operation on a handle after a call that closed it. | See `E1277`. |
 | `E2007` | Unknown capability name in a function signature (`panic` and `diverge` are effects that need no capability). | Use a capability of the language (`io, fs, net, time, rand, env, proc, concurrency`) or a declared effect. |
 | `E2008` | Duplicate capability listed in one function signature. | Remove duplicates; keep one declaration per capability. |
 | `E2009` | Missing capability authority for declared or transitive effects. | Add `capabilities { ... }` to match required effect authority and thread capability boundaries across callers. |

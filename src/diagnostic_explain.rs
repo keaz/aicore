@@ -459,12 +459,9 @@ mod tests {
     /// The cases from the issue: each code explains itself, not its range.
     #[test]
     fn explanations_describe_the_code_not_its_range() {
-        let protocol = explain("E2006");
-        assert!(
-            protocol.summary.contains("resource-protocol"),
-            "{protocol:?}"
-        );
-        assert!(!protocol.summary.contains("not declared"), "{protocol:?}");
+        let used = explain("E1277");
+        assert!(used.summary.contains("was moved"), "{used:?}");
+        assert!(!used.summary.contains("not declared"), "{used:?}");
 
         let enum_match = explain("E1249");
         assert!(enum_match.summary.contains("`match`"), "{enum_match:?}");

@@ -35,7 +35,7 @@ Core frontend entrypoint: `driver::run_frontend_with_options`.
 - `resolver::resolve_with_item_modules` builds function/type/trait/impl/module visibility maps.
 
 6. Type/effect/borrow/pattern checking
-- `typecheck::check` enforces type rules, effect usage, contract purity, generic bounds, borrow discipline, match exhaustiveness, and protocol checks.
+- `typecheck::check` enforces type rules, effect usage, contract purity, generic bounds, borrow discipline, and match exhaustiveness. `ownership::check` finds uses of a value after it moved or ended.
 
 7. Static contract verification
 - `contracts::verify_static` classifies obligations as false/true/residual.

@@ -82,14 +82,27 @@ fn stop_task(task: Task[Int]) -> Bool effects { concurrency } capabilities { con
 }
 ```
 
-`cancel_task` is terminal for the task handle. Joining the same task afterwards is rejected at compile time with `E2006`:
+`cancel_task` uses the task up. Joining the same variable afterwards is `E1277`:
 
-```aic error=E2006
+```aic error=E1277
 import std.concurrent;
 
 fn stop_and_join(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
     let _cancelled = cancel_task(task);
     let _joined = join_task(task);
+    ()
+}
+```
+
+To wait until a cancelled task has ended, make a copy first and join the copy. The join returns `Cancelled`:
+
+```aic
+import std.concurrent;
+
+fn stop_and_wait(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let ends = task;
+    let _cancelled = cancel_task(task);
+    let _joined = join_task(ends);
     ()
 }
 ```

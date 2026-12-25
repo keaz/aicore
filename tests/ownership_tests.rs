@@ -930,6 +930,159 @@ fn a_box_has_as_many_owners_as_its_value() {
     check_all(&cases);
 }
 
+/// `Sender`, `Receiver` and `Task` do not move, but the calls that end them use up the
+/// variable that they get (VERIFY-T10, #495).
+#[test]
+fn a_call_that_ends_a_shared_value_uses_its_variable_up() {
+    const PRELUDE: &str = r#"
+import std.concurrent;
+import std.vec;
+struct Worker { name: String, tx: Sender[Int], task: Task[Int] }
+impl Worker {
+    fn stop(self) -> () effects { concurrency } capabilities { concurrency } { let _ = close_sender(self.tx); let _ = join(self.task); }
+    fn renew(&mut self, tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } { let _ = close_sender(self.tx); self.tx = tx; }
+    fn end(&mut self) -> () effects { concurrency } capabilities { concurrency } { let _ = close_sender(self.tx); }
+}
+fn done(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } { let _ = close_sender(tx); }
+fn give(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } { let _ = send(tx, 1); }
+fn give_all(w: Worker) -> () effects { concurrency } capabilities { concurrency } { give(w.tx); }
+fn name_of(w: Worker) -> String { w.name }
+fn flag() -> Bool { true }
+"#;
+    fn check(cases: &[(&str, &str, &str, &[&str])]) {
+        let programs: Vec<(&str, String, &[&str])> = cases
+            .iter()
+            .map(|(name, params, body, expected)| {
+                let program = format!(
+                    "{PRELUDE}fn f({params}) -> () effects {{ concurrency }} capabilities {{ concurrency }} {{ {body} }}\nfn main() -> Int {{ 0 }}\n"
+                );
+                (*name, program, *expected)
+            })
+            .collect();
+        let cases: Vec<_> = programs
+            .iter()
+            .map(|(name, program, expected)| (*name, program.as_str(), *expected))
+            .collect();
+        check_programs(&cases);
+    }
+    let (tx, rx, task, worker) = (
+        "tx: Sender[Int]",
+        "rx: Receiver[Int]",
+        "t: Task[Int]",
+        "w: Worker",
+    );
+    check(&[
+        (
+            "use after close",
+            tx,
+            "let _ = close_sender(tx); let _ = send(tx, 1);",
+            &["E1277 use of moved value 'tx' [tx: value moved here, into 'close_sender']"],
+        ),
+        (
+            "receiver",
+            rx,
+            "let _ = close_receiver(rx); let _ = recv(rx);",
+            &["E1277 use of moved value 'rx' [rx: value moved here, into 'close_receiver']"],
+        ),
+        (
+            "two joins in the heads of two matches",
+            task,
+            "match join(t) { Ok(_) => (), Err(_) => (), }; match join_value(t) { Ok(_) => (), Err(_) => (), }",
+            &["E1277 use of moved value 't' [t: value moved here, into 'join']"],
+        ),
+        (
+            "join after cancel",
+            task,
+            "let _ = cancel_task(t); let _ = join_task(t);",
+            &["E1277 use of moved value 't' [t: value moved here, into 'cancel_task']"],
+        ),
+        (
+            "helper",
+            tx,
+            "done(tx); give(tx);",
+            &["E1277 use of moved value 'tx' [tx: value moved here, into 'done']"],
+        ),
+        (
+            "one branch",
+            tx,
+            "if flag() { done(tx); }; give(tx);",
+            &["E1277 use of moved value 'tx' [tx: value moved here, into 'done']"],
+        ),
+        (
+            "loop",
+            tx,
+            "for i in 0..3 { done(tx); };",
+            &["E1277 use of moved value 'tx' [tx: value moved here, into 'done', in the previous iteration of the loop]"],
+        ),
+        (
+            "closure",
+            tx,
+            "done(tx); let g = || -> () { give(tx); }; g();",
+            &["E1277 use of moved value 'tx' [tx: value moved here, into 'done']"],
+        ),
+        (
+            "part of a struct",
+            worker,
+            "done(w.tx); give_all(w);",
+            &["E1277 use of moved value 'w': 'w.tx' was moved out of it [w.tx: value moved here, into 'done']"],
+        ),
+        (
+            "method that ends two parts",
+            worker,
+            "w.stop(); let _ = join(w.task);",
+            &["E1277 use of moved value 'w.task' [w: value moved here, into 'stop']"],
+        ),
+        (
+            "method that changes its receiver",
+            worker,
+            "let mut v = w; v.end(); give(v.tx);",
+            &["E1277 use of moved value 'v.tx' [v: value moved here, into 'end']"],
+        ),
+    ]);
+    check(&[
+        ("a copy stays valid", tx, "let copy = tx; done(tx); give(copy);", &[]),
+        (
+            "a name in a pattern is a copy",
+            "p: (Sender[Int], Int)",
+            "match p { (tx, _) => { done(tx); }, }; give(p.0);",
+            &[],
+        ),
+        (
+            "a new value",
+            "tx: Sender[Int], next: Sender[Int]",
+            "let mut s = tx; done(s); s = next; give(s);",
+            &[],
+        ),
+        ("only one of two branches runs", tx, "if flag() { done(tx); } else { give(tx); };", &[]),
+        ("the branch returns", tx, "if flag() { done(tx); return (); }; give(tx);", &[]),
+        (
+            "the other parts of a struct",
+            worker,
+            "w.stop(); let a = name_of(w); let b = w.name; let c = w;",
+            &[],
+        ),
+        (
+            "a method that puts a new value in",
+            "w: Worker, next: Sender[Int]",
+            "let mut v = w; v.renew(next); give_all(v);",
+            &[],
+        ),
+        (
+            "elements of a vector",
+            "tasks: Vec[Task[Int]]",
+            "for i in 0..tasks.len() { let _ = join(tasks[i]); }; for t in tasks { let _ = join(t); };",
+            &[],
+        ),
+        (
+            "waiting again after a timeout",
+            task,
+            "let _ = timeout_task(t, 1); let _ = timeout_task(t, 1); let _ = cancel_value_task(t); let _ = join(t);",
+            &[],
+        ),
+        ("a closure that ends its copy", rx, "let g = || -> () { let _ = close_receiver(rx); }; g();", &[]),
+    ]);
+}
+
 #[test]
 fn shared_values_are_never_reported() {
     check_all(&[

@@ -54,6 +54,24 @@ An `Async[T]` value has one owner too. A future that is never awaited is dropped
 
 **So do tasks, atomics, thread-locals and pools.** `Task[T]`, `AtomicInt`, `AtomicBool`, `ThreadLocal[T]` and `Pool[T]` are shared values too. A task whose last `Task[T]` goes away runs to its end, and then drops its result. The last `Pool[T]` closes the pool. [Tasks, Atomics and Thread-Locals End by Themselves](../io-concurrency-runtime.md#tasks-atomics-and-thread-locals-end-by-themselves) has the details.
 
+**The end of a shared value.** `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get, because no other call with it makes sense afterwards. Using it again is `E1277`, as for a value that moved:
+
+```aic error=E1277
+import std.concurrent;
+
+fn finish(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let _ = close_sender(tx);
+}
+
+fn report(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    finish(tx);
+    // E1277: 'finish' uses up 'tx'.
+    let _ = send(tx, 1);
+}
+```
+
+A copy that was made before (`let other = tx;`) stays valid, as the copies in other threads do. Its calls return `Closed` or `NotFound`. An element of a `Vec` is not checked, because the compiler does not know the index.
+
 **Cycles.** A channel or lock that holds a copy of itself is never closed: a `Mutex` in the struct that the same mutex protects, or a message in a channel that carries the receiver of this channel. This is a leak and not a memory error. `--check-leaks` reports it with its type. Break the cycle by hand with `close_lock`, `close_rwlock` or `close_receiver`, or by replacing the value in the lock. Other values cannot form a cycle. The usual message with its own reply channel is no cycle.
 
 **And async operations.** `AsyncIntOp`, `AsyncStringOp`, `AsyncFsTextOp`, `AsyncFsBytesOp` and `AsyncFsBoolOp` count their copies as well. The last copy cancels a receive or an accept, and data that a receive got already goes back into the stream. A send and an operation of `std.fs` go on to their end. [Async Operations End by Themselves](../io-concurrency-runtime.md#async-operations-end-by-themselves) has the details.

@@ -140,7 +140,7 @@ Stable `symbols` flags include:
 - `--format <format>` (`text|json`)
 - `--json` (machine-readable symbols response envelope; equivalent to `--format json`)
 
-In both payloads a function has `parameters[]`: `name`, `mode` (`borrows|takes`), `value` (`unique|data|generic`), optional `only_if_result_kept` and `implementations`, for each parameter that is not plain. The field is missing when the modes are unknown, because the file has errors or no type implements the trait method. See "How to see the mode of a parameter" in `docs/reference/memory.md`.
+In both payloads a function has `parameters[]`: `name`, `mode` (`borrows|takes`), `value` (`unique|data|generic`), optional `only_if_result_kept`, `uses_up` and `implementations`, for each parameter that is not plain. The field is missing when the modes are unknown, because the file has errors or no type implements the trait method. See "How to see the mode of a parameter" in `docs/reference/memory.md`.
 
 Symbol indexing skips testgen-owned modules under `generated.testgen.*` so generated attribute-test fixtures do not shadow user-authored source symbols in `aic query`, `aic symbols`, `aic context`, or `aic testgen` target selection.
 

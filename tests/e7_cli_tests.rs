@@ -4843,7 +4843,7 @@ fn static_contract_verifier_output_is_deterministic() {
 }
 
 #[test]
-fn resource_protocol_violation_reports_e2006() {
+fn use_after_close_reports_e1277() {
     let out = run_aic(&[
         "check",
         "examples/verify/file_protocol_invalid.aic",
@@ -4854,13 +4854,13 @@ fn resource_protocol_violation_reports_e2006() {
         serde_json::from_slice(&out.stdout).expect("diagnostics json");
     let items = diagnostics.as_array().expect("diagnostics array");
     assert!(
-        items.iter().any(|diag| diag["code"] == "E2006"),
-        "expected E2006 protocol diagnostic; diagnostics={diagnostics:#}"
+        items.iter().any(|diag| diag["code"] == "E1277"),
+        "expected E1277; diagnostics={diagnostics:#}"
     );
 }
 
 #[test]
-fn resource_protocol_violation_reports_e2006_for_fs_and_net_proc_examples() {
+fn use_after_close_reports_e1277_for_fs_and_net_proc_examples() {
     for input in [
         "examples/verify/fs_protocol_invalid.aic",
         "examples/verify/net_proc_protocol_invalid.aic",
@@ -4871,8 +4871,8 @@ fn resource_protocol_violation_reports_e2006_for_fs_and_net_proc_examples() {
             serde_json::from_slice(&out.stdout).expect("diagnostics json");
         let items = diagnostics.as_array().expect("diagnostics array");
         assert!(
-            items.iter().any(|diag| diag["code"] == "E2006"),
-            "expected E2006 for {input}; diagnostics={diagnostics:#}"
+            items.iter().any(|diag| diag["code"] == "E1277"),
+            "expected E1277 for {input}; diagnostics={diagnostics:#}"
         );
     }
 
@@ -10618,6 +10618,13 @@ fn main() -> Int {
     assert!(
         text.contains("  m takes: the caller loses the value"),
         "{text}"
+    );
+    let sender = json(&["context", "--for", "function", "close_sender", "--json"]);
+    assert_eq!(sender["target"]["parameters"][0]["uses_up"], true);
+    let sender = run(&["context", "--for", "function", "close_sender"]);
+    assert!(
+        sender.contains("  tx uses up: the caller cannot use the value afterwards"),
+        "{sender}"
     );
     let insert = json(&["context", "--for", "function", "map.insert", "--json"]);
     assert_eq!(insert["target"]["parameters"][0]["mode"], "takes");

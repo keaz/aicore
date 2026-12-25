@@ -1770,9 +1770,10 @@ fn joined() -> () effects { io, concurrency } capabilities { io, concurrency } {
     let task = start("e", wait, over);
     let _sent = send(go, 1);
     let name: Task[Work] = Task { handle: task.handle };
+    let other = task;
     match join_value(name) { Ok(w) => println_str(f"joined {w.r.name}"), Err(e) => println_str(code(e)) };
     match join_value(task) { Ok(_) => println_str("again"), Err(e) => println_str(code(e)) };
-    match cancel_value_task(task) { Ok(_) => println_str("cancel"), Err(e) => println_str(code(e)) };
+    match cancel_value_task(other) { Ok(_) => println_str("cancel"), Err(e) => println_str(code(e)) };
     println_str(gone(ends));
 }
 fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {

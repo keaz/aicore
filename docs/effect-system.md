@@ -34,26 +34,20 @@ Rules:
 - Pure callers that only indirectly reach effectful callees are rejected with a call-path diagnostic.
 - Capability authority is enforced for declared and transitive effects with call-path provenance.
 - Contracts are checked in pure mode.
-- Selected resource APIs are checked for protocol safety (use-after-close / double-close).
+- A handle that a call closed, joined or consumed cannot be used again (`E1277`).
 
 ## Resource Protocol Verification (QV-T2)
 
-Compiler enforces stateful protocol rules for selected handles:
+A call that closes, joins or consumes a handle is the last use of it. The ownership check enforces this for every function, not for a list of names:
 
-- `IntChannel`: valid while open for `send_int` / `recv_int`, terminal close via `close_channel`.
-- `IntMutex`: valid while open for `lock_int` / `unlock_int`, terminal close via `close_mutex`.
-- `Task`: terminal completion via `join_task` or `cancel_task`.
-- `FileHandle`: valid while open for `file_read_line` / `file_write_str`, terminal close via `file_close`.
-- TCP handle (`TcpStream`): valid while open for `tcp_send` / `tcp_recv`, terminal close via `tcp_close`.
-- UDP handle (`Int`): valid while open for `udp_send_to` / `udp_recv_from`, terminal close via `udp_close`.
-- Process handle (`Int`): valid while open for `is_running`, terminal transitions via `wait` or `kill`.
-- Async net ops (`AsyncIntOp`/`AsyncStringOp`): terminal consumption via `async_wait_int` / `async_wait_string`.
+- `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner. `close_channel`, `file_close`, `wait` and the other closing functions take them over.
+- `Sender`, `Receiver` and `Task` are shared. `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get. A copy made before stays valid and gets an `Err` at run time.
+- `timeout_task`, `async_wait_int` and `async_wait_string` use nothing up, because they can run again after `Timeout`.
 
 Violation model:
 
-- calling an API after terminal close/consume is rejected at compile time
-- repeated terminal calls are rejected at compile time
-- branch-local analysis is conservative to avoid false positives on mixed control-flow paths
+- using a handle after such a call is `E1277`, also through a helper function, in a loop, and when only one branch has the call
+- closing or joining a second time is the same error
 
 Diagnostics:
 
@@ -62,7 +56,7 @@ Diagnostics:
 - `E2003`: unknown effect.
 - `E2004`: duplicate effect declaration.
 - `E2005`: transitive effect path requires undeclared effect.
-- `E2006`: resource protocol violation (operation on closed/consumed handle).
+- `E1277`: use of a handle after a call that closed, joined or consumed it.
 - `E2007`: unknown capability.
 - `E2008`: duplicate capability declaration.
 - `E2009`: missing capability authority for declared/transitive effects.

@@ -49,12 +49,12 @@ fn run() -> Int effects { fs, net } capabilities { fs, net } {
 
 ## Resource Protocol Diagnostics
 
-`E2006` is emitted for invalid lifecycle transitions (use-after-close / post-terminal operations):
+A handle that a call closed, joined or consumed is gone. Using its variable afterwards is `E1277`, also when the call is in a helper, in one branch or in the head of a `match`. The error shows the call that used the value up.
 
-- `std.concurrent`: `IntChannel`, `IntMutex`, `Task`
-- `std.fs`: `FileHandle`
-- `std.net`: TCP/UDP handles + async wait handles
-- `std.proc`: process handles (`wait`/`kill` terminal transitions)
+- One owner, so the value moves into the call: `IntChannel` (`close_channel`), `IntMutex` (`close_mutex`), `FileHandle` (`file_close`), `TcpStream`, `UdpSocket` and `TlsStream` (`tcp_close`, `udp_close`, `tls_close`), `ProcHandle` (`wait`, `kill`).
+- Shared, so only the variable is used up: `Sender[T]` (`close_sender`), `Receiver[T]` (`close_receiver`), `Task[T]` (`join`, `join_value`, `join_task`, `cancel_task`). A copy made before stays valid and gets `Closed` or `NotFound` at run time.
+
+See [Ownership of resource handles](reference/memory.md#ownership-of-resource-handles).
 
 Diagnostic catalog references:
 

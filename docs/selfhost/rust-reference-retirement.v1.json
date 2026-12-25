@@ -142,6 +142,7 @@
         "src/ownership/intrinsics.rs",
         "src/ownership/modes.rs",
         "src/ownership/no_share.rs",
+        "src/ownership/used_up.rs",
         "src/ownership/report.rs",
         "src/parser.rs",
         "src/parser/effects.rs",

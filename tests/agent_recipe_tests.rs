@@ -2084,7 +2084,7 @@ fn capability_protocols_doc_has_required_sections_and_examples() {
         "## Migration From Declaration-Only Effects",
         "## Resource Protocol Diagnostics",
         "## Executable Examples",
-        "E2006",
+        "E1277",
         "E2009",
         "examples/verify/capability_protocol_ok.aic",
         "examples/verify/capability_missing_invalid.aic",

@@ -2056,8 +2056,8 @@ fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
         // a right side without a value
         "fn f(x: Bool, n: Int) -> Int { x || return 1; x && loop { if n > 3 { return 2 } else { return 3 }; }; 4 }\nfn main() -> Int { f(true, 1) }\n",
         "fn main() -> Int { let mut i = 0; while true { i = i + 1; i < 5 || break; i > 2 && continue; }; i }\n",
-        // a sender that only one path closes
-        "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; let again = send(tx, 2); 0 }\n",
+        // a sender that only one path closes, and nobody uses later
+        "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; 0 }\n",
     ];
     for source in valid {
         let source = format!("{PRELUDE}{source}");
@@ -2087,7 +2087,12 @@ fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
         ),
         (
             "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; true && { close_sender(tx); let again = send(tx, 2); true }; 0 }\n",
-            "E2006",
+            "E1277",
+        ),
+        // a sender that one path closed
+        (
+            "fn main() -> Int effects { concurrency } capabilities { concurrency } { let ends: (Sender[Int], Receiver[Int]) = channel(); let tx = ends.0; let sent = send(tx, 1); false && { close_sender(tx); true }; let again = send(tx, 2); 0 }\n",
+            "E1277",
         ),
     ];
     for (source, code) in invalid {

@@ -1,0 +1,40 @@
+// Uses of a value after a call that closed, joined or cancelled it. Every one is E1277,
+// and the error shows the call that used the value up (VERIFY-T10, #495).
+module verify.used_up_values_invalid;
+
+import std.concurrent;
+
+fn finish(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let _ = close_sender(tx);
+}
+
+fn after_a_helper(tx: Sender[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    finish(tx);
+    let _ = send(tx, 1);
+}
+
+fn after_one_branch(rx: Receiver[Int], done: Bool) -> () effects { concurrency } capabilities { concurrency } {
+    if done {
+        let _ = close_receiver(rx);
+    };
+    let _ = recv(rx);
+}
+
+fn joined_two_times(task: Task[Int]) -> Bool effects { concurrency } capabilities { concurrency } {
+    match join(task) {
+        Ok(_) => true,
+        Err(_) => match join(task) {
+            Ok(_) => true,
+            Err(_) => false,
+        },
+    }
+}
+
+fn joined_after_cancel(task: Task[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    let _ = cancel_task(task);
+    let _ = join_task(task);
+}
+
+fn main() -> Int {
+    0
+}

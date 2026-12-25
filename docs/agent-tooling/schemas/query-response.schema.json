@@ -196,6 +196,10 @@
           "type": "boolean",
           "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
         },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
         "implementations": {
           "type": "integer",
           "minimum": 1,

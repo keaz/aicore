@@ -118,7 +118,7 @@ fn read_total(path: String) -> Result[Int, String] effects { fs } capabilities {
 
 ## Mistake
 
-```aic E2006
+```aic E1277
 import std.fs;
 import std.io;
 import std.string;

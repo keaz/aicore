@@ -697,7 +697,7 @@ fn verification_quality_docs_cover_qv_gates() {
 
     let effects = fs::read_to_string(root.join("docs/verification-quality/effect-protocols.md"))
         .expect("read effects runbook");
-    assert!(effects.contains("E2006"));
+    assert!(effects.contains("E1277"));
     assert!(effects.contains("E2009"));
     assert!(effects.contains("IntChannel"));
     assert!(effects.contains("FileHandle"));
@@ -804,8 +804,8 @@ fn verification_quality_examples_report_expected_statuses() {
     ]);
     assert_eq!(protocol_fail.status.code(), Some(1));
     assert!(
-        has_code(&protocol_fail.stdout, "E2006"),
-        "expected E2006 from invalid protocol example"
+        has_code(&protocol_fail.stdout, "E1277"),
+        "expected E1277 from invalid protocol example"
     );
 
     let protocol_ok = run_aic(&["check", "examples/verify/file_protocol.aic", "--json"]);
@@ -818,15 +818,15 @@ fn verification_quality_examples_report_expected_statuses() {
     ]);
     assert_eq!(generic_protocol_fail.status.code(), Some(1));
     assert!(
-        has_code(&generic_protocol_fail.stdout, "E2006"),
-        "expected E2006 from generic channel protocol invalid example"
+        has_code(&generic_protocol_fail.stdout, "E1277"),
+        "expected E1277 from generic channel protocol invalid example"
     );
 
     let fs_protocol_fail = run_aic(&["check", "examples/verify/fs_protocol_invalid.aic", "--json"]);
     assert_eq!(fs_protocol_fail.status.code(), Some(1));
     assert!(
-        has_code(&fs_protocol_fail.stdout, "E2006"),
-        "expected E2006 from invalid fs protocol example"
+        has_code(&fs_protocol_fail.stdout, "E1277"),
+        "expected E1277 from invalid fs protocol example"
     );
 
     let net_proc_fail = run_aic(&[
@@ -836,8 +836,8 @@ fn verification_quality_examples_report_expected_statuses() {
     ]);
     assert_eq!(net_proc_fail.status.code(), Some(1));
     assert!(
-        has_code(&net_proc_fail.stdout, "E2006"),
-        "expected E2006 from invalid net/proc protocol example"
+        has_code(&net_proc_fail.stdout, "E1277"),
+        "expected E1277 from invalid net/proc protocol example"
     );
 
     let capability_fail = run_aic(&[

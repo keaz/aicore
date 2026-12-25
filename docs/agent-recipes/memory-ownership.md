@@ -132,6 +132,7 @@ With `--json` the modes are in `target.parameters`:
 - `mode`: `borrows` (the function only reads the parameter) or `takes` (it keeps, closes or returns it).
 - `value`: `unique` (for `takes`: a later use by the caller is `E1277`), `data` (for `takes`: the value gets a second owner when the caller uses it again, which is allowed) or `generic` (it depends on the type of the argument).
 - `only_if_result_kept`: the result contains the parameter. The caller loses the value only when it keeps the result: `map.insert(m, "a", 1);` leaves `m` usable, and `let n = map.insert(m, "a", 1);` moves it into `n`.
+- `uses_up`: the function closes, joins or cancels a shared value, such as `close_sender`. The caller cannot use the variable afterwards (`E1277`), but copies stay valid.
 - `implementations`: the method is called through a trait, and the mode covers this number of implementations in the program. Another implementation can change it.
 
 A parameter that is not listed is plain. When `parameters` is missing, the modes are unknown, because the program has errors or no type implements the trait method. `aic query --json`, `aic symbols --json`, `aic doc` and the hover text of `aic lsp` show the same modes.

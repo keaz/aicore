@@ -1,0 +1,74 @@
+// Closing a channel, joining a task and cancelling one are the last thing that a program
+// does with a value. The call uses up the variable that it gets, also inside of a helper
+// function. A copy that was made before stays valid (VERIFY-T10, #495).
+module verify.used_up_values;
+
+import std.concurrent;
+import std.io;
+import std.vec;
+
+struct Worker {
+    name: String,
+    numbers: Sender[Int],
+    total: Task[Int],
+}
+
+fn start(name: String) -> Worker effects { concurrency } capabilities { concurrency } {
+    let (tx, rx): (Sender[Int], Receiver[Int]) = channel();
+    let total = spawn(|| -> Int {
+        let mut sum = 0;
+        while let Ok(n) = recv(rx) {
+            sum += n;
+        };
+        sum
+    });
+    Worker {name: name, numbers: tx, total: total}
+}
+
+/// Uses `worker.numbers` and `worker.total` up. The name stays.
+fn finish(worker: Worker) -> Int effects { concurrency } capabilities { concurrency } {
+    let _ = close_sender(worker.numbers);
+    match join(worker.total) {
+        Ok(total) => total,
+        Err(_) => -1,
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let worker = start("sum");
+    // A copy for later. It is a value of its own.
+    let late = worker.numbers;
+    let _ = send(worker.numbers, 30);
+    let _ = send(worker.numbers, 12);
+    println_str(f"{worker.name}: {finish(worker)}");
+
+    // `send(worker.numbers, 1)` is E1277 here. The copy gets an error at run time.
+    match send(late, 1) {
+        Ok(_) => println_str("sent"),
+        Err(_) => println_str("the channel is closed"),
+    };
+    println_str(f"still there: {worker.name}");
+
+    // A new value makes the variable usable again.
+    let mut task = spawn(|| -> Int {
+        1
+    });
+    let first = join(task);
+    task = spawn(|| -> Int {
+        2
+    });
+    match (first, join(task)) {
+        (Ok(a), Ok(b)) => println_str(f"{a} {b}"),
+        _ => println_str("failed"),
+    };
+
+    // To wait for the end of a cancelled task, join a copy.
+    let slow = spawn(|| -> Int {
+        3
+    });
+    let ends = slow;
+    let _ = cancel_task(slow);
+    let _ = join(ends);
+    println_str("the task has ended");
+    0
+}

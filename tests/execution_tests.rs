@@ -7866,11 +7866,12 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
     let to_cancel = unwrap_task(spawn_task(9, 60000));
+    let ends = to_cancel;
     let cancelled = match cancel_task(to_cancel) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let join_cancel = match join_task(to_cancel) {
+    let join_cancel = match join_task(ends) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };

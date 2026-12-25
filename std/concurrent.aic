@@ -1900,7 +1900,8 @@ fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Rece
 /// `close_sender` in `std.concurrent`.
 ///
 /// Closes the channel for sending, for all copies of `tx`. Values already buffered
-/// can still be received. The last `Sender` that goes away does the same.
+/// can still be received. The last `Sender` that goes away does the same. The call uses
+/// `tx` up: using it afterwards is `E1277`.
 ///
 /// ## Example
 /// ```aic
@@ -1920,7 +1921,8 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 ///
 /// Closes the channel, for all copies of `rx`, and drops every value still
 /// buffered in it. The last `Receiver` that goes away does the same. Closing a
-/// channel again returns `Ok(true)`.
+/// channel again through a copy returns `Ok(true)`. The call uses `rx` up: using it
+/// afterwards is `E1277`.
 ///
 /// ## Example
 /// ```aic
@@ -1933,13 +1935,14 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
+    let handle = rx.handle;
     let closed = aic_conc_close_channel_intrinsic(IntChannel { handle: rx.handle });
     match closed {
         Ok(_) => if true {
             // Drop the payloads still buffered.
             let mut draining = true;
             while draining {
-                match aic_conc_try_recv_int_intrinsic(IntChannel { handle: rx.handle }) {
+                match aic_conc_try_recv_int_intrinsic(IntChannel { handle: handle }) {
                     Ok(payload_id) => if true {
                         let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                         ()
@@ -2269,6 +2272,9 @@ fn spawn[T, effect E](f: Fn() -> T effects { panic, E }) -> Task[T] effects { co
 
 /// `join` in `std.concurrent`.
 ///
+/// Waits for the end of the task and returns its result, as `join_value` does. The call
+/// uses `task` up: using it afterwards is `E1277`.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `join` with module-specific arguments.
@@ -2286,6 +2292,7 @@ fn join[T](task: Task[T]) -> Result[T, ConcurrencyError] effects { concurrency }
 /// `join_value` in `std.concurrent`.
 ///
 /// Waits for the end of the task and returns its result. One join gets it.
+/// The call uses `task` up: using it afterwards is `E1277`.
 ///
 /// ## Example
 /// ```aic
@@ -2533,6 +2540,9 @@ fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] 
 
 /// `join_task` in `std.concurrent`.
 ///
+/// Waits for the end of the task and returns its result. One join gets it. The call
+/// uses `task` up: using it afterwards is `E1277`.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `join_task` with module-specific arguments.
@@ -2565,6 +2575,10 @@ fn timeout_task(task: Task[Int], timeout_ms: Int) -> Result[Int, ConcurrencyErro
 
 /// `cancel_task` in `std.concurrent`.
 ///
+/// Asks the task to stop. The call uses `task` up: using it afterwards is `E1277`. To
+/// wait for the end of the task, make a copy before and join the copy, which returns
+/// `Cancelled`.
+///
 /// ## Example
 /// ```aic
 /// // Import `std.concurrent` and call `cancel_task` with module-specific arguments.
@@ -2580,6 +2594,9 @@ fn cancel_task(task: Task[Int]) -> Result[Bool, ConcurrencyError] effects { conc
 }
 
 /// `cancel_value_task` in `std.concurrent`.
+///
+/// Asks the task to stop. A join afterwards waits for the end of the task and returns
+/// `Cancelled`.
 ///
 /// ## Example
 /// ```aic
