@@ -5679,6 +5679,10 @@ int64_t aic_rt_tls_connect_addr(
     int64_t* out_tls_handle
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_connect_addr", 2);
+#if !AIC_RT_TLS_OPENSSL
+    /* No connection can become a TLS stream, so the network does not matter. */
+    return 5;
+#endif
     int64_t tcp_handle = 0;
     int64_t connect_rc = aic_rt_net_tcp_connect(addr_ptr, addr_len, addr_cap, timeout_ms, &tcp_handle);
     if (connect_rc != 0) {
@@ -5730,6 +5734,10 @@ int64_t aic_rt_tls_accept(
     int64_t* out_tls_handle
 ) {
     AIC_RT_SANDBOX_BLOCK_NET("tls_accept", 2);
+#if !AIC_RT_TLS_OPENSSL
+    /* No connection can become a TLS stream, so the network does not matter. */
+    return 5;
+#endif
     int64_t tcp_handle = 0;
     int64_t accept_rc = aic_rt_net_tcp_accept(listener_handle, timeout_ms, &tcp_handle);
     if (accept_rc != 0) {

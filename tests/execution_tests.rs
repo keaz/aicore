@@ -19921,6 +19921,51 @@ fn main() -> Int effects { io, net, env } capabilities { io, net, env } {
     }
 }
 
+/// A build without OpenSSL reports `ProtocolError` before it uses the network, so a
+/// refused connection or a missing client does not hide the cause.
+#[test]
+fn exec_tls_without_openssl_is_a_protocol_error() {
+    let dir = tempdir().expect("tempdir");
+    let source = dir.path().join("main.aic");
+    let program = r#"
+import std.io;
+import std.net;
+import std.tls;
+
+fn show(result: Result[TlsStream, TlsError]) -> () effects { io } capabilities { io } {
+    match result {
+        Err(ProtocolError) => println_str("protocol error"),
+        Err(_) => println_str("another error"),
+        Ok(_) => println_str("connected"),
+    }
+}
+
+fn main() -> Int effects { io, net } capabilities { io, net } {
+    show(tls_connect_addr("127.0.0.1:1", default_tls_config(), 1000));
+    match tcp_listen("127.0.0.1:0") {
+        Ok(listener) => show(tls_accept_timeout(listener, default_tls_config(), 50)),
+        Err(_) => println_str("no listener"),
+    };
+    0
+}
+"#;
+    fs::write(&source, program).expect("write program");
+    // `pkg-config` finds no package in an empty folder.
+    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        .arg("run")
+        .arg(&source)
+        .env("PKG_CONFIG_LIBDIR", dir.path())
+        .env_remove("PKG_CONFIG_PATH")
+        .output()
+        .expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stdout, "protocol error\nprotocol error\n",
+        "stderr={stderr}"
+    );
+}
+
 /// Connects three times to a local `openssl s_server` that serves a certificate
 /// built from `subject` and `san`, and prints `a * 100 + b * 10 + c`, where each
 /// digit is 0 for a successful handshake or the `TlsError` code otherwise:

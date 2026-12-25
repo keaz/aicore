@@ -33,7 +33,8 @@ provision:
     # The sanitizers reserve fixed address ranges, as in `.github/workflows`.
     echo 'vm.mmap_rnd_bits=28' >/etc/sysctl.d/60-aicore.conf
     sysctl -p /etc/sysctl.d/60-aicore.conf
-    if ! command -v clang >/dev/null || ! command -v valgrind >/dev/null; then
+    if ! command -v clang >/dev/null || ! command -v valgrind >/dev/null ||
+      ! pkg-config --exists openssl; then
       apt-get update
-      apt-get install -y clang valgrind make git python3 ca-certificates curl
+      apt-get install -y clang valgrind make git python3 ca-certificates curl pkg-config libssl-dev
     fi

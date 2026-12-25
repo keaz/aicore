@@ -41,7 +41,7 @@ The first six are part of `make ci`.
 scripts/ci/nightly-local.sh main 900150000 50000
 ```
 
-For the Linux half on a Mac, [Lima](https://lima-vm.io) starts a machine with 4 processors, 8 GB of memory, clang and valgrind. It sees no files of the Mac, and the ports of its test servers stay inside:
+For the Linux half on a Mac, [Lima](https://lima-vm.io) starts a machine with 4 processors, 8 GB of memory, clang, valgrind and OpenSSL. It sees no files of the Mac, and the ports of its test servers stay inside:
 
 ```bash
 limactl start --name=aicore-linux scripts/ci/nightly-linux-vm.yaml
@@ -58,6 +58,7 @@ scripts/ci/nightly-local.sh main 900100000 50000
 ```
 
 - **It does not replace GitHub.** On a Mac with an Apple processor the machine is Linux on ARM (`aarch64`), and the runners of GitHub are `x86_64`.
+- The script needs the OpenSSL that `pkg-config openssl` reports. Without it, `aic` builds programs without TLS, and the TLS tests check nothing.
 - A half needs about five hours of processor time (60,000 programs, 0.28 s each), so more than an hour on four free processors. With `AIC_GATE_JOBS=3 nice -n 10` in front of the call, it leaves room for other work.
 
 **Atomic steps.** ThreadSanitizer calls every access to an atomic variable safe, also when the steps are in a wrong order. The slot tables of the runtime depend on such an order. `stale_handles_do_not_disturb_a_slot_that_opens_at_the_same_time` in `src/codegen/tests.rs` is a stress test for them. Add one like it when you change `state` in `AicSlotHeader`.
