@@ -7,6 +7,8 @@ use aicore::diagnostics::{Diagnostic, Severity};
 use aicore::driver::run_frontend;
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// A package with the modules `files`. The entry is the module `main`. The `module` lines
 /// are added.
 fn package(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
@@ -47,7 +49,7 @@ fn messages(source: &str, code: &str) -> Vec<String> {
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .arg(path)
         .output()

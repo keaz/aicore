@@ -11,6 +11,10 @@ MEMORY_FUZZ_COUNT ?= 100000
 # The requests of `make memory-soak-nightly`.
 MEMORY_SOAK_REQUESTS ?= 1000000
 
+# Puts a copy of the compiler at `$$aic`. With `make -j`, a `cargo` command of
+# another job can replace `target/debug/aic` while a target starts it.
+COPY_AIC = aic="$$(python3 scripts/ci/example_programs.py target/tmp/$@/aic)"
+
 # Names of the tests in `execution_tests` whose programs start threads.
 THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec_fs_async \
 	exec_fs_task exec_http exec_let_underscore exec_net exec_place_assignment_in_async \
@@ -220,10 +224,11 @@ test-selfhost:
 	$(CARGO) test --locked --test selfhost_parity_tests
 
 selfhost-frozen-check:
-	@for pkg in compiler/aic/libs/*/ compiler/aic/tools/*/; do \
-		if ! $(AIC) check "$$pkg" >/dev/null 2>&1; then \
+	@set -e; $(COPY_AIC); \
+	for pkg in compiler/aic/libs/*/ compiler/aic/tools/*/; do \
+		if ! "$$aic" check "$$pkg" >/dev/null 2>&1; then \
 			echo "selfhost-frozen-check: $$pkg no longer passes aic check (see docs/selfhost/scope-decision.md)"; \
-			$(AIC) check "$$pkg"; \
+			"$$aic" check "$$pkg"; \
 			exit 1; \
 		fi; \
 	done; \
@@ -374,7 +379,8 @@ verify-intrinsics:
 	@set -e; \
 	tmp_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/aic-verify-intrinsics.XXXXXX")"; \
 	trap 'rm -rf "$$tmp_dir"' EXIT; \
-	./target/debug/aic verify-intrinsics std --json >"$$tmp_dir/report.json"; \
+	$(COPY_AIC); \
+	"$$aic" verify-intrinsics std --json >"$$tmp_dir/report.json"; \
 	python3 -m json.tool "$$tmp_dir/report.json" >/dev/null
 
 std-doc-check:
@@ -611,9 +617,10 @@ docs-check:
 	@$(CARGO) test --locked --test agent_recipe_tests tutorial_chapters_and_agent_steps_contract_is_deterministic -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs -- --exact
-	@AIC_STD_ROOT=$(CURDIR)/std ./target/debug/aic std-compat --check --baseline docs/std-api-baseline.json >/dev/null
-	@./target/debug/aic release policy --check >/dev/null
-	@./target/debug/aic release lts --check >/dev/null
+	@set -e; $(COPY_AIC); \
+	AIC_STD_ROOT="$(CURDIR)/std" "$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null; \
+	"$$aic" release policy --check >/dev/null; \
+	"$$aic" release lts --check >/dev/null
 
 no-null-lint:
 	@if matches="$$(rg -n --glob '*.aic' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden)"; then \

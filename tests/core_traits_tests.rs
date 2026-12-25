@@ -11,6 +11,8 @@ use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
+mod support;
+
 const PRELUDE: &str = r#"
 import std.box;
 import std.bytes;
@@ -29,7 +31,7 @@ fn aic(command: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .arg(command[0])
         .arg(&file)
         .args(&command[1..])

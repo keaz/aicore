@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -46,7 +48,7 @@ fn read_message(reader: &mut dyn BufRead) -> Value {
 #[test]
 fn lsp_hover_definition_and_formatting_smoke() {
     let repo = repo_root();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -326,7 +328,7 @@ fn lsp_formatting_keeps_comments_and_typed_holes() {
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -399,7 +401,7 @@ fn lsp_diagnostics_codes_match_cli_check() {
     let uri = file_uri(&file);
     let text = fs::read_to_string(&file).expect("read source");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(&repo)
         .stdin(Stdio::piped())
@@ -449,7 +451,7 @@ fn lsp_diagnostics_codes_match_cli_check() {
         })
         .collect::<BTreeSet<_>>();
 
-    let cli = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let cli = Command::new(support::aic())
         .args(["check", "examples/e7/diag_errors.aic", "--json"])
         .current_dir(&repo)
         .output()
@@ -493,7 +495,7 @@ fn lsp_hover_shows_which_parameters_a_function_takes() {
     fs::write(&file, text).expect("write source");
     let uri = file_uri(&file);
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .env("AIC_STD_ROOT", repo_root().join("std"))
@@ -588,7 +590,7 @@ fn lsp_keeps_equal_names_of_two_modules_apart() {
     // The editor has the newer text of the main file.
     fs::write(source.join("main.aic"), "module app.main;\n").expect("main");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(&project)
         .stdin(Stdio::piped())
@@ -680,7 +682,7 @@ fn lsp_knows_the_type_parameters_of_an_impl() {
                 impl[Any] Shape[Stack[Any]] { fn area(self: Stack[Any]) -> Int { 1 } }\n\
                 fn main() -> Int { Stack { item: Stack { item: 1 } }.total(2) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -779,7 +781,7 @@ fn lsp_finds_a_field_behind_a_converting_try() {
                 fn item() -> Result[Item, Low] { Ok(Item { size: 2 }) }\n\
                 fn size() -> Result[Int, High] { Ok(item()?.size) }\nfn main() -> Int { 0 }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -830,7 +832,7 @@ fn lsp_knows_declared_effects() {
     fs::write(source.join("app/storage.aic"), storage).expect("storage");
     fs::write(source.join("main.aic"), main).expect("main");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
@@ -903,7 +905,7 @@ fn lsp_knows_effect_variables() {
                 fn other[effect E](g: Fn() -> Int effects { E }) -> Int effects { E } { g() }\n\
                 fn main() -> Int { apply(|n: Int| -> Int { n }, 1) + other(|| -> Int { 2 }) }\n";
     fs::write(&path, main).expect("main");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("lsp")
         .current_dir(dir.path())
         .stdin(Stdio::piped())

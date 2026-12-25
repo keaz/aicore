@@ -13,6 +13,8 @@ use aicore::unused_analysis::analyze_unused_warnings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// A project with the modules `files`, such as `("app.storage", source)`. The
 /// entry is the module `app.main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
@@ -55,7 +57,7 @@ fn messages(source: &str) -> Vec<String> {
 }
 
 fn aic(args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.args(args).output().expect("run aic")
 }
 

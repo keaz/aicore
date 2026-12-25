@@ -14,6 +14,10 @@ This directory groups the repository's executable checks by stable category rath
 - `selfhost_parity_tests.rs` - self-hosting parity harness coverage
 - `fuzz/` - regression corpus and fuzz seeds
 
+## Start the compiler in a test
+
+Write `mod support;` and `Command::new(support::aic())`. The function gives a copy of the compiler for this test program. On macOS each `cargo` command replaces `target/debug/aic`, so with `make -j ci` a test that starts that file sometimes does not find it. `repo_hygiene_tests` fails for a test file that uses the path of cargo.
+
 ## Run the right slice
 
 - `cargo test --locked --test unit_tests`

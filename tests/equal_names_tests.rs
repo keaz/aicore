@@ -10,6 +10,8 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// A project with the modules `files`, such as `("a.one", source)`. The entry is
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
@@ -32,7 +34,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 
 fn assert_lines(files: &[(&str, &str)], expected: &[&str]) {
     let (_dir, entry) = project(files);
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["run", "--check-leaks"])
         .arg(&entry)
         .env("AIC_LEAK_TRACE", "1")

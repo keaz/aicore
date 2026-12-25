@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -144,7 +146,7 @@ fn truncate_for_report(text: &str) -> String {
 fn run_case(root: &Path, run: &ScheduledRun) -> StressOutcome {
     let trace_id = format!("e8-conc-{:x}-{}-{}", run.seed, run.round, run.case_id);
     let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["run", run.case_path.as_str()])
         .current_dir(root)
         .env("AIC_TEST_MODE", "1")

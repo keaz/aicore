@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
 
+mod support;
+
 const STACK_OVERFLOW: i32 = 70;
 const OUT_OF_MEMORY: i32 = 71;
 
 fn build(source: &Path, flags: &[&str], env: &[(&str, &str)]) -> PathBuf {
     let binary = source.with_extension("bin");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("build")
         .arg(source)
         .args(flags)

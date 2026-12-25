@@ -12,6 +12,8 @@ use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
+mod support;
+
 /// `fail` panics for every number from 1 on. A lease from 900 on panics in its
 /// `drop` method.
 const PRELUDE: &str = r#"
@@ -66,7 +68,7 @@ fn run_program(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

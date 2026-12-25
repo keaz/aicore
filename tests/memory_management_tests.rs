@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use tempfile::tempdir;
 
+mod support;
+
 fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
@@ -19,7 +21,7 @@ fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Out
 }
 
 fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.arg("run").arg(file).arg("--check-leaks");
     if !args.is_empty() {
         command.arg("--").args(args);
@@ -1799,7 +1801,7 @@ fn main() -> Int effects { io, concurrency, panic } capabilities { io, concurren
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
     let output = |option: Option<&str>| {
-        let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        let output = Command::new(support::aic())
             .arg("run")
             .arg(&file)
             .arg("--check-leaks")
@@ -3496,7 +3498,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

@@ -10,12 +10,14 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn aic(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command
         .args(args)
         .current_dir(cwd)

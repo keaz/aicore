@@ -4,8 +4,10 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
+mod support;
+
 fn run_aic(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .output()
         .expect("run aic")

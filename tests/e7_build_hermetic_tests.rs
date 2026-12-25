@@ -5,8 +5,10 @@ use std::process::Command;
 use serde_json::Value;
 use tempfile::tempdir;
 
+mod support;
+
 fn run_aic_in_dir(cwd: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(cwd)
         .output()

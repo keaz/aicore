@@ -12,6 +12,8 @@ use std::thread;
 use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 
+mod support;
+
 const PRELUDE: &str = r#"
 import std.box;
 import std.concurrent;
@@ -923,7 +925,7 @@ fn aic_run(source: &str, args: &[&str]) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     fs::write(&file, source).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

@@ -8,6 +8,8 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// A project with the modules `files`, such as `("a.one", source)`. The entry is
 /// the module `main`. The `module` lines are added.
 fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
@@ -29,7 +31,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn aic(args: &[&str], path: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .arg(path)
         .env("AIC_LEAK_TRACE", "1")

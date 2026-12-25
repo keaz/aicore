@@ -13,11 +13,13 @@ use aicore::codegen::emit_llvm;
 use aicore::driver::{has_errors, run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
+mod support;
+
 fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .env("AIC_LEAK_TRACE", "1")

@@ -9,6 +9,8 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 const PRELUDE: &str = "import std.box;
 import std.concurrent;
 import std.io;
@@ -507,7 +509,7 @@ fn the_clause_of_the_impl_counts() {
 /// Runs the program with `aic run` and returns what it prints.
 fn run(source: &str) -> String {
     let (dir, file) = write_program(source);
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .current_dir(dir.path())

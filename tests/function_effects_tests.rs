@@ -10,6 +10,8 @@ use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::formatter::format_source;
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 const PRELUDE: &str = "import std.concurrent;
 import std.fs;
 import std.io;
@@ -64,7 +66,7 @@ fn assert_codes(lines: &str) {
 }
 
 fn aic(args: &[&str], file: &Path) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.args(args).arg(file).output().expect("run aic")
 }
 
@@ -615,7 +617,7 @@ fn the_call_validator_fills_effect_variables() {
     std::fs::write(dir.path().join("aic.toml"), package).expect("write aic.toml");
     std::fs::create_dir(dir.path().join("src")).expect("create src");
     std::fs::write(dir.path().join("src/main.aic"), PRELUDE).expect("write program");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command
         .args(["validate-call", "apply", "--project"])
         .arg(dir.path());

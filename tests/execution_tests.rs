@@ -14,6 +14,8 @@ use aicore::{codegen, driver, ir, resolver};
 use serde_json::Value;
 use tempfile::tempdir;
 
+mod support;
+
 // Test threads get a 2 MiB stack, which deeply nested test programs exceed in an unoptimized
 // build. These wrappers run the in-process compiler on a thread with the CLI's stack size, so
 // `cargo test --test execution_tests` needs no `RUST_MIN_STACK`.
@@ -20244,7 +20246,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 "#;
     fs::write(&source, program).expect("write program");
     // `pkg-config` finds no package in an empty folder.
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(&source)
         .env("PKG_CONFIG_LIBDIR", dir.path())

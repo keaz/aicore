@@ -11,6 +11,8 @@ use aicore::diagnostics::Severity;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
+mod support;
+
 const PRELUDE: &str = r#"
 import std.box;
 import std.concurrent;
@@ -40,7 +42,7 @@ fn run(source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{PRELUDE}{source}")).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")
@@ -194,7 +196,7 @@ fn the_order_is_the_same_in_each_run_and_for_each_hash() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, format!("{other_hash}{ORDER}")).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .output()

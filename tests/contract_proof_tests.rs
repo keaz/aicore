@@ -20,6 +20,8 @@ use aicore::diagnostics::Diagnostic;
 use aicore::driver::run_frontend;
 use tempfile::tempdir;
 
+mod support;
+
 const FUNCTIONS: usize = 250;
 
 const ALWAYS_FALSE: &str = "E4002 always";
@@ -632,7 +634,7 @@ fn run{index}() -> () {effects} {{
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("runs.aic");
     std::fs::write(&file, &source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .output()

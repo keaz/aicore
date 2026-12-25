@@ -8,12 +8,14 @@ use jsonschema::JSONSchema;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -42,7 +44,7 @@ fn run_daemon_requests(requests: &[Value]) -> Vec<Value> {
 }
 
 fn run_daemon_requests_in_cwd(cwd: &Path, requests: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .arg("daemon")
         .current_dir(cwd)
         .stdin(Stdio::piped())

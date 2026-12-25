@@ -7,12 +7,14 @@ use aicore::conformance::{load_catalog, run_catalog};
 use serde::Deserialize;
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -70,7 +72,7 @@ fn run_rest_conformance_source(source: &str) -> std::process::Output {
     let tmp = tempdir().expect("tempdir");
     let source_path = tmp.path().join("rest_conformance_case.aic");
     fs::write(&source_path, source).expect("write rest conformance source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .arg("run")
         .arg(
             source_path

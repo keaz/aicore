@@ -104,9 +104,14 @@ def build_compiler() -> str:
 def copy_compiler(target: Path) -> str:
     """Builds the compiler and copies it to `target`."""
     built = build_compiler()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # macOS stops a program when its file is written again, so an old copy at
+    # `target` gets replaced.
+    new = target.with_name(f"{target.name}.{os.getpid()}")
     for _ in range(50):
         try:
-            return str(shutil.copy2(built, target))
+            shutil.copy2(built, new)
+            return str(new.replace(target))
         except FileNotFoundError:
             # Another `cargo` command replaces the file now.
             time.sleep(0.1)

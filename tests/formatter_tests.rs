@@ -9,12 +9,14 @@ use aicore::formatter::{format_source, FormatError};
 use aicore::lexer::lex_with_comments;
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .output()

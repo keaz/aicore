@@ -353,7 +353,8 @@
       "description": "Rust integration and regression tests that define the behavior contract during cutover and must be replaced, migrated, or explicitly retained.",
       "patterns": [
         "tests/*.rs",
-        "tests/newtype_tests/*.rs"
+        "tests/newtype_tests/*.rs",
+        "tests/support/*.rs"
       ],
       "removal_allowed": false,
       "replacement_owner": "post-retirement test harness or retained Rust test crate with documented scope",

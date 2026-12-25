@@ -602,7 +602,7 @@ fn main() -> Int { 0 }
 "#,
     );
     let (_dir, entry) = project(&[("main", &source)]);
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["check", "--solver"])
         .arg(entry)
         .output()
@@ -674,7 +674,7 @@ fn main() -> Int { 0 }
     let (dir, entry) = project(&[("main", source)]);
     let root = dir.path().to_str().expect("path of the project");
     let aic = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+        let mut command = Command::new(support::aic());
         let output = command.args(args).output().expect("run aic");
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "args={args:?}\nstderr={error}");

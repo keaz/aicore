@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -160,7 +162,7 @@ with tempfile.TemporaryDirectory(prefix="aicore-selfhost-release-strip-test-") a
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn copy_test_stage_artifacts(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let source = PathBuf::from(env!("CARGO_BIN_EXE_aic"));
+    let source = PathBuf::from(support::aic());
     let stage0 = root.join("stage0").join("aic_selfhost");
     let stage1 = root.join("stage1").join("aic_selfhost");
     let stage2 = root.join("stage2").join("aic_selfhost");
@@ -4091,7 +4093,7 @@ fn aic_selfhost_driver_tool_handles_supported_and_negative_commands() {
     )
     .expect("write package main");
 
-    let build = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let build = Command::new(support::aic())
         .arg("build")
         .arg("compiler/aic/tools/aic_selfhost")
         .arg("-o")

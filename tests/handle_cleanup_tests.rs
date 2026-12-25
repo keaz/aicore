@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// `look` and `rename` only use their argument. `take` keeps it in a vector,
 /// so it owns the argument and closes it when it returns.
 const PRELUDE: &str = r#"
@@ -129,7 +131,7 @@ fn assert_program(dir: &Path, source: &str, expected: &str) {
     // Some programs hold more files at the same time than the usual limit.
     let raise = "ulimit -n 8192 2>/dev/null || ulimit -n \"$(ulimit -Hn)\"; exec \"$@\"";
     let output = Command::new("sh")
-        .args(["-c", raise, "sh", env!("CARGO_BIN_EXE_aic"), "run"])
+        .args(["-c", raise, "sh", support::aic(), "run"])
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir)
@@ -1926,7 +1928,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 }
 "#;
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(&file)
         .output()
@@ -2128,7 +2130,7 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
 fn reported_handles(dir: &Path, source: &str) -> serde_json::Value {
     let file = dir.join("main.aic");
     std::fs::write(&file, format!("{NET_PRELUDE}{source}")).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .current_dir(dir)
         .arg("run")
         .arg(&file)

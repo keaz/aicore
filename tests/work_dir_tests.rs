@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 const GOOD: &str = "import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -40,7 +42,7 @@ impl Project {
     }
 
     fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+        let mut command = Command::new(support::aic());
         command
             .args(args)
             .current_dir(self.root.path())

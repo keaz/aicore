@@ -9,12 +9,14 @@ use aicore::telemetry::read_events;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -29,7 +31,7 @@ fn canonical_slash(path: &std::path::Path) -> String {
 }
 
 fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -41,7 +43,7 @@ fn run_aic_in_dir_with_env(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.args(args).current_dir(cwd);
     for (key, value) in envs {
         command.env(key, value);
@@ -50,7 +52,7 @@ fn run_aic_in_dir_with_env(
 }
 
 fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.args(args).current_dir(repo_root());
     for (key, value) in envs {
         command.env(key, value);
@@ -59,7 +61,7 @@ fn run_aic_with_env(args: &[&str], envs: &[(&str, &str)]) -> std::process::Outpu
 }
 
 fn run_repl_session(args: &[&str], input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut child = Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .stdin(Stdio::piped())
@@ -704,7 +706,7 @@ struct DaemonHarness {
 
 impl DaemonHarness {
     fn spawn(cwd: &std::path::Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_aic"))
+        let mut child = Command::new(support::aic())
             .arg("daemon")
             .current_dir(cwd)
             .stdin(Stdio::piped())
@@ -4118,7 +4120,7 @@ fn an_installed_std_of_another_compiler_gives_a_warning() {
     let dir = tempdir().expect("tempdir");
     let home = dir.path().join("home");
     let run = |args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+        let mut command = Command::new(support::aic());
         command.args(args).env("AIC_HOME", &home);
         command
             .env_remove("AIC_STD_ROOT")
@@ -5298,7 +5300,7 @@ fn explain_and_contract_commands_work() {
 
 #[test]
 fn debug_dap_reports_missing_backend_when_path_is_empty() {
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["debug", "dap"])
         .current_dir(repo_root())
         .env("PATH", "")
@@ -6896,7 +6898,7 @@ fn main() -> Int effects { io, time } capabilities { io, time } {
 }
 "#;
     fs::write(project.path().join("wait.aic"), source).expect("write source");
-    let mut run = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let mut run = Command::new(support::aic())
         .args(["run", "wait.aic"])
         .current_dir(project.path())
         .stdout(std::process::Stdio::piped())

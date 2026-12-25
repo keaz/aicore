@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -145,7 +147,7 @@ fn run_docs_test_command(doc_path: &Path, command: &str) -> std::process::Output
         command
     );
 
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(parts)
         .current_dir(&root)
         .output()
@@ -1131,7 +1133,7 @@ fn vscode_snippets_example_is_listed_in_ci_and_checks() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
@@ -1199,7 +1201,7 @@ fn vscode_status_bar_example_is_listed_in_ci_and_checks() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
@@ -1304,7 +1306,7 @@ fn vscode_error_lens_example_is_listed_in_ci_check_fail_matrix() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("check")
         .arg(example_rel)
         .current_dir(&root)
@@ -1425,7 +1427,7 @@ fn vscode_semantic_highlighting_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1738,7 +1740,7 @@ fn vscode_extension_test_suite_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1782,7 +1784,7 @@ fn vscode_doc_hover_completion_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1826,7 +1828,7 @@ fn vscode_debugger_launch_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1870,7 +1872,7 @@ fn vscode_call_hierarchy_workspace_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1914,7 +1916,7 @@ fn vscode_marketplace_packaging_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -1958,7 +1960,7 @@ fn vscode_folding_selection_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -2002,7 +2004,7 @@ fn vscode_auto_import_workspace_example_is_listed_in_ci_and_runs() {
         example_rel
     );
 
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(example_rel)
         .current_dir(&root)
@@ -2259,7 +2261,7 @@ fn wave5d_numeric_docs_examples_and_ci_policy_are_consistent() {
         "examples/data/wave5_numeric_end_to_end.aic",
         "examples/data/wave5_migration_buffer_u32.aic",
     ] {
-        let check = Command::new(env!("CARGO_BIN_EXE_aic"))
+        let check = Command::new(support::aic())
             .arg("check")
             .arg(example_rel)
             .current_dir(&root)

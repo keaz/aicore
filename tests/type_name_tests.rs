@@ -14,6 +14,8 @@ use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::package_loader::{load_entry, PackageLoadResult, ON_DISK};
 use aicore::type_names::{self, separate, Modules};
 
+mod support;
+
 const MARKS: [char; 3] = ['\u{01C0}', '\u{01C1}', '\u{01C2}'];
 
 fn repo_file(path: &str) -> PathBuf {
@@ -47,7 +49,7 @@ fn errors(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 fn aic(args: &[&str], dir: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(dir)
         .output()

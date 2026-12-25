@@ -4,13 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-if [[ -x "$ROOT_DIR/target/debug/aic" ]]; then
-  AIC=("$ROOT_DIR/target/debug/aic")
-else
-  AIC=(cargo run --quiet --bin aic --)
-fi
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aic-repro.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+# A copy, because another `cargo` command can replace `target/debug/aic` now.
+AIC=("$(python3 "$ROOT_DIR/scripts/ci/example_programs.py" "$TMP_DIR/aic")")
 
 MANIFEST_A="$TMP_DIR/repro-a.json"
 MANIFEST_B="$TMP_DIR/repro-b.json"

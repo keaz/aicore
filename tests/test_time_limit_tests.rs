@@ -10,6 +10,8 @@ use aicore::test_program::RunSettings;
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 /// Seconds. The good tests need much less, also on a busy computer.
 const LIMIT: &str = "10";
 
@@ -69,7 +71,7 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 fn aic(project: &Path, args: &[&str]) -> (Output, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(args)
         .current_dir(project)
         .output()
@@ -289,7 +291,7 @@ fn starts_a_process() -> () effects { proc, env, panic } capabilities { proc, en
 ";
     fs::write(&test, source).expect("write test");
     let start = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["test", ".", "--timeout", "3"])
         .current_dir(folder.path())
         .env("AIC_TEST_NO_REAL_IO", "0")

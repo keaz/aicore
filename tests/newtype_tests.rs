@@ -9,6 +9,7 @@ use tempfile::{tempdir, TempDir};
 
 #[path = "newtype_tests/refinements.rs"]
 mod refinements;
+mod support;
 
 /// A project with the modules `files`, such as `("ports", source)`. The entry is the
 /// module `main`. The `module` lines are added.
@@ -27,7 +28,7 @@ fn project(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
 }
 
 fn run(entry: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(["run", "--check-leaks"])
         .arg(entry)
         .env("AIC_LEAK_TRACE", "1")

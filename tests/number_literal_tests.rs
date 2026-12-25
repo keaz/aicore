@@ -11,6 +11,8 @@ use std::process::Command;
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use tempfile::tempdir;
 
+mod support;
+
 const DECLARATIONS: &str = r#"
 import std.io;
 import std.range;
@@ -45,7 +47,7 @@ fn assert_prints(declarations: &str, cases: &[(&str, &str)]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, program(declarations, &body.join("\n"))).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .output()

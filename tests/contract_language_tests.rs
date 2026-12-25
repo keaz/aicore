@@ -11,11 +11,13 @@ use aicore::driver::run_frontend;
 use aicore::formatter::format_source;
 use tempfile::tempdir;
 
+mod support;
+
 fn aic(args: &[&str], source: &str) -> Output {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .arg(&file)
         .output()
@@ -1302,7 +1304,7 @@ fn main() -> Int effects { io } capabilities { io } {
     for (name, text) in files {
         std::fs::write(dir.path().join(name), text).expect("write file");
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .arg("run")
         .arg(dir.path().join("src/main.aic"))
         .output()

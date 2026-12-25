@@ -5,12 +5,14 @@ use std::process::Command;
 use aicore::telemetry::read_events;
 use tempfile::tempdir;
 
+mod support;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn run_aic(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .output()
@@ -18,7 +20,7 @@ fn run_aic(args: &[&str]) -> std::process::Output {
 }
 
 fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(cwd)
         .output()
@@ -26,7 +28,7 @@ fn run_aic_in_dir(cwd: &std::path::Path, args: &[&str]) -> std::process::Output 
 }
 
 fn run_aic_with_env(args: &[&str], key: &str, value: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_aic"))
+    Command::new(support::aic())
         .args(args)
         .current_dir(repo_root())
         .env(key, value)
@@ -35,7 +37,7 @@ fn run_aic_with_env(args: &[&str], key: &str, value: &str) -> std::process::Outp
 }
 
 fn run_aic_with_envs(args: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_aic"));
+    let mut command = Command::new(support::aic());
     command.args(args).current_dir(repo_root());
     for (key, value) in envs {
         command.env(key, value);

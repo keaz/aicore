@@ -25,6 +25,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod support;
+
 /// Directories that never hold repository docs: VCS data, editor and agent
 /// state (all hidden directories), build output and generated graphs. The files
 /// in `benchmarks/agent-tasks` have programs with gaps and wrong answers on
@@ -282,7 +284,7 @@ enum Outcome {
 }
 
 fn run_aic(args: &[&str], cwd: &Path) -> (bool, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(args)
         .current_dir(cwd)
         .env("NO_COLOR", "1")

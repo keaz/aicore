@@ -3,8 +3,9 @@
 //! `make ci` and `make examples-run` must leave `git status` clean. These
 //! tests pin the `.gitignore` rules for every artefact the toolchain and the
 //! CI scripts write inside the checkout, check that source paths stay
-//! visible to git, and reject tracked build or scratch files. The last test
-//! makes sure that `make check` runs every file in `tests/`.
+//! visible to git, and reject tracked build or scratch files. The last tests
+//! make sure that `make check` runs every file in `tests/`, and that these
+//! files start a copy of the compiler.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -261,6 +262,41 @@ fn make_check_runs_every_test_file() {
     assert!(
         missing.is_empty(),
         "the Makefile names test files that do not exist: {missing:?}"
+    );
+}
+
+/// See `support::aic` in `tests/support/mod.rs`.
+#[test]
+fn tests_and_the_makefile_start_a_copy_of_the_compiler() {
+    let root = repo_root();
+    let of_cargo = ["CARGO_BIN_EXE", "_aic"].concat();
+    let mut wrong = Vec::new();
+    let mut folders = vec![root.join("tests")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("read a folder of tests") {
+            let path = entry.expect("read an entry of tests/").path();
+            if path.is_dir() {
+                // `support` makes the copy.
+                if !path.ends_with("tests/support") {
+                    folders.push(path);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = std::fs::read_to_string(&path).expect("read a test file");
+                if text.contains(&of_cargo) {
+                    wrong.push(path);
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "with `make -j`, a `cargo` command can replace the compiler while a test starts it; \
+         use `mod support;` and `support::aic()` in {wrong:?}"
+    );
+    let makefile = std::fs::read_to_string(root.join("Makefile")).expect("read Makefile");
+    assert!(
+        !makefile.contains("target/debug/aic "),
+        "use $(COPY_AIC) and \"$$aic\" in the Makefile"
     );
 }
 

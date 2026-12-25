@@ -12,6 +12,8 @@ use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
 
+mod support;
+
 /// The messages with `E1319` for `source`, which has no other error.
 fn json_errors(source: &str) -> Vec<String> {
     json_errors_beside("", source)
@@ -42,7 +44,7 @@ fn assert_lines(source: &str, expected: &[&str]) {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("main.aic");
     std::fs::write(&file, source).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+    let output = Command::new(support::aic())
         .args(["run", "--check-leaks"])
         .arg(&file)
         .current_dir(dir.path())

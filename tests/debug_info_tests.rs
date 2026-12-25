@@ -7,6 +7,8 @@ use std::process::Command;
 
 use tempfile::tempdir;
 
+mod support;
+
 const SHAPES: &str = r#"module app.shapes;
 
 import std.vec;
@@ -175,7 +177,7 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
         let mut args = vec!["build", root.to_str().expect("path"), "--debug-info", "-o"];
         args.push(&program);
         args.extend(options);
-        run(env!("CARGO_BIN_EXE_aic"), &args).expect("aic");
+        run(support::aic(), &args).expect("aic");
         program
     };
 

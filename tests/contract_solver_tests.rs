@@ -10,6 +10,8 @@ use aicore::diagnostics::Severity;
 use aicore::driver::run_frontend;
 use tempfile::{tempdir, TempDir};
 
+mod support;
+
 const FUNCTIONS: &str = r#"
 import std.io;
 struct Acct { bal: Int }
@@ -553,7 +555,7 @@ impl Program {
                 std::fs::set_permissions(&program, mode).expect("mode");
             }
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+        let output = Command::new(support::aic())
             .args(["check", "--solver", "main.aic"])
             .current_dir(self.dir.path())
             .env("PATH", &path)
@@ -671,7 +673,7 @@ fn the_examples_show_a_proof_and_a_counterexample() {
         let manifest = "[package]\nname = \"kept\"\nversion = \"0.1.0\"\nmain = \"main.aic\"\n";
         std::fs::write(project.path().join("aic.toml"), manifest).expect("write manifest");
         let check = || {
-            let output = Command::new(env!("CARGO_BIN_EXE_aic"))
+            let output = Command::new(support::aic())
                 .args(["check", "--solver", "main.aic"])
                 .current_dir(project.path())
                 .output()
