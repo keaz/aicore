@@ -1425,6 +1425,15 @@ A `let`, a name in a pattern, the item of a `for` loop, a branch value and a clo
 
 Verification: `a_for_loop_that_only_reads_does_not_count` in `src/codegen/tests.rs`; the tests from `a_name_keeps_its_value_when_the_source_changes` on in `tests/memory_management_tests.rs`; the marks in `src/last_use.rs`. Example: `examples/core/borrowing_loops.aic`.
 
+## `match`
+
+- **Two lowerings (`src/codegen/generator_match.rs`).** `gen_match_cases` takes a `match` on a `Bool` or an enum whose patterns are flat (`match_needs_general_lowering`): it jumps on the value or the tag. `gen_match_general` tests the arms one after the other. Tuples with flat patterns have `gen_match_tuple`.
+- **The code of an arm exists once.** Many variants can use one arm: `other => ..`, `_ => ..`, or `A(x) | B(x) => ..`. The body can contain another `match`, so a copy for each variant would multiply. The cases of an arm jump to the same label. When its guard is false, `push_case_jump` sends each case to its own next arm, with a second `switch` only when these differ.
+- **Names.** An arm for one variant, and one that names the whole value, binds with `bind_pattern_value`. The alternatives of `A(x) | B(x)` store into one slot (`gen_pattern_test`), and `bind_tested_names` declares it.
+- The code of a function with a large enum, struct or tuple still grows with the number of fields, because values are passed and moved as a whole: about 12 KB without `--release` for `match v { V0(t) => t, other => rest(other) }` with 70 variants that hold a `String`. Copies and releases are calls of one function for each type (`memory_glue`).
+
+Verification: `an_arm_for_many_variants_is_generated_once` in `tests/check_build_parity_tests.rs`, `a_function_that_binds_a_large_enum_adds_little_code` in `tests/execution_tests.rs` and `variants_that_share_an_arm_keep_their_own_values` in `tests/memory_management_tests.rs`.
+
 ## `&&` and `||`
 
 The right operand runs only when the left one does not decide the result ([Expressions](reference/expressions.md)). Every pass treats it like a branch of an `if`:

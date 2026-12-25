@@ -1,4 +1,9 @@
-//! General `match` lowering.
+//! `match` lowering.
+//!
+//! A `match` with flat patterns on a `Bool` or an enum jumps on the value or
+//! the tag, see [`Generator::gen_match_cases`]. All others use the general
+//! lowering, which the rest of this text describes. Both generate the code of
+//! an arm once, whatever number of variants it matches.
 //!
 //! Arms are tested in order. Each arm's pattern compiles to a chain of tests
 //! on the scrutinee value: integer and char literals compare with `icmp`,
@@ -48,6 +53,264 @@ impl<'a> Generator<'a> {
                 .any(|arm| !pattern_is_flat(&arm.pattern, matches!(scrutinee_ty, LType::Struct(_))))
     }
 
+    /// Lowers a `match` with flat patterns on a `Bool` or an enum. A *case* is a
+    /// variant, or `false` and `true` as 0 and 1. The value jumps to the first
+    /// arm for its case, and from an arm whose guard is false to the next one.
+    /// Several cases share an arm such as `other => ..`, so its code does not
+    /// grow with the number of variants.
+    pub(super) fn gen_match_cases(
+        &mut self,
+        scrutinee: Value,
+        arms: &[ir::MatchArm],
+        expected_ty: Option<&LType>,
+        branches: &mut BranchValue,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let case_names = match &scrutinee.ty {
+            LType::Enum(layout) => (layout.variants.iter())
+                .map(|variant| variant.name.clone())
+                .collect::<Vec<_>>(),
+            _ => vec!["false".to_string(), "true".to_string()],
+        };
+        let is_enum = matches!(scrutinee.ty, LType::Enum(_));
+        // The arms that each case can reach, up to the first one without a guard.
+        let mut chains = Vec::with_capacity(case_names.len());
+        for (case, name) in case_names.iter().enumerate() {
+            let mut chain = Vec::new();
+            for (idx, arm) in arms.iter().enumerate() {
+                let selected = if is_enum {
+                    self.select_enum_pattern(&arm.pattern, name)
+                } else {
+                    self.select_bool_pattern(&arm.pattern, case == 1)
+                };
+                if let Some(pattern) = selected {
+                    chain.push((idx, pattern));
+                    if arm.guard.is_none() {
+                        break;
+                    }
+                }
+            }
+            if chain.is_empty() {
+                self.diagnostics.push(Diagnostic::error(
+                    "E5016",
+                    format!(
+                        "non-exhaustive match reached codegen for '{}' of '{}'",
+                        name,
+                        render_type(&scrutinee.ty)
+                    ),
+                    self.file,
+                    crate::span::Span::new(0, 0),
+                ));
+                return None;
+            }
+            chains.push(chain);
+        }
+
+        let mut result_ty: Option<LType> = None;
+        let mut result_slot: Option<String> = None;
+        let cont_label = self.new_label("match_cont");
+        let default_label = self.new_label("match_default");
+        let labels = (0..arms.len())
+            .map(|idx| self.new_label(&format!("match_arm_{idx}")))
+            .collect::<Vec<_>>();
+        let repr = scrutinee
+            .repr
+            .clone()
+            .unwrap_or_else(|| default_value(&scrutinee.ty));
+        let selector = if is_enum {
+            let tag = self.new_temp();
+            fctx.lines.push(format!(
+                "  {tag} = extractvalue {} {repr}, 0",
+                llvm_type(&scrutinee.ty)
+            ));
+            tag
+        } else {
+            repr
+        };
+        let first = (chains.iter().enumerate())
+            .map(|(case, chain)| (case, labels[chain[0].0].clone()))
+            .collect::<Vec<_>>();
+        push_case_jump(&selector, is_enum, &first, &default_label, fctx);
+
+        let saved_scope = fctx.vars.clone();
+        let saved_drop_scopes = fctx.drop_scopes.clone();
+        let saved_terminated = fctx.terminated;
+        let mut terminated_all = true;
+        let mut done = BTreeSet::new();
+        for idx in chains.iter().flatten().map(|(idx, _)| *idx) {
+            if !done.insert(idx) {
+                continue;
+            }
+            let arm = &arms[idx];
+            // The cases of the arm, each with its pattern and with the label of
+            // the next arm.
+            let mut patterns = Vec::new();
+            let mut next = Vec::new();
+            for (case, chain) in chains.iter().enumerate() {
+                let Some(at) = chain.iter().position(|(arm, _)| *arm == idx) else {
+                    continue;
+                };
+                patterns.push((case, chain[at].1));
+                let after = chain.get(at + 1).map(|(arm, _)| &labels[*arm]);
+                next.push((case, after.unwrap_or(&default_label).clone()));
+            }
+
+            fctx.vars = saved_scope.clone();
+            fctx.drop_scopes = saved_drop_scopes.clone();
+            fctx.terminated = false;
+            fctx.lines.push(format!("{}:", labels[idx]));
+            fctx.current_label = labels[idx].clone();
+            let guarded =
+                self.open_case_arm(arm, &patterns, &scrutinee, &selector, &default_label, fctx)?;
+
+            if let Some(guard) = &arm.guard {
+                let body_label = self.new_label(&format!("match_body_{idx}"));
+                let is_same = next.iter().all(|(_, label)| *label == next[0].1);
+                let next_label = if is_same {
+                    next[0].1.clone()
+                } else {
+                    self.new_label(&format!("match_after_{idx}"))
+                };
+                self.gen_match_guard_branch(guard, &body_label, &next_label, fctx)?;
+                if !is_same {
+                    fctx.lines.push(format!("{next_label}:"));
+                    push_case_jump(&selector, is_enum, &next, &default_label, fctx);
+                }
+                fctx.lines.push(format!("{body_label}:"));
+                fctx.current_label = body_label;
+                self.own_guarded_names(guarded, fctx);
+            }
+
+            let arm_value = self.gen_arm_body(&arm.body, expected_ty, branches, fctx);
+            if fctx.terminated {
+                self.close_region(None, fctx);
+                continue;
+            }
+            terminated_all = false;
+            if let Some(value) = arm_value {
+                let _ = self.store_match_arm_value(
+                    value,
+                    arm.span,
+                    expected_ty,
+                    &mut result_slot,
+                    &mut result_ty,
+                    branches,
+                    fctx,
+                );
+            }
+            self.close_region(None, fctx);
+            fctx.lines.push(format!("  br label %{cont_label}"));
+        }
+
+        fctx.vars = saved_scope;
+        fctx.drop_scopes = saved_drop_scopes;
+        fctx.terminated = saved_terminated;
+        // The checker makes sure that some arm matches.
+        fctx.lines.push(format!("{default_label}:"));
+        fctx.lines.push("  unreachable".to_string());
+
+        self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
+    }
+
+    /// Opens the region of an arm of [`Self::gen_match_cases`] and binds the
+    /// names of its pattern. `patterns` has the part of the pattern that matches
+    /// each case of the arm.
+    fn open_case_arm(
+        &mut self,
+        arm: &ir::MatchArm,
+        patterns: &[(usize, &ir::Pattern)],
+        scrutinee: &Value,
+        selector: &str,
+        default_label: &str,
+        fctx: &mut FnCtx,
+    ) -> Option<Vec<GuardedName>> {
+        let (case, pattern) = patterns[0];
+        let has_guard = arm.guard.is_some();
+        let payload = match &pattern.kind {
+            ir::PatternKind::Variant { args, .. } => args.first(),
+            _ => None,
+        };
+        let payload_name = payload.and_then(|payload| match &payload.kind {
+            ir::PatternKind::Var(name) => Some((payload.node, name)),
+            _ => None,
+        });
+        if let (true, [_, _, ..], LType::Enum(layout)) =
+            (payload_name.is_some(), patterns, &scrutinee.ty)
+        {
+            // `A(x) | B(x)`: `x` has another place in each variant.
+            let labels = (patterns.iter())
+                .map(|(case, _)| (*case, self.new_label(&format!("match_bind_{case}"))))
+                .collect::<Vec<_>>();
+            push_case_jump(selector, true, &labels, default_label, fctx);
+            let bound_label = self.new_label("match_bound");
+            let mut bindings = Vec::new();
+            for ((case, pattern), (_, label)) in patterns.iter().zip(labels) {
+                fctx.lines.push(format!("{label}:"));
+                fctx.current_label = label;
+                if let (ir::PatternKind::Variant { args, .. }, Some(ty)) =
+                    (&pattern.kind, &layout.variants[*case].payload)
+                {
+                    let payload = self.extract_field(scrutinee, case + 1, ty, fctx);
+                    let name = &args[0];
+                    self.gen_pattern_test(name, &payload, default_label, &mut bindings, fctx)?;
+                }
+                fctx.lines.push(format!("  br label %{bound_label}"));
+            }
+            fctx.lines.push(format!("{bound_label}:"));
+            fctx.current_label = bound_label;
+            self.open_region(fctx);
+            return Some(self.bind_tested_names(arm, bindings, fctx));
+        }
+        self.open_region(fctx);
+        let guarded = match (&pattern.kind, payload_name, &scrutinee.ty) {
+            (ir::PatternKind::Var(name), ..) => {
+                let node = binding_node(&arm.pattern, name, pattern.node);
+                self.bind_pattern_value(node, name, scrutinee.clone(), has_guard, fctx)
+            }
+            (_, Some((node, name)), LType::Enum(layout)) => {
+                let payload_ty = layout.variants[case].payload.clone();
+                payload_ty.and_then(|ty| {
+                    let payload = self.extract_part(scrutinee, case + 1, &ty, None, fctx);
+                    let node = binding_node(&arm.pattern, name, node);
+                    self.bind_pattern_value(node, name, payload, has_guard, fctx)
+                })
+            }
+            _ => None,
+        };
+        Some(guarded.into_iter().collect())
+    }
+
+    /// Declares the names that [`Self::gen_pattern_test`] found. Returns those
+    /// that get their value after the guard.
+    fn bind_tested_names(
+        &mut self,
+        arm: &ir::MatchArm,
+        bindings: Vec<PatternBinding>,
+        fctx: &mut FnCtx,
+    ) -> Vec<GuardedName> {
+        let mut guarded = Vec::new();
+        for binding in bindings {
+            if self.binds_in_place(&binding.ty) {
+                self.bind_address(&binding.name, binding.ty, binding.ptr, fctx);
+                continue;
+            }
+            if let Some(local) = binding.borrowed {
+                let node = binding_node(&arm.pattern, &binding.name, binding.node);
+                let name = binding.name;
+                let names = fctx.vars.last_mut().expect("scope");
+                names.insert(name.clone(), local.clone());
+                let can_borrow = self.last_uses.borrows().patterns.contains(&node);
+                if !self.borrows_value(can_borrow, &local.ty) {
+                    guarded.push(GuardedName { node, name, local });
+                }
+                continue;
+            }
+            self.retain_slot(&binding.ptr, &binding.ty, fctx);
+            self.bind_owned_slot(&binding.name, binding.ty, binding.ptr, fctx);
+        }
+        guarded
+    }
+
     pub(super) fn gen_match_general(
         &mut self,
         scrutinee: Value,
@@ -75,26 +338,7 @@ impl<'a> Generator<'a> {
             self.gen_pattern_test(&arm.pattern, &scrutinee, &next_label, &mut bindings, fctx)?;
             fctx.vars.push(BTreeMap::new());
             self.open_region(fctx);
-            let mut guarded = Vec::new();
-            for binding in bindings {
-                if self.binds_in_place(&binding.ty) {
-                    self.bind_address(&binding.name, binding.ty, binding.ptr, fctx);
-                    continue;
-                }
-                if let Some(local) = binding.borrowed {
-                    let node = binding_node(&arm.pattern, &binding.name, binding.node);
-                    let name = binding.name;
-                    let names = fctx.vars.last_mut().expect("scope");
-                    names.insert(name.clone(), local.clone());
-                    let can_borrow = self.last_uses.borrows().patterns.contains(&node);
-                    if !self.borrows_value(can_borrow, &local.ty) {
-                        guarded.push(GuardedName { node, name, local });
-                    }
-                    continue;
-                }
-                self.retain_slot(&binding.ptr, &binding.ty, fctx);
-                self.bind_owned_slot(&binding.name, binding.ty, binding.ptr, fctx);
-            }
+            let guarded = self.bind_tested_names(arm, bindings, fctx);
 
             if let Some(guard) = &arm.guard {
                 self.open_region(fctx);
@@ -537,6 +781,31 @@ impl<'a> Generator<'a> {
         ));
         None
     }
+}
+
+/// Jumps to the label of the case that `selector` has: the tag of an enum, or a
+/// `Bool`, whose cases are 0 and 1.
+fn push_case_jump(
+    selector: &str,
+    is_enum: bool,
+    targets: &[(usize, String)],
+    default_label: &str,
+    fctx: &mut FnCtx,
+) {
+    if let (false, [(_, on_false), (_, on_true)]) = (is_enum, targets) {
+        fctx.lines.push(format!(
+            "  br i1 {selector}, label %{on_true}, label %{on_false}"
+        ));
+        return;
+    }
+    let ty = if is_enum { "i32" } else { "i1" };
+    fctx.lines.push(format!(
+        "  switch {ty} {selector}, label %{default_label} ["
+    ));
+    for (case, label) in targets {
+        fctx.lines.push(format!("    {ty} {case}, label %{label}"));
+    }
+    fctx.lines.push("  ]".to_string());
 }
 
 /// Patterns the specialized lowerings support. Tuple elements allow only

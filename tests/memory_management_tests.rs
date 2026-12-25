@@ -5589,3 +5589,70 @@ fn main() -> Int effects { io } capabilities { io } {
     ];
     assert_clean_output(&format!("import std.box;\n{NOISY}{body}"), &expected);
 }
+
+/// Several variants use the code of one arm (#540). Each has its payload in
+/// another place, and after a guard that is false each goes to its own next arm.
+#[test]
+fn variants_that_share_an_arm_keep_their_own_values() {
+    let shared = r#"
+enum E { A(String), B(String), C(Int), D }
+fn ors(e: E) -> String { match e { A(x) | B(x) => f"s{x}", C(n) => f"c{n}", D => "d" } }
+fn guards(e: E, k: Int) -> String {
+    match e {
+        all if k == 0 => ors(all),
+        A(x) if k == 1 => f"A1{x}",
+        A(x) | B(x) if k < 3 => f"AB{x}",
+        C(n) if n > 5 => "big",
+        B(x) => f"B{x}",
+        rest if k == 9 => f"r{ors(rest)}",
+        other => f"o{ors(other)}",
+    }
+}
+fn b(v: Bool, k: Int) -> String {
+    match v { true if k == 0 => "t0", x if k == 1 => f"x{x}", false if k == 2 => "f2", y => f"y{y}" }
+}
+fn early(e: E, k: Int) -> Int { match e { all if k == 0 => { return 7; }, D => { return 8; }, _ => 9 } }
+fn main() -> Int effects { io } capabilities { io } {
+    for k in 0..4 {
+        println_str(guards(A("q"), k)); println_str(guards(B("w"), k)); println_str(guards(C(3), k)); println_str(guards(C(8), k)); println_str(guards(D(), k));
+        println_str(f"{b(true, k)} {b(false, k)}"); };
+    println_str(guards(D(), 9));
+    println_str(guards(A("z"), 9));
+    println_int(early(D(), 0) * 100 + early(D(), 1) * 10 + early(A("p"), 1));
+    0
+}
+"#;
+    let expected = "sq,sw,c3,c8,d,t0 yfalse,A1q,ABw,oc3,big,od,xtrue xfalse,\
+        ABq,ABw,oc3,big,od,ytrue f2,osq,Bw,oc3,big,od,ytrue yfalse,rd,rsz,789";
+    assert_clean_output(
+        &format!("import std.io;\n{shared}"),
+        &expected.split(',').collect::<Vec<_>>(),
+    );
+
+    let owned = r#"
+enum H { A(Noisy), B(Noisy), M(Map[String, Int]), V(Vec[Int]), N }
+fn take(h: H) -> Int { match h { A(n) | B(n) => number(n.name), M(m) => map.size(m), V(v) => v.len(), N => 0 } }
+fn one(h: H, k: Int) -> Int {
+    match h {
+        A(n) | B(n) if number(n.name) == k => number(n.name) * 100,
+        all if k == 0 => take(all),
+        M(m) => { map.insert(m, "z", 1); map.size(m) },
+        rest => take(rest) + 1000,
+    }
+}
+fn cls(h: H) -> Fn() -> Int { match h { V(v) => || -> Int { v.len() }, other => { let n = take(other); || -> Int { n } } } }
+fn main() -> Int effects { io } capabilities { io } {
+    for k in 0..3 {
+        println_int(one(A(make("1")), k)); println_int(one(B(make("2")), k));
+        println_int(one(M(map.new_map()), k)); println_int(one(V([1, 2, 3]), k)); println_int(one(N(), k));
+    };
+    let f = cls(V([1, 2])); println_int(f());
+    let g = cls(B(make("5"))); println_int(g());
+    0
+}
+"#;
+    let owned = format!("{NOISY}fn number(text: String) -> Int {{ match string.parse_int(text) {{ Ok(n) => n, Err(_) => -1 }} }}\n{owned}");
+    let expected = "1,drop 1,2,drop 2,0,3,0,100,drop 1,1002,drop 2,1,1003,1000,\
+        1001,drop 1,200,drop 2,1,1003,1000,2,drop 5,5";
+    assert_clean_output(&owned, &expected.split(',').collect::<Vec<_>>());
+}

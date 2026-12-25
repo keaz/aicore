@@ -25407,3 +25407,38 @@ fn main() -> Int effects { io } capabilities { io } {
         "5 0 1 2\n5 6 1 2\n1 7 1 3\n1 2 4\na none\n4 9 4 4 5\n8 77 5 1\n"
     );
 }
+
+/// The program of #540: each function with a `match` that binds a large enum
+/// added 455 KB.
+#[test]
+fn a_function_that_binds_a_large_enum_adds_little_code() {
+    let size_with = |functions: usize| {
+        let list =
+            |each: &dyn Fn(usize) -> String, count: usize| (0..count).map(each).collect::<Vec<_>>();
+        let source = format!(
+            "import std.io;\nenum Big {{ {} }}\nfn rest(b: Big) -> String {{ match b {{ V1(t) => t, _ => \"rest\" }} }}\n{}\nfn main() -> Int effects {{ io }} capabilities {{ io }} {{\n{}\n    0\n}}\n",
+            list(&|n| format!("V{n}(String)"), 70).join(", "),
+            list(
+                &|n| format!("fn get{n}(v: Big) -> String {{ match v {{ V{n}(t) => t, other => rest(other) }} }}"),
+                functions
+            )
+            .join("\n"),
+            list(&|n| format!("    println_str(get{n}(V{n}(\"a\")));"), functions).join("\n"),
+        );
+        let dir = tempdir().expect("tempdir");
+        let file = dir.path().join("main.aic");
+        let program = dir.path().join("program");
+        fs::write(&file, source).expect("write source");
+        let built = Command::new(support::aic())
+            .arg("build")
+            .arg(&file)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .expect("run aic");
+        assert!(built.status.success(), "{built:?}");
+        fs::metadata(&program).expect("program").len()
+    };
+    let added = (size_with(12) - size_with(2)) / 10;
+    assert!(added < 20_000, "each function adds {added} bytes");
+}

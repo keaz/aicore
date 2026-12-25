@@ -2103,3 +2103,45 @@ fn the_right_side_of_a_logical_operator_is_checked_like_a_branch() {
         );
     }
 }
+
+#[test]
+fn an_arm_for_many_variants_is_generated_once() {
+    // #540: the code of an arm was generated again for each variant it matches.
+    let variants = (0..70)
+        .map(|n| format!("V{n}(String)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let some = (1..40)
+        .map(|n| format!("V{n}(t)"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let bodies = [
+        // A name or `_` for the whole value, and names in an or-pattern.
+        "match v { V0(t) => t, other => mark(other) }".to_string(),
+        "match v { V0(t) => t, _ => mark(v) }".to_string(),
+        format!("match v {{ {some} => mark(V0(t)), _ => \"\" }}"),
+        // An arm with a guard in front of arms for some variants, and after them.
+        "match v { all if n == 1 => mark(all), V0(t) => t, V1(t) => t, _ => \"\" }".to_string(),
+        "match v { V0(t) if n == 1 => t, V1(t) if n == 2 => t, V2(t) if n == 3 => t, rest => mark(rest) }"
+            .to_string(),
+        // An arm for both values of a `Bool`.
+        "match n == 1 { true if n > 0 => \"\", _ => mark(v) }".to_string(),
+        "match n == 1 { same => mark(v) }".to_string(),
+        // One inside the other: the copies multiplied.
+        "match v { a => match v { b => match v { c => match v { d => mark(d) } } } }".to_string(),
+    ];
+    for body in bodies {
+        let source = format!(
+            "enum Big {{ {variants} }}\nfn mark(b: Big) -> String {{ \"\" }}\nfn probe(v: Big, n: Int) -> String {{ {body} }}\nfn main() -> Int {{ probe(V0(\"\"), 1); 0 }}\n"
+        );
+        let (front, path, _dir) = frontend_for_source(&source);
+        assert!(
+            error_codes(&front).is_empty(),
+            "{body}\n{:#?}",
+            front.diagnostics
+        );
+        let ir = llvm_ir_for(&front, &path);
+        // Its definition and one call.
+        assert_eq!(ir.matches("@aic_mark(").count(), 2, "{body}");
+    }
+}
