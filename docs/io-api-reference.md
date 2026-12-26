@@ -11,7 +11,6 @@ The signatures show both clauses. A function with `capabilities { .. }` asks its
 Covered modules:
 
 - `std.io`
-- `std.error_context`
 - `std.fs`
 - `std.env`
 - `std.path`
@@ -130,24 +129,6 @@ Notes:
 - Context chain format is append-only and flattened as text (for example: `open config -> fs.NotFound -> io.EndOfInput -> bootstrap`).
 - Reader/writer coverage is broader than the top-level print/read helpers: `Reader`, `Writer`, `MockReader`, `MockWriter`, `TcpReader`, `file_reader`, `file_writer`, `file_appender`, `tcp_connect_reader`, `tcp_connect_writer`, `read_stream`, `read_stream_optional`, `write_stream`, `flush_stream`, `close_reader`, `close_writer`, and `stream_copy` are part of the current surface.
 - The mock APIs are intended for deterministic tests and agent fixtures, while `stream_copy` is the stable adapter for reader-to-writer piping. It copies all of the input, with its line ends.
-
-## `std.error_context`
-
-```aic fragment
-struct ErrorContext[E] {
-    error: E,
-    context: String,
-    chain: String,
-}
-
-fn new_error_context[E](error: E, context: String) -> ErrorContext[E]
-fn with_context[E](ctx: ErrorContext[E], context: String) -> ErrorContext[E]
-fn with_context_error[E](error: E, context: String) -> ErrorContext[E]
-fn with_cause[E](error: E, context: String, cause: String) -> ErrorContext[E]
-fn with_cause_context[E](ctx: ErrorContext[E], cause: String) -> ErrorContext[E]
-fn error_value[E](ctx: ErrorContext[E]) -> E
-fn error_chain[E](ctx: ErrorContext[E]) -> String
-```
 
 ## `std.fs`
 

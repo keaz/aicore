@@ -313,6 +313,12 @@ pub static REMOVED_MODULES: &[(&str, Successor)] = &[
         },
     ),
     (
+        "std.error_context",
+        Successor::Advice(
+            "keep the error and a text in a struct of the program; for an `IoError`, `std.io` has `io_error_context` and `with_context`",
+        ),
+    ),
+    (
         "std.http",
         Successor::Package {
             address: "https://github.com/keaz/aicore-http",

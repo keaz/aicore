@@ -95,7 +95,6 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.crypto` |
 | `std.deque` |
 | `std.env` |
-| `std.error_context` |
 | `std.fs` |
 | `std.io` |
 | `std.iterator` |

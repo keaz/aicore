@@ -3160,67 +3160,6 @@
       ]
     },
     {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "error_chain[E](ctx: ErrorContext[E]) -> String",
-      "modes": {
-        "ctx": "borrows"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "error_value[E](ctx: ErrorContext[E]) -> E",
-      "modes": {
-        "ctx": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "new_error_context[E](error: E, context: String) -> ErrorContext[E]",
-      "modes": {
-        "error": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "with_cause[E](error: E, context: String, cause: String) -> ErrorContext[E]",
-      "modes": {
-        "error": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "with_cause_context[E](ctx: ErrorContext[E], cause: String) -> ErrorContext[E]",
-      "modes": {
-        "ctx": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "with_context[E](ctx: ErrorContext[E], context: String) -> ErrorContext[E]",
-      "modes": {
-        "ctx": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "fn",
-      "signature": "with_context_error[E](error: E, context: String) -> ErrorContext[E]",
-      "modes": {
-        "error": "takes_if_result_kept"
-      }
-    },
-    {
-      "module": "std.error_context",
-      "kind": "struct",
-      "signature": "ErrorContext[E] { error: E, context: String, chain: String }"
-    },
-    {
       "module": "std.fs",
       "kind": "enum",
       "signature": "FsError { NotFound, PermissionDenied, AlreadyExists, InvalidInput, Timeout, Cancelled, Io }"

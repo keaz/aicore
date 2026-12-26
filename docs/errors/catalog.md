@@ -481,9 +481,9 @@ the self-host meaning as an alias. `aic explain` shows both. `E1042`, `E1060`, `
 
 ## Runtime IO error context chaining
 
-Runtime IO context chains are modeled by `std.error_context` and `std.io` helper APIs, not diagnostic codes.
+`IoErrorContext` and its functions in `std.io` hold the chain of causes of an IO error. They are no diagnostic codes.
 
-- `ErrorContext[E]` stores `error`, last `context`, and flattened `chain`.
+- `IoErrorContext` stores `error`, last `context`, and flattened `chain`.
 - `from_fs_error_with_context`, `from_net_error_with_context`, `from_proc_error_with_context`, and `from_env_error_with_context` preserve the source cause (for example `fs.NotFound`) and mapped IO cause (for example `io.EndOfInput`) in the flattened chain.
 - `error_chain(...)` returns the flattened chain string.
 - `io_error(...)` / `error_value(...)` recover the mapped typed error without changing existing `Result[..., IoError]` APIs.
