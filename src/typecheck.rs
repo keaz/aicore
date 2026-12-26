@@ -871,6 +871,9 @@ struct Checker<'a> {
     /// The module and the name of the method that a method call runs, until the
     /// call is checked as a call of a function.
     chosen_methods: BTreeMap<ir::NodeId, (String, String)>,
+    /// The receiver of the method call that is checked now, and its type. See
+    /// [`Checker::check_impl_method_call`].
+    receiver: Option<(ir::NodeId, String)>,
     /// The same for a method that a bound of a type parameter promises.
     chosen_bounds: BTreeMap<ir::NodeId, TraitBoundMethod>,
     /// The calls that build the list of a list literal.
@@ -1709,6 +1712,7 @@ impl<'a> Checker<'a> {
             modules_of_values: BTreeMap::new(),
             impl_methods: BTreeMap::new(),
             chosen_methods: BTreeMap::new(),
+            receiver: None,
             chosen_bounds: BTreeMap::new(),
             list_calls: BTreeSet::new(),
             call_target_modules: BTreeMap::new(),
@@ -7024,6 +7028,9 @@ impl<'a> Checker<'a> {
         contract_mode: bool,
         expected_ty: Option<&str>,
     ) -> String {
+        if let Some((_, ty)) = self.receiver.as_ref().filter(|it| it.0 == expr.node) {
+            return self.widened_type(expr, ty.clone(), expected_ty);
+        }
         let in_closure = matches!(expr.kind, ir::ExprKind::Closure { .. });
         if in_closure {
             if let Some(total) = self.total.as_mut() {
@@ -11471,9 +11478,9 @@ impl<'a> Checker<'a> {
         contract_mode: bool,
         expected_ty: Option<&str>,
     ) -> String {
-        let base_ty =
+        let checked_ty =
             self.check_through_reference(base, locals, allowed_effects, ctx, contract_mode);
-        let base_ty = self.receiver_type(base, base_ty, field, call_expr);
+        let base_ty = self.receiver_type(base, checked_ty.clone(), field, call_expr);
         let receiver_ty = self.normalize_type(&base_ty);
 
         if let Some(dyn_trait) = parse_dyn_trait_name(&receiver_ty) {
@@ -11524,7 +11531,7 @@ impl<'a> Checker<'a> {
             return self.check_impl_method_call(
                 choice,
                 assoc_name,
-                base,
+                (base, checked_ty),
                 field,
                 args,
                 call_expr,
@@ -11862,7 +11869,7 @@ impl<'a> Checker<'a> {
             return self.check_impl_method_call(
                 choice,
                 assoc_name,
-                base,
+                (base, checked_ty),
                 field,
                 args,
                 call_expr,

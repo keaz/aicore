@@ -645,7 +645,7 @@ impl Checker<'_> {
         &mut self,
         choice: MethodChoice,
         name: String,
-        base: &ir::Expr,
+        (base, base_ty): (&ir::Expr, String),
         field: &str,
         args: &[ir::Expr],
         call_expr: &ir::Expr,
@@ -697,6 +697,13 @@ impl Checker<'_> {
             },
             span: call_expr.span,
         };
+        // The receiver has its type already. Each more check would double the time for a
+        // chain of calls such as `x.a().b().c()`. A type that is open can get its rest from
+        // the parameter.
+        let is_known =
+            !matches!(base.kind, ir::ExprKind::Var(_)) && !contains_unresolved_type(&base_ty);
+        let receiver = is_known.then_some((base.node, base_ty));
+        let outer = std::mem::replace(&mut self.receiver, receiver);
         let before = self.diagnostics.len();
         let ty = self.check_expr_with_expected(
             &synthetic,
@@ -706,6 +713,7 @@ impl Checker<'_> {
             contract_mode,
             expected_ty,
         );
+        self.receiver = outer;
         if let Some(hidden) = choice.hides {
             let of_call = self.diagnostics[before..].iter_mut();
             let bounds = of_call.filter(|it| {
