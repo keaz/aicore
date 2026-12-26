@@ -1826,14 +1826,35 @@ fn build_qualified_callee_expr(path: &[String], span: crate::span::Span) -> ir::
     expr
 }
 
+/// The diagnostics without repetitions, in the order of the files. When there are more than
+/// `max_errors`, the most useful ones stay: errors before warnings and notes, and an error
+/// at its place before the errors of the functions that call it.
 pub fn sort_and_cap_diagnostics(
     mut diagnostics: Vec<Diagnostic>,
     max_errors: usize,
-) -> Vec<Diagnostic> {
+) -> CappedDiagnostics {
     sort_diagnostics(&mut diagnostics);
     diagnostics.dedup();
-    diagnostics.truncate(max_errors);
-    diagnostics
+    let total = diagnostics.len();
+    let mut order = (0..total).collect::<Vec<_>>();
+    order.sort_by_key(|index| {
+        let diagnostic = &diagnostics[*index];
+        let is_of_a_caller = matches!(diagnostic.code.as_str(), "E2005" | "E2009");
+        (severity_rank(&diagnostic.severity), is_of_a_caller)
+    });
+    let left_out = order.into_iter().skip(max_errors).collect::<BTreeSet<_>>();
+    let shown = diagnostics.into_iter().enumerate();
+    let shown = shown.filter(|(index, _)| !left_out.contains(index));
+    CappedDiagnostics {
+        shown: shown.map(|(_, diagnostic)| diagnostic).collect(),
+        total,
+    }
+}
+
+pub struct CappedDiagnostics {
+    pub shown: Vec<Diagnostic>,
+    /// How many there are, also those that are not in `shown`.
+    pub total: usize,
 }
 
 pub fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
@@ -1842,9 +1863,10 @@ pub fn sort_diagnostics(diagnostics: &mut [Diagnostic]) {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct DiagnosticSortKey {
+    has_no_span: bool,
+    first_span_file: PathBuf,
     first_span_start: usize,
     first_span_end: usize,
-    first_span_file: String,
     severity_rank: u8,
     code: String,
     message: String,
@@ -1864,9 +1886,13 @@ struct DiagnosticFixKey {
 fn diagnostic_sort_key(diag: &Diagnostic) -> DiagnosticSortKey {
     let first_span = diag.spans.first();
     DiagnosticSortKey {
-        first_span_start: first_span.map(|span| span.start).unwrap_or(usize::MAX),
-        first_span_end: first_span.map(|span| span.end).unwrap_or(usize::MAX),
-        first_span_file: first_span.map(|span| span.file.clone()).unwrap_or_default(),
+        has_no_span: first_span.is_none(),
+        // One file can have a relative path in one message and an absolute one in another.
+        first_span_file: first_span
+            .and_then(|span| std::path::absolute(&span.file).ok())
+            .unwrap_or_default(),
+        first_span_start: first_span.map_or(0, |span| span.start),
+        first_span_end: first_span.map_or(0, |span| span.end),
         severity_rank: severity_rank(&diag.severity),
         code: diag.code.clone(),
         message: diag.message.clone(),

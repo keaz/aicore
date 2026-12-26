@@ -31,8 +31,8 @@ use aicore::diagnostics::{Diagnostic, DiagnosticError, Severity};
 use aicore::docgen::{generate_docs, DocFormat};
 use aicore::driver::{
     diagnostics_pretty, has_errors, run_frontend_with_options, run_frontend_without_tests,
-    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, FrontendOptions,
-    FrontendOutput,
+    run_on_compiler_stack, sort_and_cap_diagnostics, sort_diagnostics, CappedDiagnostics,
+    FrontendOptions, FrontendOutput,
 };
 use aicore::format_files::{format_path, not_verified_message, Outcome};
 use aicore::formatter::format_program;
@@ -968,6 +968,18 @@ fn main() {
     std::process::exit(exit);
 }
 
+/// At most `max_errors` diagnostics. A line on the standard error says when some are left out.
+fn diagnostics_to_show(diagnostics: Vec<Diagnostic>, max_errors: usize) -> Vec<Diagnostic> {
+    let CappedDiagnostics { shown, total } = sort_and_cap_diagnostics(diagnostics, max_errors);
+    if shown.len() < total {
+        eprintln!(
+            "check: {} of {total} messages; `--max-errors {total}` shows all",
+            shown.len()
+        );
+    }
+    shown
+}
+
 fn parse_max_errors(value: &str) -> Result<usize, String> {
     let parsed = value
         .parse::<usize>()
@@ -1503,7 +1515,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     cache_hit: false,
                     fingerprint: compute_input_fingerprint(&input, offline)?,
                     has_errors: has_any_errors,
-                    diagnostics: sort_and_cap_diagnostics(diagnostics, max_errors),
+                    diagnostics: diagnostics_to_show(diagnostics, max_errors),
                     shares: shares.filter(|_| !has_any_errors),
                     duration_ms: started.elapsed().as_millis(),
                 };
@@ -1512,7 +1524,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 let response = typed_holes_response(holes);
                 println!("{}", serde_json::to_string_pretty(&response)?);
             } else {
-                let diagnostics = sort_and_cap_diagnostics(diagnostics, max_errors);
+                let diagnostics = diagnostics_to_show(diagnostics, max_errors);
                 if sarif {
                     let sarif =
                         diagnostics_to_sarif(&diagnostics, "aic", env!("CARGO_PKG_VERSION"));

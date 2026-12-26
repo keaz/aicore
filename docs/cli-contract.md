@@ -45,6 +45,16 @@ Published patch authoring schema:
   - `build` -> `docs/agent-tooling/schemas/build-response.schema.json`
 - Other machine-readable CLI commands map to their corresponding protocol schemas via `aic contract --json` `surface_schemas[]`.
 
+## How Many Messages `aic check` Shows
+
+`aic check` shows at most 20 messages, or as many as `--max-errors <n>` says. This holds for the text, for `--json` and for `--sarif`. When there are more, errors stay before warnings and notes. An error at its own place stays before `E2005` and `E2009` of the functions that call it. The messages come in the order of the files and of the places in them. The standard error has one line more:
+
+```text
+check: 20 of 410 messages; `--max-errors 410` shows all
+```
+
+The exit code counts all errors.
+
 ## Machine Path Policy
 
 Machine-facing filesystem paths (protocol path fields and diagnostic span files) follow one normalization policy:

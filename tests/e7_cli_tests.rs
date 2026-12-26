@@ -3733,8 +3733,8 @@ fn diagnostics_are_deduplicated_and_keep_deterministic_capped_prefix() {
     let left = vec![a.clone(), c.clone(), d.clone(), b.clone(), e.clone()];
     let right = vec![d, b, e, c, a];
 
-    let full_left = sort_and_cap_diagnostics(left.clone(), 64);
-    let full_right = sort_and_cap_diagnostics(right, 64);
+    let full_left = sort_and_cap_diagnostics(left.clone(), 64).shown;
+    let full_right = sort_and_cap_diagnostics(right, 64).shown;
     assert_eq!(
         full_left, full_right,
         "deduplicated ordering should be deterministic across input permutations"
@@ -3746,11 +3746,47 @@ fn diagnostics_are_deduplicated_and_keep_deterministic_capped_prefix() {
     );
 
     let capped = sort_and_cap_diagnostics(left, 2);
+    assert_eq!(capped.total, 4);
     assert_eq!(
-        capped,
+        capped.shown,
         full_left[..2].to_vec(),
         "expected --max-errors style capping to preserve deterministic sorted prefix"
     );
+}
+
+/// The list has at most 20 messages. An error is one of them, however many notes and errors
+/// of callers come before it, and a line says how many messages there are.
+#[test]
+fn check_shows_the_cause_and_says_what_it_leaves_out() {
+    let folder = tempdir().expect("tempdir");
+    let mut source = "import std.io;\n".to_string();
+    for n in 0..25 {
+        source.push_str(&format!(
+            "fn f{n}(x: Float) -> Float requires x > 0.0 {{ caller{n}(); x }}\nfn caller{n}() -> () {{ cause() }}\n"
+        ));
+    }
+    source.push_str("fn cause() -> () { print_int(1) }\nfn main() -> Int { \"text\" }\n");
+    fs::write(folder.path().join("main.aic"), source).expect("write the program");
+
+    let output = run_aic_in_dir(folder.path(), &["check", "main.aic", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let shown: Value = serde_json::from_slice(&output.stdout).expect("diagnostics");
+    let shown = shown.as_array().expect("a list");
+    let codes: Vec<_> = shown.iter().filter_map(|it| it["code"].as_str()).collect();
+    assert_eq!(codes.len(), 20, "{codes:?}");
+    // The causes are at the end of the file, and stay at the end of the list.
+    assert_eq!(codes[17..], ["E2001", "E2001", "E1202"], "{codes:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let all = stderr.trim().strip_prefix("check: 20 of ");
+    let all = all.and_then(|rest| rest.split_once(" messages; `--max-errors "));
+    let (total, rest) = all.unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(rest, format!("{total}` shows all"));
+
+    let output = run_aic_in_dir(folder.path(), &["check", "main.aic", "--max-errors", total]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let count = text.lines().filter(|line| line.contains("]: ")).count();
+    assert_eq!(count.to_string(), total, "{text}");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }
 
 #[test]
@@ -10394,7 +10430,7 @@ fn a_build_prints_the_warnings_of_the_program() {
             .filter_map(|line| line.strip_prefix("warning["))
             .map(|line| &line[..5])
             .collect();
-        assert_eq!(codes, ["E6006", "E2129"], "{warnings}");
+        assert_eq!(codes, ["E2129", "E6006"], "{warnings}");
     }
 }
 
