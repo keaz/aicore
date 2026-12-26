@@ -54,7 +54,7 @@ fn main() -> Int effects { io } capabilities { io } {
     let text = label.of(7);
     println_bool(padding(7) == padding_of(text));
     println_bool(is_even(padding(7)));
-    println_int(plus_two(40));
     println_int(widths(12345));
+    println_int(plus_two(40));
     0
 }
