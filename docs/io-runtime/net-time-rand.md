@@ -300,7 +300,8 @@ session tokens and anything an attacker must not predict.
 ### Runtime Behavior (pseudo-random functions)
 
 - Seeded runs are deterministic for reproducible workflows.
-- `random_range(a, a)` returns `a`.
+- `random_int()` is never negative.
+- `random_range(a, b)` can give each value from `a` up to, but without, `b`, also for the widest range, and each one is equally likely. For `b <= a` it returns `a`.
 - Use explicit seeds in tests and CI examples.
 - Deterministic test-mode overrides:
   - `AIC_TEST_SEED=<seed>` forces process-level RNG seed on first random call.

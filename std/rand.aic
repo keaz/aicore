@@ -75,7 +75,7 @@ fn seed(seed_value: Int) -> () effects { rand } capabilities { rand } {
     aic_rand_seed_intrinsic(seed_value)
 }
 
-/// Return pseudo-random Int.
+/// Return a pseudo-random `Int` that is not negative. For negative values, use `random_range`.
 fn random_int() -> Int effects { rand } capabilities { rand } {
     aic_rand_int_intrinsic()
 }
@@ -85,7 +85,8 @@ fn random_bool() -> Bool effects { rand } capabilities { rand } {
     random_int() % 2 != 0
 }
 
-/// Return pseudo-random Int in [min_inclusive, max_exclusive).
+/// Return a pseudo-random `Int` in `[min_inclusive, max_exclusive)`. Every value in the range is
+/// equally likely. The result is `min_inclusive` when `max_exclusive` is not above it.
 fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand } {
     aic_rand_range_intrinsic(min_inclusive, max_exclusive)
 }

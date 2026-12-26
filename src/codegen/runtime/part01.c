@@ -8271,7 +8271,8 @@ void aic_rt_rand_seed(int64_t seed) {
     atomic_store(&aic_rt_rand_state, seed == 0 ? AIC_RT_RAND_DEFAULT_SEED : (uint64_t)seed);
 }
 
-int64_t aic_rt_rand_next(void) {
+/* The next 64 bits of the shared generator. */
+static uint64_t aic_rt_rand_bits(void) {
     uint64_t state = atomic_load(&aic_rt_rand_state);
     if (state == 0) {
         uint64_t seed = aic_rt_rand_first_seed();
@@ -8287,18 +8288,28 @@ int64_t aic_rt_rand_next(void) {
         next ^= next << 25;
         next ^= next >> 27;
     } while (!atomic_compare_exchange_weak(&aic_rt_rand_state, &state, next));
-    return (int64_t)((next * UINT64_C(0x2545F4914F6CDD1D)) & UINT64_C(0x7FFFFFFFFFFFFFFF));
+    return next * UINT64_C(0x2545F4914F6CDD1D);
 }
 
+int64_t aic_rt_rand_next(void) {
+    return (int64_t)(aic_rt_rand_bits() & INT64_MAX);
+}
+
+/* Each value is equally likely: a draw from the incomplete last block of `span` values is
+ * repeated. 63 bits are enough for most ranges, and give the same values for a seed as before. */
 int64_t aic_rt_rand_range(int64_t min_inclusive, int64_t max_exclusive) {
     if (max_exclusive <= min_inclusive) {
         return min_inclusive;
     }
-    unsigned long long span =
-        (unsigned long long)max_exclusive - (unsigned long long)min_inclusive;
-    unsigned long long value = (unsigned long long)aic_rt_rand_next();
-    unsigned long long offset = value % span;
-    return min_inclusive + (int64_t)offset;
+    uint64_t span = (uint64_t)max_exclusive - (uint64_t)min_inclusive;
+    uint64_t mask = span <= (uint64_t)INT64_MAX ? (uint64_t)INT64_MAX : UINT64_MAX;
+    /* `mask + 1` is the number of draws, which is 0 for 2^64. */
+    uint64_t incomplete = (mask % span + 1) % span;
+    uint64_t value = 0;
+    do {
+        value = aic_rt_rand_bits() & mask;
+    } while (value > mask - incomplete);
+    return (int64_t)((uint64_t)min_inclusive + value % span);
 }
 
 // Error codes of the `std.rand` secure functions; they match `RandError`.

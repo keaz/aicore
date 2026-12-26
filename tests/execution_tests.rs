@@ -4852,6 +4852,45 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
 
+/// The generator has 63 bits for `random_int`, and a wide range needs 64. Its upper half never
+/// came, and the sum had an overflow.
+#[test]
+fn a_random_value_can_be_anywhere_in_a_wide_range() {
+    let src = r#"
+import std.io;
+import std.rand;
+import std.vec;
+
+fn main() -> Int effects { io, rand, panic } capabilities { io, rand } {
+    let low = -9223372036854775807 - 1;
+    let high = 9223372036854775807;
+    rand.seed(7);
+    let mut parts = [0, 0, 0, 0];
+    let mut wide = 0;
+    for _ in 0..4000 {
+        let value = rand.random_range(low, high);
+        let part = if value < -4611686018427387904 { 0 } else if value < 0 { 1 } else if value < 4611686018427387904 { 2 } else { 3 };
+        parts[part] = parts[part] + 1;
+        // Three quarters of all values, so the last block of 2^64 is not complete.
+        let some = rand.random_range(low, 4611686018427387904);
+        if !(some < 4611686018427387904) { panic("wrong") };
+        if some < -3074457345618258603 { wide = wide + 1; };
+    };
+    for count in parts { println_str(if count > 850 && count < 1150 { "even" } else { f"{count}" }); };
+    // 4 of 9 values lie there. A plain remainder would give 7 of 12.
+    println_str(if wide > 1700 && wide < 1850 { "even" } else { f"{wide}" });
+    if !(rand.random_range(high - 1, high) == high - 1) { panic("wrong") };
+    if !(rand.random_range(low, low + 1) == low) { panic("wrong") };
+    rand.seed(42);
+    println_str(f"{rand.random_range(0, 1000)} {rand.random_range(-5, 5)} {rand.random_int() % 1000}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "even\neven\neven\neven\neven\n600 -5 38\n");
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"
