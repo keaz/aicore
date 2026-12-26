@@ -1699,7 +1699,7 @@
       "kind": "fn",
       "signature": "guard_set[T](g: MutexGuard[T], value: T) -> MutexGuard[T]",
       "modes": {
-        "g": "takes_if_result_kept",
+        "g": "takes",
         "value": "takes_if_result_kept"
       }
     },

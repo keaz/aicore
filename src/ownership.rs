@@ -1340,10 +1340,14 @@ impl<'a> Analysis<'a> {
             .any(|(name, _)| name == "RwLockWriteGuardKind")
     }
 
+    fn is_lock_right(&self, ty: &str) -> bool {
+        short_name(ty) == LOCK_RIGHT && self.is_lock_right_declared()
+    }
+
     /// [`category_of_name`], unless a type with the name of a primitive one is
     /// declared: then the parts of that type decide.
     fn category_of_name(&self, short: &str) -> Option<ValueCategory> {
-        if short == LOCK_RIGHT && self.is_lock_right_declared() {
+        if self.is_lock_right(short) {
             return Some(ValueCategory::Unique);
         }
         let category = category_of_name(short)?;
@@ -3634,6 +3638,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 .field_type(&ty, field)
                 .unwrap_or_else(|| value_ty.clone());
             let mut kept = self.keep(flow, &value_ty, &field_ty, value.span, &MovedHow::Value);
+            if self.analysis.is_lock_right(&value_ty) {
+                self.note_rebuilt_guard(&kept, value.span);
+            }
             self.put_in_flight(new, &value_ty, value.span);
             kept.owes = duties_in(field, &kept.owes);
             result.join(kept);

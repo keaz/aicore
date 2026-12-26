@@ -224,7 +224,7 @@ The end of a value has to see its changes: `drop` runs with the parts that the v
   }
   ```
 
-  The caller cannot use the value after the call (`E1277`). When it has to, let it lend the value: write `guard: RefMut[MutexGuard[Int]]` and call `add(&mut guard)`, or `&mut self` for a method. A function can also return the changed value. The argument then moves into the result, also when the caller drops the result.
+  The caller cannot use the value after the call (`E1277`). When it has to, let it lend the value: write `guard: RefMut[MutexGuard[Int]]` and call `add(&mut guard)`, or `&mut self` for a method. A function can also return the changed value. The argument then moves into the result, also when the caller drops the result. `guard_set(guard, value)` is such a function: `let _ = guard_set(guard, 1);` stores 1 and gives the lock back.
 - **An element, a shared value.** `let k = v[0];` is a name for a value that `v` keeps. A change of `k` would not reach `v`, so `let mut k = v[0]; k.uses = 1;` is `E1327`. Change the element in its place, `v[0].uses = 1`, or take it out with [`vec.take_at` or `vec.swap_remove`](#taking-values-out-of-a-vec). What an `Arc` holds changes only in a `Mutex` or a `RwLock`.
 - **A `dyn` value.** It keeps the value in its box. A type with one owner cannot go into a `dyn` value when a method of the trait changes `self` (`E1327`), because each call would start with the old value. Use the value with its own type, or put the part that changes into a `Mutex`.
 - **A new value** is not a change: after `mine = other;`, `mine` has a value of its own, and the parameter stays with the caller.

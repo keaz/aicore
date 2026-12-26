@@ -14,6 +14,9 @@
 //!   does not go into such a box, and the result of a method that returns `self` still
 //!   belongs to the box (`E1327`).
 //!
+//! A new guard with the lock right of an old one counts as a change, too, because the end
+//! of a guard stores the value that is next to the right.
+//!
 //! The handles of the runtime are different. Whoever has a `FileHandle` sees the changes
 //! of its object, so only the parts of the program around a handle count here.
 
@@ -86,6 +89,18 @@ impl<'w, 'a> Walker<'w, 'a> {
             let how = KeptHow::Moved(how.clone());
             let at = KeptAt { span, how };
             self.changed_params.entry(carried).or_insert(at);
+        }
+    }
+
+    /// A new guard gets the lock right of an old one: `guard_set(guard, value)`. The end of
+    /// the guard stores the value next to the right, so this changes the old guard. A type
+    /// with a `drop` method needs no such rule, because nobody can take its parts.
+    pub(super) fn note_rebuilt_guard(&mut self, right: &Flow, span: Span) {
+        for carried in &right.carried {
+            let name = self.info.func.params[carried.param].name.clone();
+            let how = KeptHow::Changed(name);
+            let at = KeptAt { span, how };
+            self.changed_params.entry(carried.clone()).or_insert(at);
         }
     }
 

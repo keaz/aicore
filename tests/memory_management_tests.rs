@@ -951,6 +951,55 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+/// Each way adds one to the value in the lock, and gives the lock back.
+#[test]
+fn every_way_to_change_a_guard_reaches_the_lock() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+
+struct Hold { guard: MutexGuard[Int], note: Int }
+
+fn add(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let mut mine = g; mine.value += 1; }
+fn of_field(h: Hold) -> () effects { concurrency } capabilities { concurrency } { let mut mine = h.guard; mine.value += h.note; }
+fn in_field(h: Hold) -> () effects { concurrency } capabilities { concurrency } { let mut mine = h; mine.guard.value += mine.note; }
+fn of_tuple(pair: (MutexGuard[Int], Int)) -> () effects { concurrency } capabilities { concurrency } { let (g, n) = pair; let mut mine = g; mine.value += n; }
+fn passed_on(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let mine = g; add(mine); }
+fn same[T](x: T) -> T { let mine = x; mine }
+fn through(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let mut mine = same(g); mine.value += 1; }
+fn set(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let mine = guard_set(g, g.value + 1); }
+fn set_and_drop(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let _ = guard_set(g, g.value + 1); }
+fn set_and_return(g: MutexGuard[Int]) -> MutexGuard[Int] { guard_set(g, g.value + 1) }
+
+fn change(way: Int, g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } {
+    match way {
+        0 => of_field(Hold { guard: g, note: 1 }),
+        1 => in_field(Hold { guard: g, note: 1 }),
+        2 => of_tuple((g, 1)),
+        3 => passed_on(g),
+        4 => through(g),
+        5 => set(g),
+        6 => set_and_drop(g),
+        _ => { let _ = set_and_return(g); },
+    }
+}
+
+fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
+    let Ok(count) = try_new_mutex(0) else { return 1; };
+    for way in 0..8 {
+        match lock_timeout(count, 1000) { Ok(g) => change(way, g), Err(_) => println_str("the lock is closed") };
+        match lock_timeout(count, 1000) { Ok(g) => println_int(g.value), Err(_) => println_str("the lock is closed") };
+    }
+    match lock(count) { Ok(g) => { let _ = guard_set(g, 20); }, Err(_) => () };
+    match lock(count) { Ok(g) => println_int(g.value), Err(_) => println_str("no lock") };
+    0
+}
+"#,
+        &["1", "2", "3", "4", "5", "6", "7", "8", "20"],
+    );
+}
+
 const SEND_LOOP: &str = r#"
 import std.concurrent;
 import std.env;
