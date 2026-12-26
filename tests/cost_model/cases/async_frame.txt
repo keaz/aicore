@@ -1,0 +1,37 @@
+greeting (__aic_async_poll_)
+  in all: allocate, reallocate, copy, detach, release, free, check_unique
+  parameter name: take
+  4:5 source
+    allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
+twice (__aic_async_poll_)
+  in all: allocate, retain, release, free, bookkeeping, unknown (contents)
+  parameter name: take
+  8:32 share of 'name' (read_again): retain? at 8:23
+  9:33 move of 'name'
+  8:17 source
+    unknown (contents)
+    allocate?, release?, free?, bookkeeping?, unknown (contents)
+  8:23 source
+    retain?
+    allocate
+  9:18 source
+    unknown (contents)
+    allocate?, release?, free?, bookkeeping?, unknown (contents)
+  9:24 source
+    allocate
+  11:1 scope_end
+    2 times release?, free?
+main (__aic_async_poll_)
+  in all: allocate, release, free, bookkeeping, unknown (contents)
+  14:5 source
+    unknown (contents)
+    allocate?, release?, free?, bookkeeping?, unknown (contents)
+  14:11 source
+    allocate
+async_frame: __aic_async_drop_: allocate?, release?, free, bookkeeping?, unknown (contents)
+async_frame: __aic_async_drop_: allocate?, release?, free, bookkeeping?, unknown (contents)
+async_frame: __aic_async_drop_: release?, free
+async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, cross_thread?
+async_frame: __aic_async_ops_.hand_over: allocate?, copy?, release, free?, cross_thread?, bookkeeping?, unknown (contents)
+async_frame: __aic_async_ops_.hand_over: allocate?, release?, free?, bookkeeping?, unknown (contents)
+wrapper: main: allocate, copy?, release?, free?, bookkeeping?, unknown (contents), unknown (library: fprintf), unknown (library: fputc), unknown (library: fputs)

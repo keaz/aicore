@@ -1,0 +1,99 @@
+//! The operations of the cost model, see `docs/adr/0004-cost-model.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Work that generated code or the runtime does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Operation {
+    Allocate,
+    Reallocate,
+    Copy,
+    Detach,
+    Retain,
+    Release,
+    Free,
+    CheckUnique,
+    CrossThread,
+    Bookkeeping,
+}
+
+impl Operation {
+    pub fn name(self) -> &'static str {
+        match self {
+            Operation::Allocate => "allocate",
+            Operation::Reallocate => "reallocate",
+            Operation::Copy => "copy",
+            Operation::Detach => "detach",
+            Operation::Retain => "retain",
+            Operation::Release => "release",
+            Operation::Free => "free",
+            Operation::CheckUnique => "check_unique",
+            Operation::CrossThread => "cross_thread",
+            Operation::Bookkeeping => "bookkeeping",
+        }
+    }
+}
+
+/// Why the compiler cannot see everything that a call does.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unknown {
+    /// The call goes to the function in a value: a closure or a `dyn` method.
+    FunctionValue,
+    /// The block names the routine for what is in it.
+    Contents,
+    /// A C function of the program.
+    Extern(String),
+    /// A function of the C library or of OpenSSL that can ask for memory.
+    Library(String),
+    /// Code of the runtime that the reader cannot follow: a call through a pointer,
+    /// or a function that it does not find.
+    Runtime(String),
+}
+
+impl Unknown {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Unknown::FunctionValue => "function_value",
+            Unknown::Contents => "contents",
+            Unknown::Extern(_) => "extern",
+            Unknown::Library(_) => "library",
+            Unknown::Runtime(_) => "runtime",
+        }
+    }
+}
+
+impl std::fmt::Display for Unknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unknown::FunctionValue | Unknown::Contents => f.write_str(self.name()),
+            Unknown::Extern(function) | Unknown::Library(function) | Unknown::Runtime(function) => {
+                write!(f, "{}: {function}", self.name())
+            }
+        }
+    }
+}
+
+/// What one call can do. `true` when it does the operation each time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Costs {
+    pub operations: BTreeMap<Operation, bool>,
+    pub unknown: BTreeSet<Unknown>,
+}
+
+impl Costs {
+    pub fn is_empty(&self) -> bool {
+        self.operations.is_empty() && self.unknown.is_empty()
+    }
+
+    pub fn add(&mut self, operation: Operation, always: bool) {
+        *self.operations.entry(operation).or_default() |= always;
+    }
+
+    /// Adds what a part does that runs each time, or only sometimes.
+    pub fn join(&mut self, part: &Costs, always: bool) {
+        for (operation, part_always) in &part.operations {
+            self.add(*operation, always && *part_always);
+        }
+        self.unknown.extend(part.unknown.iter().cloned());
+    }
+}

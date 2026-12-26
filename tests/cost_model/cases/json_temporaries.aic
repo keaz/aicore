@@ -1,0 +1,28 @@
+import std.json;
+import std.vec;
+
+struct User {
+    name: String,
+    tags: Vec[String],
+}
+
+fn text_of(user: User) -> Result[String, JsonError] {
+    let value = json.encode(user)?;
+    json.stringify(value)
+}
+
+fn user_of(text: String) -> Result[User, JsonError] {
+    let kind: Option[User] = None;
+    json.decode_with(json.parse(text)?, kind)
+}
+
+fn main() -> Int {
+    let text = match text_of(User {name: "a", tags: ["b"]}) {
+        Ok(text) => text,
+        Err(_) => "",
+    };
+    match user_of(text) {
+        Ok(user) => user.tags.len(),
+        Err(_) => 0,
+    }
+}

@@ -1,0 +1,16 @@
+import std.vec;
+
+pub fn total(numbers: Vec[Int]) -> Int {
+    numbers.len()
+}
+
+fn keep(numbers: Vec[Int]) -> Vec[Int] {
+    numbers
+}
+
+fn main() -> Int {
+    let numbers = [1, 2, 3];
+    let read = total(numbers) + total(numbers);
+    let kept = keep(numbers);
+    read + kept.len() + numbers.len()
+}

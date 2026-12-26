@@ -624,7 +624,7 @@ fn main() -> Int {
 
 A second owner of data is not an error, but the next change of the value then copies it. Two tools show this:
 
-- `aic check --report-shares --json` lists every place where a value gets a second owner.
+- `aic check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
 - `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
 
 ```aic error=E1372

@@ -1,0 +1,36 @@
+// `aic check --report-shares` lists second owners, and not all work. It finds
+// nothing here, but `slow` copies the whole text in each turn: `add` only reads its
+// parameter, so it has to make a new text. With twice as many words the copies take
+// four times as long. See ADR 0004.
+
+import std.io;
+import std.string;
+import std.vec;
+
+fn add(text: String, word: String) -> String {
+    text + word
+}
+
+fn slow(words: Vec[String]) -> String {
+    let mut text = "";
+    for word in words {
+        text = add(text, word);
+    };
+    text
+}
+
+// Here nothing else has the text, so it grows in its own storage.
+fn fast(words: Vec[String]) -> String {
+    let mut text = "";
+    for word in words {
+        text += word;
+    };
+    text
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let words = ["borrow", "-", "take", "-", "share"];
+    println_bool(slow(words) == fast(words));
+    println_int(slow(words).len());
+    0
+}

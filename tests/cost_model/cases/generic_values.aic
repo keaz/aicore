@@ -1,0 +1,10 @@
+import std.vec;
+
+fn twice[T](value: T) -> Vec[T] {
+    [value, value]
+}
+
+fn main() -> Int {
+    let name = f"n{1}";
+    twice(7).len() + twice(name).len()
+}

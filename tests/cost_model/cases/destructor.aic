@@ -1,0 +1,25 @@
+import std.io;
+import std.string;
+
+struct Lease {
+    name: String,
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(self.name);
+    }
+}
+
+fn hold(number: Int) -> Int effects { io } capabilities { io } {
+    let lease = Lease {name: f"lease {number}"};
+    lease.name.len()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    hold(1)
+}

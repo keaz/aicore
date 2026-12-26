@@ -1,0 +1,29 @@
+total (aic_total)
+  in all: nothing
+  parameter numbers: borrow
+  4:5 source
+    calls vec_len: nothing
+keep (aic_keep)
+  in all: nothing
+  parameter numbers: take
+  8:5 move of 'numbers'
+main (aic_main)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  14:21 share of 'numbers' (read_again): retain? at 14:16
+  12:19 source
+    allocate?
+    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+  13:16 source
+    calls total: nothing
+  13:33 source
+    calls total: nothing
+  14:16 source
+    retain?
+    calls keep: nothing
+  15:12 source
+    calls vec_len: nothing
+  15:25 source
+    calls vec_len: nothing
+  16:1 scope_end
+    2 times release?, free?
+wrapper: main: allocate?, bookkeeping?

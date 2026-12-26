@@ -1,0 +1,25 @@
+import std.string;
+
+fn line(width: Int) -> String {
+    let mut text = "";
+    for _ in 0..width {
+        text = text + "-";
+    };
+    text
+}
+
+fn add(text: String, part: String) -> String {
+    text + part
+}
+
+fn hidden(width: Int) -> String {
+    let mut text = "";
+    for _ in 0..width {
+        text = add(text, "-");
+    };
+    text
+}
+
+fn main() -> Int {
+    line(3).len() + hidden(3).len()
+}

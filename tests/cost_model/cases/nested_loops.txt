@@ -1,0 +1,28 @@
+table (aic_table)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  parameter names: borrow
+  8:19 move of 'row'
+  8:28 share of 'name' (element): retain? at 8:19
+  10:15 move of 'all'
+  10:24 move of 'row'
+  12:5 move of 'all'
+  8:13 source, in a loop
+    allocate?, release?, free?, bookkeeping?
+  8:19 source, in a loop
+    retain?
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+  10:9 source, in a loop
+    allocate?, release?, free?, bookkeeping?
+  10:15 source, in a loop
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+main (aic_main)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  16:5 source
+    calls table: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    calls vec_len: nothing
+  16:11 source
+    allocate?
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+  17:1 scope_end
+    2 times allocate?, release?, free?, bookkeeping?
+wrapper: main: allocate?, bookkeeping?

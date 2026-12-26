@@ -1,0 +1,58 @@
+sum_elsewhere (aic_sum_elsewhere)
+  in all: allocate, copy, retain, release, free, cross_thread, bookkeeping, unknown (contents), unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+  parameter numbers: take
+  8:20 share of a temporary value (scope_end): nothing
+  8:20 share of '__tuple_let_0.1' (scope_end): nothing
+  8:20 share of '__tuple_let_0.0' (scope_end): nothing
+  9:16 share of a temporary value (scope_end): nothing
+  9:26 share of 'rx' (scope_end): nothing
+  15:20 move of 'numbers'
+  8:5 source
+    allocate?, release?, free?, bookkeeping?
+  8:14 source
+    allocate?, release?, free?, bookkeeping?
+  8:20 source
+    calls try_buffered_channel: allocate?, copy?, free?, bookkeeping?
+    allocate?, release?, free?, bookkeeping?
+    release?, free?
+  9:5 source
+    allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
+  9:16 source
+    calls try_spawn: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (contents), unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+    allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
+    allocate?, release?, free?, bookkeeping?
+    release?, free?
+  9:26 source
+    allocate
+  15:11 source
+    calls send: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (contents)
+  19:5 source
+    calls join: allocate?, release?, free?, bookkeeping?, unknown (contents), unknown (library: pthread_join)
+  20:1 scope_end
+    allocate?, release?, free?, bookkeeping?, unknown (library: pthread_join)
+    allocate?, release?, free?, bookkeeping?
+closure (__aic_closure_)
+  in all: allocate, release, free, bookkeeping, unknown (contents)
+  10:9 source
+    release?, free?
+  10:15 source
+    calls recv: allocate?, release?, free?, bookkeeping?, unknown (contents)
+  11:27 source
+    calls vec_len: nothing
+  14:5 scope_end
+    release?, free?
+main (aic_main)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, cross_thread, bookkeeping, unknown (contents), unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+  24:37 share of 'numbers' (read_again): retain? at 24:23
+  23:19 source
+    allocate?
+    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+  24:23 source
+    retain?
+    calls sum_elsewhere: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (contents), unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)
+  28:13 source
+    calls vec_len: nothing
+  29:1 scope_end
+    release?, free?
+wrapper: __aic_spawn_entry_: allocate, unknown (function_value)
+wrapper: main: allocate?, bookkeeping?

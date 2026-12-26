@@ -1,0 +1,13 @@
+import std.string;
+
+fn greeter(name: String) -> Fn(Int) -> Int {
+    |extra: Int| -> Int {
+        name.len() + extra
+    }
+}
+
+fn main() -> Int {
+    let name = f"n{1}";
+    let greet = greeter(name);
+    greet(2) + name.len()
+}

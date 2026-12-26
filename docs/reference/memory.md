@@ -402,6 +402,14 @@ The second part of the line says why the value cannot be handed over:
 
 A share is not a mistake. To avoid one, make the keeping use the last one, or build a new value instead of keeping the old one. The report never claims a borrow that is not certain: what the compiler cannot decide is listed as a share. The report has no effect on the program that is built.
 
+The report lists decisions about owners, and not the work that a program does:
+
+- `text = add(text, word)` in a loop has no share. When `add` is `text + word`, it still allocates a new text and copies the old one in each turn, because `add` only reads its parameter. [`examples/core/hidden_copies.aic`](../../examples/core/hidden_copies.aic) shows this, and `text += word` as the fast way.
+- A share can cost nothing: a handle or a closure that the code hands over (`scope_end`), or a generic function that is used with `Int`.
+- A value can also get a second owner without a share in the report, for example a closure while it is called.
+
+So `shares: none` does not mean that a function is free of allocations or copies. [ADR 0004](../adr/0004-cost-model.md) has the list of the operations that cost something, and compares it with the shares.
+
 ### `#[no_share]`
 
 `#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow.

@@ -28,6 +28,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/catch_many_panics.aic` - 10,000 panics in one program that leave no memory behind
 - `core/empty_place_after_panic.aic` - a panic between taking a value out of a locked place and giving it the new one; `clear_panic` and a new value make the lock usable again
 - `core/ownership_shares.aic` - what a function borrows and takes, and where a value gets a second owner (`aic check --report-shares`)
+- `core/hidden_copies.aic` - a loop that copies the whole text in each turn, although `aic check --report-shares` finds nothing, and the same loop without the copies
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them
 - `core/box_list.aic`, `core/box_tree.aic`, `core/box_expression_ast.aic` - recursive types through `Box` and `Vec`: a list with a million cells, a search tree, and an expression language with nested patterns and JSON

@@ -1,0 +1,15 @@
+next (aic_next)
+  in all: nothing
+checked (aic_checked)
+  in all: allocate, copy, free
+  9:15 source
+    allocate?, copy?, free?
+  9:29 source
+    allocate, copy?, free?
+  11:5 source
+    calls next: nothing
+main (aic_main)
+  in all: allocate, copy, free
+  15:5 source
+    calls checked: allocate?, copy?, free?
+wrapper: main: allocate?, bookkeeping?

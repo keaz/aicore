@@ -1,0 +1,29 @@
+line (aic_line)
+  in all: allocate, reallocate, copy, detach, release, free, check_unique
+  8:5 move of 'text'
+  6:9 source, in a loop
+    release?, free?
+  6:16 source, in a loop
+    allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
+add (aic_add)
+  in all: allocate, copy, free
+  parameter text: borrow
+  parameter part: borrow
+  12:5 source
+    allocate, copy?, free?
+hidden (aic_hidden)
+  in all: allocate, copy, release, free
+  20:5 move of 'text'
+  18:9 source, in a loop
+    2 times release?, free?
+  18:16 source, in a loop
+    calls add: allocate?, copy?, free?
+main (aic_main)
+  in all: allocate, reallocate, copy, detach, release, free, check_unique
+  24:5 source
+    calls line: allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
+  24:21 source
+    calls hidden: allocate?, copy?, release?, free?
+  25:1 scope_end
+    2 times release?, free?
+wrapper: main: allocate?, bookkeeping?

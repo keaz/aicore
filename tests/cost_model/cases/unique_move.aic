@@ -1,0 +1,16 @@
+import std.box;
+import std.string;
+
+struct Page {
+    text: String,
+}
+
+fn stamp(page: Box[Page]) -> Box[Page] {
+    page
+}
+
+fn main() -> Int {
+    let page = box.new_box(Page {text: "a"});
+    let stamped = stamp(page);
+    (*stamped).text.len()
+}

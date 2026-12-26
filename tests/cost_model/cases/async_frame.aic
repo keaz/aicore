@@ -1,0 +1,15 @@
+import std.string;
+
+async fn greeting(name: String) -> String {
+    name + "!"
+}
+
+async fn twice(name: String) -> Int {
+    let first = await greeting(name);
+    let second = await greeting(name);
+    first.len() + second.len()
+}
+
+async fn main() -> Int {
+    await twice("ada")
+}

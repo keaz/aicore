@@ -1,0 +1,242 @@
+# ADR 0004: The cost model: operations, places and three answers
+
+- Status: accepted (2026-12-26). Implemented: the trace in the tests. [#577] and the issues after it bring the answers into the tools.
+- Date: 2026-12-26
+- Applies to: the Rust reference compiler (`src/`), its runtime (`src/codegen/runtime/`) and `std/`. The self-host compiler is frozen and out of scope.
+- Builds on: [ADR 0002](0002-ownership-memory-model.md) (borrow, take, share)
+- Issue: COST-T1 ([#576]), epic [#575]. The model is the base of [#577], [#578], [#579] and [#581].
+
+## Summary
+
+A program costs memory and time in places that its author does not see: a second owner, a copy before a write, a text
+that grows. This record says which **operations** the compiler counts, to which **place** in the source each of them
+belongs, and which three **answers** a tool may give: proven absent, possible, unknown.
+
+## Context
+
+`aic check --report-shares` lists the places where a value gets a second owner. It is a list of decisions about
+ownership, and not of work:
+
+- It says `shares: none` for `t = add(t, "x")` in a loop, where `add` is `text + part`. This line asks for a new text and copies the old one at each turn.
+- One share can be several operations (a struct with two texts), or none (a generic function with `Int`).
+- Generated code has operations that no share explains, such as the count of a result that comes out of a temporary.
+
+Four tasks need one answer to "what does this function cost": a summary over calls, a report for agents, the attributes
+`#[no_alloc]`, `#[no_copy]` and `#[no_rc]`, and counters in a special build. [What the comparison
+shows](#what-the-comparison-shows) has the numbers.
+
+## Decision
+
+### 1. Decisions and operations are two lists
+
+A **decision** is what the ownership analysis finds in the source. It has no cost of its own.
+
+| Decision | Meaning |
+|---|---|
+| `borrow` | Something reads a value, and the owner keeps it. |
+| `move` | The owner hands the value over: this was its last use. |
+| `share` | The value gets a second owner, because it is also needed elsewhere. |
+
+An **operation** is work that generated code or the runtime does.
+
+| Operation | Meaning |
+|---|---|
+| `allocate` | Asks for a new block on the heap. |
+| `reallocate` | Gives the one owner of a block a larger or smaller one, as for a `Vec` or a text that grows. What is in the block moves. |
+| `copy` | Duplicates the contents of a block, so that they exist twice afterwards. The size is not known from the type. |
+| `detach` | A write finds a second owner, or a block that several threads can see, and gives the writer a block of its own. |
+| `retain` | Adds a reference to a block, or an owner to a handle. |
+| `release` | Removes a reference or an owner. |
+| `free` | Gives a block back to the heap, after the last `release` or `reallocate`. |
+| `check_unique` | Reads a count to decide whether a write can be done in place. It does not change the count. |
+| `cross_thread` | Goes through a value that another thread gets. It marks the blocks as shared between threads, or copies those that have a second owner. |
+| `bookkeeping` | Says why there is an `allocate`: the runtime needs memory for itself, such as a list for the release of a very deep value, a table of handles, its settings, or the output that a test captures. |
+
+A `detach` is never alone: its place also has `allocate`, `copy`, `retain` (the parts of the elements) and `release`
+(the old block). `bookkeeping` is never alone either: its place also has `allocate`. So a tool that asks for `allocate`
+finds each request for memory without a special rule, and the other name says why.
+
+A release can need such a list as soon as a value has parts with a routine of their own, such as a `Vec[String]`. The
+block of a `String` or of a `Vec[Int]` has none, so its release never asks for memory.
+
+`retain` and `release` count the owners of a block, and also those of a handle such as `Mutex`, `Task` or `Sender`.
+
+These are **not** operations: a load or a store of a value in registers or on the stack; the first count of a new block,
+which is a part of `allocate`; and static data, such as a text literal, which is never counted and never freed. A `retain` of a literal stays in the list, because the code does not know where a text comes from.
+
+`copy` is about the contents of a block. A move of a large struct or enum also copies bytes, from one place of the stack
+to another, and the model does **not** count that. [#568] makes such values smaller.
+
+### 2. Each operation has a place
+
+The place is the expression or the statement of the source that the code was written for, as in the debug information.
+Code that the compiler adds belongs to the place that needs it: temporaries are released at the statement that made them,
+and a `return` releases what the function still has. The other origins are these:
+
+| Origin | Code |
+|---|---|
+| `source` | An expression or a statement. |
+| `scope_end` | The end of a block: its result gets an owner, and its locals go away. The place is the closing `}`. |
+| `entry` | The start of a function: a closure reads what it keeps, and the checks of `requires` release their values. |
+| `async_frame` | The frame of an `async fn`: the functions that run, drop and copy it. No place. |
+| `wrapper` | A function that adapts another one: for a function value, a `dyn` method, a task, a caught panic or `main`. No place. |
+
+Functions that the compiler writes for a type (retain, release, copy, hand over, equality, JSON) have no place of their
+own. Their operations belong to each place that uses them.
+
+A place is **direct** for the function that has it, and **transitive** for its callers. It says whether the operation
+happens **always** when the place is reached or **sometimes** (a count, a capacity, a variant or a check of an argument
+decides), and whether the place is in a loop. A loop does not multiply anything: the model names places, and [#581] counts what runs.
+
+### 3. Three answers
+
+For one function and one operation there are three answers:
+
+| Answer | Meaning | Must have |
+|---|---|---|
+| `absent` | No call of the function can do it. This is proven. | – |
+| `possible` | There is a place that can do it. | the place, and the calls that lead there |
+| `unknown` | The compiler cannot see all of the code. | the reason |
+
+- Two parts of a function are joined like this: `possible` wins over `unknown`, and `unknown` wins over `absent`. The
+  reasons for `unknown` stay in the result when there is also a place, so nobody reads the list of places as complete.
+- A report about an attribute names a `possible` place first, and then it still lists each `unknown` one. So the repair of
+  one place does not uncover the next error without a warning.
+- `possible` does not promise that it happens. `absent` promises that it does not.
+- A measurement never turns `unknown` or `possible` into `absent`.
+
+The reasons for `unknown`:
+
+| Reason | Meaning |
+|---|---|
+| `function_value` | The call goes to a function value or to a `dyn` method. |
+| `contents` | A block names the routine for what is in it: a `Box`, a closure, a `dyn` value, a value on its way to another thread. The type at the place does not say which routine that is. |
+| `extern` | A C function of the program. The reason names it. |
+| `library` | A function of the system or of OpenSSL that can ask for memory without the allocator of the runtime, such as `fopen`, `pthread_create` or `getaddrinfo`. The reason names it. |
+| `runtime` | C code of the runtime that the reader cannot follow: a call through a pointer, or a function that it does not find. The reason names it. |
+
+[#577] needs three more, for cases that a trace of one built program does not have: the host has the runtime (`wasm32`),
+the analysis stopped at a limit, and the program has no instance of a generic function.
+
+### 4. Work after the start of a panic is not counted
+
+`+`, `-`, `*`, `/` and `v[i]` can panic. If the message and the unwinding counted, no function with arithmetic could be
+free of allocations. In a study for [#575], 144 of 261 functions had no request for memory, and only 66 when those of a
+panic counted. So the answers describe calls that return, normally or with an error value.
+
+- A panic starts when the runtime function for it is called. The arguments of `panic(..)` are evaluated before, so
+  `panic(f"bad value {x}")` allocates.
+- Everything that runs while the stack unwinds is left out, also `drop` methods. A `drop` method that runs at the normal
+  end of a scope counts.
+- `panic.catch` returns normally with a text. So its own place has `allocate`.
+
+### 5. The answer is for one kind of build
+
+The unit is one concrete instance of a function, in one build profile.
+
+- **`program`**: `aic check`, `aic run`, `aic test` and `aic build` of an executable. A function borrows the parameters
+  that it only reads.
+- **`library`**: `aic build --artifact obj` or `lib`. C code can call the `pub` functions of the package, so each of them
+  owns its parameters and releases them. `pub fn size(v: Vec[Int]) -> Int { v.len() }` has no `release` in a program, and
+  it has one in a library. In an executable that is linked with C code, this is so for the functions that the C code names.
+
+`aic check` judges the profile `program`. A build judges the profile that it builds, so a contract can hold in the check
+and fail in `aic build --artifact lib`. Every report names its profile.
+
+The model reads the code that the compiler gives to LLVM. LLVM can remove an operation, for example a `retain` and its
+`release`, and it never adds one. So `absent` holds at each `-O` level.
+
+### 6. What depends on the target and the runtime
+
+| Part | Depends on |
+|---|---|
+| Decisions, and the places of `retain`, `release`, `allocate` and `cross_thread` in generated code | the profile only |
+| Where a count changes: in generated code or in a call of the runtime | `--check-leaks`, AddressSanitizer and `wasm32` count in the runtime. It is the same operation at the same place. |
+| Whether the count changes with an atomic operation | the block at run time, after `cross_thread` marked it. [#581] counts both kinds. |
+| What a runtime function does | the C source of the runtime. A function that names another one counts as a caller, so the answer can have an operation too many. What the reader cannot follow is `unknown` and never `absent`. The parts for Windows and for `--check-leaks` are left out. On `wasm32` the host has the runtime, and the answer is `unknown`. |
+| Whether a `reallocate` keeps its address, and how large a block really is | the allocator. The model does not say it. |
+| What a function of the C library, of the system or of OpenSSL does inside | nobody reads it. A short list names those that never ask for heap memory, such as `strlen`, `memcpy`, `read`, `write` and `clock_gettime`. Each other function is `unknown` (`library`), also `fwrite`, which makes the buffer of its stream. |
+
+The C source is read when the compiler is built or in a test, and never on the computer of the user. So the answers stay
+the same with a runtime that is compiled in advance ([#566]).
+
+## What this means for the next tasks
+
+| Rule | Forbids |
+|---|---|
+| `#[no_share]` (exists, unchanged) | the decision `share` in the body, `E1372`. It says nothing about operations. |
+| `#[no_alloc]` | `allocate`, `reallocate` |
+| `#[no_copy]` | `copy`, `detach` |
+| `#[no_rc]` | `retain`, `release`, `cross_thread` |
+
+`possible` breaks the rule, with the place. `unknown` breaks it too, as "not proven", with the reason.
+
+- `cross_thread` makes the count of a block atomic and visits all parts of the value, so `#[no_rc]` forbids it.
+- `check_unique` only reads a count. It is allowed everywhere, and so is `free`.
+- `bookkeeping` breaks `#[no_alloc]`, because its place also has `allocate`.
+- In the study for [#575], 143 of the 144 functions without a request for memory also had no share and no release. So
+  `#[no_rc]` adds little to `#[no_alloc]`. The operations stay in the model, and [#579] decides about the attribute.
+
+`shares[]` of `aic check --report-shares --json` and `E1372` do not change.
+
+## How the model is tested
+
+`tests/cost_model_tests.rs` reads the code that the compiler gives to LLVM and the C source of the runtime. Nothing in
+the compiler changes for it, and no build has a trace in it.
+
+- `tests/cost_model/cases/` has eleven programs, each with the expected decisions and operations at each place.
+- A call that does work and has no place and no origin of the table above is an error of the test. So is an expected file
+  that stays the same without one of the calls, and a function of the runtime that changes a count and is in no table.
+- `an_allocation_that_c_code_hides_is_never_absent` hides requests for memory in C code: behind helpers, macros, tables and
+  pointers, in a function of the library, and in one that is missing.
+- `cargo test --test cost_model_tests -- --ignored --nocapture` compares the shares with the code of all examples.
+
+## What the comparison shows
+
+Measured on commit `3c91b285` with the example of this change, on macOS and arm64: the 379 programs below `examples/`
+that have a `main` and no error, in the profile `program`. A place counts once, also when several instances or programs
+have it. "Code" is a `retain` in a function that the program reaches. "`std`" has the modules that these programs import.
+
+| | Examples | `std` |
+|---|---:|---:|
+| Shares in the analysis | 346 | 157 |
+| – with a `retain` | 148 | 57 |
+| – the code has none | 194 | 31 |
+| – in a function that no program uses | 4 | 69 |
+| Places with a `retain` | 146 | 61 |
+| – that belong to a share | 122 | 52 |
+| – that no share explains | 24 | 9 |
+
+The totals do not have to agree. These are the reasons.
+
+A share without a `retain`:
+
+- **Handles and closures** (187 in the examples, 14 in `std`). The analysis says `scope_end` for each kept value that can
+  hold a handle or a closure. The code still hands over a temporary value, and a handle at its last use.
+- **A generic function** (6 and 17). The analysis sees `T`. Each instance in these programs has a plain type such as
+  `Int`, or its code hands the value over.
+- **A part of a temporary value** (1). `match arc_get(own) { Ok(words) => vec.push(words, ..) }` in
+  `examples/io/shared_values.aic`: the analysis says `element`, and the code takes `words` out of the result.
+
+A `retain` without a share, in the 24 places of the examples:
+
+- A text literal in a variable is not handed over (4).
+- A closure or a `dyn` value has an owner while it is called or read in a loop (4).
+- A closure reads what it keeps when it starts (4).
+- `self.items = vec.push(self.items, item)` and the same with the value of a lock (6): the old value stays in its place
+  until the new one is there. `vec.push` still appends in the same block, so it does not copy.
+- `clone()` of a derived type (2), a call in a contract (2), and a part of a value in an f-string (2).
+
+Two differences of the plan (3.9) have an explanation now. The three results of `json.encode` and `json.decode_with` that
+were copied out of a temporary got a `retain` that no share explained. Commit `d9e15e4b` removed it, and the case
+`json_temporaries` keeps it that way. In `std`, 111 shares stood against 81 in the code: the instances of generic
+functions with a plain type share nothing, as the case `generic_values` shows with `Int` and `String`.
+
+[#566]: https://github.com/keaz/aicore/issues/566
+[#568]: https://github.com/keaz/aicore/issues/568
+[#575]: https://github.com/keaz/aicore/issues/575
+[#576]: https://github.com/keaz/aicore/issues/576
+[#577]: https://github.com/keaz/aicore/issues/577
+[#578]: https://github.com/keaz/aicore/issues/578
+[#579]: https://github.com/keaz/aicore/issues/579
+[#581]: https://github.com/keaz/aicore/issues/581

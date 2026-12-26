@@ -271,6 +271,7 @@ Notes:
   - *Order:* 2.24, 2.28 (a) and 2.34 can start at once. After 2.24 come 2.25 and 2.29 in parallel, after 2.25 come 2.26 and 2.27, then the rest of 2.28, then 2.30, 2.31 and 2.32 in parallel. 2.33 is the last one. The longest chain is 2.24, 2.25, 2.26, 2.28, 2.30, 2.33.
   - *With 2.22:* it changes which functions the compiler writes. 2.24 compares with the generated code after 2.22, so it merges after it.
   - *With Wave 6:* the speed test of 6.1 does not exist yet. 2.30 compares counted operations and uses `make memory-speed` for time. It takes over the speed test when 6.1 is done.
+- **2.24** [ADR 0004](../adr/0004-cost-model.md) names the operations, their places and the three answers. `tests/cost_model_tests.rs` traces the generated code of eleven programs and compares the shares of all examples with it. The numbers of 3.9 (54 and 57, 111 and 81) are explained there, with the present ones.
 - **2.27** Two rules to settle before the code, see the comment on [#579]: what a panic does is not counted, and the reference says which kind of build the check judges, because the functions of a library own all their parameters. `#[no_alloc]` is the first of the three.
 - **2.31** An honest answer for a loop without a known end is an error that says "not proved". If the numbers of 2.29 show that almost no real function gets a bound, report that to the user before the code is finished.
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6.

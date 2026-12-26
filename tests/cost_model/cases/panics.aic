@@ -1,0 +1,16 @@
+import std.io;
+
+fn next(number: Int) -> Int {
+    number + 1
+}
+
+fn checked(number: Int) -> Int effects { panic } {
+    if number < 0 {
+        panic(f"bad number {number}");
+    };
+    next(number)
+}
+
+fn main() -> Int effects { panic } {
+    checked(1)
+}

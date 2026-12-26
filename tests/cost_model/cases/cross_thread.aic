@@ -1,0 +1,29 @@
+import std.concurrent;
+import std.vec;
+
+fn sum_elsewhere(numbers: Vec[Int]) -> Result[Int, ConcurrencyError]
+    effects { concurrency }
+    capabilities { concurrency }
+{
+    let (tx, rx) = try_buffered_channel::[Vec[Int]](1)?;
+    let task = try_spawn(|| -> Int {
+        match recv(rx) {
+            Ok(values) => values.len(),
+            Err(_) => 0,
+        }
+    })?;
+    match send(tx, numbers) {
+        Ok(_) => (),
+        Err(_) => (),
+    };
+    join(task)
+}
+
+fn main() -> Int effects { concurrency } capabilities { concurrency } {
+    let numbers = [1, 2, 3];
+    let there = match sum_elsewhere(numbers) {
+        Ok(count) => count,
+        Err(_) => 0,
+    };
+    there + numbers.len()
+}

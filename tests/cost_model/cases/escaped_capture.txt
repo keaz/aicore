@@ -1,0 +1,26 @@
+greeter (aic_greeter)
+  in all: allocate
+  parameter name: take
+  4:5 move of 'name'
+  4:5 source
+    allocate
+closure (__aic_closure_)
+  in all: nothing
+main (aic_main)
+  in all: allocate, copy, retain, release, free, bookkeeping, unknown (function_value), unknown (contents)
+  11:25 share of 'name' (read_again): retain? at 11:17
+  10:5 source
+    release?, free?
+  10:16 source
+    allocate?, copy?, free?
+  10:20 source
+    allocate, copy?, free?
+  11:17 source
+    retain?
+    calls greeter: allocate?
+  12:5 source
+    unknown (function_value)
+  13:1 scope_end
+    allocate?, release?, free?, bookkeeping?, unknown (contents)
+    release?, free?
+wrapper: main: allocate?, bookkeeping?

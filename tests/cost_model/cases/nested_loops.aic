@@ -1,0 +1,17 @@
+import std.vec;
+
+fn table(names: Vec[String], rows: Int) -> Vec[Vec[String]] {
+    let mut all: Vec[Vec[String]] = [];
+    for _ in 0..rows {
+        let mut row: Vec[String] = [];
+        for name in names {
+            row = row.push(name);
+        };
+        all = all.push(row);
+    };
+    all
+}
+
+fn main() -> Int {
+    table(["a", "b"], 2).len()
+}

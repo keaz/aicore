@@ -1,0 +1,36 @@
+twice (aic_fn_twice_SInt)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  parameter value: take
+  4:6 share of 'value' (read_again): nothing
+  4:13 move of 'value'
+  4:5 source
+    allocate?
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+twice (aic_fn_twice_SString)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  parameter value: take
+  4:6 share of 'value' (read_again): retain? at 4:5
+  4:13 move of 'value'
+  4:5 source
+    retain?
+    allocate?
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+main (aic_main)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  9:28 move of 'name'
+  8:5 source
+    release?, free?
+  8:16 source
+    allocate?, copy?, free?
+  8:20 source
+    allocate, copy?, free?
+  9:5 source
+    calls twice: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    calls vec_len: nothing
+  9:22 source
+    calls twice: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    calls vec_len: nothing
+  10:1 scope_end
+    allocate?, release?, free?, bookkeeping?
+    release?, free?
+wrapper: main: allocate?, bookkeeping?
