@@ -6,10 +6,12 @@
 them fails, the proof is wrong, and the program ends with "AICore compiler error: a proof is
 wrong at ...". This gate builds and runs each example like this, and fails for that message.
 
-A program must also print the same as in a normal build, so that the kept checks change
-nothing else.
+When a program fails, it must also fail in a normal build. With `--compare`, each program
+also runs in a normal build and must print the same, so that the kept checks change nothing
+else. This takes twice as long.
 
-    proofs-gate.py                                   all examples
+    proofs-gate.py                                   all examples, as in `make ci`
+    proofs-gate.py --compare                         the same with a normal build of each
     proofs-gate.py examples/verify/range_proofs.aic  one program
 """
 
@@ -30,7 +32,7 @@ NOT_COMPARED = {
 }
 
 
-def run_program(aic: str, program: str) -> tuple[str, str, str]:
+def run_program(aic: str, program: str, compares: bool) -> tuple[str, str, str]:
     """Returns the program, its status and the line that explains it."""
     with examples.example(program) as (target, scratch):
 
@@ -43,6 +45,8 @@ def run_program(aic: str, program: str) -> tuple[str, str, str]:
             for line in stderr.splitlines():
                 if WRONG_PROOF in line:
                     return program, "wrong proof", line[:400]
+            if checked.returncode == 0 and not compares:
+                return program, "right", ""
             normal = run()
         except subprocess.TimeoutExpired:
             return program, "no result", f"no result after {examples.TIMEOUT_SECONDS} s"
@@ -57,6 +61,7 @@ def run_program(aic: str, program: str) -> tuple[str, str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("programs", nargs="*", help="run only these files")
+    parser.add_argument("--compare", action="store_true", help="also run a normal build")
     examples.add_common_options(parser)
     options = parser.parse_args()
 
@@ -66,7 +71,9 @@ def main() -> int:
     failures = examples.missing_files("proofs", NOT_COMPARED)
     started = time.monotonic()
     counts: dict[str, int] = {}
-    results = examples.map_parallel(lambda name: run_program(aic, name), programs, options.jobs)
+    results = examples.map_parallel(
+        lambda name: run_program(aic, name, options.compare), programs, options.jobs
+    )
     for program, status, detail in results:
         counts[status] = counts.get(status, 0) + 1
         if status != "right":
