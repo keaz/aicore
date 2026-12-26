@@ -10320,12 +10320,8 @@ fn a_lockfile_that_cannot_be_read_is_an_error_of_the_project() {
 #[test]
 fn a_build_prints_the_warnings_of_the_program() {
     let dir = tempdir().expect("dir");
-    let body = "fn main() -> Int { let v: Vec[Int] = vec.new_vec(); vec.push(v, 1); 0 }";
+    let body = "fn main() -> Int { let unused = 1; 0 }";
     write_pkg_project(dir.path(), "app", "0.1.0", "app", body);
-    let main = dir.path().join("src/main.aic");
-    let text = fs::read_to_string(&main).expect("read main");
-    let text = text.replacen("fn main", "import std.vec;\nfn main", 1);
-    fs::write(&main, text).expect("write main");
     let file = dir.path().join("aic.toml");
     let manifest = fs::read_to_string(&file).expect("read manifest") + "mian = \"x\"\n";
     fs::write(&file, manifest).expect("write manifest");
@@ -10342,7 +10338,7 @@ fn a_build_prints_the_warnings_of_the_program() {
             .filter_map(|line| line.strip_prefix("warning["))
             .map(|line| &line[..5])
             .collect();
-        assert_eq!(codes, ["E2129", "E6008"], "{warnings}");
+        assert_eq!(codes, ["E6006", "E2129"], "{warnings}");
     }
 }
 
