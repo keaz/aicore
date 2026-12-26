@@ -233,10 +233,14 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.28 | Compare the ownership of two versions. Part (a): `aic diff --semantic` shows new takes and shares | [#580] | S + L | (a): –; rest: 2.26 |
 | 2.29 | Count allocations, copies and references in special builds | [#581] | L | 2.24 |
 | 2.30 | CI reports a program that got more expensive | [#582] | M | 2.28, 2.29 |
-| 2.31 | `#[allocation_limit(N)]` | [#583] | L | 2.27, 2.29 |
 | 2.32 | Ownership evidence in `context`, `query` and hover, and weakened attributes | [#584] | M | 2.26 to 2.28 |
 | 2.33 | Measure the remaining memory optimizations, decide MEM-T12 | [#585] | M | 2.29, 2.30 |
 | 2.34 | Text that grows in a loop has a linear cost (first part of #571) | [#571] | S | – |
+| 2.35 | One page that says how a person can contribute | [#597] | S | – |
+| 2.36 | A green `main` that stays green | [#598] | M | – |
+| 2.37 | A correct contributor guide, with the time and memory of each check | [#599] | S | 2.35 |
+| 2.38 | Templates for bugs and pull requests, and a place for questions | [#600] | S | 2.35 |
+| 2.39 | The state of the project at the top of the front page | [#601] | S | – |
 
 Notes:
 
@@ -268,13 +272,14 @@ Notes:
 - **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `aic diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
 - **2.13 to 2.16** Added on 2026-12-26 by a decision of the user: the language contains only language features. The rule is in `AGENTS.md`, and [the capability boundary](service-and-p2p-capability-boundary.md#the-rule) says what may be in `std`. They remove attributes, a command and modules, so they come before the first release. Where the packages live is to be decided before 2.14.
 - **2.24 to 2.34** Added on 2026-12-26 by a decision of the user: the cost contracts and ownership reports of [#575] come before the first release. The text of the epic says that it adds no new condition for the release; this decision replaces that sentence. For all of them:
-  - *Order:* 2.24, 2.28 (a) and 2.34 can start at once. After 2.24 come 2.25 and 2.29 in parallel, after 2.25 come 2.26 and 2.27, then the rest of 2.28, then 2.30, 2.31 and 2.32 in parallel. 2.33 is the last one. The longest chain is 2.24, 2.25, 2.26, 2.28, 2.30, 2.33.
+  - *Order:* 2.24, 2.28 (a) and 2.34 can start at once. After 2.24 come 2.25 and 2.29 in parallel, after 2.25 come 2.26 and 2.27, then the rest of 2.28, then 2.30 and 2.32 in parallel. 2.33 is the last one. The longest chain is 2.24, 2.25, 2.26, 2.28, 2.30, 2.33.
   - *With 2.22:* it changes which functions the compiler writes. 2.24 compares with the generated code after 2.22, so it merges after it.
   - *With Wave 6:* the speed test of 6.1 does not exist yet. 2.30 compares counted operations and uses `make memory-speed` for time. It takes over the speed test when 6.1 is done.
 - **2.24** [ADR 0004](../adr/0004-cost-model.md) names the operations, their places and the three answers. `tests/cost_model_tests.rs` traces the generated code of eleven programs and compares the shares of all examples with it. The numbers of 3.9 (54 and 57, 111 and 81) are explained there, with the present ones.
 - **2.25** `aicore::cost::analyze` (`src/cost.rs`) gives one of the three answers for each function and operation, with the calls that lead there. 2.26 and 2.27 use it and make no list of their own. It reads the generated code, so it adds 2.8 s for the self-host compiler and 0.02 s for a small program: run it only for a report or an attribute. Section 7 of ADR 0004 has the rules for function values, libraries and limits.
 - **2.27** `#[no_alloc]` (`E1382`), `#[no_copy]` (`E1383`) and `#[no_rc]` (`E1384`) are there, as rows of one table in `src/cost/contracts.rs`. `E1385` says "not proven", `E1386` is for a wrong place. What a panic does is not counted. `aic check` judges an executable, and a build of an object file, a library or `wasm32` judges again. The compiler runs the analysis of 2.25 only when the program has such an attribute.
-- **2.31** An honest answer for a loop without a known end is an error that says "not proved". If the numbers of 2.29 show that almost no real function gets a bound, report that to the user before the code is finished.
+- **2.31** Moved to 6.14 on 2026-12-26 by a decision of the user. In a survey of 1,667 functions of real programs, 8 got a bound above zero that is known at compile time. `#[no_alloc]` covers the bound 0, and `make memory-counts` shows a change of the bytes for a fixed input.
+- **2.35 to 2.39** Added on 2026-12-26 by a decision of the user, after a check of what stops a person from outside. [#602] to [#606] follow after the first release.
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6.
 - **2.34** `t = t + x` copies the whole text at each step: 200,000 steps need 4.1 billion instructions and 400,000 steps 15.7 billion. When `t` has one owner and the old value is not read again, the text grows in place, as `vec.push` does. The rest of [#571] stays 6.8.
 
@@ -795,6 +800,7 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 | 6.11 | Reuse the results of the last build | [#574] | L | 2.17, 2.22 |
 | 6.12 | `aic check` runs functions without effects and tries their contracts | [#586] | M | – |
 | 6.13 | `aic diff --behavior` compares the results of two versions | [#587] | M | 6.12 |
+| 6.14 | `#[allocation_limit(N)]` (was 2.31) | [#583] | L | 2.27, 2.29 |
 
 ## Diagnostic code blocks
 
@@ -830,7 +836,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1378`-`E1380` | [#549] (2.9): a function changes a value of its caller |
 | `E1381` | code with too many levels, and types that are too large (no issue) |
 | `E1382`-`E1386` | [#579] (2.27): `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` |
-| `E1387`-`E1389` | [#583] (2.31): `#[allocation_limit(N)]` |
+| `E1387`-`E1389` | [#583] (6.14): `#[allocation_limit(N)]` |
 | `E1390`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
@@ -983,3 +989,10 @@ The roadmap's exit criteria and the waves that meet them:
 [#585]: https://github.com/keaz/aicore/issues/585
 [#586]: https://github.com/keaz/aicore/issues/586
 [#587]: https://github.com/keaz/aicore/issues/587
+[#597]: https://github.com/keaz/aicore/issues/597
+[#598]: https://github.com/keaz/aicore/issues/598
+[#599]: https://github.com/keaz/aicore/issues/599
+[#600]: https://github.com/keaz/aicore/issues/600
+[#601]: https://github.com/keaz/aicore/issues/601
+[#602]: https://github.com/keaz/aicore/issues/602
+[#606]: https://github.com/keaz/aicore/issues/606
