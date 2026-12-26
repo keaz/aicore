@@ -57,16 +57,16 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `io/sockets_close_themselves.aic` - a server that gives each stream to a task, a listener in a struct, and a client that reads until the end, without a close call; `io/socket_moved_invalid.aic` shows the error for a socket that is used after a call or a task took it
 - `io/shared_listener.aic` - three tasks that accept from one listener, which an `Arc` owns, and a connection that goes to another task through a channel
 - `io/shared_connection.aic` - a client whose copies use one connection in a `Mutex[Option[TcpStream]]`, with an error in the middle, a close for all copies and a client without a connection
-- `io/tasks_end_by_themselves.aic` - 500 tasks whose result nobody reads, a scope that waits for its tasks, and a pool that closes with its last copy, without a join or a close call
+- `io/tasks_end_by_themselves.aic` - 500 tasks whose result nobody reads, a scope that waits for its tasks, and a service that ends with the last copy of its sender, without a join or a close call
 - `io/async_ops_end_themselves.aic` - 1,000 receives that go away without a wait or a cancel, data that goes back into its stream, and a file write that goes on to its end
 - `io/README.md` - IO/runtime examples grouped by subsystem
-- `data/README.md` - bytes, JSON, regex, URL/HTTP, and time examples
+- `data/README.md` - bytes, JSON, regex, and time examples
 
 ## Learning examples
 
 - `core/` - focused language examples and the curated tour programs
 - `data/` - deterministic data/text/bytes examples
-- `io/` - filesystem, process, env, HTTP server, networking, async, and concurrency examples
+- `io/` - filesystem, process, env, networking, async, and concurrency examples
 - `pkg/` - packages, workspaces, registries, provenance, and FFI examples
 - `e2/` and `e5/` - tutorial-aligned multi-file and beginner-friendly examples
 

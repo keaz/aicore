@@ -311,7 +311,6 @@ impl Checker<'_> {
             }
             return self.hidden_from_json(core, ty);
         }
-        let is_kept = |handle: &str| format!("it stands for {handle}, which no text can hold");
         match (base, args) {
             // A derive with a type parameter as key is good: its use is checked with the
             // type. In a function nothing would check the key again.
@@ -326,7 +325,6 @@ impl Checker<'_> {
             ("Set" | "Deque", [item]) => Some(format!(
                 "JSON has no list of this kind; use a `Vec[{item}]`"
             )),
-            ("ResponseBodyWriter", _) => Some(is_kept("an open response")),
             ("Fn", _) => Some("a function is code".to_string()),
             _ => None,
         }

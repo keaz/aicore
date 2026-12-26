@@ -11,7 +11,7 @@ The first release. The version, the date and the list of downloads are added whe
 - The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
 - A language with types without `null`, traits, pattern matching, contracts, effects and capabilities, and memory that is freed without a garbage collector. The [status matrix](README.md#status) says what works and what is missing.
 - A standard library that `aic` writes to a folder of the user: `aic setup`
-- Packages in folders, with a lock file
+- Packages in folders and in git repositories, with a lock file
 - Downloads that everybody can check with public information: [check and install a download](docs/release/verify-download.md)
 
 ### Known limits
@@ -50,6 +50,8 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 |---|---|
 | `std.http`, `std.http_server` and `std.router` are gone. HTTP and routing are the packages [`http`](https://github.com/keaz/aicore-http) and [`routing`](https://github.com/keaz/aicore-routing). | [HTTP and routing are packages](docs/io-migration.md#14-http-and-routing-are-packages) |
 | `std.url` is gone. The package `http` reads the URL of a request. | [Addresses without `std.url`](docs/io-migration.md#addresses-without-stdurl) |
+| `std.pool`, `std.retry` and `std.secure_errors` are gone. Pools of connections and retries are the packages [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry). | [Pools and retries are packages](docs/io-migration.md#15-pools-and-retries-are-packages) |
+| `std.config` and `std.log` are gone. They are the packages [`config`](https://github.com/keaz/aicore-config) and [`log`](https://github.com/keaz/aicore-log), and a logger is a value there. | [Configurations and logs are packages](docs/io-migration.md#16-configurations-and-logs-are-packages) |
 | A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |
