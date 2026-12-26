@@ -24,6 +24,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::escape_llvm_string;
+use super::reach::EXPORTED;
 
 /// The first line of a function that gives a write into a box a cell of its own, and the
 /// label of the way with another owner. See `Generator::own_cell_fn`.
@@ -228,8 +229,10 @@ fn push_with_places(lines: &[&str], numbers: &HashMap<&str, usize>, out: &mut Ve
     }
 }
 
+/// Adds a text that the runtime reads.
 fn push_text(out: &mut Vec<String>, name: &str, text: &str) {
     let (length, text) = (text.len() + 1, escape_llvm_string(text));
+    out.push(EXPORTED.to_string());
     out.push(format!(
         "@{name} = constant [{length} x i8] c\"{text}\\00\""
     ));

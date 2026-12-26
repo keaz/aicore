@@ -5,14 +5,15 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// The line before a function that C code can call, in an object file or a library.
+/// The line before a function that C code can call, in an object file or a library, and
+/// before a global that C code reads.
 pub(super) const EXPORTED: &str = "; exported";
 
 /// The names that the functions and globals of a module use.
 #[derive(Default)]
 struct Uses<'ir> {
     of: HashMap<&'ir str, Vec<&'ir str>>,
-    /// `main` and the exported functions.
+    /// `main` and what is exported.
     roots: Vec<&'ir str>,
 }
 
@@ -35,9 +36,9 @@ impl<'ir> Uses<'ir> {
                 uses.of.entry(name).or_default().extend(names);
                 if line.starts_with("define ") {
                     function = Some(name);
-                    if std::mem::take(&mut is_exported) {
-                        uses.roots.push(name);
-                    }
+                }
+                if std::mem::take(&mut is_exported) {
+                    uses.roots.push(name);
                 }
             } else if let Some(function) = function {
                 let of_function = uses.of.entry(function).or_default();
@@ -219,6 +220,9 @@ define void @other() {
         let marked = MODULE.replace("define void @other", "; exported\ndefine void @other");
         let kept = only_reached(&marked);
         assert!(kept.contains("define void @other()") && !kept.contains("@entry"));
+
+        let marked = MODULE.replace("@unused = ", "; exported\n@unused = ");
+        assert!(only_reached(&marked).contains("@unused = "));
     }
 
     #[test]

@@ -237,11 +237,12 @@ fn a_write_copies_a_shared_block_once() {
 
 #[test]
 fn texts_and_growing_vectors_count_their_bytes() {
-    // The two literals are static data.
+    // The two literals are static data. A text with one owner would grow in place, so `+`
+    // asks for that.
     check(
         "fn main() -> Int { let mut t = \"ab\"; t = t + \"cde\"; t.len() - 5 }",
-        "allocate.bytes=6 allocate.count=1 copy.bytes=5 copy.count=2 free.count=1 \
-         release.last=1 release.local=1 static_data.release=1",
+        "allocate.bytes=6 allocate.count=1 check_unique.count=1 copy.bytes=5 copy.count=2 \
+         free.count=1 release.last=1 release.local=1 static_data.release=1",
     );
     // From 1 element to 4 and to 8: the elements move, so nothing is copied. A `push`
     // that needs a larger block asks a second time whether they can.
