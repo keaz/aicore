@@ -403,7 +403,11 @@ impl DaemonState {
         );
 
         if let Some(existing) = self.build_cache.get(&build_key) {
-            if existing.fingerprint == fingerprint && existing.output.exists() {
+            let is_same_file = || {
+                let now = sha256_file(&existing.output);
+                now.is_ok_and(|now| now == existing.output_sha256)
+            };
+            if existing.fingerprint == fingerprint && is_same_file() {
                 self.stats.build_cache_hits += 1;
                 return Ok(json!({
                     "protocol_version": DAEMON_PROTOCOL_VERSION,
