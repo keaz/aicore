@@ -590,6 +590,19 @@ trait Named[T] { fn name(self: T) -> String; }
 impl Named[Point] { fn name(self: Point) -> String { "point" } }
 fn call_name() -> String { let p = Point { x: 1, y: 2 }; p.name() }
 fn id[T](x: T) -> T { x }
+const FOUND: Int = 200;
+const LOW: Int = 400;
+const HIGH: Int = LOW + 99;
+const STOP: String = "stop";
+const FIRST: Char = 'a';
+const LAST: Char = 'f';
+struct Header { size: Int }
+impl Header { const SIZE: Int = 12; const MOST: Int = 20; }
+// A constant as a pattern: alone, in a range, of a type, and inside of a variant.
+fn status(n: Int) -> String { match n { FOUND => "found", LOW..=HIGH => "error", HIGH.. => "high", _ => "other" } }
+fn header(n: Int) -> String { match n { Header::SIZE => "size", Header::SIZE..Header::MOST => "more", _ => "other" } }
+fn command(t: Option[String]) -> Int { match t { Some(STOP) => 1, Some(_) => 2, None => 3 } }
+fn letter(c: Char) -> Bool { match c { FIRST..=LAST => true, _ => false } }
 "#;
     let cases = [
         "f\"{root(keep(4))}\"",
@@ -626,6 +639,17 @@ fn id[T](x: T) -> T { x }
         "same(0, 2)",
         "call_name()",
         "f\"{id(5)}{id(\"x\")}{id('c')}\"",
+        "status(200)",
+        "status(399)",
+        "status(400)",
+        "status(499)",
+        "status(500)",
+        "header(11)",
+        "header(12)",
+        "header(19)",
+        "header(20)",
+        "f\"{command(Some(\"stop\"))}{command(Some(\"go\"))}{command(None)}\"",
+        "f\"{letter('a')}{letter('f')}{letter('g')}\"",
     ];
     compare(helpers, &cases.map(String::from), 0);
 }
