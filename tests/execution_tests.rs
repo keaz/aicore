@@ -5085,8 +5085,8 @@ fn data(read: Result[Bytes, FsError]) -> String {
 }
 
 fn main() -> Int effects { io, fs } capabilities { io, fs } {
-    println_str(text(fs.read_text("pipe")));
-    println_str(data(fs.read_bytes("pipe")));
+    println_str(text(fs.read_text("pipe-text")));
+    println_str(data(fs.read_bytes("pipe-bytes")));
     println_str(data(fs.read_bytes("size")));
     println_str(data(fs.read_bytes("empty")));
     println_str(data(fs.read_bytes("folder")));
@@ -5102,15 +5102,16 @@ fn main() -> Int effects { io, fs } capabilities { io, fs } {
         fs::write(dir.join("size"), "a".repeat(5000)).expect("write");
         fs::write(dir.join("empty"), "").expect("write");
         fs::create_dir(dir.join("folder")).expect("create a directory");
-        let pipe = dir.join("pipe");
-        let made = Command::new("mkfifo").arg(&pipe).status();
-        assert!(made.expect("run mkfifo").success());
-        // Each write waits for a reader.
-        std::thread::spawn(move || {
-            for _ in 0..2 {
+        // Two pipes: a second write to one pipe could reach the reader of the first.
+        for name in ["pipe-text", "pipe-bytes"] {
+            let pipe = dir.join(name);
+            let made = Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.expect("run mkfifo").success());
+            // The write waits for a reader.
+            std::thread::spawn(move || {
                 fs::write(&pipe, "y".repeat(300_000)).expect("write to the pipe");
-            }
-        });
+            });
+        }
     });
     assert_eq!(code, 0, "stderr={stderr}");
     let mut expected = vec!["300000 y", "300000", "5000", "0", "io", "io"];
