@@ -1,0 +1,58 @@
+module examples.core.changed_parameter_invalid;
+
+// Changes that the owner of a value would not see. `aic check` reports each marked
+// line. `changed_parameter.aic` shows what to write.
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+struct Lease {
+    uses: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () {
+        ()
+    }
+}
+
+trait Tool {
+    fn apply(self: Self) -> Int;
+}
+
+impl Tool[Lease] {
+    fn apply(self: Lease) -> Int {
+        let mut mine = self;
+        mine.uses += 1;
+        mine.uses
+    }
+}
+
+fn use_up(lease: Lease) -> () {
+    let mut mine = lease;
+    mine.uses += 1;
+}
+
+fn after_a_change() -> Int {
+    let lease = Lease {uses: 0};
+    use_up(lease);
+    lease.uses // E1277: `use_up` changes the lease, so it took it over
+}
+
+fn a_name_for_an_element() -> Int {
+    let all = [Lease {uses: 0}];
+    let mut first = all[0];
+    first.uses = 1; // E1327: `all` keeps the lease, and would keep the old one
+    all[0].uses
+}
+
+fn in_a_dyn_value() -> Int {
+    let tool: dyn Tool = Lease {uses: 0}; // E1327: `apply` changes the lease
+    tool.apply()
+}
+
+fn main() -> Int {
+    after_a_change() + a_name_for_an_element() + in_a_dyn_value()
+}

@@ -1782,6 +1782,7 @@ impl Walker<'_, '_> {
 
     /// A value with these duties goes into a `dyn` value.
     pub(super) fn refuse_boxed(&mut self, ty: &str, to: &str, duties: &Duties, span: Span) {
+        self.refuse_change_in_box(ty, to, span);
         if duties.is_empty() {
             return;
         }
@@ -1930,6 +1931,25 @@ impl Walker<'_, '_> {
         result: &str,
         span: Span,
     ) -> bool {
+        for types in self.bound_types(info, types, result).values() {
+            let boxed = types.iter().find(|ty| ty.starts_with("dyn "));
+            let value = types.iter().find(|ty| self.duty(ty) == Holds::Yes);
+            if let (Some(boxed), Some(value)) = (boxed, value) {
+                self.refuse_boxed(value, boxed, &Duties::from([Vec::new()]), span);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The types that the arguments and the result of a call have for each type parameter
+    /// of the function. They differ when an argument turns into a `dyn` value.
+    pub(super) fn bound_types(
+        &self,
+        info: &FnInfo,
+        types: &[String],
+        result: &str,
+    ) -> BTreeMap<String, Vec<String>> {
         let generics = generic_names(&info.func.generics);
         let declared = info.func.params.iter().map(|param| param.ty);
         let declared = declared.zip(types.iter().map(String::as_str));
@@ -1941,15 +1961,7 @@ impl Walker<'_, '_> {
                 found.entry(name).or_default().push(ty);
             }
         }
-        for types in found.values() {
-            let boxed = types.iter().find(|ty| ty.starts_with("dyn "));
-            let value = types.iter().find(|ty| self.duty(ty) == Holds::Yes);
-            if let (Some(boxed), Some(value)) = (boxed, value) {
-                self.refuse_boxed(value, boxed, &Duties::from([Vec::new()]), span);
-                return true;
-            }
-        }
-        false
+        found
     }
 
     /// Whether the result of a generic function certainly holds no value of its type

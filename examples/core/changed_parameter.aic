@@ -1,0 +1,89 @@
+// A value with a `drop` method has one owner, and its end has to see its changes.
+// A function that changes a parameter takes the value over, so the value ends in the
+// function. A function that gets the value as a `RefMut` leaves it with the caller.
+// The same holds for a `MutexGuard`: its end stores the changed value.
+// See `changed_parameter_invalid.aic` for the errors.
+
+import std.concurrent;
+import std.io;
+import std.vec;
+
+trait Drop[T] {
+    fn drop(self: T) -> () effects { io } capabilities { io };
+}
+
+// Reports at its end how often it was used.
+struct Lease {
+    name: String,
+    uses: Int,
+}
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } {
+        println_str(f"{self.name} ends after {self.uses} uses");
+    }
+}
+
+fn lease(name: String) -> Lease {
+    Lease {name: name, uses: 0}
+}
+
+// Takes the lease over: `mine` is the only owner, and its `drop` runs here.
+fn use_up(lease: Lease) -> () effects { io } capabilities { io } {
+    let mut mine = lease;
+    mine.uses += 1;
+}
+
+// Changes the lease of the caller.
+fn use_once(lease: RefMut[Lease]) -> () {
+    lease.uses += 1;
+}
+
+// Hands the changed lease back.
+fn used(lease: Lease) -> Lease {
+    let mut mine = lease;
+    mine.uses += 1;
+    mine
+}
+
+// The guard ends here, and its end stores the new value in the lock.
+fn add(guard: MutexGuard[Int], more: Int) -> ()
+    effects { concurrency }
+    capabilities { concurrency }
+{
+    let mut mine = guard;
+    mine.value += more;
+}
+
+fn work() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let short = lease("short");
+    use_up(short);
+
+    let mut long = lease("long");
+    use_once(&mut long);
+    long = used(long);
+    println_int(long.uses);
+
+    // An element changes in its place.
+    let mut all = [lease("element")];
+    all[0].uses = 39;
+
+    let Ok(total) = try_new_mutex(0) else {
+        return 0;
+    };
+    for more in 0..2 {
+        match lock(total) {
+            Ok(guard) => add(guard, more + 1),
+            Err(_) => (),
+        };
+    };
+    match lock(total) {
+        Ok(guard) => guard.value + all[0].uses,
+        Err(_) => 0,
+    }
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    println_int(work());
+    0
+}

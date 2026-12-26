@@ -309,8 +309,8 @@ struct DropMethod {
 
 /// The methods of a trait and of its supertraits.
 #[derive(Clone, Default)]
-struct TraitMethods {
-    symbols: BTreeMap<String, BTreeSet<ir::SymbolId>>,
+pub(super) struct TraitMethods {
+    pub(super) symbols: BTreeMap<String, BTreeSet<ir::SymbolId>>,
     effects: BTreeSet<String>,
 }
 
@@ -322,7 +322,6 @@ struct Search<'a> {
     /// The ones that the end of a `dyn` value or a closure can run, by the name of the
     /// trait or `Fn`. For effects it is empty, because the type shows them.
     hidden: BTreeMap<String, BTreeSet<ir::SymbolId>>,
-    traits: BTreeMap<String, TraitMethods>,
     followed: Vec<ir::SymbolId>,
     ends: BTreeMap<ir::SymbolId, Ends>,
     /// What the clauses of a function do.
@@ -474,7 +473,6 @@ impl<'a> Search<'a> {
             program,
             drops,
             hidden: BTreeMap::new(),
-            traits: methods_of_traits(program),
             followed: Vec::new(),
             ends: BTreeMap::new(),
             contract_ends: BTreeMap::new(),
@@ -766,7 +764,7 @@ fn calls_payload_drop(func: &ir::Function) -> bool {
     found
 }
 
-fn methods_of_traits(program: &ir::Program) -> BTreeMap<String, TraitMethods> {
+pub(super) fn methods_of_traits(program: &ir::Program) -> BTreeMap<String, TraitMethods> {
     let mut own: BTreeMap<String, TraitMethods> = BTreeMap::new();
     let mut above: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for item in &program.items {
@@ -1325,7 +1323,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
             boxed.insert(to.clone());
         }
         let name = to.trim_start_matches("dyn ");
-        let declared = self.search.traits.get(last_segment(base_of(name)));
+        let declared = self.analysis.traits.get(last_segment(base_of(name)));
         for symbol in facts.methods {
             let method = self.analysis.functions[&symbol].func;
             let hidden = method.effects.iter();
@@ -2239,7 +2237,7 @@ impl<'s, 'a> DropWalker<'s, 'a> {
                     .unwrap_or_default();
                 let of_dyn = receiver.strip_prefix("dyn ");
                 let of_dyn =
-                    of_dyn.and_then(|it| self.search.traits.get(last_segment(base_of(it))));
+                    of_dyn.and_then(|it| self.analysis.traits.get(last_segment(base_of(it))));
                 let methods = of_dyn.and_then(|it| it.symbols.get(method_name(name)));
                 methods.into_iter().flatten().copied().collect()
             }

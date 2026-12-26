@@ -274,13 +274,19 @@ impl Walker<'_, '_> {
             let changed: Vec<RootId> = changed.map(|place| place.root).collect();
             self.changes_behind.extend(changed);
         }
-        if self.state.unreachable || self.state.loans.is_empty() {
+        if self.state.unreachable {
+            return;
+        }
+        let is_change = matches!(how, Access::BorrowMut | Access::Assign);
+        if is_change {
+            self.note_change(place, how == Access::Assign, span);
+        }
+        if self.state.loans.is_empty() {
             return;
         }
         let (places, except) = self.reached(place);
         // A change in a box can give the box a new content. A `RefMut` into the
         // box is the proof that nothing shares the content, so it stays valid.
-        let is_change = matches!(how, Access::BorrowMut | Access::Assign);
         let storage = place.copied_storage().filter(|_| is_change);
         let copied = storage.map(|storage| self.reached(&storage).0);
         let copied = copied.unwrap_or_default();

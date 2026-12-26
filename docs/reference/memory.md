@@ -171,7 +171,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - a pattern binding that is itself moved: `match o { Some(m) => finish(m), ... }` moves the payload out of `o`, and `Some(m) => map.size(m)` leaves it there
 - an argument of a call that takes it over
 
-**Which calls take an argument over.** The signature does not say it; the body does. A function takes a parameter over when it closes it, stores it, sends it away, or passes it to something that does. Otherwise the function only uses it and the caller stays the owner. So `map.size(m)`, `map.get(m, k)`, `file_write_str(file, text)` and your own `size_of` above leave the argument usable, while `map.close_map(m)`, `vec.push(items, m)` and `finish` take it. Another name for a parameter does not keep it: after `let mine = c;` in `size_of`, the value still belongs to the caller, and closes or runs `drop` there. A call through a closure or function value takes every argument over. A method call on a `dyn` value takes an argument over when one of the trait's implementations does.
+**Which calls take an argument over.** The signature does not say it; the body does. A function takes a parameter over when it closes it, stores it, sends it away, or passes it to something that does. Otherwise the function only uses it and the caller stays the owner. So `map.size(m)`, `map.get(m, k)`, `file_write_str(file, text)` and your own `size_of` above leave the argument usable, while `map.close_map(m)`, `vec.push(items, m)` and `finish` take it. Another name for a parameter does not keep it: after `let mine = c;` in `size_of`, the value still belongs to the caller, and closes or runs `drop` there. A change of the value does: see [Changes of a value with one owner](#changes-of-a-value-with-one-owner). A call through a closure or function value takes every argument over. A method call on a `dyn` value takes an argument over when one of the trait's implementations does.
 
 `aic context --for function map.close_map` prints what a function does with each parameter; [How to see the mode of a parameter](#how-to-see-the-mode-of-a-parameter) lists the other tools. An `E1277` after a call also shows the line in the called function that keeps the value, and the line in the last function when the value goes through several calls:
 
@@ -201,6 +201,37 @@ error[E1277]: use of moved value 'scores'
 - a variable that a closure captured, because the closure can run again
 
 **Branches and loops.** The state after `if`, `match`, `&&`, `||` and `?` combines all paths that reach it: a value that moved on one of them is moved. The other paths close it at the end of its scope. A move in a loop body also counts for the next turn, unless the body assigns the variable again or leaves the loop.
+
+#### Changes of a value with one owner
+
+The end of a value has to see its changes: `drop` runs with the parts that the value has then, and the end of a `MutexGuard` stores its `value`. So only the owner changes a value. This holds for a type with a `drop` method and for each type with such a value or a handle in it.
+
+- **A parameter.** A function that changes a parameter through a `let mut` takes it over. The value ends in this function, with the change:
+
+  ```aic
+  import std.concurrent;
+
+  fn add(guard: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } {
+      let mut mine = guard;
+      mine.value += 1;
+  }
+
+  fn count(total: Mutex[Int]) -> () effects { concurrency } capabilities { concurrency } {
+      match lock(total) {
+          Ok(guard) => add(guard),
+          Err(_) => (),
+      }
+  }
+  ```
+
+  The caller cannot use the value after the call (`E1277`). When it has to, let it lend the value: write `guard: RefMut[MutexGuard[Int]]` and call `add(&mut guard)`, or `&mut self` for a method. A function can also return the changed value. The argument then moves into the result, also when the caller drops the result.
+- **An element, a shared value.** `let k = v[0];` is a name for a value that `v` keeps. A change of `k` would not reach `v`, so `let mut k = v[0]; k.uses = 1;` is `E1327`. Change the element in its place, `v[0].uses = 1`, or take it out with [`vec.take_at` or `vec.swap_remove`](#taking-values-out-of-a-vec). What an `Arc` holds changes only in a `Mutex` or a `RwLock`.
+- **A `dyn` value.** It keeps the value in its box. A type with one owner cannot go into a `dyn` value when a method of the trait changes `self` (`E1327`), because each call would start with the old value. Use the value with its own type, or put the part that changes into a `Mutex`.
+- **A new value** is not a change: after `mine = other;`, `mine` has a value of its own, and the parameter stays with the caller.
+- **A handle of the runtime** has its changes in the runtime: `file_write_str(file, text)` works with any name of the file.
+- **Data** has no such rule. A copy of a struct without a handle and without `drop` is a value of its own, and its changes stay in it.
+
+[`examples/core/changed_parameter.aic`](../../examples/core/changed_parameter.aic) shows each way.
 
 **Generic functions.** A generic function that copies a value of its type parameter (`fn twice[T](x: T) -> Vec[T] { [x, x] }`) cannot be called with a type that holds a handle: `E1328`.
 
@@ -1218,7 +1249,7 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1277`: use of a value with a resource handle or a `drop` method after it, or a part of it, moved
 - `E1278`: move of a value with a resource handle or a `drop` method while a reference to it is still used
 - `E1298`: assignment through a `Ref`
-- `E1327`: move of such a value out of something that keeps it, or from behind a reference without a new value in the same statement
+- `E1327`: move of such a value out of something that keeps it, or from behind a reference without a new value in the same statement; change of such a value through a name, while something else keeps it
 - `E1332`: a reference that gets away from its place: stored, returned, captured by a closure that something keeps, held across `await`, or given to another thread
 - `E1333`: an argument that overlaps with a `RefMut` argument of the same call
 - `E1334`: a place that ends while a reference to it is still used

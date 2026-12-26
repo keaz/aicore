@@ -46,7 +46,7 @@
 - Move diagnostics, for values that contain a resource handle, a future or a type with a `drop` method (all other values are shared and never moved, see [Memory](reference/memory.md#ownership-of-resource-handles)):
   - `E1277`: use of a value after it, or a part of it, moved: through `let`, assignment, calls, fields, payloads, containers, captures, `return`, and on any path into a join or loop
   - `E1278`: cannot move while a reference is still used
-  - `E1327`: cannot move out of something that keeps the value
+  - `E1327`: cannot move out of something that keeps the value, or change the value through a second name
   - `E1328`: a generic function that copies its argument cannot take such a value
 - `null` is forbidden; absence is modeled only via `Option[T]`.
 - Unknown symbols and type mismatches are reported with structured diagnostics.

@@ -800,6 +800,157 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     );
 }
 
+/// `Lease` prints a part at its end that the functions below change.
+const LEASE: &str = r#"
+struct Lease { name: String, uses: Vec[String] }
+struct Desk { lease: Lease, note: String }
+struct Slot[T] { value: T }
+
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () effects { io } capabilities { io } { println_str(f"end {self.name} {self.uses.len}"); }
+}
+
+impl Lease {
+    fn count(&mut self) -> () { self.uses = vec.push(self.uses, f"use {self.uses.len}"); }
+    fn more(self: Lease) -> Lease { let mut mine = self; mine.count(); mine }
+}
+
+trait Counted[T] { fn mark(&mut self) -> (); }
+impl Counted[Desk] { fn mark(&mut self) -> () { self.lease.count(); } }
+
+fn lease(name: String) -> Lease { Lease { name: f"{name}{1}", uses: [] } }
+fn bump(l: RefMut[Lease]) -> () { l.uses = vec.push(l.uses, "again"); }
+"#;
+
+/// The end of a value has to see each change, also when a function made it in a variable of
+/// its own.
+#[test]
+fn a_changed_parameter_ends_with_its_changes() {
+    let body = r#"
+fn by_method(l: Lease) -> () effects { io } capabilities { io } { let mut mine = l; mine.count(); }
+fn by_reference(l: Lease) -> () effects { io } capabilities { io } { let mut mine = l; bump(&mut mine); bump(&mut mine); }
+fn by_assignment(l: Lease) -> () effects { io } capabilities { io } { let mut mine = l; mine.uses = ["x", "y", mine.name]; }
+fn of_part(d: Desk) -> () effects { io } capabilities { io } { let mut mine = d.lease; mine.count(); }
+fn of_tuple(pair: (Lease, Int)) -> () effects { io } capabilities { io } { let (l, n) = pair; let mut mine = l; for _ in 0..n { mine.count(); } }
+fn of_option(slot: Option[Lease]) -> () effects { io } capabilities { io } { if let Some(l) = slot { let mut mine = l; mine.count(); } }
+fn in_box(b: Box[Lease]) -> () effects { io } capabilities { io } { let mut mine = b; (*mine).count(); }
+fn in_holder(l: Lease) -> () effects { io } capabilities { io } { let mut desk = Desk { lease: l, note: "n" }; desk.lease.count(); }
+fn generic[T: Counted](x: T) -> () { let mut mine = Slot { value: x }; mine.value.mark(); }
+fn passes_on(l: Lease) -> () effects { io } capabilities { io } { by_method(l); }
+fn early(l: Lease, stop: Bool) -> Int effects { io } capabilities { io } {
+    let mut mine = l;
+    mine.count();
+    if stop { return 1; }
+    println_str("late");
+    2
+}
+fn returns(l: Lease, keep: Bool) -> Option[Lease] effects { io } capabilities { io } {
+    let mut mine = l;
+    mine.count();
+    if keep { Some(mine) } else { None }
+}
+fn down(l: Lease, n: Int) -> () effects { io } capabilities { io } { let mut mine = l; if n > 0 { mine.count(); down(mine, n - 1); } }
+fn new_value(l: Lease) -> () effects { io } capabilities { io } { let mut mine = l; mine = lease("new"); mine.count(); }
+
+fn main() -> Int effects { io } capabilities { io } {
+    let a = lease("method"); by_method(a);
+    let b = lease("reference"); by_reference(b);
+    let c = lease("assignment"); by_assignment(c);
+    let d = Desk { lease: lease("part"), note: "n" }; of_part(d);
+    of_tuple((lease("tuple"), 3));
+    of_option(Some(lease("option")));
+    let boxed = new_box(lease("box")); in_box(boxed);
+    in_holder(lease("holder"));
+    generic(Desk { lease: lease("generic"), note: "n" });
+    let e = lease("pass"); passes_on(e);
+    println_int(early(lease("early"), true));
+    let kept = returns(lease("kept"), true);
+    let gone = returns(lease("gone"), false);
+    println_str("kept");
+    down(lease("down"), 4);
+    let f = lease("dropped"); let _ = f.more().more();
+    let g = lease("read"); println_int(g.more().uses.len);
+    let h = lease("replaced"); new_value(h); println_int(h.uses.len);
+    let change = by_method; change(lease("value"));
+    println_str("done");
+    0
+}
+"#;
+    assert_clean_output(
+        &format!("import std.box;\n{NOISY}{LEASE}{body}"),
+        &[
+            "end method1 1",
+            "end reference1 2",
+            "end assignment1 3",
+            "end part1 1",
+            "end tuple1 3",
+            "end option1 1",
+            "end box1 1",
+            "end holder1 1",
+            "end generic1 1",
+            "end pass1 1",
+            "end early1 1",
+            "1",
+            "end gone1 1",
+            "kept",
+            "end down1 4",
+            "end dropped1 2",
+            "1",
+            "end read1 1",
+            "end new1 1",
+            "0",
+            "end value1 1",
+            "done",
+            "end replaced1 0",
+            "end kept1 1",
+        ],
+    );
+}
+
+/// The end of a lock guard stores its value, so a change of the guard has to reach it.
+#[test]
+fn a_guard_that_a_function_changes_stores_the_change() {
+    assert_clean_output(
+        r#"
+import std.concurrent;
+import std.io;
+import std.vec;
+
+fn add(g: MutexGuard[Int]) -> () effects { concurrency } capabilities { concurrency } { let mut mine = g; mine.value += 1; }
+fn note(g: MutexGuard[Vec[String]], text: String) -> () effects { concurrency } capabilities { concurrency } {
+    let mut mine = g;
+    mine.value = vec.push(mine.value, f"{text}{mine.value.len}");
+}
+
+fn work(count: Mutex[Int], notes: RwLock[Vec[String]]) -> Int effects { concurrency } capabilities { concurrency } {
+    for i in 0..100 {
+        match lock(count) { Ok(g) => add(g), Err(_) => () };
+        if i % 10 == 0 {
+            match write_lock(notes) { Ok(g) => note(g, "n"), Err(_) => () };
+        }
+    }
+    0
+}
+
+fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
+    let Ok(count) = try_new_mutex(0) else { return 1; };
+    let Ok(notes) = try_new_rwlock(["start"]) else { return 1; };
+    let mut tasks: Vec[Task[Int]] = [];
+    for _ in 0..4 {
+        let Ok(task) = try_spawn(|| -> Int { work(count, notes) }) else { return 1; };
+        tasks = vec.push(tasks, task);
+    }
+    for task in tasks { let _ = join_value(task); }
+    match lock(count) { Ok(g) => println_int(g.value), Err(_) => println_str("no lock") };
+    match read_lock(notes) { Ok(all) => { println_int(all.len); println_str(all[40]); }, Err(_) => println_str("no lock") };
+    let _ = close_lock(count);
+    0
+}
+"#,
+        &["400", "41", "n40"],
+    );
+}
+
 const SEND_LOOP: &str = r#"
 import std.concurrent;
 import std.env;

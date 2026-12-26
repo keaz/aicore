@@ -185,6 +185,7 @@ pub fn parameter_modes(
             let Some(value) = value.or(changes.then_some(ValueKind::Unique)) else {
                 continue;
             };
+            let is_changed = |summary: &&FnOwnership| summary.changed.contains(&index);
             let (takes, returns) = if value == ValueKind::Data {
                 let takes = |target| {
                     data_modes
@@ -211,7 +212,7 @@ pub fn parameter_modes(
                     Mode::Borrows
                 },
                 value,
-                only_if_result_kept: returns && !takes,
+                only_if_result_kept: returns && !takes && !summaries.iter().any(is_changed),
                 implementations: is_declaration.then_some(targets.len()),
             });
         }

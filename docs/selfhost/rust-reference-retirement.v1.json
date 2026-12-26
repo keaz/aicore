@@ -190,6 +190,7 @@
         "src/ownership/drop_effects/circles.rs",
         "src/ownership/drop_effects/contracts.rs",
         "src/ownership/loans.rs",
+        "src/ownership/lost_changes.rs",
         "src/ownership/intrinsics.rs",
         "src/ownership/modes.rs",
         "src/ownership/no_share.rs",

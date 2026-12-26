@@ -137,13 +137,14 @@ The type decides the category. For a generic type it depends on the arguments: `
    - returned,
    - stored in a value that is kept: a field, an element, a payload, a variable declared outside,
    - captured by a closure that escapes,
-   - passed to a parameter that takes it, or closed.
+   - passed to a parameter that takes it, or closed,
+   - changed, when it is a unique value: through a `let mut` of it or of a part of it. The owner would keep the old parts, and its `drop` would run with them. If the function returns the value, the argument moves into the result instead, also when the caller drops the result.
 
    The compiler computes the modes of all functions together, starting from "borrow" and adding "take" until nothing changes. `&mut self` and `RefMut` parameters are exclusive borrows and never take.
 5. **A caller gives a taking parameter its value at the last use, and a share otherwise.** For a unique value, "otherwise" is `E1277` at the later use.
 6. **Takes happen after all operands are evaluated.** So `f(v, vec.vec_len(v))` can hand `v` over. If another argument of the same call borrows the same value or a part of it, the taken one is shared. For a unique value that is an error.
 7. **A local alias of a part borrows while its source stays the same.** This covers `let name = user.name;`, pattern bindings and the items of a `for` loop. If the source changes, moves or ends while the alias is still used, or if something keeps the alias, the alias becomes an owner: it takes the part if nothing reads the source again, and shares it otherwise. For a unique part, a `let` always moves it.
-8. **`let mut` owns.** So do variables that are assigned later.
+8. **`let mut` owns.** So do variables that are assigned later. A unique value that something else keeps (an element of a `Vec`, a shared value, the value in a `dyn` value) cannot change through such a variable: that is `E1327`.
 9. **A mutation is in place when the owner is the only one.** Otherwise it copies first. The append rule for a `Vec` with a shared buffer is unchanged.
 10. **Nothing is taken while it is borrowed.** So a count of one, in the hands of an owner, means that nobody else can see the block. In-place mutation, reuse of a block and handing a block to another thread all rely on this.
 11. **Data is released early, unique values at a fixed point.** A local that holds data and whose last use is a borrow is released right after that statement. A unique value is released at the end of its owner's scope, in reverse order of declaration, so that `drop` and close run at a place that the source shows.

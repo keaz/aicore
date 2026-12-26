@@ -780,6 +780,198 @@ fn only_the_owner_runs_drop() {
     assert_eq!(found, vec![vec!["E1374".to_string()]]);
 }
 
+/// A type whose `drop` reads a part that programs change.
+const LEASE: &str = "struct Lease { id: Int, uses: Int }
+impl Drop[Lease] { fn drop(self: Lease) -> () { () } }
+impl Lease { fn count(&mut self) -> () { self.uses += 1; } fn more(self: Lease) -> Lease { let mut mine = self; mine.uses += 1; mine } }
+struct Desk { lease: Lease, note: Int }
+struct Log { file: FileHandle, lines: Int }
+fn lease() -> Lease { Lease { id: 1, uses: 0 } }
+fn change(l: Lease) -> () { let mut mine = l; mine.uses += 1; }
+fn next(l: Lease) -> Lease { let mut mine = l; mine.uses += 1; mine }
+fn bump(l: RefMut[Lease]) -> () { l.uses += 1; }
+";
+
+fn check_leases(cases: &[(&str, &str, &[&str])]) {
+    let sources: Vec<String> = cases
+        .iter()
+        .map(|(_, source, _)| format!("import std.fs;\n{PRELUDE}{LEASE}{source}"))
+        .collect();
+    let cases: Vec<_> = cases
+        .iter()
+        .zip(&sources)
+        .map(|((name, _, expected), source)| (*name, source.as_str(), *expected))
+        .collect();
+    check_programs(&cases);
+}
+
+/// The caller would keep the value without the change, so it cannot use it any more.
+#[test]
+fn a_function_takes_a_parameter_over_that_it_changes() {
+    let moved = "E1277 use of moved value 'l.uses'";
+    check_leases(&[
+        (
+            "a changed value, and one that is only read",
+            "fn read(l: Lease) -> Int { let mine = l; mine.uses }\nfn main() -> Int { let l = lease(); let n = read(l); change(l); n + l.uses }",
+            &[moved],
+        ),
+        (
+            "by a method, a reference and a part",
+            "fn a(l: Lease) -> () { let mut mine = l; mine.count(); }\nfn b(l: Lease) -> () { let mut mine = l; bump(&mut mine); }\nfn c(d: Desk) -> () { let mut mine = d.lease; mine.uses = 3; }\nfn main() -> Int { let l = lease(); a(l); let k = lease(); b(k); let d = Desk { lease: lease(), note: 1 }; c(d); l.uses + k.uses + d.note }",
+            &[moved, "E1277 use of moved value 'k.uses'", "E1277 use of moved value 'd.note'"],
+        ),
+        (
+            "by another function",
+            "fn outer(l: Lease) -> () { change(l); }\nfn main() -> Int { let l = lease(); outer(l); l.uses }",
+            &[moved],
+        ),
+        (
+            "through a type parameter",
+            "trait Counted[T] { fn count(&mut self) -> (); }\nimpl Counted[Desk] { fn count(&mut self) -> () { self.note += 1; } }\nfn twice[T: Counted](x: T) -> () { let mut mine = x; mine.count(); }\nfn main() -> Int { let d = Desk { lease: lease(), note: 1 }; twice(d); d.note }",
+            &["E1277 use of moved value 'd.note'"],
+        ),
+        (
+            "a result that nobody keeps has the changed value",
+            "fn main() -> Int { let l = lease(); next(l); l.uses }",
+            &[moved],
+        ),
+        (
+            "an element cannot go into such a call",
+            "fn main() -> Int { let v = [lease()]; change(v[0]); next(v[0]).uses }",
+            &[
+                "E1327 cannot move this value: it belongs to 'v', which keeps it",
+                "E1327 cannot move this value: it belongs to 'v', which keeps it",
+            ],
+        ),
+        (
+            "what the caller sees, or does not have to see",
+            "fn note(d: Desk) -> Int { let mut n = d.note; n += 1; n }\nfn fresh(l: Lease) -> Int { let mut mine = l; mine = lease(); mine.uses += 1; mine.uses }\nfn wrap(l: Lease) -> Int { let mut d = Desk { lease: l, note: 0 }; d.note += 1; d.note }\nfn main() -> Int { let mut l = lease(); l.count(); bump(&mut l); l = next(l); let n = fresh(l) + l.uses; let d = Desk { lease: lease(), note: 1 }; n + note(d) + d.note }",
+            &[],
+        ),
+        (
+            "a handle has its changes in the runtime",
+            "fn put(m: Map[String, Int]) -> Int { let mine = m; map.size(mine) }\nfn lines(f: FileHandle) -> Int effects { fs } capabilities { fs } { let mut log = Log { file: f, lines: 0 }; log.lines += 1; log.lines }\nfn main() -> Int { let m = open(); put(m) + map.size(m) }",
+            &[],
+        ),
+        (
+            "`drop` can change its own value",
+            "struct Tap { n: Int }\nimpl Drop[Tap] { fn drop(self: Tap) -> () { let mut mine = self; mine.n += 1; } }\nfn main() -> Int { let t = Tap { n: 1 }; t.n }",
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_name_for_a_value_that_something_keeps_cannot_change_it() {
+    let of_vec = "E1327 cannot change 'k': its value belongs to 'v', which keeps it";
+    check_leases(&[
+        (
+            "an element, in each way",
+            "fn main() -> Int { let v = [lease()]; let mut k = v[0]; k.uses = 4; k.count(); bump(&mut k); 0 }",
+            &[of_vec, of_vec, of_vec],
+        ),
+        (
+            "an element of a parameter, and the result of `vec.get`",
+            "fn a(v: Vec[Lease]) -> () { let mut k = v[0]; k.uses = 4; }\nfn main() -> Int { let v = [lease()]; a(v); match vec.get(v, 0) { Some(x) => { let mut k = x; k.uses += 1; }, None => () }; 0 }",
+            &[of_vec, of_vec],
+        ),
+        (
+            "a shared value",
+            "fn a(shared: Arc[Lease]) -> () effects { concurrency } capabilities { concurrency } { match arc_get(shared) { Ok(l) => { let mut k = l; k.uses = 4; }, Err(_) => () } }\nfn main() -> Int { 0 }",
+            &["E1327 cannot change 'k': its value belongs to the shared value, which keeps it"],
+        ),
+        (
+            "in a closure, and behind a reference",
+            "fn a(r: RefMut[Lease]) -> () { let mut k = *r; k.uses = 4; }\nfn main() -> Int { let v = [lease()]; let f = || -> () { let mut k = v[0]; k.uses = 3; }; f(); 0 }",
+            &[
+                "E1327 cannot change 'k': its value belongs to '*r', which keeps it",
+                "E1327 cannot change 'k': its value belongs to the closure, which keeps it",
+            ],
+        ),
+        (
+            "in its place, or with a new value in the name",
+            "fn main() -> Int { let mut v = [lease()]; v[0].uses = 4; v[0].count(); bump(&mut v[0]); let mut k = v[0]; k = lease(); k.uses = 2; k.uses + v[0].uses }",
+            &[],
+        ),
+        (
+            "a copy of data is a value of its own",
+            "struct Point { x: Int }\nfn main() -> Int { let v = [Point { x: 1 }]; let mut k = v[0]; k.x = 4; k.x + v[0].x }",
+            &[],
+        ),
+    ]);
+}
+
+/// The box of a `dyn` value keeps the value in it, and every call works with this value.
+#[test]
+fn a_method_cannot_change_the_value_in_a_dyn_value() {
+    const ACT: &str = "trait Act { fn act(self: Self) -> Int; }\nimpl Act[Lease] { fn act(self: Lease) -> Int { let mut mine = self; mine.uses += 1; mine.uses } }\nimpl Act[Desk] { fn act(self: Desk) -> Int { self.note } }\nstruct Point { x: Int }\nimpl Act[Point] { fn act(self: Point) -> Int { let mut mine = self; mine.x += 1; mine.x } }\n";
+    let boxed = "E1327 cannot put a 'Lease' into a 'dyn Act': 'act' changes the value, and the `dyn` value keeps the old one";
+    let sources = [
+        format!("{ACT}fn run(a: dyn Act) -> Int {{ a.act() }}\nfn make() -> dyn Act {{ lease() }}\nfn main() -> Int {{ let d: dyn Act = lease(); run(lease()) + d.act() + make().act() }}"),
+        format!("{ACT}fn main() -> Int {{ let mut v: Vec[dyn Act] = []; v = vec.push(v, lease()); v[0].act() }}"),
+        format!("{ACT}fn main() -> Int {{ let d: dyn Act = Desk {{ lease: lease(), note: 1 }}; let p: dyn Act = Point {{ x: 1 }}; lease().act() + d.act() + p.act() }}"),
+        "trait Own { fn own(self: Self) -> Lease; }\nimpl Own[Lease] { fn own(self: Lease) -> Lease { self } }\nfn main() -> Int { let d: dyn Own = lease(); let mut k = d.own(); k.uses = 2; d.own().uses }".to_string(),
+    ];
+    check_leases(&[
+        (
+            "a variable, an argument and a result",
+            &sources[0],
+            &[boxed, boxed, boxed],
+        ),
+        ("a generic call", &sources[1], &[boxed]),
+        (
+            "with its own type, and values that do not change or are data",
+            &sources[2],
+            &[],
+        ),
+        (
+            "the result of a method that returns `self`",
+            &sources[3],
+            &["E1327 cannot change 'k': its value belongs to the `dyn` value, which keeps it"],
+        ),
+    ]);
+}
+
+#[test]
+fn the_help_for_a_changed_parameter_names_the_reference() {
+    let cases = [
+        (
+            "change(l)",
+            "write `l: RefMut[Lease]` in 'change', change 'l' itself, and pass `&mut l`",
+        ),
+        ("l.more()", "let 'more' take `&mut self`"),
+    ];
+    for (call, expected) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("main.aic");
+        let source =
+            format!("{PRELUDE}{LEASE}fn main() -> Int {{ let l = lease(); {call}; l.uses }}");
+        fs::write(
+            &path,
+            source.replacen("import std.box;", "import std.box;\nimport std.fs;", 1),
+        )
+        .expect("write source");
+        let front = run_on_compiler_stack("ownership", move || run_frontend(&path))
+            .expect("compiler thread")
+            .expect("frontend");
+        let found = front.diagnostics.iter().find(|found| found.code == "E1277");
+        let found = found.unwrap_or_else(|| panic!("no E1277 for {call}"));
+        assert!(
+            found.help.iter().any(|help| help.contains(expected)),
+            "{:?} for {call}",
+            found.help
+        );
+        assert!(
+            found.spans.iter().any(|span| span
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains("so it takes the value over"))),
+            "{:?} for {call}",
+            found.spans
+        );
+    }
+}
+
 #[test]
 fn the_help_for_an_element_names_the_functions_that_take_it() {
     let cases = [

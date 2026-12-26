@@ -170,6 +170,7 @@ fn main() -> Int {
 - When two supertraits have a method with one name, a call of it is `E2104`. Convert the value first: `let left: dyn Left = value;`. A method of the trait itself hides those of its supertraits.
 - `Display`, `Debug` and `Hash` can be supertraits. Then `value.display()` works on the `dyn` value. The interpolation `f"{value}"` does not: a `dyn` type has no core traits of its own.
 - A `dyn` value does not satisfy a bound, also not one of a supertrait.
+- The box keeps its value, and each method call works with this value. So a value with a `drop` method or a handle in it does not go into a `dyn` value when a method of the trait changes `self` (`E1327`): the change would be lost. See [Changes of a value with one owner](./memory.md#changes-of-a-value-with-one-owner).
 
 ## Current impl syntax note
 

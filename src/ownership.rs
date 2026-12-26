@@ -6,8 +6,9 @@
 //! owner. Such values are *unique*. The names in this file say "handle" for all
 //! of them. This pass follows them through each function: it reports a use
 //! after a move (`E1277`), a move of a borrowed value (`E1278`), a move out of
-//! something that keeps its value (`E1327`) and a generic call that would copy
-//! a unique value (`E1328`). The same walk follows the references to values of
+//! something that keeps its value, or a change of it through a second name
+//! (`E1327`, `lost_changes.rs`), and a generic call that would copy a unique
+//! value (`E1328`). The same walk follows the references to values of
 //! every type (`loans.rs`).
 //!
 //! Data can have several owners, so a second one is no error. [`analyze_data`]
@@ -17,8 +18,8 @@
 //!
 //! It also decides what each function does with its parameters, because a
 //! signature does not say it: a call *takes over* an argument when the callee
-//! closes it, stores it or passes it on to something that does, and only
-//! *uses* it otherwise. A result can be the argument itself (`map.insert`
+//! closes it, stores it, changes it or passes it on to something that does, and
+//! only *uses* it otherwise. A result can be the argument itself (`map.insert`
 //! returns its map); keeping such a result moves the argument, and dropping it
 //! leaves the argument where it was. The code generator reads the same
 //! summaries, and the expressions that move a value out of a place
@@ -53,6 +54,7 @@ mod data;
 mod drop_effects;
 mod intrinsics;
 mod loans;
+mod lost_changes;
 mod modes;
 mod must_end;
 mod no_share;
@@ -293,6 +295,9 @@ pub struct FnOwnership {
     /// Parameters whose handles the result can contain, with the field paths
     /// they come from. Keeping the result moves them out of the argument.
     pub returned: BTreeMap<usize, BTreeSet<Vec<String>>>,
+    /// The parameters with one owner that the function changes, see `lost_changes.rs`. It
+    /// takes them over, or they are in `returned`.
+    pub changed: BTreeSet<usize>,
     /// Parameters the result only refers to: their owner does not change.
     pub viewed: BTreeSet<usize>,
     /// The parts of each parameter with a shared value that the function uses up, see
@@ -356,6 +361,7 @@ impl FnOwnership {
                 .or_default()
                 .extend(paths.iter().map(shorten));
         }
+        self.changed.extend(&other.changed);
         self.viewed.extend(other.viewed.iter().copied());
         for (index, parts) in &other.uses_up {
             let known = self.uses_up.entry(*index).or_default();
@@ -662,6 +668,8 @@ enum KeptHow {
     Future,
     /// The method ends the value, see `must_end.rs`.
     Ends,
+    /// The function changes the value, in a variable with this name.
+    Changed(String),
 }
 
 /// The owner of a value that the current code only refers to.
@@ -834,6 +842,7 @@ struct Analysis<'a> {
     by_name: BTreeMap<String, Vec<ir::SymbolId>>,
     /// The implementations a call of a trait method can reach.
     trait_methods: BTreeMap<ir::SymbolId, Vec<ir::SymbolId>>,
+    traits: BTreeMap<String, drop_effects::TraitMethods>,
     summaries: BTreeMap<ir::SymbolId, FnOwnership>,
     /// Where the functions keep their parameters, for `E1277`. A place is
     /// recorded once, together with the mode in the summary. If it is a call,
@@ -916,6 +925,7 @@ impl<'a> Analysis<'a> {
             files_of_items: BTreeMap::new(),
             by_name: BTreeMap::new(),
             trait_methods: BTreeMap::new(),
+            traits: drop_effects::methods_of_traits(program),
             summaries: BTreeMap::new(),
             kept_at: BTreeMap::new(),
             tracked: Vec::new(),
@@ -1701,6 +1711,14 @@ impl<'a> Analysis<'a> {
                 format!("'{function}' is an `async fn`: its future owns '{param}'")
             }
             KeptHow::Ends => format!("'{function}' ends '{param}'"),
+            KeptHow::Changed(name) if name == param => {
+                format!("'{function}' changes '{param}' here, so it takes the value over")
+            }
+            KeptHow::Changed(name) => {
+                format!(
+                    "'{function}' changes '{param}' here, as '{name}', so it takes the value over"
+                )
+            }
             KeptHow::Moved(MovedHow::Call(next)) => {
                 let is_next_last =
                     next.is_any_implementation || next.param.is_none_or(|next| next == last);
@@ -1888,6 +1906,8 @@ struct Walker<'w, 'a> {
     /// keeps the result. This is known only after the code behind the call was
     /// analyzed, so it comes from an earlier pass over the function.
     kept_arguments: BTreeMap<ir::NodeId, MovedParts>,
+    /// The parts of parameters that the function changes, with the first place.
+    changed_params: BTreeMap<Carried, KeptAt>,
     /// Places that got a new value, in the order of evaluation.
     replaced: Vec<(Place, Span)>,
     /// The places without a handle that got a new value or were changed.
@@ -1955,6 +1975,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             has_error: false,
             moves: BTreeMap::new(),
             kept_arguments: BTreeMap::new(),
+            changed_params: BTreeMap::new(),
             replaced: Vec::new(),
             changed: Vec::new(),
             passed_on: BTreeMap::new(),
@@ -1993,6 +2014,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.check_function_exit();
         }
         self.lose_scopes(0, Exit::End(end_of(body.span)), &[]);
+        self.keep_changed_params();
     }
 
     // ---- types ----
@@ -2414,7 +2436,11 @@ impl<'w, 'a> Walker<'w, 'a> {
                 let help = format!(
                     "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
                 );
-                if param.is_some_and(|kept| self.analysis.can_stop_keeping(kept)) {
+                if let Some(change) =
+                    param.and_then(|kept| self.analysis.how_to_show_change(kept, &moved_name))
+                {
+                    format!("{help}. {change}")
+                } else if param.is_some_and(|kept| self.analysis.can_stop_keeping(kept)) {
                     let owner = match self.duty(&ty) {
                         Holds::Yes => "its owner ends it later",
                         _ => "its owner releases it at the end of its scope",
@@ -4202,12 +4228,19 @@ impl<'w, 'a> Walker<'w, 'a> {
                 .and_then(|sig| sig.params.get(index))
                 .filter(|param| self.boxes_handle(&ty, param));
             let new = self.begin_flight(&flow);
+            if callee.summary.changed.contains(&index) {
+                let how = self.moved_into(callee, index, false);
+                self.note_passed_to_changer(&flow, how, operand.span);
+            }
             let flow = if !self.holds(&ty).any() {
                 Flow {
                     borrows: flow.borrows,
                     ..Flow::default()
                 }
-            } else if callee.summary.takes(index) || boxed.is_some() {
+            } else if callee.summary.takes(index)
+                || boxed.is_some()
+                || (callee.changes_and_returns(index) && self.is_lent(&flow))
+            {
                 let how = self.moved_into(callee, index, false);
                 duties[index] = self.absorb(flow, &ty, operand.span, &how);
                 self.put_in_flight(new, &ty, operand.span);
@@ -4217,7 +4250,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                 Flow::owned()
             } else if let Some(kept) = self.kept_arguments.get(&operand.node).cloned() {
                 moved[index] = true;
-                let how = self.moved_into(callee, index, true);
+                let how = self.moved_into(callee, index, !callee.changes_and_returns(index));
                 let left = self.move_with_result(flow, &kept, operand, &how);
                 self.lose_parts_not_kept(&new, &kept, &ty, operand.span);
                 self.put_in_flight(new, &ty, operand.span);
@@ -4259,6 +4292,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.refuse_overlap(&held, operands);
         self.use_held(held, expr.span);
         self.check_copied_type_params(expr, callee, &types);
+        self.refuse_changes_in_boxes(callee, &types, &result_ty, expr.span);
         if self.refuse_lost_arguments(expr, callee, &types, &duties) {
             self.forget_duties(&flows);
         }
@@ -4271,7 +4305,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         if !self.holds(&result_ty).any() {
             return Flow::default();
         }
-        self.call_result(callee, operands, flows, &result_ty)
+        let mut result = self.call_result(callee, operands, flows, &result_ty);
+        for (index, operand) in operands.iter().enumerate() {
+            if callee.changes_and_returns(index) {
+                let how = self.moved_into(callee, index, false);
+                self.move_into_result(operand, &how, &mut result);
+            }
+        }
+        result
     }
 
     /// An argument in `place` whose value a later argument closed, by putting
@@ -4382,6 +4423,9 @@ impl<'w, 'a> Walker<'w, 'a> {
                 }
             }
             join_views(&mut result.views, flow.views.clone());
+        }
+        if let Some(owner) = self.box_of_result(callee, operands) {
+            join_views(&mut result.views, [(owner, only_if.clone())]);
         }
         for index in &summary.viewed {
             let Some(flow) = flows.get(*index) else {

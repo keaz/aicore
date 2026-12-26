@@ -147,7 +147,7 @@ Recent core-language additions:
 - `E1324`: `impl Trait for Type` (Rust). AICore writes `impl Trait[Type] { .. }`; the fix moves the type into the brackets.
 - `E1325`: statement syntax from another language: `var x = ..` (fix: `let mut`), `elif`/`elsif`/`elseif` (fix: `else if`), `x++;`/`x--;` (fix: `x += 1;`/`x -= 1;`). Also about 50 other forms, such as `for (i, x) in v`, `a ? b : c`, and `x = 1` in a `match` arm. The message names the form of AICore; the list is in `docs/reference/syntax.md`.
 - `E1326`: a parenthesized `for` header `for (x in items) { .. }`. The fix removes the parentheses.
-- `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first.
+- `E1327`: a value with a resource handle or a `drop` method is moved out of something that keeps it (a `Vec` element, the value inside an `Arc`, a captured variable, a field of a type with `drop` or of `&mut self`), or its owner ends first. Also a change of such a value through a second name (`let mut k = v[0]; k.n = 1;`), and a value whose method changes `self` in a `dyn` value.
 - `E1328`: a generic function that copies values of a type parameter is called with a type that holds a resource handle or has a `drop` method.
 - `E1355`: `<`, `<=`, `>` or `>=` on a type without `Ord` (see [Core Traits](reference/core-traits.md)). A struct or enum needs `#[derive(Ord)]` or an `impl Ord`, a type parameter the bound `T: Ord`.
 - `E1356`: a core trait (`Eq`, `Ord`, `Hash`, `Display`, `Debug`, `Clone` of `std.traits`) is implemented for a type that is not a struct or enum of the program, or for a refinement type, which has them from its base.
@@ -389,7 +389,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1324` | `impl Trait for Type`. | Write `impl Trait[Type] { .. }`. |
 | `E1325` | A form of another language: `var`, `elif`, `x++`, `a ? b : c`, `T[]`. | Write the form that the message names. |
 | `E1326` | `for (x in items)` with parentheses. | Write `for x in items { .. }`. |
-| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`. | Use the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
+| `E1327` | Moving a handle or a value with a `drop` method out of a `Vec` element, an `Arc`, a closure capture, or a type with `drop`, or changing it through a second name. | Use or change the value in place, or move its owner as a whole. `vec.take_at` and `vec.swap_remove` take an element out of a `Vec`. |
 | `E1328` | Generic function copies a value that has a single owner. | Call a function that moves the value. |
 | `E1332` | A reference gets away from its place. | Store, return or capture the value: `T` in place of `Ref[T]`. |
 | `E1333` | An argument overlaps with a `RefMut` argument. | Read the value into a variable before the call. |
