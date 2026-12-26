@@ -20,7 +20,7 @@ use crate::projection;
 use crate::telemetry;
 
 mod runtime;
-pub use self::memory_counts::{code_fingerprint, count_memory};
+pub use self::memory_counts::{code_fingerprint, CountedCode, CountedFile};
 use self::runtime::runtime_c_source;
 
 pub(crate) mod divisor_facts;
@@ -2441,7 +2441,7 @@ pub struct RuntimeInstrumentationOptions {
     pub check_leaks: bool,
     pub asan: bool,
     pub tsan: bool,
-    /// For code that [`count_memory`] changed.
+    /// For the code of a [`CountedCode`].
     pub count_memory: bool,
 }
 

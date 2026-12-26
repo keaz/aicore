@@ -2,12 +2,13 @@
 //! memory operations, and what the report says when it cannot have them.
 #![cfg(unix)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use jsonschema::JSONSchema;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -69,7 +70,37 @@ fn read_report(path: &Path) -> Value {
         .map(|problem| problem.to_string())
         .collect::<Vec<_>>();
     assert!(problems.is_empty(), "{problems:#?}\n{report:#}");
+    if report["counts"] != Value::Null && report["overflowed"] == json!([]) {
+        check_sums(&report);
+    }
     report
+}
+
+/// The numbers that are not 0, with names like `allocate.count`.
+fn numbers(counts: &Value) -> BTreeMap<String, u64> {
+    let mut numbers = BTreeMap::new();
+    for (operation, fields) in counts.as_object().expect("counts") {
+        for (field, number) in fields.as_object().expect("fields") {
+            let number = number.as_u64().expect("a number");
+            if number != 0 {
+                numbers.insert(format!("{operation}.{field}"), number);
+            }
+        }
+    }
+    numbers
+}
+
+/// The places, with what belongs to none, have all of the counts.
+fn check_sums(report: &Value) {
+    for part in ["counts", "counts_while_unwinding"] {
+        let places = report["places"].as_array().expect("places");
+        let counts = places.iter().chain([&report["unattributed"]]);
+        let mut sums = BTreeMap::new();
+        for (name, number) in counts.flat_map(|place| numbers(&place[part])) {
+            *sums.entry(name).or_default() += number;
+        }
+        assert_eq!(sums, numbers(&report[part]), "{part}\n{report:#}");
+    }
 }
 
 fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Counted {
@@ -102,16 +133,10 @@ fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Count
 
 /// The numbers that are not 0, without the memory of the runtime for itself.
 fn shown(counts: &Value) -> String {
-    let mut shown = Vec::new();
-    let operations = counts.as_object().expect("counts");
-    for (operation, fields) in operations {
-        for (field, number) in fields.as_object().expect("fields") {
-            if number != 0 && operation != "bookkeeping" {
-                shown.push(format!("{operation}.{field}={number}"));
-            }
-        }
-    }
-    shown.join(" ")
+    let numbers = numbers(counts).into_iter();
+    let numbers = numbers.filter(|(name, _)| !name.starts_with("bookkeeping."));
+    let shown = numbers.map(|(name, number)| format!("{name}={number}"));
+    shown.collect::<Vec<_>>().join(" ")
 }
 
 /// Runs `body` with and without the optimizer. The program ends with 0 and has these
@@ -288,6 +313,8 @@ fn threads_count_together_and_atomic_operations_apart() {
     assert!(sent.number("cross_thread.copied") > 0);
     assert_eq!(sent.number("copy.bytes"), 8);
     assert_eq!(sent.number("retain.atomic"), 0);
+    // What the thread does outside of the closure belongs to the start of the task.
+    assert_eq!(shown(&sent.report["unattributed"]["counts"]), "");
     assert!(sent.is_balanced());
 }
 
@@ -310,7 +337,8 @@ fn a_panic_has_counts_of_its_own() {
         "free.count=2 release.last=2 release.local=2"
     );
 
-    // `catch` returns the text of the panic and the name of the file: they count.
+    // `catch` returns the text of the panic and the name of the file: they count, and they
+    // belong to `catch`.
     let body = "fn main() -> Int {
         match panic.catch(|| -> Int { let v = vec.vec_of(1); v[3] }) { Ok(_) => 1, Err(_) => 0 }
     }";
@@ -318,10 +346,88 @@ fn a_panic_has_counts_of_its_own() {
     assert_eq!(caught.output.status.code(), Some(0));
     assert_eq!(caught.number("allocate.count"), 3);
     assert_eq!(caught.number("free.count"), 2);
+    let mut places = caught.report["places"].as_array().expect("places").iter();
+    let catch = places.find(|at| at["place"]["module"] == "std.panic");
+    let catch = catch.expect("a place in `std.panic`");
+    assert_eq!(catch["place"]["file"], "std/panic.aic");
+    assert_eq!(catch["counts"]["allocate"]["count"], 2);
     assert_eq!(
         shown(&caught.report["counts_while_unwinding"]),
         "free.count=1 release.last=1 release.local=1"
     );
+}
+
+#[test]
+fn each_operation_has_its_place() {
+    let body = r#"
+struct Named { name: String }
+trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
+impl Drop[Named] {
+    fn drop(self: Named) -> () effects { io } capabilities { io } {
+        println_str("end " + self.name);
+    }
+}
+fn last[T](values: Vec[T]) -> Option[T] {
+    values.get(values.len() - 1)
+}
+fn build(n: Int, made: Vec[Int]) -> Vec[Int] {
+    if n == 0 { made } else { build(n - 1, made.push(n)) }
+}
+fn main() -> Int {
+    let base = build(3, vec.new_vec_with_capacity(3));
+    let mut other = base;
+    other = other.set(0, 4);
+    other = other.set(1, 4);
+    let named = Named { name: "a" + "b" };
+    let caught = panic.catch(|| -> Int {
+        let short = vec.vec_of(1);
+        short[2]
+    });
+    let failed = match caught { Ok(_) => 1, Err(_) => 0 };
+    let text = last(vec.vec_of(named.name + "c")).unwrap_or("");
+    println_int(text.len() + base[0] + other[0]);
+    failed
+}"#;
+    let expected = "\
+6:9 Named::drop source: free.count=1 release.last=1 release.local=1 | \n\
+6:21 Named::drop source: allocate.bytes=7 allocate.count=1 copy.bytes=6 copy.count=2 | \n\
+11:1 last scope_end: retain.local=1 | \n\
+13:44 build source: check_unique.count=3 check_unique.unique=3 | \n\
+16:25 main source: allocate.bytes=24 allocate.count=1 | \n\
+17:5 main source: retain.local=1 | \n\
+18:13 main source: allocate.bytes=24 allocate.count=1 check_unique.count=2 copy.bytes=24 \
+copy.count=1 detach.count=1 release.local=1 | \n\
+19:13 main source: check_unique.count=1 check_unique.unique=1 | \n\
+20:31 main source: allocate.bytes=3 allocate.count=1 copy.bytes=2 copy.count=2 | \n\
+22:21 closure source: allocate.bytes=8 allocate.count=1 | \n\
+23:9 closure source:  | free.count=1 release.last=1 release.local=1\n\
+26:5 main source: free.count=1 release.last=1 release.local=2 | \n\
+26:21 main source: allocate.bytes=24 allocate.count=1 | \n\
+26:32 main source: allocate.bytes=4 allocate.count=1 copy.bytes=3 copy.count=2 | \n\
+29:1 main scope_end: free.count=6 release.last=6 release.local=6 | \n";
+    for options in [&[][..], &["--release"]] {
+        let counted = count_with(body, options, &[]);
+        assert_eq!(counted.stdout(), "10\nend ab\n", "{}", counted.stderr());
+        let places = counted.report["places"].as_array().expect("places");
+        let own = places
+            .iter()
+            .filter(|at| at["place"]["module"] == "program");
+        let lines = own.map(|at| {
+            let place = &at["place"];
+            assert_eq!(place["file"], "program.aic");
+            // The lines of the program, without those of the imports.
+            let line = place["line"].as_u64().expect("a line") - 10;
+            let function = place["function"].as_str().expect("a function");
+            let origin = place["origin"].as_str().expect("an origin");
+            let counts = shown(&at["counts"]);
+            let unwinding = shown(&at["counts_while_unwinding"]);
+            format!(
+                "{line}:{} {function} {origin}: {counts} | {unwinding}\n",
+                place["column"]
+            )
+        });
+        assert_eq!(lines.collect::<String>(), expected, "{options:?}");
+    }
 }
 
 #[test]
@@ -331,10 +437,7 @@ fn a_report_says_when_it_is_not_complete() {
         let path = counted.folder.path().join("counts.json");
         let path = path.display();
         assert_eq!(counted.report["complete"], false);
-        assert_eq!(
-            counted.report["incomplete_reasons"],
-            serde_json::json!([reason])
-        );
+        assert_eq!(counted.report["incomplete_reasons"], json!([reason]));
         assert!(
             counted.stderr().ends_with(&format!(
                 "aic run: the memory counts in {path} are not complete: {reason}\n"
@@ -429,8 +532,11 @@ fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
     let counting = build("counting", &["--count-memory"]);
     for name in names {
         assert!(!has(&normal, name), "{name} is in a normal program");
+        assert!(
+            has(&counting, name),
+            "{name} is not in a program that counts"
+        );
     }
-    assert!(has(&counting, names[0]));
 
     let run = |variable: Option<&str>| {
         let mut command = Command::new(folder.path().join("counting"));

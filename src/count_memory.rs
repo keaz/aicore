@@ -1,10 +1,13 @@
 //! `--count-memory`: a program that counts its memory operations and writes a report.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use aicore::codegen::{code_fingerprint, count_memory, ArtifactKind, OptimizationLevel};
+use aicore::codegen::{
+    code_fingerprint, ArtifactKind, CountedCode, CountedFile, OptimizationLevel,
+};
 use aicore::driver::FrontendOutput;
 use aicore::project_root::find_project_root;
 use serde_json::{json, Value};
@@ -28,7 +31,7 @@ pub struct CountedBuild<'a> {
 }
 
 impl CountedBuild<'_> {
-    /// The generated code of a program that counts.
+    /// The generated code of a program that counts. `llvm_ir` has debug information.
     pub fn instrument(&self, llvm_ir: &str) -> anyhow::Result<String> {
         let profile = match self.artifact {
             ArtifactKind::Exe => "program",
@@ -45,8 +48,41 @@ impl CountedBuild<'_> {
             "opt_level": self.opt_level.as_str(),
             "count_every_copy": self.count_every_copy,
         });
-        Ok(count_memory(llvm_ir, &build, self.default_output))
+        let counted = CountedCode {
+            llvm_ir,
+            build: &build,
+            output: self.default_output,
+            files: &files_of(self.front, self.input)?,
+        };
+        Ok(counted.llvm_ir())
     }
+}
+
+/// The name of each source file in the report. It does not depend on the folder of the
+/// project.
+fn files_of(
+    front: &FrontendOutput,
+    input: &Path,
+) -> anyhow::Result<BTreeMap<PathBuf, CountedFile>> {
+    // The folder of `main.aic` is an empty path.
+    let project = std::path::absolute(Path::new(".").join(find_project_root(input)))?;
+    let entry_module = front.resolution.entry_module.as_deref().unwrap_or_default();
+    let modules = front.module_files.iter();
+    let modules = modules.map(|(module, file)| (module.as_str(), file));
+    let files = modules.chain([(entry_module, &front.file)]);
+    let files = files.map(|(module, file)| {
+        let file = std::path::absolute(file)?;
+        let path = match module.strip_prefix("std.") {
+            Some(name) => format!("std/{}.aic", name.replace('.', "/")),
+            None => {
+                let path = file.strip_prefix(&project).unwrap_or(&file);
+                path.to_string_lossy().into_owned()
+            }
+        };
+        let module = module.to_string();
+        Ok((file, CountedFile { module, path }))
+    });
+    files.collect()
 }
 
 /// Identifies the source of the program with all of its packages and `std`. It does not

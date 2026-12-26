@@ -6,6 +6,7 @@ The counts do not measure time. A program that counts is slower than a normal on
 
 - [Get a report](#get-a-report)
 - [What the numbers mean](#what-the-numbers-mean)
+- [Where the operations are](#where-the-operations-are)
 - [What a report has](#what-a-report-has)
 - [Reports that are not complete](#reports-that-are-not-complete)
 - [What is not counted](#what-is-not-counted)
@@ -72,14 +73,43 @@ for index in 0..8 {
 
 The function `sum` in this program only reads its vector. It borrows it, so the calls count nothing.
 
+## Where the operations are
+
+`places` has the operations of each place in the source. This is a part of the report for the example:
+
+```json
+{"place": {"module": "examples.core.memory_counts", "file": "memory_counts.aic", "line": 35, "column": 16, "function": "main", "origin": "source"},
+ "counts": {"allocate": {"count": 1, "bytes": 80}, "copy": {"count": 1, "bytes": 64}, "detach": {"count": 1}, "release": {"local": 1, "atomic": 0, "owner": 0, "last": 0}, "check_unique": {"count": 9, "unique": 7}},
+ "counts_while_unwinding": {}}
+```
+
+- A place has only the operations that happened there. It has the sum of all its runs, so a place in a loop can have large numbers.
+- The place of an operation is the innermost expression or statement that needs it. Work of the runtime and of functions that the compiler writes for a type, for example to release all parts of a struct, belongs to the place that causes it.
+- A function has places of its own, also a function of `std` or of a package. The place that calls it does not have their operations too.
+- `origin` says what kind of place it is: `source` for an expression or a statement, `scope_end` for the end of a block, where the locals end, and `parameters` for the start of a function.
+- `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`.
+- A generic function has the same places for all types that it is used with.
+- What a task does outside of its closure belongs to the place that starts the task.
+- What runs while a panic leaves functions belongs to the place of the panic, in `counts_while_unwinding`. Only `drop` methods have places of their own then.
+- The places together with `unattributed` are exactly the numbers in `counts` and `counts_while_unwinding`.
+- `unattributed` has the operations without a place: what the runtime does before and after `main`, the frame of an `async fn main`, and the threads that the runtime starts for itself, for example for asynchronous reads from a socket.
+
+To find the most expensive places, sort them by the operation that you look for:
+
+```bash
+jq -r '.places[] | [.counts.copy.bytes // 0, "\(.place.file):\(.place.line):\(.place.column)"] | @tsv' memory-counts.json | sort -rn | head
+```
+
+Compare two reports by `module` and `function` when lines moved between them.
+
 ## What a report has
 
-The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-counts.schema.json). `schema_version` is `1.0`. A later version `1.x` can have more fields. The names and meanings of the fields stay in all of them.
+The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-counts.schema.json). `schema_version` is `1.1`. A later version `1.x` can have more fields. The names and meanings of the fields stay in all of them.
 
 ```json
 {
   "kind": "aicore_memory_counts",
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "build": {"input": "main.aic", "input_fingerprint": "…", "code_fingerprint": "…", "compiler_version": "0.1.0", "revision": null, "target": "aarch64-macos", "profile": "program", "opt_level": "O0", "count_every_copy": false},
   "overflowed": [],
   "complete": true,
@@ -88,14 +118,17 @@ The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-coun
     "allocate": {"count": 2, "bytes": 160},
     "…": {}
   },
-  "counts_while_unwinding": {"…": {}}
+  "counts_while_unwinding": {"…": {}},
+  "unattributed": {"counts": {"…": {}}, "counts_while_unwinding": {}},
+  "places": []
 }
 ```
 
 - `counts` has the operations of the program, and `counts_while_unwinding` those that run while a panic leaves functions: the releases of their values, and what their `drop` methods do. Both have every operation, also with 0. The work of a panic is apart because a normal run does not have it.
+- `unattributed` and `places` say [where the operations are](#where-the-operations-are).
 - `build` says what was built. It has the path of the source, and no text and no value of the program.
   - `input_fingerprint` is a SHA-256 of the source of the program, its packages and `std`. Two reports with the same one are from the same source, also in different folders.
-  - `code_fingerprint` is a SHA-256 of the generated code and the runtime. When only this one differs, the compiler changed.
+  - `code_fingerprint` is a SHA-256 of the generated code, without its debug information, and the runtime. When only this one differs, the compiler changed.
   - `revision` is the commit that is checked out in the project, or `null` without git. Files can have changes that are not in the commit, so compare the fingerprints.
   - `target`, `profile` (`program` or `library`), `opt_level` and `count_every_copy` are the options of the build. Compare only reports that have the same ones.
 
@@ -105,7 +138,7 @@ The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-coun
 
 | Reason | What happened |
 |---|---|
-| `interrupted` | The program did not come to its end: a signal, a crash, no more memory or stack. The counts are `null`. The report exists from the start of the program and says this until the program ends. |
+| `interrupted` | The program did not come to its end: a signal, a crash, no more memory or stack. The counts and places are `null`. The report exists from the start of the program and says this until the program ends. |
 | `threads_running` | Other threads still ran at the end, for example a task that nobody joined. The counts have what happened until then. |
 | `overflow` | A number is larger than 9223372036854775807. The report has that number there, and `overflowed` has the name, for example `counts.copy.bytes`. |
 

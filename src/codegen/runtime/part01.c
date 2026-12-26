@@ -713,6 +713,9 @@ static const struct {
  * the report goes when the environment does not say it. */
 extern const char aic_count_build[];
 extern const char aic_count_output[];
+/* The places in the source that the program notes: a JSON object for each of them,
+ * then an empty text. */
+extern const char aic_count_places[];
 
 static _Atomic int64_t aic_rt_conc_thread_count;
 static atomic_int aic_rt_tls_async_threads;
@@ -724,11 +727,30 @@ enum { AIC_RT_COUNTS, AIC_RT_COUNTS_WHILE_UNWINDING, AIC_RT_COUNT_PARTS };
 static const char* const aic_rt_count_parts[AIC_RT_COUNT_PARTS] = {
     "counts", "counts_while_unwinding"
 };
-static _Atomic uint64_t aic_rt_counts[AIC_RT_COUNT_PARTS][AIC_RT_OP_COUNT];
+typedef _Atomic uint64_t AicRtCounts[AIC_RT_COUNT_PARTS][AIC_RT_OP_COUNT];
+/* The counts of what belongs to no place, and those of each place. */
+static AicRtCounts aic_rt_counts_elsewhere;
+static AicRtCounts* aic_rt_counts_of_places;
+static size_t aic_rt_place_count; /* 0 without memory for their counts */
+/* The number of the place that runs: 1 is the first one, and 0 is none. */
+static _Thread_local int32_t aic_rt_place;
 static FILE* aic_rt_count_file;
 
+/* Generated code calls these two, see src/codegen/memory_counts.rs. */
+void aic_rt_count_at(int32_t place) {
+    aic_rt_place = place;
+}
+
+int32_t aic_rt_count_place(void) {
+    return aic_rt_place;
+}
+
 static _Atomic uint64_t* aic_rt_counts_now(void) {
-    return aic_rt_counts[aic_rt_panic_runs() ? AIC_RT_COUNTS_WHILE_UNWINDING : AIC_RT_COUNTS];
+    int part = aic_rt_panic_runs() ? AIC_RT_COUNTS_WHILE_UNWINDING : AIC_RT_COUNTS;
+    if (aic_rt_place == 0 || aic_rt_place_count == 0) {
+        return aic_rt_counts_elsewhere[part];
+    }
+    return aic_rt_counts_of_places[aic_rt_place - 1][part];
 }
 
 static void aic_rt_count(AicRtOperation operation, uint64_t n) {
@@ -773,12 +795,27 @@ void aic_rt_count_detach(void) {
     aic_rt_count(AIC_RT_OP_DETACH, 1);
 }
 
+typedef uint64_t AicRtCountValues[AIC_RT_COUNT_PARTS][AIC_RT_OP_COUNT];
+
+/* Adds `counts` to `sum`. Returns whether there are any. */
+static int aic_rt_count_add_to(AicRtCountValues sum, AicRtCounts counts) {
+    uint64_t any = 0;
+    for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
+        for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
+            uint64_t value = atomic_load(&counts[part][i]);
+            sum[part][i] += value;
+            any |= value;
+        }
+    }
+    return any != 0;
+}
+
 /* Writes the names of the counts that are too large. Returns whether there are any. */
-static int aic_rt_count_write_overflows(FILE* out) {
+static int aic_rt_count_write_overflows(FILE* out, AicRtCountValues counts) {
     const char* separator = "";
     for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
         for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
-            if (atomic_load(&aic_rt_counts[part][i]) > INT64_MAX) {
+            if (counts[part][i] > INT64_MAX) {
                 fprintf(
                     out,
                     "%s\"%s.%s.%s\"",
@@ -794,25 +831,69 @@ static int aic_rt_count_write_overflows(FILE* out) {
     return separator[0] != '\0';
 }
 
-static void aic_rt_count_write_part(FILE* out, int part) {
-    const char* operation = NULL;
-    for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
-        const char* next = aic_rt_operation_names[i].operation;
-        if (operation == NULL || strcmp(operation, next) != 0) {
-            fprintf(out, "%s\n    \"%s\": {", operation == NULL ? "{" : "},", next);
-            operation = next;
-        } else {
-            fputs(", ", out);
+/* Writes the counts of one part. Those of the whole run have a line for each
+ * operation. Those of a place have only the operations that happened. */
+static void aic_rt_count_write_part(FILE* out, const uint64_t* counts, int is_whole_run) {
+    const char* before = is_whole_run ? "{\n    " : "{";
+    for (int next = 0; next < AIC_RT_OP_COUNT;) {
+        const char* operation = aic_rt_operation_names[next].operation;
+        int first = next;
+        uint64_t is_shown = (uint64_t)is_whole_run;
+        while (next < AIC_RT_OP_COUNT &&
+               strcmp(aic_rt_operation_names[next].operation, operation) == 0) {
+            is_shown |= counts[next];
+            ++next;
         }
-        uint64_t value = atomic_load(&aic_rt_counts[part][i]);
+        if (is_shown == 0) {
+            continue;
+        }
+        fprintf(out, "%s\"%s\": ", before, operation);
+        for (int i = first; i < next; ++i) {
+            fprintf(
+                out,
+                "%s\"%s\": %" PRIu64,
+                i == first ? "{" : ", ",
+                aic_rt_operation_names[i].field,
+                counts[i] > INT64_MAX ? (uint64_t)INT64_MAX : counts[i]
+            );
+        }
+        fputc('}', out);
+        before = is_whole_run ? ",\n    " : ", ";
+    }
+    fputs(is_whole_run ? "\n  }" : before[0] == '{' ? "{}" : "}", out);
+}
+
+static void aic_rt_count_write_parts(FILE* out, AicRtCountValues counts, int is_whole_run) {
+    for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
         fprintf(
             out,
-            "\"%s\": %" PRIu64,
-            aic_rt_operation_names[i].field,
-            value > INT64_MAX ? (uint64_t)INT64_MAX : value
+            "%s\"%s\": ",
+            part == 0 ? "" : is_whole_run ? ",\n  " : ", ",
+            aic_rt_count_parts[part]
         );
+        aic_rt_count_write_part(out, counts[part], is_whole_run);
     }
-    fputs("}\n  }", out);
+}
+
+static void aic_rt_count_write_places(FILE* out) {
+    AicRtCountValues elsewhere = {{0}};
+    (void)aic_rt_count_add_to(elsewhere, aic_rt_counts_elsewhere);
+    fputs("  \"unattributed\": {", out);
+    aic_rt_count_write_parts(out, elsewhere, 0);
+    fputs("},\n  \"places\": [", out);
+    const char* before = "\n";
+    const char* place = aic_count_places;
+    for (size_t i = 0; i < aic_rt_place_count; ++i) {
+        AicRtCountValues counts = {{0}};
+        if (aic_rt_count_add_to(counts, aic_rt_counts_of_places[i])) {
+            fprintf(out, "%s    {\"place\": %s, ", before, place);
+            aic_rt_count_write_parts(out, counts, 0);
+            fputc('}', out);
+            before = ",\n";
+        }
+        place += strlen(place) + 1;
+    }
+    fputs("\n  ]", out);
 }
 
 /* Replaces the report. `reason` is why it is not complete, or NULL. */
@@ -820,13 +901,20 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     FILE* out = aic_rt_count_file;
     rewind(out);
     int status = ftruncate(fileno(out), 0);
+    AicRtCountValues counts = {{0}};
+    if (has_counts) {
+        (void)aic_rt_count_add_to(counts, aic_rt_counts_elsewhere);
+        for (size_t i = 0; i < aic_rt_place_count; ++i) {
+            (void)aic_rt_count_add_to(counts, aic_rt_counts_of_places[i]);
+        }
+    }
     fprintf(
         out,
-        "{\n  \"kind\": \"aicore_memory_counts\",\n  \"schema_version\": \"1.0\",\n"
+        "{\n  \"kind\": \"aicore_memory_counts\",\n  \"schema_version\": \"1.1\",\n"
         "  \"build\": %s,\n  \"overflowed\": [",
         aic_count_build
     );
-    int has_overflow = aic_rt_count_write_overflows(out);
+    int has_overflow = aic_rt_count_write_overflows(out, counts);
     fprintf(
         out,
         "],\n  \"complete\": %s,\n  \"incomplete_reasons\": [",
@@ -835,14 +923,17 @@ static void aic_rt_count_report(const char* reason, int has_counts) {
     if (reason != NULL) {
         fprintf(out, "\"%s\"%s", reason, has_overflow ? ", " : "");
     }
-    fputs(has_overflow ? "\"overflow\"]" : "]", out);
-    for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
-        fprintf(out, ",\n  \"%s\": ", aic_rt_count_parts[part]);
-        if (has_counts) {
-            aic_rt_count_write_part(out, part);
-        } else {
-            fputs("null", out);
-        }
+    fputs(has_overflow ? "\"overflow\"],\n  " : "],\n  ", out);
+    if (has_counts) {
+        aic_rt_count_write_parts(out, counts, 1);
+        fputs(",\n", out);
+        aic_rt_count_write_places(out);
+    } else {
+        fputs(
+            "\"counts\": null,\n  \"counts_while_unwinding\": null,\n"
+            "  \"unattributed\": null,\n  \"places\": null",
+            out
+        );
     }
     fputs("\n}\n", out);
     if (fflush(out) != 0 || status != 0) {
@@ -886,9 +977,17 @@ __attribute__((constructor)) static void aic_rt_count_start(void) {
     /* For tests: every count starts near the largest one. */
     if (getenv("AIC_TEST_COUNT_OVERFLOW") != NULL) {
         for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
-            atomic_store(&aic_rt_counts[AIC_RT_COUNTS][i], (uint64_t)INT64_MAX - 1);
+            atomic_store(
+                &aic_rt_counts_elsewhere[AIC_RT_COUNTS][i], (uint64_t)INT64_MAX - 1
+            );
         }
     }
+    size_t places = 0;
+    for (const char* place = aic_count_places; place[0] != '\0'; place += strlen(place) + 1) {
+        ++places;
+    }
+    aic_rt_counts_of_places = (AicRtCounts*)calloc(places, sizeof(AicRtCounts));
+    aic_rt_place_count = aic_rt_counts_of_places == NULL ? 0 : places;
     aic_rt_count_report("interrupted", 0);
     (void)atexit(aic_rt_count_end);
 }
@@ -1034,6 +1133,9 @@ static void aic_rt_stack_overflow_watch(void) {
 typedef struct {
     void* (*run)(void*);
     void* arg;
+#ifdef AIC_RT_COUNT_MEMORY
+    int32_t place; /* what starts the task */
+#endif
 } AicTaskThread;
 
 static void* aic_rt_task_thread_main(void* raw) {
@@ -1041,6 +1143,9 @@ static void* aic_rt_task_thread_main(void* raw) {
     AicTaskThread task = *(AicTaskThread*)raw;
     aic_rt_sys_free(raw);
     aic_rt_signal_stack_use(stack);
+#ifdef AIC_RT_COUNT_MEMORY
+    aic_rt_count_at(task.place);
+#endif
     void* result = task.run(task.arg);
     aic_rt_signal_stack_use(NULL);
     return result;
@@ -1082,6 +1187,9 @@ static int aic_rt_task_thread_create(pthread_t* thread, void* (*run)(void*), voi
     AicTaskThread* task = (AicTaskThread*)aic_rt_sys_malloc(sizeof(AicTaskThread));
     task->run = run;
     task->arg = arg;
+#ifdef AIC_RT_COUNT_MEMORY
+    task->place = aic_rt_count_place();
+#endif
     error = pthread_create(thread, &attributes, aic_rt_task_thread_main, task);
     if (error != 0) {
         aic_rt_sys_free(task);
@@ -1122,6 +1230,9 @@ typedef struct AicRtBoundary {
     struct AicRtBoundary* outer;
     AicRtPanicInfo* info; /* NULL when nobody asks for it */
     int is_unwinding;
+#ifdef AIC_RT_COUNT_MEMORY
+    int32_t place; /* what made the boundary */
+#endif
 #ifndef _WIN32
     struct _Unwind_Exception exception;
 #endif
@@ -1141,9 +1252,15 @@ static AIC_RT_NOINLINE int aic_rt_catch_info(
     boundary.frame = (uintptr_t)__builtin_frame_address(0);
     boundary.outer = aic_rt_boundary;
     boundary.info = info;
+#ifdef AIC_RT_COUNT_MEMORY
+    boundary.place = aic_rt_count_place();
+#endif
 #ifndef _WIN32
     if (_setjmp(boundary.target) != 0) {
         aic_rt_boundary = boundary.outer;
+#ifdef AIC_RT_COUNT_MEMORY
+        aic_rt_count_at(boundary.place);
+#endif
         return 1;
     }
 #endif
@@ -5072,8 +5189,9 @@ void aic_rt_vec_of(
         out_cap == NULL) {
         return;
     }
-    *out_ptr = aic_rt_vec_alloc_buffer(1, elem_n);
-    aic_rt_vec_fill_buffer(*out_ptr, value_ptr, 1, elem_n, NULL);
+    unsigned char* out = aic_rt_vec_alloc_buffer(1, elem_n);
+    aic_rt_vec_fill_buffer(out, value_ptr, 1, elem_n, NULL);
+    *out_ptr = out;
     *out_len = 1;
     *out_cap = 1;
 }

@@ -13,11 +13,13 @@
     "incomplete_reasons",
     "overflowed",
     "counts",
-    "counts_while_unwinding"
+    "counts_while_unwinding",
+    "unattributed",
+    "places"
   ],
   "properties": {
     "kind": { "const": "aicore_memory_counts" },
-    "schema_version": { "const": "1.0" },
+    "schema_version": { "const": "1.1" },
     "build": { "$ref": "#/definitions/build" },
     "complete": {
       "description": "Whether the counts have every operation of the run, each with its exact number.",
@@ -45,11 +47,48 @@
     "counts_while_unwinding": {
       "description": "The operations while a panic leaves functions, with the `drop` methods that it runs.",
       "$ref": "#/definitions/counts_or_null"
+    },
+    "unattributed": {
+      "description": "The operations that belong to no place in the source: those of the runtime and of threads that it starts for itself.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/counts_of_place" }]
+    },
+    "places": {
+      "description": "The operations of each place in the source that has some, by module, line and column. Together with `unattributed` they are `counts` and `counts_while_unwinding`.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["place", "counts", "counts_while_unwinding"],
+            "properties": {
+              "place": { "$ref": "#/definitions/place" },
+              "counts": { "$ref": "#/definitions/used_counts" },
+              "counts_while_unwinding": { "$ref": "#/definitions/used_counts" }
+            }
+          }
+        }
+      ]
     }
   },
   "if": { "properties": { "incomplete_reasons": { "contains": { "const": "interrupted" } } } },
-  "then": { "properties": { "counts": { "type": "null" }, "counts_while_unwinding": { "type": "null" } } },
-  "else": { "properties": { "counts": { "type": "object" }, "counts_while_unwinding": { "type": "object" } } },
+  "then": {
+    "properties": {
+      "counts": { "type": "null" },
+      "counts_while_unwinding": { "type": "null" },
+      "unattributed": { "type": "null" },
+      "places": { "type": "null" }
+    }
+  },
+  "else": {
+    "properties": {
+      "counts": { "type": "object" },
+      "counts_while_unwinding": { "type": "object" },
+      "unattributed": { "type": "object" },
+      "places": { "type": "array" }
+    }
+  },
   "definitions": {
     "number": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -90,6 +129,37 @@
         "count_every_copy": { "type": "boolean" }
       }
     },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "file", "line", "column", "function", "origin"],
+      "properties": {
+        "module": { "type": "string" },
+        "file": {
+          "description": "From the folder of the project, or `std/...` for a file of `std`.",
+          "type": "string"
+        },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 },
+        "function": {
+          "description": "A method has its type in front, like `Option::unwrap_or`. A closure is `closure`.",
+          "type": "string"
+        },
+        "origin": {
+          "description": "`source`: an expression or a statement. `scope_end`: what a block releases at its end. `parameters`: the start of a function.",
+          "enum": ["source", "scope_end", "parameters"]
+        }
+      }
+    },
+    "counts_of_place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["counts", "counts_while_unwinding"],
+      "properties": {
+        "counts": { "$ref": "#/definitions/used_counts" },
+        "counts_while_unwinding": { "$ref": "#/definitions/used_counts" }
+      }
+    },
     "counts_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/counts" }] },
     "requests": {
       "type": "object",
@@ -107,8 +177,7 @@
       "properties": { "count": { "$ref": "#/definitions/number" } }
     },
     "counts": {
-      "type": "object",
-      "additionalProperties": false,
+      "allOf": [{ "$ref": "#/definitions/used_counts" }],
       "required": [
         "allocate",
         "reallocate",
@@ -121,7 +190,12 @@
         "cross_thread",
         "bookkeeping",
         "static_data"
-      ],
+      ]
+    },
+    "used_counts": {
+      "description": "Without the operations that did not happen.",
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
         "allocate": { "$ref": "#/definitions/requests" },
         "reallocate": { "$ref": "#/definitions/requests" },

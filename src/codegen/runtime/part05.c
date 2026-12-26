@@ -2667,6 +2667,11 @@ static void aic_rt_panic_note(
     if (info == NULL || aic_rt_is_unwinding()) {
         return;
     }
+#ifdef AIC_RT_COUNT_MEMORY
+    /* The texts are for `catch`, so they belong to its place. */
+    int32_t place = aic_rt_count_place();
+    aic_rt_count_at(aic_rt_boundary->place);
+#endif
     info->message.ptr = aic_rt_string_clone(ptr, len);
     info->message.len = len;
     info->message.cap = len;
@@ -2674,6 +2679,9 @@ static void aic_rt_panic_note(
     info->file.ptr = aic_rt_string_clone(file, len);
     info->file.len = len;
     info->file.cap = len;
+#ifdef AIC_RT_COUNT_MEMORY
+    aic_rt_count_at(place);
+#endif
     info->line = line;
     info->column = column;
 }

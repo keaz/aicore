@@ -2478,7 +2478,8 @@ fn run_cli() -> anyhow::Result<i32> {
             let wasm_target = target.map(BuildTarget::is_wasm).unwrap_or(false);
             let effective_opt_level = level.chosen().unwrap_or_default();
             let codegen_options = CodegenOptions {
-                debug_info,
+                // The counts of a place need the files and lines of the code.
+                debug_info: debug_info || count_memory,
                 functions: match all_functions {
                     true => FunctionSet::All,
                     false => FunctionSet::Reached,
@@ -5098,7 +5099,10 @@ fn build_file(
         &lowered,
         Some(&front.resolution),
         &input.to_string_lossy(),
-        CodegenOptions::default(),
+        CodegenOptions {
+            debug_info: runtime.count_memory,
+            ..CodegenOptions::default()
+        },
     ) {
         Ok(v) => v,
         Err(diags) => {

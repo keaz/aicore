@@ -13,6 +13,7 @@ module examples.core.memory_counts;
 //   "copy": {"count": 1, "bytes": 64}         the 8 numbers in it
 //   "detach": {"count": 1}
 //   "retain": {"local": 1, ...}               `let mut next = values;`
+// and `places` says at which line each of them happened.
 import std.io;
 import std.vec;
 
