@@ -639,18 +639,27 @@ fn append_text(path: String, content: String) -> Result[Bool, FsError] effects {
     aic_fs_append_text_intrinsic(path, content)
 }
 
-/// `copy` in `std.fs`.
+/// Copies the content of the file `from_path` to `to_path`. A file that is there already is
+/// overwritten, and a missing one is made.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.fs` and call `copy` with module-specific arguments.
+/// import std.fs;
+///
+/// fn save(name: String) -> Bool effects { fs } capabilities { fs } {
+///     fs.copy(name, f"{name}.old").is_ok()
+/// }
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `NotFound` when `from_path` does not exist
+/// - `InvalidInput` when both names are the same file, also through a link. The file stays as
+///   it is.
+/// - `Io` when `from_path` is a directory. The target stays as it is.
+///
+/// Reading and writing can also fail in the middle, for example when the disk is full. Then
+/// `to_path` has only a part of the content. When that must not happen, copy to a new name in
+/// the same directory, and use `move` to give it the right name.
 fn copy(from_path: String, to_path: String) -> Result[Bool, FsError] effects { fs } capabilities { fs } {
     aic_fs_copy_intrinsic(from_path, to_path)
 }

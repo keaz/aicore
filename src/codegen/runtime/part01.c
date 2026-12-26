@@ -9982,6 +9982,46 @@ int64_t aic_rt_fs_append_text(
     return aic_rt_fs_write_all(f, content_ptr, content_len);
 }
 
+/* Whether both are one file on the disk, also through a link or another path. */
+static int aic_rt_fs_is_same_file(FILE* a, FILE* b) {
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION x;
+    BY_HANDLE_FILE_INFORMATION y;
+    return GetFileInformationByHandle((HANDLE)_get_osfhandle(_fileno(a)), &x) &&
+        GetFileInformationByHandle((HANDLE)_get_osfhandle(_fileno(b)), &y) &&
+        x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+        x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
+#else
+    struct stat x;
+    struct stat y;
+    return fstat(fileno(a), &x) == 0 && fstat(fileno(b), &y) == 0 && S_ISREG(x.st_mode) &&
+        x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+#endif
+}
+
+/* Cuts `out` to 0 bytes and writes the content of `in` to it. */
+static int64_t aic_rt_fs_copy_content(FILE* in, FILE* out) {
+#ifdef _WIN32
+    int cut = _chsize_s(_fileno(out), 0) == 0;
+#else
+    /* A device or a pipe has no length to cut. */
+    struct stat info;
+    int cut = fstat(fileno(out), &info) == 0 &&
+        (!S_ISREG(info.st_mode) || ftruncate(fileno(out), 0) == 0);
+#endif
+    if (!cut) {
+        return aic_rt_fs_map_errno(errno);
+    }
+    unsigned char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            return aic_rt_fs_map_errno(errno);
+        }
+    }
+    return ferror(in) ? aic_rt_fs_map_errno(errno) : 0;
+}
+
 int64_t aic_rt_fs_copy(
     const char* from_ptr,
     int64_t from_len,
@@ -10006,59 +10046,36 @@ int64_t aic_rt_fs_copy(
         return 4;
     }
 
+    int64_t result = 0;
     FILE* in = fopen(from_path, "rb");
+    FILE* out = NULL;
+    struct stat info;
     if (in == NULL) {
-        int err = errno;
-        free(from_path);
-        free(to_path);
-        return aic_rt_fs_map_errno(err);
-    }
-    FILE* out = fopen(to_path, "wb");
-    if (out == NULL) {
-        int err = errno;
-        fclose(in);
-        free(from_path);
-        free(to_path);
-        return aic_rt_fs_map_errno(err);
-    }
-
-    unsigned char buf[4096];
-    while (1) {
-        size_t n = fread(buf, 1, sizeof(buf), in);
-        if (n > 0) {
-            size_t written = fwrite(buf, 1, n, out);
-            if (written != n) {
-                int err = errno;
-                fclose(in);
-                fclose(out);
-                free(from_path);
-                free(to_path);
-                return aic_rt_fs_map_errno(err);
-            }
-        }
-        if (n < sizeof(buf)) {
-            if (ferror(in)) {
-                int err = errno;
-                fclose(in);
-                fclose(out);
-                free(from_path);
-                free(to_path);
-                return aic_rt_fs_map_errno(err);
-            }
-            break;
+        result = aic_rt_fs_map_errno(errno);
+    } else if (fstat(fileno(in), &info) == 0 && S_ISDIR(info.st_mode)) {
+        /* A directory can be opened. Reading it fails later, when the target is empty. */
+        result = 5;
+    } else {
+        /* "ab" does not cut the target to 0 bytes, which can be the source too. */
+        out = fopen(to_path, "ab");
+        if (out == NULL) {
+            result = aic_rt_fs_map_errno(errno);
+        } else if (aic_rt_fs_is_same_file(in, out)) {
+            result = 4;
+        } else {
+            result = aic_rt_fs_copy_content(in, out);
         }
     }
-
-    if (fclose(in) != 0 || fclose(out) != 0) {
-        int err = errno;
-        free(from_path);
-        free(to_path);
-        return aic_rt_fs_map_errno(err);
-    }
-
     free(from_path);
     free(to_path);
-    return 0;
+    if (in != NULL) {
+        fclose(in);
+    }
+    /* The last bytes are written here, so this can fail too. */
+    if (out != NULL && fclose(out) != 0 && result == 0) {
+        result = aic_rt_fs_map_errno(errno);
+    }
+    return result;
 }
 
 int64_t aic_rt_fs_move(

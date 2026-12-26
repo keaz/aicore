@@ -68,6 +68,7 @@ fn temp_dir(prefix: String) -> Result[String, FsError] effects { fs } capabiliti
 Notes:
 
 - `Bool` results for write/copy/move/delete are success flags (`true` on success).
+- `copy` of a file onto itself, also through a link, is `Err(InvalidInput())`, and the file keeps its content. A copy that fails in the middle leaves a part of the content in the target.
 - `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `aic test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
 - `read_bytes`, `write_bytes`, and `append_bytes` are the binary-oriented path helpers.
 - Always pair `open_*` with `file_close` in long-lived flows.

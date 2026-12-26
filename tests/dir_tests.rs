@@ -760,6 +760,49 @@ fn main() -> Int effects { fs, io } capabilities { fs, io } {
     }
 }
 
+/// The target was opened with an empty content before the source was read.
+#[test]
+fn a_copy_keeps_the_source_when_both_names_are_one_file() {
+    let source = r#"
+fn main() -> Int effects { fs, io, env } capabilities { fs, io, env } {
+    for pair in [
+        ("a.txt", "a.txt"), ("./a.txt", "a.txt"), ("a.txt", "hard.txt"), ("hard.txt", "a.txt"),
+        ("a.txt", "soft.txt"), ("soft.txt", "a.txt"),
+    ] {
+        println_str(say(f"{done(fs.copy(pair.0, pair.1))} ", text(fs.read_text("a.txt"))));
+    };
+    println_str(say(f"{done(fs.copy("dir", "a.txt"))} ", text(fs.read_text("a.txt"))));
+    println_str(say(f"{done(fs.copy("missing", "a.txt"))} ", text(fs.read_text("a.txt"))));
+    println_str(say(f"{done(fs.copy("a.txt", "dir"))} ", text(fs.read_text("a.txt"))));
+    println_str(say(f"{done(fs.copy("a.txt", "long.txt"))} ", text(fs.read_text("long.txt"))));
+    println_str(say(f"{done(fs.copy("a.txt", "new.txt"))} ", text(fs.read_text("new.txt"))));
+    println_str(say(f"{done(fs.copy("a.txt", "/dev/null"))} ", text(fs.read_text("a.txt"))));
+    println_str(say(f"{done(fs.copy("big.txt", "a.txt"))} ", text(fs.read_text("a.txt"))));
+    0
+}"#;
+    let work = tempdir().expect("tempdir");
+    let program = build(work.path(), source);
+    let dir = tempdir().expect("tempdir");
+    let file = |name: &str| dir.path().join(name);
+    let big = "0123456789".repeat(1000);
+    fs::write(file("a.txt"), "content").expect("write");
+    fs::write(file("long.txt"), "a longer text than the source").expect("write");
+    fs::write(file("big.txt"), &big).expect("write");
+    fs::create_dir(file("dir")).expect("create a directory");
+    fs::hard_link(file("a.txt"), file("hard.txt")).expect("hard link");
+    symlink("a.txt", file("soft.txt")).expect("symbolic link");
+    let out = Command::new(program)
+        .current_dir(dir.path())
+        .output()
+        .expect("run the program");
+    assert!(out.status.success(), "{out:?}");
+    let expected = format!(
+        "{}io content\nnot found content\nio content\nok content\nok content\nok content\nok {big}\n",
+        "invalid content\n".repeat(6)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
 /// The system stops at a zero byte, so it would use another file, program or address.
 #[test]
 fn a_name_with_a_zero_byte_is_refused_everywhere() {
