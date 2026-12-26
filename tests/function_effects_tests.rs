@@ -734,3 +734,43 @@ fn make() -> Fn(Int) -> Int effects { io } capabilities { io } {
     assert_eq!(aicore::formatter::format_program(&ir), source);
     assert_eq!(format_source(source, "main.aic").expect("format"), source);
 }
+
+/// `cause` has one effect of its own and one of a function that it calls. Both errors have
+/// the same complete clause as fix, because `aic diag apply-fixes` takes no fix when two
+/// of them write different texts to one place.
+#[test]
+fn the_errors_of_one_function_have_one_fix() {
+    let source = "import std.fs;
+import std.io;
+fn reads() -> Bool effects { fs } capabilities { fs } { exists(\"a\") }
+fn middle() -> Bool { reads() }
+fn cause() -> () { print_int(1); if middle() { print_int(2) }; }
+fn main() -> Int { cause(); 0 }
+";
+    let found = diagnostics(source);
+    let of_cause = |it: &&Diagnostic| it.is_error() && it.message.contains("'cause'");
+    let fixes = |code: &str| {
+        let errors = found.iter().filter(of_cause).filter(|it| it.code == code);
+        let fixes = errors.flat_map(|it| &it.suggested_fixes);
+        let fixes = fixes.map(|it| (it.start, it.end, it.replacement.clone()));
+        fixes.collect::<Vec<_>>()
+    };
+    let (direct, behind) = (fixes("E2001"), fixes("E2005"));
+    assert!(!direct.is_empty() && !behind.is_empty(), "{found:#?}");
+    assert!(direct.iter().all(|fix| behind.contains(fix)), "{found:#?}");
+
+    let (folder, file) = write_program(source);
+    let fixed = Command::new(support::aic())
+        .args(["diag", "apply-fixes", "main.aic"])
+        .current_dir(folder.path())
+        .output()
+        .expect("run aic");
+    assert!(fixed.status.success(), "{fixed:?}");
+    let text = std::fs::read_to_string(&file).expect("read the program");
+    let clause = "fn cause() -> () effects { fs, io } capabilities { fs, io } {";
+    assert!(text.contains(clause), "{text}");
+    assert_eq!(
+        diagnostics(&text).iter().filter(|it| it.is_error()).count(),
+        0
+    );
+}

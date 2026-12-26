@@ -5121,6 +5121,9 @@ impl<'a> Checker<'a> {
                             span_info.body_span,
                             &required,
                         );
+                        if let Some(fix) = &fix {
+                            self.widen_clause_fixes(&span_info.file, fix);
+                        }
                         diagnostic = with_clause_fix(diagnostic, fix, &required, &source);
                     }
                 }

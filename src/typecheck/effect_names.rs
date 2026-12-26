@@ -36,6 +36,19 @@ impl Checker<'_> {
         let imports = imports.unwrap_or(&self.resolution.imports);
         self.effect_index.names_in(effects, module, imports)
     }
+
+    /// Gives the errors at the calls of a function the same fix for its clause as `fix`,
+    /// which also counts the effects behind these calls. `aic diag apply-fixes` takes no
+    /// fix when two of them write different texts to one place.
+    pub(super) fn widen_clause_fixes(&mut self, file: &str, fix: &SuggestedFix) {
+        let errors = self.diagnostics.iter_mut();
+        let errors = errors.filter(|it| it.code == "E2001" && it.spans[0].file == file);
+        for old in errors.flat_map(|error| &mut error.suggested_fixes) {
+            if (old.start, old.end) == (fix.start, fix.end) && old.message == fix.message {
+                old.replacement.clone_from(&fix.replacement);
+            }
+        }
+    }
 }
 
 /// Adds the fix of a clause and the imports of the names in it. `source` is the
