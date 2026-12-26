@@ -9,7 +9,6 @@
   "fs": 275,
   "iterator": 176,
   "json": 148,
-  "map": 48,
   "net": 496,
   "panic": 1,
   "path": 41,
@@ -17,7 +16,6 @@
   "rand": 15,
   "range": 33,
   "regex": 55,
-  "set": 34,
   "signal": 28,
   "time": 71,
   "tls": 319

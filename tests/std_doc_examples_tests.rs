@@ -278,9 +278,11 @@ macro_rules! finished_modules {
 finished_modules! {
     env
     io
+    map
     math
     option
     result
+    set
     string
     vec
 }

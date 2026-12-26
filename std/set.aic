@@ -1,38 +1,48 @@
-/// The `std.set` module provides `Set[T]`, a set of values without duplicates.
+/// `Set[T]`, a set: each value is in it at most once.
 ///
-/// A member type needs `Hash` and `Eq`, like the keys of a map. The order of the
-/// members is the order of the keys of a `Map` (see `std.map`).
+/// A member type needs `Hash` and `Eq`, as the keys of a `Map` do, and `std.map` says which types
+/// have them. The members have the order of the keys of a `Map` too: from the smallest to the
+/// largest when `T` has `Ord`, and otherwise as they came in.
+///
+/// `add` and `discard` change the set itself and return it: write `s = set.add(s, x);`. `union`,
+/// `intersection` and `difference` make a new set.
 ///
 /// ## Example
 /// ```aic
-/// import std.set;
+/// import std.vec;
+/// let mut seen: Set[Int] = set.new_set();
+/// for n in [3, 1, 3] {
+///     seen = set.add(seen, n);
+/// }
+/// assert(set.to_vec(seen) == [1, 3]);
 /// ```
 module std.set;
 
 import std.map;
 
-/// `Set` is a `struct` in `std.set`.
+/// A set of values with one owner. `set.new_set()` makes one, and it ends with its owner. A `for`
+/// loop over it takes the members in the order of `to_vec`.
 ///
 /// ## Example
 /// ```aic
-/// // Use `Set` through `std.set` APIs.
+/// let mut colors: Set[String] = set.new_set();
+/// colors = set.add(colors, "red");
+/// for color in colors {
+///     assert_eq(color, "red");
+/// }
 /// ```
 struct Set[T] {
     pub(crate) items: Map[T, Int],
 }
 
-/// `new_set` in `std.set`.
+/// An empty set. The type of the members comes from the annotation, or from the way the program
+/// uses the set.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `new_set` with module-specific arguments.
+/// let colors: Set[String] = set.new_set();
+/// assert_eq(set.set_size(colors), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_set[T]() -> Set[T] {
     let items: Map[T, Int] = aic_map_new_intrinsic();
     Set {
@@ -40,92 +50,88 @@ fn new_set[T]() -> Set[T] {
     }
 }
 
-/// `add` in `std.set`.
+/// Puts `value` into the set, and returns the set. A value that is there already changes nothing.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `add` with module-specific arguments.
+/// let mut colors: Set[String] = set.new_set();
+/// colors = set.add(colors, "red");
+/// colors = set.add(colors, "red");
+/// assert_eq(set.set_size(colors), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn add[T](s: Set[T], value: T) -> Set[T] {
     Set {
         items: aic_map_insert_intrinsic(s.items, value, 1),
     }
 }
 
-/// `has` in `std.set`.
+/// `true` when an equal value is in the set.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `has` with module-specific arguments.
+/// let mut colors: Set[String] = set.new_set();
+/// colors = set.add(colors, "red");
+/// assert(set.has(colors, "red"));
+/// assert(!set.has(colors, "blue"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn has[T](s: Set[T], value: T) -> Bool {
     aic_map_contains_key_intrinsic(s.items, value)
 }
 
-/// `discard` in `std.set`.
+/// Takes `value` out, and returns the set. A value that is not in the set changes nothing.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `discard` with module-specific arguments.
+/// let mut colors: Set[String] = set.new_set();
+/// colors = set.add(colors, "red");
+/// colors = set.discard(colors, "red");
+/// colors = set.discard(colors, "blue");
+/// assert_eq(set.set_size(colors), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn discard[T](s: Set[T], value: T) -> Set[T] {
     Set {
         items: aic_map_remove_intrinsic(s.items, value),
     }
 }
 
-/// `set_size` in `std.set`.
+/// The number of members.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `set_size` with module-specific arguments.
+/// let mut colors: Set[String] = set.new_set();
+/// colors = set.add(colors, "red");
+/// assert_eq(set.set_size(colors), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn set_size[T](s: Set[T]) -> Int {
     aic_map_size_intrinsic(s.items)
 }
 
-/// Return the members in the order of the set: ascending when `T` has `Ord`, the
-/// order in which they came otherwise.
+/// All members: from the smallest to the largest when `T` has `Ord`, and otherwise in the order in
+/// which they came in.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let mut words: Set[String] = set.new_set();
+/// words = set.add(words, "tea");
+/// words = set.add(words, "milk");
+/// assert(set.to_vec(words) == ["milk", "tea"]);
+/// ```
 fn to_vec[T](s: Set[T]) -> Vec[T] {
     aic_map_keys_intrinsic(s.items)
 }
 
-/// `union` in `std.set`.
+/// A new set with the members of both sets. `left` and `right` stay as they are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `union` with module-specific arguments.
+/// import std.vec;
+/// let mut left: Set[Int] = set.new_set();
+/// let mut right: Set[Int] = set.new_set();
+/// for n in [1, 2] { left = set.add(left, n); }
+/// for n in [2, 3] { right = set.add(right, n); }
+/// assert(set.to_vec(set.union(left, right)) == [1, 2, 3]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn union[T](left: Set[T], right: Set[T]) -> Set[T] {
     let mut out: Set[T] = new_set();
     let left_items = aic_map_keys_intrinsic(left.items);
@@ -154,18 +160,17 @@ fn union[T](left: Set[T], right: Set[T]) -> Set[T] {
     out
 }
 
-/// `intersection` in `std.set`.
+/// A new set with the values that are in both sets. `left` and `right` stay as they are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `intersection` with module-specific arguments.
+/// import std.vec;
+/// let mut left: Set[Int] = set.new_set();
+/// let mut right: Set[Int] = set.new_set();
+/// for n in [1, 2] { left = set.add(left, n); }
+/// for n in [2, 3] { right = set.add(right, n); }
+/// assert(set.to_vec(set.intersection(left, right)) == [2]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn intersection[T](left: Set[T], right: Set[T]) -> Set[T] {
     let mut out: Set[T] = new_set();
     let left_items = aic_map_keys_intrinsic(left.items);
@@ -186,18 +191,18 @@ fn intersection[T](left: Set[T], right: Set[T]) -> Set[T] {
     out
 }
 
-/// `difference` in `std.set`.
+/// A new set with the members of `left` that are not in `right`. `left` and `right` stay as they
+/// are.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.set` and call `difference` with module-specific arguments.
+/// import std.vec;
+/// let mut left: Set[Int] = set.new_set();
+/// let mut right: Set[Int] = set.new_set();
+/// for n in [1, 2] { left = set.add(left, n); }
+/// for n in [2, 3] { right = set.add(right, n); }
+/// assert(set.to_vec(set.difference(left, right)) == [1]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn difference[T](left: Set[T], right: Set[T]) -> Set[T] {
     let mut out: Set[T] = new_set();
     let left_items = aic_map_keys_intrinsic(left.items);
