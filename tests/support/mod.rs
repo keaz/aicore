@@ -1,7 +1,8 @@
 //! What the test files share. Use it with `mod support;`.
 
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -33,20 +34,30 @@ fn folder_of_copy() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
 }
 
-fn copy_compiler(from: &Path, to: &Path) {
+/// Copies the compiler, also while another `cargo` command replaces it.
+///
+/// On Unix `cp` does it. When this process wrote the file, a process that another test
+/// starts at the same moment would hold it open for writing until its `exec`, and Linux
+/// does not start such a file ("Text file busy").
+pub fn copy_compiler(from: &Path, to: &Path) {
     for _ in 0..50 {
-        match std::fs::copy(from, to) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                // Another `cargo` command replaces the file now.
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            copied => {
-                copied.expect("copy aic");
-                return;
-            }
+        if from.exists() && copy_file(from, to) {
+            return;
         }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    panic!("{} is gone", from.display());
+    panic!("cannot copy {} to {}", from.display(), to.display());
+}
+
+#[cfg(unix)]
+fn copy_file(from: &Path, to: &Path) -> bool {
+    let status = Command::new("cp").arg(from).arg(to).status();
+    status.expect("run cp").success()
+}
+
+#[cfg(not(unix))]
+fn copy_file(from: &Path, to: &Path) -> bool {
+    std::fs::copy(from, to).is_ok()
 }
 
 extern "C" fn remove_copy() {

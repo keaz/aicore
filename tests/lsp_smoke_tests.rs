@@ -809,7 +809,7 @@ fn lsp_goes_to_the_file_of_a_module() {
         fs::write(file, text).expect("write file");
     }
     let aic = folder.join("aic");
-    fs::copy(support::aic(), &aic).expect("copy aic");
+    support::copy_compiler(support::aic().as_ref(), &aic);
     let mut child = Command::new(&aic)
         .arg("lsp")
         .current_dir(folder.join("app"))

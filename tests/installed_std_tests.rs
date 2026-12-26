@@ -21,7 +21,7 @@ impl Installed {
     fn new() -> Self {
         let folder = tempdir().expect("tempdir");
         let aic = folder.path().join("aic");
-        fs::copy(support::aic(), &aic).expect("copy aic");
+        support::copy_compiler(support::aic().as_ref(), &aic);
         Self { folder, aic }
     }
 
