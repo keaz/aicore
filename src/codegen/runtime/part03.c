@@ -585,9 +585,13 @@ void aic_rt_string_trim_end(
         aic_rt_string_runtime_panic("trim_end", "INVALID_INPUT", "invalid-string-slice");
         return;
     }
-    size_t ignored_start = 0;
+    size_t start = 0;
     size_t end = 0;
-    aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &ignored_start, &end);
+    aic_rt_string_trim_bounds(s_ptr, (size_t)s_len, &start, &end);
+    if (start == end) {
+        /* Only whitespace. The bounds are both at the end of the text then. */
+        end = 0;
+    }
     aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, end), end);
 }
 

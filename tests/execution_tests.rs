@@ -4799,6 +4799,59 @@ fn main() -> Int effects { io } capabilities { io } {
     assert!(stderr.contains("AICore panic"), "{stderr}");
 }
 
+/// `trim_end` gave a text with only whitespace back as it was.
+#[test]
+fn the_three_trim_functions_agree_on_whitespace() {
+    let src = r#"
+import std.char;
+import std.io;
+import std.string;
+import std.vec;
+
+fn shown(s: String) -> String { f"{string.trim(s)}|{string.trim_start(s)}|{string.trim_end(s)}|" }
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    println_str(shown(""));
+    println_str(shown("   "));
+    println_str(shown("\t\r\n "));
+    println_str(shown("\u{a0}\u{2003}\u{3000}"));
+    println_str(shown(" a b "));
+    println_str(shown("é\u{3000}"));
+    println_str(shown("\u{200b}"));
+    let mut spaces = 0;
+    let mut code = 1;
+    while code < 65536 {
+        match char.int_to_char(code) {
+            Some(c) => {
+                let one = f"{c}";
+                let left = if char.is_whitespace(c) { spaces = spaces + 1; "" } else { one };
+                if !(string.trim(one) == left) { panic("wrong") };
+                if !(string.trim_start(one) == left) { panic("wrong") };
+                if !(string.trim_end(one) == left) { panic("wrong") };
+            },
+            None => (),
+        };
+        code = code + 1;
+    };
+    println_str(f"{spaces}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "|||",
+        "|||",
+        "|||",
+        "|||",
+        "a b|a b | a b|",
+        "é|é\u{3000}|é|",
+        "\u{200b}|\u{200b}|\u{200b}|",
+        "25",
+    ];
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"
