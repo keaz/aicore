@@ -299,11 +299,13 @@ Behavior that is different: the server gives each connection a task, it answers 
 | `import std.pool;` | `pool = { git = "https://github.com/keaz/aicore-pool", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import pool;` |
 | `import std.retry;` | `retry = { git = "https://github.com/keaz/aicore-retry", tag = "v0.1.0" }` and `import retry;` |
 | a function with `new_pool` | the same with `time` in `effects` and `capabilities`, because the package measures its limits with a clock |
-| a function with `acquire`, `pool_stats` or `close_pool` | the same with `capabilities { concurrency }`, because these functions open a channel |
+| a function with `pool_stats` or `close_pool` | the same with `capabilities { concurrency }`, because these functions open a channel |
+| a function with `acquire` | the same with `time` in `effects`, and `capabilities { concurrency, time }`, because `acquire` measures its limit with a clock |
+| `close_pool` destroys the connections in use too | each of them works until `release` or `discard`, which destroys it then |
 | a function with `with_timeout` | the same with `capabilities { time }` |
 | `secure_errors.tls_error_info(err).code` and the like | a `match` on the `TlsError`, `CryptoError` or `BufferError`. A program that needs one type for all of them has it as `FlowError` in `examples/io/postgres_tls_scram_reference.aic`. The file `secure-networking-error-contract.v1.json` is gone too. |
 
-The names, the types and the rules of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists the differences.
+The names and the types of the two packages are those of the modules. The file `CHANGELOG.md` of each package lists all differences in the rules.
 
 ### 16. Configurations and logs are packages
 
@@ -311,7 +313,7 @@ The names, the types and the rules of the two packages are those of the modules.
 
 | Before | Now |
 |---|---|
-| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import config;`. The functions and the errors are the same. |
+| `import std.config;` | `config = { git = "https://github.com/keaz/aicore-config", tag = "v0.1.0" }` in `[dependencies]` of `aic.toml`, and `import config;`. The functions and the errors are the same, and `load_env_prefix` gives the right names for a prefix with letters such as `ö`. |
 | `import std.log;` | `log = { git = "https://github.com/keaz/aicore-log", tag = "v0.1.0" }` and `import log;` |
 | `info("text")`, and the same for `debug`, `warn` and `error` | `info(logger, "text")`. The logger is an argument of the function, or a part of a struct that the function has. |
 | `log(Info(), "text")` | `log(logger, Info, "text")` |
