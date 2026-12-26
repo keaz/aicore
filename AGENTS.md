@@ -23,7 +23,7 @@ The language contains only language features. Nothing that belongs to a library 
 
 - A change may add a feature of the language, the compiler or the tools, or a basic part of `std`. A part of `std` is basic when the language itself needs it, or when a package cannot provide it because it needs the compiler, the runtime or the operating system, or when it is a data type that programs of every kind use.
 - Everything else is a package: web frameworks and their annotations, HTTP and other application protocols, sessions, templates, database clients, pools, retry policies, configuration loaders, loggers, and clients for products and services.
-- The compiler and the runtime never name a package, a framework or a product, and never generate code for one.
+- The compiler and the runtime never name a package, a framework or a product, and never generate code for one. The only exception is the table `REMOVED_MODULES` in `src/std_policy.rs`: it names the package that replaces a module that left `std`, for the text of an error.
 - When a package cannot be written, find the general feature that is missing and add only that. The feature must be useful for packages that have nothing to do with the first one. The issue names the gap, not the library.
 - An issue that adds a module to `std`, an attribute, an intrinsic function or a command says in its text why a package cannot do it.
 - Examples and tests may show a protocol or a client. They stay in `examples/` and `tests/`.
