@@ -1356,9 +1356,10 @@ Agent tooling references:
 - **Faults.** Each object has a checksum, which a build compares at each use. When an object is damaged, or when the cache cannot be read or written, `clang` runs as if there were no cache. When the link fails with an object from the cache, `aic` says so in one line and makes all objects again.
 - **Large programs.** A debug build of a program with more than about 2,000 lines has several small objects instead of one, so a change of one function gives work for one or two of them ([how](llvm-backend.md#large-programs-in-parts)). `clang` runs for several objects at a time: one for each processor, or at most `AIC_BUILD_JOBS=<number>`.
 - **What stays slow.** A program with `--debug-info` is always one object, and so is a program with `--release` or `-O1` to `-O3`. After each change `clang` compiles all of it again. For the self-host compiler (44,000 lines) a build after a change of one function takes 24 seconds with `--debug-info`, and 3 seconds without it.
+- **What it does not see.** `clang` can load files by itself, such as a plugin that its configuration file names. `aic` does not notice when the content of such a file changes. `AIC_BUILD_CACHE=off aic build main.aic` builds once without the cache, and `aic cache clear` removes the old objects for all later builds.
 - **Scripts.** When `AIC_CLANG` names a script, there is no cache, because nobody knows what the script does.
 
-`aic cache` prints the folder and the size, and `aic cache clear` removes all objects. This is never necessary for a right build.
+`aic cache` prints the folder and the size, and `aic cache clear` removes all objects. The only case that needs this is a changed file that the cache does not see.
 
 A package is part of the program that uses it, and a program has only the functions that it needs. So two programs share the object of the C runtime, but each one translates the package itself: a package with 3,000 lines costs less than two seconds, once for each project.
 
