@@ -17,11 +17,11 @@ column:
 AICore panic at src/shop/stock.aic:16:5: index_out_of_bounds{op:index}: index is out of bounds
 stack backtrace:
   ...
-  2: 2   stack_trace                         0x0000000104fe4fcc aic_price_at + 240
+  2: 2   stack_trace                         0x0000000104fe4fcb aic_price_at + 239
       at src/shop/stock.aic:16:5
-  3: 3   stack_trace                         0x0000000104fe4d74 aic_reduced + 60
+  3: 3   stack_trace                         0x0000000104fe4d73 aic_reduced + 59
       at src/main.aic:11:17
-  4: 4   stack_trace                         0x0000000104fe4890 aic_main + 304
+  4: 4   stack_trace                         0x0000000104fe488f aic_main + 303
       at src/main.aic:21:17
   ...
 ```

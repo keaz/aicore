@@ -54,9 +54,9 @@ form as the place of the message:
 AICore panic at src/shop/stock.aic:16:5: index_out_of_bounds{op:index}: index is out of bounds
 stack backtrace:
   ...
-  2: 2   stack_trace                         0x0000000104fe4fcc aic_price_at + 240
+  2: 2   stack_trace                         0x0000000104fe4fcb aic_price_at + 239
       at src/shop/stock.aic:16:5
-  3: 3   stack_trace                         0x0000000104fe4d74 aic_reduced + 60
+  3: 3   stack_trace                         0x0000000104fe4d73 aic_reduced + 59
       at src/main.aic:11:17
   ...
 ```
@@ -75,7 +75,7 @@ stack backtrace:
 
 `examples/ops/stack_trace` is a program to try this with.
 
-A trace has each call that is active, up to 64 of them. With `--release`, and with each `--opt-level` from 1 on, a function can be a part of its caller, and then only the caller is there. So a function that calls itself 20 times can have 19 lines, and `aic_main` can be a part of `main`. Which functions these are depends on the version of clang. The place in the first line of the message is always right. On Linux a trace has the names of the functions only with `--debug-info`. Without it, it has the addresses, and `addr2line -f -e <program> <address>` finds the names in the program. The functions of a program keep their frame pointer on macOS, which the trace needs. This costs 0% to 3% of the instructions in the programs that we measured.
+A trace has each call that is active, up to 64 of them. With `--release`, and with each `--opt-level` from 1 on, a function can be a part of its caller, and then only the caller is there. So a function that calls itself 20 times can have 19 lines, and `aic_main` can be a part of `main`. Which functions these are depends on the version of clang. The place in the first line of the message is always right. On Linux a trace has the names of the functions only with `--debug-info`. Without it, it has the addresses, and `addr2line -f -e <program> <address>` finds the names in the program. An address in a trace is the last byte of the call, so it always belongs to the caller. The functions of a program keep their frame pointer on macOS, which the trace needs. This costs 0% to 3% of the instructions in the programs that we measured.
 
 ## 2. LLDB workflow
 

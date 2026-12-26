@@ -257,7 +257,9 @@ fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, Strin
         options,
     )
     .expect("clang build");
-    let output = Command::new(exe).output().expect("run exe");
+    let mut command = Command::new(exe);
+    let output = command.env("AIC_BACKTRACE", "1").output();
+    let output = output.expect("run exe");
     (
         output.status.code().unwrap_or(1),
         String::from_utf8_lossy(&output.stdout).to_string(),
@@ -1114,6 +1116,36 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     if has_names {
         assert_eq!(calls, DEPTH + 1, "{trace}");
         assert!(trace.contains(" aic_main "), "{trace}");
+    }
+}
+
+/// With `-O2` the code of `main` ends with the call of `fail`, because `fail` never returns.
+#[test]
+fn a_stack_trace_names_the_caller_of_a_function_that_never_returns() {
+    let src = r#"
+import std.io;
+
+fn fail(n: Int) -> Int effects { panic } {
+    if n % 2 == 0 { panic(f"even {n}") } else { panic(f"odd {n}") }
+}
+
+fn down(n: Int) -> Int effects { panic } {
+    if n > 100 { return down(n - 2) + 1; };
+    fail(n)
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    print_int(down(101) + fail(3));
+    0
+}
+"#;
+    let (code, _, stderr) = compile_and_run_at(src, OptimizationLevel::O2);
+    assert_ne!(code, 0, "stderr={stderr}");
+    let (_, trace) = stderr.split_once("stack backtrace:\n").expect(&stderr);
+    if cfg!(target_os = "macos") {
+        // Its caller, which is the function before it in the program, had this name too.
+        assert_eq!(trace.matches(" aic_fail ").count(), 1, "{trace}");
+        assert!(trace.contains(" main.program "), "{trace}");
     }
 }
 

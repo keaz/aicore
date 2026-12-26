@@ -2778,7 +2778,13 @@ static void aic_rt_print_backtrace(void) {
         fprintf(stderr, "stack backtrace: unavailable\n");
         return;
     }
-    char** symbols = backtrace_symbols(frames, frame_count);
+    /* A call of a function that never returns can be the last instruction of its caller.
+     * The address after it is in another function, so the names come from the byte before. */
+    void* calls[64];
+    for (int i = 0; i < frame_count; ++i) {
+        calls[i] = (void*)((uintptr_t)frames[i] - 1);
+    }
+    char** symbols = backtrace_symbols(calls, frame_count);
     if (symbols == NULL) {
         fprintf(stderr, "stack backtrace: unavailable\n");
         return;
