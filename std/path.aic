@@ -1,157 +1,92 @@
-/// The `std.path` module provides standard-library `path` APIs.
+/// Parts of a path. The functions work only on the text: they do not look at the file system, and
+/// they leave `.`, `..` and links as they are.
+///
+/// On Linux and macOS the parts of a path have `/` between them.
 ///
 /// ## Example
 /// ```aic
-/// import std.path;
+/// let file = path.join("photos", "cat.jpg");
+/// assert_eq(file, "photos/cat.jpg");
+/// assert_eq(path.basename(file), "cat.jpg");
+/// assert_eq(path.extension(file), "jpg");
 /// ```
 module std.path;
 
-/// `aic_path_join_intrinsic` in `std.path`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.path` and call `aic_path_join_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `join`.
 intrinsic fn aic_path_join_intrinsic(left: String, right: String) -> String;
 
-/// `aic_path_basename_intrinsic` in `std.path`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.path` and call `aic_path_basename_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `basename`.
 intrinsic fn aic_path_basename_intrinsic(path: String) -> String;
 
-/// `aic_path_dirname_intrinsic` in `std.path`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.path` and call `aic_path_dirname_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `dirname`.
 intrinsic fn aic_path_dirname_intrinsic(path: String) -> String;
 
-/// `aic_path_extension_intrinsic` in `std.path`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.path` and call `aic_path_extension_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `extension`.
 intrinsic fn aic_path_extension_intrinsic(path: String) -> String;
 
-/// `aic_path_is_abs_intrinsic` in `std.path`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.path` and call `aic_path_is_abs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_abs`.
 intrinsic fn aic_path_is_abs_intrinsic(path: String) -> Bool;
 
-/// `join` in `std.path`.
+/// The path of `right` in the directory `left`, with one separator between them.
+///
+/// An absolute `right` is the result itself, and so is `right` with an empty `left`. So `join` does
+/// not keep a name from outside in a directory: `join("photos", "/etc/passwd")` is `/etc/passwd`,
+/// and `..` stays. Use a `Dir` of `std.fs` for that.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.path` and call `join` with module-specific arguments.
+/// assert_eq(path.join("photos", "cat.jpg"), "photos/cat.jpg");
+/// assert_eq(path.join("photos/", "cat.jpg"), "photos/cat.jpg");
+/// assert_eq(path.join("photos", "/tmp"), "/tmp");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn join(left: String, right: String) -> String {
     aic_path_join_intrinsic(left, right)
 }
 
-/// `basename` in `std.path`.
+/// The last part of the path. Separators at the end do not count. It is empty for `/` and for an
+/// empty path.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.path` and call `basename` with module-specific arguments.
+/// assert_eq(path.basename("photos/cat.jpg"), "cat.jpg");
+/// assert_eq(path.basename("photos/"), "photos");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn basename(path: String) -> String {
     aic_path_basename_intrinsic(path)
 }
 
-/// `dirname` in `std.path`.
+/// The path without its last part. It is `.` when there is only one part, and `/` for a path
+/// directly below it and for `/` itself.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.path` and call `dirname` with module-specific arguments.
+/// assert_eq(path.dirname("photos/cat.jpg"), "photos");
+/// assert_eq(path.dirname("cat.jpg"), ".");
+/// assert_eq(path.dirname("/etc"), "/");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn dirname(path: String) -> String {
     aic_path_dirname_intrinsic(path)
 }
 
-/// `extension` in `std.path`.
+/// What comes after the last `.` in the last part, without the `.`. It is empty when there is none,
+/// and for a name such as `.profile`, whose only `.` is the first character.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.path` and call `extension` with module-specific arguments.
+/// assert_eq(path.extension("backup.tar.gz"), "gz");
+/// assert_eq(path.extension(".profile"), "");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn extension(path: String) -> String {
     aic_path_extension_intrinsic(path)
 }
 
-/// `is_abs` in `std.path`.
+/// Whether the path begins at the root, so that it does not depend on the working directory.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.path` and call `is_abs` with module-specific arguments.
+/// assert(path.is_abs("/etc/hosts"));
+/// assert(!path.is_abs("photos/cat.jpg"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_abs(path: String) -> Bool {
     aic_path_is_abs_intrinsic(path)
 }

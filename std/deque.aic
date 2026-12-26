@@ -1,47 +1,46 @@
-/// The `std.deque` module provides standard-library `deque` APIs.
+/// Lists that grow and shrink at their ends: `Deque` at both, and `Queue` in one direction.
+///
+/// Both are values, as a `Vec` is: a function returns the new list, and a second name for the old
+/// one does not change. While a list has one owner, `queue = deque.enqueue(queue, item)` adds in
+/// place.
 ///
 /// ## Example
 /// ```aic
-/// import std.deque;
+/// let mut waiting: Queue[String] = deque.new_queue();
+/// waiting = deque.enqueue(waiting, "Ada");
+/// waiting = deque.enqueue(waiting, "Lin");
+/// let (next, rest) = deque.dequeue(waiting);
+/// assert(next == Some("Ada"));
+/// assert_eq(deque.queue_len(rest), 1);
 /// ```
 module std.deque;
 
 import std.option;
 import std.vec;
 
-/// `Deque` is a `struct` in `std.deque`.
+/// A list with two ends. Each call at an end costs the same on average, whatever the length, when
+/// most of the items leave at one end. A program that takes items at both ends in turn, from a list
+/// that it filled at one end, can pay for the whole length several times.
 ///
-/// ## Example
-/// ```aic
-/// // Use `Deque` through `std.deque` APIs.
-/// ```
+/// `front` and `back` are the parts that the functions work with: do not change them.
 struct Deque[T] {
     front: Vec[T],
     back: Vec[T],
 }
 
-/// `Queue` is a `struct` in `std.deque`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Queue` through `std.deque` APIs.
-/// ```
+/// A list where the first item that came is the first that leaves. A call costs the same on
+/// average, whatever the length.
 struct Queue[T] {
     inner: Deque[T],
 }
 
-/// `new_deque` in `std.deque`.
+/// An empty deque.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `new_deque` with module-specific arguments.
+/// let numbers: Deque[Int] = deque.new_deque();
+/// assert_eq(deque.deque_len(numbers), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_deque[T]() -> Deque[T] {
     let front: Vec[T] = vec.new_vec();
     let back: Vec[T] = vec.new_vec();
@@ -51,34 +50,25 @@ fn new_deque[T]() -> Deque[T] {
     }
 }
 
-/// `deque_len` in `std.deque`.
+/// The number of items.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `deque_len` with module-specific arguments.
+/// let numbers = deque.push_back(deque.new_deque(), 7);
+/// assert_eq(deque.deque_len(numbers), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn deque_len[T](d: Deque[T]) -> Int {
     d.front.len + d.back.len
 }
 
-/// `push_front` in `std.deque`.
+/// The deque with `value` before all others.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `push_front` with module-specific arguments.
+/// let numbers = deque.push_front(deque.push_back(deque.new_deque(), 2), 1);
+/// let (first, _) = deque.pop_front(numbers);
+/// assert(first == Some(1));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn push_front[T](d: Deque[T], value: T) -> Deque[T] {
     Deque {
         front: aic_vec_push_intrinsic(d.front, value),
@@ -86,18 +76,14 @@ fn push_front[T](d: Deque[T], value: T) -> Deque[T] {
     }
 }
 
-/// `push_back` in `std.deque`.
+/// The deque with `value` after all others.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `push_back` with module-specific arguments.
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (last, _) = deque.pop_back(numbers);
+/// assert(last == Some(2));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn push_back[T](d: Deque[T], value: T) -> Deque[T] {
     Deque {
         front: d.front,
@@ -105,18 +91,15 @@ fn push_back[T](d: Deque[T], value: T) -> Deque[T] {
     }
 }
 
-/// `pop_front` in `std.deque`.
+/// The first item, and the deque without it. For an empty deque, `None` and the empty deque.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `pop_front` with module-specific arguments.
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (first, rest) = deque.pop_front(numbers);
+/// assert(first == Some(1));
+/// assert_eq(deque.deque_len(rest), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     if d.front.len > 0 {
         let idx = d.front.len - 1;
@@ -142,18 +125,15 @@ fn pop_front[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     }
 }
 
-/// `pop_back` in `std.deque`.
+/// The last item, and the deque without it. For an empty deque, `None` and the empty deque.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `pop_back` with module-specific arguments.
+/// let numbers = deque.push_back(deque.push_back(deque.new_deque(), 1), 2);
+/// let (last, rest) = deque.pop_back(numbers);
+/// assert(last == Some(2));
+/// assert_eq(deque.deque_len(rest), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     if d.back.len > 0 {
         let idx = d.back.len - 1;
@@ -179,54 +159,49 @@ fn pop_back[T](d: Deque[T]) -> (Option[T], Deque[T]) {
     }
 }
 
-/// `new_queue` in `std.deque`.
+/// An empty queue.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `new_queue` with module-specific arguments.
+/// let jobs: Queue[String] = deque.new_queue();
+/// assert_eq(deque.queue_len(jobs), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_queue[T]() -> Queue[T] {
     Queue {
         inner: new_deque(),
     }
 }
 
-/// `enqueue` in `std.deque`.
+/// The queue with `value` after all others.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `enqueue` with module-specific arguments.
+/// let jobs = deque.enqueue(deque.new_queue(), "print");
+/// assert_eq(deque.queue_len(jobs), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn enqueue[T](q: Queue[T], value: T) -> Queue[T] {
     Queue {
         inner: push_back(q.inner, value),
     }
 }
 
-/// `dequeue` in `std.deque`.
+/// The item that waits longest, and the queue without it. For an empty queue, `None` and the empty
+/// queue.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `dequeue` with module-specific arguments.
+/// let mut jobs = deque.enqueue(deque.enqueue(deque.new_queue(), "print"), "send");
+/// let mut done = "";
+/// loop {
+///     let (job, rest) = deque.dequeue(jobs);
+///     jobs = rest;
+///     match job {
+///         Some(name) => { done = f"{done}{name};"; },
+///         None => break,
+///     };
+/// };
+/// assert_eq(done, "print;send;");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn dequeue[T](q: Queue[T]) -> (Option[T], Queue[T]) {
     let (value, next_inner) = pop_front(q.inner);
     (
@@ -237,18 +212,13 @@ fn dequeue[T](q: Queue[T]) -> (Option[T], Queue[T]) {
     )
 }
 
-/// `queue_len` in `std.deque`.
+/// The number of items that wait.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.deque` and call `queue_len` with module-specific arguments.
+/// let jobs = deque.enqueue(deque.new_queue(), "print");
+/// assert_eq(deque.queue_len(jobs), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn queue_len[T](q: Queue[T]) -> Int {
     deque_len(q.inner)
 }

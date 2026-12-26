@@ -277,7 +277,9 @@ macro_rules! finished_modules {
 
 finished_modules! {
     bytes
+    char
     concurrent
+    deque
     env
     fs
     io
@@ -287,6 +289,8 @@ finished_modules! {
     math
     net
     option
+    path
+    range
     result
     set
     string

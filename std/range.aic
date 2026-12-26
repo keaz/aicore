@@ -1,18 +1,16 @@
-/// The `std.range` module provides the `Range[T]` value that range
-/// expressions build, iteration over integer ranges and range slicing.
+/// Ranges of numbers: `2..5` is 2, 3 and 4, and `2..=5` has 5 too. Programs use them in `for`
+/// loops, and to take a part of a text or a vector.
 ///
 /// ## Example
 /// ```aic
-/// import std.range;
-///
-/// fn demo() -> Int {
-///     let r = 2..=4;
-///     let mut total = 0;
-///     for i in r {
-///         total += i;
-///     }
-///     total
+/// import std.vec;
+/// let mut total = 0;
+/// for i in 2..=4 {
+///     total += i;
 /// }
+/// assert_eq(total, 9);
+/// let names = ["Ada", "Lin", "Sam"];
+/// assert(names[1..3] == ["Lin", "Sam"]);
 /// ```
 module std.range;
 
@@ -22,12 +20,13 @@ import std.option;
 import std.string;
 import std.vec;
 
-/// `Range` is the value of `start..end` (end excluded) and `start..=end`
-/// (end included).
+/// The value of `start..end` and `start..=end`. `inclusive` says whether `end` belongs to it.
 ///
 /// ## Example
 /// ```aic
-/// // `let r = 0..10;` builds `Range { start: 0, end: 10, inclusive: false }`.
+/// let r = 0..10;
+/// assert_eq(r.end, 10);
+/// assert(!r.inclusive);
 /// ```
 struct Range[T] {
     start: T,
@@ -35,18 +34,14 @@ struct Range[T] {
     inclusive: Bool,
 }
 
-/// `new_range` builds a `Range`; range expressions call it.
+/// The range from `start` to `end`. The compiler makes this call for `start..end` and
+/// `start..=end`, so write these.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `new_range` with module-specific arguments.
+/// let r = range.new_range(1, 3, true);
+/// assert_eq(range.range_len(r), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_range[T](start: T, end: T, inclusive: Bool) -> Range[T] {
     Range {
         start: start,
@@ -55,18 +50,14 @@ fn new_range[T](start: T, end: T, inclusive: Bool) -> Range[T] {
     }
 }
 
-/// `range_contains` reports whether `value` lies in the range.
+/// Whether `value` is in the range.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `range_contains` with module-specific arguments.
+/// assert(range.range_contains(1..10, 9));
+/// assert(!range.range_contains(1..10, 10));
+/// assert(range.range_contains(1..=10, 10));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn range_contains(r: Range[Int], value: Int) -> Bool {
     if r.inclusive {
         value >= r.start && value <= r.end
@@ -75,13 +66,11 @@ fn range_contains(r: Range[Int], value: Int) -> Bool {
     }
 }
 
-/// The number of values in the range, and 0 when it is empty. For a range with more values than
-/// the largest `Int` the result is the largest `Int`.
+/// The number of values in the range, and 0 when it is empty. For a range with more values than the
+/// largest `Int`, the result is the largest `Int`.
 ///
 /// ## Example
 /// ```aic
-/// import std.range;
-///
 /// assert_eq(range.range_len(2..5), 3);
 /// assert_eq(range.range_len(2..=5), 4);
 /// assert_eq(range.range_len(5..2), 0);
@@ -96,18 +85,13 @@ fn range_len(r: Range[Int]) -> Int {
     }
 }
 
-/// `range_is_empty` reports whether the range has no values.
+/// Whether the range has no values. A range whose end is below its start is empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `range_is_empty` with module-specific arguments.
+/// assert(range.range_is_empty(3..3));
+/// assert(!range.range_is_empty(3..=3));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn range_is_empty(r: Range[Int]) -> Bool {
     if r.inclusive {
         r.start > r.end
@@ -116,18 +100,14 @@ fn range_is_empty(r: Range[Int]) -> Bool {
     }
 }
 
-/// `range_next` yields the first value of the range and the rest of it.
+/// The first value of the range, and the rest of it. A `for` loop calls it for each step.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `range_next` with module-specific arguments.
+/// let step = range.range_next(4..6);
+/// assert(step.item == Some(4));
+/// assert_eq(range.range_len(step.iter), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn range_next(r: Range[Int]) -> IterStep[Int, Range[Int]] {
     if range_is_empty(r) {
         IterStep {
@@ -159,37 +139,21 @@ fn range_next(r: Range[Int]) -> IterStep[Int, Range[Int]] {
 impl Iterator[Range[Int]] {
     type Item = Int;
 
-    /// `next` in `std.range`: `for i in r` iterates an integer range.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.range` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The first number of the range, and the range of the others.
     fn next(self: Range[Int]) -> IterStep[Int, Range[Int]] {
         range_next(self)
     }
 }
 
-/// `slice_bounds` turns slice bounds into `(start, end)` with the end
-/// excluded, or `None` when they do not lie within `0..=len` in order.
-/// An absent `end` is `len`.
+/// The start and the end of a part of something with `len` items, with the end not included, or
+/// `None` when the part does not lie in it. Without `end`, the part goes to the end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_bounds` with module-specific arguments.
+/// assert(range.slice_bounds(5, 1, Some(3), true) == Some((1, 4)));
+/// assert(range.slice_bounds(5, 2, None, false) == Some((2, 5)));
+/// assert(range.slice_bounds(5, 2, Some(6), false) == None);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_bounds(len: Int, start: Int, end: Option[Int], inclusive: Bool) -> Option[(Int, Int)] {
     let stop = match end {
         Some(value) => if inclusive {
@@ -209,19 +173,16 @@ fn slice_bounds(len: Int, start: Int, end: Option[Int], inclusive: Bool) -> Opti
     }
 }
 
-/// `slice_vec` is the elements of `v` in the bounds, or `None` when they
-/// are out of range (`v[a..b]` panics instead).
+/// The items of `v` from `start` to `end`, or `None` when they are not all in it. `v[1..3]` gives
+/// the same, and panics in place of `None`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_vec` with module-specific arguments.
+/// import std.vec;
+/// let names = ["Ada", "Lin", "Sam"];
+/// assert(range.slice_vec(names, 1, None, false) == Some(["Lin", "Sam"]));
+/// assert(range.slice_vec(names, 1, Some(4), false) == None);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_vec[T](v: Vec[T], start: Int, end: Option[Int], inclusive: Bool) -> Option[Vec[T]] {
     match slice_bounds(vec.vec_len(v), start, end, inclusive) {
         Some(bounds) => Some(vec.slice(v, bounds.0, bounds.1)),
@@ -229,31 +190,27 @@ fn slice_vec[T](v: Vec[T], start: Int, end: Option[Int], inclusive: Bool) -> Opt
     }
 }
 
-/// `slice_vec_by` slices `v` with a `Range` value.
+/// The items of `v` in the range, or `None` when they are not all in it. `v[r]` gives the same, and
+/// panics in place of `None`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_vec_by` with module-specific arguments.
+/// import std.vec;
+/// let names = ["Ada", "Lin", "Sam"];
+/// assert(range.slice_vec_by(names, 0..2) == Some(["Ada", "Lin"]));
+/// assert(range.slice_vec_by(names, 0..4) == None);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_vec_by[T](v: Vec[T], r: Range[Int]) -> Option[Vec[T]] {
     slice_vec(v, r.start, Some(r.end), r.inclusive)
 }
 
-/// The characters of `s` in the bounds, or `None` when the bounds are not in the text. They count
-/// characters, as in `s[a..b]`, and an absent `end` is the end of the text.
+/// The characters of `s` from `start` to `end`, or `None` when they are not all in it. The numbers
+/// count characters, as in `s[1..3]`. Without `end`, the part goes to the end of the text.
 ///
 /// ## Example
 /// ```aic
-/// import std.range;
-///
-/// assert(range.slice_string("né", 1, None(), false) == Some("é"));
-/// assert(range.slice_string("né", 0, Some(3), false) == None());
+/// assert(range.slice_string("né", 1, None, false) == Some("é"));
+/// assert(range.slice_string("né", 0, Some(3), false) == None);
 /// ```
 fn slice_string(s: String, start: Int, end: Option[Int], inclusive: Bool) -> Option[String] {
     match slice_bounds(string.char_count(s), start, end, inclusive) {
@@ -262,35 +219,28 @@ fn slice_string(s: String, start: Int, end: Option[Int], inclusive: Bool) -> Opt
     }
 }
 
-/// `slice_string_by` slices `s` with a `Range` value.
+/// The characters of `s` in the range, or `None` when they are not all in it. The numbers count
+/// characters. `s[r]` gives the same, and panics in place of `None`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_string_by` with module-specific arguments.
+/// assert(range.slice_string_by("tea time", 0..3) == Some("tea"));
+/// assert(range.slice_string_by("tea", 0..4) == None);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_string_by(s: String, r: Range[Int]) -> Option[String] {
     slice_string(s, r.start, Some(r.end), r.inclusive)
 }
 
-/// `slice_bytes` is the bytes of `data` in the bounds, or `None` when they
-/// are out of range.
+/// The bytes of `data` from `start` to `end`, or `None` when they are not all in it. Without `end`,
+/// the part goes to the end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_bytes` with module-specific arguments.
+/// import std.bytes;
+/// let data = bytes.from_string("tea time");
+/// let Some(part) = range.slice_bytes(data, 4, None, false) else { panic("no part") };
+/// assert_eq(bytes.to_string_lossy(part), "time");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_bytes(data: Bytes, start: Int, end: Option[Int], inclusive: Bool) -> Option[Bytes] {
     match slice_bounds(bytes.byte_len(data), start, end, inclusive) {
         Some(bounds) => match bytes.byte_slice(data, bounds.0, bounds.1) {
@@ -301,18 +251,16 @@ fn slice_bytes(data: Bytes, start: Int, end: Option[Int], inclusive: Bool) -> Op
     }
 }
 
-/// `slice_bytes_by` slices `data` with a `Range` value.
+/// The bytes of `data` in the range, or `None` when they are not all in it. `data[r]` gives the
+/// same, and panics in place of `None`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_bytes_by` with module-specific arguments.
+/// import std.bytes;
+/// let data = bytes.from_string("tea time");
+/// let Some(part) = range.slice_bytes_by(data, 0..3) else { panic("no part") };
+/// assert_eq(bytes.to_string_lossy(part), "tea");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_bytes_by(data: Bytes, r: Range[Int]) -> Option[Bytes] {
     slice_bytes(data, r.start, Some(r.end), r.inclusive)
 }

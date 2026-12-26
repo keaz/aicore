@@ -1,220 +1,121 @@
-/// The `std.char` module provides standard-library `char` APIs.
+/// Single characters: what kind of character one is, its number in Unicode, and the way between a
+/// text and its characters.
+///
+/// A `Char` is one code point of Unicode, such as `'a'`, `'é'` or `'😀'`. What a reader sees as one
+/// character can be several of them: some emoji and letters with marks are.
 ///
 /// ## Example
 /// ```aic
-/// import std.char;
+/// import std.vec;
+/// let letters = char.chars("né!");
+/// assert(letters == ['n', 'é', '!']);
+/// assert_eq(char.from_chars(letters), "né!");
 /// ```
 module std.char;
 
 import std.option;
 import std.vec;
 
-/// `aic_char_is_digit_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_is_digit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_digit`.
 intrinsic fn aic_char_is_digit_intrinsic(c: Char) -> Bool;
 
-/// `aic_char_is_alpha_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_is_alpha_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_alpha`.
 intrinsic fn aic_char_is_alpha_intrinsic(c: Char) -> Bool;
 
-/// `aic_char_is_whitespace_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_is_whitespace_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_whitespace`.
 intrinsic fn aic_char_is_whitespace_intrinsic(c: Char) -> Bool;
 
-/// `aic_char_to_int_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_to_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `char_to_int`.
 intrinsic fn aic_char_to_int_intrinsic(c: Char) -> Int;
 
-/// `aic_char_int_to_char_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_int_to_char_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `int_to_char`.
 intrinsic fn aic_char_int_to_char_intrinsic(n: Int) -> Option[Char];
 
-/// `aic_char_chars_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_chars_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `chars`.
 intrinsic fn aic_char_chars_intrinsic(s: String) -> Vec[Char];
 
-/// `aic_char_from_chars_intrinsic` in `std.char`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.char` and call `aic_char_from_chars_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `from_chars`.
 intrinsic fn aic_char_from_chars_intrinsic(cs: Vec[Char]) -> String;
 
-/// `is_digit` in `std.char`.
+/// Whether `c` is one of the digits `0` to `9`. Digits of other scripts are not.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `is_digit` with module-specific arguments.
+/// assert(char.is_digit('7'));
+/// assert(!char.is_digit('x'));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_digit(c: Char) -> Bool {
     aic_char_is_digit_intrinsic(c)
 }
 
-/// `is_alpha` in `std.char`.
+/// Whether `c` is a letter from `a` to `z` or from `A` to `Z`. Other letters, such as `é`, are not.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `is_alpha` with module-specific arguments.
+/// assert(char.is_alpha('q'));
+/// assert(!char.is_alpha('é'));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_alpha(c: Char) -> Bool {
     aic_char_is_alpha_intrinsic(c)
 }
 
-/// `is_whitespace` in `std.char`.
+/// Whether `c` is a space, a tab, the end of a line, or another character of Unicode that makes a
+/// space, such as the no-break space.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `is_whitespace` with module-specific arguments.
+/// assert(char.is_whitespace('\t'));
+/// assert(!char.is_whitespace('_'));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_whitespace(c: Char) -> Bool {
     aic_char_is_whitespace_intrinsic(c)
 }
 
-/// `char_to_int` in `std.char`.
+/// The number of `c` in Unicode. `int_to_char` is the way back.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `char_to_int` with module-specific arguments.
+/// assert_eq(char.char_to_int('A'), 65);
+/// assert_eq(char.char_to_int('😀'), 128512);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn char_to_int(c: Char) -> Int {
     aic_char_to_int_intrinsic(c)
 }
 
-/// `int_to_char` in `std.char`.
+/// The character with the number `n` in Unicode. `None` for a number that no character can have:
+/// below 0, above 1,114,111, and from 55,296 to 57,343.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `int_to_char` with module-specific arguments.
+/// assert(char.int_to_char(65) == Some('A'));
+/// assert(char.int_to_char(-1) == None);
+/// assert(char.int_to_char(55_296) == None);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn int_to_char(n: Int) -> Option[Char] {
     aic_char_int_to_char_intrinsic(n)
 }
 
-/// `chars` in `std.char`.
+/// The characters of `s`, in their order. A byte that belongs to no character, as in a text that a
+/// function of `std.bytes` cut, gives `'\u{FFFD}'`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `chars` with module-specific arguments.
+/// import std.vec;
+/// let letters = char.chars("né");
+/// assert_eq(letters.len, 2);
+/// assert_eq(letters[1], 'é');
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn chars(s: String) -> Vec[Char] {
     aic_char_chars_intrinsic(s)
 }
 
-/// `from_chars` in `std.char`.
+/// The text of the characters, in their order. An empty vector gives an empty text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.char` and call `from_chars` with module-specific arguments.
+/// import std.vec;
+/// assert_eq(char.from_chars(['n', 'é']), "né");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_chars(cs: Vec[Char]) -> String {
     aic_char_from_chars_intrinsic(cs)
 }
