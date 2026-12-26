@@ -927,20 +927,7 @@ int64_t aic_rt_json_encode_int(int64_t value, char** out_ptr, int64_t* out_len) 
     if (out_len != NULL) {
         *out_len = 0;
     }
-    char buf[64];
-    int written = snprintf(buf, sizeof(buf), "%" PRId64, value);
-    if (written < 0) {
-        return 7;
-    }
-    char* out = aic_rt_copy_bytes(buf, (size_t)written);
-    if (out_ptr != NULL) {
-        *out_ptr = out;
-    } else {
-        free(out);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)written;
-    }
+    aic_rt_string_i128_to_string(value, 0, out_ptr, out_len);
     return 0;
 }
 

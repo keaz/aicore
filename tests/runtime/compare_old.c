@@ -82,9 +82,11 @@ static TestText test_random_text(TestKind kind, size_t len) {
 }
 
 #include "old_texts.c"
+#include "old_numbers.c"
 
 int main(void) {
     test_texts();
+    test_numbers();
     printf("the same\n");
     return 0;
 }
