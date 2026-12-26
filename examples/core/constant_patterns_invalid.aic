@@ -1,0 +1,51 @@
+module examples.core.constant_patterns_invalid;
+
+const LIMIT: Int = 10;
+
+const SAME: Int = 5 + 5;
+
+const SMALL: Int32 = 3;
+
+// Two constants with one value: the second arm is never reached (E1251).
+fn twice(n: Int) -> Int {
+    match n {
+        LIMIT => 1,
+        SAME => 2,
+        _ => 0,
+    }
+}
+
+// No arm for the values up to 9 and from 11 (E1290).
+fn missing(n: Int) -> Int {
+    match n {
+        LIMIT => 1,
+    }
+}
+
+// The constant is an `Int32` and the value an `Int` (E1394).
+fn other_type(n: Int) -> Int {
+    match n {
+        SMALL => 1,
+        _ => 0,
+    }
+}
+
+// No constant has this name (E1245). The message asks for `LIMIT`.
+fn wrong_name(n: Int) -> Int {
+    match n {
+        LIMTI => 1,
+        _ => 0,
+    }
+}
+
+// The range has no value (E1309).
+fn empty(n: Int) -> Int {
+    match n {
+        LIMIT..=3 => 1,
+        _ => 0,
+    }
+}
+
+fn main() -> Int {
+    0
+}

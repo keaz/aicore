@@ -457,13 +457,15 @@ pattern_atom       = pattern_atom_ns
                    | tuple_pattern
                    | "-" int | "-" float
                    | "-" int range_rest
-                   | "..=" ( int_bound | char ) ;
+                   | "..=" ( int_bound | char | path_pattern ) ;
 pattern_atom_ns    = "_" | int | float | char | string | "true" | "false"
                    | int range_rest
-                   | char ( ".." char? | "..=" char )
+                   | char ( ".." ( char | path_pattern )? | "..=" ( char | path_pattern ) )
+                   | path_pattern range_rest                     (* the path names a constant *)
+                   | path_pattern ( ".." | "..=" ) char
                    | ident "@" pattern_atom
                    | path_pattern ( struct_pattern_body | "(" pattern_list? ")" )? ;
-range_rest         = ".." int_bound? | "..=" int_bound ;
+range_rest         = ".." ( int_bound | path_pattern )? | "..=" ( int_bound | path_pattern ) ;
 int_bound          = "-"? int ;
 tuple_pattern      = "(" ")" | "(" pattern ")" | "(" pattern "," pattern_list? ")" ;
 pattern_list       = pattern ( "," pattern )* ","? ;

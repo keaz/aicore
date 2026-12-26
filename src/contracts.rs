@@ -2001,8 +2001,8 @@ fn clone_pattern(pattern: &ir::Pattern, alloc: &mut IdAlloc) -> ir::Pattern {
             end,
             inclusive,
         } => ir::PatternKind::Range {
-            start: *start,
-            end: *end,
+            start: start.clone(),
+            end: end.clone(),
             inclusive: *inclusive,
         },
         ir::PatternKind::Binding { name, pattern } => ir::PatternKind::Binding {

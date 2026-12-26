@@ -131,15 +131,14 @@ pub(crate) trait ChangeTypes {
         use ast::PatternKind::*;
         let span = pattern.span;
         match &mut pattern.kind {
-            Wildcard
-            | Var(_)
-            | Int(..)
-            | Bool(_)
-            | Char(_)
-            | String(_)
-            | Unit
-            | Float(_)
-            | Range { .. } => {}
+            Wildcard | Var(_) | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) => {}
+            Range { start, end, .. } => {
+                for bound in start.iter_mut().chain(end) {
+                    if let ast::RangeBound::Const { name, span } = bound {
+                        self.name(name, *span);
+                    }
+                }
+            }
             Or { patterns } => patterns.iter_mut().for_each(|it| self.pattern(it)),
             Variant { name, args } => {
                 self.name(name, span);

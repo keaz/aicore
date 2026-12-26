@@ -2066,7 +2066,7 @@ fn fitting_ways(way: &Way, pattern: &ir::Pattern, value: &Known) -> (Vec<Way>, V
                         outside.push(compared(&inside, op, value, &bound, false));
                         inside = compared(&inside, op, value, &bound, true);
                     }
-                    Some(RangeBound::Char(_)) => return both(),
+                    Some(RangeBound::Char(_) | RangeBound::Const { .. }) => return both(),
                 }
             }
             (vec![inside], outside)

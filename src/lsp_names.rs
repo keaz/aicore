@@ -1809,11 +1809,29 @@ impl<'a> Walk<'a> {
         );
     }
 
+    /// Whether `path` in a pattern names a constant of a module.
+    fn is_constant(&self, path: &str) -> bool {
+        let item = self.one_item(path, Group::Values);
+        item.is_some_and(|item| {
+            matches!(&self.items()[item], ast::Item::Function(func)
+                if ast::decode_internal_const(&func.name).is_some())
+        })
+    }
+
     fn pattern(&mut self, pattern: &ast::Pattern, expected: Option<usize>) {
         use ast::PatternKind::*;
         let span = pattern.span;
         match &pattern.kind {
-            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) | Range { .. } => {
+            Wildcard | Int(..) | Bool(_) | Char(_) | String(_) | Unit | Float(_) => {}
+            Range { start, end, .. } => {
+                for bound in start.iter().chain(end) {
+                    if let ast::RangeBound::Const { name, span } = bound {
+                        match name.contains("::") {
+                            true => self.member(name, span.start, None),
+                            false => self.named(name, span.start, Group::Values),
+                        }
+                    }
+                }
             }
             Var(name) => {
                 // The pattern of `for x in ..` has the place of the loop.
@@ -1833,6 +1851,16 @@ impl<'a> Walk<'a> {
             Variant { name, args } => {
                 if name.contains("::") {
                     self.member(name, span.start, None);
+                } else if args.is_empty() && self.is_constant(name) {
+                    // The type of the matched value decides between a variant and a
+                    // constant with one name.
+                    match (self.enums_with(name).is_empty(), expected) {
+                        (true, _) => self.named(name, span.start, Group::Values),
+                        (false, None) => {
+                            self.claim(Some(span.start), Meaning::Unclear(Unclear::Plain))
+                        }
+                        (false, _) => self.variant(name, span.start, expected),
+                    }
                 } else if name.contains('.')
                     || expected.is_none() && !self.items_named(name, Group::Types).is_empty()
                 {
@@ -3632,6 +3660,46 @@ mod tests {
                 "{mark}"
             );
         }
+    }
+
+    #[test]
+    fn a_rename_covers_constants_in_patterns() {
+        let project = Project::new(&[
+            (
+                "src/codes.aic",
+                "module codes;\n\
+                 const LIMIT: Int = 4;\n\
+                 pub struct Header { n: Int }\n\
+                 impl Header { pub const SIZE: Int = 12; }\n",
+            ),
+            (
+                "src/main.aic",
+                "module app.main;\n\
+                 import codes;\n\
+                 fn one(n: Int) -> Int { match n { LIMIT => 1, _ => 0 } }\n\
+                 fn two(n: Int) -> Int { match n { 0..codes.LIMIT => 1, LIMIT..=9 => 2, _ => 0 } }\n\
+                 fn three(n: Option[Int]) -> Int { match n { Some(codes.LIMIT | Header::SIZE) => 1, _ => 0 } }\n\
+                 fn four(n: Int) -> Int { match n { 5..Header::SIZE => 1, _ => 0 } }\n\
+                 fn main() -> Int { one(4) + two(4) + three(None) + four(1) }\n",
+            ),
+        ]);
+        assert_eq!(
+            project.changed_lines("src/codes.aic", "const ^LIMIT", "FRESH"),
+            [
+                "codes.aic: const FRESH: Int = 4;",
+                "main.aic: fn one(n: Int) -> Int { match n { FRESH => 1, _ => 0 } }",
+                "main.aic: fn two(n: Int) -> Int { match n { 0..codes.FRESH => 1, FRESH..=9 => 2, _ => 0 } }",
+                "main.aic: fn three(n: Option[Int]) -> Int { match n { Some(codes.FRESH | Header::SIZE) => 1, _ => 0 } }",
+            ]
+        );
+        assert_eq!(
+            project.changed_lines("src/codes.aic", "const ^SIZE", "FRESH"),
+            [
+                "codes.aic: impl Header { pub const FRESH: Int = 12; }",
+                "main.aic: fn three(n: Option[Int]) -> Int { match n { Some(codes.LIMIT | Header::FRESH) => 1, _ => 0 } }",
+                "main.aic: fn four(n: Int) -> Int { match n { 5..Header::FRESH => 1, _ => 0 } }",
+            ]
+        );
     }
 
     /// An effect is in effect sets and capability sets, also in those of `extern`

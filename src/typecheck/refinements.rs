@@ -419,7 +419,7 @@ impl Checker<'_> {
                 | ir::PatternKind::Char(_)
                 | ir::PatternKind::String(_)
                 | ir::PatternKind::Range { .. }
-        );
+        ) || self.is_constant_pattern(pattern, ty);
         is_value.then(|| self.refined_base(ty))?
     }
 

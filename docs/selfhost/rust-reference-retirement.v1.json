@@ -229,6 +229,7 @@
         "src/typecheck/branch_types.rs",
         "src/typecheck/capabilities.rs",
         "src/typecheck/change_effect.rs",
+        "src/typecheck/constant_patterns.rs",
         "src/typecheck/constants.rs",
         "src/typecheck/core_traits.rs",
         "src/typecheck/declarations.rs",

@@ -2574,6 +2574,13 @@ Verification: `tests/map_change_tests.rs`, catalog rows `E1378` and `E1379`, the
 - Not implied: a type parameter applied to a bounded type needs the bound itself (`fn wrap[U](x: U) -> Holder[U]` is `E1258`), as in Rust. Codegen is unchanged: it monomorphizes the concrete instances, which now satisfy the bounds. No new diagnostic codes; `E1258` messages for a struct or enum name it (`type 'Bool' does not satisfy trait bound 'T: Show' of struct 'Holder'`).
 - Tests: `typecheck::struct_enum_bound_tests` (the three issue programs; tuple structs and multi-bounds; arity-2 bound traits with no cascade; literals, tuple-struct and enum constructors, explicit variant type arguments, nested literals; written types in parameters, returns, `Option`, tuples, `Fn`, fields, payloads, aliases, `let`, closures and `impl` headers; one report for an annotated literal; satisfied bounds; type parameters satisfying bounds through inline, `where`, struct, `impl` method and trait bounds; unbounded or differently bounded parameters; bounded parameters passed to bounded functions; no `E1258` after `E1228`/`E1250`), `tests/check_build_parity_tests.rs` (`bounded_struct_and_enum_parameters_agree_between_check_and_build`), `tests/execution_tests.rs` (`exec_bounded_struct_and_enum_parameters_run`). Examples: `examples/core/bounded_type_parameters.aic` (runs, prints 42) and `examples/core/bounded_type_parameters_invalid.aic` (`E1258` only).
 
+## Constants as Patterns (#569)
+
+- Parser: a bare name with a capital letter and each path stay `PatternKind::Variant` without arguments. A path before or after `..`/`..=` is `ast::RangeBound::Const { name, span }` (`parse_pattern_path`).
+- Names: `type_names::constant_in_pattern` gives a constant the separate name that it has when two modules declare one. Variables hide no constant in a pattern.
+- Checker: `src/typecheck/constant_patterns.rs`. The values of constants are known only after all bodies are checked (`evaluate_compile_time_values`), so the check has two steps. `check_constant_pattern` and `check_constant_bounds` check the type and note the constant. `check_match_later` notes a `match` with a constant in an arm. `finish_constant_patterns` then puts a literal for each constant into `pattern_rewrites` and compares the arms with these literals (`E1251`, `E1290` and the others). A `match` without a constant has only the first step, as before.
+- Later passes and code generation see only literals. A `Const` bound that reaches code generation is an error of the compiler.
+- Tests: `tests/constant_pattern_tests.rs`. Examples: `examples/core/constant_patterns.aic` and `examples/core/constant_patterns_invalid.aic`.
 
 ## Validation Inventory
 

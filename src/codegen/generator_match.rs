@@ -486,11 +486,16 @@ impl<'a> Generator<'a> {
                 } else {
                     return self.pattern_type_error(pattern, "integer or char", &value.ty);
                 };
+                let is_constant = |bound: &&RangeBound| matches!(bound, RangeBound::Const { .. });
+                if start.iter().chain(end).any(|bound| is_constant(&bound)) {
+                    // The checker puts the value of each constant here.
+                    return self.pattern_type_error(pattern, "constant", &value.ty);
+                }
                 let repr = value.repr.clone().unwrap_or_else(|| "0".to_string());
                 let ty = llvm_type(&value.ty);
                 let bound_text = |bound: &RangeBound| match bound {
-                    RangeBound::Int(v) => v.to_string(),
                     RangeBound::Char(c) => u32::from(*c).to_string(),
+                    bound => bound.render(),
                 };
                 let prefix = if signed { "s" } else { "u" };
                 let mut checks = Vec::new();

@@ -24,6 +24,7 @@ pattern_atom    = "_"
                | "(" pattern ")"                    (* grouping *)
                | tuple_pattern
                | variant_pattern
+               | constant                           (* `LIMIT`, `codes.LIMIT`, `Header::SIZE` *)
                | struct_pattern ;
 
 literal_pattern = "-"? int | "-"? float | char | string ;
@@ -31,12 +32,13 @@ range_pattern   = range_bound "..=" range_bound    (* both ends included *)
                | range_bound ".." range_bound      (* end excluded *)
                | range_bound ".."                  (* from a value up *)
                | "..=" range_bound ;               (* up to a value *)
-range_bound     = "-"? int | char ;
+range_bound     = "-"? int | char | constant ;
 
 tuple_pattern   = "(" pattern ("," pattern)+ ","? ")" ;
 variant_pattern = variant_path "(" pattern ("," pattern)* ","? ")"
                | variant_path ;
 variant_path    = (ident ".")* ident ("::" ident)? ;   (* `Red`, `Color::Red`, `a.util.Color::Red` *)
+constant        = variant_path ;   (* alone, it starts with a capital letter *)
 struct_pattern  = variant_path "{" (field_pattern ("," field_pattern)* ","?)? (".." ","?)? "}" ;
 field_pattern   = ident (":" pattern)? ;   (* `x` alone binds the field to `x` *)
 ```
@@ -89,7 +91,7 @@ fn main() -> Int {
 - Types with finitely many values: `Bool`, `()`, `Option[T]`, `Result[T, E]`, declared enums, tuples and structs of such types.
 - An enum without variants (`enum Never { }`) has no values. `match never { }` without arms is complete, has any type that the context needs, and is the only `match` that can have no arms. In all other places such a value is matched by `_` or a name, so a `match` on a `Result[Int, Never]` needs an `Err` arm: `Err(never) => match never { }`. See [`enum_without_variants.aic`](../../examples/core/enum_without_variants.aic).
 - Integer and `Char` patterns are value ranges over the type's values: a literal (`5`, `-3`, `'a'`) is a one-value range, and `lo..=hi`, `lo..hi`, `lo..` and `..=hi` cover the values between their bounds. Arms are split at every range boundary, so ranges that together cover the type are exhaustive (`0..=127 | 128..=255` for `UInt8`, `..=-1`, `0`, `1..` for any signed type, `'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` for `Char`), an arm inside earlier ranges is unreachable, and a missing value is reported as the uncovered range (`101..=199`; adjacent gaps are merged).
-- Range pattern rules: bounds are integer literals (an optional `-`) or char literals, both of the same kind (`E1310` otherwise, also for `..hi` without `=`, for `..=` without an end, and for float bounds). An integer range needs an integer scrutinee (`E1234`) and a char range needs a `Char` scrutinee (`E1245`). Each bound must fit the scrutinee type (`E1234`), over the type's whole range (`9223372036854775808..=18446744073709551615` on a `UInt64`, `-9223372036854775808` on an `Int`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
+- Range pattern rules: bounds are integer literals (an optional `-`), char literals or [constants](#constants-as-patterns), both of the same kind (`E1310` otherwise, also for `..hi` without `=`, for `..=` without an end, and for float bounds). An integer range needs an integer scrutinee (`E1234`) and a char range needs a `Char` scrutinee (`E1245`). Each bound must fit the scrutinee type (`E1234`), over the type's whole range (`9223372036854775808..=18446744073709551615` on a `UInt64`, `-9223372036854775808` on an `Int`), and a range must contain a value (`E1309` for `5..=1` or `3..3`). Ranges over floats are not supported.
 - Float literal patterns (`0.0`, `-1.5`) compare with `==` against `Float32`/`Float64` values (`E1245` for other scrutinees); NaN matches no literal. Floats are covered only by a `_` or binding arm.
 - `name @ pattern` binds the whole matched value to `name` and also matches `pattern`, whose own bindings apply too: `x @ 1..=9 => x`, `whole @ Some(_) => whole`. In a plain `let`, `let pair @ (a, b) = expr;` binds `pair`, `a` and `b`.
 - Types with infinitely many values and no ranges (`String`, floats, generic parameters) are covered only by a `_` or binding arm.
@@ -145,9 +147,9 @@ fn main() -> Int {
 - Tuple patterns destructure by position and use the same comma-based shape as tuple literals. A pattern with more or fewer parts than the tuple is `E1242`, also in `let`.
 - Variant disambiguation at parse time:
   - identifier with payload syntax `Name(...)` is variant pattern
-  - bare uppercase identifier is treated as zero-arg variant pattern, also on a scrutinee that is not an enum (`X` on an `Int` is `E1245`)
+  - bare uppercase identifier is a variant without a payload or a constant, and never a new variable. An unknown name is an error (`E1245`), which names a constant with a similar name.
   - bare lowercase identifier is treated as variable-binding pattern
-  - a qualified path `Enum::Variant` (or `Option::Some`, `Result::Err`) is always a variant pattern; the enum must be the scrutinee's type (`E1245`)
+  - a qualified path is a variant (`Enum::Variant`, `Option::Some`, `Result::Err`) or a constant (`codes.LIMIT`, `Header::SIZE`). The enum of a variant must be the scrutinee's type (`E1245`).
 - Code generation lowers every pattern the checker accepts, so `aic check` and `aic build` agree on the patterns of a match. Arm bodies agree too: an arm such as `None` or `Err(e)` that fixes only part of its type takes the type of the whole `match`, also when it is the tail of a block (`Some(t) => { let n = t.name; Some(Thing { name: n }) }`). A `let` without a type annotation needs no annotation for this.
 - Pattern lowering details:
   - integer literals of every width and char literals compare with `icmp`; strings compare by content
@@ -155,3 +157,34 @@ fn main() -> Int {
   - or-patterns, bindings at any depth, and guards are supported everywhere; a guard that fails falls through to the next arm
   - arms are tried in order; matches whose arms are all flat (bindings, wildcards, `true`/`false`, variants with a binding or wildcard payload) use a single tag switch
   - the checker proves exhaustiveness, so no arm matching is unreachable; if it ever happened at run time the program panics with `match_failure`
+
+## Constants as Patterns
+
+A constant stands for its value in a pattern, alone or at the ends of a range:
+
+```aic
+const FOUND: Int = 200;
+const FIRST_ERROR: Int = 400;
+const LAST_ERROR: Int = FIRST_ERROR + 199;
+
+fn name_of(status: Int) -> String {
+    match status {
+        FOUND => "found",
+        FIRST_ERROR..=LAST_ERROR => "error",
+        _ => "other",
+    }
+}
+
+fn main() -> Int {
+    if name_of(503) == "error" { 0 } else { 1 }
+}
+```
+
+- **Which name is a constant.** A name alone that starts with a capital letter, and each path: `LIMIT`, `codes.LIMIT` for a module, `Header::SIZE` for a type. A variant of the matched type with the same name goes first. A name alone that starts with a small letter is always a new variable, which matches every value. When a constant has the same name, `aic check` warns (`E1393`).
+- **At the end of a range** there is no new variable, so a constant with a small letter works there too.
+- **Which constants.** The type is an integer type, `Bool`, `Char` or `String`, and it is the type of the matched value. A constant does not widen: an `Int32` constant for an `Int` is `E1394`, and the fix compares the values in a guard. For a [refinement type](./types.md), the constant has this type or the one of the values inside. A float has no constant pattern, and a value with parts has none.
+- **The value** counts for the check, as if the pattern had the literal: a missing value (`E1246`, `E1290`), an arm that is never reached (`E1251`, also for two constants with one value) and a range without a value (`E1309`).
+- **Visibility** has the usual rules: a private constant of a type is `E2102`.
+- **A type parameter.** `T::SIZE` is no pattern, because its value is another one for each type. Compare it in a guard: `n if n == T::SIZE => ..`.
+
+[`constant_patterns.aic`](../../examples/core/constant_patterns.aic) is a runnable program, and [`constant_patterns_invalid.aic`](../../examples/core/constant_patterns_invalid.aic) shows the errors.

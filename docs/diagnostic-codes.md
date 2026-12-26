@@ -127,6 +127,8 @@ Recent core-language additions:
 - `E1308`: a loop label that an enclosing loop already uses.
 - `E1309`: a range pattern that matches no value (`5..=1`, `3..3`).
 - `E1310` (parser): a malformed range pattern or range expression (`..5` in a pattern, `..=` without an end, mixed int/char bounds, float bounds).
+- `E1393` (warning): a new variable in a pattern has the name of a constant (`limit => ..` next to `const limit`).
+- `E1394`: a constant that cannot be the pattern: another type than the matched value, a float or a value with parts, a value that depends on a type parameter, or an unknown name at the end of a range.
 - `E1311`: a range used as a value without both bounds (`2..`), or with bounds that are not integers or chars, as a value or in a `for` loop head (`for x in 0.5..2.5`).
 - Tuple and unit structs reuse existing codes: `E1213` (wrong number of values in `Meters(..)`, or `Origin()`), `E1242` (wrong number of sub-patterns), `E1226` (field type mismatch).
 - `E1312`: explicit type arguments (`f::[T](..)`) that do not fit the callee: wrong count, a non-generic callee, a trait-bound or built-in method, an empty list, or no call arguments after them.
@@ -369,7 +371,7 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1307` | `break`/`continue` label names no enclosing loop. | Label a surrounding loop or remove the label. |
 | `E1308` | Loop label already used by an enclosing loop. | Give the inner loop a different label. |
 | `E1309` | Range pattern matches no value. | Write the lower bound first; `a..b` excludes `b`. |
-| `E1310` | Malformed range pattern or range expression. | Use `lo..=hi`, `lo..hi`, `lo..` or `..=hi` with integer or char bounds. |
+| `E1310` | Malformed range pattern or range expression. | Use `lo..=hi`, `lo..hi`, `lo..` or `..=hi` with integer or char bounds, or constants of these types. |
 | `E1311` | Open range used as a value, or range bounds that are not integers or chars (also in a `for` loop head). | Give both bounds (`a..b`); use open ranges only as slice indexes; count integers or chars. |
 | `E1312` | Explicit type arguments do not fit the callee. | Give one type per generic parameter, in order, directly before the call's arguments. |
 | `E1305` | Lossy or non-numeric `as`, or an unavailable conversion method. | Use `checked_to_*` (Option), `saturating_to_*` or `wrapping_to_*` for integers, `to_f32` / `to_f64` for floats. |
@@ -438,6 +440,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1384` | A value can get or lose an owner in a `#[no_rc]` function. | Let the caller keep the value and only read it, or move it on. Remove `#[no_rc]` when a value has to end here. |
 | `E1385` | A promise about costs is not proven. | Do the work that the compiler does not see outside of the function: a C function, a file, a function value from other code. For the warning, call the function in a `#[test]`. |
 | `E1386` | A promise about costs is in a wrong place, has arguments, or is there twice. | Write it once before a function or method with a body: `#[no_alloc]`. |
+| `E1393` | A new variable in a pattern has the name of a constant (warning). | Compare in a guard, `value if value == limit`, or write the name of the constant with capital letters. |
+| `E1394` | A constant cannot be the pattern. | Use a constant of the type of the matched value, or compare in a guard: `value if value == LIMIT`. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Nothing reads or assigns a variable, a parameter or a name in a pattern. | Prefix with `_` to mark intentional non-use, or remove the binding. |

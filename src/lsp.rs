@@ -2155,7 +2155,21 @@ fn collect_pattern_semantic_tokens(
             );
             collect_pattern_semantic_tokens(tokens, source, inner);
         }
-        ast::PatternKind::Float(_) | ast::PatternKind::Range { .. } => {}
+        ast::PatternKind::Range { start, end, .. } => {
+            for bound in start.iter().chain(end) {
+                if let ast::RangeBound::Const { name, span } = bound {
+                    push_named_semantic_token(
+                        tokens,
+                        source,
+                        name,
+                        *span,
+                        TOKEN_VARIABLE,
+                        MOD_READONLY,
+                    );
+                }
+            }
+        }
+        ast::PatternKind::Float(_) => {}
         ast::PatternKind::Wildcard
         | ast::PatternKind::Int(..)
         | ast::PatternKind::Char(_)

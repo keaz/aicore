@@ -205,6 +205,7 @@ STD_AND_CLI_TESTS := \
 	function_effects_tests \
 	map_change_tests \
 	associated_items_tests \
+	constant_pattern_tests \
 	associated_types_tests \
 	iterator_protocol_tests \
 	trait_contract_tests \

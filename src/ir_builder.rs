@@ -963,8 +963,8 @@ impl Builder {
                 end,
                 inclusive,
             } => ir::PatternKind::Range {
-                start: *start,
-                end: *end,
+                start: start.clone(),
+                end: end.clone(),
                 inclusive: *inclusive,
             },
             ast::PatternKind::Binding { name, pattern } => ir::PatternKind::Binding {

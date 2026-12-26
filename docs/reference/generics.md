@@ -342,7 +342,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - **The value** has the rules of a [module constant](./types.md): literals, operators, other constants, and tuple structs and newtypes of them (`E1287`, `E1288`), computed by `aic check` (`E1317` for an overflow, a division by zero or a false `invariant`). It can use the constants of `Self`, of the type parameters of the block, of other types and of the module. A module constant, a field default and a contract can use the constants of a type.
 - **An open type.** The value in an `impl` with type parameters is known once they are. `aic check` computes it for each type that the program writes out, as in `Packet::SIZE::[Pair[Header, Header]]`. When only a generic function knows the type, an overflow is a panic at run time, never a wrong number.
 - **Cycles.** Constants that need each other are `E1347`, also when one of them is a default value, or when the way goes through a block for other types. The message shows the way: `Body::SIZE -> Body::HALF -> Body::SIZE`.
-- A constant is no pattern in a `match` (`E1245`). Compare it in a guard: `n if n == Header::SIZE => ..`.
+- `Header::SIZE` is a [pattern](./pattern-matching.md#constants-as-patterns) in a `match`. `T::SIZE` is none (`E1245`), because its value is another one for each type. Compare it in a guard: `n if n == T::SIZE => ..`.
 - A trait with a constant, or with a function without `self`, cannot be `dyn` (`E1370`): the value of a `dyn` type does not say which one is meant.
 
 ### Paths by a type

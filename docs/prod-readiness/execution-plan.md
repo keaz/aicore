@@ -821,6 +821,11 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 - **6.17** The user chose a buffer. The documentation of `std.fs` says this before the first release.
 - **6.10** The user accepted the policy for language versions on 2026-12-26.
 
+- **6.6** Done. A constant with an integer type, `Bool`, `Char` or `String` is a pattern, alone, at the ends of a range, and with the path of a module or a type. [Pattern matching](../reference/pattern-matching.md#constants-as-patterns) has the rules.
+  - *Checks:* the values of the constants count for missing arms, for arms that are never reached and for empty ranges. The checker compares the arms of such a `match` after it knows all constants (`src/typecheck/constant_patterns.rs`).
+  - *Decisions:* the first letter decides, as before: a name alone with a small letter is a new variable, and a name with a capital letter never is one. So a misspelled constant is an error with the right name, and not a warning. The type of the matched value decides between a constant and a variant of the same name. `T::SIZE` is no pattern, because its value is another one for each type.
+  - Codes `E1393` and `E1394`. Examples `examples/core/constant_patterns.aic` (prints 42 last) and `examples/core/constant_patterns_invalid.aic`.
+
 ## Wave 7: Programs that cannot stop
 
 Goal: a package can say that no overflow, no bad index and no broken contract stops it, and the compiler proves this in each build. It starts after the first release (2.8). It only adds something, so it does not block version 1.0 and can run next to Wave 6. The measurements and the design are in [the proposal](compile-time-proofs-proposal.md). The numbers there come from a trial compiler.
@@ -876,7 +881,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1382`-`E1386` | [#579] (2.27): `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` |
 | `E1387`-`E1389` | [#583] (6.14): `#[allocation_limit(N)]` |
 | `E1390`-`E1392` | [#613] (7.7): `#[no_panic]` |
-| `E1393`-`E1399` | unassigned |
+| `E1393`-`E1394` | [#569] (6.6): constants as patterns |
+| `E1395`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |

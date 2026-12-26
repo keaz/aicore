@@ -6708,6 +6708,27 @@ impl<'a> Parser<'a> {
         Some(Pattern { kind, span })
     }
 
+    /// The name in a pattern whose first word is the current token, with the module in
+    /// front of it and what follows after `::`.
+    fn parse_pattern_path(&mut self) -> Option<(String, Span)> {
+        let token = self.current().clone();
+        let TokenKind::Ident(mut name) = token.kind else {
+            return None;
+        };
+        self.bump();
+        // `Enum::Variant` paths name a variant of that enum.
+        let mut end = self.parse_module_path(&mut name, token.span.end)?;
+        while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
+            self.bump();
+            let (segment, segment_span) =
+                self.expect_ident("E1088", "expected path segment after '::'")?;
+            name.push_str("::");
+            name.push_str(&segment);
+            end = segment_span.end;
+        }
+        Some((name, Span::new(token.span.start, end)))
+    }
+
     /// The bound a literal pattern gives a range pattern.
     fn range_bound(&mut self, literal: &Pattern) -> Option<RangeBound> {
         match &literal.kind {
@@ -6716,7 +6737,7 @@ impl<'a> Parser<'a> {
             _ => {
                 self.diagnostics.push(Diagnostic::error(
                     "E1310",
-                    "range pattern bounds must be integer or char literals",
+                    "range pattern bounds must be integer or char literals, or constants",
                     self.file,
                     literal.span,
                 ));
@@ -6726,7 +6747,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The rest of a range pattern at `..` / `..=`: `lo..=hi`, `lo..hi`,
-    /// `lo..` or `..=hi`.
+    /// `lo..` or `..=hi`. The type checker compares the kinds of constants.
     fn parse_range_pattern_rest(
         &mut self,
         start: usize,
@@ -6743,7 +6764,10 @@ impl<'a> Parser<'a> {
                 self.peek(1).map(|token| &token.kind),
                 Some(TokenKind::Int(_) | TokenKind::Float(_))
             ));
-        let upper = if has_upper {
+        let upper = if self.at_kind(|k| matches!(k, TokenKind::Ident(_))) {
+            let (name, span) = self.parse_pattern_path()?;
+            Some(RangeBound::Const { name, span })
+        } else if has_upper {
             let literal = self.parse_literal_pattern()?;
             Some(self.range_bound(&literal)?)
         } else {
@@ -6916,21 +6940,18 @@ impl<'a> Parser<'a> {
                     span,
                 })
             }
-            TokenKind::Ident(name) => {
-                self.bump();
-                // `Enum::Variant` paths name a variant of that enum.
-                let mut name = name;
-                let mut name_end = self.parse_module_path(&mut name, token.span.end)?;
-                while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
-                    self.bump();
-                    let (segment, segment_span) =
-                        self.expect_ident("E1088", "expected path segment after '::'")?;
-                    name.push_str("::");
-                    name.push_str(&segment);
-                    name_end = segment_span.end;
-                }
+            TokenKind::Ident(_) => {
+                let (name, name_span) = self.parse_pattern_path()?;
                 let qualified = name.contains("::") || name.contains('.');
-                let name_span = Span::new(token.span.start, name_end);
+                if self.at_kind(|k| matches!(k, TokenKind::DotDot | TokenKind::DotDotEq)) {
+                    // No variable can be a bound, so each name is a constant.
+                    let start = name_span.start;
+                    let lower = RangeBound::Const {
+                        name,
+                        span: name_span,
+                    };
+                    return self.parse_range_pattern_rest(start, Some(lower));
+                }
                 if self.at_kind(|k| matches!(k, TokenKind::LBrace)) {
                     let start = name_span.start;
                     self.bump();

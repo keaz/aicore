@@ -1069,12 +1069,12 @@ impl<'p, 'c> Run<'p, 'c> {
                 let is_after = match start {
                     None => true,
                     Some(RangeBound::Int(start)) => start <= value,
-                    Some(RangeBound::Char(_)) => return Err(Stop::Unknown),
+                    Some(_) => return Err(Stop::Unknown),
                 };
                 let is_before = match end {
                     None => true,
                     Some(RangeBound::Int(end)) => value < end || (*inclusive && value == end),
-                    Some(RangeBound::Char(_)) => return Err(Stop::Unknown),
+                    Some(_) => return Err(Stop::Unknown),
                 };
                 Ok(is_after && is_before)
             }
