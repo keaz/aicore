@@ -589,6 +589,18 @@ fn a_workspace_and_a_folder_in_a_repository_work() {
     );
 }
 
+/// Runs the job for the packages of `list`.
+fn run_job(list: &Path) -> Output {
+    let mut command = Command::new("python3");
+    command
+        .args(["scripts/ci/packages.py", "--aic", aic(), "--list"])
+        .arg(list)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("AIC_TEST_NO_REAL_IO");
+    without_settings(&mut command);
+    command.output().expect("run the job")
+}
+
 #[test]
 fn the_job_for_the_packages_names_a_broken_one() {
     let place = Place::new();
@@ -603,17 +615,7 @@ fn the_job_for_the_packages_names_a_broken_one() {
         "list",
         &[("packages.txt", &list), ("empty.txt", "# none\n")],
     );
-    let run = |name: &str| {
-        let mut command = Command::new("python3");
-        command
-            .arg("scripts/ci/packages.py")
-            .args(["--aic", aic(), "--list"]);
-        command
-            .arg(list.join(name))
-            .current_dir(env!("CARGO_MANIFEST_DIR"));
-        without_settings(&mut command);
-        command.output().expect("run the job")
-    };
+    let run = |name: &str| run_job(&list.join(name));
     let output = run("packages.txt");
     let shown = text(&output);
     assert_eq!(output.status.code(), Some(1), "{shown}");
@@ -628,4 +630,45 @@ fn the_job_for_the_packages_names_a_broken_one() {
     );
     let output = run("empty.txt");
     assert!(output.status.success() && text(&output).contains("nothing was built"));
+}
+
+/// `aic test` refuses sockets, so the line of a package whose tests need them says so.
+#[test]
+fn the_job_for_the_packages_uses_the_settings_of_a_package() {
+    let place = Place::new();
+    let test = "module socket_test;
+
+import std.net;
+import std.testing;
+
+#[test]
+fn a_socket_opens() -> () effects { net, panic } capabilities { net } {
+    assert(tcp_listen(\"127.0.0.1:0\").is_ok());
+}
+";
+    place.package("server", "1", "", "v0.0.1");
+    let (server, _) = place.commit("server", &[("tests/socket_test.aic", test)], "v0.1.0");
+    let list = place.write(
+        "list",
+        &[
+            (
+                "packages.txt",
+                &format!("server {server} AIC_TEST_NO_REAL_IO=0\nother {server}\n"),
+            ),
+            ("wrong.txt", &format!("server {server} PATH=/tmp\n")),
+        ],
+    );
+    let shown = text(&run_job(&list.join("packages.txt")));
+    assert!(shown.contains("ok      server v0.1.0"), "{shown}");
+    assert!(
+        shown.contains("BROKEN  other v0.1.0: aic test: exit code 1"),
+        "{shown}"
+    );
+    let output = run_job(&list.join("wrong.txt"));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output).contains("is not `name address AIC_NAME=value ..`"),
+        "{}",
+        text(&output)
+    );
 }

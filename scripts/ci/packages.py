@@ -10,6 +10,10 @@ So this script gets the newest version of each package and runs what its author
 runs: `aic check` and `aic test`, and `aic build` for its examples. It goes on
 after a broken package, and its last line names all of them.
 
+It does not run the `ci.sh` of a package. That script also checks the format, and
+after a change of `aic fmt` no package can pass with the old and the new compiler.
+What the tests of a package need is in its line of the list.
+
 It needs the network for the addresses of the list, so `make ci` does not run
 it. `.github/workflows/packages.yml` does.
 """
@@ -23,27 +27,37 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import example_programs as examples
 
 LIST = Path(__file__).with_name("packages.txt")
+SETTING = re.compile(r"(AIC_[A-Z0-9_]+)=(\S*)")
 VERSION = re.compile(r"refs/tags/(v?(\d+)\.(\d+)\.(\d+))$")
 TIME_LIMIT = 600  # seconds for one command
+
+
+class Package(NamedTuple):
+    name: str
+    address: str
+    settings: dict[str, str]
 
 
 class Broken(Exception):
     """A package does not work. The text says what failed."""
 
 
-def read_list(file: Path) -> list[tuple[str, str]]:
+def read_list(file: Path) -> list[Package]:
     packages = []
     for line in file.read_text(encoding="utf-8").splitlines():
         words = line.split("#")[0].split()
         if not words:
             continue
-        if len(words) != 2 or any(word.startswith("-") for word in words):
-            raise SystemExit(f"{file}: `{line}` is not `name address`")
-        packages.append((words[0], words[1]))
+        settings = [SETTING.fullmatch(word) for word in words[2:]]
+        if len(words) < 2 or None in settings or any(word.startswith("-") for word in words):
+            raise SystemExit(f"{file}: `{line}` is not `name address AIC_NAME=value ..`")
+        settings = dict(setting.groups() for setting in settings)
+        packages.append(Package(words[0], words[1], settings))
     return packages
 
 
@@ -124,13 +138,13 @@ def main() -> int:
             GIT_TERMINAL_PROMPT="0",
         )
         broken = []
-        for number, (name, address) in enumerate(packages):
+        for number, (name, address, settings) in enumerate(packages):
             folder = Path(scratch) / str(number)
             folder.mkdir()
             version = "no version"
             try:
                 version = newest_version(address, env)
-                check(aic, address, version, folder, env)
+                check(aic, address, version, folder, env | settings)
                 print(f"ok      {name} {version}", flush=True)
             except Broken as error:
                 broken.append(name)

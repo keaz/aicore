@@ -354,6 +354,14 @@ make packages-check
 
 The workflow `Packages` runs it each night, and the release workflow runs it before it builds a release. To add a package, add a line with its name and its address.
 
+`aic test` refuses real files, sockets and processes. A package whose tests use them sets `AIC_TEST_NO_REAL_IO=0` in its own checks, and its line in the list has to say the same:
+
+```text
+http https://github.com/example/http AIC_TEST_NO_REAL_IO=0
+```
+
+The script does not run the script for the checks of a package itself, because that one also checks the format. After a change of `aic fmt`, no package can pass with the old and the new compiler.
+
 ## Recommended Flow
 
 1. Update dependencies in `aic.toml`.
