@@ -3624,17 +3624,17 @@ int main(void) {
     static const uint64_t iterations[] = {1, 2, 3, 50};
     static const size_t keys[] = {1, 31, 32, 33, 100};
     unsigned char password[200], salt[128], key[100], digest[32];
-    AicRtSha256Ctx all;
-    aic_rt_sha256_init(&all);
+    AicRtSha256 all;
+    aic_rt_sha256_start(&all);
     for (int p = 0; p < 6; ++p) for (int s = 0; s < 8; ++s)
         for (int i = 0; i < 4; ++i) for (int k = 0; k < 5; ++k) {
             fill(password, passwords[p]);
             fill(salt, salts[s]);
             if (!aic_rt_crypto_pbkdf2_sha256_bytes(
                     password, passwords[p], salt, salts[s], iterations[i], keys[k], key)) return 2;
-            aic_rt_sha256_update(&all, key, keys[k]);
+            aic_rt_sha256_add(&all, key, keys[k]);
         }
-    aic_rt_sha256_final(&all, digest);
+    aic_rt_sha256_finish(&all, digest);
     for (int i = 0; i < 32; ++i) printf("%02x", digest[i]);
     return 0;
 }
@@ -3649,6 +3649,87 @@ int main(void) {
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             "2daf5f9a9de159c399904c45d287be8ecafb9d4e6fb3e3f6ac147fa63502f65a",
+            "{define}"
+        );
+    }
+}
+
+#[test]
+fn md5_and_sha256_have_the_published_results_for_each_length() {
+    // The texts are those of RFC 1321 and of the examples for FIPS 180-4. The last line is
+    // the SHA-256 of all digests that `hashlib` of Python gives for the lengths 0 to 130.
+    const HARNESS: &str = r#"#include "runtime.c"
+static void show(const char* text, size_t len) {
+    char* hex = NULL;
+    int64_t hex_len = 0;
+    aic_rt_crypto_md5(text, (int64_t)len, (int64_t)len, &hex, &hex_len);
+    printf("%s ", hex);
+    free(hex);
+    aic_rt_crypto_sha256(text, (int64_t)len, (int64_t)len, &hex, &hex_len);
+    printf("%s\n", hex);
+    free(hex);
+}
+int main(void) {
+    static const char* const texts[] = {
+        "", "a", "abc", "message digest", "abcdefghijklmnopqrstuvwxyz",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+        "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+    };
+    for (int i = 0; i < 8; ++i) show(texts[i], strlen(texts[i]));
+    char* million = (char*)malloc(1000000);
+    memset(million, 'a', 1000000);
+    show(million, 1000000);
+    free(million);
+
+    AicRtSha256 all;
+    aic_rt_sha256_start(&all);
+    unsigned char digest[32];
+    for (size_t len = 0; len <= 130; ++len) {
+        // In two parts, and with a buffer of this size, so that a read past it shows up.
+        unsigned char* data = (unsigned char*)malloc(len + 1);
+        for (size_t i = 0; i < len; ++i) data[i] = (unsigned char)(i * 7 + len);
+        size_t part = len / 3;
+        AicRtMd5 md5;
+        aic_rt_md5_start(&md5);
+        aic_rt_md5_add(&md5, data, part);
+        aic_rt_md5_add(&md5, data + part, len - part);
+        aic_rt_md5_finish(&md5, digest);
+        aic_rt_sha256_add(&all, digest, 16);
+        AicRtSha256 sha256;
+        aic_rt_sha256_start(&sha256);
+        aic_rt_sha256_add(&sha256, data, part);
+        aic_rt_sha256_add(&sha256, data + part, len - part);
+        aic_rt_sha256_finish(&sha256, digest);
+        aic_rt_sha256_add(&all, digest, 32);
+        free(data);
+    }
+    aic_rt_sha256_finish(&all, digest);
+    for (int i = 0; i < 32; ++i) printf("%02x", digest[i]);
+    return 0;
+}
+"#;
+    const EXPECTED: &str = "\
+d41d8cd98f00b204e9800998ecf8427e e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
+0cc175b9c0f1b6a831c399e269772661 ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\n\
+900150983cd24fb0d6963f7d28e17f72 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
+f96b697d7cb7938d525a2f31aaf161d0 f7846f55cf23e14eebeab5b4e1550cad5b509e3348fbc4efa3a1413d393cb650\n\
+c3fcd3d76192e4007dfb496cca67e13b 71c480df93d6ae2f1efad1447c66c9525e316218cf51fc8d9ed832f2daf18b73\n\
+d174ab98d277d9f5a5611c2c9f419d9f db4bfcbd4da0cd85a60c3c37d3fbd8805c77f15fc6b1fdfe614ee0a7c8fdb4c0\n\
+57edf4a22be3c955ac49da2e2107b67a f371bc4a311f2b009eef952dd83ca80e2b60026c8e935592d0f9c308453c813e\n\
+8215ef0796a20bcaaae116d3876c664a 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n\
+7707d6ae4e027c70eea2a935c2296f21 cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\n\
+43fd7027752eca6b8fcc323c164798239f86583981156d308a96bc18144fa1f5";
+    for define in ["", "#define AIC_RT_SHA256_PORTABLE 1\n"] {
+        let dir = tempdir().expect("tempdir");
+        build_runtime_harness(dir.path(), &format!("{define}{HARNESS}"));
+        let output = std::process::Command::new(dir.path().join("harness"))
+            .output()
+            .expect("run harness");
+        assert!(output.status.success(), "{define}: {output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            EXPECTED,
             "{define}"
         );
     }
