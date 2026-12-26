@@ -6,8 +6,6 @@ AICore is an **agent-native, IR-first programming language** designed for **huma
 
 The canonical source of truth is **IR** (`aic ir --emit json`), while text syntax is a deterministic view (`aic fmt`).
 
-Project note: AICore was written mainly using **ChatGPT Codex**, with human review and validation.
-
 ---
 
 ## Start Here
@@ -17,6 +15,7 @@ Project note: AICore was written mainly using **ChatGPT Codex**, with human revi
 - Exploring the language: use [Language Overview](#language-overview) and [Standard Library](#standard-library).
 - Looking for runnable material: open [Examples](examples/README.md) and [Tests](tests/README.md).
 - Working on agent/tooling flows: use [Agent tooling docs](docs/agent-tooling/README.md).
+- Taking part: read [Contributing](CONTRIBUTING.md). Bug reports and packages are the most useful help before version 1.0.
 
 ## Stdlib + IO Quick Start
 
@@ -167,7 +166,7 @@ Additional first-class type forms supported by the checker:
 
 #### Structs
 
-Structs support field defaults and optional `invariant` constraints validated at construction time.
+Structs support field defaults and an optional `invariant` that every value of the type must satisfy ([Design by Contract](#design-by-contract)).
 
 ```aic
 import std.string;
@@ -266,7 +265,8 @@ fn pick[T: Sortable + Printable](a: T, b: T) -> T {
 ```
 
 - Generic arity is checked statically (e.g. `Option[Int, Int]` is invalid).
-- Generic parameters are inferred from call-site arguments.
+- Generic parameters are inferred from call-site arguments, or written out: `f::[Int](x)`.
+- `#[derive(Ord, Hash, Display, Debug)]` writes the `impl` of a core trait ([Core Traits](docs/reference/core-traits.md)).
 - Missing `impl` declarations for bound constraints produce deterministic diagnostics.
 
 ### Effect System
@@ -346,8 +346,8 @@ struct PositiveInt {
 
 - `requires` is checked at function entry
 - `ensures` is checked at all function exits (explicit `return` and implicit tail expression)
-- `invariant` is validated statically for typing and enforced at runtime on construction
-- A restricted static verifier can prove/discharge some integer obligations at compile time
+- `invariant` is validated statically for typing. At run time it is checked on construction, and again when an assignment or a `&mut self` method changes a part of the struct
+- A restricted static verifier can prove/discharge some integer obligations at compile time, and `aic check --solver` proves more of them with `z3` ([Contracts](docs/reference/contracts.md))
 - A trait method can have a contract too: each `impl` takes it over, and can require less or ensure more
 
 ### Async / Await
@@ -412,6 +412,8 @@ fn example() -> Int {
 
     let r = &counter;       // immutable borrow
     // counter = 5;         // ERROR: assignment while borrowed (E1265)
+    let seen = *r;          // last use of `r`: the borrow ends here
+    counter = counter + seen;
     counter
 }
 ```
@@ -419,9 +421,9 @@ fn example() -> Int {
 **Rules:**
 - `let mut` is required for reassignment
 - `&mut x` requires `x` to be mutable
-- Multiple mutable borrows of the same binding are rejected
+- Two mutable borrows of the same binding at the same time are rejected
 - Assignments while active borrows exist are rejected
-- Borrows are lexically scoped
+- A borrow ends at the last use of its reference, not at the end of the scope ([Memory](docs/reference/memory.md))
 - Heap memory (`String`, `Vec`, closures) is freed with its last copy; a value with a resource handle has one owner, moves (`E1277` after that), and closes its handle once ([Memory](docs/reference/memory.md#ownership-of-resource-handles))
 
 ### String Interpolation
@@ -446,7 +448,7 @@ fn main() -> Int effects { io } capabilities { io } {
 ```
 
 - Prefix `f"..."` or `$"..."` activates interpolation
-- Interpolated values can be `String`, any integer or float type, `Bool` or `Char`; other types are `E1204` (format them yourself)
+- Interpolated values can be `String`, any integer or float type, `Bool`, `Char`, and each type with the trait `Display`; other types are `E1204`
 - The code between the braces is any expression, also with strings: `f"[{string.repeat("-", 3)}]"`
 - Literal braces are escaped with `\{` and `\}`
 
@@ -476,11 +478,12 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking: `std.net`, `std.tls`. HTTP and routing are packages: [aicore-http](https://github.com/keaz/aicore-http) and [aicore-routing](https://github.com/keaz/aicore-routing)
 - Collections and text: `std.string`, `std.regex`, `std.json`, `std.vec`, `std.map`, `std.set`, `std.deque`, `std.box` (recursive types)
-- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.proc`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`
+- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.proc`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.range`, `std.char`
+- Core traits, such as `Ord`, `Hash` and `Display`: `std.traits`
 - Testing: `std.testing` (`assert`, `assert_eq`, `assert_ne` with structured failure reports)
 - Security and integrity: `std.crypto`
 
-Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([`retry`](https://github.com/keaz/aicore-retry)), configurations ([`config`](https://github.com/keaz/aicore-config)) logs ([`log`](https://github.com/keaz/aicore-log)) and options of the command line ([`args`](https://github.com/keaz/aicore-args)) are packages.
+Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([`retry`](https://github.com/keaz/aicore-retry)), configurations ([`config`](https://github.com/keaz/aicore-config)), logs ([`log`](https://github.com/keaz/aicore-log)) and options of the command line ([`args`](https://github.com/keaz/aicore-args)) are packages.
 
 ---
 
@@ -564,14 +567,15 @@ AICore is not production-ready yet. The [change log](CHANGELOG.md) names the ver
 | Parser and formatter (`aic fmt`) | Works | Deterministic. [`docs/grammar.ebnf`](docs/grammar.ebnf) is tested against the parser. Common syntax from other languages gets targeted parse errors. | – |
 | Statements and expressions | Works | Field, index and compound assignment, block expressions, `if let`, `while let`, `let ... else`, labeled loops, ranges, `as` casts, indexing, list literals, closures. | – |
 | Types | Works | Fixed-width integers and floats, tuples, tuple and unit structs, multi-field and struct-like variants, type aliases, `const`, `Fn` types, `dyn Trait`. A type can contain itself through a `Box`, a `Vec` or a function type; without one of them it has no finite size (`E1294`). | – |
-| Generics and traits | Partial | Bounds, `where`, explicit type arguments (`f::[Int](x)`), coherence checks, default methods, supertraits, generic impls (`impl[T] Stack[T]`), associated constants (`T::SIZE`) and types (`T::Item`), `dyn Trait`, core traits behind the operators and `f"{x}"`, `#[derive(Ord, Hash, Debug)]`, `#[derive(Serialize, Deserialize)]` for JSON ([forms](docs/reference/json.md)), and `#[derive(Arbitrary)]` for the values of property tests ([rules](docs/std-api/testing.md#property-tests)). Structs and enums have `==`; `Ord`, `Hash`, `Display`, `Debug` and `Clone` need a derive or an `impl` ([Core Traits](docs/reference/core-traits.md)). | TRAIT epic [#425](https://github.com/keaz/aicore/issues/425) (#477-#485) |
-| Pattern matching | Works | Exhaustiveness and reachability over nested patterns, ranges, `@` bindings, or-patterns, guards. | – |
-| `check` and `build` agreement | Partial | `if`/`match` branches such as `None` or `Err(e)` take their type from the other branches, also at the end of a block (`Some(v) => { let y = v + 1; Ok(y) }`). A test builds every example and test program that passes `aic check`. One gap is known: generic functions that call each other with a type that grows at each step pass the check and fail the build (`E5037`, see [Types](docs/reference/types.md)). | [#445](https://github.com/keaz/aicore/issues/445) |
+| Generics and traits | Partial | Bounds, `where`, explicit type arguments (`f::[Int](x)`), coherence checks, default methods, supertraits, generic impls (`impl[T] Stack[T]`), associated constants (`T::SIZE`) and types (`T::Item`), `dyn Trait`, core traits behind the operators and `f"{x}"`, `#[derive(Ord, Hash, Debug)]`, `#[derive(Serialize, Deserialize)]` for JSON ([forms](docs/reference/json.md)), and `#[derive(Arbitrary)]` for the values of property tests ([rules](docs/std-api/testing.md#property-tests)). Structs and enums have `==`; `Ord`, `Hash`, `Display`, `Debug` and `Clone` need a derive or an `impl` ([Core Traits](docs/reference/core-traits.md)). | – |
+| Pattern matching | Works | Exhaustiveness and reachability over nested patterns, ranges, `@` bindings, or-patterns, guards. A constant cannot be a pattern yet. | [#569](https://github.com/keaz/aicore/issues/569) |
+| `check` and `build` agreement | Partial | `if`/`match` branches such as `None` or `Err(e)` take their type from the other branches, also at the end of a block (`Some(v) => { let y = v + 1; Ok(y) }`). A test builds every example and test program that passes `aic check`. One gap is known: generic functions that call each other with a type that grows at each step pass the check and fail the build (`E5037`, see [Types](docs/reference/types.md)). | – |
 | Integer arithmetic | Works | Overflow and division by zero panic; `wrapping_*`, `checked_*` and `saturating_*` choose another policy. | – |
 | Effects and capabilities | Partial | `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`, `panic`, `diverge`, `change` for closures; transitive checking; `total fn`; effects of the program (`effect db;`, [Effects](docs/reference/effects.md#declared-effects)); declared effects on `extern` functions; effects in function types with effect variables; `capabilities` only for functions that can reach everything. A `Dir` or `ReadDir` as a parameter opens one directory only. | – |
 | Contracts | Partial | `requires`, `ensures` and `invariant` on functions, methods and structs, checked at run time; an interval-based static verifier removes some checks and rejects calls that always break a `requires`. `aic check --solver` proves more clauses and calls with `z3`, or shows arguments that break them. `old(e)`, `forall` and `exists`, and `invariant` and `decreases` for loops and recursion. Each `impl` takes over the contract of a trait method ([rules](docs/reference/contracts.md#contracts-of-trait-methods)). | – |
-| Memory | Partial | Hybrid reference counting with copy-on-write: strings, vectors, closures and everything that contains them are freed with their last copy, a last use hands its reference over, and user `Drop` methods run once. A value with a resource handle has one owner: moves are checked through calls, fields, containers, closures, branches and loops, and the owner closes the handle once, wherever it lives. A type with a `drop` method has one owner in the same way. A function borrows a parameter that it only reads. Some limits belong to the model ([list](docs/reference/memory.md#limits-that-stay)). The production gate for memory is not finished. See [Memory](docs/reference/memory.md#what-is-freed-and-when). | item 3.17 of the [execution plan](docs/prod-readiness/execution-plan.md) |
-| References and borrows | Partial | `&x` and `&mut x` lend a place until the last use of the reference. `*r` reads the value and, through a `RefMut`, changes it in the place of the caller. A reference is a parameter or a local name only: it cannot be stored, returned or kept over an `await` (`E1332`). | MEM-T4 [#472](https://github.com/keaz/aicore/issues/472) |
+| Memory | Partial | Hybrid reference counting with copy-on-write: strings, vectors, closures and everything that contains them are freed with their last copy, a last use hands its reference over, and user `Drop` methods run once. A value with a resource handle has one owner: moves are checked through calls, fields, containers, closures, branches and loops, and the owner closes the handle once, wherever it lives. A type with a `drop` method has one owner in the same way. A function borrows a parameter that it only reads. Some limits belong to the model ([list](docs/reference/memory.md#limits-that-stay)). The production gate for memory is not finished. See [Memory](docs/reference/memory.md#what-is-freed-and-when). | MEM-T18 [#591](https://github.com/keaz/aicore/issues/591) |
+| Costs of a program | Partial | `aic check --report-ownership` reports what each function can cost, together with all that it calls ([report](docs/agent-tooling/ownership-report.md)). `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` are promises about these costs that the compiler checks, and `#[no_share]` refuses a second owner in a body ([Memory](docs/reference/memory.md#no_alloc)). `aic run --count-memory` counts the allocations, copies and reference counts of a run ([Counts](docs/reference/memory-counts.md)). | COST epic [#575](https://github.com/keaz/aicore/issues/575) |
+| References and borrows | Partial | `&x` and `&mut x` lend a place until the last use of the reference. `*r` reads the value and, through a `RefMut`, changes it in the place of the caller. A reference is a parameter or a local name only: it cannot be stored, returned or kept over an `await` (`E1332`). | – |
 | Panics | Partial | A panic prints a structured message, runs `drop` methods and closes handles on its way, and ends its task: `join_value` returns `Err(Panic)`. In `main` it ends the program. `panic.catch` lets a program go on after it, so a server can answer the other requests. No cleanup on Windows and WebAssembly, where every panic ends the program. | – |
 | Async and concurrency | Works | `async fn`, `await`, `Async[T]`, runtime-backed async I/O for net, TLS and fs; tasks, channels, locks and `Arc`, which close themselves and have no fixed limit. A value goes to another thread without a copy when nothing else uses its storage, and `Arc` shares one value between threads ([rules](docs/reference/memory.md#values-that-cross-threads)). | – |
 | Error handling | Works | `Result`, `Option` and `?` on both. `?` converts an error with an `impl IntoError` for the two types ([rules](docs/reference/core-traits.md#error-conversion)). | – |
@@ -580,8 +584,8 @@ AICore is not production-ready yet. The [change log](CHANGELOG.md) names the ver
 | Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` writes tests that call a function at the edges of its contracts and assert its `ensures` clauses ([rules](docs/cli-contract.md#aic-testgen-output-modes)). | – |
 | Testing | Works | `aic test`, `#[test]`, `#[property]` with values of all types and shrinking, `std.testing` assertions with structured failure reports. | – |
 | Packages | Works | Packages from folders and from git repositories (`{ git = "...", tag = "v0.1.0" }`), lockfile with commits and checksums, offline cache, workspaces ([package workflow](docs/package-workflow.md)). | – |
-| Editor support | Works | LSP server (diagnostics, hover, definition, format). | – |
-| Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. The Windows runtime build is not green yet. | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
+| Editor support | Works | LSP server: diagnostics, completion, hover, definition, rename, code actions, symbols, inlay hints, call hierarchy, format ([editors](docs/ide-integration.md)). "Find all references" and help for arguments are missing. | [#572](https://github.com/keaz/aicore/issues/572) |
+| Backend and platforms | Partial | LLVM through clang on Linux and macOS, with debug info and panic source mapping. Windows is not supported at the moment ([systems](docs/release/lts-policy.md#supported-systems)). | REL-T1 [#429](https://github.com/keaz/aicore/issues/429) |
 | Release | Partial | The [releases](https://github.com/keaz/aicore/releases) have programs for Linux on x64 and macOS on Apple silicon, with checksums, attestations that everybody can check ([page for users](docs/release/verify-download.md)), an SBOM and a reproducibility manifest. Nothing is published before the first tag. | REL-T6 [#476](https://github.com/keaz/aicore/issues/476) |
 | Self-host compiler (`compiler/aic`) | Demonstrator, frozen | Not for programs: it cannot build one that prints ([what it can do](docs/selfhost/README.md#what-it-can-and-cannot-do)). The Rust compiler builds everything. A port of the Rust compiler starts after version 1.0 ([decision](docs/selfhost/port-decision.md)). | – |
 
@@ -593,8 +597,7 @@ AICore is not production-ready yet. The [change log](CHANGELOG.md) names the ver
 | `std.fs` async submit/wait/cancel/poll/wait-many/shutdown/pressure | Supported | Task-backed async filesystem handles are covered by execution tests and runnable examples (`examples/io/fs_async_*`). |
 | `await` submit bridge (`await Result[Async*Op, NetError|TlsError|FsError]`) | Supported | Lowered to reactor poll helpers for net/tls and task-join helpers for fs; covered by tests/examples. |
 | `std.tls` async submit/wait lifecycle | Supported | OpenSSL-backed builds report slot-backed active/occupied pressure snapshots, and execution tests cover timeout/cancel/poll/wait-many/shutdown paths; a program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. |
-| Windows `std.net` substrate | Partial | Windows CI smoke validates TCP loopback plus async accept/recv wait/cancel/shutdown client-transport paths; UDP/DNS/socket-tuning share the backend but are not yet covered by Windows smoke, and unsupported socket-option paths return typed `NetError::Io`. |
-| REST + async runtime on Windows | Partial | Shared net/async runtime backend and Windows smoke coverage exist for client-runtime paths, but REST/server-oriented async execution coverage remains primarily non-Windows. |
+| Windows `std.net` substrate | Partial | Windows is [not supported](docs/release/lts-policy.md#supported-systems), and its CI jobs run only when somebody starts them by hand. They cover TCP loopback plus async accept/recv wait/cancel/shutdown client-transport paths. UDP, DNS and socket tuning use the same backend but have no Windows test, and unsupported socket options return typed `NetError::Io`. |
 
 ---
 
@@ -675,9 +678,13 @@ For the full surface, use `aic --help` and `aic <command> --help`. The commands 
 aic init <project>          # Initialize a new project (no local std copy)
 aic setup [--std-root <p>]  # Install std into global toolchain location
 aic check <file> [--json]   # Type/effect check with structured diagnostics
+aic check <file> --solver   # Prove contracts with z3
+aic check <file> --report-ownership # Report what each function can cost
+aic check <file> --report-shares # List where a value gets a second owner
 aic fmt <file>              # Deterministic formatting from IR; keeps comments
 aic build <file> -o <out>   # Compile to native binary via LLVM
 aic run <file>              # Build and execute
+aic run --count-memory <file> # Count allocations and copies of a run
 aic test <dir> [--json]     # Run built-in test harness (--timeout <SECONDS> per test)
 aic ir <file> --emit json   # Emit canonical IR
 aic ir-migrate <ir.json>    # Migrate legacy IR to current schema
@@ -761,9 +768,11 @@ This installs:
 | Workflow | Trigger | Description |
 |----------|---------|-------------|
 | **CI** | Push/PR | Quality checks, unit/golden/execution/E7/E8 tests on Linux and macOS. A run by hand can add Windows |
-| **Nightly Fuzz** | Schedule | Lexer/parser/typechecker fuzz stress suite |
+| **Nightly Fuzz** | Schedule | Lexer/parser/typechecker fuzz stress suite, and the long memory gates |
+| **Packages** | Schedule | Builds the newest version of each listed package with the new compiler |
 | **Release** | Tags `v*` | Builds release binaries, checks the release and support policies, publishes GitHub Release |
 | **Security** | Push/PR/Schedule | Security audit, threat-model, workflow hardening checks |
+| **VS Code Extension Publish** | Tags `v*`/Release | Publishes the extension of `tools/vscode-aic/` |
 
 ---
 
@@ -772,6 +781,7 @@ This installs:
 ```
 ├── src/          # Compiler implementation (lexer, parser, type checker, codegen)
 ├── std/          # Standard library modules
+├── compiler/     # Frozen self-host compiler, a demonstrator that `aic` does not use
 ├── examples/     # Runnable and checker-focused examples
 ├── docs/         # Language spec, syntax reference, agent recipes, tutorials
 │   ├── agent-recipes/        # Executable agent workflow recipes
@@ -831,6 +841,8 @@ AICore diagnostics are machine-readable by default, designed for agent consumpti
 ```bash
 aic check src/main.aic --json
 ```
+
+This is one diagnostic, shortened: the real output also has the field `reasoning`.
 
 ```json
 [

@@ -2,7 +2,7 @@
 
 See also: [Architecture](./architecture.md), [Spec](./spec.md), [Reference Manual](./reference/syntax.md)
 
-This guide defines the implementation workflow for contributors working in this repository.
+This guide defines the implementation workflow for contributors working in this repository. If you are new here, read [how to contribute](../CONTRIBUTING.md) first: it says what is welcome now, and how you send a change.
 
 ## Prerequisites
 
