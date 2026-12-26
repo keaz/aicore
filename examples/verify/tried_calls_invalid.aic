@@ -1,0 +1,43 @@
+module examples.tried_calls_invalid;
+
+import std.io;
+import std.vec;
+
+// This program fails on purpose. `aic check` runs the functions without effects with a
+// few small arguments, and three of them fail.
+
+// `E4027`: the loop leaves out the first element. An empty list hides the mistake, and
+// `[1]` shows it.
+fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {
+    let mut out: Vec[Int] = [];
+    let mut i = v.len() - 1;
+    while i > 0 {
+        out = vec.push(out, v[i]);
+        i = i - 1;
+    };
+    out
+}
+
+// `E4028`: the last element is at `v.len() - 1`, so this stops for each list.
+fn last(v: Vec[Int]) -> Int {
+    v[v.len()]
+}
+
+// `E4026`: the list has no element 5.
+fn fifth_prime() -> Int {
+    let primes = [2, 3, 5, 7, 11];
+    primes[5]
+}
+
+// No error: this function stops only when `count` is 0. `aic check --show-panics` has it.
+fn average(total: Int, count: Int) -> Int {
+    total / count
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    print_int(reversed([1, 2, 3]).len());
+    print_int(last([1, 2, 3]));
+    print_int(fifth_prime());
+    print_int(average(10, 4));
+    0
+}

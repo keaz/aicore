@@ -103,6 +103,11 @@ examples/verify/generic_channel_protocol_invalid.aic E1277 # shows a channel pro
 examples/verify/net_proc_protocol_invalid.aic E1277 # shows a net/proc protocol violation
 examples/verify/used_up_values_invalid.aic E1277 # shows uses of a channel or a task after the call that ended it
 examples/verify/loops_and_recursion_invalid.aic E4012,E4013 # shows clauses of loops and recursive functions that are always wrong
+examples/verify/tried_calls_invalid.aic E4003,E4026,E4027,E4028 # shows functions that fail when `aic check` runs them
+examples/verify/contract_exits.aic E4003,E4027 # shows the checks of `ensures` at each exit, two of which fail when the program runs
+examples/contracts_abs_fail.aic E4003,E4027 # the program breaks its `ensures` clause when it runs
+examples/e4/contracts_all_returns.aic E4003,E4027 # the program breaks its `ensures` clause at an early `return`
+examples/e4/non_empty_string_ctor.aic E4003,E4026 # the program breaks the invariant of a struct when it runs
 examples/verify/old_and_quantifiers_invalid.aic E4003,E4010,E4014 # shows wrong uses of `old` and of quantifiers
 examples/verify/must_end_invalid.aic E1277,E2025,E2026 # shows the ways to lose a value with `#[must_end(..)]`
 examples/verify/must_end_list_invalid.aic E1360,E2027 # shows wrong `#[must_end(..)]` attributes

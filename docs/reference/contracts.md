@@ -303,7 +303,7 @@ trait Tank[T] {
     fn fill(self: T, liters: Int) -> Int requires liters > 0 ensures result >= liters;
 }
 
-struct Small { used: Int }
+struct Small { used: Int } invariant used >= 0
 struct Large {}
 
 impl Tank[Small] {
@@ -428,6 +428,45 @@ In a project (a folder with `aic.toml`), `z3` answers each question once. The an
 The answers do not depend on the computer or on time: the questions have fixed seeds and a fixed number of steps, and only one version of `z3` is right (`E4009`).
 
 Examples: `examples/verify/solver_proofs.aic` and `examples/verify/solver_counterexamples.aic`. Both pass `aic check`; with `--solver`, the first one has only proofs, and the second one has two errors.
+
+## Functions that fail when they run
+
+`aic check` runs the functions of your package that have no effects, with a few small arguments: `0`, `1`, `-1`, the numbers in the function and their neighbours, the ends of the type, short texts and short lists. It passes only arguments that `requires` allows. It reports what it sees:
+
+```aic error=E4027
+import std.vec;
+
+fn reversed(v: Vec[Int]) -> Vec[Int] ensures result.len() == v.len() {
+    let mut out: Vec[Int] = [];
+    let mut i = v.len() - 1;
+    while i > 0 {
+        out = vec.push(out, v[i]);
+        i = i - 1;
+    };
+    out
+}
+
+fn main() -> Int { reversed([3, 4]).len() }
+```
+
+```text
+error[E4027]: 'reversed' breaks its own `ensures vec.vec_len(result) == vec.vec_len(v)` for `v = [1]`: it returns `[]`
+```
+
+- `E4026`: a function without parameters always stops the program, for example at `v[5]` for a list with 3 elements.
+- `E4027`: a result breaks `ensures` of the function itself. The message has the shortest arguments that were found.
+- `E4028`: a function stops for each tried argument, always at the same place. `v[v.len()]` is one. This error needs at least 8 calls that stop, or all values of the type. For lists, it also needs calls with up to 300 elements. A function with a text or with a list of lists never gets it, because a few values cannot stand for all of them.
+
+A function that stops only for some arguments is no error, because it can have a condition that nobody wrote down. `aic check --show-panics` lists these functions with the arguments and the reason. The list also has the functions that did not run, each with the reason:
+
+- a function with effects, with type parameters, with `async` or `unsafe`, or with a `&mut self` parameter, and a test
+- a function with a parameter whose values only a function can make, such as a file, a `Map` or a function
+- a function that uses something with a result that depends on the computer, such as `math.sin`, or the text of a float
+- a function that needs more than 2,000 steps for a call (20,000 without parameters), or that calls itself more than 100 times. All calls of a function together get 5,000 steps, and more only for a function that stopped in each of them. A loop without an end is no error here, because no run can show that it has no end.
+
+This is no proof. A function that stops in no tried call can still stop for another argument: `aic check --solver` proves contracts, and `#[property]` tests try many more values. The tried calls are always the same, and the limits are numbers of steps, so each computer reports the same errors. `aic build` and the editor do not run the functions.
+
+Examples: `examples/verify/tried_calls_invalid.aic` has one function for each of the three errors, and `examples/verify/tried_calls.aic` has the right versions.
 
 ## What is proved, and what stays a check
 

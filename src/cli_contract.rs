@@ -63,6 +63,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--offline",
             "--warn-unused",
             "--report-shares",
+            "--show-panics",
             "--report-ownership",
             "--show-checks",
             "--function",
@@ -443,7 +444,7 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         phase: "check",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         example_path: "examples/agent/protocol_check.json",
-        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`.",
+        description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`, and `aic check --show-panics --json`, with `panics`.",
     },
     PhaseSchemaContract {
         phase: "ownership",
@@ -547,6 +548,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --report-shares --json",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         description: "Check result with the places where a value gets a second owner.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.check --show-panics --json",
+        schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
+        description: "Check result with what running each function without effects has shown.",
     },
     SurfaceSchemaContract {
         surface: "cli.check --report-ownership --json",

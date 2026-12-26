@@ -903,7 +903,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
 | `E4018`-`E4020` | [#551] (2.11): clauses and tests that say nothing |
 | `E4021`-`E4025` | [#611] (7.5): `panic = "deny"` and `#[may_panic]` |
-| `E4026`-`E4099` | unassigned |
+| `E4026`-`E4028` | [#586] (6.12): functions that fail when `aic check` runs them |
+| `E4029`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
 | `E5040` | a program with TLS and no OpenSSL at build time |

@@ -16,6 +16,7 @@ The first release. The language and the standard library can still change, and a
 ### What it has
 
 - The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
+- Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run))
 - Edits by an agent that cannot replace a change that it has not seen: `aic patch --protocol 1.1` applies only the edits of a preview of the present files ([guide](docs/agent-tooling/patch-authoring.md#apply-only-what-you-previewed))
 - Answers of `aic context` that say how many callers and dependencies are missing, with cursors for the rest: `--protocol 1.1` ([pages](docs/cli-contract.md#pages-of-aic-context))
 - A comparison of two versions of a program: `aic diff --semantic` finds what breaks the callers, and the functions that keep or copy more values than before ([kinds of changes](docs/agent-tooling/commands/aic-diff.md#output-model))

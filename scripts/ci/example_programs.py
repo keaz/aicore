@@ -40,6 +40,7 @@ PANICKING = {
     "examples/verify/contract_not_a_number.aic",
     "examples/verify/method_contract_violation.aic",
     "examples/verify/quantifier_violation.aic",
+    "examples/verify/tried_calls_invalid.aic",
 }
 
 # Other programs that do not run to their end.
@@ -82,9 +83,16 @@ def find_programs() -> list[str]:
     ]
 
 
+# `aic check` finds these errors when it runs functions, which a build does not do. E4003
+# is a note.
+NOT_IN_A_BUILD = {"E4003", "E4026", "E4027", "E4028"}
+
+
 def read_check_failures() -> set[str]:
+    """The examples that do not build. The others that fail `aic check` still run."""
     lines = CHECK_FAILURES.read_text(encoding="utf-8").splitlines()
-    return {line.split()[0] for line in lines if line.strip() and not line.startswith("#")}
+    entries = [line.split() for line in lines if line.strip() and not line.startswith("#")]
+    return {entry[0] for entry in entries if set(entry[1].split(",")) - NOT_IN_A_BUILD}
 
 
 def missing_files(gate: str, *lists: Iterable[str]) -> list[str]:

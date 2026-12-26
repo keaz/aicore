@@ -27,6 +27,7 @@ use aicore::codegen::{
     FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
+use aicore::contracts::trial::Trial;
 use aicore::cost::compare::{self, Comparison};
 use aicore::cost::evidence;
 use aicore::cost::report as ownership_report;
@@ -134,6 +135,10 @@ enum Command {
         /// Report where a value gets a second owner, and why
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
+        /// List which functions without effects stop when `aic check` tries a few calls, for
+        /// which arguments, and which ones did not run; this proves nothing
+        #[arg(long, conflicts_with_all = ["sarif", "show_holes", "report_shares"])]
+        show_panics: bool,
         /// Report what each function can cost: memory, copies and owners; `full` also
         /// has the places in the functions
         #[arg(
@@ -143,7 +148,7 @@ enum Command {
             num_args = 0..=1,
             require_equals = true,
             default_missing_value = "short",
-            conflicts_with_all = ["sarif", "show_holes", "report_shares"]
+            conflicts_with_all = ["sarif", "show_holes", "report_shares", "show_panics"]
         )]
         report_ownership: Option<ReportForm>,
         /// Only this function in the ownership report, with all that is known about it
@@ -1234,6 +1239,23 @@ struct CheckSharesResponse {
     duration_ms: u128,
 }
 
+/// `aic check --show-panics --json`: the check response of the daemon with what the runs
+/// of the functions have shown.
+#[derive(Debug, Serialize)]
+struct CheckPanicsResponse {
+    protocol_version: &'static str,
+    phase: &'static str,
+    input: String,
+    ok: bool,
+    cache_hit: bool,
+    fingerprint: String,
+    has_errors: bool,
+    diagnostics: Vec<Diagnostic>,
+    /// `None` when the program has errors that have nothing to do with a run.
+    panics: Option<Vec<Trial>>,
+    duration_ms: u128,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct CheckHoleEntry {
     line: usize,
@@ -1596,6 +1618,7 @@ fn run_cli() -> anyhow::Result<i32> {
             sarif,
             show_holes,
             report_shares,
+            show_panics,
             report_ownership,
             function,
             profile,
@@ -1638,6 +1661,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 shares,
                 costs,
                 checks,
+                trials,
             } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
             if let Some(form) = show_checks {
@@ -1694,6 +1718,20 @@ fn run_cli() -> anyhow::Result<i32> {
                     duration_ms: started.elapsed().as_millis(),
                 };
                 println!("{}", serde_json::to_string_pretty(&response)?);
+            } else if show_panics && json {
+                let response = CheckPanicsResponse {
+                    protocol_version: DAEMON_PROTOCOL_VERSION,
+                    phase: "check",
+                    input: canonical_machine_path(&input),
+                    ok: !has_any_errors,
+                    cache_hit: false,
+                    fingerprint: fingerprint_of(&input, offline, has_any_errors)?,
+                    has_errors: has_any_errors,
+                    diagnostics: diagnostics_to_show(diagnostics, max_errors),
+                    panics: trials,
+                    duration_ms: started.elapsed().as_millis(),
+                };
+                println!("{}", serde_json::to_string_pretty(&response)?);
             } else if show_holes {
                 let response = typed_holes_response(holes);
                 println!("{}", serde_json::to_string_pretty(&response)?);
@@ -1714,6 +1752,12 @@ fn run_cli() -> anyhow::Result<i32> {
                     println!("shares: not computed, because the program has errors");
                 } else if let Some(shares) = shares {
                     print!("{}", render_share_report(&shares));
+                }
+                if show_panics {
+                    match trials {
+                        Some(trials) => print!("{}", aicore::contracts::trial::render(&trials)),
+                        None => println!("panics: not computed, because the program has errors"),
+                    }
                 }
             }
 
@@ -5417,6 +5461,9 @@ struct CheckData {
     costs: Vec<ownership_report::ProgramCosts>,
     /// Only on request, for each program without errors.
     checks: Vec<checks::ProgramChecks>,
+    /// What the runs of the functions have shown. `None` when no program without errors
+    /// is there.
+    trials: Option<Vec<Trial>>,
 }
 
 impl CheckData {
@@ -5431,6 +5478,9 @@ impl CheckData {
         self.holes.extend(other.holes);
         self.costs.extend(other.costs);
         self.checks.extend(other.checks);
+        if let Some(new) = other.trials {
+            self.trials.get_or_insert_default().extend(new);
+        }
         if let Some(new) = other.shares {
             let shares = self.shares.get_or_insert_default();
             for share in new {
@@ -5455,6 +5505,11 @@ fn collect_check_data(input: &Path, options: CheckOptions) -> anyhow::Result<Che
     let mut data = collect_check_data_unpositioned(input, options)?;
     aicore::diagnostics::dedup_diagnostics(&mut data.diagnostics);
     aicore::diagnostics::attach_line_columns(&mut data.diagnostics);
+    if let Some(trials) = &mut data.trials {
+        aicore::contracts::trial::attach_lines(trials, |file| {
+            fs::read_to_string(file).unwrap_or_default()
+        });
+    }
     Ok(data)
 }
 
@@ -5469,7 +5524,9 @@ fn collect_check_data_unpositioned(
     let mut check = |file: &Path| {
         let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
-        all.add(finalize_frontend_output(front, frontend, options)?);
+        let trials = all.trials.as_deref().unwrap_or_default();
+        let new = finalize_frontend_output(front, frontend, options, trials)?;
+        all.add(new);
         Ok(files)
     };
     if !input.is_dir() {
@@ -5492,6 +5549,7 @@ fn finalize_frontend_output(
     mut front: FrontendOutput,
     frontend: FrontendOptions,
     options: CheckOptions,
+    trials: &[Trial],
 ) -> anyhow::Result<CheckData> {
     if options.warn_unused {
         if let Ok(source) = fs::read_to_string(&front.file) {
@@ -5504,9 +5562,17 @@ fn finalize_frontend_output(
         front.diagnostics.extend(warnings);
     }
     sort_diagnostics(&mut front.diagnostics);
-    if options.solver && !has_errors(&front.diagnostics) {
-        aicore::contracts::check_with_solver(&mut front);
-    }
+    let trials = match has_errors(&front.diagnostics) {
+        true => None,
+        false => {
+            if options.solver {
+                aicore::contracts::check_with_solver(&mut front);
+            }
+            Some(aicore::contracts::trial::check_by_running(
+                &mut front, trials,
+            ))
+        }
+    };
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
     let checks = options
@@ -5529,6 +5595,7 @@ fn finalize_frontend_output(
         shares,
         costs,
         checks: checks.into_iter().collect(),
+        trials,
     })
 }
 

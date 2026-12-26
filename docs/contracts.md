@@ -35,6 +35,7 @@ Diagnostics:
 - `E4004`: statically false struct invariant.
 - `E4005`: obligation discharged statically (note severity).
 - `E4006`: a call that always breaks a `requires` clause.
+- `E4026`, `E4027`, `E4028`: a function that fails when `aic check` runs it; see [the reference](reference/contracts.md#functions-that-fail-when-they-run).
 - `E4007`, `E4008`, `E4009`: from `aic check --solver`; see [the reference](reference/contracts.md).
 - `E4010`: a wrong use of `old`.
 - `E4011`: a wrong or missing `decreases` clause.
@@ -52,6 +53,7 @@ Reference example:
 - `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic` (calls against `requires`)
 - `examples/verify/std_clauses.aic`, `examples/verify/std_clauses_invalid.aic` (the clauses of functions of `std`)
 - `examples/verify/trait_contracts.aic`, `examples/verify/trait_contracts_invalid.aic` (contracts of trait methods)
+- `examples/verify/tried_calls.aic`, `examples/verify/tried_calls_invalid.aic` (functions that `aic check` runs)
 - `examples/verify/solver_proofs.aic`, `examples/verify/solver_counterexamples.aic` (`aic check --solver`)
 - `examples/verify/loops_and_recursion.aic`, `examples/verify/loops_and_recursion_invalid.aic` (loop invariants and measures)
 - `examples/verify/old_and_quantifiers.aic`, `examples/verify/old_and_quantifiers_invalid.aic` (`old`, `forall`, `exists`)

@@ -46,9 +46,10 @@ These are the command outputs automation should parse directly:
 
 | Command | Machine-oriented output contract |
 |---|---|
-| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`) |
+| `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`, and `tried_call` with the arguments that show the error for `E4026` to `E4028`) |
 | `aic check --sarif` | SARIF 2.1.0 JSON document |
 | `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
+| `aic check --show-panics --json` | Check result JSON with `panics[]`: which functions without effects stop, for which arguments, and which functions did not run |
 | `aic check --report-ownership --json` | What each function can cost (`possible`) and what the compiler does not know (`unknown`); add `--function <name>` for the places and the calls, see [The Ownership Report](ownership-report.md) |
 | `aic check --show-checks --json` | The places that can stop the program, with the condition that the compiler does not prove (`missing`) and what it knows (`known`), see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program) |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |

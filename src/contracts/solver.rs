@@ -29,10 +29,11 @@ use crate::ir;
 use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
+pub(super) mod arguments;
 pub(crate) mod evaluate;
 pub(crate) mod floats;
 pub(crate) mod program;
-mod search;
+pub(super) mod search;
 mod terms;
 #[cfg(test)]
 mod tests;
@@ -206,7 +207,7 @@ pub(crate) fn check<'p>(
 }
 
 /// The results of `work` for all `jobs`, in their order.
-fn in_parallel<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
+pub(super) fn in_parallel<J: Sync, R: Send>(jobs: &[J], work: impl Fn(&J) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());
     let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());

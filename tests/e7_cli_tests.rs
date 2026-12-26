@@ -693,6 +693,7 @@ fn make_diag(code: &str, message: &str, file: &str, start: usize, end: usize) ->
         help: vec!["help".to_string()],
         suggested_fixes: vec![],
         reasoning: None,
+        tried_call: None,
     }
 }
 
@@ -4442,7 +4443,7 @@ fn a_report_in_json_has_the_errors_of_the_manifest() {
     fs::create_dir(dir.path().join("src")).expect("src");
     fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write source");
     let input = dir.path().to_string_lossy().to_string();
-    for option in ["--report-shares"] {
+    for option in ["--report-shares", "--show-panics"] {
         let out = run_aic(&["check", &input, option, "--json"]);
         assert_eq!(out.status.code(), Some(1), "{option}");
         let response: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");

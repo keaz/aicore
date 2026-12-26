@@ -80,7 +80,7 @@ pub(in crate::contracts) fn simple_examples<'p>(
 }
 
 /// The number that a literal or a constant stands for.
-fn known_number(program: &TypedProgram, expr: &ir::Expr) -> Option<i128> {
+pub(super) fn known_number(program: &TypedProgram, expr: &ir::Expr) -> Option<i128> {
     if let Some(ConstValue::Int { value, .. }) = program.constant_of_type(expr.node) {
         return value.to_i128();
     }
@@ -159,7 +159,7 @@ fn values_of(program: &TypedProgram, ty: &Type, numbers: &[i128], depth: usize) 
 
 /// Up to `limit` ways to take one of the values for each part, those near the start of
 /// each list first.
-fn choices(parts: &[Vec<Value>], limit: usize) -> Vec<Vec<Value>> {
+pub(in crate::contracts) fn choices(parts: &[Vec<Value>], limit: usize) -> Vec<Vec<Value>> {
     if parts.iter().any(Vec::is_empty) {
         return Vec::new();
     }

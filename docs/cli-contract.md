@@ -48,6 +48,7 @@ Published patch authoring schema:
 
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
 - `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
+- `aic check --show-panics --json` emits an object conforming to the same schema, with `panics`.
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
 - `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
@@ -1194,6 +1195,23 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 `aic check --solver` also asks the program `z3` about each contract that the interval verifier leaves open, about each call of a function with `requires`, and about each struct with an `invariant` (see "The solver" in `docs/reference/contracts.md`). It can add the errors `E4007`, `E4008` and `E4009`, and it works with each output. It never accepts a program that `aic check` refuses. In a project it keeps the answers of `z3` in `.aic-cache/solver/`; this changes no output.
 
+`aic check` and `aic diag` also run the functions of the package that have no effects, with a few small arguments (see [Functions that fail when they run](reference/contracts.md#functions-that-fail-when-they-run)). They report the errors `E4026`, `E4027` and `E4028`. `aic build`, `aic run` and the editor do not do this. The limits are numbers of steps, so the result is the same on each computer.
+
+`aic check --show-panics` adds a list of all these functions. It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif`, `--show-holes`, `--report-shares` or `--report-ownership` it is a usage error (exit code `2`).
+
+- Text: after the usual output, one line for each function: it stops in some calls, in no call, or it did not run and why.
+
+  ```text
+  check: ok
+  panics: 2 functions ran, 1 did not
+    main.aic:3: 'average' stops in 6 of 25 calls, for `total = 0` and `count = 0`: it divides by zero
+    main.aic:5: 'double_of_small' stops in none of 5 calls
+    main.aic:7: 'main' did not run: it has effects: `io`
+  A function that stops in no call here can still stop for other arguments.
+  ```
+
+- `--json`: one object with the fields of the daemon's `check` result and `panics`. Each entry has `function`, `file`, `start`, `end`, `line`, `result` (`always_stops`, `breaks_ensures`, `can_stop`, `none_stops`, `not_tried`), `calls`, `failed`, and `example` or `reason`. `panics` is `null` for a program with errors that have nothing to do with a run.
+
 `aic check --report-shares` adds a report of the places where a value of a data type gets a second owner (see "Ownership of data" in `docs/reference/memory.md`). It changes neither the diagnostics nor the exit code, and it works with text output and `--json`; with `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
 - Text: after the usual output, two lines for each share and a last line with their number (`shares: none`, `shares: 1 place`, `shares: 3 places`). A program with errors has no report: `shares: not computed, because the program has errors`.
@@ -1233,6 +1251,7 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 Diagnostic JSON versioning notes:
 
+- `diagnostics[*].tried_call` is optional. `E4026`, `E4027` and `E4028` have it: `function`, `arguments` (each with `name` and `value`), `result` when the function returns, and `reason`.
 - `diagnostics[*].reasoning` is optional. Omission means no reasoning strategy pack is published for that diagnostic/code path yet.
 - When present, `reasoning.schema_version` is currently `1.0`.
 - Additive reasoning fields remain compatible within `schema_version: 1.x`; a breaking reasoning-shape change must bump `reasoning.schema_version` and update the published schemas/examples.

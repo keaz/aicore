@@ -1,6 +1,9 @@
 //! What the type checker found out about a program, for the walk and for runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::floats::Float;
@@ -79,6 +82,91 @@ pub(crate) struct TypedProgram<'p> {
     /// The expressions that make a value whose condition or invariant the program does
     /// not check, because it is always true.
     pub(super) proved_values: BTreeSet<ir::NodeId>,
+}
+
+/// The type arguments of a function that runs, with a number that no others have.
+#[derive(Clone)]
+pub(crate) struct NumberedArgs(Rc<(usize, TypeArgs)>);
+
+impl Deref for NumberedArgs {
+    type Target = TypeArgs;
+
+    fn deref(&self) -> &TypeArgs {
+        &self.0 .1
+    }
+}
+
+/// The types that runs of a program asked for already. A run needs the type of an
+/// expression each time that it comes there.
+#[derive(Default)]
+pub(crate) struct KnownTypes<'p> {
+    args: RefCell<BTreeMap<TypeArgs, NumberedArgs>>,
+    calls: RefCell<HashMap<(usize, ir::NodeId), Option<NumberedArgs>>>,
+    types: RefCell<HashMap<(usize, ir::TypeId), Type>>,
+    nodes: RefCell<HashMap<(usize, ir::NodeId), Type>>,
+    data: RefCell<HashMap<DataName, Rc<Data<'p>>>>,
+}
+
+impl<'p> KnownTypes<'p> {
+    pub(super) fn numbered(&self, args: &TypeArgs) -> NumberedArgs {
+        let mut all = self.args.borrow_mut();
+        if let Some(known) = all.get(args) {
+            return known.clone();
+        }
+        let new = NumberedArgs(Rc::new((all.len(), args.clone())));
+        all.insert(args.clone(), new.clone());
+        new
+    }
+
+    /// [`TypedProgram::type_args`]. A call has always the same `callee`.
+    pub(super) fn of_call(
+        &self,
+        program: &TypedProgram,
+        node: ir::NodeId,
+        callee: &ir::Function,
+        args: &NumberedArgs,
+    ) -> Option<NumberedArgs> {
+        let mut calls = self.calls.borrow_mut();
+        let known = calls.entry((args.0 .0, node));
+        let new = || Some(self.numbered(&program.type_args(node, callee, args)?));
+        known.or_insert_with(new).clone()
+    }
+
+    /// [`TypedProgram::data`].
+    pub(super) fn data(&self, program: &TypedProgram<'p>, name: &DataName) -> Rc<Data<'p>> {
+        if let Some(known) = self.data.borrow().get(name) {
+            return known.clone();
+        }
+        let new = Rc::new(program.data(name));
+        self.data.borrow_mut().insert(name.clone(), new.clone());
+        new
+    }
+
+    /// [`TypedProgram::type_with_id`].
+    pub(super) fn with_id(
+        &self,
+        program: &TypedProgram,
+        id: ir::TypeId,
+        args: &NumberedArgs,
+    ) -> Type {
+        let mut types = self.types.borrow_mut();
+        let known = types.entry((args.0 .0, id));
+        let new = || program.type_with_id(id, args);
+        known.or_insert_with(new).clone()
+    }
+
+    /// [`TypedProgram::type_of`].
+    pub(super) fn of_expr(
+        &self,
+        program: &TypedProgram,
+        expr: &ir::Expr,
+        args: &NumberedArgs,
+    ) -> Type {
+        let mut nodes = self.nodes.borrow_mut();
+        let known = nodes.entry((args.0 .0, expr.node));
+        let new = || program.type_of(expr, args);
+        known.or_insert_with(new).clone()
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -26,6 +26,7 @@ pub(crate) mod places;
 mod rounds;
 pub(crate) mod solver;
 pub(crate) mod text;
+pub mod trial;
 mod values;
 mod weak_tests;
 

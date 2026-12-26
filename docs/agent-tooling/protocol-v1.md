@@ -30,7 +30,7 @@ An answer has the negotiated version only when the call asks for it with `--prot
 
 - Parse response: `docs/agent-tooling/schemas/parse-response.schema.json`
 - AST response: `docs/agent-tooling/schemas/ast-response.schema.json`
-- Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `aic check --report-shares --json`, with `shares`)
+- Check response: `docs/agent-tooling/schemas/check-response.schema.json` (also `aic check --report-shares --json`, with `shares`, and `aic check --show-panics --json`, with `panics`)
 - Ownership report: `docs/agent-tooling/schemas/ownership-report.schema.json`, see [The Ownership Report](ownership-report.md)
 - Places that can stop a program: `docs/agent-tooling/schemas/checks-report.schema.json`, see [the reference](../reference/contracts.md#the-places-that-can-stop-a-program)
 - Comparison of two ownership reports: `docs/agent-tooling/schemas/ownership-diff.schema.json`, see [the guide](commands/aic-diff.md#compare-two-ownership-reports)

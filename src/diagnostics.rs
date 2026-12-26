@@ -182,6 +182,30 @@ pub struct Diagnostic {
     pub suggested_fixes: Vec<SuggestedFix>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Box<DiagnosticReasoning>>,
+    /// The call that shows the error, when the compiler ran the function (`E4026` to
+    /// `E4028`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried_call: Option<Box<TriedCall>>,
+}
+
+/// A call that the compiler ran to find an error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedCall {
+    pub function: String,
+    pub arguments: Vec<TriedValue>,
+    /// What the function returns, when it returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Why the call fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// An argument, with its value as the program writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedValue {
+    pub name: String,
+    pub value: String,
 }
 
 /// An error that the user has to fix, in a manifest, a lockfile, a workspace or on the
@@ -205,7 +229,7 @@ impl std::fmt::Display for DiagnosticError {
 impl std::error::Error for DiagnosticError {}
 
 /// A text for the reader, with the types and the names of the program as it writes them.
-fn shown_text(text: String) -> String {
+pub(crate) fn shown_text(text: String) -> String {
     crate::fn_effects::in_source_form(shown_string(text))
 }
 
@@ -226,6 +250,7 @@ impl Diagnostic {
             help: Vec::new(),
             suggested_fixes: Vec::new(),
             reasoning: None,
+            tried_call: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic
@@ -247,6 +272,7 @@ impl Diagnostic {
             help: Vec::new(),
             suggested_fixes: Vec::new(),
             reasoning: None,
+            tried_call: None,
         };
         diagnostic.refresh_reasoning();
         diagnostic

@@ -15,17 +15,14 @@ fn share(total: Int, people: Int) -> Int {
     average(total, people)
 }
 
-// A `percent` above 100 makes the price negative.
-fn reduced(price: Int, percent: Int) -> Int
-    requires price >= 0
-    requires percent >= 0
-    ensures result >= 0
-{
-    price - price / 100 * percent
+// After 125 weeks nothing is left. `aic check` tries a few small numbers and numbers
+// from the code, and 125 is none of them.
+fn left_after(weeks: Int) -> Int requires weeks >= 0 requires weeks <= 200 ensures result != 0 {
+    1000 - weeks * 8
 }
 
 fn main() -> Int effects { io } capabilities { io } {
     print_int(share(90, 3));
-    print_int(reduced(500, 20));
+    print_int(left_after(20));
     0
 }

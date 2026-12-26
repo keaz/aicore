@@ -8,6 +8,7 @@ Options:
       --sarif                      
       --show-holes                 
       --report-shares              Report where a value gets a second owner, and why
+      --show-panics                List which functions without effects stop when `aic check` tries a few calls, for which arguments, and which ones did not run; this proves nothing
       --report-ownership[=<FORM>]  Report what each function can cost: memory, copies and owners; `full` also has the places in the functions [possible values: short, full]
       --function <NAME>            Only this function in the ownership report, with all that is known about it
       --profile <PROFILE>          The build that the ownership report is for: an executable (the default) or a library for C code [possible values: program, library]
