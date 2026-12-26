@@ -1,8 +1,30 @@
-/// The `std.net` module provides standard-library `net` APIs.
+/// TCP and UDP sockets, and the addresses of names.
+///
+/// An address is a host and a port in one text: `example.com:80`, `127.0.0.1:8080` or `[::1]:80`.
+/// Port 0 lets the system choose a free one, which `tcp_local_addr` then tells. A server that
+/// listens at `127.0.0.1` gets connections only from its own computer, and one at `0.0.0.0` from
+/// everywhere.
+///
+/// A socket closes when its value goes out of scope. The times are milliseconds, and a call with a
+/// time of 0 does not wait. TCP is a stream of bytes and has no messages: what one `tcp_send` sends
+/// can come in several parts. Read a known number of bytes with `tcp_stream_recv_exact`.
+///
+/// The functions with `async_` in the name start their work and return at once. So one thread can
+/// wait for many connections. For a few connections, a task for each one with the simple functions
+/// is easier.
+///
+/// In `aic test`, and in a sandbox that denies the net, the functions return `PermissionDenied`.
 ///
 /// ## Example
 /// ```aic
-/// import std.net;
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv_exact(server, 5, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(data), "hello");
 /// ```
 module std.net;
 
@@ -11,199 +33,160 @@ import std.result;
 import std.string;
 import std.time;
 
+/// A number of bytes, for the functions that end with `_u32`.
 type ByteCountU32 = UInt32;
+/// A number of operations, for `AsyncRuntimePressureU32`.
 type QueueDepthU32 = UInt32;
+/// A limit of the runtime, for `AsyncRuntimePressureU32`.
 type RuntimeLimitU32 = UInt32;
+/// A port, from 0 to 65535.
 type NetPortU16 = UInt16;
 
-/// `NetError` is a `enum` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `NetError` through `std.net` APIs.
-/// ```
+/// Why a function of this module failed.
 enum NetError {
-    /// `NotFound` enum variant.
+    /// No address has this name, or the operation does not exist any more.
     NotFound,
-    /// `PermissionDenied` enum variant.
+    /// The system, the sandbox or `aic test` does not allow it.
     PermissionDenied,
-    /// `Refused` enum variant.
+    /// The other computer answers, but no program listens at the port.
     Refused,
     /// The time was over. The bytes that came before that stay in the stream.
     Timeout,
-    /// `AddressInUse` enum variant.
+    /// Another program listens at this address.
     AddressInUse,
-    /// An argument is wrong, for example a negative number of bytes.
+    /// An argument is wrong, for example a negative number of bytes or an address without a port.
     InvalidInput,
-    /// `Io` enum variant.
+    /// Another error of the system, or a limit of the runtime.
     Io,
     /// The peer closed the connection, or the program closed this handle.
     ConnectionClosed,
-    /// `Cancelled` enum variant.
+    /// The program cancelled the operation.
     Cancelled,
 }
 
-/// `UdpPacket` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `UdpPacket` through `std.net` APIs.
-/// ```
+/// One packet and the address that it came from. `udp_send_to` with `from` sends an answer.
 struct UdpPacket {
     from: String,
     payload: Bytes,
 }
 
-/// `TcpListener` is a socket that waits for connections. It has one owner, and it
-/// closes when the owner goes away. Several tasks can share one: put it into an
-/// `Arc`, give each task a `try_arc_clone` of it, and call `arc_get` in the task.
-///
-/// ## Example
-/// ```aic
-/// // Use `TcpListener` through `std.net` APIs.
-/// ```
+/// A socket that waits for connections. It has one owner, and it closes when the owner goes away.
+/// Several tasks can share one: put it into an `Arc`, give each task a `try_arc_clone` of it, and
+/// call `arc_get` in the task.
 struct TcpListener {
     pub(crate) handle: Int,
 }
 
-/// `TcpStream` is one connection. It has one owner, and it closes when the owner
-/// goes away. When one task reads and another one writes, put it into an `Arc`,
-/// give each task a `try_arc_clone` of it, and call `arc_get` in the task.
-///
-/// ## Example
-/// ```aic
-/// // Use `TcpStream` through `std.net` APIs.
-/// ```
+/// One connection. It has one owner, and it closes when the owner goes away. When one task reads
+/// and another one writes, put it into an `Arc`, give each task a `try_arc_clone` of it, and call
+/// `arc_get` in the task.
 struct TcpStream {
     pub(crate) handle: Int,
 }
 
-/// `UdpSocket` is a socket for single packets. It has one owner, and it closes
-/// when the owner goes away. When several tasks use it, put it into an `Arc`, as
-/// a `TcpStream`.
-///
-/// ## Example
-/// ```aic
-/// // Use `UdpSocket` through `std.net` APIs.
-/// ```
+/// A socket for single packets. It has one owner, and it closes when the owner goes away. When
+/// several tasks use it, put it into an `Arc`, as a `TcpStream`.
 struct UdpSocket {
     pub(crate) handle: Int,
 }
 
-/// `TcpSocket` is what `TcpListener` and `TcpStream` have in common, for functions
-/// that take both, such as `tcp_close`.
+/// What `TcpListener` and `TcpStream` have in common, for functions that take both, such as
+/// `tcp_close`.
 trait TcpSocket[T] {
-    /// Closes the socket.
+    /// Closes the socket. `tcp_close` calls it.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+    /// assert(listener.close_socket().is_ok());
+    /// ```
     fn close_socket(self: T) -> Result[Bool, NetError] effects { net };
-    /// The address of this end of the socket.
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+    /// assert(listener.socket_addr().is_ok());
+    /// ```
     fn socket_addr(self: T) -> Result[String, NetError] effects { net };
 }
 
 impl TcpSocket[TcpListener] {
-    /// Closes the listener.
+    /// Closes the socket. `tcp_close` calls it.
     fn close_socket(self: TcpListener) -> Result[Bool, NetError] effects { net } {
         aic_net_tcp_close_intrinsic(self.handle)
     }
 
-    /// The address that the listener listens at.
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
     fn socket_addr(self: TcpListener) -> Result[String, NetError] effects { net } {
         aic_net_tcp_local_addr_intrinsic(self.handle)
     }
 }
 
 impl TcpSocket[TcpStream] {
-    /// Closes the stream.
+    /// Closes the socket. `tcp_close` calls it.
     fn close_socket(self: TcpStream) -> Result[Bool, NetError] effects { net } {
         aic_net_tcp_close_intrinsic(self.handle)
     }
 
-    /// The address of this end of the stream.
+    /// The address of this end of the socket. `tcp_local_addr` calls it.
     fn socket_addr(self: TcpStream) -> Result[String, NetError] effects { net } {
         aic_net_tcp_local_addr_intrinsic(self.handle)
     }
 }
 
-/// An accept that `async_accept_submit` started. Its result is a `TcpStream`.
-///
-/// ## Example
-/// ```aic
-/// // `async_wait_accept(op, 2000)` waits for the connection.
-/// ```
+/// An accept that `async_accept_submit` started. Its result is a `TcpStream`. Copies stand for one
+/// accept, and with the last one it ends.
 struct AsyncAcceptOp {
     pub(crate) handle: Int,
 }
 
-/// `AsyncIntOp` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `AsyncIntOp` through `std.net` APIs.
-/// ```
+/// A send that `async_tcp_send_submit` started. Its result is the number of bytes. Copies stand for
+/// one send. It goes on when the last one goes away.
 struct AsyncIntOp {
     pub(crate) handle: Int,
 }
 
-/// `AsyncStringOp` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `AsyncStringOp` through `std.net` APIs.
-/// ```
+/// A receive that `async_tcp_recv_submit` started. Its result is `Bytes`. Copies stand for one
+/// receive, and with the last one it ends. Data that it got goes back into the stream.
 struct AsyncStringOp {
     pub(crate) handle: Int,
 }
 
 /// The connection that `async_wait_many_accept` got, and the index of its accept.
-///
-/// ## Example
-/// ```aic
-/// // `selection.stream` is the connection, and it closes itself.
-/// ```
 struct AsyncAcceptSelection {
     index: Int,
     stream: TcpStream,
 }
 
-/// `AsyncIntSelection` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `AsyncIntSelection` through `std.net` APIs.
-/// ```
+/// The result that `async_wait_many_int` got, and the index of its operation.
 struct AsyncIntSelection {
     index: Int,
     value: Int,
 }
 
-/// `AsyncStringSelection` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `AsyncStringSelection` through `std.net` APIs.
-/// ```
+/// The data that `async_wait_many_string` got, and the index of its operation.
 struct AsyncStringSelection {
     index: Int,
     payload: Bytes,
 }
 
-/// `AsyncIntSelectionU32` is a `struct` in `std.net`.
+/// The same as `AsyncIntSelection`, with the index as a `UInt32`.
 struct AsyncIntSelectionU32 {
     index: UInt32,
     value: Int,
 }
 
-/// `AsyncStringSelectionU32` is a `struct` in `std.net`.
+/// The same as `AsyncStringSelection`, with the index as a `UInt32`.
 struct AsyncStringSelectionU32 {
     index: UInt32,
     payload: Bytes,
 }
 
-/// `AsyncRuntimePressure` is a `struct` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Use `AsyncRuntimePressure` through `std.net` APIs.
-/// ```
+/// How much the async operations have to do. `active_ops` counts those that are not over, and
+/// `queue_depth` those of them that did not start yet. At `op_limit` a new operation returns `Io`,
+/// and at `queue_limit` it returns `Timeout`. The variables `AIC_RT_LIMIT_NET_ASYNC_OPS` and
+/// `AIC_RT_LIMIT_NET_ASYNC_QUEUE` lower the limits.
 struct AsyncRuntimePressure {
     active_ops: Int,
     queue_depth: Int,
@@ -211,7 +194,7 @@ struct AsyncRuntimePressure {
     queue_limit: Int,
 }
 
-/// `AsyncRuntimePressureU32` is a `struct` in `std.net`.
+/// The same as `AsyncRuntimePressure`, with `UInt32` numbers.
 struct AsyncRuntimePressureU32 {
     active_ops: QueueDepthU32,
     queue_depth: QueueDepthU32,
@@ -219,596 +202,111 @@ struct AsyncRuntimePressureU32 {
     queue_limit: RuntimeLimitU32,
 }
 
-/// `aic_net_tcp_listen_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_listen_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_listen`.
 intrinsic fn aic_net_tcp_listen_intrinsic(addr: String) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_local_addr_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_local_addr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `socket_addr`.
 intrinsic fn aic_net_tcp_local_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
-/// `aic_net_tcp_accept_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_accept_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_accept`.
 intrinsic fn aic_net_tcp_accept_intrinsic(listener: Int, timeout_ms: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_connect_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_connect_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_connect`.
 intrinsic fn aic_net_tcp_connect_intrinsic(addr: String, timeout_ms: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_send_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_send_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_send`.
 intrinsic fn aic_net_tcp_send_intrinsic(handle: Int, payload: String) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_send_timeout_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_send_timeout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_send_timeout`.
 intrinsic fn aic_net_tcp_send_timeout_intrinsic(handle: Int, payload: String, timeout_ms: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_recv_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_recv_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_recv`.
 intrinsic fn aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
-/// The runtime part of `tcp_stream_recv_exact`.
+/// The runtime part of `tcp_stream_recv_exact_deadline`.
 intrinsic fn aic_net_tcp_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
-/// `aic_net_tcp_close_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `close_socket`.
 intrinsic fn aic_net_tcp_close_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_set_nodelay_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_nodelay_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_nodelay`.
 intrinsic fn aic_net_tcp_set_nodelay_intrinsic(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_nodelay_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_nodelay_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_nodelay`.
 intrinsic fn aic_net_tcp_get_nodelay_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_set_keepalive_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_keepalive_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_keepalive`.
 intrinsic fn aic_net_tcp_set_keepalive_intrinsic(handle: Int, enabled: Bool) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_keepalive_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_keepalive_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_keepalive`.
 intrinsic fn aic_net_tcp_get_keepalive_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_set_keepalive_idle_secs_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_keepalive_idle_secs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_keepalive_idle_secs`.
 intrinsic fn aic_net_tcp_set_keepalive_idle_secs_intrinsic(handle: Int, idle_secs: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_keepalive_idle_secs_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_keepalive_idle_secs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_keepalive_idle_secs`.
 intrinsic fn aic_net_tcp_get_keepalive_idle_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_set_keepalive_interval_secs_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_keepalive_interval_secs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_keepalive_interval_secs`.
 intrinsic fn aic_net_tcp_set_keepalive_interval_secs_intrinsic(handle: Int, interval_secs: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_keepalive_interval_secs_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_keepalive_interval_secs_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_keepalive_interval_secs`.
 intrinsic fn aic_net_tcp_get_keepalive_interval_secs_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_set_keepalive_count_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_keepalive_count_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_keepalive_count`.
 intrinsic fn aic_net_tcp_set_keepalive_count_intrinsic(handle: Int, probe_count: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_keepalive_count_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_keepalive_count_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_keepalive_count`.
 intrinsic fn aic_net_tcp_get_keepalive_count_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_peer_addr_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_peer_addr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_peer_addr`.
 intrinsic fn aic_net_tcp_peer_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
-/// `aic_net_tcp_shutdown_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_shutdown_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_shutdown`.
 intrinsic fn aic_net_tcp_shutdown_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_shutdown_read_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_shutdown_read_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_shutdown_read`.
 intrinsic fn aic_net_tcp_shutdown_read_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_shutdown_write_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_shutdown_write_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_shutdown_write`.
 intrinsic fn aic_net_tcp_shutdown_write_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_set_send_buffer_size_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_send_buffer_size_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_send_buffer_size` and `tcp_set_send_buffer_size_u32`.
 intrinsic fn aic_net_tcp_set_send_buffer_size_intrinsic(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_send_buffer_size_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_send_buffer_size_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_send_buffer_size`.
 intrinsic fn aic_net_tcp_get_send_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_tcp_set_recv_buffer_size_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_set_recv_buffer_size_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_set_recv_buffer_size` and `tcp_set_recv_buffer_size_u32`.
 intrinsic fn aic_net_tcp_set_recv_buffer_size_intrinsic(handle: Int, size_bytes: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_tcp_get_recv_buffer_size_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_tcp_get_recv_buffer_size_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_get_recv_buffer_size`.
 intrinsic fn aic_net_tcp_get_recv_buffer_size_intrinsic(handle: Int) -> Result[Int, NetError] effects { net };
-/// `aic_net_udp_bind_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_udp_bind_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `udp_bind`.
 intrinsic fn aic_net_udp_bind_intrinsic(addr: String) -> Result[Int, NetError] effects { net };
-/// `aic_net_udp_local_addr_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_udp_local_addr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `udp_local_addr`.
 intrinsic fn aic_net_udp_local_addr_intrinsic(handle: Int) -> Result[String, NetError] effects { net };
-/// `aic_net_udp_send_to_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_udp_send_to_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `udp_send_to`.
 intrinsic fn aic_net_udp_send_to_intrinsic(handle: Int, addr: String, payload: String) -> Result[Int, NetError] effects { net };
-/// `aic_net_udp_recv_from_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_udp_recv_from_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `udp_recv_from` and `udp_recv_from_u32`.
 intrinsic fn aic_net_udp_recv_from_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net };
-/// `aic_net_udp_close_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_udp_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `udp_close`.
 intrinsic fn aic_net_udp_close_intrinsic(handle: Int) -> Result[Bool, NetError] effects { net };
-/// `aic_net_dns_lookup_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_dns_lookup_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `dns_lookup`.
 intrinsic fn aic_net_dns_lookup_intrinsic(host: String) -> Result[String, NetError] effects { net };
-/// `aic_net_dns_lookup_all_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_dns_lookup_all_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `dns_lookup_all`.
 intrinsic fn aic_net_dns_lookup_all_intrinsic(host: String) -> Result[Vec[String], NetError] effects { net };
-/// `aic_net_dns_reverse_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_dns_reverse_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `dns_reverse`.
 intrinsic fn aic_net_dns_reverse_intrinsic(addr: String) -> Result[String, NetError] effects { net };
-/// `aic_net_async_accept_submit_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_accept_submit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_accept_submit`.
 intrinsic fn aic_net_async_accept_submit_intrinsic(listener: Int, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency };
-/// `aic_net_async_send_submit_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_send_submit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_tcp_send_submit`.
 intrinsic fn aic_net_async_send_submit_intrinsic(handle: Int, payload: String) -> Result[AsyncIntOp, NetError] effects { net, concurrency };
-/// `aic_net_async_recv_submit_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_recv_submit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_tcp_recv_submit` and `async_tcp_recv_submit_u32`.
 intrinsic fn aic_net_async_recv_submit_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency };
-/// `aic_net_async_wait_int_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_wait_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_wait_int` and `async_wait_accept`.
 intrinsic fn aic_net_async_wait_int_intrinsic(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency };
-/// `aic_net_async_wait_string_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_wait_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_wait_string`.
 intrinsic fn aic_net_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: Int) -> Result[String, NetError] effects { net, concurrency };
-/// `aic_net_async_cancel_int_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_cancel_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_cancel_accept` and `async_cancel_int`.
 intrinsic fn aic_net_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency };
-/// `aic_net_async_cancel_string_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_cancel_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_cancel_string`.
 intrinsic fn aic_net_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency };
-/// `aic_net_async_shutdown_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_shutdown_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_shutdown`.
 intrinsic fn aic_net_async_shutdown_intrinsic() -> Result[Bool, NetError] effects { net, concurrency };
-/// `aic_net_async_pressure_intrinsic` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_async_pressure_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `async_runtime_pressure`.
 intrinsic fn aic_net_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency };
-/// `aic_net_own_handle_intrinsic` in `std.net`.
-///
-/// Returns `handle` as the owner of its socket. A struct literal around an id,
-/// such as `TcpStream { handle: id }`, is only a second name and closes nothing.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `aic_net_own_handle_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tcp_listen`, `tcp_accept`, `tcp_connect`, `udp_bind` and
+/// `async_wait_accept`.
 intrinsic fn aic_net_own_handle_intrinsic[T](handle: T) -> T;
 
-/// `tcp_listen` in `std.net`.
+/// Waits for connections at `addr`. An empty host, as in `:8080`, takes connections from
+/// everywhere. The system keeps up to 128 connections until `tcp_accept` takes them.
+///
+/// `AddressInUse` when another program has the port, `PermissionDenied` for a port that needs more
+/// rights, `NotFound` for an unknown name, and `InvalidInput` for an address without a port.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_listen` with module-specific arguments.
+/// import std.string;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// assert(string.starts_with(address, "127.0.0.1:"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
     match aic_net_tcp_listen_intrinsic(addr) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpListener { handle: handle })),
@@ -816,29 +314,43 @@ fn tcp_listen(addr: String) -> Result[TcpListener, NetError] effects { net } cap
     }
 }
 
-/// `tcp_listen_host_port` in `std.net`.
+/// The same as `tcp_listen`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen_host_port("127.0.0.1", 0u16) else { panic("no listener") };
+/// assert(net.tcp_close(listener).is_ok());
+/// ```
 fn tcp_listen_host_port(host: String, port: NetPortU16) -> Result[TcpListener, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     tcp_listen(endpoint)
 }
 
-/// `tcp_local_addr` in `std.net`.
+/// The address of this end of the socket. For a listener with port 0, it has the port that the
+/// system chose.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_local_addr` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok((host, port)) = net.net_parse_host_port(address) else { panic("no port") };
+/// assert_eq(host, "127.0.0.1");
+/// assert(port > 0u16);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_local_addr[S: TcpSocket](socket: S) -> Result[String, NetError] effects { net } {
     socket.socket_addr()
 }
 
-/// `tcp_local_endpoint` in `std.net`.
+/// The same as `tcp_local_addr`, with the host and the port as two values. An IPv6 address has no
+/// brackets.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok((host, _port)) = net.tcp_local_endpoint(listener) else { panic("no address") };
+/// assert_eq(host, "127.0.0.1");
+/// ```
 fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), NetError] effects { net } {
     match socket.socket_addr() {
         Err(err) => Err(err),
@@ -846,18 +358,20 @@ fn tcp_local_endpoint[S: TcpSocket](socket: S) -> Result[(String, NetPortU16), N
     }
 }
 
-/// `tcp_accept` in `std.net`.
+/// Takes the next connection, and waits for one at most `timeout_ms` milliseconds. A server gives
+/// the stream to a task and then calls it again.
+///
+/// `Timeout` when none came in time, also for a negative time. `ConnectionClosed` when the listener
+/// is closed.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_accept` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_peer_addr(server).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } {
     match aic_net_tcp_accept_intrinsic(listener.handle, timeout_ms) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
@@ -865,15 +379,24 @@ fn tcp_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetEr
     }
 }
 
-/// Connects to `addr`, for example `"example.com:80"` or `"[::1]:80"`, in at most `timeout_ms`. The
-/// time to look up the name does not count.
+/// Connects to `addr`, for example `example.com:80` or `[::1]:80`, in at most `timeout_ms`
+/// milliseconds. The time to look up the name does not count.
 ///
-/// A name can have several addresses. The next one gets its try as soon as one fails, or after
-/// 250 ms without an answer. The first connection wins, and the others close. So an address that
-/// does not answer costs little time.
+/// A name can have several addresses. The next one gets its try as soon as one fails, or after 250
+/// ms without an answer. The first connection wins, and the others close. So an address that does
+/// not answer costs little time.
 ///
-/// ## Errors
-/// `Timeout` when no address answers in time, and `Refused` when nothing listens at the port.
+/// `Timeout` when no address answers in time, `Refused` when nothing listens at the port,
+/// `NotFound` for an unknown name, and `InvalidInput` for an address without a port or a negative
+/// time.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_peer_addr(client).is_ok());
+/// ```
 fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net } capabilities { net } {
     match aic_net_tcp_connect_intrinsic(addr, timeout_ms) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
@@ -881,7 +404,15 @@ fn tcp_connect(addr: String, timeout_ms: Int) -> Result[TcpStream, NetError] eff
     }
 }
 
-/// `tcp_connect_host_port` in `std.net`.
+/// The same as `tcp_connect`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok((host, port)) = net.tcp_local_endpoint(listener) else { panic("no address") };
+/// assert(net.tcp_connect_host_port(host, port, 1000).is_ok());
+/// ```
 fn tcp_connect_host_port(
     host: String,
     port: NetPortU16,
@@ -891,55 +422,68 @@ fn tcp_connect_host_port(
     tcp_connect(endpoint, timeout_ms)
 }
 
-/// `tcp_stream_send` in `std.net`.
+/// The same as `tcp_send`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_send` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_stream_send(client, bytes.from_string("hello")).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
     tcp_send(stream, payload)
 }
 
-/// `tcp_stream_send_timeout` in `std.net`.
+/// The same as `tcp_send_timeout`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_send_timeout` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_stream_send_timeout(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
     tcp_send_timeout(stream, payload, timeout_ms)
 }
 
-/// `tcp_stream_recv` in `std.net`.
+/// The same as `tcp_recv`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_recv` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
     tcp_recv(stream, max_bytes, timeout_ms)
 }
 
-/// `tcp_stream_recv_u32` in `std.net`.
+/// The same as `tcp_recv_u32`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_stream_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
 fn tcp_stream_recv_u32(
     stream: TcpStream,
     max_bytes: ByteCountU32,
@@ -951,37 +495,79 @@ fn tcp_stream_recv_u32(
     }
 }
 
-/// `net_zero_u8` in `std.net`.
+/// 0 as a `UInt8`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt8 = 0;
+/// assert(net.net_zero_u8() == expected);
+/// ```
 fn net_zero_u8() -> UInt8 {
     0
 }
 
-/// `net_one_u8` in `std.net`.
+/// 1 as a `UInt8`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt8 = 1;
+/// assert(net.net_one_u8() == expected);
+/// ```
 fn net_one_u8() -> UInt8 {
     1
 }
 
-/// `net_zero_u16` in `std.net`.
+/// 0 as a `UInt16`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt16 = 0;
+/// assert(net.net_zero_u16() == expected);
+/// ```
 fn net_zero_u16() -> UInt16 {
     0u16
 }
 
-/// `net_one_u16` in `std.net`.
+/// 1 as a `UInt16`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt16 = 1;
+/// assert(net.net_one_u16() == expected);
+/// ```
 fn net_one_u16() -> UInt16 {
     1u16
 }
 
-/// `net_zero_u32` in `std.net`.
+/// 0 as a `UInt32`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt32 = 0;
+/// assert(net.net_zero_u32() == expected);
+/// ```
 fn net_zero_u32() -> UInt32 {
     0u32
 }
 
-/// `net_one_u32` in `std.net`.
+/// 1 as a `UInt32`. Write the number instead.
+///
+/// ## Example
+/// ```aic
+/// let expected: UInt32 = 1;
+/// assert(net.net_one_u32() == expected);
+/// ```
 fn net_one_u32() -> UInt32 {
     1u32
 }
 
-/// `net_int_to_u16` in `std.net`.
+/// The number as a port, or `InvalidInput` when it is not from 0 to 65535.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(net.net_int_to_u16(8080).unwrap_or(0u16), 8080u16);
+/// assert(net.net_int_to_u16(65_536).is_err());
+/// ```
 fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError] {
     match value.checked_to_u16() {
         Some(out) => Ok(out),
@@ -989,7 +575,12 @@ fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError] {
     }
 }
 
-/// `net_u16_to_int` in `std.net`.
+/// The port as an `Int`. Write `port as Int` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(net.net_u16_to_int(8080u16), 8080);
+/// ```
 fn net_u16_to_int(value: NetPortU16) -> Int {
     value as Int
 }
@@ -998,8 +589,6 @@ fn net_u16_to_int(value: NetPortU16) -> Int {
 ///
 /// ## Example
 /// ```aic
-/// import std.net;
-///
 /// assert_eq(net.net_format_host_port("localhost", 80u16), "localhost:80");
 /// assert_eq(net.net_format_host_port("::1", 80u16), "[::1]:80");
 /// ```
@@ -1011,21 +600,19 @@ fn net_format_host_port(host: String, port: NetPortU16) -> String {
     }
 }
 
-/// The host and the port of a text such as `localhost:80` or `[::1]:80`. The host has no
-/// brackets, and `net_format_host_port` adds them again.
+/// The host and the port of a text such as `localhost:80` or `[::1]:80`. The host has no brackets,
+/// and `net_format_host_port` adds them again.
+///
+/// `InvalidInput` without a host or a port, for a port above 65535, and for an IPv6 address without
+/// brackets, because the end of the address is not clear then.
 ///
 /// ## Example
 /// ```aic
-/// import std.net;
-///
-/// let Ok(parts) = net.net_parse_host_port("[::1]:80") else { return };
-/// assert_eq(parts.0, "::1");
-/// assert_eq(parts.1, 80u16);
+/// let Ok((host, port)) = net.net_parse_host_port("[::1]:80") else { panic("no address") };
+/// assert_eq(host, "::1");
+/// assert_eq(port, 80u16);
+/// assert(net.net_parse_host_port("localhost").is_err());
 /// ```
-///
-/// ## Errors
-/// `InvalidInput` without a host or a port, for a port above 65535, and for an IPv6 address
-/// without brackets, because the end of the address is not clear then
 fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetError] {
     let Some(colon) = string.last_index_of(endpoint, ":") else { return Err(InvalidInput()) };
     let size = string.byte_count(endpoint);
@@ -1042,7 +629,13 @@ fn net_parse_host_port(endpoint: String) -> Result[(String, NetPortU16), NetErro
     }
 }
 
-/// `net_int_to_u32` in `std.net`.
+/// The number as a `UInt32`, or `InvalidInput` when it is negative or too large.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(net.net_int_to_u32(7).unwrap_or(0u32), 7u32);
+/// assert(net.net_int_to_u32(-1).is_err());
+/// ```
 fn net_int_to_u32(value: Int) -> Result[UInt32, NetError] {
     match value.checked_to_u32() {
         Some(out) => Ok(out),
@@ -1050,12 +643,24 @@ fn net_int_to_u32(value: Int) -> Result[UInt32, NetError] {
     }
 }
 
-/// `net_u32_int_max` in `std.net`.
+/// The largest number that `net_u32_to_int` takes: 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(net.net_u32_int_max(), 2_147_483_647u32);
+/// ```
 fn net_u32_int_max() -> UInt32 {
     2147483647u32
 }
 
-/// `net_u32_to_int` in `std.net`.
+/// The number as an `Int`, or `InvalidInput` when it is more than `net_u32_int_max()`. For all
+/// numbers, write `value as Int` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(net.net_u32_to_int(7u32).unwrap_or(0), 7);
+/// assert(net.net_u32_to_int(3_000_000_000u32).is_err());
+/// ```
 fn net_u32_to_int(value: UInt32) -> Result[Int, NetError] {
     if value > net_u32_int_max() {
         Err(InvalidInput())
@@ -1064,42 +669,50 @@ fn net_u32_to_int(value: UInt32) -> Result[Int, NetError] {
     }
 }
 
-/// `net_io_error` in `std.net`.
+/// The error `Io`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `net_io_error` with module-specific arguments.
+/// match net.net_io_error() {
+///     Io => println_str("an error of the system"),
+///     _ => panic("another error"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn net_io_error() -> NetError {
     Io()
 }
 
-/// `net_timeout_error` in `std.net`.
+/// The error `Timeout`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `net_timeout_error` with module-specific arguments.
+/// match net.net_timeout_error() {
+///     Timeout => println_str("too late"),
+///     _ => panic("another error"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn net_timeout_error() -> NetError {
     let out: NetError = Timeout();
     out
 }
 
-/// `tcp_stream_recv_exact` with a point in time in place of a duration. `time.deadline_after_ms`
-/// gives one, and several reads can share it. After that time, the call still takes what is
-/// there already, but it does not wait.
+/// The same as `tcp_stream_recv_exact`, with a point in time in place of a duration.
+/// `time.deadline_after_ms` gives one, and several reads can share it. After that time, the call
+/// still takes what is there already, but it does not wait.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = net.tcp_stream_recv_exact_deadline(server, 5, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     match aic_net_tcp_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms)) {
         Ok(data) => Ok(Bytes { data: data }),
@@ -1107,7 +720,22 @@ fn tcp_stream_recv_exact_deadline(stream: TcpStream, expected_bytes: Int, deadli
     }
 }
 
-/// `tcp_stream_recv_exact_deadline_u32` in `std.net`.
+/// The same as `tcp_stream_recv_exact_deadline`, with the number as a `UInt32`. `InvalidInput`
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = net.tcp_stream_recv_exact_deadline_u32(server, 5u32, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn tcp_stream_recv_exact_deadline_u32(
     stream: TcpStream,
     expected_bytes: ByteCountU32,
@@ -1119,36 +747,47 @@ fn tcp_stream_recv_exact_deadline_u32(
     }
 }
 
-/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` for all of them.
+/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` milliseconds for all of
+/// them.
 ///
-/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`,
-/// the same call can come again and gets the complete data, and `tcp_stream_recv` gets the part
-/// that came.
+/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`, the
+/// same call can come again and gets the complete data, and `tcp_recv` gets the part that came.
+///
+/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
+/// came or the program closed the stream, and `InvalidInput` for a negative number.
 ///
 /// ## Example
 /// ```aic
 /// import std.bytes;
-///
-/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return };
-/// let Ok(address) = net.tcp_local_addr(listener) else { return };
-/// let Ok(client) = net.tcp_connect(address, 2000) else { return };
-/// let Ok(server) = net.tcp_accept(listener, 2000) else { return };
-/// let _ = net.tcp_send(client, bytes.from_string("gre"));
-/// assert(match net.tcp_stream_recv_exact(server, 5, 50) { Err(Timeout) => true, _ => false });
-/// let _ = net.tcp_send(client, bytes.from_string("en"));
-/// let Ok(word) = net.tcp_stream_recv_exact(server, 5, 2000) else { return };
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("gre")).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 5, 20).is_err());
+/// assert(net.tcp_send(client, bytes.from_string("en")).is_ok());
+/// let Ok(word) = net.tcp_stream_recv_exact(server, 5, 1000) else { panic("no data") };
 /// assert_eq(bytes.to_string_lossy(word), "green");
 /// ```
-///
-/// ## Errors
-/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
-/// came or the program closed the stream, and `InvalidInput` for a negative number.
 fn tcp_stream_recv_exact(stream: TcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
 }
 
-/// `tcp_stream_recv_exact_u32` in `std.net`.
+/// The same as `tcp_stream_recv_exact`, with the number as a `UInt32`. `InvalidInput` above
+/// 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(word) = net.tcp_stream_recv_exact_u32(server, 5u32, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn tcp_stream_recv_exact_u32(
     stream: TcpStream,
     expected_bytes: ByteCountU32,
@@ -1158,92 +797,100 @@ fn tcp_stream_recv_exact_u32(
     tcp_stream_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
-/// `tcp_stream_close` in `std.net`.
+/// The same as `tcp_close`. It takes only a stream.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_close` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_close(client).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_close(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_close(stream)
 }
 
-/// `tcp_stream_set_nodelay` in `std.net`.
+/// The same as `tcp_set_nodelay`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_set_nodelay` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
     tcp_set_nodelay(stream, enabled)
 }
 
-/// `tcp_stream_get_nodelay` in `std.net`.
+/// The same as `tcp_get_nodelay`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_get_nodelay` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_stream_get_nodelay(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_get_nodelay(stream)
 }
 
-/// `tcp_stream_set_keepalive` in `std.net`.
+/// The same as `tcp_set_keepalive`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_set_keepalive` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
     tcp_set_keepalive(stream, enabled)
 }
 
-/// `tcp_stream_get_keepalive` in `std.net`.
+/// The same as `tcp_get_keepalive`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_get_keepalive` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_stream_get_keepalive(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_get_keepalive(stream)
 }
 
-/// `tcp_stream_set_keepalive_idle_secs` in `std.net`.
+/// The same as `tcp_set_keepalive_idle_secs`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
 fn tcp_stream_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
     tcp_set_keepalive_idle_secs(stream, idle_secs)
 }
 
-/// `tcp_stream_set_keepalive_idle_secs_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_idle_secs`, with the number as a `UInt32`. `InvalidInput` for 0
+/// and above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_idle_secs_u32(client, 30u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
 fn tcp_stream_set_keepalive_idle_secs_u32(
     stream: TcpStream,
     idle_secs: UInt32,
@@ -1251,22 +898,59 @@ fn tcp_stream_set_keepalive_idle_secs_u32(
     tcp_set_keepalive_idle_secs_u32(stream, idle_secs)
 }
 
-/// `tcp_stream_get_keepalive_idle_secs` in `std.net`.
+/// The same as `tcp_get_keepalive_idle_secs`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
 fn tcp_stream_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     tcp_get_keepalive_idle_secs(stream)
 }
 
-/// `tcp_stream_get_keepalive_idle_secs_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_idle_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
 fn tcp_stream_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     tcp_get_keepalive_idle_secs_u32(stream)
 }
 
-/// `tcp_stream_set_keepalive_interval_secs` in `std.net`.
+/// The same as `tcp_set_keepalive_interval_secs`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
 fn tcp_stream_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
     tcp_set_keepalive_interval_secs(stream, interval_secs)
 }
 
-/// `tcp_stream_set_keepalive_interval_secs_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_interval_secs`, with the number as a `UInt32`. `InvalidInput` for
+/// 0 and above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_interval_secs_u32(client, 10u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
 fn tcp_stream_set_keepalive_interval_secs_u32(
     stream: TcpStream,
     interval_secs: UInt32,
@@ -1274,22 +958,59 @@ fn tcp_stream_set_keepalive_interval_secs_u32(
     tcp_set_keepalive_interval_secs_u32(stream, interval_secs)
 }
 
-/// `tcp_stream_get_keepalive_interval_secs` in `std.net`.
+/// The same as `tcp_get_keepalive_interval_secs`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
 fn tcp_stream_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     tcp_get_keepalive_interval_secs(stream)
 }
 
-/// `tcp_stream_get_keepalive_interval_secs_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_interval_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
 fn tcp_stream_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     tcp_get_keepalive_interval_secs_u32(stream)
 }
 
-/// `tcp_stream_set_keepalive_count` in `std.net`.
+/// The same as `tcp_set_keepalive_count`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
 fn tcp_stream_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
     tcp_set_keepalive_count(stream, probe_count)
 }
 
-/// `tcp_stream_set_keepalive_count_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_count`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_keepalive_count_u32(client, 3u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
 fn tcp_stream_set_keepalive_count_u32(
     stream: TcpStream,
     probe_count: UInt32,
@@ -1297,53 +1018,122 @@ fn tcp_stream_set_keepalive_count_u32(
     tcp_set_keepalive_count_u32(stream, probe_count)
 }
 
-/// `tcp_stream_get_keepalive_count` in `std.net`.
+/// The same as `tcp_get_keepalive_count`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
 fn tcp_stream_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     tcp_get_keepalive_count(stream)
 }
 
-/// `tcp_stream_get_keepalive_count_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_count`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_stream_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
 fn tcp_stream_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     tcp_get_keepalive_count_u32(stream)
 }
 
-/// `tcp_stream_peer_addr` in `std.net`.
+/// The same as `tcp_peer_addr`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_stream_peer_addr(client) else { panic("no peer") };
+/// assert_eq(peer, address);
+/// ```
 fn tcp_stream_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
     tcp_peer_addr(stream)
 }
 
-/// `tcp_stream_shutdown` in `std.net`.
+/// The same as `tcp_shutdown`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_shutdown(client).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// ```
 fn tcp_stream_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_shutdown(stream)
 }
 
-/// `tcp_stream_shutdown_read` in `std.net`.
+/// The same as `tcp_shutdown_read`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_shutdown_read(client).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_err());
+/// ```
 fn tcp_stream_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_shutdown_read(stream)
 }
 
-/// `tcp_stream_shutdown_write` in `std.net`.
+/// The same as `tcp_shutdown_write`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("question")).is_ok());
+/// assert(net.tcp_stream_shutdown_write(client).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 8, 1000).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// assert(net.tcp_send(server, bytes.from_string("answer")).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_ok());
+/// ```
 fn tcp_stream_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     tcp_shutdown_write(stream)
 }
 
-/// `tcp_stream_set_send_buffer_size` in `std.net`.
+/// The same as `tcp_set_send_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_set_send_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
     tcp_set_send_buffer_size(stream, size_bytes)
 }
 
-/// `tcp_stream_set_send_buffer_size_u32` in `std.net`.
+/// The same as `tcp_set_send_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_send_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_stream_set_send_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
@@ -1351,44 +1141,59 @@ fn tcp_stream_set_send_buffer_size_u32(
     tcp_set_send_buffer_size_u32(stream, size_bytes)
 }
 
-/// `tcp_stream_get_send_buffer_size` in `std.net`.
+/// The same as `tcp_get_send_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_get_send_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_send_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     tcp_get_send_buffer_size(stream)
 }
 
-/// `tcp_stream_get_send_buffer_size_u32` in `std.net`.
+/// The same as `tcp_get_send_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_stream_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
     tcp_get_send_buffer_size_u32(stream)
 }
 
-/// `tcp_stream_set_recv_buffer_size` in `std.net`.
+/// The same as `tcp_set_recv_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_set_recv_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
     tcp_set_recv_buffer_size(stream, size_bytes)
 }
 
-/// `tcp_stream_set_recv_buffer_size_u32` in `std.net`.
+/// The same as `tcp_set_recv_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_stream_set_recv_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_stream_set_recv_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
@@ -1396,72 +1201,97 @@ fn tcp_stream_set_recv_buffer_size_u32(
     tcp_set_recv_buffer_size_u32(stream, size_bytes)
 }
 
-/// `tcp_stream_get_recv_buffer_size` in `std.net`.
+/// The same as `tcp_get_recv_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_stream_get_recv_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_recv_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_stream_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     tcp_get_recv_buffer_size(stream)
 }
 
-/// `tcp_stream_get_recv_buffer_size_u32` in `std.net`.
+/// The same as `tcp_get_recv_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_stream_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_stream_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
     tcp_get_recv_buffer_size_u32(stream)
 }
 
-/// `tcp_send` in `std.net`.
+/// Sends all bytes of `payload` and returns their number. It waits without a limit while the peer
+/// does not read: `tcp_send_timeout` has one.
+///
+/// The bytes are on their way then, and nobody knows yet whether the peer got them.
+/// `ConnectionClosed` when the connection is over.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_send` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_send(client, bytes.from_string("hello")).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_send_intrinsic(stream.handle, payload.data)
 }
 
-/// Sends all bytes of `payload`, for at most `timeout_ms`, also when the peer does not read.
+/// Sends all bytes of `payload` and returns their number, in at most `timeout_ms` milliseconds,
+/// also when the peer does not read.
+///
+/// `Timeout` when the time is over. Then the peer can have a part of the bytes, and nobody knows
+/// how many, so close the stream. `InvalidInput` for a negative time.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_send_timeout` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.tcp_send_timeout(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// `Timeout` when the time is over. Then the peer can have a part of the bytes, and nobody
-/// knows how many, so close the stream.
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_send_timeout_intrinsic(stream.handle, payload.data, timeout_ms)
 }
 
-/// `tcp_recv` in `std.net`.
+/// The bytes that are there, at most `max_bytes`. It waits up to `timeout_ms` milliseconds for the
+/// first one, and not for more of them. So call it again until the message is complete, or call
+/// `tcp_stream_recv_exact`.
+///
+/// `ConnectionClosed` when the peer sends nothing more: that is the normal end of a stream.
+/// `Timeout` when nothing came in time, and `InvalidInput` for a negative number. With `max_bytes`
+/// 0 the result is empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_recv` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// assert(net.tcp_close(client).is_ok());
+/// let mut received = 0;
+/// while let Ok(data) = net.tcp_recv(server, 1024, 1000) {
+///     received += bytes.byte_len(data);
+/// }
+/// assert_eq(received, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } {
     let raw = aic_net_tcp_recv_intrinsic(stream.handle, max_bytes, timeout_ms);
     match raw {
@@ -1470,7 +1300,19 @@ fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes,
     }
 }
 
-/// `tcp_recv_u32` in `std.net`.
+/// The same as `tcp_recv`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.tcp_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
 fn tcp_recv_u32(
     stream: TcpStream,
     max_bytes: ByteCountU32,
@@ -1482,92 +1324,104 @@ fn tcp_recv_u32(
     }
 }
 
-/// `tcp_close` in `std.net`.
+/// Closes a listener or a stream now. Another thread that waits for it gets `ConnectionClosed`. A
+/// socket that goes out of scope closes by itself.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_close` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// assert(net.tcp_close(listener).is_ok());
+/// assert(net.tcp_connect(address, 1000).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_close[S: TcpSocket](socket: S) -> Result[Bool, NetError] effects { net } {
     socket.close_socket()
 }
 
-/// `tcp_set_nodelay` in `std.net`.
+/// Whether the system sends small parts at once (`true`), or waits a moment for more bytes. Without
+/// a call it can wait. Turn it on for short messages that need a fast answer.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_set_nodelay` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_set_nodelay(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_nodelay_intrinsic(stream.handle, enabled)
 }
 
-/// `tcp_get_nodelay` in `std.net`.
+/// Whether the system sends small parts at once. See `tcp_set_nodelay`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_get_nodelay` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_nodelay(client, true).is_ok());
+/// assert(net.tcp_get_nodelay(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_get_nodelay(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_get_nodelay_intrinsic(stream.handle)
 }
 
-/// `tcp_set_keepalive` in `std.net`.
+/// Whether the system asks the peer from time to time if it is still there, while no data comes.
+/// Without it, a stream does not see that the other computer is gone. Without a call it is off.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_set_keepalive` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_set_keepalive(stream: TcpStream, enabled: Bool) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_keepalive_intrinsic(stream.handle, enabled)
 }
 
-/// `tcp_get_keepalive` in `std.net`.
+/// Whether the system asks the peer if it is still there. See `tcp_set_keepalive`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_get_keepalive` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive(client, true).is_ok());
+/// assert(net.tcp_get_keepalive(client).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_get_keepalive_intrinsic(stream.handle)
 }
 
-/// `tcp_set_keepalive_idle_secs` in `std.net`.
+/// How many seconds nothing has to come before the system asks the peer for the first time. It
+/// counts only with `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
 fn tcp_set_keepalive_idle_secs(stream: TcpStream, idle_secs: Int) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_keepalive_idle_secs_intrinsic(stream.handle, idle_secs)
 }
 
-/// `tcp_set_keepalive_idle_secs_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_idle_secs`, with the number as a `UInt32`. `InvalidInput` for 0
+/// and above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs_u32(client, 30u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
 fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(idle_secs) {
         Ok(idle_secs_int) => tcp_set_keepalive_idle_secs(stream, idle_secs_int),
@@ -1575,12 +1429,30 @@ fn tcp_set_keepalive_idle_secs_u32(stream: TcpStream, idle_secs: UInt32) -> Resu
     }
 }
 
-/// `tcp_get_keepalive_idle_secs` in `std.net`.
+/// How many seconds nothing has to come before the system asks the peer for the first time.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs(client).unwrap_or(0), 30);
+/// ```
 fn tcp_get_keepalive_idle_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_get_keepalive_idle_secs_intrinsic(stream.handle)
 }
 
-/// `tcp_get_keepalive_idle_secs_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_idle_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_idle_secs(client, 30).is_ok());
+/// assert_eq(net.tcp_get_keepalive_idle_secs_u32(client).unwrap_or(0u32), 30u32);
+/// ```
 fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     match tcp_get_keepalive_idle_secs(stream) {
         Ok(idle_secs) => net_int_to_u32(idle_secs),
@@ -1588,12 +1460,32 @@ fn tcp_get_keepalive_idle_secs_u32(stream: TcpStream) -> Result[UInt32, NetError
     }
 }
 
-/// `tcp_set_keepalive_interval_secs` in `std.net`.
+/// How many seconds the system waits for an answer of the peer before it asks again. It counts only
+/// with `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
 fn tcp_set_keepalive_interval_secs(stream: TcpStream, interval_secs: Int) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_keepalive_interval_secs_intrinsic(stream.handle, interval_secs)
 }
 
-/// `tcp_set_keepalive_interval_secs_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_interval_secs`, with the number as a `UInt32`. `InvalidInput` for
+/// 0 and above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs_u32(client, 10u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
 fn tcp_set_keepalive_interval_secs_u32(
     stream: TcpStream,
     interval_secs: UInt32,
@@ -1604,12 +1496,30 @@ fn tcp_set_keepalive_interval_secs_u32(
     }
 }
 
-/// `tcp_get_keepalive_interval_secs` in `std.net`.
+/// How many seconds the system waits for an answer of the peer before it asks again.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs(client).unwrap_or(0), 10);
+/// ```
 fn tcp_get_keepalive_interval_secs(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_get_keepalive_interval_secs_intrinsic(stream.handle)
 }
 
-/// `tcp_get_keepalive_interval_secs_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_interval_secs`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_interval_secs(client, 10).is_ok());
+/// assert_eq(net.tcp_get_keepalive_interval_secs_u32(client).unwrap_or(0u32), 10u32);
+/// ```
 fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     match tcp_get_keepalive_interval_secs(stream) {
         Ok(interval_secs) => net_int_to_u32(interval_secs),
@@ -1617,12 +1527,32 @@ fn tcp_get_keepalive_interval_secs_u32(stream: TcpStream) -> Result[UInt32, NetE
     }
 }
 
-/// `tcp_set_keepalive_count` in `std.net`.
+/// How often the system asks without an answer before it ends the connection. It counts only with
+/// `tcp_set_keepalive`. `InvalidInput` for a number below 1.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
 fn tcp_set_keepalive_count(stream: TcpStream, probe_count: Int) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_keepalive_count_intrinsic(stream.handle, probe_count)
 }
 
-/// `tcp_set_keepalive_count_u32` in `std.net`.
+/// The same as `tcp_set_keepalive_count`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count_u32(client, 3u32).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
 fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result[Bool, NetError] effects { net } {
     match net_u32_to_int(probe_count) {
         Ok(probe_count_int) => tcp_set_keepalive_count(stream, probe_count_int),
@@ -1630,12 +1560,30 @@ fn tcp_set_keepalive_count_u32(stream: TcpStream, probe_count: UInt32) -> Result
     }
 }
 
-/// `tcp_get_keepalive_count` in `std.net`.
+/// How often the system asks without an answer before it ends the connection.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count(client).unwrap_or(0), 3);
+/// ```
 fn tcp_get_keepalive_count(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_get_keepalive_count_intrinsic(stream.handle)
 }
 
-/// `tcp_get_keepalive_count_u32` in `std.net`.
+/// The same as `tcp_get_keepalive_count`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_keepalive_count(client, 3).is_ok());
+/// assert_eq(net.tcp_get_keepalive_count_u32(client).unwrap_or(0u32), 3u32);
+/// ```
 fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] effects { net } {
     match tcp_get_keepalive_count(stream) {
         Ok(probe_count) => net_int_to_u32(probe_count),
@@ -1643,43 +1591,99 @@ fn tcp_get_keepalive_count_u32(stream: TcpStream) -> Result[UInt32, NetError] ef
     }
 }
 
-/// `tcp_peer_addr` in `std.net`.
+/// The address of the other end of the stream. `ConnectionClosed` or `InvalidInput` when there is
+/// no peer any more: that depends on the system.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_peer_addr(client) else { panic("no peer") };
+/// assert_eq(peer, address);
+/// ```
 fn tcp_peer_addr(stream: TcpStream) -> Result[String, NetError] effects { net } {
     aic_net_tcp_peer_addr_intrinsic(stream.handle)
 }
 
-/// `tcp_shutdown` in `std.net`.
+/// Ends the sending and the receiving of this end. The peer gets all bytes and then
+/// `ConnectionClosed`. The handle stays open until `tcp_close` or the end of its value.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_shutdown(client).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// ```
 fn tcp_shutdown(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_shutdown_intrinsic(stream.handle)
 }
 
-/// `tcp_shutdown_read` in `std.net`.
+/// Ends the receiving of this end: a thread that waits for data gets `ConnectionClosed`. It can
+/// still send. The peer does not learn of it.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_shutdown_read(client).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_err());
+/// ```
 fn tcp_shutdown_read(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_shutdown_read_intrinsic(stream.handle)
 }
 
-/// `tcp_shutdown_write` in `std.net`.
+/// Tells the peer that this end sends nothing more. The peer gets all bytes and then
+/// `ConnectionClosed`. This end can still receive, so it can get an answer.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("question")).is_ok());
+/// assert(net.tcp_shutdown_write(client).is_ok());
+/// assert(net.tcp_stream_recv_exact(server, 8, 1000).is_ok());
+/// assert(net.tcp_recv(server, 100, 1000).is_err());
+/// assert(net.tcp_send(server, bytes.from_string("answer")).is_ok());
+/// assert(net.tcp_recv(client, 100, 1000).is_ok());
+/// ```
 fn tcp_shutdown_write(stream: TcpStream) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_shutdown_write_intrinsic(stream.handle)
 }
 
-/// `tcp_set_send_buffer_size` in `std.net`.
+/// How many bytes that the peer did not take yet the system may keep for this stream. It is a wish:
+/// the system can take another number, and Linux doubles it. `InvalidInput` for a number below 1.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_set_send_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_set_send_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_send_buffer_size_intrinsic(stream.handle, size_bytes)
 }
 
-/// `tcp_set_send_buffer_size_u32` in `std.net`.
+/// The same as `tcp_set_send_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_set_send_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
@@ -1690,23 +1694,31 @@ fn tcp_set_send_buffer_size_u32(
     }
 }
 
-/// `tcp_get_send_buffer_size` in `std.net`.
+/// How many bytes that the peer did not take yet the system keeps for this stream at most. It can
+/// be another number than the one of `tcp_set_send_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_get_send_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_get_send_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_get_send_buffer_size_intrinsic(stream.handle)
 }
 
-/// `tcp_get_send_buffer_size_u32` in `std.net`.
+/// The same as `tcp_get_send_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_send_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_send_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
     match tcp_get_send_buffer_size(stream) {
         Ok(size_bytes) => net_int_to_u32(size_bytes),
@@ -1714,23 +1726,33 @@ fn tcp_get_send_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetEr
     }
 }
 
-/// `tcp_set_recv_buffer_size` in `std.net`.
+/// How many bytes that the program did not read yet the system may keep for this stream. It is a
+/// wish: the system can take another number, and Linux doubles it. `InvalidInput` for a number
+/// below 1.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_set_recv_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_set_recv_buffer_size(stream: TcpStream, size_bytes: Int) -> Result[Bool, NetError] effects { net } {
     aic_net_tcp_set_recv_buffer_size_intrinsic(stream.handle, size_bytes)
 }
 
-/// `tcp_set_recv_buffer_size_u32` in `std.net`.
+/// The same as `tcp_set_recv_buffer_size`, with the number as a `UInt32`. `InvalidInput` for 0 and
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size_u32(client, 65536u32).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_set_recv_buffer_size_u32(
     stream: TcpStream,
     size_bytes: ByteCountU32,
@@ -1741,23 +1763,31 @@ fn tcp_set_recv_buffer_size_u32(
     }
 }
 
-/// `tcp_get_recv_buffer_size` in `std.net`.
+/// How many bytes that the program did not read yet the system keeps for this stream at most. It
+/// can be another number than the one of `tcp_set_recv_buffer_size`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `tcp_get_recv_buffer_size` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size(client).unwrap_or(0) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tcp_get_recv_buffer_size(stream: TcpStream) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_get_recv_buffer_size_intrinsic(stream.handle)
 }
 
-/// `tcp_get_recv_buffer_size_u32` in `std.net`.
+/// The same as `tcp_get_recv_buffer_size`, as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.tcp_set_recv_buffer_size(client, 65536).is_ok());
+/// assert(net.tcp_get_recv_buffer_size_u32(client).unwrap_or(0u32) > 0u32);
+/// ```
 fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetError] effects { net } {
     match tcp_get_recv_buffer_size(stream) {
         Ok(size_bytes) => net_int_to_u32(size_bytes),
@@ -1765,18 +1795,22 @@ fn tcp_get_recv_buffer_size_u32(stream: TcpStream) -> Result[ByteCountU32, NetEr
     }
 }
 
-/// `udp_bind` in `std.net`.
+/// A socket for packets at `addr`. Each program needs one, also to send only: port 0 lets the
+/// system choose a port for it.
+///
+/// A packet can get lost, come twice, or come after a later one, and nobody gets an error. A packet
+/// from `udp_send_to` comes whole or not at all. The errors are those of `tcp_listen`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `udp_bind` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// let Ok(packet) = net.udp_recv_from(right, 1024, 1000) else { panic("no packet") };
+/// assert_eq(bytes.to_string_lossy(packet.payload), "hello");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
     match aic_net_udp_bind_intrinsic(addr) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(UdpSocket { handle: handle })),
@@ -1784,61 +1818,79 @@ fn udp_bind(addr: String) -> Result[UdpSocket, NetError] effects { net } capabil
     }
 }
 
-/// `udp_bind_host_port` in `std.net`.
+/// The same as `udp_bind`, with the host and the port as two values. An IPv6 address needs no
+/// brackets here.
+///
+/// ## Example
+/// ```aic
+/// let Ok(socket) = net.udp_bind_host_port("127.0.0.1", 0u16) else { panic("no socket") };
+/// assert(net.udp_local_addr(socket).is_ok());
+/// ```
 fn udp_bind_host_port(host: String, port: NetPortU16) -> Result[UdpSocket, NetError] effects { net } capabilities { net } {
     let endpoint = net_format_host_port(host, port);
     udp_bind(endpoint)
 }
 
-/// `udp_local_addr` in `std.net`.
+/// The address of the socket. For port 0, it has the port that the system chose.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `udp_local_addr` with module-specific arguments.
+/// import std.string;
+/// let Ok(socket) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// assert(string.starts_with(net.udp_local_addr(socket).unwrap_or(""), "127.0.0.1:"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn udp_local_addr(socket: UdpSocket) -> Result[String, NetError] effects { net } {
     aic_net_udp_local_addr_intrinsic(socket.handle)
 }
 
-/// `udp_send_to` in `std.net`.
+/// Sends one packet to `addr` and returns the number of its bytes. Nobody knows whether it arrives.
+///
+/// `InvalidInput` for an address without a host or a port, and `NotFound` for an unknown name. A
+/// packet that is too large is an error: 65,507 bytes are the limit for IPv4, and a system can have
+/// a smaller one.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `udp_send_to` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert_eq(net.udp_send_to(left, address, bytes.from_string("hello")).unwrap_or(0), 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
     aic_net_udp_send_to_intrinsic(socket.handle, addr, payload.data)
 }
 
-/// `udp_recv_from` in `std.net`.
+/// The next packet and the address that it came from. It waits at most `timeout_ms` milliseconds.
+/// When the packet has more than `max_bytes` bytes, the rest of it is lost without an error.
+///
+/// `Timeout` when no packet came in time, and `InvalidInput` for a negative number.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `udp_recv_from` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// let Ok(packet) = net.udp_recv_from(right, 1024, 1000) else { panic("no packet") };
+/// assert_eq(packet.from, net.udp_local_addr(left).unwrap_or(""));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn udp_recv_from(socket: UdpSocket, max_bytes: Int, timeout_ms: Int) -> Result[UdpPacket, NetError] effects { net } {
     aic_net_udp_recv_from_intrinsic(socket.handle, max_bytes, timeout_ms)
 }
 
-/// `udp_recv_from_u32` in `std.net`.
+/// The same as `udp_recv_from`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(left) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(right) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// let Ok(address) = net.udp_local_addr(right) else { panic("no address") };
+/// assert(net.udp_send_to(left, address, bytes.from_string("hello")).is_ok());
+/// assert(net.udp_recv_from_u32(right, 1024u32, 1000).is_ok());
+/// ```
 fn udp_recv_from_u32(
     socket: UdpSocket,
     max_bytes: ByteCountU32,
@@ -1850,122 +1902,138 @@ fn udp_recv_from_u32(
     }
 }
 
-/// `udp_close` in `std.net`.
+/// Closes the socket now. Another thread that waits for it gets `ConnectionClosed`. A socket that
+/// goes out of scope closes by itself.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `udp_close` with module-specific arguments.
+/// let Ok(socket) = net.udp_bind("127.0.0.1:0") else { panic("no socket") };
+/// assert(net.udp_close(socket).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn udp_close(socket: UdpSocket) -> Result[Bool, NetError] effects { net } {
     aic_net_udp_close_intrinsic(socket.handle)
 }
 
-/// `dns_lookup` in `std.net`.
+/// One address of a computer, without a port. An address as `host` comes back as it is.
+/// `tcp_connect` looks up names itself, and tries all addresses.
+///
+/// `NotFound` when no address has the name, `Timeout` when the name server does not answer, and
+/// `InvalidInput` for an empty text. The time limit is that of the system, and can be many seconds.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `dns_lookup` with module-specific arguments.
+/// assert_eq(net.dns_lookup("127.0.0.1").unwrap_or(""), "127.0.0.1");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn dns_lookup(host: String) -> Result[String, NetError] effects { net } capabilities { net } {
     aic_net_dns_lookup_intrinsic(host)
 }
 
-/// `dns_lookup_all` in `std.net`.
+/// All addresses of a computer, without a port, in the order in which the system would use them.
+/// Each one is there once. The errors are those of `dns_lookup`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `dns_lookup_all` with module-specific arguments.
+/// let Ok(addresses) = net.dns_lookup_all("localhost") else { panic("no address") };
+/// for address in addresses {
+///     println_str(address);
+/// }
+/// assert(addresses.len > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn dns_lookup_all(host: String) -> Result[Vec[String], NetError] effects { net } capabilities { net } {
     aic_net_dns_lookup_all_intrinsic(host)
 }
 
-/// `dns_reverse` in `std.net`.
+/// The name of an address, such as `dns.google` for `8.8.8.8`. The owner of the address chooses the
+/// name, so it proves nothing.
+///
+/// `NotFound` when it has none, and for a text that is a name and no address. `InvalidInput` for an
+/// empty text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `dns_reverse` with module-specific arguments.
+/// match net.dns_reverse("127.0.0.1") {
+///     Ok(name) => println_str(name),
+///     Err(_) => println_str("no name"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn dns_reverse(addr: String) -> Result[String, NetError] effects { net } capabilities { net } {
     aic_net_dns_reverse_intrinsic(addr)
 }
 
-/// `async_accept_submit` in `std.net`.
+/// Starts to wait for a connection and returns at once. The accept ends with `Timeout` after
+/// `timeout_ms` milliseconds. `async_wait_accept` waits for its connection, or `await` in an `async
+/// fn`.
 ///
-/// `async_wait_accept` waits for the new connection and returns it as a `TcpStream`.
-/// `async_accept` does both.
+/// `InvalidInput` for a negative time, `Timeout` when too many operations wait for their start, and
+/// `Io` when there are too many in all. See `AsyncRuntimePressure`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_accept_submit` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_wait_accept(op, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_accept_submit(listener: TcpListener, timeout_ms: Int) -> Result[AsyncAcceptOp, NetError] effects { net, concurrency } {
     aic_net_async_accept_submit_intrinsic(listener.handle, timeout_ms)
 }
 
-/// `async_tcp_send_submit` in `std.net`.
+/// Starts to send all bytes of `payload` and returns at once. `async_wait_int` waits for the end,
+/// or `await` in an `async fn`. Two sends at the same time can mix their bytes, so wait for the
+/// first one. The errors of the start are those of `async_accept_submit`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_tcp_send_submit` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_wait_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_tcp_send_submit(stream: TcpStream, payload: Bytes) -> Result[AsyncIntOp, NetError] effects { net, concurrency } {
     aic_net_async_send_submit_intrinsic(stream.handle, payload.data)
 }
 
-/// `async_tcp_recv_submit` in `std.net`.
+/// Starts to wait for bytes, at most `max_bytes`, and returns at once. The receive ends with
+/// `Timeout` after `timeout_ms` milliseconds. `async_wait_string` waits for its result, or `await`
+/// in an `async fn`. The result is that of `tcp_recv`, and the errors of the start are those of
+/// `async_accept_submit`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_tcp_recv_submit` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_tcp_recv_submit(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, NetError] effects { net, concurrency } {
     aic_net_async_recv_submit_intrinsic(stream.handle, max_bytes, timeout_ms)
 }
 
-/// `async_tcp_recv_submit_u32` in `std.net`.
+/// The same as `async_tcp_recv_submit`, with the number as a `UInt32`. `InvalidInput` above
+/// 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit_u32(server, 100u32, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
 fn async_tcp_recv_submit_u32(
     stream: TcpStream,
     max_bytes: ByteCountU32,
@@ -1977,34 +2045,45 @@ fn async_tcp_recv_submit_u32(
     }
 }
 
-/// `async_wait_int` in `std.net`.
+/// Waits for the end of a send, at most `timeout_ms` milliseconds, and returns the number of bytes.
+///
+/// `Timeout` when it is not over: the send goes on, and another call can wait for it. `Cancelled`
+/// after `async_cancel_int`, `NotFound` when another call took the result, and `InvalidInput` for a
+/// negative time.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_int` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_wait_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.async_wait_int(op, 1000).is_err());
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
     aic_net_async_wait_int_intrinsic(op, timeout_ms)
 }
 
-/// `async_wait_string` in `std.net`.
+/// Waits for the bytes of a receive, at most `timeout_ms` milliseconds.
+///
+/// `Timeout` when none came: the receive goes on, and another call can wait for it. The other
+/// errors are those of `async_wait_int` and `tcp_recv`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_string` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_wait_string(op, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
     let raw = aic_net_async_wait_string_intrinsic(op, timeout_ms);
     match raw {
@@ -2013,24 +2092,20 @@ fn async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetErr
     }
 }
 
-/// Waits for the connection of an accept that `async_accept_submit` started.
+/// Waits for the connection of an accept, at most `timeout_ms` milliseconds.
+///
+/// `Timeout` when none came: the accept goes on, and another call can wait for it. `Cancelled`
+/// after `async_cancel_accept`, and `NotFound` when another call took the connection.
 ///
 /// ## Example
 /// ```aic
-/// import std.net;
-///
-/// fn first_connection(listener: TcpListener) -> Result[TcpStream, NetError] effects { net, concurrency } capabilities { net, concurrency } {
-///     let op = async_accept_submit(listener, 2000)?;
-///     async_wait_accept(op, 2000)
-/// }
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_wait_accept(op, 1).is_err());
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_wait_accept(op, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// `Timeout` when no connection came in time: the accept goes on, and another call can
-/// wait for it. `Cancelled` after `async_cancel_accept`.
 fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     match aic_net_async_wait_int_intrinsic(AsyncIntOp { handle: op.handle }, timeout_ms) {
         Ok(handle) => Ok(aic_net_own_handle_intrinsic(TcpStream { handle: handle })),
@@ -2038,34 +2113,33 @@ fn async_wait_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, Ne
     }
 }
 
-/// Ends an accept that `async_accept_submit` started. A wait for it gives `Cancelled`.
+/// Ends an accept. The result is `Ok(true)` when it waited, and `Ok(false)` when it was over
+/// already. A wait for it then returns `Cancelled`.
 ///
 /// ## Example
 /// ```aic
-/// // `async_cancel_accept(op)` gives `Ok(true)` while the accept waits.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_cancel_accept(op).unwrap_or(false));
+/// match net.async_wait_accept(op, 1000) {
+///     Err(Cancelled) => println_str("cancelled"),
+///     _ => panic("another result"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_cancel_accept(op: AsyncAcceptOp) -> Result[Bool, NetError] effects { net, concurrency } {
     aic_net_async_cancel_int_intrinsic(AsyncIntOp { handle: op.handle })
 }
 
-/// The connection of an accept, or `None` while there is none. Does not wait.
+/// The connection of an accept, or `Ok(None)` while there is none. It does not wait. The errors are
+/// those of `async_wait_accept`.
 ///
 /// ## Example
 /// ```aic
-/// // `async_poll_accept(op)` gives `Ok(Some(stream))` for a connection.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(connection) = net.async_poll_accept(op) else { panic("the accept failed") };
+/// assert(connection.is_none());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] effects { net, concurrency } {
     match async_wait_accept(op, 0) {
         Ok(stream) => Ok(Some(stream)),
@@ -2076,19 +2150,25 @@ fn async_poll_accept(op: AsyncAcceptOp) -> Result[Option[TcpStream], NetError] e
     }
 }
 
-/// Waits for the first connection of several accepts. The others go on.
+/// Waits for the first connection of several accepts, at most `timeout_ms` milliseconds. The others
+/// go on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no connection came in time,
+/// and the error of an accept that failed. After a call took the connection of an accept, leave the
+/// accept out of the next call: it would return `NotFound`.
 ///
 /// ## Example
 /// ```aic
-/// // `selection.index` is the place of the accept in `ops`.
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(other) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(first) = net.async_accept_submit(other, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(selection) = net.async_wait_many_accept([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no connection
-/// came in time, and the error of an accept that failed.
 fn async_wait_many_accept(
     ops: Vec[AsyncAcceptOp],
     timeout_ms: Int,
@@ -2116,18 +2196,19 @@ fn async_wait_many_accept(
     }
 }
 
-/// `async_wait_many_accept` for two accepts.
+/// The same as `async_wait_many_accept`, for two accepts. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
 /// ```aic
-/// // `selection.index` is 0 for `op1` and 1 for `op2`.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(other) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(first) = net.async_accept_submit(other, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(selection) = net.async_wait_any_accept(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Those of `async_wait_many_accept`.
 fn async_wait_any_accept(
     op1: AsyncAcceptOp,
     op2: AsyncAcceptOp,
@@ -2137,50 +2218,63 @@ fn async_wait_any_accept(
     async_wait_many_accept(ops, timeout_ms)
 }
 
-/// `async_cancel_int` in `std.net`.
+/// Ends a send. The result is `Ok(true)` when it was not over. The peer can have a part of the
+/// bytes then, and nobody knows how many, so close the stream. A wait for it returns `Cancelled`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_cancel_int` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert(net.async_wait_int(op, 1000).is_ok());
+/// assert(net.async_cancel_int(op).is_err());
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_cancel_int(op: AsyncIntOp) -> Result[Bool, NetError] effects { net, concurrency } {
     aic_net_async_cancel_int_intrinsic(op)
 }
 
-/// `async_cancel_string` in `std.net`.
+/// Ends a receive. The result is `Ok(true)` when it waited, and `Ok(false)` when it was over
+/// already. It takes nothing from the stream. A wait for it returns `Cancelled`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_cancel_string` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.async_cancel_string(op).unwrap_or(false));
+/// assert(net.async_wait_string(op, 1000).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_cancel_string(op: AsyncStringOp) -> Result[Bool, NetError] effects { net, concurrency } {
     aic_net_async_cancel_string_intrinsic(op)
 }
 
-/// `async_poll_int` in `std.net`.
+/// The number of bytes of a send, or `Ok(None)` while it goes on. It does not wait. The errors are
+/// those of `async_wait_int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_poll_int` with module-specific arguments.
+/// import std.bytes;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let mut sent = 0;
+/// while sent == 0 {
+///     match net.async_poll_int(op) {
+///         Ok(Some(count)) => { sent = count; },
+///         Ok(None) => time.sleep_ms(1),
+///         Err(_) => panic("the send failed"),
+///     };
+/// }
+/// assert_eq(sent, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_poll_int(op: AsyncIntOp) -> Result[Option[Int], NetError] effects { net, concurrency } {
     let waited = async_wait_int(AsyncIntOp { handle: op.handle }, 0);
     match waited {
@@ -2192,18 +2286,19 @@ fn async_poll_int(op: AsyncIntOp) -> Result[Option[Int], NetError] effects { net
     }
 }
 
-/// `async_poll_string` in `std.net`.
+/// The bytes of a receive, or `Ok(None)` while there are none. It does not wait. The errors are
+/// those of `async_wait_string`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_poll_string` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// let Ok(data) = net.async_poll_string(op) else { panic("the receive failed") };
+/// assert(data.is_none());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], NetError] effects { net, concurrency } {
     let waited = async_wait_string(AsyncStringOp { handle: op.handle }, 0);
     match waited {
@@ -2215,18 +2310,26 @@ fn async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], NetError] effec
     }
 }
 
-/// `async_wait_many_int` in `std.net`.
+/// Waits for the end of the first of several sends, at most `timeout_ms` milliseconds. The others
+/// go on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when none was over in time, and
+/// the error of a send that failed. After a call took the result of a send, leave the send out of
+/// the next call: it would return `NotFound`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_many_int` with module-specific arguments.
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_many_int([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_many_int(
     ops: Vec[AsyncIntOp],
     timeout_ms: Int,
@@ -2286,7 +2389,21 @@ fn async_wait_many_int(
     }
 }
 
-/// `async_wait_many_int_u32` in `std.net`.
+/// The same as `async_wait_many_int`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_many_int_u32([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
 fn async_wait_many_int_u32(
     ops: Vec[AsyncIntOp],
     timeout_ms: Int,
@@ -2303,18 +2420,27 @@ fn async_wait_many_int_u32(
     }
 }
 
-/// `async_wait_many_string` in `std.net`.
+/// Waits for the first data of several receives, at most `timeout_ms` milliseconds. The others go
+/// on.
+///
+/// `InvalidInput` for an empty `ops` or a negative time, `Timeout` when no data came in time, and
+/// the error of a receive that failed. After a call took the data of a receive, leave the receive
+/// out of the next call: it would return `NotFound`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_many_string` with module-specific arguments.
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_many_string([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_many_string(
     ops: Vec[AsyncStringOp],
     timeout_ms: Int,
@@ -2374,7 +2500,22 @@ fn async_wait_many_string(
     }
 }
 
-/// `async_wait_many_string_u32` in `std.net`.
+/// The same as `async_wait_many_string`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.vec;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_many_string_u32([first, second], 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1u32);
+/// ```
 fn async_wait_many_string_u32(
     ops: Vec[AsyncStringOp],
     timeout_ms: Int,
@@ -2391,18 +2532,20 @@ fn async_wait_many_string_u32(
     }
 }
 
-/// `async_wait_any_int` in `std.net`.
+/// The same as `async_wait_many_int`, for two sends. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_any_int` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_any_int(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_any_int(
     op1: AsyncIntOp,
     op2: AsyncIntOp,
@@ -2412,7 +2555,20 @@ fn async_wait_any_int(
     async_wait_many_int(ops, timeout_ms)
 }
 
-/// `async_wait_any_int_u32` in `std.net`.
+/// The same as `async_wait_any_int`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_send_submit(server, bytes.from_string("hello")) else { panic("not started") };
+/// let Ok(selection) = net.async_wait_any_int_u32(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.value, 5);
+/// ```
 fn async_wait_any_int_u32(
     op1: AsyncIntOp,
     op2: AsyncIntOp,
@@ -2422,18 +2578,22 @@ fn async_wait_any_int_u32(
     async_wait_many_int_u32(ops, timeout_ms)
 }
 
-/// `async_wait_any_string` in `std.net`.
+/// The same as `async_wait_many_string`, for two receives. The index is 0 for `op1` and 1 for
+/// `op2`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_wait_any_string` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_any_string(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_wait_any_string(
     op1: AsyncStringOp,
     op2: AsyncStringOp,
@@ -2443,7 +2603,21 @@ fn async_wait_any_string(
     async_wait_many_string(ops, timeout_ms)
 }
 
-/// `async_wait_any_string_u32` in `std.net`.
+/// The same as `async_wait_any_string`, with the index as a `UInt32`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(first) = net.async_tcp_recv_submit(client, 100, 1000) else { panic("not started") };
+/// let Ok(second) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(selection) = net.async_wait_any_string_u32(first, second, 1000) else { panic("no result") };
+/// assert_eq(selection.index, 1u32);
+/// ```
 fn async_wait_any_string_u32(
     op1: AsyncStringOp,
     op2: AsyncStringOp,
@@ -2453,39 +2627,36 @@ fn async_wait_any_string_u32(
     async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// `async_shutdown` in `std.net`.
+/// Waits for the end of all async operations of this module, and ends the threads that did the
+/// work. Meanwhile a new operation returns `Timeout`. After it, a new operation starts the threads
+/// again. A program does not have to call this.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_shutdown` with module-specific arguments.
+/// assert(net.async_shutdown().is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_shutdown() -> Result[Bool, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_net_async_shutdown_intrinsic()
 }
 
-/// `async_runtime_pressure` in `std.net`.
+/// How much the async operations have to do, and their limits.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_runtime_pressure` with module-specific arguments.
+/// let Ok(pressure) = net.async_runtime_pressure() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_runtime_pressure() -> Result[AsyncRuntimePressure, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_net_async_pressure_intrinsic()
 }
 
-/// `async_runtime_pressure_u32` in `std.net`.
+/// The same as `async_runtime_pressure`, with `UInt32` numbers.
+///
+/// ## Example
+/// ```aic
+/// let Ok(pressure) = net.async_runtime_pressure_u32() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
+/// ```
 fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency } capabilities { concurrency, net } {
     match async_runtime_pressure() {
         Err(err) => Err(err),
@@ -2510,18 +2681,20 @@ fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] eff
     }
 }
 
-/// `async_accept` in `std.net`.
+/// Waits for a connection in the threads of the async operations, at most `timeout_ms`
+/// milliseconds. When the time is over, it cancels the accept. The errors are those of
+/// `async_accept_submit` and `async_wait_accept`.
+///
+/// This function holds its thread, as `tcp_accept` does. In an `async fn`, use
+/// `async_accept_submit` and `await`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_accept` with module-specific arguments.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// assert(net.async_accept(listener, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     let submitted = async_accept_submit(listener, timeout_ms);
     match submitted {
@@ -2530,20 +2703,18 @@ fn async_accept(listener: TcpListener, timeout_ms: Int) -> Result[TcpStream, Net
     }
 }
 
-/// `async_finish_accept` waits for an accept that only the caller knows. When the time is
-/// up it cancels the operation, which frees its place. A connection that came at the last
-/// moment still counts.
+/// Waits for an accept, at most `timeout_ms` milliseconds, and cancels it when the time is over. A
+/// connection that came at the last moment still counts. `Timeout` when none came, and the error of
+/// an accept that failed.
 ///
 /// ## Example
 /// ```aic
-/// // `async_finish_accept(op, 1000)` gives the `TcpStream` or `Timeout`.
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_accept_submit(listener, 1000) else { panic("not started") };
+/// assert(net.async_finish_accept(op, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// `Timeout` when no connection came in time, and the error of an accept that failed.
 fn async_finish_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, NetError] effects { net, concurrency } {
     match async_wait_accept(op, timeout_ms) {
         Ok(stream) => Ok(stream),
@@ -2560,9 +2731,21 @@ fn async_finish_accept(op: AsyncAcceptOp, timeout_ms: Int) -> Result[TcpStream, 
     }
 }
 
-/// `async_finish_int` waits for an operation that only the caller knows. When
-/// the time is up it cancels the operation, which frees its place. A result that
-/// came at the last moment still counts.
+/// Waits for a send, at most `timeout_ms` milliseconds, and cancels it when the time is over. A
+/// result that came at the last moment still counts. `Timeout` when it was not over: the peer can
+/// have a part of the bytes then, so close the stream.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_send_submit(client, bytes.from_string("hello")) else { panic("not started") };
+/// assert_eq(net.async_finish_int(op, 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
+/// ```
 fn async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
     match async_wait_int(op, timeout_ms) {
         Ok(value) => Ok(value),
@@ -2579,7 +2762,19 @@ fn async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, NetError] ef
     }
 }
 
-/// `async_finish_string` is `async_finish_int` for received data.
+/// Waits for a receive, at most `timeout_ms` milliseconds, and cancels it when the time is over.
+/// Data that came at the last moment still counts. `Timeout` when none came, and the error of a
+/// receive that failed.
+///
+/// ## Example
+/// ```aic
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(_client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let Ok(op) = net.async_tcp_recv_submit(server, 100, 1000) else { panic("not started") };
+/// assert(net.async_finish_string(op, 10).is_err());
+/// ```
 fn async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
     match async_wait_string(op, timeout_ms) {
         Ok(value) => Ok(value),
@@ -2596,18 +2791,23 @@ fn async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetE
     }
 }
 
-/// `async_tcp_send` in `std.net`.
+/// Sends all bytes of `payload` in the threads of the async operations, and waits at most
+/// `timeout_ms` milliseconds for the end. When the time is over, it cancels the send: the peer can
+/// have a part of the bytes then, so close the stream. `InvalidInput` for a negative time.
+///
+/// This function holds its thread, as `tcp_send_timeout` does. In an `async fn`, use
+/// `async_tcp_send_submit` and `await`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_tcp_send` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert_eq(net.async_tcp_send(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(net.tcp_recv(server, 100, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
     if timeout_ms < 0 {
         // The wait would refuse it, when the data is on its way already.
@@ -2620,18 +2820,23 @@ fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[
     }
 }
 
-/// `async_tcp_recv` in `std.net`.
+/// The bytes that are there, at most `max_bytes`, as `tcp_recv` gives them. It waits at most
+/// `timeout_ms` milliseconds in the threads of the async operations.
+///
+/// This function holds its thread, as `tcp_recv` does. In an `async fn`, use
+/// `async_tcp_recv_submit` and `await`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.net` and call `async_tcp_recv` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_tcp_recv(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, concurrency } {
     let submitted = async_tcp_recv_submit(stream, max_bytes, timeout_ms);
     match submitted {
@@ -2640,7 +2845,19 @@ fn async_tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[
     }
 }
 
-/// `async_tcp_recv_u32` in `std.net`.
+/// The same as `async_tcp_recv`, with the number as a `UInt32`. `InvalidInput` above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(client) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(server) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// assert(net.tcp_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = net.async_tcp_recv_u32(server, 100u32, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
 fn async_tcp_recv_u32(
     stream: TcpStream,
     max_bytes: ByteCountU32,

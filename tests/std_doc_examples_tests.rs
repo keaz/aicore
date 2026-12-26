@@ -285,6 +285,7 @@ finished_modules! {
     json
     map
     math
+    net
     option
     result
     set
