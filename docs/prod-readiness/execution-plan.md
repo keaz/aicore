@@ -241,6 +241,7 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.37 | A correct contributor guide, with the time and memory of each check | [#599] | S | 2.35 |
 | 2.38 | Templates for bugs and pull requests, and a place for questions | [#600] | S | 2.35 |
 | 2.39 | The state of the project at the top of the front page | [#601] | S | – |
+| 2.40 | Measure programs against Rust, find the causes, plan the rest | no issue yet | M | 2.30, 2.32, 2.33, 6.1, 6.2 |
 
 Notes:
 
@@ -280,6 +281,10 @@ Notes:
 - **2.27** `#[no_alloc]` (`E1382`), `#[no_copy]` (`E1383`) and `#[no_rc]` (`E1384`) are there, as rows of one table in `src/cost/contracts.rs`. `E1385` says "not proven", `E1386` is for a wrong place. What a panic does is not counted. `aic check` judges an executable, and a build of an object file, a library or `wasm32` judges again. The compiler runs the analysis of 2.25 only when the program has such an attribute.
 - **2.31** Moved to 6.14 on 2026-12-26 by a decision of the user. In a survey of 1,667 functions of real programs, 8 got a bound above zero that is known at compile time. `#[no_alloc]` covers the bound 0, and `make memory-counts` shows a change of the bytes for a fixed input.
 - **2.35 to 2.39** Added on 2026-12-26 by a decision of the user, after a check of what stops a person from outside. [#602] to [#606] follow after the first release.
+- **2.40** Added on 2026-12-26 by a request of the user: the goal is the speed of Rust. It starts when the other performance items are on `main`, because their effect belongs in the numbers.
+  - *Measure:* the pairs of `make program-speed`, and larger programs where the time goes to texts, maps, JSON, tasks and sockets. Time, instructions, the largest amount of memory, allocations, size of the program and time of the build. Both sides use the release profile and the same algorithm and data structures, on macOS and Linux, on a computer without other work.
+  - *Explain:* for each program that is slower than Rust, the functions and instructions that cost the difference, found with a profiler and proven with an experiment. A guess is not a cause.
+  - *Plan:* the causes in the order of their gain, each with the expected factor, the size of the work and the issue that covers it ([#566], [#568], [#571]) or a proposal for a new one. It says where a difference stays by design, such as checks for overflow and for the end of a list, and what it costs.
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6.
 - **2.34** `t = t + x` copies the whole text at each step: 200,000 steps need 4.1 billion instructions and 400,000 steps 15.7 billion. When `t` has one owner and the old value is not read again, the text grows in place, as `vec.push` does. The rest of [#571] stays 6.8.
 
