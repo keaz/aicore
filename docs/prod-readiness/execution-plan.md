@@ -287,6 +287,7 @@ Notes:
   - *Explain:* for each program that is slower than Rust, the functions and instructions that cost the difference, found with a profiler and proven with an experiment. A guess is not a cause.
   - *Plan:* the causes in the order of their gain, each with the expected factor, the size of the work and the issue that covers it ([#566], [#568], [#571]) or a proposal for a new one. It says where a difference stays by design, such as checks for overflow and for the end of a list, and what it costs.
 - **2.34** `t = t + x` copies the whole text at each step: 200,000 steps need 4.1 billion instructions and 400,000 steps 15.7 billion. When `t` has one owner and the old value is not read again, the text grows in place, as `vec.push` does. The rest of [#571] stays 6.8.
+- **Decided on 2026-12-26.** [Prove at compile time that a program does not stop](compile-time-proofs-proposal.md): the user accepted the proposal. Missing `requires` clauses in `std` and the defects that the study found come before the first release. The rest is [Wave 7](#wave-7-programs-that-cannot-stop).
 
 2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7. 2.9 to 2.12 can run in parallel after the items they need. 2.8 is the last one.
 
@@ -807,6 +808,25 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 | 6.13 | `aic diff --behavior` compares the results of two versions | [#587] | M | 6.12 |
 | 6.14 | `#[allocation_limit(N)]` (was 2.31) | [#583] | L | 2.27, 2.29 |
 
+## Wave 7: Programs that cannot stop
+
+Goal: a package can say that no overflow, no bad index and no broken contract stops it, and the compiler proves this in each build. It starts after the first release (2.8). It only adds something, so it does not block version 1.0 and can run next to Wave 6. The measurements and the design are in [the proposal](compile-time-proofs-proposal.md). The numbers there come from a trial compiler.
+
+| # | Item | Issue | Size | Needs |
+|---|---|---|---|---|
+| 7.1 | `aic check --show-checks`: the list of open places | [#607] | M | – |
+| 7.2 | The proofs know the length of a list, a text and bytes | [#608] | M | 7.1 |
+| 7.3 | `ensures` clauses about lengths in `std` | [#609] | M | 7.2 |
+| 7.4 | The proofs know the limits of a loop, `Bool` results, `&` and `%` | [#610] | M | 7.2 |
+| 7.5 | `panic = "deny"` for a package, and `#[may_panic]` | [#611] | M | 7.1 to 7.4 |
+| 7.6 | `aic check --trust`: what a program believes without a proof | [#612] | S | 7.5 |
+| 7.7 | `#[no_panic]` | [#613] | M | 7.1 to 7.4 |
+| 7.8 | Contracts of `extern` functions | [#614] | S | 7.1 |
+| 7.9 | `z3` gives input that breaks an operation, and proposes a clause | [#615] | M | 7.1 |
+
+- `aic init` does not switch the strict form on. This is decided again when agents have written ten programs in it.
+- A proof removes no check from a program. This is a decision of its own, after the proofs have run in CI for some months.
+
 ## Diagnostic code blocks
 
 Codes collided when parallel branches each took "the next free code". Each open item below owns a block. Take codes from your block in order and register only the ones you emit; unused codes stay unregistered. An item without a block, or one that runs out, takes the lowest unassigned code in the right range and adds a row to this table in its branch. A conflict on this table means two branches claimed the same codes.
@@ -842,7 +862,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1381` | code with too many levels, and types that are too large (no issue) |
 | `E1382`-`E1386` | [#579] (2.27): `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` |
 | `E1387`-`E1389` | [#583] (6.14): `#[allocation_limit(N)]` |
-| `E1390`-`E1399` | unassigned |
+| `E1390`-`E1392` | [#613] (7.7): `#[no_panic]` |
+| `E1393`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |
@@ -854,7 +875,8 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E4010`-`E4014` | [#490] contract language (5.2) |
 | `E4015`-`E4017` | [#491] trait contracts (5.3) |
 | `E4018`-`E4020` | [#551] (2.11): clauses and tests that say nothing |
-| `E4021`-`E4099` | unassigned |
+| `E4021`-`E4025` | [#611] (7.5): `panic = "deny"` and `#[may_panic]` |
+| `E4026`-`E4099` | unassigned |
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
 | `E5040` | a program with TLS and no OpenSSL at build time |
@@ -1001,3 +1023,12 @@ The roadmap's exit criteria and the waves that meet them:
 [#601]: https://github.com/keaz/aicore/issues/601
 [#602]: https://github.com/keaz/aicore/issues/602
 [#606]: https://github.com/keaz/aicore/issues/606
+[#607]: https://github.com/keaz/aicore/issues/607
+[#608]: https://github.com/keaz/aicore/issues/608
+[#609]: https://github.com/keaz/aicore/issues/609
+[#610]: https://github.com/keaz/aicore/issues/610
+[#611]: https://github.com/keaz/aicore/issues/611
+[#612]: https://github.com/keaz/aicore/issues/612
+[#613]: https://github.com/keaz/aicore/issues/613
+[#614]: https://github.com/keaz/aicore/issues/614
+[#615]: https://github.com/keaz/aicore/issues/615
