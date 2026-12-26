@@ -50,7 +50,7 @@ The operations are `allocate`, `reallocate`, `copy`, `detach` (a copy because th
 
 A program with errors has no answers: `ok` and `complete` are `false`, `programs` is `null`, and `diagnostics` has the errors. The exit code is `1`. A broken promise such as `#[no_alloc]` is an error too, and its diagnostic says which call breaks it. `complete: true` means that `unknown` is empty for each function in the report.
 
-A number in the report counts places in the source. It never says how often a place runs. `in_loop: true` says that the place is in a loop of its function.
+A number in the report counts places in the source. It never says how often a place runs. `in_loop: true` says that a loop of its function can reach the place again. It is `false` for a value that leaves its loops, as in `return item`, also when the place is in the body of a loop.
 
 ## One function
 

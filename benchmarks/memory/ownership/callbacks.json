@@ -64,7 +64,7 @@
               "type": "String",
               "kept_by": {"kind": "result", "name": null},
               "reason": "element",
-              "in_loop": true,
+              "in_loop": false,
               "at": {"line": 25, "column": 20},
               "later_use": null,
               "site": "return#1",

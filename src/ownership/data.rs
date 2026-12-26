@@ -807,7 +807,6 @@ struct Keep {
     span: Span,
     ty: String,
     keeper: Keeper,
-    in_loop: bool,
     /// Set when the value can never be handed over.
     refused: Option<ShareReason>,
     /// See [`Value::branches`].
@@ -981,6 +980,16 @@ impl<'l> Lowering<'l> {
         out.push(Step::Return);
     }
 
+    /// For each kept value, whether a loop makes it again on a later turn. A value that
+    /// leaves its loops, as in `return items[i]`, is kept once for each call.
+    fn repeated(&self) -> Vec<bool> {
+        let mut repeated = vec![false; self.keeps.len()];
+        for steps in self.bodies.iter().chain([&self.exit]) {
+            find_repeated(steps, BTreeSet::new(), &mut BTreeMap::new(), &mut repeated);
+        }
+        repeated
+    }
+
     fn finish(self, shares: Vec<Option<Share>>) -> Analyzed {
         let mut takes = self.takes.clone();
         let taken = |keep: &&Keep| keep.refused.is_none() && !keep.is_refilled && !keep.grows;
@@ -999,8 +1008,9 @@ impl<'l> Lowering<'l> {
             .keeps
             .iter()
             .zip(shares)
-            .filter(|(keep, _)| !keep.grows)
-            .map(|(keep, share)| KeptValue {
+            .zip(self.repeated())
+            .filter(|((keep, _), _)| !keep.grows)
+            .map(|((keep, share), in_loop)| KeptValue {
                 file: self.info.file.clone(),
                 module: self.info.module.clone(),
                 function: self.info.func.name.clone(),
@@ -1008,7 +1018,7 @@ impl<'l> Lowering<'l> {
                 value: self.describe(&keep.places[0]),
                 ty: keep.ty.clone(),
                 keeper: keep.keeper.clone(),
-                in_loop: keep.in_loop,
+                in_loop,
                 share: share.or_else(|| {
                     let stays = self.data.can_hide_handle(&keep.ty, &mut Vec::new());
                     stays.then_some(Share {
@@ -1326,7 +1336,6 @@ impl<'l> Lowering<'l> {
             span,
             ty: value.ty.clone(),
             keeper,
-            in_loop: !self.loops.is_empty(),
             refused,
             branches,
             refilled: value.refilled,
@@ -1344,7 +1353,6 @@ impl<'l> Lowering<'l> {
             span: value.span.unwrap_or(span),
             ty: value.ty.clone(),
             keeper: Keeper::Operand,
-            in_loop: !self.loops.is_empty(),
             refused: None,
             branches: BTreeSet::new(),
             refilled: value.refilled,
@@ -2892,6 +2900,45 @@ struct LaterUse {
     span: Option<Span>,
     /// Parts that get a new value before the read.
     replaced: BTreeSet<Vec<String>>,
+}
+
+/// Marks the kept values in `steps` that a loop can reach again. `turns` has the loops that
+/// can start another turn after `steps`, and `loops` the same for the end of each open loop.
+/// Returns the loops that can do so from the start of `steps`.
+fn find_repeated(
+    steps: &[Step],
+    mut turns: BTreeSet<usize>,
+    loops: &mut BTreeMap<usize, BTreeSet<usize>>,
+    repeated: &mut [bool],
+) -> BTreeSet<usize> {
+    for step in steps.iter().rev() {
+        match step {
+            Step::Keep(index) => repeated[*index] |= !turns.is_empty(),
+            Step::Choice(branches) => {
+                let mut joined = BTreeSet::new();
+                for branch in branches {
+                    joined.append(&mut find_repeated(branch, turns.clone(), loops, repeated));
+                }
+                turns = joined;
+            }
+            Step::Loop(number, body) => {
+                loops.insert(*number, turns);
+                turns = find_repeated(body, BTreeSet::from([*number]), loops, repeated);
+                turns.remove(number);
+                loops.remove(number);
+            }
+            Step::Break(number) => turns = loops.get(number).cloned().unwrap_or_default(),
+            Step::Continue(number) => turns = BTreeSet::from([*number]),
+            Step::Return | Step::Stop => turns.clear(),
+            Step::Read(..)
+            | Step::Write(_)
+            | Step::Change(..)
+            | Step::Move(_)
+            | Step::Source(_)
+            | Step::Begin(_) => {}
+        }
+    }
+    turns
 }
 
 /// The places that are read later. A read through a binding that borrows comes

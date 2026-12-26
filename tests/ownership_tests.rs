@@ -1489,6 +1489,49 @@ fn a_parameter_is_borrowed_unless_the_body_keeps_it() {
 }
 
 #[test]
+fn a_value_that_leaves_its_loops_is_kept_once() {
+    const FIRST: &str = "fn f(all: Vec[String]) -> String { let mut out = \"\"; ";
+    const LAST: &str = " out }\nfn main() -> Int { len(f([\"a\"])) }";
+    let source = |body: &str| format!("{FIRST}{body}{LAST}");
+    let bodies = [
+        "for item in all { if len(item) > 0 { return item; }; };",
+        "for item in all { out = item; break; };",
+        "while flag() { for item in all { out = item; break; }; };",
+        "'rows: while flag() { for item in all { out = item; break 'rows; }; };",
+        "'rows: while flag() { for item in all { out = item; continue 'rows; }; return out; };",
+        "while flag() { let one = all[0]; if len(one) > 0 { return one; }; out = one; };",
+        "loop { out = all[0]; if flag() { break; }; };",
+    ];
+    let sources = bodies.map(source);
+    let once: &[&str] = &["f: 'item' by out: element"];
+    let on_every_turn: &[&str] = &["f: 'item' by out: element in a loop"];
+    check_facts(&[
+        ("return", &sources[0], &["f: 'item' by result: element"]),
+        ("break", &sources[1], once),
+        ("break out of the inner loop", &sources[2], on_every_turn),
+        ("break out of both loops", &sources[3], once),
+        (
+            "the next turn of the outer loop",
+            &sources[4],
+            on_every_turn,
+        ),
+        (
+            "one of two paths leaves",
+            &sources[5],
+            &[
+                "f: 'one' by result: element",
+                "f: 'one' by out: element in a loop",
+            ],
+        ),
+        (
+            "a loop that can end",
+            &sources[6],
+            &["f: an element of 'all' by out: element in a loop"],
+        ),
+    ]);
+}
+
+#[test]
 fn the_last_use_takes_and_an_earlier_one_shares() {
     check_facts(&[
         (
