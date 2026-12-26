@@ -1,9 +1,9 @@
 # ADR 0005: Language versions: what an update of `aic` may break
 
-- Status: proposed (2026-12-26). Nothing here is implemented, unless it says "today". The owner answers the [questions](#questions-for-the-owner) first.
+- Status: accepted (2026-12-26), with the five [decisions](#decisions) as recommended. Nothing here is implemented, unless it says "today".
 - Date: 2026-12-26
 - Applies to: the language, `std/`, `aic.toml` and the packages. The self-host compiler is frozen and out of scope.
-- Issue: LANG-T8 ([#573]). It must be decided before the text of version 1.0.
+- Issue: LANG-T8 ([#573])
 
 ## Summary
 
@@ -43,9 +43,9 @@ error that shows the new one, and never a new meaning without a message.
 - **(b) As Go.** One line for the tool and the language, with a new language in each minor version. The compiler has to
   know for each feature in which version it came. The line changes often, and mostly without a need.
 - **(c) As Rust, with a plain number.** `language = 1` changes only when something breaks. `aic = ">=1.4.0"` stays for
-  the tool. **Recommended.**
+  the tool. **Chosen.**
 
-## Proposal
+## The policy
 
 ### 1. Before 1.0
 
@@ -82,7 +82,8 @@ aic = ">=1.4.0"
 
 Not in the promise: the text of messages, the format of `aic fmt`, speed, the memory that a program needs, and the C
 functions of the runtime. JSON protocols have versions of their own. A program that is accepted only because of a defect
-in the checks may be refused after the correction, with a line in `CHANGELOG.md`.
+in the checks may be refused after the correction, with a line in `CHANGELOG.md`. So may a program that certainly panics,
+see [decision 5](#decisions).
 
 ### 3. Stable and unstable parts of `std`
 
@@ -106,21 +107,22 @@ in the checks may be refused after the correction, with a line in `CHANGELOG.md`
 - An agent sees in one line which rules a package follows.
 - A mistake in a type of `std`, or in the memory model, cannot be corrected with a number. Those parts must be right at 1.0.
 
-## Questions for the owner
+## Decisions
 
-1. **A number that changes only for a break (c), or one line as in Go (b)?** I recommend (c).
-2. **How long does an old number stay valid?** I recommend: always. The other choice is "the last two", which costs less
-   work and breaks old packages. And I recommend at most one new number in two years.
-3. **May `0.2` remove a function of `std` that gave a warning only in `0.1`?** I recommend yes. A longer time keeps
-   mistakes in the language when there are few users.
-4. **Is the use of an unstable part an error or a warning?** I recommend the error, because agents overlook warnings.
-5. **May a new `1.x` refuse a program that certainly panics?** The checks get better, as with `E4006`, and find more such
-   calls. I recommend yes, when the compiler proves that the call fails each time it is reached. The strict reading of
-   "breaks nothing" says no: then such a new finding is a warning until the next number.
+The owner decided these on 2026-12-26:
 
-Which modules are stable at 1.0 is a question for later, when [#572] has read each function.
+1. **A number that changes only for a break (c)**, and not one line for the tool and the language as in Go (b).
+2. **An old number stays valid always.** There is at most one new number in two years. "Only the last two numbers" would
+   cost less work, but it breaks old packages.
+3. **`0.2` may remove a function of `std` that gave a warning only in `0.1`.** A longer time keeps mistakes in the
+   language when there are few users.
+4. **The use of an unstable part is an error**, and not a warning, because agents overlook warnings.
+5. **A new `1.x` may refuse a program that certainly panics**, when the compiler proves that the call fails each time it
+   is reached. The checks get better, as with `E4006`, and find more such calls.
 
-## Work after the decision
+Which modules are stable at 1.0 is a question for later. [#572] read each function and is the base for it.
+
+## Work
 
 1. For 0.2: the rules of part 1 in the [compatibility policy](../compatibility-migration-policy.md), the test with the
    examples of the last release, and the check of `REMOVED_ITEMS`.

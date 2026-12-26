@@ -17,7 +17,7 @@ Start here if you want the shortest path to the right docs.
 - Agent tooling: [agent-tooling/README.md](agent-tooling/README.md), [agent-recipes/README.md](agent-recipes/README.md)
 - Runtime and operations: [IO runtime](io-runtime/README.md), [security ops](security-ops/README.md)
 - Releases: [check and install a download](release/verify-download.md), [change log](../CHANGELOG.md), [support policy](release/lts-policy.md), [report a security problem](../SECURITY.md), [licenses](../COPYRIGHT.md)
-- Architecture decision records: [ADR 0001: Memory model (hybrid reference counting)](adr/0001-memory-model.md), [ADR 0002: Ownership with inferred borrowing](adr/0002-ownership-memory-model.md), [ADR 0003: The `capabilities` clause and values that need none](adr/0003-capabilities.md), [ADR 0004: The cost model](adr/0004-cost-model.md), [ADR 0005: Language versions](adr/0005-language-versions.md) (proposed)
+- Architecture decision records: [ADR 0001: Memory model (hybrid reference counting)](adr/0001-memory-model.md), [ADR 0002: Ownership with inferred borrowing](adr/0002-ownership-memory-model.md), [ADR 0003: The `capabilities` clause and values that need none](adr/0003-capabilities.md), [ADR 0004: The cost model](adr/0004-cost-model.md), [ADR 0005: Language versions](adr/0005-language-versions.md)
 
 ## What this tree contains
 
