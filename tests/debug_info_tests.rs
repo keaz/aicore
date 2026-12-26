@@ -231,3 +231,34 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
         ["13", "18", "500500", "12", "366", "79", "77", "2", "77"]
     );
 }
+
+/// The `.dSYM` of an older build stays next to the program. With the UUID of the new
+/// program, a debugger showed the lines of the old source for the new code.
+#[cfg(target_os = "macos")]
+#[test]
+fn old_symbols_do_not_belong_to_a_new_program() {
+    let dir = tempdir().expect("tempdir");
+    let program = dir.path().join("program");
+    let program = program.to_str().expect("path");
+    let build = |source: &str, options: &[&str]| {
+        fs::write(dir.path().join("main.aic"), source).expect("write source");
+        let output = Command::new(support::aic())
+            .args(["build", "main.aic", "-o", program])
+            .args(options)
+            .current_dir(dir.path())
+            .output()
+            .expect("run aic");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let symbols = format!("{program}.dSYM");
+        let uuid = |path: &str| {
+            let text = run("dwarfdump", &["--uuid", path]).expect("dwarfdump");
+            text.split_whitespace().nth(1).expect("a UUID").to_string()
+        };
+        (uuid(program), uuid(&symbols))
+    };
+    let (of_program, of_symbols) = build("fn main() -> Int { 1 }", &["--debug-info"]);
+    assert_eq!(of_program, of_symbols);
+    let (of_program, of_symbols) = build("fn main() -> Int { 2 }", &[]);
+    assert_ne!(of_program, of_symbols);
+}

@@ -2812,7 +2812,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             command.arg("-o").arg(output_path);
             run_checked_command(command, &clang_bin, "building executable artifact")?;
             if !wasm_target && target_is_macos(options.target_triple.as_deref()) {
-                normalize_macos_uuid_and_codesign(output_path)?;
+                normalize_macos_uuid_and_codesign(output_path, options.debug_info)?;
             }
         }
         ArtifactKind::Obj => {
@@ -3948,10 +3948,13 @@ fn target_is_windows(target_triple: Option<&str>) -> bool {
     }
 }
 
-fn normalize_macos_uuid_and_codesign(path: &Path) -> anyhow::Result<()> {
+fn normalize_macos_uuid_and_codesign(path: &Path, debug_info: bool) -> anyhow::Result<()> {
     remove_macos_signature(path)?;
     let uuid = normalize_macos_uuid(path)?;
-    set_uuid_of_debug_symbols(path, uuid)?;
+    // Otherwise the folder is there from an older build, and a debugger must ignore it.
+    if debug_info {
+        set_uuid_of_debug_symbols(path, uuid)?;
+    }
     codesign_macos_binary(path)?;
     Ok(())
 }
