@@ -1,0 +1,37 @@
+module examples.verify.std_clauses_invalid;
+
+import std.io;
+import std.string;
+import std.time;
+
+// Each call here always breaks a `requires` clause of a function of `std`, so `aic check`
+// reports `E4006` with the clause and the value. The program that is right is
+// `std_clauses.aic`.
+fn underline(title: String, more: Int) -> String {
+    // The condition is the wrong way round: only a number below 0 gets to the call.
+    if more >= 0 {
+        return title;
+    };
+    string.repeat("-", more)
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(string.repeat("a", 0 - 1));
+    println_str(string.float_to_fixed(1.5, -1));
+    println_str(underline("title", 3));
+    println_int(time.floor_div(7, 0));
+
+    // The milliseconds went into the field for the year.
+    let start = DateTime {
+        year: 1_767_000_000_000,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+        offset_minutes: 0,
+    };
+    println_int(time.add_days(start, 1).day);
+    0
+}

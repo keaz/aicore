@@ -50,6 +50,7 @@ Reference example:
 
 - `examples/verify/range_proofs.aic` (mixed discharged and residual obligations)
 - `examples/verify/checked_calls.aic`, `examples/verify/checked_calls_invalid.aic` (calls against `requires`)
+- `examples/verify/std_clauses.aic`, `examples/verify/std_clauses_invalid.aic` (the clauses of functions of `std`)
 - `examples/verify/trait_contracts.aic`, `examples/verify/trait_contracts_invalid.aic` (contracts of trait methods)
 - `examples/verify/solver_proofs.aic`, `examples/verify/solver_counterexamples.aic` (`aic check --solver`)
 - `examples/verify/loops_and_recursion.aic`, `examples/verify/loops_and_recursion_invalid.aic` (loop invariants and measures)

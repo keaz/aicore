@@ -194,10 +194,9 @@ fn slice_bounds(len: Int, start: Int, end: Option[Int], inclusive: Bool) -> Opti
     let stop = match end {
         Some(value) => if inclusive {
             if value >= len {
-                len + 1
-            } else {
-                value + 1
-            }
+                return None;
+            };
+            value + 1
         } else {
             value
         },

@@ -31,7 +31,7 @@ Expected output: `42`.
 
 ## Failure Example (Deterministic Diagnostics)
 
-```aic
+```aic error=E4006
 import std.string;
 
 fn main() -> Int {
@@ -40,6 +40,10 @@ fn main() -> Int {
 }
 ```
 
-Runtime exits with panic diagnostics containing:
+`aic check` reports that the call breaks the clause of `repeat`:
 
-- `AIC_RT_STRING_ERROR|api=repeat|code=INVALID_INPUT|detail=negative-repeat-count`
+```text
+error[E4006]: 'repeat' requires `count >= 0`, but `count` is `-1` here
+```
+
+When only the running program knows the count, the program panics with `requires failed in repeat`.

@@ -408,7 +408,7 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn a_panic_inside_std_has_no_place() {
     let source =
-        "import std.string;\n\nfn main() -> Int {\n    string.repeat(\"ab\", 0 - 1).byte_length()\n}\n";
+        "import std.string;\n\nfn main() -> Int {\n    string.repeat(\"ab\", 9223372036854775807).byte_length()\n}\n";
     let in_std = run_panics(source);
     assert!(in_std.starts_with("AICore panic: "), "{in_std}");
     let source =

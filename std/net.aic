@@ -2609,6 +2609,10 @@ fn async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, NetE
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn async_tcp_send(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net, concurrency } {
+    if timeout_ms < 0 {
+        // The wait would refuse it, when the data is on its way already.
+        return Err(InvalidInput());
+    };
     let submitted = async_tcp_send_submit(stream, payload);
     match submitted {
         Ok(op) => async_finish_int(op, timeout_ms),

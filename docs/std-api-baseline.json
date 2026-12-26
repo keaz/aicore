@@ -8483,6 +8483,11 @@
     {
       "module": "std.time",
       "kind": "fn",
+      "signature": "checked_utc_millis(value: DateTime) -> Option[Int]"
+    },
+    {
+      "module": "std.time",
+      "kind": "fn",
       "signature": "concat2(left: String, right: String) -> String"
     },
     {

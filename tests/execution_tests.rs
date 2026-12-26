@@ -3777,27 +3777,6 @@ fn main() -> Int effects { io, fs } capabilities { io, fs  } {
 }
 
 #[test]
-fn exec_string_repeat_negative_count_surfaces_structured_runtime_error() {
-    let src = r#"
-import std.string;
-
-fn main() -> Int {
-    let _value = repeat("ab", -1);
-    0
-}
-"#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_ne!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "");
-    assert!(
-        stderr.contains(
-            "AIC_RT_STRING_ERROR|api=repeat|code=INVALID_INPUT|detail=negative-repeat-count"
-        ),
-        "stderr={stderr}"
-    );
-}
-
-#[test]
 fn exec_string_repeat_overflow_surfaces_structured_runtime_error() {
     let src = r#"
 import std.string;
@@ -24251,14 +24230,10 @@ fn exec_floats_have_a_chosen_number_of_digits() {
 }
 
 #[test]
-fn exec_a_wrong_number_of_digits_panics() {
-    let small = "code=INVALID_INPUT|detail=digit-count-too-small";
-    let large = "code=OVERFLOW|detail=output-size-overflow";
-    for (call, reason) in [
-        ("float_to_fixed(1.5, -1)", small),
-        ("float_to_precision(1.5, 0)", small),
-        ("float_to_fixed(1.5, 9223372036854775807)", large),
-        ("float_to_precision(1.5, 9223372036854775807)", large),
+fn exec_too_many_digits_panic() {
+    for call in [
+        "float_to_fixed(1.5, 9223372036854775807)",
+        "float_to_precision(1.5, 9223372036854775807)",
     ] {
         let source = format!(
             "import std.string;\nfn main() -> Int {{\n    let text = {call};\n    string.len(text)\n}}\n"
@@ -24267,7 +24242,8 @@ fn exec_a_wrong_number_of_digits_panics() {
         assert_ne!(code, 0, "{call}: {stderr}");
         assert_eq!(stdout, "");
         let api = call.split('(').next().expect("name");
-        let want = format!("AIC_RT_STRING_ERROR|api={api}|{reason}");
+        let want =
+            format!("AIC_RT_STRING_ERROR|api={api}|code=OVERFLOW|detail=output-size-overflow");
         assert!(stderr.contains(&want), "{call}: {stderr}");
     }
 }

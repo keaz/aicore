@@ -866,6 +866,7 @@ void aic_rt_string_replace(
     aic_rt_write_text_out(out_ptr, out_len, out, out_pos);
 }
 
+/* `repeat` in `std.string` has the clause `count >= 0`. */
 void aic_rt_string_repeat(
     const char* s_ptr,
     int64_t s_len,
@@ -885,11 +886,7 @@ void aic_rt_string_repeat(
         aic_rt_string_runtime_panic("repeat", "INVALID_INPUT", "invalid-string-slice");
         return;
     }
-    if (count < 0) {
-        aic_rt_string_runtime_panic("repeat", "INVALID_INPUT", "negative-repeat-count");
-        return;
-    }
-    if (count == 0 || s_len <= 0) {
+    if (count <= 0 || s_len <= 0) {
         aic_rt_write_empty_string_out(out_ptr, out_len);
         return;
     }
@@ -1219,21 +1216,18 @@ static char* aic_rt_float_with_digits(double value, int64_t count, int is_fixed,
     return out;
 }
 
+/* The functions of `std.string` have the clauses `decimals >= 0` and `digits >= 1`. */
 static void aic_rt_string_float_digits(
     const char* api,
     double value,
     int64_t count,
-    int64_t least,
+    int is_fixed,
     char** out_ptr,
     int64_t* out_len
 ) {
     aic_rt_write_string_out(out_ptr, out_len, NULL);
-    if (count < least) {
-        aic_rt_string_runtime_panic(api, "INVALID_INPUT", "digit-count-too-small");
-        return;
-    }
     size_t len = 0;
-    char* text = aic_rt_float_with_digits(value, count, least == 0, &len);
+    char* text = aic_rt_float_with_digits(value, count, is_fixed, &len);
     if (text == NULL) {
         aic_rt_string_runtime_panic(api, "OVERFLOW", "output-size-overflow");
         return;
@@ -1242,11 +1236,11 @@ static void aic_rt_string_float_digits(
 }
 
 void aic_rt_string_float_to_fixed(double value, int64_t decimals, char** out_ptr, int64_t* out_len) {
-    aic_rt_string_float_digits("float_to_fixed", value, decimals, 0, out_ptr, out_len);
+    aic_rt_string_float_digits("float_to_fixed", value, decimals, 1, out_ptr, out_len);
 }
 
 void aic_rt_string_float_to_precision(double value, int64_t digits, char** out_ptr, int64_t* out_len) {
-    aic_rt_string_float_digits("float_to_precision", value, digits, 1, out_ptr, out_len);
+    aic_rt_string_float_digits("float_to_precision", value, digits, 0, out_ptr, out_len);
 }
 
 void aic_rt_string_bool_to_string(int64_t value, char** out_ptr, int64_t* out_len) {

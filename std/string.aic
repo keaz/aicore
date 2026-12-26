@@ -4,8 +4,8 @@
 /// `substring`, `char_at` and `s[i]` count characters. `len`, `index_of` and `last_index_of`
 /// count bytes; `byte_substring` of `std.bytes` takes such an index.
 ///
-/// A function that cannot make its result panics with
-/// `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`: `repeat` for a negative count.
+/// A function whose result needs more memory than a program can get panics with
+/// `AIC_RT_STRING_ERROR|api=<name>|code=OVERFLOW|detail=<detail>`: `repeat` for a very large count.
 ///
 /// ## Example
 /// ```aic
@@ -422,14 +422,14 @@ fn replace(s: String, from: String, to: String) -> String {
     aic_string_replace_intrinsic(s, from, to)
 }
 
-/// `s`, `count` times in a row. It is empty for the count 0, and a negative count panics.
+/// `s`, `count` times in a row. It is empty for the count 0.
 ///
 /// ## Example
 /// ```aic
 /// assert_eq(string.repeat("ab", 3), "ababab");
 /// assert_eq(string.repeat("ab", 0), "");
 /// ```
-fn repeat(s: String, count: Int) -> String {
+fn repeat(s: String, count: Int) -> String requires count >= 0 {
     aic_string_repeat_intrinsic(s, count)
 }
 
@@ -492,8 +492,8 @@ fn float_to_string(v: Float) -> String {
 /// is a little less than its text says, so it is `2.67`. There is never an exponent.
 ///
 /// The special values are `NaN`, `inf` and `-inf`. A negative number keeps its sign when all its
-/// digits are zeros, also `-0.0`: `-0.00`. A negative count panics. A large count adds zeros, and
-/// one that needs more memory than the program can get panics.
+/// digits are zeros, also `-0.0`: `-0.00`. A large count adds zeros, and one that needs more
+/// memory than the program can get panics.
 ///
 /// ## Example
 /// ```aic
@@ -501,7 +501,7 @@ fn float_to_string(v: Float) -> String {
 /// assert_eq(string.float_to_fixed(0.9996, 3), "1.000");
 /// assert_eq(string.float_to_fixed(-0.001, 2), "-0.00");
 /// ```
-fn float_to_fixed(v: Float, decimals: Int) -> String {
+fn float_to_fixed(v: Float, decimals: Int) -> String requires decimals >= 0 {
     aic_string_float_to_fixed_intrinsic(v, decimals)
 }
 
@@ -509,9 +509,8 @@ fn float_to_fixed(v: Float, decimals: Int) -> String {
 /// zero. It rounds as `float_to_fixed` does. A number below 0.0001, and one whose whole part has
 /// more digits than `digits`, has an exponent.
 ///
-/// The special values are `NaN`, `inf` and `-inf`, and zero is `0.00` with 3 digits. A count
-/// below 1 panics. A large count adds zeros, and one that needs more memory than the program can
-/// get panics.
+/// The special values are `NaN`, `inf` and `-inf`, and zero is `0.00` with 3 digits. A large
+/// count adds zeros, and one that needs more memory than the program can get panics.
 ///
 /// ## Example
 /// ```aic
@@ -519,7 +518,7 @@ fn float_to_fixed(v: Float, decimals: Int) -> String {
 /// assert_eq(string.float_to_precision(1234.5, 6), "1234.50");
 /// assert_eq(string.float_to_precision(1234.5, 2), "1.2e+03");
 /// ```
-fn float_to_precision(v: Float, digits: Int) -> String {
+fn float_to_precision(v: Float, digits: Int) -> String requires digits >= 1 {
     aic_string_float_to_precision_intrinsic(v, digits)
 }
 

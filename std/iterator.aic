@@ -641,7 +641,8 @@ fn skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]]
     while remaining > 0 {
         let step = lazy_next(current);
         current = step.iter;
-        remaining = remaining - 1;
+        // At the end there is nothing left to skip, whatever the count is.
+        remaining = if step.item.is_none() { 0 } else { remaining - 1 };
     };
     let next_step = lazy_next(current);
     IterStep {

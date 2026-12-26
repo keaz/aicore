@@ -21,6 +21,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/handle_ownership.aic` - who owns and closes a resource handle through calls, fields, branches, loops and closures; `core/handle_ownership_invalid.aic` shows the errors
 - `core/drop_single_owner.aic` - when `drop` runs for a value that is borrowed, moved into a function or moved on one branch; `core/drop_single_owner_invalid.aic` shows the errors
 - `verify/must_end.aic` - a transaction that every path has to commit or roll back, `#[must_end(commit, rollback)]`; `verify/must_end_invalid.aic` shows each way to lose one, and `verify/must_end_list_invalid.aic` wrong attributes
+- `verify/std_clauses.aic` - functions of `std` that cannot use each argument, such as `string.repeat` with a count below 0, and how a program checks the number before; `verify/std_clauses_invalid.aic` shows the calls that `aic check` refuses
 - `verify/forged_handles_invalid.aic` - the ways to make a file, a socket or a longer vector by hand, and the error of each: only `std` makes a handle
 - `verify/conn_states.aic` - a connection with its state in the type, `Conn[Open]`, so `send` before `login` does not compile; `verify/conn_states_invalid.aic` calls in the wrong state, and `verify/conn_protocol_invalid.aic` uses a connection after its end or never closes it
 - `core/drop_on_panic.aic` - a panic in a task: `drop` runs for everything that the task owns, `join_value` returns `Panic`, and the program goes on

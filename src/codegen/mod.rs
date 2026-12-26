@@ -4551,6 +4551,8 @@ struct Generator<'a> {
     /// Declared name (`helper`, `Meter::read`) of every function and impl
     /// method, by symbol.
     fn_names_by_symbol: BTreeMap<ir::SymbolId, String>,
+    /// The functions that check a clause when they start or end.
+    functions_with_contract: BTreeSet<ir::SymbolId>,
     extern_decls: BTreeSet<String>,
     type_map: BTreeMap<ir::TypeId, String>,
     type_aliases: BTreeMap<String, AliasDef>,

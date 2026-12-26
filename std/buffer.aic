@@ -1349,20 +1349,16 @@ fn buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, Buf
     if start < 0 || length < 0 {
         Err(InvalidInput())
     } else {
-        let end = start + length;
-        if end < start {
+        let total = buf_size(buf);
+        if start > total || length > total - start {
             Err(InvalidInput())
         } else {
-            let total = buf_size(buf);
-            if start > total || end > total {
-                Err(InvalidInput())
-            } else {
-                let raw = buffer_to_bytes(buf);
-                let sliced = byte_slice(raw, start, end);
-                match sliced {
-                    Ok(data) => Ok(buffer_from_bytes(data)),
-                    Err(_) => Err(InvalidInput()),
-                }
+            let raw = buffer_to_bytes(buf);
+            let end = start + length;
+            let sliced = byte_slice(raw, start, end);
+            match sliced {
+                Ok(data) => Ok(buffer_from_bytes(data)),
+                Err(_) => Err(InvalidInput()),
             }
         }
     }

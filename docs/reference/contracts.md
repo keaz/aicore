@@ -288,7 +288,9 @@ error[E4006]: 'average' requires `count > 0`, but `count` is at most `0`, for ex
 - A test with `#[should_panic]` can break a clause on purpose.
 - `Port(n)` of a [refinement type](./types.md#refinement-types) counts as a call of a function with the clause `requires <condition>`: `'Port' requires `1 <= self`, but `self` is `0` here`. `Port::try_new(n)` has no clause.
 
-Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`.
+The functions of `std` that cannot use each argument have such clauses, too: `string.repeat("a", 0 - 1)` and `time.floor_div(n, 0)` are `E4006`. Every other function of `std` has a result, an `Option` or a `Result` for a wrong number. Two things are no clause: memory that is not there for a result (`string.repeat("ab", n)` with a very large `n`), and a `ThreadLocal` that could not be made.
+
+Examples: `examples/verify/checked_calls.aic` and `examples/verify/checked_calls_invalid.aic`; for `std`, `examples/verify/std_clauses.aic` and `examples/verify/std_clauses_invalid.aic`.
 
 ## Contracts of trait methods
 

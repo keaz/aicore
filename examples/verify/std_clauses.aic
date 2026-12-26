@@ -1,0 +1,42 @@
+module examples.verify.std_clauses;
+
+import std.io;
+import std.string;
+import std.time;
+
+// A function of `std` that cannot use each argument says so in a `requires` clause.
+// `aic check` finds a call that always breaks one; see `std_clauses_invalid.aic`.
+// Here the program checks the numbers that it does not know before.
+
+/// A line of the table: the name, filled up with dots. A long name gets none.
+fn row(name: String, width: Int) -> String {
+    let missing = width - string.len(name);
+    if missing > 0 {
+        name + string.repeat(".", missing)
+    } else {
+        name
+    }
+}
+
+/// The day of the week, or -1 for a time that the milliseconds of an `Int` cannot show.
+fn day_after(start: DateTime, days: Int) -> Int {
+    match time.checked_utc_millis(start) {
+        Some(_) => time.day_of_week(time.add_days(start, days)),
+        None => -1,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(row("total", 8));
+    println_str(row("a longer name", 8));
+
+    // A Thursday. The number of days can be any `Int`, and the time for it is always the same.
+    let epoch = time.from_utc_millis(0, 0);
+    println_int(day_after(epoch, 1));
+    println_int(time.add_days(epoch, 9_223_372_036_854_775_807).year);
+
+    let mut far = epoch;
+    far.year = 9_000_000_000;
+    println_int(day_after(far, 1));
+    0
+}

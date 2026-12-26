@@ -243,7 +243,8 @@ In `src/codegen/`:
 
 - `String` lowered as `{ i8*, i64, i64 }` (ptr-len-cap); its data is a counted block (see [Heap Memory](#heap-memory-mem-t2-470))
 - runtime panic ABI: `aic_rt_panic(ptr, len, cap, line, column, file)`
-- string runtime intrinsics surface deterministic panic payloads for invalid input/alloc/overflow:
+- an argument that a function of `std` cannot use is a `requires` clause of the function in `std/*.aic`, and not a check in C: so `aic check` finds the call (`E4006`), and the check runs once. `tests/std_argument_tests.rs` needs a wrong call for each clause. A call of a function with a contract always goes to its body and never straight to the intrinsic (`Generator::call_must_reach_function`)
+- string runtime intrinsics surface deterministic panic payloads for texts that are too large and for memory that is not there:
   - `AIC_RT_STRING_ERROR|api=<name>|code=<CODE>|detail=<detail>`
   - valid empty-string results are preserved and are no longer used as failure sentinels
 - `aic build --debug-info` emits debug metadata and source-mapped panic locations (`src/codegen/debug_info.rs`)

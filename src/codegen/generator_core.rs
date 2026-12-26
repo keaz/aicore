@@ -81,6 +81,7 @@ impl<'a> Generator<'a> {
             fn_llvm_names: BTreeMap::new(),
             fn_symbols: BTreeMap::new(),
             fn_names_by_symbol: BTreeMap::new(),
+            functions_with_contract: BTreeSet::new(),
             extern_decls: BTreeSet::new(),
             type_map,
             type_aliases,
@@ -967,6 +968,9 @@ impl<'a> Generator<'a> {
         self.fn_llvm_names.insert(func.symbol, llvm_name);
         self.fn_names_by_symbol
             .insert(func.symbol, func.name.clone());
+        if func.requires.is_some() || func.ensures.is_some() {
+            self.functions_with_contract.insert(func.symbol);
+        }
         if !func.generics.is_empty() {
             // A generic function has no signature here, but a parameter
             // spelled as a numeric primitive (`index: Int` in `vec.get`) has
@@ -5749,12 +5753,15 @@ impl<'a> Generator<'a> {
     /// reach that function, even when std lowers a builtin with the same
     /// bare name (`size`, `get`, `count`, ...). This holds for qualified
     /// calls too: `codec.encode(p)` into a user module named `codec` is
-    /// not `json.encode`.
-    fn call_resolves_to_user_function(&self, call_symbol: Option<ir::SymbolId>) -> bool {
-        call_symbol
-            .and_then(|symbol| self.function_modules_by_symbol.get(&symbol))
-            .map(|module| module != "std" && !module.starts_with("std."))
-            .unwrap_or(false)
+    /// not `json.encode`. A function of std with a contract checks its
+    /// clauses itself, so its intrinsic cannot stand for it either.
+    fn call_must_reach_function(&self, call_symbol: Option<ir::SymbolId>) -> bool {
+        let Some(symbol) = call_symbol else {
+            return false;
+        };
+        let module = self.function_modules_by_symbol.get(&symbol);
+        self.functions_with_contract.contains(&symbol)
+            || module.is_some_and(|module| module != "std" && !module.starts_with("std."))
     }
 
     pub(super) fn gen_call(
@@ -5797,7 +5804,7 @@ impl<'a> Generator<'a> {
         args: &[ir::Expr],
         call_symbol: Option<ir::SymbolId>,
     ) -> Vec<ir::NodeId> {
-        if self.call_resolves_to_user_function(call_symbol) {
+        if self.call_must_reach_function(call_symbol) {
             return Vec::new();
         }
         let Some(name) = call_path.last() else {
@@ -5880,14 +5887,14 @@ impl<'a> Generator<'a> {
             ));
             return None;
         };
-        let resolves_to_user_function = self.call_resolves_to_user_function(call_symbol);
+        let must_reach_function = self.call_must_reach_function(call_symbol);
         let exact_sig = call_symbol.and_then(|symbol| self.fn_sigs_by_symbol.get(&symbol).cloned());
         // A generic function has no exact signature. A signature found by name
         // is the one of another function: `concurrent.arc_new` is not the
         // intrinsic for a `String`, and `concurrent.join` is not `path.join`.
         let intrinsic = qualified_builtin_intrinsic(call_path);
         let calls_generic_function = call_symbol.is_some() && exact_sig.is_none();
-        let builtin_name = if resolves_to_user_function
+        let builtin_name = if must_reach_function
             || (calls_generic_function && self.fn_sigs.contains_key(intrinsic.unwrap_or(name)))
         {
             ""

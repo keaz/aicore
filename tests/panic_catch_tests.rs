@@ -137,7 +137,7 @@ fn catch_returns_the_result_or_what_is_known_about_the_panic() {
             Ok(_) => println_str("wrong"),
             Err(info) => println_str(info.message),
         };
-        match panic.catch(|| string.repeat("ab", 0 - 1)) {
+        match panic.catch(|| string.repeat("ab", 9223372036854775807)) {
             Ok(value) => println_str(f"[{value}]"),
             Err(info) => println_str(f"[{info.file}] line {info.line}"),
         };

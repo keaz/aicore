@@ -1217,6 +1217,16 @@ static int64_t aic_rt_net_deadline(int64_t timeout_ms) {
     return timeout_ms > INT64_MAX - now_ms ? INT64_MAX : now_ms + timeout_ms;
 }
 
+/* How many bytes one read can give at most. The system holds less for a socket, and a UDP
+ * packet or a TLS record is smaller, so a program never sees this limit. */
+#define AIC_RT_NET_READ_MAX (16 * 1024 * 1024)
+
+/* The buffer of a read with the limit `max_bytes`. A program can give a very large limit when
+ * it wants all that is there, so the limit is not the size to allocate. */
+static size_t aic_rt_net_read_size(int64_t max_bytes) {
+    return (size_t)(max_bytes < AIC_RT_NET_READ_MAX ? max_bytes : AIC_RT_NET_READ_MAX);
+}
+
 static int64_t aic_rt_net_time_left(int64_t deadline_ms) {
     int64_t now_ms = aic_rt_clock_monotonic_ms();
     return now_ms >= deadline_ms ? 0 : deadline_ms - now_ms;
@@ -2136,7 +2146,7 @@ static int aic_rt_net_async_progress_locked(
         return 1;
     }
 
-    size_t cap = (size_t)op->arg1;
+    size_t cap = aic_rt_net_read_size(op->arg1);
     if (cap == 0) {
         /* A read of 0 bytes looks like the end of the stream. */
         *out_ptr = aic_rt_copy_bytes("", 0);
@@ -3313,6 +3323,7 @@ int64_t aic_rt_net_tcp_recv(
         return 0;
     }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    size_t cap = aic_rt_net_read_size(max_bytes);
     char* buffer = NULL;
     ssize_t n = -1;
     int64_t pos = 0;
@@ -3330,10 +3341,10 @@ int64_t aic_rt_net_tcp_recv(
             }
         }
         if (buffer == NULL) {
-            buffer = (char*)malloc((size_t)max_bytes + 1);
+            buffer = (char*)malloc(cap + 1);
         }
         int err = 0;
-        n = aic_rt_net_read_now(slot, buffer, (size_t)max_bytes, &pos, &err);
+        n = aic_rt_net_read_now(slot, buffer, cap, &pos, &err);
         if (n < 0 && (!aic_rt_net_is_would_block(err) || left == 0)) {
             free(buffer);
             return aic_rt_net_call_error(slot, err);
@@ -4041,7 +4052,7 @@ int64_t aic_rt_net_udp_recv_from(
     }
 
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
-    size_t cap = (size_t)max_bytes;
+    size_t cap = aic_rt_net_read_size(max_bytes);
     char* payload = NULL;
     struct sockaddr_storage from;
     socklen_t from_len = (socklen_t)sizeof(from);
@@ -4871,7 +4882,8 @@ static int64_t aic_rt_tls_recv_some(
         return 0;
     }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
-    char* buffer = (char*)malloc((size_t)max_bytes + 1);
+    size_t cap = aic_rt_net_read_size(max_bytes);
+    char* buffer = (char*)malloc(cap + 1);
     size_t nothing = 0;
     for (;;) {
         /* Reads before it waits: another reader can have moved the data from the
@@ -4887,7 +4899,7 @@ static int64_t aic_rt_tls_recv_some(
             rc = aic_rt_tls_io(
                 slot,
                 buffer,
-                max_bytes > INT_MAX ? INT_MAX : (int)max_bytes,
+                (int)cap,
                 out_pos,
                 &want_read,
                 &err

@@ -309,8 +309,8 @@ Each step can be merged alone. They are sorted by gain. S is up to about two day
 
 | Step | What | Size | Needs | When |
 |---|---|---|---|---|
-| 0a | `requires` clauses for `std` functions that panic on a bad argument | S | | before the first release |
-| 0b | Fix the defects: `std.time`, package `http` | S | | before the first release |
+| 0a | `requires` clauses for `std` functions that panic on a bad argument | S | | done, `tests/std_argument_tests.rs` |
+| 0b | Fix the defects: `std.time`, package `http` | S | | `std.time` is done, `http` before the first release |
 | 1 | The list of open places, with the proofs of `total` for all functions | M | | after |
 | 2 | Lengths, size limit, contents of `Some` and `Ok` | M | 1 | after |
 | 3 | `ensures` clauses about lengths in `std` | M | 2 | after |
