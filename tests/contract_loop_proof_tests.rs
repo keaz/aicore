@@ -1412,3 +1412,52 @@ fn verdicts_of_the_solver_about_loops_agree_with_real_runs() {
     ];
     assert_counts(&of_solver, &least);
 }
+
+/// The walk reads a function with one expression inside of its caller. A `return` in it is
+/// a way back to the caller too.
+#[test]
+fn a_return_in_a_small_function_is_a_way_out_of_it() {
+    let cases = [
+        ("if n > 0 { return 5 } else { 0 }", "n <= 0"),
+        ("if n > 0 { return 5; }; 0", "n <= 0"),
+        ("match n { 0 => 0, _ => return 5 }", "n == 0"),
+        ("1 + (if n > 0 { return 5 } else { 0 })", "x == 1"),
+        (
+            "if n > 0 { if n > 3 { return 5 } else { return 6 } } else { 0 }",
+            "x == 0",
+        ),
+        ("if n > 0 { return small0(n) } else { 0 }", "x == 0"),
+        ("loop { if n > 0 { return 5; }; break 0; }", "x == 0"),
+    ];
+    let mut source = "import std.io;\nimport std.panic;\n".to_string();
+    let mut calls = String::new();
+    for (index, (body, invariant)) in cases.iter().enumerate() {
+        writeln!(
+            source,
+            "fn small{index}(n: Int) -> Int {{ {{ {body} }} }}\n\
+             fn f{index}(n: Int) -> Int {{ let x = small{index}(n); let mut i = 0; \
+             while i < 1 invariant {invariant} {{ i += 1; }}; x }}"
+        )
+        .unwrap();
+        writeln!(
+            calls,
+            "    println_str(match panic.catch(|| -> Int {{ f{index}(7) }}) {{ \
+             Ok(x) => f\"{index}: {{x}}\", Err(info) => f\"{index}: {{info.message}}\" }});"
+        )
+        .unwrap();
+    }
+    source += &format!(
+        "fn main() -> Int effects {{ io, panic }} capabilities {{ io }} {{\n{calls}    0\n}}\n"
+    );
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("returns.aic");
+    std::fs::write(&file, &source).expect("write source");
+    let output = Command::new(support::aic()).arg("run").arg(&file).output();
+    let output = output.expect("run aic");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let lines = stdout.lines().collect::<Vec<_>>();
+    let expected = (0..cases.len()).map(|index| {
+        format!("{index}: contract_violation{{kind:loop_invariant,owner:f{index}}}: loop_invariant failed in f{index}")
+    });
+    assert_eq!(lines, expected.collect::<Vec<_>>(), "{output:?}");
+}

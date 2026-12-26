@@ -241,6 +241,7 @@ fn walked<'p, 'c>(
         results: BTreeMap::new(),
         volatile: changed,
         loops: Vec::new(),
+        returned: None,
         is_strict: false,
         can_panic: false,
         silent: 0,
@@ -378,6 +379,9 @@ struct Walk<'p, 'c> {
     /// The names that a closure or a `RefMut` can change at any time.
     volatile: BTreeSet<String>,
     loops: Vec<OpenLoop<'p>>,
+    /// The ways that a `return` ends in a function that the walk reads inside of another
+    /// one. `None` in the function that the walk is about.
+    returned: Option<Values<Known>>,
     /// Whether this is a clause. A proof takes its check away, so it has to prove too that
     /// the clause does not panic.
     is_strict: bool,
@@ -683,9 +687,7 @@ impl<'p> Walk<'p, '_> {
                 ends.into_iter().map(|(way, _)| way).collect()
             }
             ir::Stmt::Return { expr, .. } => {
-                if let Some(expr) = expr {
-                    self.expr(way, expr);
-                }
+                self.leave_with(way, expr.as_ref());
                 Vec::new()
             }
             ir::Stmt::Assert { expr, .. } => self.when(vec![way], expr, true),
@@ -730,6 +732,17 @@ impl<'p> Walk<'p, '_> {
             true => Known::Nothing,
             false => changed,
         };
+    }
+
+    /// The program leaves the function with the value of `expr`.
+    fn leave_with(&mut self, way: Way, expr: Option<&'p ir::Expr>) {
+        let ends = match expr {
+            Some(expr) => self.expr(way, expr),
+            None => vec![(way, Known::Nothing)],
+        };
+        if let Some(returned) = &mut self.returned {
+            returned.extend(ends);
+        }
     }
 
     /// The ways of `ways` on which `cond` has the value `truth`.
@@ -987,9 +1000,7 @@ impl<'p> Walk<'p, '_> {
                 return Vec::new();
             }
             ir::ExprKind::Return { expr } => {
-                if let Some(expr) = expr {
-                    self.expr(way, expr);
-                }
+                self.leave_with(way, expr.as_deref());
                 return Vec::new();
             }
             ir::ExprKind::Closure { params, body, .. } => {
@@ -1038,7 +1049,9 @@ impl<'p> Walk<'p, '_> {
             self.bind(&mut way, &param.name, value, false);
         }
         let loops = std::mem::take(&mut self.loops);
+        let returned = self.returned.take();
         self.block(way, body);
+        self.returned = returned;
         self.loops = loops;
     }
 
@@ -1303,7 +1316,10 @@ impl<'p> Walk<'p, '_> {
             Some(tail) if is_plain && callee.body.stmts.is_empty() && !has_clauses => {
                 let entry = self.enter(&way, callee, &values);
                 let loops = std::mem::take(&mut self.loops);
-                let ends = self.expr(entry, tail);
+                let returned = self.returned.replace(Vec::new());
+                let mut ends = self.expr(entry, tail);
+                let returned = std::mem::replace(&mut self.returned, returned);
+                ends.extend(returned.unwrap_or_default());
                 self.loops = loops;
                 let ends = ends.into_iter().map(|(end, value)| {
                     let way = Way {
