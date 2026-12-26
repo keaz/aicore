@@ -1,0 +1,98 @@
+# The Ownership Report
+
+`aic check --report-ownership` says what each function of a package can cost: memory, copies and owners. The compiler finds this without running the program. The terms come from [ADR 0004](../adr/0004-cost-model.md).
+
+```bash
+aic check . --report-ownership                                # one line for each function
+aic check . --report-ownership --json                         # the same for tools
+aic check . --report-ownership --function label --json        # all that is known about one function
+aic check . --report-ownership=full --json > ownership.json   # all functions with all details, to keep
+```
+
+A check without the option does no work for it.
+
+## Which report for which question
+
+| Question | Command |
+|---|---|
+| Where does a value get a second owner, and what keeps it? | `aic check --report-shares` |
+| What can this function do, together with all that it calls? Which call allocates? | `aic check --report-ownership` |
+| Does a function take or borrow its parameter? | `aic context --for function <name>`, `aic symbols --json`, and `parameters` in this report |
+| What did a change of the source do to the owners? | `aic diff --semantic`, see [its guide](commands/aic-diff.md#ownership) |
+| A function must never get a second owner of data | [`#[no_share]`](../reference/memory.md#no_share) |
+| A function must never ask for memory, copy or count references | [`#[no_alloc]`](../reference/memory.md#no_alloc), [`#[no_copy]`](../reference/memory.md#no_copy) and [`#[no_rc]`](../reference/memory.md#no_rc) |
+
+`--report-shares` lists decisions of the compiler. This report also lists the work that the program does for them, and the work without a decision, such as the new text of `a + b`. Use one of the two for a check. The words are the same in both.
+
+## Read the answer
+
+Each function has two lists:
+
+- `possible`: a call of the function can do this, itself or in a function that it calls.
+- `unknown`: the reasons why the compiler does not know all code that a call can run.
+
+| `possible` has the operation | `unknown` | Answer |
+|---|---|---|
+| yes | any | The operation is possible. |
+| no | empty | The operation is absent: no call does it. |
+| no | not empty | Nobody knows. Do not read it as absent. |
+
+The operations are `allocate`, `reallocate`, `copy`, `detach` (a copy because the value has another owner), `retain`, `release`, `free`, `check_unique`, `cross_thread` and `bookkeeping`. A panic does not count.
+
+| Reason | Meaning |
+|---|---|
+| `function_value` | A closure or a method of a `dyn` value that comes from outside runs. |
+| `contents` | A value of a type that the runtime does not know is released or copied. |
+| `extern` | A C function of the program runs; `name` in the full form has it. |
+| `library` | A function of the C library runs that can ask for memory. |
+| `runtime` | The compiler cannot follow this code of its runtime. |
+| `no_instance` | The program has no code for the function: a generic function that nothing uses, or one of `std` that nothing uses or that the compiler writes at each call, such as `vec.push`. |
+
+A program with errors has no answers: `ok` and `complete` are `false`, `programs` is `null`, and `diagnostics` has the errors. The exit code is `1`. A broken promise such as `#[no_alloc]` is an error too, and its diagnostic says which call breaks it. `complete: true` means that `unknown` is empty for each function in the report.
+
+A number in the report counts places in the source. It never says how often a place runs. `in_loop: true` says that the place is in a loop of its function.
+
+## One function
+
+`--function` takes a name (`label`, `Order::is_large`) of the package, or a key of any function in the program, also of `std` (`std.string::join`). The key without the types stands for all instances of a generic function. The report then has the full form:
+
+- `sites`: the places of the function where something costs or where another function runs, with `operations` (`always` or `sometimes` when the place runs), `calls`, `span` and `origin`.
+- `shares`: the values that get a second owner, with `kept_by`, `reason`, `later_use`, the `site` with the code for it, and `hints`. They belong to the source of the function, so each instance of a generic function has them. Without `site`, the code is in a closure, or the instance has none: a second owner of an `Int` costs nothing.
+- `witnesses`: for each possible operation, the calls that lead to one place that does it.
+- `reasons`: the same for each reason in `unknown`.
+
+| Hint | What to do |
+|---|---|
+| `move_later_use` | Read the value before this place, or remove the later read. |
+| `only_read` | Only read the value here. |
+| `build_new` | Build a new value for one of the two owners. |
+
+`key` of a site is the longest expression or statement that starts at the place, with a number: `call:vec.push#1`, `for#1`, or `operator:gt#1` for `names.len() > 10`. It does not have the line, so it stays equal when lines move. The number counts the equal places of the function in the order of the source.
+
+`functions` also has the invariants, with keys such as `shop::Order::invariant`: a program checks the invariant of a struct each time when it makes or changes a value of the struct. An invariant that the compiler proves has no code, so it is not there. A constant is not in the list either: a function that uses the constant has the costs of its value.
+
+A name that the program does not have gives `ok: false` and `error` with `code: "function_not_found"`. `details` then has the closest name, if one is similar.
+
+## Compare two reports
+
+Two reports of the same source are equal, also from two folders: files have names from the folder of the check, functions are in the order of their keys, and there are no times. `digest` is the hash of all files of the program, with `std` and the other packages.
+
+Compare two reports only when these fields are equal:
+
+- the first number of `schema_version`
+- `model_version`, `target`, `profile` and `form`
+
+## Versions of the form
+
+`aic contract --json` names the schema for the surface `cli.check --report-ownership --json`. It is [`ownership-report.schema.json`](schemas/ownership-report.schema.json).
+
+- `schema_version` is `<first>.<second>`. A new field, a new hint or a new reason raises the second number. A reader ignores fields that it does not know, and takes a new reason as "unknown". A change that breaks a reader raises the first number, and a reader has to refuse a number that it does not know.
+- `model_version` is the version of the cost model. With another one, the same source can have other answers.
+
+## Limits
+
+- `profile` is `program` for an executable. `--profile library` is for `aic build --artifact lib`: C code can call each public function, so they own their parameters.
+- `target` is always `native`. On `wasm32` the host has the memory functions, and nobody knows what they do.
+- The report has the functions of the package in the folder, and not those of its dependencies. Ask for these with `--function`.
+- A file that `main` does not import is a program of its own in `programs`. A function that several of them have is only in the first one.
+- `--report-ownership` needs the code of the whole program, so it takes longer than a check.

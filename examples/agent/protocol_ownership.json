@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "phase": "ownership",
+  "ok": true,
+  "complete": true,
+  "compiler_version": "0.1.0",
+  "model_version": "1.0",
+  "target": "native",
+  "profile": "program",
+  "form": "full",
+  "function": "with_total",
+  "diagnostics": [],
+  "error": null,
+  "programs": [
+    {
+      "package": "",
+      "input": "ownership_report.aic",
+      "digest": "3636112894a0fa1e65c52f84f6692abd0b16a01f99eefd8ec46d8870cb3d668e",
+      "functions": [
+        {
+          "key": "core.ownership_report::with_total",
+          "file": "ownership_report.aic",
+          "line": 36,
+          "parameters": [
+            {"name":"names","mode":"takes","value":"data"}
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "unknown": [],
+          "share_count": 1,
+          "witnesses": {
+            "allocate": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
+            "check_unique": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
+            "copy": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
+            "detach": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
+            "free": {"steps":[{"function":"core.ownership_report::with_total","site":"name:sum#1","at":{"file":"ownership_report.aic","line":37,"column":44},"in_loop":false}]},
+            "reallocate": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
+            "release": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]},
+            "retain": {"steps":[{"function":"core.ownership_report::with_total","site":"call:vec.push#1","at":{"file":"ownership_report.aic","line":37,"column":18},"in_loop":false}]}
+          },
+          "reasons": [],
+          "sites": [
+            {"key":"let:longer#1","kind":"operation","origin":"source","span":{"line":37,"column":5,"end_line":37,"end_column":51},"in_loop":false,"operations":{"free":"sometimes","release":"sometimes"}},
+            {"key":"call:vec.push#1","kind":"operation","origin":"source","span":{"line":37,"column":18,"end_line":37,"end_column":50},"in_loop":false,"operations":{"allocate":"sometimes","check_unique":"sometimes","copy":"sometimes","detach":"sometimes","free":"sometimes","reallocate":"sometimes","release":"sometimes","retain":"sometimes"}},
+            {"key":"template#1","kind":"operation","origin":"source","span":{"line":37,"column":34,"end_line":37,"end_column":49},"in_loop":false,"operations":{"allocate":"sometimes","copy":"sometimes","free":"sometimes"}},
+            {"key":"name:sum#1","kind":"operation","origin":"source","span":{"line":37,"column":44,"end_line":37,"end_column":47},"in_loop":false,"operations":{"allocate":"always","copy":"sometimes","free":"sometimes"}},
+            {"key":"operator:gt#1","kind":"call","origin":"source","span":{"line":38,"column":8,"end_line":38,"end_column":24},"in_loop":false,"operations":{},"calls":["std.vec::vec_len[String]"]},
+            {"key":"scope_end#1","kind":"operation","origin":"scope_end","span":{"line":43,"column":1,"end_line":43,"end_column":2},"in_loop":false,"operations":{"free":"sometimes","release":"sometimes"}}
+          ],
+          "shares": [
+            {"value":"'names'","type":"Vec[String]","kept_by":{"kind":"call","name":"vec.push"},"reason":"read_again","in_loop":false,"at":{"line":37,"column":27},"later_use":{"line":38,"column":8},"site":"call:vec.push#1","hints":["move_later_use","build_new"]}
+          ]
+        }
+      ]
+    }
+  ]
+}

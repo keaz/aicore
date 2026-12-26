@@ -126,6 +126,17 @@ impl FrontendOutput {
     /// --report-shares`). The program must have no errors: the analysis relies
     /// on resolved calls and checked types.
     pub fn share_report(&mut self) -> Vec<ownership::ShareEntry> {
+        self.analyze_data();
+        ownership::share_report(&self.ir)
+    }
+
+    /// Like `share_report`, with the shares in all modules of `std`.
+    pub fn all_shares(&mut self) -> Vec<ownership::ShareEntry> {
+        self.analyze_data();
+        ownership::all_shares(&self.ir)
+    }
+
+    fn analyze_data(&mut self) {
         ownership::analyze_data(
             &mut self.ir,
             &self.typecheck,
@@ -133,7 +144,6 @@ impl FrontendOutput {
             Some(&self.item_modules),
             Some(&self.module_files),
         );
-        ownership::share_report(&self.ir)
     }
 
     /// The diagnostics of a build: those of the check, the promises about costs that do

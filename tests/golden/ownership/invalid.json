@@ -1,0 +1,37 @@
+{
+  "compiler_version": "<version>",
+  "complete": false,
+  "diagnostics": [
+    {
+      "code": "E1202",
+      "help": [
+        "make the block tail expression match the return type"
+      ],
+      "message": "function 'main' returns 'Int', but body has type 'String'",
+      "severity": "error",
+      "spans": [
+        {
+          "end": 51,
+          "end_column": 33,
+          "end_line": 3,
+          "file": "src/main.aic",
+          "label": null,
+          "start": 36,
+          "start_column": 18,
+          "start_line": 3
+        }
+      ],
+      "suggested_fixes": []
+    }
+  ],
+  "error": null,
+  "form": "short",
+  "function": null,
+  "model_version": "1.0",
+  "ok": false,
+  "phase": "ownership",
+  "profile": "program",
+  "programs": null,
+  "schema_version": "1.0",
+  "target": "native"
+}

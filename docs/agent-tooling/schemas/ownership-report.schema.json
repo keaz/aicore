@@ -1,0 +1,828 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/ownership-report-1.0.schema.json",
+  "title": "AIC Ownership Report v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "ok",
+    "complete",
+    "compiler_version",
+    "model_version",
+    "target",
+    "profile",
+    "form",
+    "function",
+    "diagnostics",
+    "error",
+    "programs"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Another first number is another form."
+    },
+    "phase": {
+      "const": "ownership"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "The program has no errors, and it has the function of `--function`."
+    },
+    "complete": {
+      "type": "boolean",
+      "description": "The compiler knows all code of each function in the report."
+    },
+    "compiler_version": {
+      "type": "string"
+    },
+    "model_version": {
+      "type": "string",
+      "description": "Compare only reports with the same version."
+    },
+    "target": {
+      "const": "native"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "program",
+        "library"
+      ]
+    },
+    "form": {
+      "type": "string",
+      "enum": [
+        "short",
+        "full"
+      ]
+    },
+    "function": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The text of `--function`. `null` for a report of the whole package."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/query_error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "programs": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/program"
+      },
+      "description": "`null` when the program has errors: then nothing is known."
+    }
+  },
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "spans",
+        "help",
+        "suggested_fixes"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "note"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "start",
+              "end",
+              "label"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based line of `start`; present when the source file is readable."
+              },
+              "start_column": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based column of `start`, counted in Unicode scalar values."
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based line of `end`."
+              },
+              "end_column": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based column of `end` (exclusive, like `end`)."
+              }
+            }
+          }
+        },
+        "help": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "suggested_fixes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "message",
+              "replacement",
+              "start",
+              "end",
+              "confidence"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "replacement": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "certain",
+                  "guess"
+                ],
+                "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+              }
+            }
+          }
+        },
+        "reasoning": {
+          "$ref": "#/$defs/diagnostic_reasoning"
+        }
+      }
+    },
+    "diagnostic_reasoning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "strategy",
+        "summary",
+        "confidence",
+        "evidence",
+        "hypotheses",
+        "next_actions",
+        "spec_refs"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hypotheses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic_hypothesis"
+          }
+        },
+        "next_actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spec_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "diagnostic_hypothesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title",
+        "detail",
+        "confidence"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "query_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "allocate",
+        "reallocate",
+        "copy",
+        "detach",
+        "retain",
+        "release",
+        "free",
+        "check_unique",
+        "cross_thread",
+        "bookkeeping"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "function_value",
+        "contents",
+        "extern",
+        "library",
+        "runtime",
+        "host",
+        "no_instance"
+      ]
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "source",
+        "scope_end",
+        "entry",
+        "async_frame",
+        "wrapper"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "column"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "function",
+        "in_loop"
+      ],
+      "properties": {
+        "function": {
+          "type": "string",
+          "description": "The key of the function with the place, or the origin of code that the compiler adds."
+        },
+        "site": {
+          "type": "string",
+          "description": "The key of the site in that function."
+        },
+        "at": {
+          "$ref": "#/$defs/position"
+        },
+        "in_loop": {
+          "type": "boolean"
+        }
+      }
+    },
+    "way": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "minItems": 1
+        },
+        "left_out": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many steps before the last one are not in `steps`."
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "origin",
+        "in_loop",
+        "operations"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "What is at the place, and its number among the equal ones of the function: `call:vec.push#1`. It does not depend on the line."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "call",
+            "operation"
+          ],
+          "description": "`call` when a function of the source runs here."
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "span": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "line",
+            "column",
+            "end_line",
+            "end_column"
+          ],
+          "properties": {
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "end_line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "end_column": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "The place is in a loop of this function."
+        },
+        "operations": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/operation"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "always",
+              "sometimes"
+            ]
+          },
+          "description": "What the place does itself, each time that it runs or only sometimes."
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The keys of the functions that run here."
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        }
+      }
+    },
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "type",
+        "kept_by",
+        "reason",
+        "in_loop",
+        "at",
+        "later_use",
+        "hints"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "The value as the text report names it."
+        },
+        "type": {
+          "type": "string"
+        },
+        "kept_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "list",
+                "field",
+                "element",
+                "payload",
+                "variable",
+                "closure",
+                "result",
+                "dyn",
+                "branch",
+                "for_loop",
+                "operand"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "read_again",
+            "element",
+            "closure",
+            "caller",
+            "drop",
+            "scope_end"
+          ],
+          "description": "Why the value cannot be handed over."
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "Whether the share is made on every turn of a loop."
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "later_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next read of the value; only for `read_again`."
+        },
+        "site": {
+          "type": "string",
+          "description": "The key of the site with the code for the second owner. Missing when that code is in a closure of the function, or when this instance has no such code: a second owner of an `Int` costs nothing."
+        },
+        "hints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "move_later_use",
+              "only_read",
+              "build_new"
+            ]
+          },
+          "description": "What can make the second owner unnecessary."
+        }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "file",
+        "line",
+        "possible",
+        "unknown",
+        "share_count"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The module, the name and the types of an instance: `list::first[Int]`."
+        },
+        "file": {
+          "type": "string",
+          "description": "From the folder of the check. A file of `std` starts with `std/`, and one of another package with its name and `:`."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          },
+          "description": "The parameters that are not plain data. Missing when there is none."
+        },
+        "possible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What a call can do, together with all functions that it calls."
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "uniqueItems": true,
+          "description": "Why the compiler does not know all code that a call can run. When this is empty, each operation that is not in `possible` is absent."
+        },
+        "share_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The places of the function where a value gets a second owner. Each can run many times."
+        },
+        "witnesses": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/operation"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/way"
+          },
+          "description": "A shortest way to each operation in `possible`. Only in the full form."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/reason"
+              },
+              "name": {
+                "type": "string",
+                "description": "The function that the compiler does not know."
+              },
+              "witness": {
+                "$ref": "#/$defs/way"
+              }
+            }
+          },
+          "description": "Only in the full form."
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/site"
+          },
+          "description": "The places in the function itself, in the order of the source. Only in the full form."
+        },
+        "shares": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/share"
+          },
+          "description": "Only in the full form."
+        }
+      }
+    },
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "input",
+        "digest",
+        "functions"
+      ],
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "Empty for a file outside of a package."
+        },
+        "input": {
+          "type": "string",
+          "description": "The entry file."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the names and the texts of all files of the program."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          },
+          "description": "In the order of `key`."
+        }
+      }
+    }
+  }
+}

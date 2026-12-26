@@ -622,9 +622,10 @@ fn main() -> Int {
 
 ## Avoid Hidden Copies
 
-A second owner of data is not an error, but the next change of the value then copies it. Two tools show this:
+A second owner of data is not an error, but the next change of the value then copies it. Three tools show this:
 
 - `aic check --report-shares --json` lists the places where a value gets a second owner. It does not list allocations: `text = add(text, word)` in a loop, with `text + word` in `add`, copies the whole text in each turn and is no share. Use `text += word` there.
+- `aic check --report-ownership --function <name> --json` lists what a call of one function can cost, also in the functions that it calls: `possible` has the operations, `witnesses` the calls that lead to them, and `sites` the places in the function itself. `unknown` has the reasons for code that the compiler does not know; do not read it as "costs nothing". See [The Ownership Report](../agent-tooling/ownership-report.md).
 - `#[no_share]` before a function makes such a place in its body an error, `E1372`. It does not look into the functions that are called. Use it where a copy would be too slow.
 
 ```aic error=E1372

@@ -20,6 +20,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 
 - `docs/agent-tooling/schemas/parse-response.schema.json`
 - `docs/agent-tooling/schemas/check-response.schema.json`
+- `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -45,6 +46,7 @@ Published patch authoring schema:
 
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
 - `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
+- `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -1150,6 +1152,21 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 
 - `--json`: one object with the fields of the daemon's `check` result and `shares`. Each share has `span`, `function`, `value`, `type`, `kept_by` (`kind`, `name`), `reason` (`read_again`, `element`, `closure`, `caller`, `drop`, `scope_end`), `later_use` (a span or `null`) and `in_loop`. `shares` is `null` for a program with errors.
 - The report covers the modules of the program, not those of `std`, sorted by file and position. If the input is itself a module of `std`, the report covers that module.
+
+`aic check --report-ownership` reports what each function of the package can cost, together with all that it calls: `allocate`, `copy`, `retain` and the other operations of [ADR 0004](adr/0004-cost-model.md). [The Ownership Report](agent-tooling/ownership-report.md) explains the answers, and which report is for which question. It is an answer of its own and not the array of `aic check --json`.
+
+- `--report-ownership=full` adds the places in each function, a way to each operation and the values with a second owner. `--function <NAME>` gives this for one function, with its name or its `key`. `--profile library` asks about a library for C code; the default is `program`. Both options need `--report-ownership`.
+- Text: one line for each function, and a last line with their number.
+
+  ```text
+  main.aic:3: label: allocate, copy, release, free
+  main.aic:7: main: none
+  ownership: 2 functions, and all of their code is known
+  ```
+
+- `--json`: one object with `schema_version`, `ok`, `complete`, `compiler_version`, `model_version`, `target`, `profile`, `form`, `function`, `diagnostics`, `error` and `programs`. Each program has `package`, `input`, `digest` and `functions`, sorted by `key`. The paths are from the folder of the check, and nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- The exit code is `1` when the program has errors (`programs` is `null`) or when nothing has the name of `--function` (`error.code` is `function_not_found`).
+- With `--report-shares`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
 Diagnostic JSON versioning notes:
 

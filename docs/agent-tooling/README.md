@@ -21,6 +21,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [query-response.schema.json](schemas/query-response.schema.json)
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
+- Report of `aic check --report-ownership`: [ownership-report.schema.json](schemas/ownership-report.schema.json), see [The Ownership Report](ownership-report.md)
 - Report of `aic run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
 - [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
 
@@ -55,6 +56,8 @@ Diagnostic transport note:
   - [commands/aic-lsp.md](commands/aic-lsp.md)
   - [commands/aic-diff.md](commands/aic-diff.md)
   - [commands/aic-fmt.md](commands/aic-fmt.md)
+- What a function costs, for agents and tools:
+  - [ownership-report.md](ownership-report.md)
 
 ## Core commands
 

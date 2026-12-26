@@ -4,12 +4,15 @@ Arguments:
   [INPUT]  [default: .]
 
 Options:
-      --json
-      --sarif
-      --show-holes
-      --report-shares   Report where a value gets a second owner, and why
-      --solver          Prove contracts with the program z3, and show arguments that break them
-      --offline
-      --warn-unused
-      --max-errors <N>  [default: 20]
-  -h, --help            Print help
+      --json                       
+      --sarif                      
+      --show-holes                 
+      --report-shares              Report where a value gets a second owner, and why
+      --report-ownership[=<FORM>]  Report what each function can cost: memory, copies and owners; `full` also has the places in the functions [possible values: short, full]
+      --function <NAME>            Only this function in the ownership report, with all that is known about it
+      --profile <PROFILE>          The build that the ownership report is for: an executable (the default) or a library for C code [possible values: program, library]
+      --solver                     Prove contracts with the program z3, and show arguments that break them
+      --offline                    
+      --warn-unused                
+      --max-errors <N>             [default: 20]
+  -h, --help                       Print help

@@ -654,6 +654,7 @@ Diagnostics:
   - `docs/agent-tooling/schemas/parse-response.schema.json`
   - `docs/agent-tooling/schemas/ast-response.schema.json`
 - `docs/agent-tooling/schemas/check-response.schema.json`
+- `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -672,6 +673,7 @@ Diagnostics:
   - `examples/agent/protocol_parse.json`
   - `examples/agent/protocol_ast.md`
 - `examples/agent/protocol_check.json`
+- `examples/agent/protocol_ownership.json`
 - `examples/agent/protocol_build.json`
 - `examples/agent/protocol_fix.json`
 - `examples/agent/protocol_testgen.json`
@@ -1479,9 +1481,9 @@ User-facing rules: "Ownership of data" in `docs/reference/memory.md`. The rules 
 
 Verification: the tests from `a_parameter_is_borrowed_unless_the_body_keeps_it` on in `tests/ownership_tests.rs` (one for each rule), `check_report_shares_*` in `tests/e7_cli_tests.rs`, and `examples/core/ownership_shares.aic`, whose report `make examples-check` compares with `examples/core/ownership_shares.report.txt`.
 
-## Cost Model (COST-T1, COST-T2, COST-T4)
+## Cost Model (COST-T1, COST-T2, COST-T3, COST-T4)
 
-The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. The front end asks for them only when the program has a promise such as `#[no_alloc]`.
+The operations that a program costs, their places and the answers "absent", "possible" and "unknown" are in [ADR 0004](adr/0004-cost-model.md). `aicore::cost::analyze` (`src/cost.rs`) gives the answers for each function, together with everything that it calls. The front end asks for them only when the program has a promise such as `#[no_alloc]`, and `aic check --report-ownership` shows them.
 
 - **`src/cost/llvm.rs`** reads the text for LLVM: the functions, their blocks with calls, and the debug information. A place is the line and the byte column of `!dbg`.
 - **`src/cost/runtime.rs`** has what each function of the runtime can do. `src/build.rs` writes this table, so `aic` reads no C source.
@@ -1495,6 +1497,7 @@ The operations that a program costs, their places and the answers "absent", "pos
   - *Which build.* `run_frontend_with_tests` judges the program (`Settings::of_program`), so `aic check`, the editor and each build have the same errors. `FrontendOutput::build_diagnostics` judges again for an object file, a library and `wasm32`. A command that makes one of them has to call it.
   - *Which code.* `CodegenOutput::instances` has the function and the types for each symbol. A generic function without an instance gives a warning, and only in a check with the tests: a build leaves them out, and so it can have no code for a function that only they use.
   - *Which text.* The places come from the debug information. `emit_llvm_of_sources` makes it for the text in the editor, which the file does not have yet.
+- **`src/cost/report.rs`** builds the report for `aic check --report-ownership`, and [its guide](agent-tooling/ownership-report.md) explains the fields. `names.rs` finds the function of the source for each function of the generated code, by the symbol in `CodegenOutput::instances`. The functions for the invariants and the closures have no symbol of the source: the names in the debug information find them. `sites.rs` puts the events at one place together, and `places.rs` names the place after the expression there. The keys of functions and sites must not depend on a line or on a folder: `tests/ownership_report_tests.rs` compares reports of moved lines and of two folders. After a change of the fields, change `docs/agent-tooling/schemas/ownership-report.schema.json` and `SCHEMA_VERSION`; after one of the operations, the reasons or their meaning, `MODEL_VERSION`.
 - **`Sites`** (`tests/cost_model/trace.rs`) has the expressions, statements and blocks of the program. An operation at a place without one of them is an error.
 
 `tests/cost_contracts_tests.rs` tests the promises. `tests/cost_calls_tests.rs` tests the costs over calls. It also checks the comments "Asks for memory" in `examples/core/costs_of_calls/`.

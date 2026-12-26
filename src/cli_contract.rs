@@ -62,6 +62,9 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--offline",
             "--warn-unused",
             "--report-shares",
+            "--report-ownership",
+            "--function",
+            "--profile",
             "--solver",
         ],
         output_modes: &["text", "json", "sarif"],
@@ -431,6 +434,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "Daemon `check` method result payload with cache metadata and diagnostics; also `aic check --report-shares --json`, with `shares`.",
     },
     PhaseSchemaContract {
+        phase: "ownership",
+        schema_path: "docs/agent-tooling/schemas/ownership-report.schema.json",
+        example_path: "examples/agent/protocol_ownership.json",
+        description: "What each function can cost: memory, copies and owners, with the reasons for what the compiler does not know.",
+    },
+    PhaseSchemaContract {
         phase: "build",
         schema_path: "docs/agent-tooling/schemas/build-response.schema.json",
         example_path: "examples/agent/protocol_build.json",
@@ -514,6 +523,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --report-shares --json",
         schema_path: "docs/agent-tooling/schemas/check-response.schema.json",
         description: "Check result with the places where a value gets a second owner.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.check --report-ownership --json",
+        schema_path: "docs/agent-tooling/schemas/ownership-report.schema.json",
+        description: "What each function can cost, in a form that is equal for the same program in another folder.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

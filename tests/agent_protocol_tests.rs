@@ -101,6 +101,10 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_fix.json",
         ),
         (
+            "docs/agent-tooling/schemas/ownership-report.schema.json",
+            "examples/agent/protocol_ownership.json",
+        ),
+        (
             "docs/agent-tooling/schemas/testgen-response.schema.json",
             "examples/agent/protocol_testgen.json",
         ),
@@ -193,6 +197,7 @@ fn contract_json_exposes_protocol_schemas_and_examples() {
     for phase in [
         "parse",
         "check",
+        "ownership",
         "build",
         "fix",
         "testgen",

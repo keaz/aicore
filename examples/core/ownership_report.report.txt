@@ -1,0 +1,8 @@
+ownership_report.aic:16: core.ownership_report::amount_of: none
+ownership_report.aic:46: core.ownership_report::changed: allocate, reallocate, copy, detach, retain, release, free, check_unique
+ownership_report.aic:30: core.ownership_report::label: allocate, copy, release, free
+ownership_report.aic:54: core.ownership_report::main: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping, and unknown (library)
+ownership_report.aic:56: core.ownership_report::main::closure#1: release, free
+ownership_report.aic:21: core.ownership_report::total: none
+ownership_report.aic:36: core.ownership_report::with_total: allocate, reallocate, copy, detach, retain, release, free, check_unique
+ownership: 7 functions, 1 with code that the compiler does not know

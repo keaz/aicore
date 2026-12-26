@@ -1,0 +1,39 @@
+{
+  "compiler_version": "<version>",
+  "complete": true,
+  "diagnostics": [],
+  "error": null,
+  "form": "short",
+  "function": null,
+  "model_version": "1.0",
+  "ok": true,
+  "phase": "ownership",
+  "profile": "program",
+  "programs": [
+    {
+      "digest": "<hash>",
+      "functions": [
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::double",
+          "line": 3,
+          "possible": [],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::main",
+          "line": 5,
+          "possible": [],
+          "share_count": 0,
+          "unknown": []
+        }
+      ],
+      "input": "src/main.aic",
+      "package": "shop"
+    }
+  ],
+  "schema_version": "1.0",
+  "target": "native"
+}

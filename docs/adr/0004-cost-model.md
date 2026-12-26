@@ -1,6 +1,6 @@
 # ADR 0004: The cost model: operations, places and three answers
 
-- Status: accepted (2026-12-26). Implemented: the model, the trace of a program, and the costs of a function together with its calls (`src/cost.rs`). No command shows them yet: [#578] and [#579] bring the answers into the tools.
+- Status: accepted (2026-12-26). Implemented: the model, the trace of a program, the costs of a function together with its calls (`src/cost.rs`), and the promises `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` ([#579]). `aic check --report-ownership` shows the costs ([#578]), see [The Ownership Report](../agent-tooling/ownership-report.md).
 - Date: 2026-12-26
 - Applies to: the Rust reference compiler (`src/`), its runtime (`src/codegen/runtime/`) and `std/`. The self-host compiler is frozen and out of scope.
 - Builds on: [ADR 0002](0002-ownership-memory-model.md) (borrow, take, share)
@@ -121,7 +121,7 @@ The reasons for `unknown`:
 | `library` | A function of the system or of OpenSSL that can ask for memory without the allocator of the runtime, such as `fopen`, `pthread_create` or `getaddrinfo`. The reason names it. |
 | `runtime` | C code of the runtime that the reader cannot follow: a call through a pointer, or a function that it does not find. The reason names it. |
 | `host` | On `wasm32` the host has the runtime. |
-| `no_instance` | The program has no code for the function: a generic function that nothing uses. |
+| `no_instance` | The program has no code for the function: a generic function that nothing uses, or one of `std` that nothing uses or that the compiler writes at each call, such as `vec.push`. |
 
 ### 4. Work after the start of a panic is not counted
 

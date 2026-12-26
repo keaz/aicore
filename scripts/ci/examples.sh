@@ -290,6 +290,7 @@ check_pass=(
   "examples/core/core_traits.aic"
   "examples/core/derive.aic"
   "examples/core/ownership_shares.aic"
+  "examples/core/ownership_report.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -531,6 +532,7 @@ fmt_roundtrip=(
   "examples/core/core_traits.aic"
   "examples/core/derive.aic"
   "examples/core/ownership_shares.aic"
+  "examples/core/ownership_report.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -860,6 +862,7 @@ run_pass=(
   "examples/core/core_traits.aic"
   "examples/core/derive.aic"
   "examples/core/ownership_shares.aic"
+  "examples/core/ownership_report.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -1234,6 +1237,25 @@ check_share_report() {
   fi
 }
 
+# `aic check --report-ownership` prints what the file next to the example has.
+expect_ownership_report() {
+  in_parallel check_ownership_report "$@"
+}
+
+check_ownership_report() {
+  local file="$1"
+  local expected="${file%.aic}.report.txt"
+  if ! "${AIC[@]}" check --report-ownership "$file" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+    echo "expected check success but failed: $file" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | diff "$expected" - >&2; then
+    echo "unexpected ownership report for $file" >&2
+    exit 1
+  fi
+}
+
 # Runs `aic <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
@@ -1564,6 +1586,7 @@ case "$MODE" in
     expect_relative_entry_paths check "check: ok"
     expect_share_report "examples/core/ownership_shares.aic"
     expect_share_report "examples/core/hidden_copies.aic"
+    expect_ownership_report "examples/core/ownership_report.aic"
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done
@@ -1790,6 +1813,7 @@ fi
     expect_run_value "examples/core/core_traits.aic" "42"
     expect_run_value "examples/core/derive.aic" "42"
     expect_run_value "examples/core/ownership_shares.aic" "3"
+    expect_run_value "examples/core/ownership_report.aic" "tea: 4, milk: 6, total: 10"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"
     expect_run_value "examples/core/no_alloc.aic" "42"

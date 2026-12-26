@@ -1,0 +1,65 @@
+module core.ownership_report;
+
+// `aic check --report-ownership` says what each function can cost. Nothing runs for it:
+// the answers are about all calls that are possible.
+
+import std.io;
+import std.string;
+import std.vec;
+
+struct Order {
+    name: String,
+    amount: Int,
+}
+
+// Reads one field, so it costs nothing.
+fn amount_of(order: Order) -> Int {
+    order.amount
+}
+
+// Borrows the list and only reads it.
+fn total(orders: Vec[Order]) -> Int {
+    let mut sum = 0;
+    for order in orders {
+        sum += amount_of(order);
+    };
+    sum
+}
+
+// The result needs memory, and the text is copied into it.
+fn label(order: Order) -> String {
+    f"{order.name}: {order.amount}"
+}
+
+// `names` is read again after `vec.push`, so the list gets a second owner, and the push
+// has to copy it.
+fn with_total(names: Vec[String], sum: Int) -> Vec[String] {
+    let longer = vec.push(names, f"total: {sum}");
+    if names.len() > 10 {
+        names
+    } else {
+        longer
+    }
+}
+
+// What `change` does is known only for the calls in this program.
+fn changed(orders: Vec[Order], change: Fn(Order) -> Order) -> Vec[Order] {
+    let mut out: Vec[Order] = vec.new_vec();
+    for order in orders {
+        out = vec.push(out, change(order));
+    };
+    out
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let orders = [Order { name: "tea", amount: 2 }, Order { name: "milk", amount: 3 }];
+    let doubled = changed(orders, |order: Order| -> Order {
+        Order { name: order.name, amount: order.amount * 2 }
+    });
+    let mut names: Vec[String] = vec.new_vec();
+    for order in doubled {
+        names = vec.push(names, label(order));
+    };
+    println_str(string.join(with_total(names, total(doubled)), ", "));
+    0
+}

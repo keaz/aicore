@@ -411,6 +411,8 @@ The report lists decisions about owners, and not the work that a program does:
 
 So `shares: none` does not mean that a function is free of allocations or copies. [ADR 0004](../adr/0004-cost-model.md) has the list of the operations that cost something, and compares it with the shares.
 
+`aic check --report-ownership` answers the other question: what a function can cost, together with all that it calls. For `add` above it has `allocate` and `copy`, and `--function add` shows the place. See [The Ownership Report](../agent-tooling/ownership-report.md). [`aic run --count-memory`](memory-counts.md) counts what one run of the program did.
+
 ### `#[no_share]`
 
 `#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow.

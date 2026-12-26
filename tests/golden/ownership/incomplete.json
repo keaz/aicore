@@ -1,0 +1,290 @@
+{
+  "compiler_version": "<version>",
+  "complete": false,
+  "diagnostics": [],
+  "error": null,
+  "form": "full",
+  "function": null,
+  "model_version": "1.0",
+  "ok": true,
+  "phase": "ownership",
+  "profile": "library",
+  "programs": [
+    {
+      "digest": "<hash>",
+      "functions": [
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::main",
+          "line": 9,
+          "possible": [],
+          "reasons": [
+            {
+              "name": "labs",
+              "reason": "extern",
+              "witness": {
+                "steps": [
+                  {
+                    "at": {
+                      "column": 20,
+                      "file": "src/main.aic",
+                      "line": 9
+                    },
+                    "function": "shop.main::main",
+                    "in_loop": false,
+                    "site": "call:size#1"
+                  },
+                  {
+                    "at": {
+                      "column": 35,
+                      "file": "src/main.aic",
+                      "line": 5
+                    },
+                    "function": "shop.main::size",
+                    "in_loop": false,
+                    "site": "call:labs#1"
+                  }
+                ]
+              }
+            }
+          ],
+          "share_count": 0,
+          "shares": [],
+          "sites": [
+            {
+              "calls": [
+                "shop.main::size"
+              ],
+              "in_loop": false,
+              "key": "call:size#1",
+              "kind": "call",
+              "operations": {},
+              "origin": "source",
+              "span": {
+                "column": 20,
+                "end_column": 27,
+                "end_line": 9,
+                "line": 9
+              }
+            }
+          ],
+          "unknown": [
+            "extern"
+          ],
+          "witnesses": {}
+        },
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::run",
+          "line": 7,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "change",
+              "value": "data"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "release",
+            "free",
+            "bookkeeping"
+          ],
+          "reasons": [
+            {
+              "reason": "function_value",
+              "witness": {
+                "steps": [
+                  {
+                    "at": {
+                      "column": 45,
+                      "file": "src/main.aic",
+                      "line": 7
+                    },
+                    "function": "shop.main::run",
+                    "in_loop": false,
+                    "site": "call:change#1"
+                  }
+                ]
+              }
+            },
+            {
+              "reason": "contents",
+              "witness": {
+                "steps": [
+                  {
+                    "at": {
+                      "column": 55,
+                      "file": "src/main.aic",
+                      "line": 7
+                    },
+                    "function": "shop.main::run",
+                    "in_loop": false,
+                    "site": "scope_end#1"
+                  }
+                ]
+              }
+            }
+          ],
+          "share_count": 0,
+          "shares": [],
+          "sites": [
+            {
+              "in_loop": false,
+              "key": "call:change#1",
+              "kind": "operation",
+              "operations": {},
+              "origin": "source",
+              "span": {
+                "column": 45,
+                "end_column": 54,
+                "end_line": 7,
+                "line": 7
+              },
+              "unknown": [
+                "function_value"
+              ]
+            },
+            {
+              "in_loop": false,
+              "key": "scope_end#1",
+              "kind": "operation",
+              "operations": {
+                "allocate": "sometimes",
+                "bookkeeping": "sometimes",
+                "free": "sometimes",
+                "release": "sometimes"
+              },
+              "origin": "scope_end",
+              "span": {
+                "column": 55,
+                "end_column": 56,
+                "end_line": 7,
+                "line": 7
+              },
+              "unknown": [
+                "contents"
+              ]
+            }
+          ],
+          "unknown": [
+            "function_value",
+            "contents"
+          ],
+          "witnesses": {
+            "allocate": {
+              "steps": [
+                {
+                  "at": {
+                    "column": 55,
+                    "file": "src/main.aic",
+                    "line": 7
+                  },
+                  "function": "shop.main::run",
+                  "in_loop": false,
+                  "site": "scope_end#1"
+                }
+              ]
+            },
+            "bookkeeping": {
+              "steps": [
+                {
+                  "at": {
+                    "column": 55,
+                    "file": "src/main.aic",
+                    "line": 7
+                  },
+                  "function": "shop.main::run",
+                  "in_loop": false,
+                  "site": "scope_end#1"
+                }
+              ]
+            },
+            "free": {
+              "steps": [
+                {
+                  "at": {
+                    "column": 55,
+                    "file": "src/main.aic",
+                    "line": 7
+                  },
+                  "function": "shop.main::run",
+                  "in_loop": false,
+                  "site": "scope_end#1"
+                }
+              ]
+            },
+            "release": {
+              "steps": [
+                {
+                  "at": {
+                    "column": 55,
+                    "file": "src/main.aic",
+                    "line": 7
+                  },
+                  "function": "shop.main::run",
+                  "in_loop": false,
+                  "site": "scope_end#1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::size",
+          "line": 5,
+          "possible": [],
+          "reasons": [
+            {
+              "name": "labs",
+              "reason": "extern",
+              "witness": {
+                "steps": [
+                  {
+                    "at": {
+                      "column": 35,
+                      "file": "src/main.aic",
+                      "line": 5
+                    },
+                    "function": "shop.main::size",
+                    "in_loop": false,
+                    "site": "call:labs#1"
+                  }
+                ]
+              }
+            }
+          ],
+          "share_count": 0,
+          "shares": [],
+          "sites": [
+            {
+              "in_loop": false,
+              "key": "call:labs#1",
+              "kind": "operation",
+              "operations": {},
+              "origin": "source",
+              "span": {
+                "column": 35,
+                "end_column": 42,
+                "end_line": 5,
+                "line": 5
+              },
+              "unknown": [
+                "extern"
+              ]
+            }
+          ],
+          "unknown": [
+            "extern"
+          ],
+          "witnesses": {}
+        }
+      ],
+      "input": "src/main.aic",
+      "package": "shop"
+    }
+  ],
+  "schema_version": "1.0",
+  "target": "native"
+}

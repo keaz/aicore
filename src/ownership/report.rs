@@ -48,14 +48,16 @@ pub fn share_report(program: &ir::Program) -> Vec<ShareEntry> {
         Some(module) => !is_std(module),
         None => true,
     };
-    let mut entries: Vec<ShareEntry> = program
-        .ownership
-        .data
-        .kept
-        .iter()
-        .filter(is_reported)
-        .filter_map(share_entry)
-        .collect();
+    entries(program.ownership.data.kept.iter().filter(is_reported))
+}
+
+/// Like [`share_report`], with the shares in all modules of `std`.
+pub fn all_shares(program: &ir::Program) -> Vec<ShareEntry> {
+    entries(program.ownership.data.kept.iter())
+}
+
+fn entries<'k>(kept: impl Iterator<Item = &'k KeptValue>) -> Vec<ShareEntry> {
+    let mut entries: Vec<ShareEntry> = kept.filter_map(share_entry).collect();
     attach_positions(
         entries
             .iter_mut()

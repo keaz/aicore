@@ -49,6 +49,7 @@ These are the command outputs automation should parse directly:
 | `aic check --json` | JSON diagnostics array (`code`, `severity`, `message`, `spans`, `help`, `suggested_fixes`, optional `reasoning`) |
 | `aic check --sarif` | SARIF 2.1.0 JSON document |
 | `aic check --report-shares --json` | Check result JSON with `shares[]`: where a value gets a second owner, what keeps it, and its later use |
+| `aic check --report-ownership --json` | What each function can cost (`possible`) and what the compiler does not know (`unknown`); add `--function <name>` for the places and the calls, see [The Ownership Report](ownership-report.md) |
 | `aic check --show-holes` | Typed-hole JSON (`holes[]` with line/inferred/context) |
 | `aic validate-call` | Fast-path callable conformance JSON (`resolved`, `suggestions`, `diagnostics`) |
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |
@@ -180,3 +181,4 @@ aic fmt src/main.aic --check
 - [`aic lsp`](commands/aic-lsp.md)
 - [`aic diff --semantic`](commands/aic-diff.md)
 - [`aic fmt`](commands/aic-fmt.md)
+- [`aic check --report-ownership`](ownership-report.md)

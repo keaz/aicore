@@ -26,7 +26,8 @@ use aicore::codegen::{
     FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
-use aicore::cost::Settings;
+use aicore::cost::report as ownership_report;
+use aicore::cost::{Profile, Settings};
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
 use aicore::diag_fixes::apply_safe_fixes;
 use aicore::diagnostic_explain::{explain, explain_text};
@@ -130,6 +131,25 @@ enum Command {
         /// Report where a value gets a second owner, and why
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
+        /// Report what each function can cost: memory, copies and owners; `full` also
+        /// has the places in the functions
+        #[arg(
+            long,
+            value_name = "FORM",
+            value_enum,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "short",
+            conflicts_with_all = ["sarif", "show_holes", "report_shares"]
+        )]
+        report_ownership: Option<ReportForm>,
+        /// Only this function in the ownership report, with all that is known about it
+        #[arg(long, value_name = "NAME", requires = "report_ownership")]
+        function: Option<String>,
+        /// The build that the ownership report is for: an executable (the default) or a
+        /// library for C code
+        #[arg(long, value_enum, requires = "report_ownership")]
+        profile: Option<ReportProfile>,
         /// Prove contracts with the program z3, and show arguments that break them
         #[arg(long)]
         solver: bool,
@@ -597,6 +617,18 @@ impl LevelArgs {
 enum EmitKind {
     Json,
     Text,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReportForm {
+    Short,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ReportProfile {
+    Program,
+    Library,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -1512,24 +1544,63 @@ fn run_cli() -> anyhow::Result<i32> {
             sarif,
             show_holes,
             report_shares,
+            report_ownership,
+            function,
+            profile,
             solver,
             offline,
             warn_unused,
             max_errors,
         } => {
             let started = Instant::now();
+            let root = match input.is_dir() {
+                true => input.clone(),
+                false => find_project_root(&input),
+            };
+            let request = report_ownership.map(|form| ownership_report::Request {
+                form: match form {
+                    ReportForm::Short => ownership_report::Form::Short,
+                    ReportForm::Full => ownership_report::Form::Full,
+                },
+                function: function.as_deref(),
+                profile: match profile {
+                    None | Some(ReportProfile::Program) => Profile::Program,
+                    Some(ReportProfile::Library) => Profile::Library,
+                },
+                root: &root,
+            });
             let options = CheckOptions {
                 offline,
                 warn_unused,
                 report_shares,
+                report_ownership: request.as_ref(),
                 solver,
             };
             let CheckData {
                 diagnostics,
                 holes,
                 shares,
+                costs,
             } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
+            if let Some(request) = &request {
+                let costs = (!has_any_errors).then_some(costs);
+                let diagnostics = diagnostics_to_show(diagnostics, max_errors);
+                if !json {
+                    print!("{}", diagnostics_pretty(&diagnostics));
+                }
+                let report = ownership_report::Report::new(request, costs, diagnostics);
+                if json {
+                    println!("{}", ownership_report::to_json(&report)?);
+                } else {
+                    print!("{}", ownership_report::render(&report));
+                }
+                return Ok(if report.ok {
+                    EXIT_OK
+                } else {
+                    EXIT_DIAGNOSTIC_ERROR
+                });
+            }
             if report_shares && json {
                 let response = CheckSharesResponse {
                     protocol_version: DAEMON_PROTOCOL_VERSION,
@@ -5206,10 +5277,11 @@ fn line_number_for_offset(source: &str, offset: usize) -> usize {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct CheckOptions {
+struct CheckOptions<'a> {
     offline: bool,
     warn_unused: bool,
     report_shares: bool,
+    report_ownership: Option<&'a ownership_report::Request<'a>>,
     solver: bool,
 }
 
@@ -5219,6 +5291,8 @@ struct CheckData {
     holes: Vec<aicore::typecheck::TypedHole>,
     /// Only on request, and only for programs without errors.
     shares: Option<Vec<ShareEntry>>,
+    /// Only on request, for each program without errors.
+    costs: Vec<ownership_report::ProgramCosts>,
 }
 
 impl CheckData {
@@ -5231,6 +5305,7 @@ impl CheckData {
         self.diagnostics
             .extend(new.filter(|it| !(has_std_warning && is_about_std(it))));
         self.holes.extend(other.holes);
+        self.costs.extend(other.costs);
         if let Some(new) = other.shares {
             let shares = self.shares.get_or_insert_default();
             for share in new {
@@ -5260,7 +5335,7 @@ fn collect_check_data_unpositioned(
     let mut check = |file: &Path| {
         let front = run_frontend_with_options(file, frontend)?;
         let files = front.module_files.clone();
-        all.add(finalize_frontend_output(front, frontend, options));
+        all.add(finalize_frontend_output(front, frontend, options)?);
         Ok(files)
     };
     if !input.is_dir() {
@@ -5283,7 +5358,7 @@ fn finalize_frontend_output(
     mut front: FrontendOutput,
     frontend: FrontendOptions,
     options: CheckOptions,
-) -> CheckData {
+) -> anyhow::Result<CheckData> {
     if options.warn_unused {
         if let Ok(source) = fs::read_to_string(&front.file) {
             let warnings =
@@ -5300,11 +5375,22 @@ fn finalize_frontend_output(
     }
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
-    CheckData {
+    let mut costs = Vec::new();
+    if let Some(request) = options.report_ownership {
+        if !has_errors(&front.diagnostics) {
+            let link = resolve_native_link_options(&find_project_root(Path::new(&front.file)))?;
+            match ownership_report::program_costs(&mut front, &link, request) {
+                Ok(program) => costs.push(program),
+                Err(errors) => front.diagnostics.extend(errors),
+            }
+        }
+    }
+    Ok(CheckData {
         diagnostics: front.diagnostics,
         holes: front.typecheck.holes,
         shares,
-    }
+        costs,
+    })
 }
 
 fn collect_diagnostics(

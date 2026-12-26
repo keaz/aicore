@@ -1,0 +1,322 @@
+{
+  "compiler_version": "<version>",
+  "complete": false,
+  "diagnostics": [],
+  "error": null,
+  "form": "short",
+  "function": null,
+  "model_version": "1.0",
+  "ok": true,
+  "phase": "ownership",
+  "profile": "program",
+  "programs": [
+    {
+      "digest": "<hash>",
+      "functions": [
+        {
+          "file": "src/main.aic",
+          "key": "shop.main::main",
+          "line": 6,
+          "possible": [
+            "allocate",
+            "copy",
+            "release",
+            "free"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::Order::is_large",
+          "line": 7,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "self",
+              "value": "data"
+            }
+          ],
+          "possible": [],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::both",
+          "line": 39,
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::first[Int]",
+          "line": 24,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "items",
+              "value": "generic"
+            },
+            {
+              "mode": "takes",
+              "name": "other",
+              "only_if_result_kept": true,
+              "value": "generic"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::first[String]",
+          "line": 24,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "items",
+              "value": "generic"
+            },
+            {
+              "mode": "takes",
+              "name": "other",
+              "only_if_result_kept": true,
+              "value": "generic"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::first_name",
+          "line": 31,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "names",
+              "value": "data"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::first_number",
+          "line": 33,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "numbers",
+              "value": "data"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::inner[Int]",
+          "line": 35,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "items",
+              "value": "generic"
+            }
+          ],
+          "possible": [],
+          "share_count": 1,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::inner[Vec[Int]]",
+          "line": 35,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "items",
+              "value": "generic"
+            }
+          ],
+          "possible": [
+            "retain"
+          ],
+          "share_count": 1,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::label",
+          "line": 14,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "order",
+              "value": "data"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "copy",
+            "release",
+            "free"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::nobody_uses",
+          "line": 41,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "item",
+              "only_if_result_kept": true,
+              "value": "generic"
+            }
+          ],
+          "possible": [],
+          "share_count": 0,
+          "unknown": [
+            "no_instance"
+          ]
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::order",
+          "line": 10,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "name",
+              "value": "data"
+            }
+          ],
+          "possible": [],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::outer[Int]",
+          "line": 37,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "items",
+              "value": "generic"
+            }
+          ],
+          "possible": [],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::outer[Vec[Int]]",
+          "line": 37,
+          "parameters": [
+            {
+              "mode": "borrows",
+              "name": "items",
+              "value": "generic"
+            }
+          ],
+          "possible": [
+            "retain"
+          ],
+          "share_count": 0,
+          "unknown": []
+        },
+        {
+          "file": "src/orders.aic",
+          "key": "shop.orders::with",
+          "line": 19,
+          "parameters": [
+            {
+              "mode": "takes",
+              "name": "names",
+              "value": "data"
+            },
+            {
+              "mode": "takes",
+              "name": "name",
+              "value": "data"
+            }
+          ],
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "retain",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "share_count": 1,
+          "unknown": []
+        }
+      ],
+      "input": "src/main.aic",
+      "package": "shop"
+    }
+  ],
+  "schema_version": "1.0",
+  "target": "native"
+}
