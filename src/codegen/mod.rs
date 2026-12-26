@@ -42,7 +42,7 @@ mod generator_concurrency;
 mod generator_control_flow;
 mod generator_convert;
 mod generator_core;
-mod generator_crypto_web;
+mod generator_crypto;
 mod generator_derives;
 mod generator_dyn;
 mod generator_fs_dir;
@@ -2054,9 +2054,6 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_time_sleep_ms_intrinsic",
     "aic_time_string_replace_intrinsic",
     "aic_tls_own_handle_intrinsic",
-    "aic_url_net_addr_intrinsic",
-    "aic_url_normalize_intrinsic",
-    "aic_url_parse_intrinsic",
     "aic_vec_append_intrinsic",
     "aic_vec_clear_intrinsic",
     "aic_vec_contains_intrinsic",

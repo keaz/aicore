@@ -2698,33 +2698,6 @@ impl<'a> Generator<'a> {
         )
     }
 
-    pub(super) fn build_url_error_from_code(
-        &mut self,
-        err_ty: &LType,
-        err_code: &str,
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        self.build_error_from_code(
-            err_ty,
-            "UrlError",
-            "url",
-            &[
-                (1, "InvalidUrl"),
-                (2, "InvalidScheme"),
-                (3, "InvalidHost"),
-                (4, "InvalidPort"),
-                (5, "InvalidPath"),
-                (6, "InvalidInput"),
-                (7, "Internal"),
-            ],
-            "Internal",
-            err_code,
-            span,
-            fctx,
-        )
-    }
-
     pub(super) fn build_regex_error_from_code(
         &mut self,
         err_ty: &LType,

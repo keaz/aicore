@@ -1,13 +1,13 @@
 # Data Examples
 
 This directory contains runnable examples for the data/text runtime surface.
-Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `std.url`, `std.time`, and `std.bytes` behavior.
+Use these as the canonical entrypoint when checking `std.regex`, `std.json`, `std.time`, and `std.bytes` behavior.
 
 ## Index
 
 - Regex and text parsing: `log_parse_regex.aic`, `regex_capture_groups.aic`, `string_unicode_case_trim.aic`
 - JSON and config shaping: `config_json.aic`, `serde_models.aic`, `serde_negative_cases.aic`, `json_checked_decoding.aic`, `ingest_transform_emit.aic`
-- URL validation: `url_types.aic`, `url_negative_cases.aic`
+- The parts of an address: `address_parts.aic`
 - Timestamp and byte workflows: `audit_timestamps.aic`, `time_utils.aic`, `bytes_api_roundtrip.aic`, `bytes_random_access.aic`, `net_bytes_pipeline.aic`
 - Text of numbers: `float_ops.aic`, `float_text.aic` (the shortest text that reads back, and what `parse_float` takes), `float_digits.aic` (a chosen number of digits, as in a table of prices)
 - Collections and numeric helpers: `vec_algorithms.aic`, `vec_ops.aic`, `deque_workloads.aic`, `set_ops.aic`, `map_headers.aic`

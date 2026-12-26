@@ -1,0 +1,63 @@
+//! Takes the parts of an address such as `db://localhost:5432/notes`. Every program has other
+//! rules for its addresses, so it says itself what is right.
+import std.io;
+import std.net;
+import std.option;
+import std.result;
+import std.string;
+import std.vec;
+
+#[derive(Eq, Debug)]
+struct Address {
+    host: String,
+    port: UInt16,
+    name: String,
+}
+
+/// The address of a database, or a text that says what is wrong. Without a port it is 5432.
+fn read_address(text: String) -> Result[Address, String] {
+    let Some(parts) = string.split_first(text, "://") else {
+        return Err("no '://'");
+    };
+    if parts[0] != "db" {
+        return Err(f"'{parts[0]}' is not 'db'");
+    };
+    let Some(rest) = string.split_first(parts[1], "/") else {
+        return Err("no name");
+    };
+    let has_port = string.contains(rest[0], ":") && !string.ends_with(rest[0], "]");
+    let place = if has_port {
+        rest[0]
+    } else {
+        f"{rest[0]}:5432"
+    };
+    let Ok(found) = net.net_parse_host_port(place) else {
+        return Err("no host with a port");
+    };
+    Ok(Address {host: found.0, port: found.1, name: rest[1]})
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let right = [
+        ("db://localhost:6000/notes", Address {host: "localhost", port: 6000, name: "notes"}),
+        ("db://localhost/notes", Address {host: "localhost", port: 5432, name: "notes"}),
+        ("db://[::1]/a/b", Address {host: "::1", port: 5432, name: "a/b"}),
+    ];
+    for item in right {
+        if read_address(item.0) != Ok(item.1) {
+            println_str(f"wrong: {item.0}");
+            return 1;
+        };
+    };
+    for text in ["localhost", "web://a/b", "db://localhost", "db://:1/a", "db://a:99999/b"] {
+        match read_address(text) {
+            Ok(address) => {
+                println_str(f"wrong: {text} has the host {address.host}");
+                return 1;
+            },
+            Err(reason) => println_str(f"{text}: {reason}"),
+        };
+    };
+    print_int(42);
+    0
+}

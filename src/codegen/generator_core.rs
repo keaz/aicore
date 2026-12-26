@@ -647,15 +647,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_tls_version(i64, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_async_poll_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_async_poll_string(i64, i8**, i64*)\n\n");
-        text.push_str(
-            "declare i64 @aic_rt_url_parse(i8*, i64, i64, i8**, i64*, i8**, i64*, i64*, i8**, i64*, i8**, i64*, i8**, i64*)\n",
-        );
-        text.push_str(
-            "declare i64 @aic_rt_url_normalize(i8*, i64, i64, i8*, i64, i64, i64, i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n",
-        );
-        text.push_str(
-            "declare i64 @aic_rt_url_net_addr(i8*, i64, i64, i8*, i64, i64, i64, i8**, i64*)\n\n",
-        );
         text.push_str("declare i64 @aic_rt_json_parse(i8*, i64, i64, i8**, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_json_stringify(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_json_encode_int(i64, i8**, i64*)\n");
@@ -6253,9 +6244,6 @@ impl<'a> Generator<'a> {
             return result;
         }
         if let Some(result) = self.gen_crypto_builtin_call(builtin_name, args, span, fctx) {
-            return result;
-        }
-        if let Some(result) = self.gen_url_builtin_call(builtin_name, args, span, fctx) {
             return result;
         }
         if let Some(result) =

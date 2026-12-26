@@ -346,6 +346,12 @@ pub static REMOVED_MODULES: &[(&str, Successor)] = &[
             "match on the error of the call, such as `CryptoError` or `TlsError`, and choose the category in the program",
         ),
     ),
+    (
+        "std.url",
+        Successor::Advice(
+            "the package https://github.com/keaz/aicore-http takes the URL of a request as text. For the parts of another address use `string.split_first`, and `net.net_parse_host_port` for the host and the port",
+        ),
+    ),
 ];
 
 /// The help for the import of a module that left `std`.

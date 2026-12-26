@@ -342,7 +342,7 @@ Notes:
   - `examples/io/log_tee.aic`
   - `examples/io/env_config.aic`
   - `examples/io/subprocess_pipeline.aic`
-- Data/text/regex/url/datetime contracts and examples:
+- Data/text/regex/datetime contracts and examples:
   - `docs/data-text/README.md`
   - `docs/data-text/cookbook.md`
   - `docs/data-regex.md`
@@ -354,11 +354,10 @@ Notes:
   - `examples/data/json_derive.aic`
   - `examples/data/json_derive_invalid.aic`
   - `examples/data/json_handles_invalid.aic`
-  - `examples/data/url_types.aic`
+  - `examples/data/address_parts.aic`
   - `examples/data/audit_timestamps.aic`
   - `examples/data/ingest_transform_emit.aic`
   - `examples/data/data_stack_negative_cases.aic`
-  - `examples/data/url_negative_cases.aic`
 - Crypto contract and example:
   - `docs/io-api-reference.md` (`std.crypto` section)
   - `docs/io-cookbook.md` (`Crypto Patterns`)

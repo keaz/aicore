@@ -121,7 +121,6 @@ Current baseline snapshot (`schema_version: 4`) covers these modules:
 | `std.tls` |
 | `std.time` |
 | `std.traits` |
-| `std.url` |
 | `std.vec` |
 
 For exact symbol totals and kind distribution, query the baseline directly:

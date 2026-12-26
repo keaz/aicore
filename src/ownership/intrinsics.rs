@@ -263,9 +263,6 @@ const BORROWING: &[&str] = &[
     "aic_tls_connect_addr_intrinsic",
     "aic_tls_send_intrinsic",
     "aic_tls_send_timeout_intrinsic",
-    "aic_url_net_addr_intrinsic",
-    "aic_url_normalize_intrinsic",
-    "aic_url_parse_intrinsic",
     "aic_vec_contains_intrinsic",
     "aic_vec_index_of_intrinsic",
 ];

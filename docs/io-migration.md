@@ -280,6 +280,17 @@ routing = { git = "https://github.com/keaz/aicore-routing", tag = "v0.1.0" }
 
 Behavior that is different: the server gives each connection a task, it answers a request that it cannot read with a status such as 400, 413 or 431, and it refuses requests that two programs could read in two ways, for example one with `content-length` and `transfer-encoding`.
 
+#### Addresses without `std.url`
+
+`std.url` is gone too (#559). It read the URLs of the web and nothing else: it knew the ports of `http` and `https`, and it accepted a host such as `[zz]` and a path with `%zz`. The client of the package `http` takes the URL as text and checks it.
+
+| Before | Now |
+|---|---|
+| `url.parse(text)` and `url.net_addr(..)` before a request | `client.get(text, client.default_config())` of the package `http` |
+| `url.parse(text)` for another address, such as `db://localhost:5432/notes` | `string.split_first(text, "://")`, and `net.net_parse_host_port(place)` for the host and the port: [`examples/data/address_parts.aic`](../examples/data/address_parts.aic) |
+| `url.net_addr(..)` for a listener, such as `tcp://127.0.0.1:0` | the address itself: `net.tcp_listen("127.0.0.1:0")`. `net.net_format_host_port(host, port)` joins the two |
+| `url.normalize(..)` | nothing. A program that compares addresses decides which ones are the same |
+
 ## Diagnostic Migration Map
 
 | Code | Migration meaning | Typical fix |

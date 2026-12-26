@@ -14289,155 +14289,16 @@ fn main() -> Int effects { io } capabilities { io  } {
     assert_eq!(stdout, expected_stdout);
 }
 
-#[cfg(not(target_os = "windows"))]
-#[test]
-fn exec_url_types_normalize_and_integrate_with_net() {
-    let src = r#"
-import std.io;
-import std.net;
-import std.string;
-import std.url;
-
-fn main() -> Int effects { io, net } capabilities { io, net  } {
-    let fallback = UrlView {
-        scheme: "",
-        host: "",
-        port: None(),
-        path: "/",
-        query: "",
-        fragment: "",
-    };
-    let parsed = match parse("https://Example.COM:443/api/v1?x=1#frag") {
-        Ok(value) => value,
-        Err(_) => fallback,
-    };
-    let normalized = match normalize(parsed) {
-        Ok(value) => value,
-        Err(_) => "",
-    };
-    let listen_url = match parse("tcp://127.0.0.1:0") {
-        Ok(value) => value,
-        Err(_) => fallback,
-    };
-    let bind_addr = match net_addr(listen_url) {
-        Ok(value) => value,
-        Err(_) => "",
-    };
-    let listener = match tcp_listen(bind_addr) {
-        Ok(handle) => handle,
-        Err(_) => return 1,
-    };
-    let local_addr = match tcp_local_addr(listener) {
-        Ok(value) => value,
-        Err(_) => "",
-    };
-    let closed = match tcp_close(listener) {
-        Ok(value) => if value { 1 } else { 0 },
-        Err(_) => 0,
-    };
-
-    let normalized_url = match parse(normalized) {
-        Ok(value) => value,
-        Err(_) => fallback,
-    };
-    let normalized_ok =
-        if len(normalized_url.scheme) == 5 &&
-            len(normalized_url.host) == 11 &&
-            has_explicit_port(normalized_url) == false &&
-            len(normalized_url.path) == 7 &&
-            len(normalized_url.query) == 3 &&
-            len(normalized_url.fragment) == 4 {
-            1
-        } else {
-            0
-        };
-    let net_ok = if len(bind_addr) > 0 && len(local_addr) > 0 && closed == 1 { 1 } else { 0 };
-
-    if normalized_ok + net_ok == 2 {
-        print_int(42);
-    } else {
-        print_int(0);
-    };
-    0
-}
-"#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "42\n");
-}
-
-#[test]
-fn exec_url_malformed_inputs_return_deterministic_errors() {
-    let src = r#"
-import std.io;
-import std.url;
-
-fn url_err_code(err: UrlError) -> Int {
-    match err {
-        InvalidUrl => 1,
-        InvalidScheme => 2,
-        InvalidHost => 3,
-        InvalidPort => 4,
-        InvalidPath => 5,
-        InvalidInput => 6,
-        Internal => 7,
-    }
-}
-
-fn main() -> Int effects { io } capabilities { io  } {
-    let bad_scheme = match parse("1tp://example.com") {
-        Ok(_) => 0,
-        Err(err) => url_err_code(err),
-    };
-    let bad_host = match parse("http:///x") {
-        Ok(_) => 0,
-        Err(err) => url_err_code(err),
-    };
-    let bad_port = match parse("http://example.com:99999/x") {
-        Ok(_) => 0,
-        Err(err) => url_err_code(err),
-    };
-    let port_80: UInt16 = 80;
-    let bad_path = match normalize(UrlView {
-        scheme: "http",
-        host: "example.com",
-        port: Some(port_80),
-        path: "bad-path",
-        query: "",
-        fragment: "",
-    }) {
-        Ok(_) => 0,
-        Err(err) => url_err_code(err),
-    };
-
-    let score = bad_scheme * 1000 + bad_host * 100 + bad_port * 10 + bad_path;
-    print_int(score);
-    0
-}
-"#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "2345\n");
-}
-
 #[test]
 fn exec_fixed_width_bridge_helpers_enforce_boundaries_across_std_modules() {
     let src = r#"
 import std.env;
 import std.io;
 import std.proc;
-import std.url;
 
 fn proc_invalid_input(err: ProcError) -> Int {
     match err {
         InvalidInput => 1,
-        _ => 0,
-    }
-}
-
-fn url_invalid_port(err: UrlError) -> Int {
-    match err {
-        InvalidPort => 1,
         _ => 0,
     }
 }
@@ -14459,13 +14320,6 @@ fn proc_handle_roundtrip(v: Result[UInt32, ProcError], expected: Int) -> Int {
 fn proc_status_ok(v: Result[ProcExitStatus, ProcError], expected: ProcExitStatus) -> Int {
     match v {
         Ok(value) => if value == expected { 1 } else { 0 },
-        Err(_) => 0,
-    }
-}
-
-fn url_port_roundtrip(v: Result[Option[UInt16], UrlError], expected: Int) -> Int {
-    match v {
-        Ok(port) => if url_port_to_int(port) == expected { 1 } else { 0 },
         Err(_) => 0,
     }
 }
@@ -14505,20 +14359,11 @@ fn main() -> Int effects { io } capabilities { io  } {
     let env_negative_input = zero_i32 - proc_nonnegative_int_to_i32(32768);
     let env_neg = if env_i32_to_int(env_negative_input) == -32768 { 1 } else { 0 };
 
-    let url_none = url_port_roundtrip(url_port_from_int(-1), -1);
-    let url_zero = url_port_roundtrip(url_port_from_int(0), 0);
-    let url_max = url_port_roundtrip(url_port_from_int(65535), 65535);
-    let url_over = match url_port_from_int(65536) {
-        Ok(_) => 0,
-        Err(err) => url_invalid_port(err),
-    };
-
     let score =
         proc_handle_zero + proc_handle_mid + proc_handle_max + proc_handle_negative + proc_handle_overflow +
         proc_status_min + proc_status_max + proc_status_too_low + proc_status_too_high +
-        env_zero + env_pos + env_neg +
-        url_none + url_zero + url_max + url_over;
-    if score == 16 {
+        env_zero + env_pos + env_neg;
+    if score == 12 {
         print_int(42);
     } else {
         print_int(score);
@@ -24134,25 +23979,25 @@ fn main() -> Int effects { io } capabilities { io } {
 #[test]
 fn exec_untyped_literals_reach_fixed_width_std_wrappers() {
     // #509 audit: the other std functions with a fixed-width parameter
-    // (`bytes.find_byte`'s `UInt8`, `url.url_port_to_int`'s `UInt16`,
+    // (`bytes.find_byte`'s `UInt8`, `net.net_format_host_port`'s `UInt16`,
     // `env.exit`'s `Int32`) run as std code and take an untyped literal.
     let src = r#"
 import std.io;
 import std.bytes;
 import std.env;
-import std.url;
+import std.net;
 
 fn main() -> Int effects { io, env } capabilities { io, env } {
     let data = bytes.from_string("abc");
     print_int(match bytes.find_byte(data, 99) { Some(i) => i, None => -1 });
-    print_int(url.url_port_to_int(Some(8080)));
+    println_str(net.net_format_host_port("::1", 8080));
     env.exit(3);
     0
 }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 3, "stdout={stdout} stderr={stderr}");
-    assert_eq!(stdout, "2\n8080\n");
+    assert_eq!(stdout, "2\n[::1]:8080\n");
 }
 
 #[test]

@@ -100,7 +100,7 @@ For a change in a package, run the `ci.sh` of its repository. It checks the form
 
 | Code | Typical trigger | Deterministic fix |
 |---|---|---|
-| `E2100` | `import std.http;`, `import std.http_server;` or `import std.router;` | Add the package that the help names to `[dependencies]` in `aic.toml`, and import its module |
+| `E2100` | `import std.http;`, `import std.http_server;`, `import std.router;` or `import std.url;` | Add the package that the help names to `[dependencies]` in `aic.toml`, and import its module |
 | `E1340` | A handler that runs in `panic.catch` captured a `RefMut` | Keep the state in a `Mutex` |
 | `E2001` | A function uses `net`, `io` or `concurrency` without declaring it | Add the effect to the signature |
 | `E2005` | A caller in the chain does not declare an effect | Declare it in each caller |
@@ -114,7 +114,7 @@ The examples of a server, a client and a router are in the repositories of the p
 sockets_and_tasks examples/io/sockets_close_themselves.aic
 messages_in_parts examples/io/exact_reads.aic
 json_roundtrip examples/data/config_json.aic
-error_paths examples/data/url_negative_cases.aic
+error_paths examples/data/address_parts.aic
 going_on_after_panics examples/core/catch_panic.aic
 async_event_loop examples/io/async_net_event_loop.aic
 async_submit_bridge examples/io/async_await_submit_bridge.aic
@@ -126,7 +126,7 @@ These are already exercised by CI (`scripts/ci/examples.sh`), and should remain 
 aic check examples/io/sockets_close_themselves.aic
 aic check examples/io/exact_reads.aic
 aic check examples/data/config_json.aic
-aic check examples/data/url_negative_cases.aic
+aic check examples/data/address_parts.aic
 aic check examples/core/catch_panic.aic
 aic check examples/io/async_net_event_loop.aic
 aic check examples/io/async_await_submit_bridge.aic

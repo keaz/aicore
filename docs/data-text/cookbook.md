@@ -51,20 +51,17 @@ Pattern:
 3. Decode with explicit marker type: `let marker: Option[T] = None(); decode_with(value, marker)`.
 4. Gate changes with `schema[T](marker)` output and preserve variant order.
 
-## Workflow 4: URL Gate
+## Workflow 4: Address Gate
 
-Goal: reject malformed endpoints early.
+Goal: refuse a wrong address before the program uses the network.
 
-Reference implementations:
-
-- Positive URL parsing: `examples/data/url_types.aic`
-- Negative URL validation: `examples/data/url_negative_cases.aic`
+Reference implementation: `examples/data/address_parts.aic`
 
 Pattern:
 
-1. Parse and normalize endpoint URLs before network usage (`parse`, `normalize`).
-2. Branch explicitly on `UrlError` variants.
-3. Get the address for `std.net` with `net_addr`, which fills in the default port.
+1. Cut the text with `string.split_first`, and say which part is missing.
+2. Read the host and the port with `net.net_parse_host_port`, which also knows IPv6 addresses in brackets.
+3. Put the parts into a struct, and give this struct to the rest of the program and not the text.
 
 ## Workflow 5: Timestamp Normalization
 

@@ -4896,60 +4896,6 @@ fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
 }
 
 #[test]
-fn unit_std_url_public_apis_delegate_to_runtime_intrinsics() {
-    let url_source = fs::read_to_string("std/url.aic").expect("read std/url.aic");
-
-    assert!(
-        url_source.contains("struct UrlView {"),
-        "std/url.aic must expose bounded public URL model"
-    );
-    assert!(
-        url_source.contains("port: Option[UInt16],"),
-        "std/url.aic public URL model must use Option[UInt16] ports"
-    );
-    assert!(
-        url_source.contains("fn parse(text: String) -> Result[UrlView, UrlError]"),
-        "std/url.aic parse API must return bounded URL model"
-    );
-    assert!(
-        url_source.contains("fn normalize(url: UrlView) -> Result[String, UrlError]"),
-        "std/url.aic normalize API must accept bounded URL model"
-    );
-    assert!(
-        url_source.contains("fn net_addr(url: UrlView) -> Result[String, UrlError]"),
-        "std/url.aic net_addr API must accept bounded URL model"
-    );
-    assert!(
-        url_source.contains("fn url_port_from_int(port: Int) -> Result[Option[UInt16], UrlError]"),
-        "std/url.aic must validate runtime Int ports to bounded Option[UInt16]"
-    );
-    assert!(
-        url_source.contains("fn url_port_to_int(port: Option[UInt16]) -> Int"),
-        "std/url.aic must define explicit Option[UInt16] -> Int runtime bridge"
-    );
-    assert!(
-        url_source.contains("if port < 0"),
-        "std/url.aic must preserve no-port semantics without negative sentinel in public model"
-    );
-    assert!(
-        url_source.contains("match port.checked_to_u16()"),
-        "std/url.aic must enforce UInt16 port bounds"
-    );
-    assert!(
-        url_source.contains("Ok(None)"),
-        "std/url.aic must preserve no-port sentinel mapping at the runtime bridge"
-    );
-    assert!(
-        url_source.contains("None => -1"),
-        "std/url.aic must roundtrip no-port sentinel through the runtime bridge"
-    );
-    assert!(
-        url_source.contains("Some(value) => url_u16_to_int(value)"),
-        "std/url.aic must roundtrip explicit UInt16 ports through the runtime bridge"
-    );
-}
-
-#[test]
 fn unit_std_crypto_public_apis_delegate_to_runtime_intrinsics() {
     let source = fs::read_to_string("std/crypto.aic").expect("read std/crypto.aic");
 

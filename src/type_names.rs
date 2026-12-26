@@ -110,8 +110,6 @@ const KNOWN_TYPES: &[&str] = &[
     "TcpReader",
     "TimeError",
     "TlsError",
-    "Url",
-    "UrlError",
     "Vec",
 ];
 

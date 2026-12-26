@@ -142,7 +142,6 @@ const NUMBERS: &[&str] = &[
     "std.tls.TlsAsyncIntSelectionU32",
     "std.tls.TlsAsyncStringSelection",
     "std.tls.TlsAsyncStringSelectionU32",
-    "std.url.Url",
     "std.vec.IndexedValue",
 ];
 

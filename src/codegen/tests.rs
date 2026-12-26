@@ -2463,15 +2463,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_async_poll_string(i64, i8**, i64*)"));
-    assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_url_parse(i8*, i64, i64, i8**, i64*, i8**, i64*, i64*, i8**, i64*, i8**, i64*, i8**, i64*)"
-    ));
-    assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_url_normalize(i8*, i64, i64, i8*, i64, i64, i64, i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i8**, i64*)"
-    ));
-    assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_url_net_addr(i8*, i64, i64, i8*, i64, i64, i64, i8**, i64*)"
-    ));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_json_parse(i8*, i64, i64, i8**, i64*, i64*)"));
@@ -2742,9 +2733,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("int64_t aic_rt_tls_version("));
     assert!(runtime_c_source().contains("int64_t aic_rt_async_poll_int(int64_t op_handle"));
     assert!(runtime_c_source().contains("int64_t aic_rt_async_poll_string(int64_t op_handle"));
-    assert!(runtime_c_source().contains("int64_t aic_rt_url_parse("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_url_normalize("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_url_net_addr("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_parse("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_stringify("));
     assert!(runtime_c_source().contains("int64_t aic_rt_json_decode_string("));
@@ -3112,7 +3100,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         include_str!("generator_collections.rs"),
         include_str!("generator_concurrency.rs"),
         include_str!("generator_control_flow.rs"),
-        include_str!("generator_crypto_web.rs"),
+        include_str!("generator_crypto.rs"),
         include_str!("generator_fs_dir.rs"),
         include_str!("generator_fs_env.rs"),
         include_str!("generator_io.rs"),

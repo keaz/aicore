@@ -1,6 +1,6 @@
 # Data/Text Stack Guide (DT-T6)
 
-This is the agent-facing contract for `std.regex`, `std.json` (including serde helpers), `std.url`, and `std.time`.
+This is the agent-facing contract for `std.regex`, `std.json` (including serde helpers), and `std.time`.
 
 Use this guide when building log parsers, config loaders, API validators, and timestamp-normalization pipelines.
 
@@ -11,7 +11,6 @@ Use this guide when building log parsers, config loaders, API validators, and ti
 | `std.regex` | Stable flag bitmask, stable first-match and capture-group behavior | `examples/data/regex_capture_groups.aic` | `examples/data/data_stack_negative_cases.aic` |
 | `std.json` | Stable parse/decode error mapping, deterministic stringify/object ordering | `examples/data/config_json.aic` | `examples/data/data_stack_negative_cases.aic` |
 | `std.json` serde (`encode/decode_with/schema`) | Deterministic struct/enum wire format and schema text | `examples/data/serde_models.aic` | `examples/data/serde_negative_cases.aic` |
-| `std.url` | Stable parser errors and normalization behavior | `examples/data/url_types.aic` | `examples/data/url_negative_cases.aic` |
 | `std.time` datetime | Cross-platform stable parse/format output contract | `examples/data/audit_timestamps.aic` | `examples/data/data_stack_negative_cases.aic` |
 | `std.bytes` | Stable byte-carrier behavior and UTF-8 conversion semantics | `examples/data/bytes_api_roundtrip.aic` | `examples/data/data_stack_negative_cases.aic` |
 | End-to-end ingest-transform-emit | Stable composition across modules | `examples/data/ingest_transform_emit.aic` | `examples/data/data_stack_negative_cases.aic` |
@@ -77,17 +76,6 @@ Rules:
 - Schema generation is deterministic for identical source.
 - A `Vec` is an array, and a `Map` with `String` keys is an object in the order of the keys.
 - Backward/forward drift surfaces stable `JsonError` variants (`MissingField`, `UnknownVariant`, `InvalidType`, etc.).
-
-### `std.url`
-
-Core APIs:
-
-- `parse`, `normalize`, `net_addr`, `has_explicit_port`
-
-Rules:
-
-- URL parse/normalize behavior is deterministic for equivalent inputs.
-- Default ports are normalized consistently (`http:80`, `https:443`).
 
 ### `std.time` datetime APIs (`DT-T5`)
 
@@ -176,13 +164,12 @@ cargo run --quiet --bin aic -- run examples/data/regex_capture_groups.aic
 cargo run --quiet --bin aic -- run examples/data/config_json.aic
 cargo run --quiet --bin aic -- run examples/data/serde_models.aic
 cargo run --quiet --bin aic -- run examples/data/serde_negative_cases.aic
-cargo run --quiet --bin aic -- run examples/data/url_types.aic
+cargo run --quiet --bin aic -- run examples/data/address_parts.aic
 cargo run --quiet --bin aic -- run examples/data/audit_timestamps.aic
 cargo run --quiet --bin aic -- run examples/data/time_utils.aic
 cargo run --quiet --bin aic -- run examples/data/bytes_api_roundtrip.aic
 cargo run --quiet --bin aic -- run examples/data/ingest_transform_emit.aic
 cargo run --quiet --bin aic -- run examples/data/data_stack_negative_cases.aic
-cargo run --quiet --bin aic -- run examples/data/url_negative_cases.aic
 ```
 
 Each command above is expected to print `42` on the last line.

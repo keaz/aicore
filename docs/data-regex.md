@@ -134,41 +134,6 @@ Notes:
 
 See `examples/data/serde_models.aic`, `examples/data/json_derive.aic` and `examples/data/json_checked_decoding.aic`.
 
-## URL Types (`std.url`) - DT-T4
-
-The messages of HTTP are in the package [`http`](https://github.com/keaz/aicore-http).
-
-### URL module (`std.url`)
-
-Core types:
-
-- `UrlError`: `InvalidUrl`, `InvalidScheme`, `InvalidHost`, `InvalidPort`, `InvalidPath`, `InvalidInput`, `Internal`
-- `UrlView`: `{ scheme, host, port: Option[UInt16], path, query, fragment }`
-
-Public APIs:
-
-- `parse(text: String) -> Result[UrlView, UrlError]`
-- `normalize(url: UrlView) -> Result[String, UrlError]`
-- `net_addr(url: UrlView) -> Result[String, UrlError]`
-- `has_explicit_port(url: UrlView) -> Bool`
-
-Behavior:
-
-- `parse` validates an RFC-style subset: `scheme://authority/path?query#fragment`.
-- Host and scheme normalization is deterministic (`normalize` lowercases both).
-- Default ports are elided in normalized output (`http:80`, `https:443`).
-- Public URLs model explicit ports as `Option[UInt16]`; runtime sentinel (`-1`) is bridged internally.
-- `net_addr` returns `host:port`, filling default ports for `http`/`https` when absent.
-
-### Runtime Integration
-
-- URL parsing and normalization are runtime-backed intrinsics lowered by the Rust code generator (`src/codegen/`).
-- `std.url.net_addr` is designed for direct use with `std.net` APIs (for example `tcp_listen`/`tcp_connect` address input).
-
-### Example
-
-See `examples/data/url_types.aic`.
-
 ## Date Time Formatting and Parsing (`std.time`) - DT-T5
 
 Core types:
