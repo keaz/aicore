@@ -210,15 +210,21 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.5 | Per-code `aic explain` text | [#467] | S | – |
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
-| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.16 |
+| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.22 |
 | 2.9 | A function says what it changes | [#549] | M | 5.8, 5.9 |
 | 2.10 | An ignored result is an error | [#550] | S | – |
 | 2.11 | Contracts and tests that say nothing are reported | [#551] | S | – |
 | 2.12 | The right answer for a wrong name or a foreign form | [#552] | S | [#535], [#544], [#545] |
 | 2.13 | No web framework in the compiler | [#553] | S | – |
-| 2.14 | HTTP and routing are packages | [#554] | L | 2.13 |
-| 2.15 | Pools and retry policies are packages | [#555] | M | 2.13 |
-| 2.16 | Configuration and logs are packages | [#556] | S | 2.13 |
+| 2.14 | HTTP and routing are packages | [#554] | L | 2.13, 2.17 |
+| 2.15 | Pools and retry policies are packages | [#555] | M | 2.13, 2.17 |
+| 2.16 | Configuration and logs are packages | [#556] | S | 2.13, 2.17 |
+| 2.17 | Dependencies from a git repository | [#557] | L | – |
+| 2.18 | Start a program without a shell | [#558] | M | – |
+| 2.19 | The last library parts leave the core | [#559] | M | 2.14, 2.15, 2.17 |
+| 2.20 | License, security contact, change log, support promise | [#560] | S | – |
+| 2.21 | A user can verify a download | [#561] | M | – |
+| 2.22 | Compile only the functions that a program can reach | [#562] | M | – |
 
 Notes:
 
@@ -263,6 +269,10 @@ Notes:
 | 2.5 | [#467] | Closed (2026-12-04); see the note below. |
 | 2.6 | [#498] | Closed (2026-12-04); `c61b66e` on `origin/main`; see the note below. |
 | 2.7 | [#475] | Closed (2026-12-04); branch `claude/rel-t2-docs-1d49ba` (final commit `9131596`) merged into `origin/main`; see the note below. |
+| 2.9 | [#549] | Closed (2026-12-26); `5989a261` on `origin/main`. |
+| 2.10 | [#550] | Closed (2026-12-26); `43fef9b6`, `ffce219b` and `e0ae70da` on `origin/main`. |
+| 2.11 | [#551] | Closed (2026-12-26); `ceac73a5` on `origin/main`. |
+| 2.13 | [#553] | Closed (2026-12-26); `7304c874` on `origin/main`. |
 
 - **2.3** `panic` and `diverge` are effects without a capability: `std.io.panic` needs `effects { panic }` instead of `io`, and a `loop`/`while true` that nothing leaves needs `effects { diverge }`. `total fn` (contextual keyword, `E1371` where it cannot apply) must return for every input: no `panic`/`diverge` callee (`E2012`), only `total` callees and constructors (`E2013`), only `for i in a..b` loops and no recursion (`E2014`, recursion needs `decreases` from [#490]), and no operation that can trap (`E2015`: unproven overflow or division, indexing, run-time contract checks). Closure-free `Option`/`Result` methods are `total`. `unwrap`/`expect` are not added: they need caller-location panics, a follow-up. Docs: `docs/reference/effects.md`; example `examples/core/total_functions.aic`.
 
@@ -548,9 +558,7 @@ Order of work: three lanes at the same time, first 3.12, 3.13, 4.9, 3.15, second
 | 4.8 | Explicit error conversion for `?` | [#485] | S | Wave 0 |
 | 4.9 | Native concurrency payloads | [#484] | M | 3.7, 3.9 |
 
-Done, issues closed on 2026-12-25: 4.1, 4.2, 4.3, 4.4, 4.7, 4.8 and 4.9.
-
-Done, the issue is still open: 4.6.
+Done, issues closed on 2026-12-25: 4.1 to 4.4 and 4.6 to 4.9.
 
 Notes:
 
@@ -657,9 +665,7 @@ Notes:
 | 5.8 | Typestate and unforgeable handles | [#495] | L | 3.2 |
 | 5.9 | Capabilities as values | [#497] | L | Wave 0 (ADR first) |
 
-Done, issues closed on 2026-12-25: 5.1 and 5.7.
-
-Done, the issues are still open: 5.2, 5.3, 5.4, 5.6 and 5.8.
+Done, issues closed on 2026-12-25: 5.1 to 5.9.
 
 Notes:
 
@@ -899,3 +905,9 @@ The roadmap's exit criteria and the waves that meet them:
 [#554]: https://github.com/keaz/aicore/issues/554
 [#555]: https://github.com/keaz/aicore/issues/555
 [#556]: https://github.com/keaz/aicore/issues/556
+[#557]: https://github.com/keaz/aicore/issues/557
+[#558]: https://github.com/keaz/aicore/issues/558
+[#559]: https://github.com/keaz/aicore/issues/559
+[#560]: https://github.com/keaz/aicore/issues/560
+[#561]: https://github.com/keaz/aicore/issues/561
+[#562]: https://github.com/keaz/aicore/issues/562
