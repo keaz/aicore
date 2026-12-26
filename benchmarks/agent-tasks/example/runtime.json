@@ -1,0 +1,425 @@
+{
+  "schema_version": 1,
+  "run": "ac869e2f0f4248f791ceff8b98dbb1d4",
+  "machine": "Apple M4 Max",
+  "programs": [
+    {
+      "pair": "cancel-worker",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 18241690,
+        "cycles": 6646659,
+        "memory": 2048000,
+        "bytes": 111776
+      }
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 18709844,
+        "cycles": 6406196,
+        "memory": 2146304,
+        "bytes": 573808
+      }
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15177830,
+        "cycles": 5063090,
+        "memory": 1884160,
+        "bytes": 54736
+      }
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 17042400,
+        "cycles": 5680310,
+        "memory": 2064384,
+        "bytes": 454608
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 19094174,
+        "cycles": 8121538,
+        "memory": 1933312,
+        "bytes": 90448
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 20625060,
+        "cycles": 7809691,
+        "memory": 2097152,
+        "bytes": 457232
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15323489,
+        "cycles": 5277808,
+        "memory": 1900544,
+        "bytes": 73008
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 17081675,
+        "cycles": 5596711,
+        "memory": 2064384,
+        "bytes": 454960
+      }
+    },
+    {
+      "pair": "shared-vector",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 37179958,
+        "cycles": 8173851,
+        "memory": 2129920,
+        "bytes": 72880
+      }
+    },
+    {
+      "pair": "shared-vector",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 25361715,
+        "cycles": 6815989,
+        "memory": 2244608,
+        "bytes": 455664
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "aic",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15215947,
+        "cycles": 5425220,
+        "memory": 1900544,
+        "bytes": 71968
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "rust",
+      "answer": "reference",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 17059774,
+        "cycles": 5535520,
+        "memory": 2064384,
+        "bytes": 453792
+      }
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "aic",
+      "answer": "cancel-worker-aic-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 18341905,
+        "cycles": 6002662,
+        "memory": 2048000,
+        "bytes": 111776
+      }
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "rust",
+      "answer": "cancel-worker-rust-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 18707581,
+        "cycles": 6543016,
+        "memory": 2162688,
+        "bytes": 573808
+      }
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "rust",
+      "answer": "edit-by-another-rust-1",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "aic",
+      "answer": "edit-by-another-aic-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15138762,
+        "cycles": 5078292,
+        "memory": 1884160,
+        "bytes": 54736
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "aic",
+      "answer": "permission-change-aic-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 19256676,
+        "cycles": 7245611,
+        "memory": 1933312,
+        "bytes": 90448
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "rust",
+      "answer": "permission-change-rust-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 20984822,
+        "cycles": 7105029,
+        "memory": 2097152,
+        "bytes": 457232
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "rust",
+      "answer": "rename-across-modules-rust-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 17112821,
+        "cycles": 5477089,
+        "memory": 2064384,
+        "bytes": 454960
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "aic",
+      "answer": "rename-across-modules-aic-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15286835,
+        "cycles": 5209270,
+        "memory": 1900544,
+        "bytes": 73008
+      }
+    },
+    {
+      "pair": "shared-vector",
+      "language": "aic",
+      "answer": "shared-vector-aic-1",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "shared-vector",
+      "language": "rust",
+      "answer": "shared-vector-rust-1",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 25382597,
+        "cycles": 6919307,
+        "memory": 2244608,
+        "bytes": 455664
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "rust",
+      "answer": "weak-test-rust-1",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "weak-test",
+      "language": "aic",
+      "answer": "weak-test-aic-1",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "rust",
+      "answer": "cancel-worker-rust-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 18730505,
+        "cycles": 7158053,
+        "memory": 2179072,
+        "bytes": 573808
+      }
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "aic",
+      "answer": "cancel-worker-aic-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "aic",
+      "answer": "edit-by-another-aic-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "rust",
+      "answer": "edit-by-another-rust-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 17014039,
+        "cycles": 5425380,
+        "memory": 2064384,
+        "bytes": 454608
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "rust",
+      "answer": "permission-change-rust-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 20988789,
+        "cycles": 7121734,
+        "memory": 2097152,
+        "bytes": 457232
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "aic",
+      "answer": "permission-change-aic-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "aic",
+      "answer": "rename-across-modules-aic-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15293849,
+        "cycles": 5047301,
+        "memory": 1900544,
+        "bytes": 73008
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "rust",
+      "answer": "rename-across-modules-rust-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "shared-vector",
+      "language": "rust",
+      "answer": "shared-vector-rust-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    },
+    {
+      "pair": "shared-vector",
+      "language": "aic",
+      "answer": "shared-vector-aic-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 37175711,
+        "cycles": 7713420,
+        "memory": 2129920,
+        "bytes": 72880
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "aic",
+      "answer": "weak-test-aic-2",
+      "state": "measured",
+      "reason": null,
+      "counts": {
+        "instructions": 15181557,
+        "cycles": 5210814,
+        "memory": 1900544,
+        "bytes": 71968
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "rust",
+      "answer": "weak-test-rust-2",
+      "state": "unavailable",
+      "reason": "the answer is not right",
+      "counts": null
+    }
+  ]
+}

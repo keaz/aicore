@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-26T23:56:40Z",
+  "compiler": {
+    "version": "aic 0.1.0",
+    "revision": "unknown",
+    "changed": "unknown",
+    "sha256": "c95879358fa26442beb50c528ec38c8645ff8a4e6c60d82263643ae3760125db"
+  },
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "rounds": 3,
+  "projects": [
+    {
+      "pair": "cancel-worker",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.117,
+          0.114,
+          0.117
+        ],
+        "with_error": [
+          0.114,
+          0.114,
+          0.112
+        ]
+      }
+    },
+    {
+      "pair": "cancel-worker",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.264,
+          0.263,
+          0.267
+        ],
+        "with_error": [
+          0.078,
+          0.078,
+          0.079
+        ]
+      }
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.104,
+          0.104,
+          0.105
+        ],
+        "with_error": [
+          0.101,
+          0.103,
+          0.101
+        ]
+      }
+    },
+    {
+      "pair": "edit-by-another",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.301,
+          0.256,
+          0.257
+        ],
+        "with_error": [
+          0.078,
+          0.078,
+          0.08
+        ]
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.121,
+          0.121,
+          0.124
+        ],
+        "with_error": [
+          0.114,
+          0.111,
+          0.112
+        ]
+      }
+    },
+    {
+      "pair": "permission-change",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.263,
+          0.262,
+          0.267
+        ],
+        "with_error": [
+          0.08,
+          0.078,
+          0.08
+        ]
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.125,
+          0.125,
+          0.123
+        ],
+        "with_error": [
+          0.113,
+          0.113,
+          0.112
+        ]
+      }
+    },
+    {
+      "pair": "rename-across-modules",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.263,
+          0.26,
+          0.26
+        ],
+        "with_error": [
+          0.081,
+          0.08,
+          0.078
+        ]
+      }
+    },
+    {
+      "pair": "shared-vector",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.119,
+          0.122,
+          0.116
+        ],
+        "with_error": [
+          0.115,
+          0.116,
+          0.115
+        ]
+      }
+    },
+    {
+      "pair": "shared-vector",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.266,
+          0.263,
+          0.268
+        ],
+        "with_error": [
+          0.079,
+          0.081,
+          0.08
+        ]
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "aic",
+      "seconds": {
+        "first": [
+          0.117,
+          0.116,
+          0.116
+        ],
+        "with_error": [
+          0.113,
+          0.11,
+          0.113
+        ]
+      }
+    },
+    {
+      "pair": "weak-test",
+      "language": "rust",
+      "seconds": {
+        "first": [
+          0.26,
+          0.257,
+          0.256
+        ],
+        "with_error": [
+          0.079,
+          0.079,
+          0.08
+        ]
+      }
+    }
+  ]
+}
