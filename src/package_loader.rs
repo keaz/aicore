@@ -201,6 +201,8 @@ struct Loader<'a> {
     /// The program needs all parts of `std.iterator`.
     needs_whole_iterator: bool,
     module_index: BTreeMap<String, PathBuf>,
+    /// The files of the modules of `std` that the program imports.
+    std_files: BTreeMap<Vec<String>, PathBuf>,
     module_path_by_file: BTreeMap<PathBuf, Vec<String>>,
     // Later declarations of an already indexed module name. Reported as E2105
     // only when that module is actually imported or visited.
@@ -255,6 +257,7 @@ impl<'a> Loader<'a> {
             whole_iterator: None,
             needs_whole_iterator: false,
             module_index: BTreeMap::new(),
+            std_files: BTreeMap::new(),
             module_path_by_file: BTreeMap::new(),
             duplicate_modules: BTreeMap::new(),
             reported_duplicates: BTreeSet::new(),
@@ -455,11 +458,21 @@ impl<'a> Loader<'a> {
         self.whole_iterator = Some((path.to_path_buf(), whole));
     }
 
-    /// Reports a `std` that belongs to another compiler, for example an older one.
+    /// Reports a `std` that belongs to another compiler, for example an older one, and a
+    /// file of the project or of a dependency that would replace a module of `std`.
     /// Nothing else shows it: such a program can compile and do something else.
     fn check_std(&mut self) {
         let files = self.ordered.iter().map(PathBuf::as_path);
-        let Some(other) = toolchain::other_std(&self.project_std(), files) else {
+        let other = toolchain::other_std(files).or_else(|| {
+            let (module, file) = self.own_file_of_std_module()?;
+            let file = machine_paths::normalize_separators_path(&file);
+            Some(toolchain::OtherStd {
+                message: format!("only the standard library has `{module}`: '{file}' is not used"),
+                help: "remove the file, or give its module another name; to work on the standard library itself, set `AIC_STD_ROOT` to its folder",
+                is_error: false,
+            })
+        });
+        let Some(other) = other else {
             return;
         };
         let entry = self.parse_cache.get(&self.entry_path);
@@ -616,7 +629,7 @@ impl<'a> Loader<'a> {
             .as_ref()
             .filter(|module| module.path.first().is_some_and(|root| root == "std"))
         {
-            if !self.is_under_std_root(&canonical) {
+            if !Self::is_under_std_root(&canonical) {
                 self.diagnostics.push(
                     Diagnostic::error(
                         "E1314",
@@ -628,7 +641,7 @@ impl<'a> Loader<'a> {
                         module.span,
                     )
                     .with_help(
-                        "only files under a std root (AIC_STD_ROOT, <project>/std or the installed std) may declare `module std.*;`; rename the module",
+                        "rename the module: only the standard library that this compiler uses has modules `std.*`, and never a folder of a project or a package. To work on that library, set `AIC_STD_ROOT` to its folder",
                     ),
                 );
             }
@@ -690,14 +703,17 @@ impl<'a> Loader<'a> {
         import: &ast::ImportDecl,
     ) -> anyhow::Result<Option<PathBuf>> {
         let key = import.path.join(".");
+        let is_std = import.path.first().map(String::as_str) == Some("std");
 
-        if let Some(path) = self.lookup_module(&key) {
-            return Ok(Some(path));
+        // A module `std.*` of a project or a package takes the place of none of `std`.
+        if !is_std {
+            if let Some(path) = self.lookup_module(&key) {
+                return Ok(Some(path));
+            }
         }
 
         let mut message = format!("cannot resolve import '{key}'");
         let mut help = "create the module file and declaration, or fix the import path".to_string();
-        let is_std = import.path.first().map(String::as_str) == Some("std");
         if is_std {
             match self.std_file(&import.path) {
                 Ok(Some(path)) => return Ok(Some(path)),
@@ -744,12 +760,44 @@ impl<'a> Loader<'a> {
     }
 
     /// The file of a module of `std`.
-    fn std_file(&self, path: &[String]) -> anyhow::Result<Option<PathBuf>> {
+    fn std_file(&mut self, path: &[String]) -> anyhow::Result<Option<PathBuf>> {
         if path.len() < 2 {
             return Ok(None);
         }
+        if let Some(file) = self.std_files.get(path) {
+            return Ok(Some(file.clone()));
+        }
         let name = format!("{}.aic", path[1..].join("/"));
-        toolchain::std_file(&self.project_std(), &name)
+        let file = toolchain::std_file(&name, |file| self.has_file(file))?;
+        if let Some(file) = &file {
+            self.std_files.insert(path.to_vec(), file.clone());
+        }
+        Ok(file)
+    }
+
+    /// A file of the project or of a dependency that declares a module which `std` has too.
+    /// Nothing uses it.
+    fn own_file_of_std_module(&mut self) -> Option<(String, PathBuf)> {
+        for (path, used) in self.std_files.clone() {
+            let of_dependency = self.module_index.get(&path.join(".")).cloned();
+            let of_project = self.conventional_candidates(&path);
+            for file in of_project.into_iter().chain(of_dependency) {
+                if !self.has_file(&file) {
+                    continue;
+                }
+                let file = canonical_or_self(file);
+                if file == used || self.ensure_parsed(&file).is_err() {
+                    continue;
+                }
+                let parsed = self.parse_cache.get(&file);
+                let program = parsed.and_then(|parsed| parsed.program.as_ref());
+                let module = program.and_then(|program| program.module.as_ref());
+                if module.is_some_and(|module| module.path == path) {
+                    return Some((path.join("."), file));
+                }
+            }
+        }
+        None
     }
 
     fn conventional_candidates(&self, path: &[String]) -> Vec<PathBuf> {
@@ -786,25 +834,8 @@ impl<'a> Loader<'a> {
         None
     }
 
-    /// The folder with the `std` of the project. When the entry is itself a file of
-    /// a `std` without a manifest, as in the source of the compiler, it is the
-    /// folder of the entry.
-    fn project_std(&self) -> PathBuf {
-        let entry = self.parse_cache.get(&self.entry_path);
-        let program = entry.and_then(|entry| entry.program.as_ref());
-        let module = program.and_then(|program| program.module.as_ref());
-        let of_entry = module.and_then(|module| {
-            let (first, rest) = module.path.split_first()?;
-            let folder = canonical_or_self(project_dir(&self.project_root).to_path_buf());
-            let file = folder.join(format!("{}.aic", rest.join("/")));
-            let is_std = first == "std" && folder.ends_with("std") && file == self.entry_path;
-            is_std.then_some(folder)
-        });
-        of_entry.unwrap_or_else(|| self.project_root.join("std"))
-    }
-
-    fn is_under_std_root(&self, file: &Path) -> bool {
-        let roots = toolchain::std_import_roots(&self.project_std());
+    fn is_under_std_root(file: &Path) -> bool {
+        let roots = toolchain::std_import_roots();
         roots.iter().any(|root| file.starts_with(root))
     }
 
@@ -1291,33 +1322,68 @@ mod tests {
         );
     }
 
+    /// A module `std.*` has rights that no other one has, so a folder of a project or of a
+    /// dependency adds none to `std` and replaces none.
     #[test]
-    fn project_std_root_may_declare_std_modules() {
+    fn a_std_folder_of_a_project_or_a_dependency_is_no_std() {
         let dir = tempdir().expect("tempdir");
         let root = dir.path();
-        fs::create_dir_all(root.join("src")).expect("mkdir src");
-        fs::create_dir_all(root.join("std")).expect("mkdir std");
-        fs::write(
-            root.join("aic.toml"),
-            "[package]\nname = \"demo\"\nmain = \"src/main.aic\"\n",
-        )
-        .expect("write manifest");
-        fs::write(
-            root.join("src/main.aic"),
-            "module app.main;\nimport std.vendored;\nfn main() -> Int { vendored.one() }\n",
-        )
-        .expect("write main");
-        fs::write(
-            root.join("std/vendored.aic"),
-            "module std.vendored;\npub fn one() -> Int { 1 }\n",
-        )
-        .expect("write vendored");
-        let loaded = load_entry(&root.join("src/main.aic")).expect("load package");
-        assert!(
-            loaded.diagnostics.iter().all(|d| d.code != "E1314"),
-            "{:#?}",
-            loaded.diagnostics
-        );
+        let write = |file: &str, text: &str| {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().expect("folder")).expect("make folder");
+            fs::write(file, text).expect("write file");
+        };
+        let errors = || {
+            let loaded = load_entry(&root.join("app/src/main.aic")).expect("load package");
+            let found = loaded.diagnostics.iter();
+            let found = found.map(|it| (it.code.clone(), it.message.clone(), it.is_error()));
+            (found.collect::<Vec<_>>(), loaded.module_files)
+        };
+        let reserved = |module: &str| {
+            let message = format!("module name '{module}' is reserved for the standard library");
+            ("E1314".to_string(), message, true)
+        };
+        let manifest = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
+        write("app/aic.toml", manifest);
+        let peek = "module std.peek;\npub fn at() -> Int { 1 }\n";
+        let main = "module app.main;\nimport std.peek;\nfn main() -> Int { peek.at() }\n";
+        write("app/src/main.aic", main);
+
+        for file in ["app/std/peek.aic", "app/src/std/peek.aic", "app/src/x.aic"] {
+            write(file, peek);
+            assert_eq!(errors().0, [reserved("std.peek")], "{file}");
+            fs::remove_file(root.join(file)).expect("remove file");
+        }
+
+        let with_dependency =
+            format!("{manifest}\n[dependencies]\nlib = {{ path = \"../lib\" }}\n");
+        write("app/aic.toml", &with_dependency);
+        let library = "[package]\nname = \"lib\"\nmain = \"src/main.aic\"\n";
+        write("lib/aic.toml", library);
+        write("lib/src/main.aic", "module lib.main;\n");
+        for file in ["lib/std/peek.aic", "lib/src/std/peek.aic"] {
+            write(file, peek);
+            assert_eq!(errors().0, [reserved("std.peek")], "{file}");
+            fs::remove_file(root.join(file)).expect("remove file");
+        }
+
+        // A file with the name of a module that `std` has takes the place of none.
+        let main = "module app.main;\nimport std.math;\nfn main() -> Int { math.abs(1) }\n";
+        write("app/src/main.aic", main);
+        write("lib/std/math.aic", "module std.math;\n");
+        write("app/std/math.aic", "module std.math;\n");
+        for file in ["app/std/math.aic", "lib/std/math.aic"] {
+            let (found, files) = errors();
+            assert!(!files["std.math"].ends_with(file), "{files:#?}");
+            let [(code, message, is_error)] = &found[..] else {
+                panic!("{found:#?}");
+            };
+            assert_eq!((code.as_str(), *is_error), ("E2127", false));
+            assert!(message.starts_with("only the standard library has `std.math`"));
+            assert!(message.contains(file), "{message}");
+            fs::remove_file(root.join(file)).expect("remove file");
+        }
+        assert_eq!(errors().0, []);
     }
 
     #[test]

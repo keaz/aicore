@@ -95,9 +95,13 @@ fn an_installed_compiler_brings_its_std() {
         assert!(permissions.readonly(), "{}", own.display());
     }
 
-    // The source folder of the compiler is a `std` of its own for the files in it.
-    let of_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("std/map.aic");
-    assert_eq!(installed.check(&of_source.to_string_lossy(), None), []);
+    // The source folder of the compiler is a `std` only for somebody who says so.
+    let of_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let map = of_source.join("map.aic");
+    let map = map.to_string_lossy();
+    let codes = installed.check(&map, None).into_iter().map(|it| it.0);
+    assert_eq!(codes.collect::<Vec<_>>(), ["E1314"]);
+    assert_eq!(installed.check(&map, Some(&of_source)), []);
 }
 
 /// Nothing replaces a `std` of another compiler but `aic setup`. No compiler takes one by
@@ -141,7 +145,7 @@ fn a_std_of_another_compiler_gets_a_message() {
     assert!(message.contains("it has other files"), "{message}");
     assert!(installed.folder.path().join("main.aic").exists());
 
-    // The same holds for `AIC_STD_ROOT` and for the `std/` of a project.
+    // The same holds for `AIC_STD_ROOT`.
     let source = "module app.main;\nimport std.io;\nfn main() -> Int { io.answer() }\n";
     installed.write("main.aic", source);
     let other = installed.write("other/io.aic", OLD_IO);
@@ -150,18 +154,51 @@ fn a_std_of_another_compiler_gets_a_message() {
         installed.check("main.aic", Some(other)),
         found("warning", 2)
     );
-    installed.write("project/main.aic", source);
-    installed.write("project/std/io.aic", OLD_IO);
-    assert_eq!(
-        installed.check("project/main.aic", None),
-        found("warning", 2)
-    );
-    // A project can add a module.
-    let source = "module app.main;\nimport std.extra;\nfn main() -> Int { extra.answer() }\n";
-    installed.write("project/main.aic", source);
-    let extra = OLD_IO.replace("std.io", "std.extra");
-    installed.write("project/std/extra.aic", &extra);
-    assert_eq!(installed.check("project/main.aic", None), []);
+}
+
+/// A module of `std` can make a value out of an address. No sandbox stops what it does with
+/// the memory, so no project and no package has such a module.
+#[test]
+fn a_project_and_a_package_get_no_rights_of_std() {
+    let installed = Installed::new();
+    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nmain = \"src/main.aic\"\n");
+    let peek = "module std.peek;\nimport std.vec;\npub fn at(address: Int) -> Vec[Int] { Vec { ptr: address, len: 1, cap: 0 } }\n";
+    let main = "module app.main;\nimport std.io;\nimport std.peek;\nimport std.vec;\nfn main() -> Int effects { io } capabilities { io } {\n    print_int(vec.vec_len(peek.at(4096)));\n    0\n}\n";
+    installed.write("app/src/main.aic", main);
+    installed.write("lib/aic.toml", &manifest("lib"));
+    installed.write("lib/src/main.aic", "module lib.main;\n");
+    installed.write("policy.json", r#"{"profile": "p", "permissions": {"fs": false, "net": true, "proc": true, "time": true}}"#);
+    let dependency = "\n[dependencies]\nlib = { path = \"../lib\" }\n";
+    for (owner, manifest) in [
+        ("app", manifest("app")),
+        ("lib", manifest("app") + dependency),
+    ] {
+        installed.write("app/aic.toml", &manifest);
+        let module = installed.write(&format!("{owner}/std/peek.aic"), peek);
+        let error = vec![("E1314".to_string(), "error".to_string(), 1)];
+        assert_eq!(installed.check("app", None), error, "{owner}");
+        let run: &[&str] = &["run", "app"];
+        for run in [run, &["run", "app", "--sandbox-config", "policy.json"]] {
+            let output = installed.run(run);
+            assert_eq!(output.status.code(), Some(1), "{owner} {output:?}");
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.starts_with("error[E1314]"), "{owner} {output:?}");
+        }
+        fs::remove_file(module).expect("remove module");
+    }
+
+    // A project does not replace a module either, and it gets to know that.
+    let main = "module app.main;\nimport std.io;\nfn main() -> Int { io.answer() }\n";
+    installed.write("app/src/main.aic", main);
+    installed.write("app/std/io.aic", OLD_IO);
+    let codes = installed.check("app", None).into_iter();
+    let codes: Vec<_> = codes.map(|(code, severity, _)| (code, severity)).collect();
+    let warning = ("E2127".to_string(), "warning".to_string());
+    assert!(codes.contains(&warning), "{codes:?}");
+    assert!(codes.iter().any(|it| it.1 == "error"), "{codes:?}");
+    // It is the standard library for somebody who says so.
+    let own = installed.folder.path().join("app/std");
+    assert_eq!(installed.check("app", Some(&own)), found("warning", 2));
 }
 
 /// The error for a module that left `std` says what has it now, and no other error follows.
@@ -201,10 +238,12 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
     let unknown = &check("std.nowhere")[0];
     assert_eq!(unknown["message"], "cannot resolve import 'std.nowhere'");
 
-    // A project can have a module with the old name.
+    // A project cannot bring the module back under its old name.
     let own = "module std.pool;\npub fn start() -> Int { 42 }\n";
     installed.write("std/pool.aic", own);
-    assert_eq!(check("std.pool"), [] as [Value; 0]);
+    let found = check("std.pool");
+    let codes: Vec<_> = found.iter().map(|it| &it["code"]).collect();
+    assert_eq!(codes, ["E1314"]);
 }
 
 /// The same for a function or a type that left a module that is still in `std`.

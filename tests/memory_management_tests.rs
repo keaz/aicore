@@ -24,8 +24,13 @@ fn run_with_leak_check(source: &str, args: &[&str], env: &[(&str, &str)]) -> Out
     run_file_with_leak_check(&file, args, env)
 }
 
+/// Runs `file`. The folder `std` next to it can add modules to the `std` of the compiler.
 fn run_file_with_leak_check(file: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(support::aic());
+    let std = file.with_file_name("std");
+    if std.is_dir() {
+        command.env("AIC_STD_ROOT", std);
+    }
     command.arg("run").arg(file).arg("--check-leaks");
     if !args.is_empty() {
         command.arg("--").args(args);

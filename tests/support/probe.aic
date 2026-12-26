@@ -1,8 +1,8 @@
 // A program cannot read the number of a handle, and it cannot make a handle out of a
 // number: the fields belong to `std`. Some tests are about what the compiler and the
 // runtime do with such a value: an id that is stale, one that was never given out, or a
-// second name for an object that something else owns. They write this file to `std/` of
-// their project, where the fields are visible, and import `std.probe`.
+// second name for an object that something else owns. They add this file to the `std` of
+// the compiler, where the fields are visible, and import `std.probe`.
 module std.probe;
 
 import std.concurrent;

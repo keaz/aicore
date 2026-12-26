@@ -69,7 +69,7 @@ Common diagnostics:
 
 - `E1093`: malformed intrinsic declaration (body, generics, contracts, or missing `;`).
 - `E1315`: intrinsic without a backend lowering, or with a signature its runtime binding does not expect.
-- `E1314`: a file outside the std roots declares `module std.*;`.
+- `E1314`: a file outside the std roots declares `module std.*;`. A folder of a project is no std root.
 - `VI1001`: unsupported intrinsic ABI metadata.
 - `VI1002`: missing backend lowering.
 - `VI1003`: signature mismatch against backend expectation.

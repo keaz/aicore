@@ -116,7 +116,8 @@ fn assert_net_output(source: &str, expected: &str) {
     assert_program(dir.path(), &format!("{NET_PRELUDE}{source}"), expected);
 }
 
-/// Writes the program and its module `std.probe`, and returns the path of the program.
+/// Writes the program and the module `std.probe`, and returns the path of the program. The
+/// compiler finds the module when `AIC_STD_ROOT` names the folder `std` in `dir`.
 fn write_program(dir: &Path, source: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("std")).expect("make std");
     std::fs::write(dir.join("std/probe.aic"), PROBE).expect("write probe");
@@ -135,6 +136,7 @@ fn assert_program(dir: &Path, source: &str, expected: &str) {
         .arg(&file)
         .arg("--check-leaks")
         .current_dir(dir)
+        .env("AIC_STD_ROOT", dir.join("std"))
         .env("AIC_LEAK_TRACE", "1")
         .output()
         .expect("run aic");
@@ -2452,6 +2454,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 "#;
     let file = write_program(dir.path(), source);
     let output = Command::new(support::aic())
+        .env("AIC_STD_ROOT", dir.path().join("std"))
         .arg("run")
         .arg(&file)
         .output()
@@ -2605,6 +2608,7 @@ fn reported_handles(dir: &Path, source: &str) -> serde_json::Value {
     let file = write_program(dir, &format!("{NET_PRELUDE}{source}"));
     let output = Command::new(support::aic())
         .current_dir(dir)
+        .env("AIC_STD_ROOT", dir.join("std"))
         .arg("run")
         .arg(&file)
         .arg("--check-leaks")

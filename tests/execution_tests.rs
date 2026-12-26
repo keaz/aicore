@@ -10,6 +10,7 @@ use aicore::codegen::{
 };
 use aicore::diagnostics::Diagnostic;
 use aicore::driver::{has_errors, run_on_compiler_stack, FrontendOutput};
+use aicore::package_loader::{Sources, ON_DISK};
 use aicore::{codegen, driver, ir, resolver};
 use serde_json::Value;
 use tempfile::tempdir;
@@ -20,8 +21,14 @@ mod support;
 // build. These wrappers run the in-process compiler on a thread with the CLI's stack size, so
 // `cargo test --test execution_tests` needs no `RUST_MIN_STACK`.
 fn run_frontend(path: &Path) -> anyhow::Result<FrontendOutput> {
-    run_on_compiler_stack("aic-test-frontend", || driver::run_frontend(path))
-        .expect("spawn compiler thread")
+    run_frontend_with_sources(path, &ON_DISK)
+}
+
+fn run_frontend_with_sources(path: &Path, sources: &Sources) -> anyhow::Result<FrontendOutput> {
+    run_on_compiler_stack("aic-test-frontend", || {
+        driver::run_frontend_with_sources(path, Default::default(), sources)
+    })
+    .expect("spawn compiler thread")
 }
 
 fn emit_llvm_with_options(
@@ -226,6 +233,14 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
 /// Builds and runs `main.aic` next to the module files in `modules`, each
 /// given as a path relative to the project root (`app/alpha.aic`).
 fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32, String, String) {
+    compile_and_run_with_sources(source, modules, &ON_DISK)
+}
+
+fn compile_and_run_with_sources(
+    source: &str,
+    modules: &[(&str, &str)],
+    sources: &Sources,
+) -> (i32, String, String) {
     let dir = tempdir().expect("tempdir");
     for (path, text) in modules {
         let file = dir.path().join(path);
@@ -235,7 +250,7 @@ fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32,
     let src = dir.path().join("main.aic");
     fs::write(&src, source).expect("write source");
 
-    let front = run_frontend(&src).expect("frontend");
+    let front = run_frontend_with_sources(&src, sources).expect("frontend");
     assert!(
         !has_errors(&front.diagnostics),
         "diagnostics: {:#?}",
@@ -264,7 +279,7 @@ fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32,
 
 /// Builds and runs a program that makes handles out of numbers, to show what the
 /// runtime answers to an id that is stale or was never given out. Only `std` can do
-/// that, so the program becomes a module of the `std` folder of its project.
+/// that, so the program becomes a file of `std` that no disk has.
 fn compile_and_run_in_std(source: &str) -> (i32, String, String) {
     let signature = source
         .lines()
@@ -275,7 +290,9 @@ fn compile_and_run_in_std(source: &str) -> (i32, String, String) {
         source.replace("fn main()", "fn probe()")
     );
     let main = format!("import std.probe;\n\n{signature}\n    probe.probe()\n}}\n");
-    compile_and_run_with_modules(&main, &[("std/probe.aic", &probe)])
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let file = std.canonicalize().expect("path of std").join("probe.aic");
+    compile_and_run_with_sources(&main, &[], &Sources::from([(file, probe)]))
 }
 
 fn assert_program_prints_42(source: &str) {

@@ -6,7 +6,7 @@ use tempfile::tempdir;
 
 use crate::{
     contracts::lower_runtime_asserts,
-    driver::{has_errors, run_frontend},
+    driver::{has_errors, run_frontend, run_frontend_with_sources, FrontendOutput},
     ir_builder::build,
     parser::parse,
 };
@@ -975,23 +975,21 @@ fn closed_handles(llvm: &str, body: &str) -> Vec<String> {
     closed
 }
 
-/// Makes handles out of numbers, which only a module of `std` can do.
-fn write_probe(project: &std::path::Path) {
-    let std = project.join("std");
-    fs::create_dir(&std).expect("make std");
-    fs::write(
-        std.join("probe.aic"),
-        include_str!("../../tests/support/probe.aic"),
-    )
-    .expect("write std.probe");
+/// The front end for a program that can `import std.probe;`, which makes handles out of
+/// numbers. Only a module of `std` can do that, so it gets a file there that no disk has.
+fn frontend_with_probe(file: &std::path::Path) -> FrontendOutput {
+    let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let std = std.canonicalize().expect("path of std");
+    let probe = include_str!("../../tests/support/probe.aic").to_string();
+    let sources = [(std.join("probe.aic"), probe)].into();
+    run_frontend_with_sources(file, Default::default(), &sources).expect("frontend")
 }
 
 fn llvm_of(src: &str) -> String {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("handles.aic");
     fs::write(&file, src).expect("write source");
-    write_probe(dir.path());
-    let front = run_frontend(&file).expect("frontend");
+    let front = frontend_with_probe(&file);
     assert!(
         !has_errors(&front.diagnostics),
         "diagnostics={:#?}",
@@ -1767,7 +1765,6 @@ let _shutdown = async_shutdown();
 fn struct_init_tail_move_skips_map_close_on_moved_local() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("struct_tail_move_map.aic");
-    write_probe(dir.path());
     fs::write(
         &file,
         r#"
@@ -1789,7 +1786,7 @@ if value.items.id() == 7 { 0 } else { 1 }
     )
     .expect("write source");
 
-    let front = run_frontend(&file).expect("frontend");
+    let front = frontend_with_probe(&file);
     assert!(
         !has_errors(&front.diagnostics),
         "diagnostics={:#?}",
@@ -1935,7 +1932,6 @@ let _udp = udp_bind("127.0.0.1:4200");
 fn wave5c_typed_net_wrappers_lower_via_explicit_conversion_helpers() {
     let dir = tempdir().expect("tempdir");
     let file = dir.path().join("wave5c_typed_net_wrapper_lowering.aic");
-    write_probe(dir.path());
     fs::write(
         &file,
         r#"
@@ -1952,7 +1948,7 @@ let _udp = udp_recv_from_u32(udp_of(8), 64, 10);
 "#,
     )
     .expect("write source");
-    let front = run_frontend(&file).expect("frontend");
+    let front = frontend_with_probe(&file);
     assert!(
         !has_errors(&front.diagnostics),
         "diagnostics={:#?}",

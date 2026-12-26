@@ -5,6 +5,10 @@
 //! because that one can have the `std` of another version. Only a compiler that
 //! runs from its build folder, as in tests and with `cargo run`, uses the `std/`
 //! next to its source, and never the one of an installed compiler.
+//!
+//! A module of `std` has rights that no other module has: it calls intrinsics and
+//! makes values out of addresses. So the place of a file decides, and not the name
+//! of its module: a folder of a project or of a package is never a `std`.
 
 use std::env;
 use std::fs;
@@ -23,7 +27,7 @@ pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
 /// The files of the std that this compiler was built with (`src/build.rs`).
 pub(crate) const STD_FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/std_files.rs"));
 
-/// The places that can have a `std`, besides the ones of a project.
+/// The places that can have a `std`.
 #[derive(Debug, Clone, Default)]
 struct Places {
     /// `AIC_STD_ROOT`.
@@ -59,9 +63,8 @@ impl Places {
     }
 
     /// The folders in the order in which an import looks for its file.
-    fn roots(&self, project_std: &Path) -> Vec<PathBuf> {
-        let project_std = Some(project_std.to_path_buf());
-        let roots = [&self.configured, &project_std, &self.source, &self.shared];
+    fn roots(&self) -> Vec<PathBuf> {
+        let roots = [&self.configured, &self.source, &self.shared];
         let mut found = Vec::new();
         for root in roots.into_iter().flatten() {
             let root = canonical_or_self(root.clone());
@@ -72,10 +75,10 @@ impl Places {
         found
     }
 
-    fn file(&self, project_std: &Path, name: &str) -> anyhow::Result<Option<PathBuf>> {
+    fn file(&self, name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
         let find = || {
-            let mut files = self.roots(project_std).into_iter().map(|it| it.join(name));
-            files.find(|file| file.exists())
+            let mut files = self.roots().into_iter().map(|it| it.join(name));
+            files.find(|file| exists(file))
         };
         let is_known = STD_FILES.iter().any(|(known, _)| *known == name);
         if let (None, true, Some(lost)) = (find(), is_known, &self.lost) {
@@ -108,42 +111,29 @@ impl Places {
         Ok(canonical_or_self(shared.clone()))
     }
 
-    fn other_std<'f>(
-        &self,
-        project_std: &Path,
-        files: impl IntoIterator<Item = &'f Path>,
-    ) -> Option<OtherStd> {
+    fn other_std<'f>(&self, files: impl IntoIterator<Item = &'f Path>) -> Option<OtherStd> {
         let is = |place: &Option<PathBuf>, root: &Path| {
             let place = place.clone().map(canonical_or_self);
             place.is_some_and(|place| place == root)
         };
-        let roots = self.roots(project_std);
+        let roots = self.roots();
         files.into_iter().find_map(|file| {
             let root = roots.iter().find(|root| file.starts_with(root))?;
             let mut known = STD_FILES.iter();
             let own = known.find(|(name, _)| root.join(name) == file);
             let is_shared = is(&self.shared, root);
-            let is_whole = is_shared || is(&self.configured, root) || is(&self.source, root);
             let help = if is_shared {
                 RUN_SETUP
             } else if is(&self.configured, root) {
                 "`AIC_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
-            } else if is(&self.source, root) {
-                "build the compiler again, because the `std/` in its source folder has changed"
-            } else if own.is_none() {
-                // A module that the project adds to `std`.
-                return None;
             } else {
-                "this folder replaces modules of the standard library: remove it when the project does not need modules of its own there"
+                "build the compiler again, because the `std/` in its source folder has changed"
             };
             let is_own = own.is_some_and(|(_, text)| {
                 fs::read(file).is_ok_and(|found| found == text.as_bytes())
             });
             (!is_own).then(|| OtherStd {
-                message: match is_whole {
-                    true => other_version(root),
-                    false => not_of_this_compiler(root),
-                },
+                message: other_version(root),
                 help,
                 is_error: is_shared,
             })
@@ -163,16 +153,10 @@ pub struct OtherStd {
 
 const RUN_SETUP: &str = "run `aic setup` to install the standard library of this compiler";
 
-fn not_of_this_compiler(root: &Path) -> String {
-    let root = crate::machine_paths::normalize_separators_path(root);
-    format!("the standard library in '{root}' does not belong to this compiler")
-}
-
-/// The same for a folder with a whole `std`.
 fn other_version(root: &Path) -> String {
     format!(
-        "{}: it is version {}, and aic {} was built with version {}",
-        not_of_this_compiler(root),
+        "the standard library in '{}' does not belong to this compiler: it is version {}, and aic {} was built with version {}",
+        crate::machine_paths::normalize_separators_path(root),
         version_in(root),
         env!("CARGO_PKG_VERSION"),
         own_version()
@@ -277,30 +261,26 @@ fn shared_std_root() -> Option<PathBuf> {
     })
 }
 
-/// The folders that can have modules of `std` for a project. `project_std` is
-/// the one of the project itself.
-pub fn std_import_roots(project_std: &Path) -> Vec<PathBuf> {
-    Places::of_this_compiler().roots(project_std)
+/// The folders with the modules of `std`.
+pub fn std_import_roots() -> Vec<PathBuf> {
+    Places::of_this_compiler().roots()
 }
 
 /// The file `name` of `std`. An installed compiler writes the shared `std` when
-/// it is missing.
-pub fn std_file(project_std: &Path, name: &str) -> anyhow::Result<Option<PathBuf>> {
-    Places::of_this_compiler().file(project_std, name)
+/// it is missing. `exists` says whether a file is there, also when only an editor
+/// has it.
+pub fn std_file(name: &str, exists: impl Fn(&Path) -> bool) -> anyhow::Result<Option<PathBuf>> {
+    Places::of_this_compiler().file(name, exists)
 }
 
-/// The std that a program without an own `std/` uses.
+/// The std that programs use.
 pub fn default_std_root_for_tools() -> anyhow::Result<PathBuf> {
     Places::of_this_compiler().for_tools()
 }
 
-/// The first `std` with one of `files` that this compiler was not built with. A
-/// project can add modules to `std`, so only the ones that it replaces count.
-pub fn other_std<'f>(
-    project_std: &Path,
-    files: impl IntoIterator<Item = &'f Path>,
-) -> Option<OtherStd> {
-    Places::of_this_compiler().other_std(project_std, files)
+/// The first `std` with one of `files` that this compiler was not built with.
+pub fn other_std<'f>(files: impl IntoIterator<Item = &'f Path>) -> Option<OtherStd> {
+    Places::of_this_compiler().other_std(files)
 }
 
 /// Writes the std of this compiler to `std_root_override`, or to the place where
@@ -471,24 +451,21 @@ mod tests {
     #[test]
     fn an_import_looks_in_the_places_in_their_order() {
         let folder = tempdir().expect("tempdir");
-        let [configured, project, source, shared] =
-            ["configured", "project", "source", "shared"].map(|it| std_with(&folder, it, ""));
+        let [configured, source, shared] =
+            ["configured", "source", "shared"].map(|it| std_with(&folder, it, ""));
         let mut places = Places {
             configured: Some(configured.clone()),
             shared: Some(shared.clone()),
             ..Places::default()
         };
-        let roots = places.roots(&project);
-        assert_eq!(roots, [configured.clone(), project.clone(), shared.clone()]);
-        let file = places.file(&project, "io.aic").expect("file");
+        assert_eq!(places.roots(), [configured.clone(), shared.clone()]);
+        let file = places.file("io.aic", Path::exists).expect("file");
         assert_eq!(file, Some(configured.join("io.aic")));
         assert_eq!(places.for_tools().expect("std"), configured);
 
         places.configured = None;
-        let file = places.file(&project, "io.aic").expect("file");
-        assert_eq!(file, Some(project.join("io.aic")));
-        let file = places.file(&folder.path().join("none"), "io.aic");
-        assert_eq!(file.expect("file"), Some(shared.join("io.aic")));
+        let file = places.file("io.aic", Path::exists).expect("file");
+        assert_eq!(file, Some(shared.join("io.aic")));
         // The tools take no `std` that is not the one of the compiler.
         let error = places.for_tools().expect_err("another std").to_string();
         assert!(error.contains("run `aic setup`"), "{error}");
@@ -497,14 +474,19 @@ mod tests {
         let of_build = Places::besides_configured(Some(source.clone()), Some(shared));
         assert_eq!(of_build.shared, None);
         assert_eq!(of_build.source, Some(source.clone()));
-        let places = Places {
+        let mut places = Places {
             source: Some(source.clone()),
             ..Places::default()
         };
-        assert_eq!(places.roots(&project), [project, source.clone()]);
+        assert_eq!(places.roots(), std::slice::from_ref(&source));
         assert_eq!(places.for_tools().expect("std"), source);
+        // A file that only an editor has.
+        let new = source.join("new.aic");
+        let file = places.file("new.aic", |file| file == new).expect("file");
+        assert_eq!(file, Some(new));
         // Two places can be one folder.
-        assert_eq!(places.roots(&source), [source]);
+        places.configured = Some(source.clone());
+        assert_eq!(places.roots(), [source]);
     }
 
     /// This program is in the build folder, so it uses the `std` of the source.
@@ -520,17 +502,19 @@ mod tests {
     fn a_missing_shared_std_gets_written() {
         let folder = tempdir().expect("tempdir");
         let shared = folder.path().join("home/toolchains/1/std");
-        let project = folder.path().join("project/std");
         let places = Places {
             shared: Some(shared.clone()),
             ..Places::default()
         };
         // A module that no `std` has is no reason to write one.
-        let file = places.file(&project, "nothing.aic").expect("file");
+        let file = places.file("nothing.aic", Path::exists).expect("file");
         assert_eq!(file, None);
         assert!(!shared.exists());
 
-        let file = places.file(&project, "io.aic").expect("file").expect("io");
+        let file = places
+            .file("io.aic", Path::exists)
+            .expect("file")
+            .expect("io");
         assert_eq!(fs::read_to_string(&file).expect("read"), own_text("io.aic"));
         assert!(fs::metadata(&file).expect("file").permissions().readonly());
         let files = fs::read_dir(&shared).expect("std").count();
@@ -558,13 +542,12 @@ mod tests {
     fn an_older_shared_std_stays_and_the_error_names_it() {
         let folder = tempdir().expect("tempdir");
         let shared = std_with(&folder, "shared", "");
-        let project = folder.path().join("project/std");
         let places = Places {
             shared: Some(shared.clone()),
             ..Places::default()
         };
         // It has no `math.aic`.
-        let error = places.file(&project, "math.aic").expect_err("no file");
+        let error = places.file("math.aic", Path::exists).expect_err("no file");
         let error = error.to_string();
         assert!(
             error.contains("does not belong to this compiler"),
@@ -579,9 +562,8 @@ mod tests {
         let folder = tempdir().expect("tempdir");
         let shared = std_with(&folder, "shared", "");
         let source = folder.path().join("checkout/std");
-        let project = folder.path().join("project/std");
         let places = Places::besides_configured(Some(source.clone()), Some(shared.clone()));
-        let of_import = places.file(&project, "io.aic").expect_err("no std");
+        let of_import = places.file("io.aic", Path::exists).expect_err("no std");
         for error in [of_import, places.for_tools().expect_err("no std")] {
             let error = error.to_string();
             let folder = source.to_string_lossy();
@@ -595,18 +577,21 @@ mod tests {
             }
         }
         // A module that no `std` has, and a `std` that somebody named.
-        assert_eq!(places.file(&project, "nothing.aic").expect("no file"), None);
+        assert_eq!(
+            places.file("nothing.aic", Path::exists).expect("no file"),
+            None
+        );
         let named = Places {
             configured: Some(shared.clone()),
             ..places
         };
-        let file = named.file(&project, "io.aic").expect("file");
+        let file = named.file("io.aic", Path::exists).expect("file");
         assert_eq!(file, Some(shared.join("io.aic")));
         assert_eq!(named.for_tools().expect("std"), shared);
 
         // An installed compiler does not need the folder.
         let installed = Places::besides_configured(None, Some(shared.clone()));
-        let file = installed.file(&project, "io.aic").expect("file");
+        let file = installed.file("io.aic", Path::exists).expect("file");
         assert_eq!(file, Some(shared.join("io.aic")));
     }
 
@@ -648,7 +633,7 @@ mod tests {
             shared: Some(file.join("std")),
             ..Places::default()
         };
-        let error = places.file(folder.path(), "io.aic").expect_err("no folder");
+        let error = places.file("io.aic", Path::exists).expect_err("no folder");
         let error = format!("{error:#}");
         assert!(
             error.contains("cannot write the standard library"),
@@ -662,16 +647,14 @@ mod tests {
         let folder = tempdir().expect("tempdir");
         let [old, own] = ["old", "own"].map(|it| std_with(&folder, it, "// Old.\n"));
         fs::write(own.join("io.aic"), own_text("io.aic")).expect("write io");
-        let project = folder.path().join("project/std");
-        let help = |places: Places, project: &Path, file: &Path| {
-            let found = places.other_std(project, [file]);
+        let help = |places: Places, file: &Path| {
+            let found = places.other_std([file]);
             found.map(|it| {
                 let message = "does not belong to this compiler";
                 assert!(it.message.contains(message), "{}", it.message);
                 // Only the shared `std` comes without a decision of somebody.
                 assert_eq!(it.is_error, it.help.contains("aic setup"));
-                let has_versions = it.message.contains(&own_version());
-                assert_eq!(has_versions, !it.help.contains("replaces modules"));
+                assert!(it.message.contains(&own_version()), "{}", it.message);
                 it.help
             })
         };
@@ -694,24 +677,17 @@ mod tests {
             (source(&old), "build the compiler again"),
             (shared(&old), "aic setup"),
         ] {
-            let found = help(places.clone(), &project, &io).expect("a message");
+            let found = help(places.clone(), &io).expect("a message");
             assert!(found.contains(expected), "{found}");
             // A module that the compiler does not know is of another one too.
             let new = old.join("new.aic");
-            assert_eq!(help(places, &project, &new), Some(found));
+            assert_eq!(help(places, &new), Some(found));
         }
         for places in [configured(&own), source(&own), shared(&own)] {
-            assert_eq!(help(places, &project, &own.join("io.aic")), None);
+            assert_eq!(help(places.clone(), &own.join("io.aic")), None);
+            // A file of the project is no file of `std`.
+            assert_eq!(help(places, &folder.path().join("main.aic")), None);
         }
-
-        // A project can add modules, but not replace one without a message.
-        let none = Places::default;
-        let found = help(none(), &old, &io).expect("a message");
-        assert!(found.contains("replaces modules"), "{found}");
-        assert_eq!(help(none(), &old, &old.join("new.aic")), None);
-        assert_eq!(help(none(), &own, &own.join("io.aic")), None);
-        // A file of the project is no file of `std`.
-        assert_eq!(help(none(), &old, &folder.path().join("main.aic")), None);
     }
 
     #[test]

@@ -52,8 +52,9 @@ With a policy that denies nothing, such as `profiles/dev.json`, such a program r
 The checks are inside the program. The operating system does not know the permissions. It enforces only `limits`, and only on Linux.
 
 - **Other programs.** With `proc`, the program can start a shell or a program such as `rm` or `curl`, and they know no policy. Set `proc` to `false` for code that you do not trust.
-- **A `std/` folder in the project.** Its modules count as a part of `std`. They can use the private parts of `std`, and with them any address in memory. Do not run a project that you do not trust when it has such a folder.
 - **A program that `aic build` made.** Only `aic run` looks for C code. A program that you start yourself with `AIC_SANDBOX_*` variables has the checks of the runtime and nothing more.
+
+A project cannot get around the checks with a module of its own in `std`. The private parts of `std` can reach any address in memory, so only the standard library of the compiler has them. A module `std.*` in a folder of the project, or of a package, is the error `E1314`. The variable `AIC_STD_ROOT` chooses another standard library: set it only to a folder that you trust.
 
 For hostile code, use a container or a virtual machine too.
 
