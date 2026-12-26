@@ -1,17 +1,18 @@
-/// The `std.iterator` module provides standard-library iterator APIs.
+/// Iterators: what a `for` loop goes through, and functions such as `map` and `filter` that work
+/// with one item after the other.
+///
+/// `iter()` of a collection makes a lazy iterator. `map`, `filter`, `take` and the others put a
+/// step in front of it and do no work yet. `collect()` or a `for` loop asks for the items, and each
+/// one goes through all steps before the next one starts.
+///
+/// The closures cannot have effects. For a step that prints or reads a file, use a `for` loop.
 ///
 /// ## Example
 /// ```aic
-/// import std.iterator;
 /// import std.vec;
-///
-/// fn demo() -> Int {
-///     let mut v: Vec[Int] = vec.new_vec();
-///     v = vec.push(v, 1);
-///     v = vec.push(v, 2);
-///     let out = v.iter().map(|x| x * 10).collect();
-///     if out.len == 2 { 1 } else { 0 }
-/// }
+/// let numbers = [1, 2, 3, 4, 5, 6];
+/// let result = numbers.iter().filter(|n: Int| -> Bool { n % 2 == 0 }).map(|n: Int| -> Int { n * n }).collect();
+/// assert(result == [4, 16, 36]);
 /// ```
 module std.iterator;
 
@@ -21,137 +22,80 @@ import std.option;
 import std.set;
 import std.vec;
 
-/// `IterStep` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `IterStep` through `std.iterator` APIs.
-/// ```
+/// One step of an iterator: the next item, or `None` at the end, and the iterator for the items
+/// after it.
 struct IterStep[T, S] {
     item: Option[T],
     iter: S,
 }
 
-/// `LazyIter` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `LazyIter` through `std.iterator` APIs.
-/// ```
+/// An iterator that calculates its items when somebody asks for them. `next_fn` gets the state and
+/// returns the next item and the next state. `iter()` of a collection or `from_state` makes one.
 struct LazyIter[T, S] {
     state: S,
     next_fn: Fn(S) -> IterStep[T, S],
 }
 
-/// `EnumeratedValue` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `EnumeratedValue` through `std.iterator` APIs.
-/// ```
+/// An item and its place, counted from 0. It comes from `enumerate`.
 struct EnumeratedValue[T] {
     index: Int,
     value: T,
 }
 
-/// `ZipPair` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ZipPair` through `std.iterator` APIs.
-/// ```
+/// An item from each of two iterators. It comes from `zip`.
 struct ZipPair[T, U] {
     left: T,
     right: U,
 }
 
-/// `MapState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `MapState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `map` returns.
 struct MapState[T, U, S] {
     base: LazyIter[T, S],
     mapper: Fn(T) -> U,
 }
 
-/// `FilterState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `FilterState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `filter` returns.
 struct FilterState[T, S] {
     base: LazyIter[T, S],
     predicate: Fn(T) -> Bool,
 }
 
-/// `TakeState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TakeState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `take` returns: how many items may still come.
 struct TakeState[T, S] {
     base: LazyIter[T, S],
     remaining: Int,
 }
 
-/// `SkipState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `SkipState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `skip` returns: how many items are still to leave out.
 struct SkipState[T, S] {
     base: LazyIter[T, S],
     remaining: Int,
 }
 
-/// `EnumerateState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `EnumerateState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `enumerate` returns: the place of the next item.
 struct EnumerateState[T, S] {
     base: LazyIter[T, S],
     index: Int,
 }
 
-/// `ZipState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ZipState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `zip` returns.
 struct ZipState[T, U, LS, RS] {
     left: LazyIter[T, LS],
     right: LazyIter[U, RS],
 }
 
-/// `ChainState` is a `struct` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ChainState` through `std.iterator` APIs.
-/// ```
+/// The state of the iterator that `chain` returns, and whether it is still in the first part.
 struct ChainState[T, LS, RS] {
     left: LazyIter[T, LS],
     right: LazyIter[T, RS],
     in_left: Bool,
 }
 
-/// `Iterator` is a type that a `for` loop can step through. A value of the type says
-/// what comes next.
+/// A type that a `for` loop can step through. A value of the type says what comes next.
 ///
 /// ## Example
 /// ```aic
-/// import std.iterator;
-///
 /// struct Countdown { from: Int }
-///
 /// impl Iterator[Countdown] {
 ///     type Item = Int;
 ///     fn next(self: Countdown) -> IterStep[Int, Countdown] {
@@ -162,64 +106,46 @@ struct ChainState[T, LS, RS] {
 ///         }
 ///     }
 /// }
-///
 /// fn sum[I: Iterator[Item = Int]](numbers: I) -> Int {
 ///     let mut total = 0;
 ///     for number in numbers { total += number; }
 ///     total
 /// }
-///
-/// fn demo() -> Int { sum(Countdown { from: 3 }) }
+/// assert_eq(sum(Countdown { from: 3 }), 6);
 /// ```
 trait Iterator[State] {
     /// The type of the items.
     type Item;
 
-    /// `next` returns the next item, or `None` at the end, and the iterator for the
-    /// items after it.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     ///
     /// ## Example
     /// ```aic
-    /// import std.iterator;
-    /// import std.option;
     /// import std.vec;
-    ///
     /// fn first[I: Iterator](items: I) -> Option[I::Item] { items.next().item }
-    ///
-    /// fn demo() -> Int { first([4, 5]).unwrap_or(0) }
+    /// assert_eq(first([4, 5]).unwrap_or(0), 4);
     /// ```
-    ///
-    /// ## Effects
-    /// None.
-    ///
-    /// ## Errors
-    /// None. The end is an item `None`.
     fn next(self: State) -> IterStep[Self::Item, State];
 }
 
-/// `Iterable` is a collection that can make an iterator over its items. A `for` loop
-/// over the collection calls `iter`, and the adapters such as `map` start with it.
+/// A collection that can make an iterator over its items. A `for` loop over the collection calls
+/// `iter`, and the functions such as `map` start with it.
 ///
 /// ## Example
 /// ```aic
-/// import std.iterator;
 /// import std.vec;
-///
 /// struct Team { names: Vec[String] }
-///
 /// impl Iterable[Team] {
 ///     type Item = String;
 ///     type State = Vec[String];
 ///     fn iter(self: Team) -> LazyIter[String, Vec[String]] { self.names.iter() }
 /// }
-///
 /// fn count[C: Iterable](items: C) -> Int {
 ///     let mut found = 0;
 ///     for _ in items { found += 1; }
 ///     found
 /// }
-///
-/// fn demo() -> Int { count(Team { names: ["Ada", "Lin"] }) }
+/// assert_eq(count(Team { names: ["Ada", "Lin"] }), 2);
 /// ```
 trait Iterable[Collection] {
     /// The type of the items.
@@ -228,158 +154,117 @@ trait Iterable[Collection] {
     /// The type of the state in the iterator, which is often the collection.
     type State;
 
-    /// `iter` returns an iterator over the items.
+    /// An iterator over the items.
     ///
     /// ## Example
     /// ```aic
-    /// import std.iterator;
     /// import std.vec;
-    ///
     /// fn all[C: Iterable](items: C) -> Vec[C::Item] { items.iter().collect() }
-    ///
-    /// fn demo() -> Int { all([4, 5]).len }
+    /// assert(all([4, 5]) == [4, 5]);
     /// ```
-    ///
-    /// ## Effects
-    /// None.
-    ///
-    /// ## Errors
-    /// None.
     fn iter(self: Collection) -> LazyIter[Self::Item, Self::State];
 }
 
-/// `LazyIterOps` is a `trait` in `std.iterator`.
-///
-/// ## Example
-/// ```aic
-/// // Use `LazyIterOps` through `std.iterator` APIs.
-/// ```
+/// What a program can do with a lazy iterator. `LazyIter` is the only type that has the trait.
 trait LazyIterOps[IterType, Item, State] {
-    /// `collect` in `std.iterator`.
+    /// All items as a `Vec`. This is where the work is done. An iterator without an end never
+    /// returns: put a `take` in front.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `collect` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2, 3].iter().skip(1).collect() == [2, 3]);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn collect(self: IterType) -> Vec[Item];
 
-    /// `map` in `std.iterator`.
+    /// Each item changed by `mapper`.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `map` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2].iter().map(|n: Int| -> Int { n * 10 }).collect() == [10, 20]);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn map[U](self: IterType, mapper: Fn(Item) -> U) -> LazyIter[U, MapState[Item, U, State]];
 
-    /// `filter` in `std.iterator`.
+    /// Only the items for which `predicate` is true.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `filter` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2, 3].iter().filter(|n: Int| -> Bool { n != 2 }).collect() == [1, 3]);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn filter(self: IterType, predicate: Fn(Item) -> Bool) -> LazyIter[Item, FilterState[Item, State]];
 
-    /// `take` in `std.iterator`.
+    /// At most the first `count` items. A negative count is 0. After the last one, it does not ask
+    /// for more.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `take` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2, 3].iter().take(2).collect() == [1, 2]);
+    /// assert([1].iter().take(5).collect() == [1]);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn take(self: IterType, count: Int) -> LazyIter[Item, TakeState[Item, State]];
 
-    /// `skip` in `std.iterator`.
+    /// The items after the first `count`. A negative count is 0. With fewer items than that,
+    /// nothing is left.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `skip` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2, 3].iter().skip(2).collect() == [3]);
+    /// assert_eq([1].iter().skip(5).collect().len, 0);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn skip(self: IterType, count: Int) -> LazyIter[Item, SkipState[Item, State]];
 
-    /// `enumerate` in `std.iterator`.
+    /// Each item with its place, counted from 0.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `enumerate` with module-specific arguments.
+    /// import std.vec;
+    /// for entry in ["a", "b"].iter().enumerate() {
+    ///     println_str(f"{entry.index}: {entry.value}");
+    /// }
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn enumerate(self: IterType) -> LazyIter[EnumeratedValue[Item], EnumerateState[Item, State]];
 
-    /// `zip` in `std.iterator`.
+    /// The items of two iterators in pairs. It ends with the shorter one.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `zip` with module-specific arguments.
+    /// import std.vec;
+    /// let pairs = ["a", "b", "c"].iter().zip([1, 2].iter()).collect();
+    /// assert_eq(pairs.len, 2);
+    /// assert_eq(pairs[1].left, "b");
+    /// assert_eq(pairs[1].right, 2);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn zip[U, RS](self: IterType, other: LazyIter[U, RS]) -> LazyIter[ZipPair[Item, U], ZipState[Item, U, State, RS]];
 
-    /// `chain` in `std.iterator`.
+    /// The items of this iterator, and then those of `other`.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.iterator` and call `chain` with module-specific arguments.
+    /// import std.vec;
+    /// assert([1, 2].iter().chain([3].iter()).collect() == [1, 2, 3]);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn chain[RS](self: IterType, other: LazyIter[Item, RS]) -> LazyIter[Item, ChainState[Item, State, RS]];
 }
 
-/// `from_state` in `std.iterator`.
+/// An iterator that begins with `state`. For each item, `next_fn` gets the state and returns the
+/// item and the next state, or `None` at the end.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `from_state` with module-specific arguments.
+/// import std.vec;
+/// let countdown = iterator.from_state(3, |left: Int| -> IterStep[Int, Int] {
+///     if left <= 0 {
+///         IterStep { item: None, iter: left }
+///     } else {
+///         IterStep { item: Some(left), iter: left - 1 }
+///     }
+/// });
+/// assert(countdown.collect() == [3, 2, 1]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn from_state[T, S](state: S, next_fn: Fn(S) -> IterStep[T, S]) -> LazyIter[T, S] {
     LazyIter {
         state: state,
@@ -387,18 +272,15 @@ fn from_state[T, S](state: S, next_fn: Fn(S) -> IterStep[T, S]) -> LazyIter[T, S
     }
 }
 
-/// `vec_next` in `std.iterator`.
+/// The first item of a `Vec` and the items after it. It is `next` of a `Vec`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `vec_next` with module-specific arguments.
+/// import std.vec;
+/// let step = iterator.vec_next([4, 5]);
+/// assert_eq(step.item.unwrap_or(0), 4);
+/// assert(step.iter == [5]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]] {
     let (item, rest) = aic_vec_take_intrinsic(values, 0);
     IterStep {
@@ -407,18 +289,20 @@ fn vec_next[T](values: Vec[T]) -> IterStep[T, Vec[T]] {
     }
 }
 
-/// `map_next` in `std.iterator`.
+/// The first entry of a `Map`, in the order of `map.keys`, and the map without it. It is `next` of
+/// a `Map`. Each call goes through all entries, so for a large map, use `map.entries`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `map_next` with module-specific arguments.
+/// import std.map;
+/// let mut ages: Map[String, Int] = map.new_map();
+/// ages = map.insert(ages, "Lin", 41);
+/// ages = map.insert(ages, "Ada", 36);
+/// let step = iterator.map_next(ages);
+/// let Some(entry) = step.item else { panic("no entry") };
+/// assert_eq(entry.key, "Ada");
+/// assert_eq(map.size(step.iter), 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
     let entries = aic_map_entries_intrinsic(values);
     match aic_vec_get_intrinsic(entries, 0) {
@@ -433,18 +317,17 @@ fn map_next[K, V](values: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
     }
 }
 
-/// `set_next` in `std.iterator`.
+/// The first item of a `Set`, in the order of `set.to_vec`, and the set without it. It is `next` of
+/// a `Set`. Each call goes through all items, so for a large set, use `set.to_vec`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `set_next` with module-specific arguments.
+/// import std.set;
+/// let mut numbers: Set[Int] = set.new_set();
+/// numbers = set.add(numbers, 7);
+/// let step = iterator.set_next(numbers);
+/// assert_eq(step.item.unwrap_or(0), 7);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn set_next[T](values: Set[T]) -> IterStep[T, Set[T]] {
     let items = aic_map_keys_intrinsic(values.items);
     match aic_vec_get_intrinsic(items, 0) {
@@ -461,18 +344,15 @@ fn set_next[T](values: Set[T]) -> IterStep[T, Set[T]] {
     }
 }
 
-/// `deque_next` in `std.iterator`.
+/// The first item of a `Deque` and the items after it. It is `next` of a `Deque`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `deque_next` with module-specific arguments.
+/// import std.deque;
+/// let queue = deque.push_back(deque.new_deque(), 7);
+/// let step = iterator.deque_next(queue);
+/// assert_eq(step.item.unwrap_or(0), 7);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn deque_next[T](values: Deque[T]) -> IterStep[T, Deque[T]] {
     let (item, next_values) = pop_front(values);
     IterStep {
@@ -481,18 +361,15 @@ fn deque_next[T](values: Deque[T]) -> IterStep[T, Deque[T]] {
     }
 }
 
-/// `lazy_next` in `std.iterator`.
+/// The next item of a lazy iterator and the iterator for the items after it. It is `next` of a
+/// `LazyIter`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `lazy_next` with module-specific arguments.
+/// import std.vec;
+/// let step = iterator.lazy_next([1, 2].iter().map(|n: Int| -> Int { n * 10 }));
+/// assert_eq(step.item.unwrap_or(0), 10);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn lazy_next[T, S](iter: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
     let step_fn = iter.next_fn;
     let step = step_fn(iter.state);
@@ -505,18 +382,14 @@ fn lazy_next[T, S](iter: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
     }
 }
 
-/// `map_state_next` in `std.iterator`.
+/// The next step of the iterator that `map` returns.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `map_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = MapState { base: [1, 2].iter(), mapper: |n: Int| -> Int { n * 10 } };
+/// assert_eq(iterator.map_state_next(state).item.unwrap_or(0), 10);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn map_state_next[T, U, S](state: MapState[T, U, S]) -> IterStep[U, MapState[T, U, S]] {
     let step = lazy_next(state.base);
     let mapper = state.mapper;
@@ -538,18 +411,15 @@ fn map_state_next[T, U, S](state: MapState[T, U, S]) -> IterStep[U, MapState[T, 
     }
 }
 
-/// `filter_state_next` in `std.iterator`.
+/// The next step of the iterator that `filter` returns. It asks for items until `predicate` is true
+/// for one.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `filter_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = FilterState { base: [1, 2].iter(), predicate: |n: Int| -> Bool { n > 1 } };
+/// assert_eq(iterator.filter_state_next(state).item.unwrap_or(0), 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn filter_state_next[T, S](state: FilterState[T, S]) -> IterStep[T, FilterState[T, S]] {
     let predicate = state.predicate;
     let mut current = state.base;
@@ -581,18 +451,14 @@ fn filter_state_next[T, S](state: FilterState[T, S]) -> IterStep[T, FilterState[
     }
 }
 
-/// `take_state_next` in `std.iterator`.
+/// The next step of the iterator that `take` returns.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `take_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = TakeState { base: [1, 2].iter(), remaining: 0 };
+/// assert(iterator.take_state_next(state).item.is_none());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn take_state_next[T, S](state: TakeState[T, S]) -> IterStep[T, TakeState[T, S]] {
     if state.remaining <= 0 {
         IterStep {
@@ -623,18 +489,14 @@ fn take_state_next[T, S](state: TakeState[T, S]) -> IterStep[T, TakeState[T, S]]
     }
 }
 
-/// `skip_state_next` in `std.iterator`.
+/// The next step of the iterator that `skip` returns. The first step leaves out the items.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `skip_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = SkipState { base: [1, 2].iter(), remaining: 1 };
+/// assert_eq(iterator.skip_state_next(state).item.unwrap_or(0), 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]] {
     let mut current = state.base;
     let mut remaining = state.remaining;
@@ -654,18 +516,15 @@ fn skip_state_next[T, S](state: SkipState[T, S]) -> IterStep[T, SkipState[T, S]]
     }
 }
 
-/// `enumerate_state_next` in `std.iterator`.
+/// The next step of the iterator that `enumerate` returns.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `enumerate_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = EnumerateState { base: ["a"].iter(), index: 5 };
+/// let Some(entry) = iterator.enumerate_state_next(state).item else { panic("no item") };
+/// assert_eq(entry.index, 5);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn enumerate_state_next[T, S](state: EnumerateState[T, S]) -> IterStep[EnumeratedValue[T], EnumerateState[T, S]] {
     let step = lazy_next(state.base);
     match step.item {
@@ -689,18 +548,15 @@ fn enumerate_state_next[T, S](state: EnumerateState[T, S]) -> IterStep[Enumerate
     }
 }
 
-/// `zip_state_next` in `std.iterator`.
+/// The next step of the iterator that `zip` returns.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `zip_state_next` with module-specific arguments.
+/// import std.vec;
+/// let state = ZipState { left: ["a"].iter(), right: [1].iter() };
+/// let Some(pair) = iterator.zip_state_next(state).item else { panic("no item") };
+/// assert_eq(pair.right, 1);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn zip_state_next[T, U, LS, RS](state: ZipState[T, U, LS, RS]) -> IterStep[ZipPair[T, U], ZipState[T, U, LS, RS]] {
     let left_step = lazy_next(state.left);
     let right_step = lazy_next(state.right);
@@ -734,18 +590,15 @@ fn zip_state_next[T, U, LS, RS](state: ZipState[T, U, LS, RS]) -> IterStep[ZipPa
     }
 }
 
-/// `chain_state_next` in `std.iterator`.
+/// The next step of the iterator that `chain` returns.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.iterator` and call `chain_state_next` with module-specific arguments.
+/// import std.vec;
+/// let empty: Vec[Int] = [];
+/// let state = ChainState { left: empty.iter(), right: [3].iter(), in_left: true };
+/// assert_eq(iterator.chain_state_next(state).item.unwrap_or(0), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, ChainState[T, LS, RS]] {
     if state.in_left {
         let left_step = lazy_next(state.left);
@@ -791,18 +644,7 @@ fn chain_state_next[T, LS, RS](state: ChainState[T, LS, RS]) -> IterStep[T, Chai
 impl[T] Iterator[Vec[T]] {
     type Item = T;
 
-    /// `next` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     fn next(self: Vec[T]) -> IterStep[T, Vec[T]] {
         vec_next(self)
     }
@@ -811,18 +653,7 @@ impl[T] Iterator[Vec[T]] {
 impl[K, V] Iterator[Map[K, V]] {
     type Item = MapEntry[K, V];
 
-    /// `next` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     fn next(self: Map[K, V]) -> IterStep[MapEntry[K, V], Map[K, V]] {
         map_next(self)
     }
@@ -831,18 +662,7 @@ impl[K, V] Iterator[Map[K, V]] {
 impl[T] Iterator[Set[T]] {
     type Item = T;
 
-    /// `next` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     fn next(self: Set[T]) -> IterStep[T, Set[T]] {
         set_next(self)
     }
@@ -851,18 +671,7 @@ impl[T] Iterator[Set[T]] {
 impl[T] Iterator[Deque[T]] {
     type Item = T;
 
-    /// `next` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     fn next(self: Deque[T]) -> IterStep[T, Deque[T]] {
         deque_next(self)
     }
@@ -871,18 +680,7 @@ impl[T] Iterator[Deque[T]] {
 impl[T, S] Iterator[LazyIter[T, S]] {
     type Item = T;
 
-    /// `next` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `next` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The next item, or `None` at the end, and the iterator for the items after it.
     fn next(self: LazyIter[T, S]) -> IterStep[T, LazyIter[T, S]] {
         // Like `lazy_next(self)`, which would get a copy of the whole iterator:
         // a closure is not handed over at its last use. The state is, so a
@@ -903,18 +701,7 @@ impl[T] Iterable[Vec[T]] {
     type Item = T;
     type State = Vec[T];
 
-    /// `iter` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `iter` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// An iterator over the items.
     fn iter(self: Vec[T]) -> LazyIter[T, Vec[T]] {
         LazyIter {
             state: self,
@@ -929,18 +716,7 @@ impl[K, V] Iterable[Map[K, V]] {
     type Item = MapEntry[K, V];
     type State = Map[K, V];
 
-    /// `iter` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `iter` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// An iterator over the items.
     fn iter(self: Map[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
         LazyIter {
             state: self,
@@ -955,18 +731,7 @@ impl[T] Iterable[Set[T]] {
     type Item = T;
     type State = Set[T];
 
-    /// `iter` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `iter` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// An iterator over the items.
     fn iter(self: Set[T]) -> LazyIter[T, Set[T]] {
         LazyIter {
             state: self,
@@ -981,18 +746,7 @@ impl[T] Iterable[Deque[T]] {
     type Item = T;
     type State = Deque[T];
 
-    /// `iter` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `iter` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// An iterator over the items.
     fn iter(self: Deque[T]) -> LazyIter[T, Deque[T]] {
         LazyIter {
             state: self,
@@ -1004,18 +758,8 @@ impl[T] Iterable[Deque[T]] {
 }
 
 impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
-    /// `collect` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `collect` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// All items as a `Vec`. This is where the work is done. An iterator without an end never
+    /// returns: put a `take` in front.
     fn collect(self: LazyIter[T, S]) -> Vec[T] {
         let mut out: Vec[T] = vec.new_vec();
         let mut current = self;
@@ -1036,18 +780,7 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         out
     }
 
-    /// `map` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `map` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// Each item changed by `mapper`.
     fn map[U](self: LazyIter[T, S], mapper: Fn(T) -> U) -> LazyIter[U, MapState[T, U, S]] {
         LazyIter {
             state: MapState {
@@ -1060,18 +793,7 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `filter` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `filter` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// Only the items for which `predicate` is true.
     fn filter(self: LazyIter[T, S], predicate: Fn(T) -> Bool) -> LazyIter[T, FilterState[T, S]] {
         LazyIter {
             state: FilterState {
@@ -1084,18 +806,8 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `take` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `take` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// At most the first `count` items. A negative count is 0. After the last one, it does not ask
+    /// for more.
     fn take(self: LazyIter[T, S], count: Int) -> LazyIter[T, TakeState[T, S]] {
         let normalized = if count < 0 { 0 } else { count };
         LazyIter {
@@ -1109,18 +821,8 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `skip` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `skip` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The items after the first `count`. A negative count is 0. With fewer items than that,
+    /// nothing is left.
     fn skip(self: LazyIter[T, S], count: Int) -> LazyIter[T, SkipState[T, S]] {
         let normalized = if count < 0 { 0 } else { count };
         LazyIter {
@@ -1134,18 +836,7 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `enumerate` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `enumerate` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// Each item with its place, counted from 0.
     fn enumerate(self: LazyIter[T, S]) -> LazyIter[EnumeratedValue[T], EnumerateState[T, S]] {
         LazyIter {
             state: EnumerateState {
@@ -1158,18 +849,7 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `zip` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `zip` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The items of two iterators in pairs. It ends with the shorter one.
     fn zip[U, RS](self: LazyIter[T, S], other: LazyIter[U, RS]) -> LazyIter[ZipPair[T, U], ZipState[T, U, S, RS]] {
         LazyIter {
             state: ZipState {
@@ -1182,18 +862,7 @@ impl[T, S] LazyIterOps[LazyIter[T, S], T, S] {
         }
     }
 
-    /// `chain` in `std.iterator`.
-    ///
-    /// ## Example
-    /// ```aic
-    /// // Import `std.iterator` and call `chain` with module-specific arguments.
-    /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
+    /// The items of this iterator, and then those of `other`.
     fn chain[RS](self: LazyIter[T, S], other: LazyIter[T, RS]) -> LazyIter[T, ChainState[T, S, RS]] {
         LazyIter {
             state: ChainState {

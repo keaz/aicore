@@ -5,7 +5,6 @@
   "concurrent": 681,
   "crypto": 106,
   "deque": 45,
-  "iterator": 176,
   "net": 496,
   "panic": 1,
   "path": 41,
@@ -14,6 +13,5 @@
   "range": 33,
   "regex": 55,
   "signal": 28,
-  "time": 71,
   "tls": 319
 }

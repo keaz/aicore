@@ -1,8 +1,18 @@
-/// The `std.time` module provides standard-library `time` APIs.
+/// Clocks, waiting, and dates of the Gregorian calendar.
+///
+/// There are two clocks. `now_ms` is the time of day: it is good for a date, but it can jump when
+/// somebody sets the clock. `monotonic_ms` only goes forward: use it to measure a time and for
+/// deadlines.
+///
+/// A `DateTime` is a date and a clock with its distance from UTC. `from_utc_millis` and
+/// `to_utc_millis` go from the milliseconds of `now_ms` to a `DateTime` and back. The functions
+/// that only calculate need no capability, so tests can use them with fixed times.
 ///
 /// ## Example
 /// ```aic
-/// import std.time;
+/// let start = time.from_utc_millis(1_767_225_600_000, 0);
+/// let later = time.add_days(start, 31);
+/// assert_eq(time.format_custom(later, "%d.%m.%Y").unwrap_or(""), "01.02.2026");
 /// ```
 module std.time;
 
@@ -10,33 +20,27 @@ import std.result;
 import std.string;
 import std.vec;
 
-/// `TimeError` is a `enum` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TimeError` through `std.time` APIs.
-/// ```
+/// Why a function of this module failed.
 enum TimeError {
-    /// `InvalidFormat` enum variant.
+    /// The text does not have the form of a time, or the pattern has an unknown `%` part.
     InvalidFormat,
-    /// `InvalidDate` enum variant.
+    /// There is no such day, for example the 30th of February, or the year is not from 0 to 9999.
     InvalidDate,
-    /// `InvalidTime` enum variant.
+    /// There is no such time of day, for example 24:00. A leap second (`23:59:60`) is one, too.
     InvalidTime,
-    /// `InvalidOffset` enum variant.
+    /// The distance from UTC is more than 14 hours, or its minutes are more than 59.
     InvalidOffset,
-    /// `InvalidInput` enum variant.
+    /// The text is empty, or a part of the `DateTime` is outside of its limits.
     InvalidInput,
-    /// `Internal` enum variant.
+    /// An error in the runtime. It is not expected.
     Internal,
 }
 
-/// `DateTime` is a `struct` in `std.time`.
+/// A date and a time of day at one place. `month` and `day` count from 1. `offset_minutes` is how
+/// far the clock of the place is ahead of UTC: 60 in Berlin in the winter, -300 in New York. The
+/// type does not know the rules of a place, so it does not know when the summer time begins.
 ///
-/// ## Example
-/// ```aic
-/// // Use `DateTime` through `std.time` APIs.
-/// ```
+/// A program can build one with any numbers. `valid_datetime` says whether they are a real time.
 struct DateTime {
     year: Int,
     month: Int,
@@ -48,191 +52,198 @@ struct DateTime {
     offset_minutes: Int,
 }
 
-/// `aic_time_now_ms_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_now_ms_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `now_ms`.
 intrinsic fn aic_time_now_ms_intrinsic() -> Int effects { time };
 
-/// `aic_time_monotonic_ms_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_monotonic_ms_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `monotonic_ms`, `own_deadline` and `own_time_left`.
 intrinsic fn aic_time_monotonic_ms_intrinsic() -> Int effects { time };
 
-/// `aic_time_sleep_ms_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_sleep_ms_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `sleep_ms` and `own_pause`.
 intrinsic fn aic_time_sleep_ms_intrinsic(ms: Int) -> () effects { time };
 
-/// `aic_time_parse_rfc3339_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_parse_rfc3339_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `parse_rfc3339`.
 intrinsic fn aic_time_parse_rfc3339_intrinsic(text: String) -> Result[DateTime, TimeError] effects { time };
 
-/// `aic_time_parse_iso8601_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_parse_iso8601_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `parse_iso8601`.
 intrinsic fn aic_time_parse_iso8601_intrinsic(text: String) -> Result[DateTime, TimeError] effects { time };
 
-/// `aic_time_format_rfc3339_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_format_rfc3339_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `format_rfc3339`.
 intrinsic fn aic_time_format_rfc3339_intrinsic(value: DateTime) -> Result[String, TimeError] effects { time };
 
-/// `aic_time_format_iso8601_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_format_iso8601_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `format_iso8601`.
 intrinsic fn aic_time_format_iso8601_intrinsic(value: DateTime) -> Result[String, TimeError] effects { time };
 
-/// `aic_time_string_replace_intrinsic` in `std.time`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.time` and call `aic_time_string_replace_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `str_replace`.
 intrinsic fn aic_time_string_replace_intrinsic(s: String, from: String, to: String) -> String;
 
-/// `str_replace` in `std.time`.
+/// The string with `to` in place of each `from`. Call `string.replace` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `str_replace` with module-specific arguments.
+/// assert_eq(time.str_replace("a.b", ".", "-"), "a-b");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn str_replace(s: String, from: String, to: String) -> String {
     aic_time_string_replace_intrinsic(s, from, to)
 }
 
-/// Current wall clock time in milliseconds since Unix epoch.
+/// The time of day: the milliseconds since 1970-01-01 00:00 UTC. It can go back when somebody sets
+/// the clock, so use `monotonic_ms` to measure a time.
+///
+/// ## Example
+/// ```aic
+/// let today = time.from_utc_millis(time.now_ms(), 0);
+/// assert(time.valid_datetime(today));
+/// ```
 fn now_ms() -> Int effects { time } capabilities { time } {
     aic_time_now_ms_intrinsic()
 }
 
-/// Deprecated compatibility function.
+/// The same as `now_ms`, for old programs. Call `now_ms` instead.
+///
+/// ## Example
+/// ```aic
+/// assert(time.now() <= time.now_ms());
+/// ```
 fn now() -> Int effects { time } capabilities { time } {
     now_ms()
 }
 
-/// Monotonic clock time in milliseconds.
+/// The milliseconds of a clock that only goes forward. Its start has no meaning, so only the
+/// difference of two of its times does. It can stand still while the computer sleeps.
+///
+/// ## Example
+/// ```aic
+/// let start = time.monotonic_ms();
+/// time.sleep_ms(5);
+/// assert(time.monotonic_ms() - start >= 4);
+/// ```
 fn monotonic_ms() -> Int effects { time } capabilities { time } {
     aic_time_monotonic_ms_intrinsic()
 }
 
-/// Sleep for at least a number of milliseconds.
+/// Stops this thread for at least `ms` milliseconds. With 0 or a negative number it returns at
+/// once.
+///
+/// ## Example
+/// ```aic
+/// time.sleep_ms(1);
+/// time.sleep_ms(-1);
+/// ```
 fn sleep_ms(ms: Int) -> () effects { time } capabilities { time } {
     aic_time_sleep_ms_intrinsic(ms)
 }
 
-/// Parse strict RFC3339 timestamp.
+/// Reads a time such as `2026-02-01T08:30:00Z` or `2026-02-01T08:30:00.25+01:00`. The seconds and
+/// the offset must be there, and the `T` and the `Z` are capital letters. After the seconds there
+/// can be one to three digits for a fraction.
+///
+/// `InvalidFormat` for another form, and `InvalidDate`, `InvalidTime` or `InvalidOffset` for a
+/// number that cannot be. An empty text is `InvalidInput`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(value) = time.parse_rfc3339("2026-02-01T08:30:00.25+01:00") else { panic("no time") };
+/// assert_eq(value.day, 1);
+/// assert_eq(value.millisecond, 250);
+/// assert_eq(value.offset_minutes, 60);
+/// assert(time.parse_rfc3339("2026-02-30T00:00:00Z").is_err());
+/// ```
 fn parse_rfc3339(text: String) -> Result[DateTime, TimeError] effects { time } {
     aic_time_parse_rfc3339_intrinsic(text)
 }
 
-/// Parse ISO8601 timestamp subset (date-only and timezone-optional forms accepted).
+/// Reads the forms of `parse_rfc3339` and these shorter ones: only a date, a space in the place of
+/// the `T`, no seconds, no offset, and an offset without its colon or minutes, such as `+0100` and
+/// `+01`. A missing time is midnight, and a missing offset is UTC. The errors are those of
+/// `parse_rfc3339`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(day) = time.parse_iso8601("2026-02-01") else { panic("no date") };
+/// assert_eq(day.hour, 0);
+/// let Ok(value) = time.parse_iso8601("2026-02-01 08:30+0530") else { panic("no time") };
+/// assert_eq(value.offset_minutes, 330);
+/// ```
 fn parse_iso8601(text: String) -> Result[DateTime, TimeError] effects { time } {
     aic_time_parse_iso8601_intrinsic(text)
 }
 
-/// Format deterministic RFC3339 string with millisecond precision.
+/// The time as `2026-02-01T08:30:00.000Z`, always with three digits for the milliseconds. For
+/// another offset than 0, the end is such as `+01:00`. `parse_rfc3339` reads it back.
+///
+/// `InvalidDate`, `InvalidTime` or `InvalidOffset` when a part of `value` cannot be. The year has
+/// to be from 0 to 9999.
+///
+/// ## Example
+/// ```aic
+/// let value = time.from_utc_millis(951_868_800_000, 0);
+/// assert_eq(time.format_rfc3339(value).unwrap_or(""), "2000-03-01T00:00:00.000Z");
+/// ```
 fn format_rfc3339(value: DateTime) -> Result[String, TimeError] effects { time } {
     aic_time_format_rfc3339_intrinsic(value)
 }
 
-/// Format deterministic ISO8601 string with explicit numeric timezone offset.
+/// The same as `format_rfc3339`, but UTC is `+00:00` and not `Z`. So each result has the same
+/// length.
+///
+/// ## Example
+/// ```aic
+/// let value = time.from_utc_millis(951_868_800_000, 0);
+/// assert_eq(time.format_iso8601(value).unwrap_or(""), "2000-03-01T00:00:00.000+00:00");
+/// ```
 fn format_iso8601(value: DateTime) -> Result[String, TimeError] effects { time } {
     aic_time_format_iso8601_intrinsic(value)
 }
 
-/// The time on the clock of `monotonic_ms` that is `timeout_ms` from now. A timeout below 0 is
-/// over at once, and one that is too long for the clock gives the last time that it can show.
+/// The time on the clock of `monotonic_ms` that is `timeout_ms` from now. A timeout below 0 is over
+/// at once, and one that is too long for the clock gives the last time that it can show.
+///
+/// ## Example
+/// ```aic
+/// let deadline = time.deadline_after_ms(1000);
+/// assert(!time.timeout_expired(deadline));
+/// assert(time.timeout_expired(time.deadline_after_ms(-1)));
+/// ```
 fn deadline_after_ms(timeout_ms: Int) -> Int effects { time } capabilities { time } {
     own_deadline(timeout_ms)
 }
 
-/// Return the remaining time until a monotonic deadline in milliseconds.
+/// The milliseconds until a deadline of `deadline_after_ms`, and 0 when it is over.
+///
+/// ## Example
+/// ```aic
+/// let left = time.remaining_ms(time.deadline_after_ms(1000));
+/// assert(left > 0 && left <= 1000);
+/// assert_eq(time.remaining_ms(time.monotonic_ms() - 5), 0);
+/// ```
 fn remaining_ms(deadline_ms: Int) -> Int effects { time } capabilities { time } {
     own_time_left(deadline_ms)
 }
 
-/// Return true when the deadline has passed.
+/// Whether a deadline of `deadline_after_ms` is over.
+///
+/// ## Example
+/// ```aic
+/// assert(time.timeout_expired(time.deadline_after_ms(0)));
+/// assert(!time.timeout_expired(time.deadline_after_ms(1000)));
+/// ```
 fn timeout_expired(deadline_ms: Int) -> Bool effects { time } capabilities { time } {
     monotonic_ms() >= deadline_ms
 }
 
-/// Sleep until a deadline, no-op if already expired.
+/// Stops this thread until a deadline of `deadline_after_ms`. When it is over already, the function
+/// returns at once. In a loop, each round begins at a fixed time, however long the work takes.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let mut next = time.monotonic_ms();
+/// for _ in [1, 2, 3] {
+///     next += 2;
+///     time.sleep_until(next);
+/// }
+/// assert(time.timeout_expired(next));
+/// ```
 fn sleep_until(deadline_ms: Int) -> () effects { time } capabilities { time } {
     sleep_ms(remaining_ms(deadline_ms));
     ()
@@ -278,35 +289,23 @@ fn abs_int(value: Int) -> Int requires value > -9_223_372_036_854_775_808 {
     }
 }
 
-/// `concat2` in `std.time`.
+/// The two texts, one after the other. Use `f"{left}{right}"` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `concat2` with module-specific arguments.
+/// assert_eq(time.concat2("a", "b"), "ab");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn concat2(left: String, right: String) -> String {
     let parts = append(vec_of(left), vec_of(right));
     format("{0}{1}", parts)
 }
 
-/// `concat3` in `std.time`.
+/// The three texts, one after the other. Use `f"{first}{second}{third}"` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `concat3` with module-specific arguments.
+/// assert_eq(time.concat3("a", "b", "c"), "abc");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn concat3(first: String, second: String, third: String) -> String {
     let first_two = append(vec_of(first), vec_of(second));
     let parts = append(first_two, vec_of(third));
@@ -348,18 +347,13 @@ fn pad_year(value: Int) -> String {
     }
 }
 
-/// `days_in_year` in `std.time`.
+/// 366 for a leap year, and 365 for all others.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `days_in_year` with module-specific arguments.
+/// assert_eq(time.days_in_year(2024), 366);
+/// assert_eq(time.days_in_year(2026), 365);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn days_in_year(year: Int) -> Int {
     if is_leap_year(year) {
         366
@@ -368,18 +362,15 @@ fn days_in_year(year: Int) -> Int {
     }
 }
 
-/// `days_in_month` in `std.time`.
+/// The number of days of a month, which counts from 1. It is 0 for a month that is not from 1 to
+/// 12.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `days_in_month` with module-specific arguments.
+/// assert_eq(time.days_in_month(2024, 2), 29);
+/// assert_eq(time.days_in_month(2026, 2), 28);
+/// assert_eq(time.days_in_month(2026, 13), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn days_in_month(year: Int, month: Int) -> Int {
     if month == 1 {
         31
@@ -432,18 +423,18 @@ fn days_in_month(year: Int, month: Int) -> Int {
     }
 }
 
-/// `valid_datetime` in `std.time`.
+/// Whether the numbers are a real time: a month from 1 to 12, a day that the month has, a time of
+/// day from 00:00:00.000 to 23:59:59.999, and an offset of at most 14 hours. Each year is fine. The
+/// functions that write a time as text also need a year from 0 to 9999, except `format_custom`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `valid_datetime` with module-specific arguments.
+/// let mut value = time.from_utc_millis(0, 0);
+/// assert(time.valid_datetime(value));
+/// value.month = 2;
+/// value.day = 30;
+/// assert(!time.valid_datetime(value));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn valid_datetime(value: DateTime) -> Bool {
     let month_ok = value.month >= 1 && value.month <= 12;
     let max_day = days_in_month(value.year, value.month);
@@ -602,7 +593,7 @@ fn to_utc_millis(value: DateTime) -> Int
 /// ## Example
 /// ```aic
 /// let value = time.from_utc_millis(0, 0);
-/// assert_eq(time.checked_utc_millis(value), Some(0));
+/// assert(time.checked_utc_millis(value) == Some(0));
 /// ```
 fn checked_utc_millis(value: DateTime) -> Option[Int] {
     if value.year < -300_000_000 || value.year > 300_000_000 {
@@ -696,7 +687,16 @@ fn add_hours(value: DateTime, hours: Int) -> DateTime
     date_time_at(utc_days, day_ms, value.offset_minutes)
 }
 
-/// Signed UTC difference in seconds (`a - b`), without the rest below one second.
+/// How many seconds `a` is after `b`, and a negative number when it is before. The offsets count,
+/// so it is the real time between the two. A rest below one second is left out.
+///
+/// ## Example
+/// ```aic
+/// let a = time.from_utc_millis(90_000, 60);
+/// let b = time.from_utc_millis(0, 0);
+/// assert_eq(time.diff_seconds(a, b), 90);
+/// assert_eq(time.diff_seconds(b, a), -90);
+/// ```
 fn diff_seconds(a: DateTime, b: DateTime) -> Int
     requires a.year >= -300_000_000 && a.year <= 300_000_000
     requires b.year >= -300_000_000 && b.year <= 300_000_000
@@ -709,7 +709,15 @@ fn diff_seconds(a: DateTime, b: DateTime) -> Int
     ((a_ms as Int128 - b_ms as Int128) / 1000).wrapping_to_int()
 }
 
-/// Signed UTC calendar-day difference (`a - b`).
+/// How many days the date of `a` is after the date of `b`, both in UTC. The time of day does not
+/// count: from 23:59 to 00:01 it is one day.
+///
+/// ## Example
+/// ```aic
+/// let evening = time.from_utc_millis(86_399_000, 0);
+/// let night = time.from_utc_millis(86_401_000, 0);
+/// assert_eq(time.diff_days(night, evening), 1);
+/// ```
 fn diff_days(a: DateTime, b: DateTime) -> Int
     requires a.year >= -300_000_000 && a.year <= 300_000_000
     requires b.year >= -300_000_000 && b.year <= 300_000_000
@@ -721,7 +729,14 @@ fn diff_days(a: DateTime, b: DateTime) -> Int
     floor_div(a_ms, 86400000) - floor_div(b_ms, 86400000)
 }
 
-/// Day-of-week for local calendar date (`0 = Monday`, `6 = Sunday`).
+/// The day of the week: 0 is Monday and 6 is Sunday. It is the date in `value`, without its offset.
+/// It is also 0 when `valid_datetime` is false, so check that first for numbers from outside.
+///
+/// ## Example
+/// ```aic
+/// let Ok(value) = time.parse_iso8601("2026-02-01") else { panic("no date") };
+/// assert_eq(time.day_of_week(value), 6);
+/// ```
 fn day_of_week(value: DateTime) -> Int {
     if valid_datetime(value) {
         // The calendar repeats after 400 years, and they have a whole number of weeks.
@@ -732,7 +747,15 @@ fn day_of_week(value: DateTime) -> Int {
     }
 }
 
-/// Gregorian leap-year check.
+/// Whether the year has a 29th of February: each fourth year, but of the years that end with 00
+/// only each fourth.
+///
+/// ## Example
+/// ```aic
+/// assert(time.is_leap_year(2024));
+/// assert(!time.is_leap_year(1900));
+/// assert(time.is_leap_year(2000));
+/// ```
 fn is_leap_year(year: Int) -> Bool {
     if year % 400 == 0 {
         true
@@ -745,18 +768,13 @@ fn is_leap_year(year: Int) -> Bool {
     }
 }
 
-/// `format_offset` in `std.time`.
+/// An offset as text, such as `+01:00`. Hours above 99 have more digits.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.time` and call `format_offset` with module-specific arguments.
+/// assert_eq(time.format_offset(60), "+01:00");
+/// assert_eq(time.format_offset(-330), "-05:30");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn format_offset(offset_minutes: Int) -> String {
     let sign = if offset_minutes < 0 {
         "-"
@@ -768,8 +786,27 @@ fn format_offset(offset_minutes: Int) -> String {
     concat3(concat2(sign, hours), ":", minutes)
 }
 
-/// Deterministic custom datetime formatting.
-/// Supported tokens: `%Y %m %d %H %M %S %L %z %%`
+/// The time in the form of `pattern`. These parts stand for something, and all other characters
+/// stay:
+///
+/// | Part | Result |
+/// |---|---|
+/// | `%Y` | the year, with at least four digits |
+/// | `%m`, `%d` | the month and the day, with two digits |
+/// | `%H`, `%M`, `%S` | the hour from 00 to 23, the minute and the second, with two digits |
+/// | `%L` | the milliseconds, with three digits |
+/// | `%z` | the offset, such as `+01:00` |
+/// | `%%` | a `%` |
+///
+/// `InvalidFormat` for another character after a `%`, and `InvalidInput` when `valid_datetime` is
+/// false. The names of months and days depend on a language, so there is no part for them.
+///
+/// ## Example
+/// ```aic
+/// let value = time.from_utc_millis(951_868_800_000, 60);
+/// assert_eq(time.format_custom(value, "%d/%m/%Y %H:%M").unwrap_or(""), "01/03/2000 01:00");
+/// assert(time.format_custom(value, "%B").is_err());
+/// ```
 fn format_custom(value: DateTime, pattern: String) -> Result[String, TimeError] {
     if valid_datetime(value) {
         let escaped = str_replace(pattern, "%%", "__AIC_PERCENT_ESC__");

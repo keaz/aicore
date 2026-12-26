@@ -280,6 +280,7 @@ finished_modules! {
     env
     fs
     io
+    iterator
     json
     map
     math
@@ -287,6 +288,7 @@ finished_modules! {
     result
     set
     string
+    time
     vec
 }
 
