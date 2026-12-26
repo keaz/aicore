@@ -24,6 +24,7 @@ examples/core/char_and_byte_ranges_invalid.aic E1228,E1311 # shows `for` ranges 
 examples/core/closure_capture_mutation_invalid.aic E1289 # shows the closure capture mutation error
 examples/core/const_evaluation_invalid.aic E1317 # shows const evaluation errors
 examples/core/constant_overflow_invalid.aic E1320 # shows literal arithmetic that always overflows
+examples/core/constant_patterns_invalid.aic E1245,E1251,E1290,E1309,E1394 # shows constants that are no pattern for the value
 examples/core/core_traits_invalid.aic E1204,E1228,E1291,E1355,E1356,E1357 # shows uses of types without the core trait that an operation needs
 examples/core/cost_promises_invalid.aic E1383,E1384 # shows places that copy or change a count of owners in functions marked `#[no_copy]` and `#[no_rc]`
 examples/core/derive_invalid.aic E1351,E1359,E1360 # shows `#[derive(..)]` for types that cannot have the trait by their parts
