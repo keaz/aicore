@@ -2591,10 +2591,10 @@ impl<'a> Generator<'a> {
                 self.gen_math_unary_float_call(name, "aic_rt_math_abs_float", args, span, fctx),
             ),
             "min" if self.sig_matches_shape(name, &["Int", "Int"], "Int") => {
-                Some(self.gen_math_binary_int_call(name, "aic_rt_math_min", args, span, fctx))
+                Some(self.gen_math_binary_int_call(name, "llvm.smin.i64", args, span, fctx))
             }
             "max" if self.sig_matches_shape(name, &["Int", "Int"], "Int") => {
-                Some(self.gen_math_binary_int_call(name, "aic_rt_math_max", args, span, fctx))
+                Some(self.gen_math_binary_int_call(name, "llvm.smax.i64", args, span, fctx))
             }
             "pow" if self.sig_matches_binary_float_to_float(name) => {
                 Some(self.gen_math_binary_float_call(name, "aic_rt_math_pow", args, span, fctx))
@@ -2645,10 +2645,11 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_math_unary_float_call(name, &runtime_fn, args, span, fctx))
             }
-            "atan2" | "hypot" | "rem" | "min_float" | "max_float"
-                if self.sig_matches_binary_float_to_float(name) =>
-            {
+            "atan2" | "hypot" | "rem" if self.sig_matches_binary_float_to_float(name) => {
                 Some(self.gen_math_binary_float_call(name, &runtime_fn, args, span, fctx))
+            }
+            "min_float" | "max_float" if self.sig_matches_binary_float_to_float(name) => {
+                Some(self.gen_math_binary_float_call(name, function, args, span, fctx))
             }
             _ => None,
         }
@@ -2667,6 +2668,33 @@ impl<'a> Generator<'a> {
     fn sig_matches_unary_float_to_int(&self, name: &str) -> bool {
         self.sig_matches_shape(name, &["Float64"], "Int")
             || self.sig_matches_shape(name, &["Float32"], "Int")
+    }
+
+    /// The smaller or the larger number with instructions that each target has. `minnum` of
+    /// LLVM is a call of `fmin` in WebAssembly, and it does not say which of `0.0` and `-0.0`
+    /// is the smaller one.
+    fn emit_float_choice(&mut self, is_min: bool, a: &str, b: &str, fctx: &mut FnCtx) -> String {
+        let (compare, sign) = if is_min {
+            ("olt", "or")
+        } else {
+            ("ogt", "and")
+        };
+        let [is_first, has_no_b, takes_a, other] = [(); 4].map(|()| self.new_temp());
+        let [is_same, a_bits, b_bits, bits, same, out] = [(); 6].map(|()| self.new_temp());
+        fctx.lines.extend([
+            format!("  {is_first} = fcmp {compare} double {a}, {b}"),
+            format!("  {has_no_b} = fcmp uno double {b}, {b}"),
+            format!("  {takes_a} = or i1 {is_first}, {has_no_b}"),
+            format!("  {other} = select i1 {takes_a}, double {a}, double {b}"),
+            // Two equal numbers have the same bits, but for the sign of a zero.
+            format!("  {is_same} = fcmp oeq double {a}, {b}"),
+            format!("  {a_bits} = bitcast double {a} to i64"),
+            format!("  {b_bits} = bitcast double {b} to i64"),
+            format!("  {bits} = {sign} i64 {a_bits}, {b_bits}"),
+            format!("  {same} = bitcast i64 {bits} to double"),
+            format!("  {out} = select i1 {is_same}, double {same}, double {other}"),
+        ]);
+        out
     }
 
     pub(super) fn gen_math_unary_int_call(
@@ -2709,7 +2737,7 @@ impl<'a> Generator<'a> {
     pub(super) fn gen_math_binary_int_call(
         &mut self,
         name: &str,
-        runtime_fn: &str,
+        function: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -2736,10 +2764,12 @@ impl<'a> Generator<'a> {
         }
         let lhs_arg = lhs.repr.unwrap_or_else(|| "0".to_string());
         let rhs_arg = rhs.repr.unwrap_or_else(|| "0".to_string());
+        self.llvm_intrinsic_decls
+            .insert(format!("declare i64 @{function}(i64, i64)"));
         let reg = self.new_temp();
         fctx.lines.push(format!(
             "  {} = call i64 @{}(i64 {}, i64 {})",
-            reg, runtime_fn, lhs_arg, rhs_arg
+            reg, function, lhs_arg, rhs_arg
         ));
         Some(Value {
             ty: LType::Int,
@@ -2831,11 +2861,18 @@ impl<'a> Generator<'a> {
         let rhs_arg = rhs_coerced
             .repr
             .unwrap_or_else(|| llvm_float_literal(0.0_f64));
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call double @{}(double {}, double {})",
-            reg, runtime_fn, lhs_arg, rhs_arg
-        ));
+        let reg = match runtime_fn {
+            "min_float" => self.emit_float_choice(true, &lhs_arg, &rhs_arg, fctx),
+            "max_float" => self.emit_float_choice(false, &lhs_arg, &rhs_arg, fctx),
+            _ => {
+                let reg = self.new_temp();
+                fctx.lines.push(format!(
+                    "  {} = call double @{}(double {}, double {})",
+                    reg, runtime_fn, lhs_arg, rhs_arg
+                ));
+                reg
+            }
+        };
         let out = Value {
             ty: LType::Float64,
             repr: Some(reg),

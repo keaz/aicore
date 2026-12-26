@@ -288,8 +288,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_char_from_chars(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_math_abs(i64)\n");
         text.push_str("declare double @aic_rt_math_abs_float(double)\n");
-        text.push_str("declare i64 @aic_rt_math_min(i64, i64)\n");
-        text.push_str("declare i64 @aic_rt_math_max(i64, i64)\n");
         text.push_str("declare double @aic_rt_math_pow(double, double)\n");
         text.push_str("declare double @aic_rt_math_sqrt(double)\n");
         text.push_str("declare i64 @aic_rt_math_floor(double)\n");
@@ -316,8 +314,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare double @aic_rt_math_atan2(double, double)\n");
         text.push_str("declare double @aic_rt_math_hypot(double, double)\n");
         text.push_str("declare double @aic_rt_math_rem(double, double)\n");
-        text.push_str("declare double @aic_rt_math_min_float(double, double)\n");
-        text.push_str("declare double @aic_rt_math_max_float(double, double)\n");
         text.push_str("declare i64 @aic_rt_vec_len(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_vec_cap(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_vec_new(i8**, i64*, i64*)\n");

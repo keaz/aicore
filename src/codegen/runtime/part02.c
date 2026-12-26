@@ -3935,14 +3935,6 @@ double aic_rt_math_abs_float(double x) {
     return fabs(x);
 }
 
-int64_t aic_rt_math_min(int64_t a, int64_t b) {
-    return a < b ? a : b;
-}
-
-int64_t aic_rt_math_max(int64_t a, int64_t b) {
-    return a > b ? a : b;
-}
-
 double aic_rt_math_pow(double base, double exp) {
     return pow(base, exp);
 }
@@ -4045,21 +4037,6 @@ double aic_rt_math_hypot(double x, double y) {
 
 double aic_rt_math_rem(double x, double y) {
     return fmod(x, y);
-}
-
-// C leaves open which of two zeros `fmin` and `fmax` give.
-double aic_rt_math_min_float(double a, double b) {
-    if (a == b) {
-        return signbit(a) ? a : b;
-    }
-    return fmin(a, b);
-}
-
-double aic_rt_math_max_float(double a, double b) {
-    if (a == b) {
-        return signbit(a) ? b : a;
-    }
-    return fmax(a, b);
 }
 
 #if defined(__linux__) && defined(__SIZEOF_INT128__)

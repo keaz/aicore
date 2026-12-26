@@ -230,6 +230,41 @@ fn compile_and_run(source: &str) -> (i32, String, String) {
     compile_and_run_with_setup(source, |_| {})
 }
 
+fn compile_and_run_at(source: &str, opt_level: OptimizationLevel) -> (i32, String, String) {
+    let dir = tempdir().expect("tempdir");
+    let src = dir.path().join("main.aic");
+    fs::write(&src, source).expect("write source");
+    let front = run_frontend(&src).expect("frontend");
+    let diagnostics = &front.diagnostics;
+    assert!(!has_errors(diagnostics), "diagnostics: {diagnostics:#?}");
+    let llvm = emit_llvm_with_resolution_and_options(
+        &front.lowered(),
+        Some(&front.resolution),
+        &src.to_string_lossy(),
+        CodegenOptions::default(),
+    )
+    .expect("emit llvm");
+    let exe = dir.path().join("app_exe");
+    let options = CompileOptions {
+        opt_level,
+        ..CompileOptions::default()
+    };
+    compile_with_clang_artifact_with_options(
+        &llvm.llvm_ir,
+        &exe,
+        dir.path(),
+        ArtifactKind::Exe,
+        options,
+    )
+    .expect("clang build");
+    let output = Command::new(exe).output().expect("run exe");
+    (
+        output.status.code().unwrap_or(1),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
 /// Builds and runs `main.aic` next to the module files in `modules`, each
 /// given as a path relative to the project root (`app/alpha.aic`).
 fn compile_and_run_with_modules(source: &str, modules: &[(&str, &str)]) -> (i32, String, String) {
@@ -4038,6 +4073,13 @@ fn exec_math_float_functions_equal_the_ones_of_the_system() {
             }
         }
     }
+    let whole = [i64::MIN + 1, -7, -1, 0, 1, 3, i64::MAX];
+    let whole_checks = whole.iter().flat_map(|a| {
+        whole.iter().map(move |b| {
+            let (least, most) = (a.min(b), a.max(b));
+            format!("    check_int(math.min({a}, {b}) == {least} && math.max({a}, {b}) == {most}, \"{a} {b}\");\n")
+        })
+    });
     let checks = calls.iter().map(|(call, result)| {
         let name = call.split('(').next().unwrap_or_default();
         let is_exact = EXACT.contains(&name);
@@ -4055,6 +4097,11 @@ fn check(call: String, found: Float, expected: Float, is_exact: Bool) -> () effe
         println_str(f"{{call}}: {{found}}, not {{expected}}");
     }};
 }}
+fn check_int(is_right: Bool, numbers: String) -> () effects {{ io }} capabilities {{ io }} {{
+    if !is_right {{
+        println_str(numbers);
+    }};
+}}
 fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     let zero = 0.0;
     let nan = zero / zero;
@@ -4068,11 +4115,15 @@ fn main() -> Int effects {{ io }} capabilities {{ io }} {{
     0
 }}
 "#,
-        checks.collect::<String>()
+        checks.chain(whole_checks).collect::<String>()
     );
-    let (code, stdout, stderr) = compile_and_run(&source);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "true true true true true\n");
+    // `min` and `max` are instructions. Without optimization the processor gives the
+    // results, and with it LLVM does.
+    for level in [OptimizationLevel::O0, OptimizationLevel::O2] {
+        let (code, stdout, stderr) = compile_and_run_at(&source, level);
+        assert_eq!(code, 0, "{level:?}: stderr={stderr}");
+        assert_eq!(stdout, "true true true true true\n", "{level:?}");
+    }
 }
 
 #[test]
