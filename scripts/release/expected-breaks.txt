@@ -8,8 +8,13 @@
 #
 # Format: <path> <code>[,<code>...] # <the line in CHANGELOG.md>
 
+examples/contracts_abs_fail.aic E4003,E4027 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
 examples/data/data_stack_negative_cases.aic E1242 # Six variants of `JsonError` have the path of the error as a value.
 examples/data/json_checked_decoding.aic E1242,E4003 # Six variants of `JsonError` have the path of the error as a value.
 examples/data/json_derive.aic E1208,E1221,E1242,E4003 # Six variants of `JsonError` have the path of the error as a value.
 examples/data/serde_negative_cases.aic E1242 # Six variants of `JsonError` have the path of the error as a value.
+examples/e4/contracts_all_returns.aic E4003,E4027 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
+examples/e4/non_empty_string_ctor.aic E4003,E4026 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
+examples/verify/contract_exits.aic E4003,E4027 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.
 examples/verify/refinement_types.aic E1242,E4003 # Six variants of `JsonError` have the path of the error as a value.
+examples/verify/solver_counterexamples.aic E4003,E4027 # `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error.

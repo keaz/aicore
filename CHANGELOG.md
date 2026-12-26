@@ -10,12 +10,18 @@ This file has a section for each release. The newest is at the top. Each section
 - A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.
 - An error of `std.json` says where it is, such as `notes[2].title` ([errors](docs/reference/json.md#reading)).
 - `#[name("userId")]` gives a field another name in written data ([names of fields](docs/reference/json.md#names-of-fields)).
+- A constant can be a pattern of `match`, also as an end of a range ([rules](docs/reference/pattern-matching.md#constants-as-patterns)).
+- With `--debug-info`, `AIC_BACKTRACE=1` shows the file and the line of each call after a panic, and `lldb` and `gdb` show the variables with their values ([debugging](docs/debugging.md)).
+- Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)).
+- A language server with "find all references" for all files of a project and help for arguments ([editors](docs/ide-integration.md)).
+- A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](docs/reference/contracts.md#the-places-that-can-stop-a-program).
 
 ### Changes that break older programs
 
 | Change | What to do |
 |---|---|
 | Six variants of `JsonError` have the path of the error as a value. | `aic check` names each place and says what to write. `aic diag apply-fixes` corrects most patterns ([guide](docs/json-migration.md#an-error-says-where-it-is)). |
+| `aic check` runs functions without effects with a few values, and a function that always stops or breaks its own `ensures` is an error. | Correct the function, or say in a `requires` which values it does not take ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)). |
 
 ## 0.1.0 (not released yet)
 
@@ -24,7 +30,6 @@ The first release. The language and the standard library can still change, and a
 ### What it has
 
 - The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
-- Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run))
 - Edits by an agent that cannot replace a change that it has not seen: `aic patch --protocol 1.1` applies only the edits of a preview of the present files ([guide](docs/agent-tooling/patch-authoring.md#apply-only-what-you-previewed))
 - Answers of `aic context` that say how many callers and dependencies are missing, with cursors for the rest: `--protocol 1.1` ([pages](docs/cli-contract.md#pages-of-aic-context))
 - A comparison of two versions of a program: `aic diff --semantic` finds what breaks the callers, and the functions that keep or copy more values than before ([kinds of changes](docs/agent-tooling/commands/aic-diff.md#output-model))
@@ -32,8 +37,6 @@ The first release. The language and the standard library can still change, and a
 - Values that change without a copy when they have one owner: elements of a `Vec`, fields, and a text that grows in a loop with `text += line` ([costs](docs/reference/memory.md#value-semantics-of-collections))
 - A standard library that `aic` writes to a folder of the user: `aic setup`
 - An example in the documentation of each function of the standard library, which a test compiles and runs
-- A language server with "find all references" for all files of a project and help for arguments ([editors](docs/ide-integration.md))
-- A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](docs/reference/contracts.md#the-places-that-can-stop-a-program)
 - Packages in folders and in git repositories, with a lock file
 - Exact counts of what a program does with its memory: [`aic run --count-memory`](docs/reference/memory-counts.md)
 - Downloads that everybody can check with public information: [check and install a download](docs/release/verify-download.md)
