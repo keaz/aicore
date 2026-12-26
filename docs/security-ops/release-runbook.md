@@ -17,19 +17,16 @@ Self-host compiler bootstrap artifacts are checked separately from the source re
 ## Local Dry-Run Commands
 
 ```bash
-aic release manifest --root . --output target/release/repro-manifest.json --source-date-epoch 1700000000
-aic release sbom --root . --output target/release/sbom.json --source-date-epoch 1700000000
-aic release policy --check
-aic release lts --check
-aic release security-audit --json
+python3 scripts/release/release_ops.py manifest --output target/release/repro-manifest.json --source-date-epoch 1700000000
+python3 scripts/release/release_ops.py sbom --output target/release/sbom.json --source-date-epoch 1700000000
+python3 scripts/release/release_ops.py policy
+make security-audit
 make selfhost-bootstrap
 make selfhost-release-provenance
-aic release selfhost-mode --mode supported --check
-aic release selfhost-mode --mode default --check --approve-default
-aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
+make selfhost-default-build-check
 ```
 
-Reproducibility manifests include source inputs and intentionally exclude local/generated paths such as `target`, `target-linux`, `.aic`, `.aic-cache`, `.aic-replay`, `.ci-local-bin`, `.vscode-test`, `dist`, `node_modules`, and local agent tooling (`.claude`, `.codex`, `graphify-out`).
+The reproducibility manifest has the files that git tracks.
 
 ## Checks Before Publishing
 
@@ -60,11 +57,9 @@ python3 scripts/selfhost/release_provenance.py verify --provenance target/selfho
   - rerun `make selfhost-release-provenance`
   - compare `target/selfhost-release/selfhost-release-checksums.sha256` with the stage and report paths in `target/selfhost-release/provenance.json`
 - self-host mode failure:
-  - run `aic release selfhost-mode --mode supported --check --json`
-  - run `aic release selfhost-mode --mode default --check --approve-default --json`
+  - run `make selfhost-default-build-check`, which names each gate that did not pass, and builds the source of the self-host compiler with itself
   - verify `target/selfhost-bootstrap/report.json` is `supported-ready`
-  - build its source with itself: `aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost`
   - programs of users are not affected, because the Rust compiler builds them
 - policy gate failure:
-  - run `aic release policy --check --json` and `aic release lts --check --json`
+  - run `python3 scripts/release/release_ops.py policy`
   - fix missing docs/workflow gates before retry

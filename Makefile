@@ -24,7 +24,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -54,9 +54,7 @@ help:
 	@echo "  make selfhost-bootstrap Build the self-host demonstrator three times and compare the results"
 	@echo "  make selfhost-bootstrap-report Generate bounded bootstrap readiness report without claiming readiness"
 	@echo "  make selfhost-release-provenance Write down and check where the files of the self-host bootstrap come from"
-	@echo "  make selfhost-mode-check Check that the evidence of the self-host bootstrap is complete"
-	@echo "  make selfhost-default-mode-check Check the same evidence with the approval of the maintainers"
-	@echo "  make selfhost-default-build-check Build the source of the self-host compiler with itself"
+	@echo "  make selfhost-default-build-check Check the evidence of the self-host bootstrap, and build the source of the self-host compiler with itself"
 	@echo "  make selfhost-retirement-audit Verify Rust-reference retirement inventory remains blocked until approved"
 	@echo "  make selfhost-retirement-reference-scan Scan active files for retired Rust reference path references"
 	@echo "  make selfhost-retirement-bake-in-evidence Generate local #419 bake-in evidence from real release-preflight outputs"
@@ -286,12 +284,6 @@ selfhost-release-provenance:
 	python3 scripts/selfhost/release_provenance.py generate
 	python3 scripts/selfhost/release_provenance.py verify
 
-selfhost-mode-check:
-	$(AIC) release selfhost-mode --mode supported --check
-
-selfhost-default-mode-check:
-	$(AIC) release selfhost-mode --mode default --check --approve-default
-
 selfhost-default-build-check:
 	@mkdir -p target/selfhost-default
 	$(AIC) build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
@@ -471,12 +463,13 @@ cli-smoke:
 	./scripts/ci/cli-smoke.sh
 
 repro-check:
-	./scripts/ci/repro-build-check.sh
+	python3 scripts/release/release_ops.py manifest --output target/release/repro-manifest.json
+	python3 scripts/release/release_ops.py verify-manifest --manifest target/release/repro-manifest.json
 
 security-audit:
-	./scripts/ci/security-audit.sh
+	python3 scripts/release/release_ops.py security-audit
 
-release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check repro-check security-audit
+release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-default-build-check repro-check security-audit
 
 docs-check:
 	$(CARGO) test --locked --test doc_code_blocks_tests
@@ -589,8 +582,6 @@ docs-check:
 	@grep -Fq "AIC_MARKER_PATTERN" docs/selfhost/supported-operation-runbook.md
 	@grep -Fq "_dyld_start" docs/selfhost/supported-operation-runbook.md
 	@grep -Fq "core compiler" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "aic release selfhost-mode --mode supported --check" docs/selfhost/supported-operation-runbook.md
-	@grep -Fq "aic release selfhost-mode --mode default --check --approve-default" docs/selfhost/supported-operation-runbook.md
 	@grep -Fq "AIC_COMPILER_MODE=fallback" docs/selfhost/supported-operation-runbook.md
 	@grep -Fq "Rust Reference Retirement Audit" docs/selfhost/supported-operation-runbook.md
 	@grep -Fq "target/selfhost-retirement/report.json" docs/selfhost/supported-operation-runbook.md
@@ -607,13 +598,10 @@ docs-check:
 	@grep -Fq "aicore-rust-reference-retirement-reference-scan-v1" docs/selfhost/rust-reference-retirement.md
 	@grep -Fq "requires_production_budget_defaults" docs/selfhost/rust-reference-retirement.v1.json
 	@grep -Fq "selfhost-default-build-check" Makefile
-	@grep -Fq "selfhost-default-mode-check" Makefile
-	@grep -Fq "selfhost-mode-check" Makefile
 	@grep -Fq "selfhost-retirement-audit" Makefile
 	@grep -Fq "selfhost-retirement-reference-scan" Makefile
 	@grep -Fq "selfhost-retirement-bake-in-evidence" Makefile
 	@grep -Fq "selfhost-retirement-rollback-evidence" Makefile
-	@grep -Fq "selfhost-mode" docs/cli-contract.md
 	@grep -Fq "fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects { net }" docs/io-api-reference.md
 	@grep -Fq "fn tcp_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }" docs/io-api-reference.md
 	@grep -Fq "fn udp_send_to(socket: UdpSocket, addr: String, payload: Bytes) -> Result[Int, NetError] effects { net }" docs/io-api-reference.md
@@ -641,16 +629,14 @@ docs-check:
 	@grep -q "aic daemon" README.md
 	@grep -q "aic test" README.md
 	@grep -q "aic run" README.md
-	@grep -q "aic release" README.md
 	@grep -q "aic contract" README.md
 	@grep -q "docs/ai-agent-rest-guide.md" README.md
 	@$(CARGO) test --locked --test agent_recipe_tests tutorial_chapters_and_agent_steps_contract_is_deterministic -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_explain_human_and_machine_readable_outputs -- --exact
 	@$(CARGO) test --locked --test agent_recipe_tests std_api_docs_test_commands_generate_expected_files_for_module_and_std_inputs -- --exact
 	@set -e; $(COPY_AIC); \
-	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null; \
-	"$$aic" release policy --check >/dev/null; \
-	"$$aic" release lts --check >/dev/null
+	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
+	python3 scripts/release/release_ops.py policy
 
 no-null-lint:
 	@if matches="$$(rg -n --glob '*.aic' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden)"; then \

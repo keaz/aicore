@@ -12,7 +12,7 @@ The page covers only the core compiler, the files of the bootstrap, the comparis
 |---|---|---|---|
 | `experimental` | The self-host compiler builds an input, also when evidence is missing. `aic build` prints a warning. | Examination of the demonstrator | `make selfhost-bootstrap-report` |
 | `supported` | The evidence is complete on this Linux or macOS computer. | Builds of the source in `compiler/aic/`, evidence for CI and for a release | `make selfhost-bootstrap` and `make selfhost-release-provenance` |
-| `default` | The same, with the approval of the maintainers. | The build of `compiler/aic/tools/aic_selfhost` | The gate above and `--approve-default` |
+| `default` | The same. | The build of `compiler/aic/tools/aic_selfhost` | The gate above |
 | `reference`, `fallback` | The Rust compiler. | Every program, and the self-host source when a gate fails | None |
 
 `aic build compiler/aic/tools/aic_selfhost -o <artifact>` uses the self-host compiler without a mode, when the evidence is there. This is the only such build. With options for the target, the artifact, links, debug information, release, optimization, offline builds, the hash or the manifest, the Rust compiler builds this source too.
@@ -32,7 +32,6 @@ make examples-run
 make selfhost-parity-candidate
 make selfhost-bootstrap
 make selfhost-release-provenance
-make selfhost-default-mode-check
 make selfhost-default-build-check
 make selfhost-retirement-audit
 make release-preflight
@@ -47,15 +46,9 @@ AIC_SELFHOST_BOOTSTRAP_TIMEOUT=3600 make selfhost-bootstrap
 
 Do not set resource-budget override variables for release evidence. The gate needs the values from `docs/selfhost/bootstrap-budgets.v1.json`.
 
-Check the evidence for a mode with:
+`aic build` checks the evidence itself before it uses the self-host compiler, and it names each gate that did not pass. `make selfhost-default-build-check` makes this check and the build.
 
-```bash
-aic release selfhost-mode --mode reference --check --json
-aic release selfhost-mode --mode supported --check
-aic release selfhost-mode --mode default --check --approve-default
-```
-
-`reference` and `fallback` need no evidence, because the Rust compiler does the work. `supported` needs the reports of the bootstrap, the comparison, the packages, the performance and the provenance. `default` also needs the approval, which the gates for a release give with `--approve-default`.
+`reference` and `fallback` need no evidence, because the Rust compiler does the work. `supported` needs the reports of the bootstrap, the comparison, the packages, the performance and the provenance. `default` needs the same reports.
 
 To choose the compiler for the self-host source:
 
@@ -205,14 +198,12 @@ Fallback validation command:
 
 ```bash
 AIC_COMPILER_MODE=fallback aic build examples/e5/hello_int.aic -o target/selfhost-fallback-check
-aic release selfhost-mode --mode fallback --check --json
 ```
 
 Default compiler source validation command:
 
 ```bash
-aic release selfhost-mode --mode default --check --approve-default
-aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
+make selfhost-default-build-check
 ```
 
 ## Rust Reference Retirement Audit

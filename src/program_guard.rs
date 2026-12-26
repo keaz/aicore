@@ -110,6 +110,7 @@ for program in $programs; do kill \"$program\"; done";
         /// The program of `command` tells the shell its process id before its first
         /// instruction. If this process told it, the program would go on when this
         /// process ends between the two.
+        #[allow(unsafe_code)]
         pub(super) fn add_program_of(&'static self, command: &mut Command) {
             // SAFETY: between `fork` and `exec` the closure may only do what a signal
             // handler may do. It asks for the process id, writes digits into an array

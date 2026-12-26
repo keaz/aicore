@@ -27,8 +27,6 @@ OBJ_ARTIFACT="$PROJECT_DIR/app.o"
 LIB_ARTIFACT="$PROJECT_DIR/libapp.a"
 DBG_BIN="$PROJECT_DIR/app-debug"
 DOC_DIR="$PROJECT_DIR/docs/api"
-REPRO_MANIFEST="$TMP_DIR/repro-manifest.json"
-SBOM_JSON="$TMP_DIR/sbom.json"
 
 "${AIC[@]}" init "$PROJECT_DIR" >/dev/null
 
@@ -48,11 +46,6 @@ fi
 "${AIC[@]}" check "$PROJECT_DIR" --offline >/dev/null
 "${AIC[@]}" doc "$MAIN_FILE" -o "$DOC_DIR" >/dev/null
 "${AIC[@]}" std-compat --check >/dev/null
-"${AIC[@]}" release manifest --root "$ROOT_DIR" --output "$REPRO_MANIFEST" --source-date-epoch 1700000000 >/dev/null
-"${AIC[@]}" release verify-manifest --root "$ROOT_DIR" --manifest "$REPRO_MANIFEST" >/dev/null
-"${AIC[@]}" release sbom --root "$ROOT_DIR" --output "$SBOM_JSON" --source-date-epoch 1700000000 >/dev/null
-"${AIC[@]}" release policy --check >/dev/null
-"${AIC[@]}" release security-audit --json >/dev/null
 "${AIC[@]}" explain E2001 >/dev/null
 "${AIC[@]}" contract --json >/dev/null
 "${AIC[@]}" test examples/e7/harness --json >/dev/null

@@ -160,8 +160,8 @@ jobs:
       - name: Security audit
         run: make security-audit
 
-      - name: LTS policy gate
-        run: cargo run --quiet --bin aic -- release lts --check
+      - name: Release policy gate
+        run: python3 scripts/release/release_ops.py policy
 
       - name: Reproducibility manifest check
         run: make repro-check
@@ -388,12 +388,6 @@ jobs:
 
       - name: Self-host release provenance gate
         run: make selfhost-release-provenance
-
-      - name: Self-host compiler mode gate
-        run: make selfhost-mode-check
-
-      - name: Self-host default mode gate
-        run: make selfhost-default-mode-check
 
       - name: Self-host default compiler source build gate
         run: make selfhost-default-build-check

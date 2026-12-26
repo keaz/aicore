@@ -27,11 +27,10 @@ A security problem is corrected as soon as possible, before other work. The proj
 
 ## How CI Checks This Page
 
-The policy is also in `src/release_ops.rs` and, for scripts, in `docs/release/compatibility-matrix.json`. This command compares the two files, and it fails when one of them has a branch or a promise that the other does not have:
+For scripts, the policy is also in `docs/release/compatibility-matrix.json`. This command fails when that file has a branch or a system that this page does not name, or a promise of a new kind, such as a number of days:
 
 ```bash
-aic release lts --check
-aic release lts --check --json
+python3 scripts/release/release_ops.py policy
 ```
 
 The workflows `ci.yml`, `release.yml` and `security.yml` in `.github/workflows/` run it.
@@ -39,5 +38,5 @@ The workflows `ci.yml`, `release.yml` and `security.yml` in `.github/workflows/`
 ## Change This Page
 
 1. Change this page and `docs/release/compatibility-matrix.json`.
-2. Change `lts_policy` in `src/release_ops.rs`.
-3. Run `aic release lts --check` and `make test-e9`.
+2. For a promise of a new kind, add its name to `BRANCH_FIELDS` in `scripts/release/release_ops.py`.
+3. Run `python3 scripts/release/release_ops.py policy` and `make test-e9`.

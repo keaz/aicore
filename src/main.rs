@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -61,15 +63,10 @@ use aicore::perf_gate::{
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
-use aicore::release_ops::{
-    check_compatibility_policy, check_lts_policy, compatibility_policy,
-    effective_source_date_epoch, evaluate_selfhost_compiler_mode, generate_repro_manifest,
-    generate_sbom, lts_policy, normalize_selfhost_mode, read_repro_manifest, run_security_audit,
-    verify_checksum_file, verify_repro_manifest, write_repro_manifest, write_sbom,
-};
 use aicore::sandbox::{load_policy as load_sandbox_policy, run_with_policy, SandboxProfile};
 use aicore::sarif::diagnostics_to_sarif;
 use aicore::scaffold;
+use aicore::selfhost_mode::{normalize_selfhost_mode, selfhost_evidence_problems};
 use aicore::semantic_diff;
 use aicore::session;
 use aicore::std_policy::{
@@ -509,10 +506,6 @@ enum Command {
         #[command(subcommand)]
         command: DebugSubcommand,
     },
-    Release {
-        #[command(subcommand)]
-        command: ReleaseCommand,
-    },
     Run(RunArgs),
 }
 
@@ -593,7 +586,7 @@ enum BuildCompilerModeArg {
     Selfhost,
     /// The self-host demonstrator, only for the source in `compiler/aic/`, when its gates passed
     Supported,
-    /// The same as `supported`, with the approval of the maintainers
+    /// The same as `supported`
     Default,
     /// The same as `reference`
     Fallback,
@@ -844,90 +837,6 @@ enum SessionLockSubcommand {
         #[arg(long, value_name = "N")]
         now_ms: Option<u64>,
     },
-}
-
-#[derive(Debug, Clone, Subcommand)]
-enum ReleaseCommand {
-    Manifest {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(short, long, default_value = "target/release/repro-manifest.json")]
-        output: PathBuf,
-        #[arg(long)]
-        source_date_epoch: Option<u64>,
-    },
-    VerifyManifest {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long, default_value = "target/release/repro-manifest.json")]
-        manifest: PathBuf,
-        #[arg(long)]
-        json: bool,
-    },
-    Sbom {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(short, long, default_value = "target/release/sbom.json")]
-        output: PathBuf,
-        #[arg(long)]
-        source_date_epoch: Option<u64>,
-    },
-    VerifyChecksum {
-        #[arg(long)]
-        artifact: PathBuf,
-        #[arg(long)]
-        checksum: PathBuf,
-        #[arg(long)]
-        json: bool,
-    },
-    SecurityAudit {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        json: bool,
-    },
-    Policy {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        json: bool,
-        #[arg(long)]
-        check: bool,
-    },
-    Lts {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        json: bool,
-        #[arg(long)]
-        check: bool,
-    },
-    /// Check the evidence of the gates of the self-host demonstrator. It is not a compiler for programs
-    SelfhostMode {
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long, value_enum)]
-        mode: Option<SelfHostModeArg>,
-        #[arg(long, default_value = "target/selfhost-bootstrap/report.json")]
-        bootstrap_report: PathBuf,
-        #[arg(long, default_value = "target/selfhost-release/provenance.json")]
-        provenance: PathBuf,
-        #[arg(long)]
-        approve_default: bool,
-        #[arg(long)]
-        json: bool,
-        #[arg(long)]
-        check: bool,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum SelfHostModeArg {
-    Reference,
-    Experimental,
-    Supported,
-    Default,
-    Fallback,
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -3361,212 +3270,6 @@ fn run_cli() -> anyhow::Result<i32> {
                 EXIT_DIAGNOSTIC_ERROR
             }
         }
-        Command::Release { command } => match command {
-            ReleaseCommand::Manifest {
-                root,
-                output,
-                source_date_epoch,
-            } => {
-                let epoch = effective_source_date_epoch(source_date_epoch);
-                let manifest = generate_repro_manifest(&root, epoch)?;
-                write_repro_manifest(&output, &manifest)?;
-                println!(
-                    "generated reproducibility manifest {} (digest={})",
-                    output.display(),
-                    manifest.digest
-                );
-                EXIT_OK
-            }
-            ReleaseCommand::VerifyManifest {
-                root,
-                manifest,
-                json,
-            } => {
-                let expected = read_repro_manifest(&manifest)?;
-                let mismatches = verify_repro_manifest(&root, &expected)?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&mismatches)?);
-                } else if mismatches.is_empty() {
-                    println!("reproducibility manifest verification: ok");
-                } else {
-                    eprintln!("reproducibility manifest verification failed:");
-                    for mismatch in &mismatches {
-                        eprintln!("  - {}", mismatch);
-                    }
-                }
-                if mismatches.is_empty() {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
-            ReleaseCommand::Sbom {
-                root,
-                output,
-                source_date_epoch,
-            } => {
-                let epoch = effective_source_date_epoch(source_date_epoch);
-                let sbom = generate_sbom(&root, epoch)?;
-                write_sbom(&output, &sbom)?;
-                println!(
-                    "generated SBOM {} (digest={})",
-                    output.display(),
-                    sbom.digest
-                );
-                EXIT_OK
-            }
-            ReleaseCommand::VerifyChecksum {
-                artifact,
-                checksum,
-                json,
-            } => {
-                let errors = verify_checksum_file(&artifact, &checksum)?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&errors)?);
-                } else if errors.is_empty() {
-                    println!("checksum verification: ok");
-                } else {
-                    eprintln!("checksum verification failed:");
-                    for error in &errors {
-                        eprintln!("  - {}", error);
-                    }
-                }
-                if errors.is_empty() {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
-            ReleaseCommand::SecurityAudit { root, json } => {
-                let report = run_security_audit(&root)?;
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else if report.ok {
-                    println!("security audit: ok");
-                } else {
-                    eprintln!("security audit failed:");
-                    for issue in &report.issues {
-                        eprintln!("  - {}", issue);
-                    }
-                }
-                if report.ok {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
-            ReleaseCommand::Policy { root, json, check } => {
-                let policy = compatibility_policy();
-                let problems = if check {
-                    check_compatibility_policy(&root, &policy)
-                } else {
-                    Vec::new()
-                };
-
-                if json {
-                    let payload = serde_json::json!({
-                        "policy": policy,
-                        "problems": problems,
-                    });
-                    println!("{}", serde_json::to_string_pretty(&payload)?);
-                } else if check {
-                    if problems.is_empty() {
-                        println!("compatibility policy check: ok");
-                    } else {
-                        eprintln!("compatibility policy check failed:");
-                        for problem in &problems {
-                            eprintln!("  - {}", problem);
-                        }
-                    }
-                } else {
-                    println!("{}", serde_json::to_string_pretty(&policy)?);
-                }
-
-                if problems.is_empty() {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
-            ReleaseCommand::Lts { root, json, check } => {
-                let policy = lts_policy();
-                let problems = if check {
-                    check_lts_policy(&root, &policy)
-                } else {
-                    Vec::new()
-                };
-
-                if json {
-                    let payload = serde_json::json!({
-                        "policy": policy,
-                        "problems": problems,
-                    });
-                    println!("{}", serde_json::to_string_pretty(&payload)?);
-                } else if check {
-                    if problems.is_empty() {
-                        println!("lts policy check: ok");
-                    } else {
-                        eprintln!("lts policy check failed:");
-                        for problem in &problems {
-                            eprintln!("  - {}", problem);
-                        }
-                    }
-                } else {
-                    println!("{}", serde_json::to_string_pretty(&policy)?);
-                }
-
-                if problems.is_empty() {
-                    EXIT_OK
-                } else {
-                    EXIT_DIAGNOSTIC_ERROR
-                }
-            }
-            ReleaseCommand::SelfhostMode {
-                root,
-                mode,
-                bootstrap_report,
-                provenance,
-                approve_default,
-                json,
-                check,
-            } => {
-                let requested_mode = resolve_release_selfhost_mode(mode);
-                let report = evaluate_selfhost_compiler_mode(
-                    &root,
-                    &requested_mode,
-                    &bootstrap_report,
-                    &provenance,
-                    approve_default,
-                );
-                if json {
-                    println!("{}", serde_json::to_string_pretty(&report)?);
-                } else if report.ok {
-                    println!(
-                        "self-host compiler mode: {} (active={}, default_enabled={}, fallback_available={})",
-                        report.requested_mode,
-                        report.active_compiler,
-                        report.default_enabled,
-                        report.fallback_available
-                    );
-                    if report.active_compiler == "aic-selfhost" {
-                        println!(
-                            "note: this mode is only for the source of the self-host demonstrator in compiler/aic/; the Rust compiler builds every program"
-                        );
-                    }
-                } else {
-                    eprintln!("self-host compiler mode check failed:");
-                    for problem in &report.problems {
-                        eprintln!("  - {problem}");
-                    }
-                }
-
-                if check && !report.ok {
-                    EXIT_DIAGNOSTIC_ERROR
-                } else {
-                    EXIT_OK
-                }
-            }
-        },
         Command::Run(options) => {
             exit_code_of_run(run_program(&options), options.propagate_exit_code)?
         }
@@ -5582,7 +5285,7 @@ fn resolve_build_compiler_mode(
         }
         return Ok(BuildCompilerModeArg::Reference);
     };
-    match normalize_selfhost_mode(&raw).as_deref() {
+    match normalize_selfhost_mode(&raw) {
         Some("reference") => Ok(BuildCompilerModeArg::Reference),
         Some("experimental") => Ok(BuildCompilerModeArg::Experimental),
         Some("supported") => Ok(BuildCompilerModeArg::Supported),
@@ -5630,20 +5333,6 @@ fn is_input_inside(input: &Path, folder: &str) -> bool {
     let input_path = input_abs.canonicalize().unwrap_or(input_abs);
     let compiler_path = compiler_source.canonicalize().unwrap_or(compiler_source);
     input_path == compiler_path || input_path.starts_with(&compiler_path)
-}
-
-fn resolve_release_selfhost_mode(explicit: Option<SelfHostModeArg>) -> String {
-    explicit
-        .map(|mode| match mode {
-            SelfHostModeArg::Reference => "reference",
-            SelfHostModeArg::Experimental => "experimental",
-            SelfHostModeArg::Supported => "supported",
-            SelfHostModeArg::Default => "default",
-            SelfHostModeArg::Fallback => "fallback",
-        })
-        .map(str::to_string)
-        .or_else(|| std::env::var("AIC_COMPILER_MODE").ok())
-        .unwrap_or_else(|| "reference".to_string())
 }
 
 fn build_mode_uses_selfhost(mode: BuildCompilerModeArg) -> bool {
@@ -5700,25 +5389,13 @@ fn run_selfhost_build(
             | BuildCompilerModeArg::Supported
             | BuildCompilerModeArg::Default
     ) {
-        let requested_mode = if mode == BuildCompilerModeArg::Default {
-            "default"
-        } else {
-            "supported"
-        };
-        let approved = mode == BuildCompilerModeArg::Default
-            || std::env::var("AIC_SELFHOST_DEFAULT_APPROVED")
-                .map(|value| matches!(value.as_str(), "1" | "true" | "yes"))
-                .unwrap_or(false);
-        let report = evaluate_selfhost_compiler_mode(
-            Path::new("."),
-            requested_mode,
+        let problems = selfhost_evidence_problems(
             &selfhost_bootstrap_report_path(),
             &selfhost_provenance_path(),
-            approved,
         );
-        if !report.ok {
+        if !problems.is_empty() {
             eprintln!("self-host compiler mode check failed:");
-            for problem in &report.problems {
+            for problem in &problems {
                 eprintln!("  - {problem}");
             }
             eprintln!(

@@ -64,7 +64,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 |---|---|
 | `aic web-gen` is gone. | See the attributes above. |
 | `aic build --compiler-mode` with `selfhost`, `supported` or `default` works only for the source in `compiler/aic/`, because the self-host compiler is a [demonstrator](docs/selfhost/README.md). | Leave the option out. |
-| `aic release provenance` and `aic release verify-provenance` are gone. Only a person with the secret could check their signature. | [Check a download](docs/release/verify-download.md) with public information. |
+| `aic release` is gone. It was only for the release of `aic` itself. | [Check a download](docs/release/verify-download.md) with public information. Maintainers use [`scripts/release/release_ops.py`](docs/release-security-ops.md#commands). |
 | An installed `aic` uses its own copy of the standard library, and not a `std` folder of the project. | `aic setup` after each update |
 | `aic build` and `aic test` write their files into `.aic/` and `.aic-cache/`, and not next to the source. | Remove old `build.json` and `test_results.json` files. |
 | A line of `aic.toml` that `aic` cannot use is an error (`E2128`), and a name that `aic` does not know is a warning (`E2129`). | The message names the line. |

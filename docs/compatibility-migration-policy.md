@@ -46,23 +46,15 @@ This policy defines what AICore treats as compatibility guarantees and how migra
 2. Add/adjust migration tooling (`aic migrate`, `aic ir-migrate`, std compatibility checks, docs).
 3. Add tests for old-to-new behavior.
 4. Update docs and examples, and add a line to the section "Changes that break older programs" in [CHANGELOG.md](../CHANGELOG.md).
-5. Pass `aic release policy --check` and `aic release lts --check` in CI.
+5. Pass `python3 scripts/release/release_ops.py policy` in CI.
 
 ## Policy Validation
 
 Run:
 
 ```bash
-aic release policy --check
-aic release lts --check
+python3 scripts/release/release_ops.py policy
 aic migrate examples/ops/migration_v1_to_v2 --dry-run --json
 ```
 
-JSON output for agents:
-
-```bash
-aic release policy --check --json
-aic release lts --check --json
-```
-
-The check verifies required docs/workflows and policy metadata consistency.
+The first command checks that the required documents and workflows are there, and that they agree about the supported versions.

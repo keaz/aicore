@@ -797,7 +797,6 @@ fn cli_help_snapshots_are_stable() {
         "grammar",
         "contract",
         "diff",
-        "release",
         "run",
     ] {
         assert!(

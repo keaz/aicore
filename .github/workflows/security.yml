@@ -23,20 +23,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-
       - name: Run release security audit
         run: make security-audit
 
-      - name: Run compatibility policy check
-        run: cargo run --quiet --bin aic -- release policy --check
-
-      - name: Run LTS policy check
-        run: cargo run --quiet --bin aic -- release lts --check
+      - name: Run release policy check
+        run: python3 scripts/release/release_ops.py policy
 
       - name: Run reproducibility manifest gate
         run: make repro-check

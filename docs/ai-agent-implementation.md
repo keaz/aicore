@@ -1051,14 +1051,8 @@ Verifier-focused examples:
 
 ### Reproducibility pipeline (E9-T1)
 
-- Core module:
-  - `src/release_ops.rs`
-- Commands:
-  - `aic release manifest`
-  - `aic release verify-manifest`
-- Local CI:
-  - `scripts/ci/repro-build-check.sh`
-  - `make repro-check`
+- Script: `scripts/release/release_ops.py` (`manifest`, `verify-manifest`). The release of `aic` is no part of `aic`.
+- Local CI: `make repro-check`
 
 ### Release automation (E9-T2)
 
@@ -1071,7 +1065,7 @@ Verifier-focused examples:
 
 ### SBOM, checksums and attestations (E9-T3)
 
-- Command: `aic release sbom`, with `SbomDocument` in `src/release_ops.rs`
+- Script: `scripts/release/release_ops.py sbom`
 - Files of a release: `scripts/release/release_files.py` (`pack`, `sums`, `notes`)
 - Licenses of the linked Rust packages: `scripts/release/third_party_licenses.py`. An unknown license or a missing text is an error, see `docs/release/matrix.md`.
 - Check like a user: `scripts/release/check_download.sh`. The release workflow runs it before it publishes, and `tests/release_files_tests.rs` runs it with changed files.
@@ -1081,11 +1075,7 @@ Verifier-focused examples:
 
 - Threat model:
   - `docs/security-threat-model.md`
-- Audit command:
-  - `aic release security-audit --json`
-- Scripted gate:
-  - `scripts/ci/security-audit.sh`
-  - `make security-audit`
+- Gate: `make security-audit` (`scripts/release/release_ops.py security-audit`). `src/main.rs` forbids `unsafe` code. `src/lib.rs` denies it, and `UNSAFE_PLACES` in the script counts the three places with `#[allow(unsafe_code)]`.
 
 ### Sandboxed resource limits (E9-T5)
 
@@ -1118,14 +1108,9 @@ Verifier-focused examples:
 - CLI:
   - `aic migrate <path> --dry-run --json`
   - `aic migrate <path> --report <file>`
-  - `aic release policy --check`
-  - `aic release policy --check --json`
-  - `aic release lts --check`
-  - `aic release lts --check --json`
-- Policy model:
-  - `CompatibilityPolicy` in `src/release_ops.rs`
-  - `LtsPolicy` in `src/release_ops.rs`
-  - `check_lts_policy` compares `docs/release/compatibility-matrix.json` with `lts_policy` field by field. A branch or a promise in only one of them fails, so a promise such as a number of days needs a change of the code.
+- Check: `scripts/release/release_ops.py policy`
+  - `BRANCH_FIELDS` has the kinds of promises that `docs/release/compatibility-matrix.json` can make, so a promise such as a number of days needs a change of the script. `docs/release/lts-policy.md` has to name each branch and each system of that file.
+- `src/selfhost_mode.rs` has the check that `aic build` makes before it uses the self-host compiler.
 
 ## Impl Methods as Function Values (#445 parity)
 

@@ -134,141 +134,6 @@ printf 'fake self-host compiler artifact\n' > "$out"
 }
 
 #[test]
-fn release_manifest_generation_and_verification_are_deterministic() {
-    let dir = tempdir().expect("tempdir");
-    let out1 = dir.path().join("manifest-a.json");
-    let out2 = dir.path().join("manifest-b.json");
-
-    let root = repo_root();
-    let root_str = root.to_string_lossy().to_string();
-    let out1_str = out1.to_string_lossy().to_string();
-    let out2_str = out2.to_string_lossy().to_string();
-
-    let first = run_aic(&[
-        "release",
-        "manifest",
-        "--root",
-        &root_str,
-        "--output",
-        &out1_str,
-        "--source-date-epoch",
-        "1700000000",
-    ]);
-    assert_eq!(first.status.code(), Some(0));
-
-    let second = run_aic(&[
-        "release",
-        "manifest",
-        "--root",
-        &root_str,
-        "--output",
-        &out2_str,
-        "--source-date-epoch",
-        "1700000000",
-    ]);
-    assert_eq!(second.status.code(), Some(0));
-
-    let a = fs::read_to_string(&out1).expect("read manifest a");
-    let b = fs::read_to_string(&out2).expect("read manifest b");
-    assert_eq!(a, b);
-
-    let verify = run_aic(&[
-        "release",
-        "verify-manifest",
-        "--root",
-        &root_str,
-        "--manifest",
-        &out1_str,
-    ]);
-    assert_eq!(verify.status.code(), Some(0));
-}
-
-#[test]
-fn release_selfhost_mode_gate_accepts_supported_and_blocks_unapproved_default() {
-    let dir = tempdir().expect("tempdir");
-    let (bootstrap, provenance) = write_selfhost_mode_fixture(dir.path());
-    let root = dir.path().to_string_lossy().to_string();
-    let bootstrap_arg = bootstrap.to_string_lossy().to_string();
-    let provenance_arg = provenance.to_string_lossy().to_string();
-
-    let supported = run_aic(&[
-        "release",
-        "selfhost-mode",
-        "--root",
-        &root,
-        "--mode",
-        "supported",
-        "--bootstrap-report",
-        &bootstrap_arg,
-        "--provenance",
-        &provenance_arg,
-        "--check",
-        "--json",
-    ]);
-    assert_eq!(supported.status.code(), Some(0));
-    let supported_json: serde_json::Value =
-        serde_json::from_slice(&supported.stdout).expect("supported mode json");
-    assert_eq!(supported_json["format"], "aicore-selfhost-compiler-mode-v1");
-    assert_eq!(supported_json["requested_mode"], "supported");
-    assert_eq!(supported_json["active_compiler"], "aic-selfhost");
-    assert_eq!(supported_json["ok"], true);
-    assert_eq!(supported_json["default_enabled"], false);
-
-    let default_without_approval = run_aic(&[
-        "release",
-        "selfhost-mode",
-        "--root",
-        &root,
-        "--mode",
-        "default",
-        "--bootstrap-report",
-        &bootstrap_arg,
-        "--provenance",
-        &provenance_arg,
-        "--check",
-        "--json",
-    ]);
-    assert_eq!(default_without_approval.status.code(), Some(1));
-    let default_json: serde_json::Value =
-        serde_json::from_slice(&default_without_approval.stdout).expect("default mode json");
-    assert_eq!(default_json["requested_mode"], "default");
-    assert_eq!(default_json["ok"], false);
-    assert!(default_json["problems"]
-        .as_array()
-        .expect("problems")
-        .iter()
-        .any(|problem| problem
-            .as_str()
-            .expect("problem text")
-            .contains("explicit approval")));
-
-    let default_with_approval = run_aic(&[
-        "release",
-        "selfhost-mode",
-        "--root",
-        &root,
-        "--mode",
-        "default",
-        "--bootstrap-report",
-        &bootstrap_arg,
-        "--provenance",
-        &provenance_arg,
-        "--approve-default",
-        "--check",
-        "--json",
-    ]);
-    assert_eq!(default_with_approval.status.code(), Some(0));
-    let approved_json: serde_json::Value =
-        serde_json::from_slice(&default_with_approval.stdout).expect("approved mode json");
-    assert_eq!(approved_json["ok"], true);
-    assert_eq!(approved_json["default_enabled"], true);
-    assert_eq!(
-        approved_json["rust_reference_retirement"]["allowed_in_this_issue"],
-        false
-    );
-}
-
-#[test]
 fn build_compiler_mode_fallback_uses_rust_reference_path() {
     let dir = tempdir().expect("tempdir");
     let output = dir.path().join("fallback-hello");
@@ -358,9 +223,6 @@ fn build_refuses_the_selfhost_compiler_for_programs() {
         help.contains("Only for the maintainers of AICore"),
         "{help}"
     );
-    let help = run_aic(&["release", "--help"]);
-    let help = String::from_utf8_lossy(&help.stdout).to_string();
-    assert!(help.contains("It is not a compiler for programs"), "{help}");
 }
 
 #[cfg(unix)]
@@ -438,113 +300,6 @@ fn build_compiler_source_default_blocks_missing_evidence_without_fallback() {
 }
 
 #[test]
-fn release_sbom_command_writes_the_list_of_packages() {
-    let dir = tempdir().expect("tempdir");
-    let root = repo_root();
-
-    let sbom = dir.path().join("sbom.json");
-
-    let root_str = root.to_string_lossy().to_string();
-    let sbom_str = sbom.to_string_lossy().to_string();
-
-    let sbom_cmd = run_aic(&[
-        "release",
-        "sbom",
-        "--root",
-        &root_str,
-        "--output",
-        &sbom_str,
-        "--source-date-epoch",
-        "1700000000",
-    ]);
-    assert_eq!(sbom_cmd.status.code(), Some(0));
-
-    let document: serde_json::Value =
-        serde_json::from_slice(&fs::read(&sbom).expect("read sbom")).expect("sbom json");
-    assert_eq!(document["format"], "aicore-sbom-v1");
-}
-
-/// A signature with a shared secret proves nothing to a user (#561).
-#[test]
-fn release_has_no_command_for_a_signature_with_a_shared_secret() {
-    for command in ["provenance", "verify-provenance"] {
-        let out = run_aic(&["release", command, "--help"]);
-        assert_eq!(out.status.code(), Some(2), "{command}");
-    }
-}
-
-#[test]
-fn release_policy_and_security_audit_commands_work() {
-    let policy = run_aic(&["release", "policy", "--check", "--json"]);
-    assert_eq!(policy.status.code(), Some(0));
-    let policy_json: serde_json::Value =
-        serde_json::from_slice(&policy.stdout).expect("policy json");
-    assert_eq!(policy_json["policy"]["version"], "1.0");
-    assert!(policy_json["problems"].is_array());
-
-    let lts = run_aic(&["release", "lts", "--check", "--json"]);
-    assert_eq!(lts.status.code(), Some(0));
-    let lts_json: serde_json::Value = serde_json::from_slice(&lts.stdout).expect("lts json");
-    assert_eq!(lts_json["policy"]["version"], "2.0");
-    assert!(lts_json["policy"]["branches"].is_array());
-    assert!(lts_json["problems"].is_array());
-
-    let security = run_aic(&["release", "security-audit", "--json"]);
-    assert_eq!(security.status.code(), Some(0));
-    let report: serde_json::Value =
-        serde_json::from_slice(&security.stdout).expect("security json");
-    assert_eq!(report["ok"], true);
-    assert!(report["checks"].is_array());
-}
-
-#[test]
-fn release_checksum_verification_command_detects_tampering() {
-    let dir = tempdir().expect("tempdir");
-    let artifact = dir.path().join("artifact.tar.gz");
-    let checksum = dir.path().join("artifact.tar.gz.sha256");
-    fs::write(&artifact, b"release-artifact").expect("write artifact");
-
-    let digest = {
-        let bytes = fs::read(&artifact).expect("read artifact");
-        let mut hasher = sha2::Sha256::new();
-        use sha2::Digest;
-        hasher.update(&bytes);
-        format!("{:x}", hasher.finalize())
-    };
-    fs::write(&checksum, format!("{digest}  artifact.tar.gz\n")).expect("write checksum");
-
-    let artifact_str = artifact.to_string_lossy().to_string();
-    let checksum_str = checksum.to_string_lossy().to_string();
-
-    let verify_ok = run_aic(&[
-        "release",
-        "verify-checksum",
-        "--artifact",
-        &artifact_str,
-        "--checksum",
-        &checksum_str,
-    ]);
-    assert_eq!(verify_ok.status.code(), Some(0));
-
-    fs::write(&artifact, b"tampered").expect("tamper");
-
-    let verify_fail = run_aic(&[
-        "release",
-        "verify-checksum",
-        "--artifact",
-        &artifact_str,
-        "--checksum",
-        &checksum_str,
-        "--json",
-    ]);
-    assert_eq!(verify_fail.status.code(), Some(1));
-    let failures: serde_json::Value =
-        serde_json::from_slice(&verify_fail.stdout).expect("parse checksum failure json");
-    assert!(failures.is_array());
-    assert!(!failures.as_array().expect("array").is_empty());
-}
-
-#[test]
 fn release_workflow_declares_cross_platform_matrix_and_verification_steps() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/release.yml"))
         .expect("read release workflow");
@@ -558,10 +313,8 @@ fn release_workflow_declares_cross_platform_matrix_and_verification_steps() {
         "Release Self-Host Bootstrap",
         "make selfhost-bootstrap",
         "make selfhost-release-provenance",
-        "make selfhost-mode-check",
-        "make selfhost-default-mode-check",
         "make selfhost-default-build-check",
-        "release lts --check",
+        "scripts/release/release_ops.py",
     ] {
         assert!(
             workflow.contains(token),
@@ -595,18 +348,6 @@ fn lts_policy_docs_and_workflow_gates_are_wired() {
             assert!(!raw.contains(promise), "{file} promises `{promise}`");
         }
     }
-
-    for workflow in [
-        ".github/workflows/ci.yml",
-        ".github/workflows/release.yml",
-        ".github/workflows/security.yml",
-    ] {
-        let raw = fs::read_to_string(repo_root().join(workflow)).expect("read workflow");
-        assert!(
-            raw.contains("release lts --check"),
-            "workflow missing lts gate: {workflow}"
-        );
-    }
 }
 
 #[test]
@@ -621,14 +362,11 @@ fn ops_workflows_enforce_release_preflight_and_security_gates() {
         "release-selfhost-bootstrap",
         "make selfhost-bootstrap",
         "make selfhost-release-provenance",
-        "make selfhost-mode-check",
-        "make selfhost-default-mode-check",
         "make selfhost-default-build-check",
         "target/selfhost-bootstrap/report.json",
         "target/selfhost-release/**",
-        "release policy --check",
-        "release lts --check",
-        "release security-audit --json",
+        "release_ops.py policy",
+        "make security-audit",
     ] {
         assert!(
             release.contains(token),
@@ -640,8 +378,7 @@ fn ops_workflows_enforce_release_preflight_and_security_gates() {
         .expect("read security workflow");
     for token in [
         "make security-audit",
-        "release policy --check",
-        "release lts --check",
+        "release_ops.py policy",
         "make repro-check",
     ] {
         assert!(
@@ -674,8 +411,8 @@ fn ops_agent_runbooks_cover_t1_to_t5_with_tabletop_commands() {
 
     let release_runbook = fs::read_to_string(root.join("docs/security-ops/release-runbook.md"))
         .expect("read release runbook");
-    assert!(release_runbook.contains("release manifest"));
-    assert!(release_runbook.contains("release security-audit --json"));
+    assert!(release_runbook.contains("release_ops.py manifest"));
+    assert!(release_runbook.contains("make security-audit"));
 
     let sandbox_runbook = fs::read_to_string(root.join("docs/security-ops/sandbox-operations.md"))
         .expect("read sandbox runbook");
@@ -683,11 +420,8 @@ fn ops_agent_runbooks_cover_t1_to_t5_with_tabletop_commands() {
 
     let incident = fs::read_to_string(root.join("docs/security-ops/incident-response.md"))
         .expect("read incident runbook");
-    assert!(incident.contains("aic release lts --check"));
+    assert!(incident.contains("release_ops.py policy"));
     assert!(incident.contains("Migration Rollback Trigger"));
-
-    let lts = run_aic(&["release", "lts", "--check", "--json"]);
-    assert_eq!(lts.status.code(), Some(0));
 
     let migration = run_aic(&[
         "migrate",
@@ -1033,4 +767,324 @@ fn strict_profile_selection_blocks_fs_while_none_allows_it() {
         "none",
     ]);
     assert_eq!(none.status.code(), Some(1), "stderr={:?}", none.stderr);
+}
+
+/// The release of `aic` itself is the work of scripts in this repository (#559).
+#[test]
+fn aic_has_no_command_for_its_own_release() {
+    let out = run_aic(&["release", "manifest"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("unrecognized subcommand 'release'"),
+        "{stderr}"
+    );
+    let help = run_aic(&["--help"]);
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        !help
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("release")),
+        "{help}"
+    );
+}
+
+/// Runs `scripts/release/release_ops.py` and gives its exit code and its output.
+fn release_ops(args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new("python3")
+        .arg("scripts/release/release_ops.py")
+        .args(args)
+        .current_dir(repo_root())
+        .output()
+        .expect("run release_ops.py");
+    let text = [out.stdout, out.stderr].concat();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&text).into_owned(),
+    )
+}
+
+/// The check has to fail with exactly this problem.
+fn assert_only_problem(args: &[&str], problem: &str) {
+    let (code, text) = release_ops(args);
+    assert_eq!(code, Some(1), "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    assert!(text.contains(problem), "{text}");
+}
+
+fn copy_from_repo(root: &std::path::Path, name: &str) {
+    let target = root.join(name);
+    fs::create_dir_all(target.parent().expect("parent")).expect("mkdir");
+    fs::copy(repo_root().join(name), target).unwrap_or_else(|error| panic!("{name}: {error}"));
+}
+
+/// Changes the text of a file, runs the check, and puts the old text back.
+fn with_change(path: PathBuf, change: impl Fn(&str) -> String, check: impl Fn()) {
+    let old = fs::read_to_string(&path).expect("read file");
+    let new = change(&old);
+    assert_ne!(old, new, "{}", path.display());
+    fs::write(&path, new).expect("change file");
+    check();
+    fs::write(&path, old).expect("restore file");
+}
+
+#[test]
+fn the_source_manifest_has_the_files_that_git_tracks() {
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path().join("sources");
+    fs::create_dir_all(root.join("src")).expect("mkdir");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "{out:?}");
+    };
+    fs::write(root.join("README.md"), "hello\n").expect("write");
+    fs::write(root.join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    fs::write(root.join("app.o"), "a file of a build").expect("write");
+
+    let paths = ["first.json", "second.json"].map(|name| dir.path().join(name));
+    let [first, second] = paths.each_ref().map(|path| path.to_str().expect("path"));
+    let root_arg = root.to_str().expect("path");
+    for path in [first, second] {
+        let args = [
+            "manifest",
+            "--root",
+            root_arg,
+            "--output",
+            path,
+            "--source-date-epoch",
+            "42",
+        ];
+        assert_eq!(release_ops(&args).0, Some(0));
+    }
+    let text = fs::read_to_string(first).expect("read manifest");
+    assert_eq!(text, fs::read_to_string(second).expect("read manifest"));
+    let manifest: serde_json::Value = serde_json::from_str(&text).expect("manifest json");
+    assert_eq!(manifest["source_date_epoch"], 42);
+    assert_eq!(manifest["file_count"], 2);
+    assert_eq!(manifest["total_bytes"], 29);
+    assert_eq!(manifest["files"][0]["path"], "README.md");
+    assert_eq!(manifest["files"][1]["path"], "src/main.aic");
+
+    let verify = ["verify-manifest", "--root", root_arg, "--manifest", first];
+    assert_eq!(
+        release_ops(&verify),
+        (Some(0), "source manifest: ok\n".to_string())
+    );
+    with_change(
+        root.join("README.md"),
+        |_| "hallo\n".to_string(),
+        || assert_only_problem(&verify, "changed file: README.md"),
+    );
+    with_change(
+        paths[0].clone(),
+        |text| text.replace("\"total_bytes\": 29", "\"total_bytes\": 30"),
+        || assert_only_problem(&verify, "the totals of the manifest"),
+    );
+    with_change(
+        paths[0].clone(),
+        |text| text.replace("\"version\": 1", "\"version\": 2"),
+        || assert_only_problem(&verify, "the manifest has version 2, not 1"),
+    );
+    git(&["add", "app.o"]);
+    assert_only_problem(&verify, "unexpected file: app.o");
+    git(&["rm", "-q", "--cached", "app.o"]);
+    fs::remove_file(root.join("README.md")).expect("remove");
+    assert_only_problem(&verify, "missing file: README.md");
+
+    let (code, text) = release_ops(&[
+        "manifest",
+        "--root",
+        dir.path().to_str().expect("path"),
+        "--output",
+        first,
+    ]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("is no git checkout"), "{text}");
+}
+
+#[test]
+fn the_sbom_has_the_packages_of_the_lockfile() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("sbom.json");
+    let (code, text) = release_ops(&["sbom", "--output", path.to_str().expect("path")]);
+    assert_eq!(code, Some(0), "{text}");
+    let sbom: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("read sbom")).expect("sbom json");
+    assert_eq!(sbom["format"], "aicore-sbom-v1");
+    assert_eq!(sbom["root_package"]["name"], "aicore");
+    assert_eq!(sbom["root_package"]["version"], env!("CARGO_PKG_VERSION"));
+
+    let lock = fs::read_to_string(repo_root().join("Cargo.lock")).expect("read Cargo.lock");
+    let packages = sbom["dependencies"].as_array().expect("packages");
+    assert_eq!(packages.len(), lock.matches("[[package]]").count());
+    let sha2 = packages
+        .iter()
+        .find(|package| package["name"] == "sha2")
+        .expect("sha2");
+    for field in ["version", "source", "checksum"] {
+        let value = sha2[field].as_str().expect(field);
+        assert!(lock.contains(&format!("{field} = \"{value}\"")), "{value}");
+    }
+}
+
+#[test]
+fn the_release_policy_ties_the_documents_and_workflows_together() {
+    assert_eq!(
+        release_ops(&["policy"]),
+        (Some(0), "release policy: ok\n".to_string())
+    );
+
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    let check = ["policy", "--root", root.to_str().expect("path")];
+    let (code, text) = release_ops(&check);
+    assert_eq!(code, Some(1), "{text}");
+    let missing: Vec<_> = text
+        .lines()
+        .map(|line| {
+            line.strip_prefix("release policy: missing file: ")
+                .expect(line)
+        })
+        .collect();
+    assert!(missing.contains(&"LICENSE-MIT"), "{text}");
+    for name in missing {
+        copy_from_repo(root, name);
+    }
+    assert_eq!(release_ops(&check).0, Some(0));
+
+    let table = root.join("docs/release/compatibility-matrix.json");
+    let edit = |edit: fn(&mut serde_json::Value), problem: &str| {
+        with_change(
+            table.clone(),
+            |text| {
+                let mut table = serde_json::from_str(text).expect("table json");
+                edit(&mut table);
+                table.to_string()
+            },
+            || assert_only_problem(&check, problem),
+        );
+    };
+    edit(
+        |table| table["schema_version"] = 1.into(),
+        "must have schema_version 2",
+    );
+    edit(
+        |table| table["branches"] = serde_json::json!([]),
+        "names no branch",
+    );
+    edit(
+        |table| table["branches"][0]["name"] = "release/0.1".into(),
+        "lts-policy.md does not name `release/0.1`",
+    );
+    edit(
+        |table| table["branches"][0]["targets"] = serde_json::json!(["plan9-x64"]),
+        "lts-policy.md does not name `plan9-x64`",
+    );
+    edit(
+        |table| table["branches"][0]["targets"] = serde_json::json!([]),
+        "branch `main` has no `targets`",
+    );
+    // A promise that nobody could keep.
+    edit(
+        |table| table["branches"][0]["security_sla_days"] = 2.into(),
+        "branch `main` has the unknown promise `security_sla_days`",
+    );
+    with_change(
+        table.clone(),
+        |_| "{".to_string(),
+        || assert_only_problem(&check, "is no JSON"),
+    );
+
+    let workflow = |name: &str| root.join(".github/workflows").join(name);
+    for name in ["ci.yml", "release.yml", "security.yml"] {
+        with_change(
+            workflow(name),
+            |text| text.replace("release_ops.py policy", "true"),
+            || assert_only_problem(&check, &format!("{name} does not run")),
+        );
+    }
+    with_change(
+        workflow("security.yml"),
+        |text| text.replace("cron:", "at:"),
+        || assert_only_problem(&check, "security.yml has no schedule"),
+    );
+}
+
+#[test]
+fn the_security_audit_finds_each_weak_place() {
+    assert_eq!(
+        release_ops(&["security-audit"]),
+        (Some(0), "security audit: ok\n".to_string())
+    );
+
+    let dir = tempdir().expect("tempdir");
+    let root = dir.path();
+    for name in [
+        "docs/security-threat-model.md",
+        "src/lib.rs",
+        "src/main.rs",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+    ] {
+        copy_from_repo(root, name);
+    }
+    let check = ["security-audit", "--root", root.to_str().expect("path")];
+    assert_eq!(release_ops(&check).0, Some(0));
+    for (name, old, new, problem) in [
+        (
+            "docs/security-threat-model.md",
+            "## Assets",
+            "## Values",
+            "has no section `## Assets`",
+        ),
+        (
+            "src/lib.rs",
+            "#![deny(unsafe_code)]",
+            "// #![deny(unsafe_code)]",
+            "src/lib.rs does not have the line",
+        ),
+        (
+            "src/lib.rs",
+            "\npub mod ",
+            "\n#[allow(unsafe_code)]\npub mod ",
+            "src/lib.rs allows `unsafe` code in a place",
+        ),
+        (
+            "src/main.rs",
+            "#![forbid(unsafe_code)]",
+            "",
+            "src/main.rs does not have the line",
+        ),
+        (
+            ".github/workflows/ci.yml",
+            "Swatinem/rust-cache@v2",
+            "Swatinem/rust-cache@master",
+            "ci.yml uses `Swatinem/rust-cache@master`",
+        ),
+        (
+            ".github/workflows/release.yml",
+            "concurrency:",
+            "parallel:",
+            "has no `concurrency:`",
+        ),
+    ] {
+        // Only the first place, so there is one problem.
+        with_change(
+            root.join(name),
+            |text| text.replacen(old, new, 1),
+            || assert_only_problem(&check, problem),
+        );
+    }
+    with_change(
+        root.join(".github/workflows/ci.yml"),
+        |text| format!("{text}\n      - uses: actions/checkout@main\n"),
+        || assert_only_problem(&check, "ci.yml uses `actions/checkout@main`"),
+    );
 }

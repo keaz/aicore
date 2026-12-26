@@ -14,17 +14,19 @@ E9 covers:
 6. Compatibility and migration policy checks
 7. The support policy and its machine-readable matrix
 
-## CLI Commands
+## Commands
+
+The commands for the release of AICore itself are scripts of this repository, in `scripts/release/`. `aic` has no commands for them.
 
 ### Reproducibility manifest
 
 Generate deterministic source manifest:
 
 ```bash
-aic release manifest --root . --output target/release/repro-manifest.json --source-date-epoch 1700000000
+python3 scripts/release/release_ops.py manifest --output target/release/repro-manifest.json --source-date-epoch 1700000000
 ```
 
-The manifest records source inputs only. Local/generated directories such as `target`, `target-linux`, `.aic`, `.aic-cache`, `.aic-replay`, `.ci-local-bin`, `.vscode-test`, `dist`, `node_modules`, and local agent tooling (`.claude`, including other sessions' worktrees under `.claude/worktrees`, `.codex`, `graphify-out`) are excluded so release verification is not affected by self-host bootstrap artifacts, editor test downloads, local build output, or concurrent agent sessions. Self-host native reproducibility uses platform artifact normalization outside this source manifest: Linux uses `strip --strip-all`, and macOS uses `strip -S -x` after Mach-O outputs are ad-hoc signed. The self-host bootstrap report also records manifest-backed resource budgets and observed duration, artifact-size, reproducibility-duration, and child peak-RSS values; release readiness requires `performance.ok` to be `true` with no CI/release budget overrides.
+The manifest has the files that git tracks, with their content in the checkout. So files of a build, of an editor or of another session do not change it. Self-host native reproducibility uses platform artifact normalization outside this source manifest: Linux uses `strip --strip-all`, and macOS uses `strip -S -x` after Mach-O outputs are ad-hoc signed. The self-host bootstrap report also records manifest-backed resource budgets and observed duration, artifact-size, reproducibility-duration, and child peak-RSS values; release readiness requires `performance.ok` to be `true` with no CI/release budget overrides.
 
 Self-host release provenance is generated after the bootstrap gate:
 
@@ -37,7 +39,7 @@ This writes `target/selfhost-release/provenance.json`, `target/selfhost-release/
 Verify against checked-in/output manifest:
 
 ```bash
-aic release verify-manifest --root . --manifest target/release/repro-manifest.json
+python3 scripts/release/release_ops.py verify-manifest --manifest target/release/repro-manifest.json
 ```
 
 ### SBOM
@@ -45,14 +47,12 @@ aic release verify-manifest --root . --manifest target/release/repro-manifest.js
 Generate SBOM from `Cargo.toml` + `Cargo.lock`:
 
 ```bash
-aic release sbom --root . --output target/release/sbom.json --source-date-epoch 1700000000
+python3 scripts/release/release_ops.py sbom --output target/release/sbom.json --source-date-epoch 1700000000
 ```
 
 ### Checksums and attestations
 
 A release has one `SHA256SUMS` for all files, and an attestation of GitHub for the files of each system. A user needs no secret for the check: [Check And Install A Download](release/verify-download.md). How the workflow makes the files is in [Release Files And Systems](release/matrix.md).
-
-`aic` had the commands `release provenance` and `release verify-provenance` for a signature with a shared secret. They are gone, because only a person with the secret could check that signature.
 
 The self-host compiler has its own provenance file:
 
@@ -61,55 +61,25 @@ python3 scripts/selfhost/release_provenance.py verify \
   --provenance target/selfhost-release/provenance.json
 ```
 
-### Artifact checksum verification
-
-Validate packaged release archives against `.sha256` files:
-
-```bash
-aic release verify-checksum \
-  --artifact aicore-vX.Y.Z-linux-x64.tar.gz \
-  --checksum aicore-vX.Y.Z-linux-x64.tar.gz.sha256
-```
-
 ### Security audit
 
 ```bash
-aic release security-audit --json
+make security-audit
 ```
 
 Checks include:
 
 - threat model document exists and has required sections
-- no `unsafe` token in `src/`
+- `rustc` accepts no `unsafe` code in the compiler: `src/main.rs` has `#![forbid(unsafe_code)]`, and `src/lib.rs` has `#![deny(unsafe_code)]`. Three places of the library allow it, each with a comment that says why it is safe. `UNSAFE_PLACES` in the script counts them, so a new one needs a change there
 - workflow action refs are pinned (no `@main`/`@master`)
 - release workflow has `permissions`, `concurrency`, and `--locked` build usage
 
-### Compatibility policy
+### Release policy
 
-Show policy JSON:
-
-```bash
-aic release policy --json
-```
-
-Check required compatibility assets:
+Check that the documents and workflows of a release are there, that the workflows run this check, and that the table for scripts agrees with the [support policy](release/lts-policy.md):
 
 ```bash
-aic release policy --check
-```
-
-### Support policy
-
-The [support policy](release/lts-policy.md) says which versions get corrections. Show it as JSON:
-
-```bash
-aic release lts --json
-```
-
-Check that the matrix has the same branches and promises as the policy, and that the workflows run this check:
-
-```bash
-aic release lts --check
+python3 scripts/release/release_ops.py policy
 ```
 
 ### Guided migration
@@ -201,20 +171,18 @@ make repro-check
 make test-e9
 make selfhost-bootstrap
 make selfhost-release-provenance
-aic release selfhost-mode --mode supported --check
-aic release selfhost-mode --mode default --check --approve-default
-aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost
+make selfhost-default-build-check
 make release-preflight
-aic release lts --check
+python3 scripts/release/release_ops.py policy
 ```
 
-`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](selfhost/README.md) for the current host: the bootstrap, its provenance, the checks of its evidence, and the build of its own source. A release for users does not have the self-host compiler.
+`make ci` also runs E9 checks. `make release-preflight` is the local release-readiness target and includes the gates of the self-host [demonstrator](selfhost/README.md) for the current host: the bootstrap, its provenance, and the build of its own source, which checks the evidence of the gates. A release for users does not have the self-host compiler.
 
 ## GitHub Actions
 
 - `.github/workflows/ci.yml` runs `make test-e9`, `make security-audit`, and `make repro-check`.
 - `.github/workflows/ci.yml` also runs `Self-Host Bootstrap (${{ matrix.os }})` on Linux and macOS, runs `make selfhost-release-provenance`, and uploads `target/selfhost-bootstrap/report.json`, `performance-report.json`, `performance-trend.json`, parity, stage-matrix artifacts, and `target/selfhost-release/**`.
-- `.github/workflows/release.yml` builds release artifacts and publishes checksums + metadata, with `release policy`, `release lts`, `Release Self-Host Bootstrap (${{ matrix.os }})`, self-host release provenance, and self-host mode Linux/macOS gates.
+- `.github/workflows/release.yml` builds release artifacts and publishes checksums + metadata, with the release policy, `Release Self-Host Bootstrap (${{ matrix.os }})`, the self-host release provenance, and the build with the self-host compiler on Linux and macOS as gates.
 - `.github/workflows/security.yml` runs scheduled and on-demand security audit checks, and the check of the support policy.
 - `docs/release/matrix.md` documents the cross-platform release matrix and verification workflow.
 - `docs/release/lts-policy.md` and `docs/release/compatibility-matrix.json` say which versions and systems are supported.

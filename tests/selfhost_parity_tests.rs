@@ -1479,8 +1479,6 @@ fn selfhost_compiler_support_packages_are_real_sources() {
     assert!(makefile.contains("selfhost-bootstrap"));
     assert!(makefile.contains("selfhost-bootstrap-report"));
     assert!(makefile.contains("selfhost-release-provenance"));
-    assert!(makefile.contains("selfhost-mode-check"));
-    assert!(makefile.contains("selfhost-default-mode-check"));
     assert!(makefile.contains("selfhost-default-build-check"));
     assert!(makefile.contains("selfhost-retirement-audit"));
     assert!(makefile.contains("selfhost-retirement-bake-in-evidence"));
@@ -1568,13 +1566,8 @@ fn selfhost_compiler_support_packages_are_real_sources() {
     assert!(selfhost_docs.contains("docs/selfhost/bootstrap-budgets.v1.json"));
     assert!(selfhost_docs.contains("performance-trend.json"));
     assert!(selfhost_docs.contains("make selfhost-release-provenance"));
-    assert!(selfhost_docs.contains("make selfhost-mode-check"));
-    assert!(selfhost_docs.contains("make selfhost-default-mode-check"));
     assert!(selfhost_docs.contains("make selfhost-default-build-check"));
     assert!(selfhost_docs.contains("make selfhost-retirement-audit"));
-    assert!(selfhost_docs.contains("aic release selfhost-mode --mode supported --check"));
-    assert!(selfhost_docs
-        .contains("aic release selfhost-mode --mode default --check --approve-default"));
     assert!(selfhost_docs.contains("AIC_COMPILER_MODE=fallback"));
     assert!(selfhost_docs.contains("aicore-selfhost-release-provenance-v1"));
     assert!(selfhost_docs.contains("docs/selfhost/supported-operation-runbook.md"));
@@ -1607,8 +1600,6 @@ fn selfhost_compiler_support_packages_are_real_sources() {
         "make selfhost-bootstrap",
         "make selfhost-release-provenance",
         "make release-preflight",
-        "aic release selfhost-mode --mode supported --check",
-        "aic release selfhost-mode --mode default --check --approve-default",
         "AIC_COMPILER_MODE=fallback",
         "compiler/aic/tools/aic_selfhost",
         "make ci",
@@ -1854,10 +1845,6 @@ fn selfhost_bootstrap_ci_and_release_gates_are_wired() {
         "selfhost-release-provenance:",
         "scripts/selfhost/release_provenance.py generate",
         "scripts/selfhost/release_provenance.py verify",
-        "selfhost-mode-check:",
-        "release selfhost-mode --mode supported --check",
-        "selfhost-default-mode-check:",
-        "release selfhost-mode --mode default --check --approve-default",
         "selfhost-default-build-check:",
         "build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost",
         "selfhost-retirement-bake-in-evidence:",
@@ -1870,7 +1857,7 @@ fn selfhost_bootstrap_ci_and_release_gates_are_wired() {
         "git checkout \"$$source_ref\" -- Cargo.toml Cargo.lock src tests",
         "rollback-entry",
         "candidate-manifest-rollback.json",
-        "release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-mode-check selfhost-default-mode-check selfhost-default-build-check repro-check security-audit",
+        "release-preflight: ci selfhost-bootstrap selfhost-release-provenance selfhost-default-build-check repro-check security-audit",
     ] {
         assert!(makefile.contains(token), "Makefile missing token: {token}");
     }
@@ -1892,10 +1879,6 @@ fn selfhost_bootstrap_ci_and_release_gates_are_wired() {
         "make selfhost-bootstrap",
         "Self-host release provenance gate",
         "make selfhost-release-provenance",
-        "Self-host compiler mode gate",
-        "make selfhost-mode-check",
-        "Self-host default mode gate",
-        "make selfhost-default-mode-check",
         "Self-host default compiler source build gate",
         "make selfhost-default-build-check",
         "Upload self-host bootstrap reports",
@@ -1940,10 +1923,6 @@ fn selfhost_bootstrap_ci_and_release_gates_are_wired() {
         "make selfhost-bootstrap",
         "Self-host release provenance gate",
         "make selfhost-release-provenance",
-        "Self-host compiler mode gate",
-        "make selfhost-mode-check",
-        "Self-host default mode gate",
-        "make selfhost-default-mode-check",
         "Self-host default compiler source build gate",
         "make selfhost-default-build-check",
         "release-selfhost-bootstrap-${{ matrix.os }}",

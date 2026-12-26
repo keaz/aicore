@@ -14,7 +14,7 @@ Only the newest version on `main` gets corrections. There is no branch with long
 Policy gate:
 
 ```bash
-aic release lts --check
+python3 scripts/release/release_ops.py policy
 ```
 
 ## Security Problems
@@ -37,9 +37,8 @@ aic release lts --check
 2. Capture telemetry and trace ids (`AIC_TRACE_ID`, `AIC_TELEMETRY_PATH`).
 3. Publish no release until the problem is clear.
 4. Reproduce with deterministic commands:
-   - `aic release security-audit --json`
-   - `aic release policy --check --json`
-   - `aic release lts --check --json`
+   - `make security-audit`
+   - `python3 scripts/release/release_ops.py policy`
 5. Mitigate and validate fix in CI (`make ci`, `make test-e9`).
 6. Publish incident note with root cause and prevention action.
 

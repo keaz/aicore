@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "What the AICore project supports. docs/release/lts-policy.md explains it, and `aic release lts --check` compares it with the policy in the compiler.",
+  "description": "What the AICore project supports. docs/release/lts-policy.md explains it, and `scripts/release/release_ops.py policy` checks it.",
   "branches": [
     {
       "name": "main",
@@ -13,8 +13,7 @@
     }
   ],
   "compatibility_gates": [
-    "cargo run --quiet --bin aic -- release policy --check",
-    "cargo run --quiet --bin aic -- release lts --check",
+    "python3 scripts/release/release_ops.py policy",
     "cargo run --quiet --bin aic -- std-compat --check --baseline docs/std-api-baseline.json"
   ]
 }

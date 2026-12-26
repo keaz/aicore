@@ -409,12 +409,10 @@ Registry and ownership: `docs/diagnostic-codes.md`.
 - Stable format output from IR.
 - Stable diagnostic sort order.
 - Stable ID allocation policy version `id-policy-v1` (`docs/id-allocation.md`).
-- Stable reproducibility manifest output (`aic release manifest`) for identical source trees.
+- Stable reproducibility manifest output (`scripts/release/release_ops.py manifest`) for identical source trees.
 
 ## 10. Release and Security Ops
 
-- `aic release manifest` / `aic release verify-manifest`: deterministic source-input lock.
-- `aic release sbom`: lockfile-derived SBOM generation.
+- `scripts/release/release_ops.py` of the repository makes the manifest of the sources and the SBOM, and checks the documents, the workflows and the threat model. It is no part of `aic`.
 - Releases have checksums and attestations that everybody can check (`docs/release/verify-download.md`).
-- `aic release security-audit`: threat-model and workflow hardening checks.
 - `aic run --sandbox none|ci|strict`: runtime profile-based resource limits (Linux via `prlimit`).

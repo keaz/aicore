@@ -4569,15 +4569,19 @@ struct AsyncPollCtx {
     borrowed_spills: BTreeSet<usize>,
 }
 
+/// Takes the entry of a call from the stack, also when `gen_call` returns early.
 struct CallSigOverrideGuard {
     stack: *mut Vec<CallSigOverride>,
     pushed: bool,
 }
 
+#[allow(unsafe_code)]
 impl Drop for CallSigOverrideGuard {
     fn drop(&mut self) {
         if self.pushed {
-            // Restore nested call-signature overrides even when gen_call exits early.
+            // SAFETY: `stack` is a field of the generator. The guard is a variable of a
+            // method of the generator, so the generator is still there, and no reference
+            // to the field is in use.
             unsafe {
                 (*self.stack).pop();
             }
@@ -4585,14 +4589,17 @@ impl Drop for CallSigOverrideGuard {
     }
 }
 
+/// Takes the module of a function from the stack when the work on the function is over.
 struct TypeModuleGuard {
     stack: *mut Vec<String>,
     pushed: bool,
 }
 
+#[allow(unsafe_code)]
 impl Drop for TypeModuleGuard {
     fn drop(&mut self) {
         if self.pushed && !self.stack.is_null() {
+            // SAFETY: as for `CallSigOverrideGuard`.
             unsafe {
                 (*self.stack).pop();
             }

@@ -692,9 +692,6 @@ aic std-compat --check      # Std library compatibility/deprecation lint
 aic verify-intrinsics       # Verify intrinsic bindings
 aic diff --semantic <old> <new> # Semantic API/change diff in JSON
 aic contract --json         # Emit CLI contract for tool negotiation
-aic release manifest        # Reproducibility manifest
-aic release sbom            # Generate SBOM
-aic release policy --check  # Check the documents and workflows of a release
 aic run <file> --sandbox <none|ci|strict>  # Sandboxed execution
 aic check <file> --sarif    # SARIF diagnostics export
 ```

@@ -40,13 +40,10 @@ jobs:
         run: make ci
 
       - name: Release policy gate
-        run: cargo run --quiet --bin aic -- release policy --check
-
-      - name: LTS policy gate
-        run: cargo run --quiet --bin aic -- release lts --check
+        run: python3 scripts/release/release_ops.py policy
 
       - name: Security audit gate
-        run: cargo run --quiet --bin aic -- release security-audit --json
+        run: make security-audit
 
   release-packages:
     name: Release Packages
@@ -101,12 +98,6 @@ jobs:
 
       - name: Self-host release provenance gate
         run: make selfhost-release-provenance
-
-      - name: Self-host compiler mode gate
-        run: make selfhost-mode-check
-
-      - name: Self-host default mode gate
-        run: make selfhost-default-mode-check
 
       - name: Self-host default compiler source build gate
         run: make selfhost-default-build-check
@@ -180,11 +171,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          AIC="target/release/${{ matrix.bin_name }}"
-          "$AIC" release manifest --root . --output "dist/repro-manifest-${TARGET}.json" --source-date-epoch 1700000000
-          "$AIC" release sbom --root . --output "dist/sbom-${TARGET}.json" --source-date-epoch 1700000000
-          "$AIC" release policy --check
-          "$AIC" release lts --check
+          ${{ matrix.python }} scripts/release/release_ops.py manifest \
+            --output "dist/repro-manifest-${TARGET}.json" --source-date-epoch 1700000000
+          ${{ matrix.python }} scripts/release/release_ops.py sbom \
+            --output "dist/sbom-${TARGET}.json" --source-date-epoch 1700000000
 
       - name: Pack the program and the licenses
         shell: bash

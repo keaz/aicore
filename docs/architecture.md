@@ -12,7 +12,7 @@ This document describes the current AICore compiler/runtime architecture as impl
 - Tooling surfaces: `src/lsp.rs`, `src/daemon.rs`, `src/docgen.rs`, `src/diag_fixes.rs`
 - Package/workspace workflows: `src/package_workflow.rs`, `src/package_registry.rs`
 - Verification and test harness support: `src/conformance.rs`, `src/differential.rs`, `src/fuzzing.rs`, `src/execution_matrix.rs`, `src/perf_gate.rs`, `src/test_harness.rs`
-- Release and policy operations: `src/release_ops.rs`, `src/std_policy.rs`, `src/sandbox.rs`, `src/telemetry.rs`
+- Policies and operations: `src/std_policy.rs`, `src/sandbox.rs`, `src/telemetry.rs`
 
 ## Compiler Pipeline
 
@@ -72,7 +72,6 @@ Workspace builds use `package_workflow::workspace_build_plan` and deterministic 
 - `aic test`: fixture harness (`src/test_harness.rs`), `#[test]` and `#[property]` functions (`src/attr_test_runner.rs`, `src/property_test_runner.rs`); `src/test_suite.rs` makes one program for the tests of a file, and `src/test_jobs.rs` has the threads
 - `aic lsp`: language server endpoint (`src/lsp.rs`)
 - `aic daemon`: incremental daemon endpoint (`src/daemon.rs`)
-- `aic release ...`: reproducibility/SBOM/provenance/policy/security flows (`src/release_ops.rs`)
 
 ## Extension Points
 

@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 pub mod alias_scope;
 pub mod api_conformance;
 pub mod associated_types;
@@ -66,12 +68,12 @@ pub mod project_root;
 pub mod projection;
 pub mod property_test_runner;
 mod quantifiers;
-pub mod release_ops;
 pub mod resolver;
 pub mod sandbox;
 pub mod sarif;
 pub mod scaffold;
 pub mod self_type;
+pub mod selfhost_mode;
 pub mod semantic_diff;
 pub mod session;
 pub mod span;

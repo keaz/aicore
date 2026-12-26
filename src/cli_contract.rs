@@ -395,12 +395,6 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
         ],
         output_modes: &["text", "json"],
     },
-    CommandContract {
-        name: "release",
-        description: "Release security and operations workflows",
-        stable_flags: &["subcommands"],
-        output_modes: &["text", "json"],
-    },
 ];
 
 pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[

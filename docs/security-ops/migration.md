@@ -95,8 +95,7 @@ Every deprecated call emits `E6001` with a machine-readable replacement hint, wh
 - apply source and IR migrations before release branch cut
 - keep migration operations deterministic (`--dry-run --json` reports are stable)
 - combine migration checks with:
-  - `aic release policy --check`
-  - `aic release lts --check`
+  - `python3 scripts/release/release_ops.py policy`
 - treat high-risk edits as mandatory human review items
 
 ## Report schema

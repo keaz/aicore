@@ -129,9 +129,8 @@ No mode makes the self-host compiler a choice for programs. `aic build` refuses 
 
 For the source of the self-host compiler, the maintainers use these commands:
 
-- `aic release selfhost-mode --mode supported --check` checks that the evidence is complete.
-- `aic release selfhost-mode --mode default --check --approve-default` also needs the approval.
-- `aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost`, without other options, builds the source with the self-host compiler, and stops when the evidence is missing. This is the only build that uses it without a mode.
+- `aic build compiler/aic/tools/aic_selfhost -o target/selfhost-default/aic_selfhost`, without other options, builds the source with the self-host compiler. It checks the evidence first, and stops when something is missing. This is the only build that uses it without a mode.
+- `make selfhost-default-build-check` makes this build.
 - `AIC_COMPILER_MODE=fallback aic build <input> -o <artifact>` uses the Rust compiler.
 
 The bootstrap report includes a `performance` object with total duration, per-step duration, maximum produced artifact size, reproducibility comparison duration, and the maximum child-process peak RSS observed by the gate. The budgets come from `docs/selfhost/bootstrap-budgets.v1.json`; the report records the manifest path, schema version, platform entry, baseline values, active budgets, and local overrides under `performance.budget_source`.
@@ -211,7 +210,7 @@ make release-preflight
 
 `make release-preflight` runs the full local CI gate plus the self-host bootstrap gate for the current host before reproducibility and security checks.
 It also runs `make selfhost-release-provenance` so local release dry runs produce the same self-host artifact metadata that CI uploads.
-Release preflight then runs `make selfhost-mode-check`, `make selfhost-default-mode-check`, and `make selfhost-default-build-check`, which check that the evidence is complete, and that the self-host compiler still builds its own source.
+Release preflight then runs `make selfhost-default-build-check`, which checks that the evidence is complete, and that the self-host compiler still builds its own source.
 
 Both CI and release workflows upload self-host artifacts even when the gate fails. Inspect these artifact names first:
 

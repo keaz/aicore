@@ -2041,12 +2041,6 @@ PY
     "${AIC[@]}" migrate "$MIGRATION_DIR" --report "$ARTIFACT_DIR/migration_report.json" >/dev/null
     python3 -m json.tool "$ARTIFACT_DIR/migration_report.json" >/dev/null
     "${AIC[@]}" check "$MIGRATION_DIR/src/main.aic" >/dev/null
-    "${AIC[@]}" release manifest --root . --output "$ARTIFACT_DIR/repro-manifest.json" --source-date-epoch 1700000000 >/dev/null
-    "${AIC[@]}" release sbom --root . --output "$ARTIFACT_DIR/sbom.json" --source-date-epoch 1700000000 >/dev/null
-    "${AIC[@]}" release policy --check >/dev/null
-    "${AIC[@]}" release lts --check >/dev/null
-    "${AIC[@]}" release security-audit --json >"$ARTIFACT_DIR/security_audit.json"
-    python3 -m json.tool "$ARTIFACT_DIR/security_audit.json" >/dev/null
     expect_build_artifact "examples/e5/object_link_main.aic" "obj" "$ARTIFACT_DIR/object_link_main.o"
     expect_build_artifact "examples/e5/object_link_main.aic" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
     validate_wasm_example

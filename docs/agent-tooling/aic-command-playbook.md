@@ -123,7 +123,6 @@ Reasoning metadata notes:
 | `aic daemon` | Incremental check/build JSON-RPC server | JSON-RPC over stdio with stable `error.data.kind` taxonomy |
 | `aic test [path] [--timeout <SECONDS>] [--jobs <N>] [--release] [-O <LEVEL>] [--json]` | Fixture + attribute/property test harness; a test that runs longer than 60 seconds, or the given limit, is stopped and fails | Text/JSON harness report |
 | `aic contract --json` | CLI protocol negotiation/compatibility | Contract JSON |
-| `aic release ...` | Manifest/SBOM/provenance/policy/LTS/security ops | Text/JSON release outputs |
 | `aic run [input] [--propagate-exit-code] [--release] [-O <LEVEL>] ...` | Compile and execute with sandbox/runtime options | Program output + exit status; `1` for each program that fails, or its own exit code with `--propagate-exit-code` |
 
 ## Fast-path budget

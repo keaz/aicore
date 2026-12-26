@@ -41,7 +41,7 @@ Primary assets:
 
 ## Mitigations
 
-- Deterministic reproducibility manifest and verification (`aic release manifest` / `verify-manifest`)
+- Deterministic reproducibility manifest and verification (`manifest` and `verify-manifest` of `scripts/release/release_ops.py`)
 - `--locked` builds in CI/release workflows
 - SBOM generation from lockfile
 - An attestation of GitHub for each release file, which names the repository, the workflow and the tag. Only the job that builds the files can get one, and the workflow checks the files like a user before it publishes them

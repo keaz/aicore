@@ -111,7 +111,6 @@ A file or folder that is not there is the diagnostic `E2131` and exit code `1`. 
 - `aic daemon`
 - `aic test`
 - `aic contract`
-- `aic release`
 - `aic run`
 
 Stable `patch` flags include:
@@ -288,17 +287,6 @@ Stable `build` flags include:
 - `experimental` uses the self-host compiler of `AIC_SELFHOST_COMPILER`, or the one that was built last, for each input. It prints `warning: the self-host compiler is a demonstrator, and its programs can give wrong results`.
 
 The environment variable `AIC_COMPILER_MODE` has the same values. Without both, the self-host compiler has one use: `aic build compiler/aic/tools/aic_selfhost -o <artifact>` in the folder of the repository, without options for the target, the artifact, links, debug information, release, optimization, offline builds, the hash or the manifest. When the evidence of the gates is missing, this build stops and names the commands that make it.
-
-`aic release selfhost-mode` checks that evidence. It changes nothing.
-
-Stable `release selfhost-mode` flags include:
-
-- `--mode <mode>` (`reference|experimental|supported|default|fallback`)
-- `--bootstrap-report <path>` (defaults to `target/selfhost-bootstrap/report.json`)
-- `--provenance <path>` (defaults to `target/selfhost-release/provenance.json`)
-- `--approve-default` (required with `--mode default --check`; release/preflight uses this after controlled cutover approval)
-- `--check`
-- `--json`
 
 Stable `debug` flags include:
 
