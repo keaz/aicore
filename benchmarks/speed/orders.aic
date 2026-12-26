@@ -1,0 +1,82 @@
+import std.io;
+import std.json;
+import std.option;
+import std.vec;
+
+// JSON of nested structs: writes a list of orders, reads it back, and adds the prices.
+
+#[derive(Serialize, Deserialize)]
+struct Address {
+    street: String,
+    city: String,
+    zip: Int,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Customer {
+    name: String,
+    email: String,
+    address: Address,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Line {
+    sku: String,
+    count: Int,
+    price: Float,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Order {
+    id: Int,
+    customer: Customer,
+    lines: Vec[Line],
+    paid: Bool,
+}
+
+type Orders = Vec[Order];
+
+fn order(id: Int) -> Order {
+    let address = Address {street: f"{id} Long \"Main\" Street", city: "Colombo", zip: 10000 + id};
+    let mut lines: Vec[Line] = [];
+    for i in 0..5 {
+        lines = vec.push(lines, Line {sku: f"sku-{id * 7 + i}", count: i + 1, price: 2.25});
+    };
+    Order {
+        id: id,
+        customer: Customer {name: f"Customer {id}", email: f"c{id}@example.com", address: address},
+        lines: lines,
+        paid: id % 2 == 0,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut orders: Vec[Order] = [];
+    for id in 0..1000 {
+        orders = vec.push(orders, order(id));
+    };
+    let mut total = 0.0;
+    let mut count = 0;
+    for _ in 0..20 {
+        let Ok(text) = orders.to_json() else {
+            return 1;
+        };
+        let Ok(value) = json.parse(text.raw) else {
+            return 1;
+        };
+        let Ok(again) = json.decode_with(value, Some(orders)) else {
+            return 1;
+        };
+        for order in again {
+            for line in order.lines {
+                total += line.price;
+                count += line.count;
+            };
+            if order.paid {
+                count += order.customer.address.zip;
+            };
+        };
+    };
+    println_str(f"{count} {total}");
+    0
+}

@@ -1,0 +1,28 @@
+import std.io;
+import std.map;
+import std.option;
+import std.vec;
+
+// A map whose values are lists: puts each number into the list of its group.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let groups: Map[String, Vec[Int]] = map.new_map();
+    let mut x = 12345;
+    for _ in 0..1000000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let key = f"group {x / 1024 % 300}";
+        let mut list = map.get(groups, key).unwrap_or([]);
+        list = vec.push(list, x % 1000);
+        map.insert(groups, key, list);
+    };
+    let mut total = 0;
+    for entry in map.entries(groups) {
+        let mut sum = 0;
+        for value in entry.value {
+            sum += value;
+        };
+        total += sum % 1009 * entry.value.len;
+    };
+    println_int(total);
+    0
+}

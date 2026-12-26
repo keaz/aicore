@@ -88,7 +88,7 @@ class Files(unittest.TestCase):
         gate = module.GATE
         rust = {source.stem for source in (gate.rust / "src/bin").glob("*.rs")}
         self.assertEqual(gate.names(), rust)
-        self.assertEqual(len(rust), 10)
+        self.assertEqual(len(rust), 17)
         gate.read_baselines()
 
     def test_the_nightly_runs_have_the_test(self):

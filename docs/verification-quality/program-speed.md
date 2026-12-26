@@ -1,25 +1,32 @@
 # Speed of whole programs
 
-`make program-speed` measures ten programs, compares them with the numbers of the last version that a person accepted, and shows how many times more than Rust they need. It runs each night in a workflow of its own (`.github/workflows/nightly-speed.yml`), so that a loss of speed does not fail a run of the memory gates. It takes about a minute on a Mac. It is not a part of `make ci`: for the memory management, `make ci` has the [speed gate](memory-gates.md#speed-gate).
+`make program-speed` measures 17 programs, compares them with the numbers of the last version that a person accepted, and shows how many times more than Rust they need. It runs each night in a workflow of its own (`.github/workflows/nightly-speed.yml`), so that a loss of speed does not fail a run of the memory gates. It takes about a minute on a Mac. It is not a part of `make ci`: for the memory management, `make ci` has the [speed gate](memory-gates.md#speed-gate).
 
-`benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print one number at the end that depends on all of the work.
+`benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print a result at the end that depends on all of the work.
 
 | Program | What it does | Instructions, times Rust | Cycles, times Rust |
 |---|---|---|---|
 | `collatz` | the longest Collatz chain: integers with overflow checks | 1.28 | 1.42 |
 | `mandelbrot` | floating point numbers in loops | 0.99 | 0.98 |
-| `maps` | inserts, reads and changes of a `Map`, next to a `HashMap` | 1.10 | 1.20 |
-| `trees` | makes, reads and releases trees of `Box` | 1.45 | 1.45 |
-| `strings` | splits, joins and formats text | 1.86 | 2.32 |
-| `json` | reads and writes JSON, next to `serde_json` | 3.42 | 3.24 |
-| `enums` | a small machine whose instructions are enums and structs in a `Vec` | 1.10 | 1.00 |
-| `sieve` | a sieve in a `Vec[Bool]` | 3.03 | 1.36 |
-| `sort` | sorts one million numbers | 11.5 | 9.20 |
-| `updates` | changes each element of a `Vec` in its place many times, and adds them | 2.50 | 1.68 |
+| `maps` | inserts, reads and changes of a `Map`, next to a `HashMap` | 1.11 | 1.21 |
+| `trees` | makes, reads and releases trees of `Box` | 1.46 | 1.41 |
+| `strings` | splits, joins and formats text | 1.91 | 2.25 |
+| `json` | reads and writes JSON, next to `serde_json` | 3.39 | 3.10 |
+| `enums` | a small machine whose instructions are enums and structs in a `Vec` | 1.10 | 0.98 |
+| `sieve` | a sieve in a `Vec[Bool]` | 3.01 | 1.39 |
+| `sort` | sorts one million numbers | 11.7 | 9.99 |
+| `updates` | changes each element of a `Vec` in its place many times, and adds them | 2.49 | 1.71 |
+| `words` | counts the words of a large text and sorts them | 3.25 | 3.89 |
+| `orders` | writes and reads JSON of nested structs | 7.95 | 6.19 |
+| `calc` | reads formulas into trees of `Box` and computes them | 1.75 | 1.72 |
+| `closures` | `filter_vec`, `map_vec`, `fold_vec`, `count` and `find` over a list of structs | 3.96 | 5.32 |
+| `files` | writes and reads a file line by line, next to `BufWriter` and `BufReader` | 18.1 | 19.5 |
+| `groups` | a `Map` whose values are lists | 2.34 | 2.28 |
+| `bodies` | the planets of the sun: structs of floats in a list, changed in place | 2.58 | 1.21 |
 
-The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C opt-level=2`, on 2026-12-26.
+The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C opt-level=2`, on 2026-12-26. With `-C opt-level=3`, Rust needs a third fewer cycles for `bodies`, and the others change by less than 15%.
 
-Before generated code read and wrote the elements of a `Vec` itself (#565), `enums` needed 3.68 times the cycles of Rust, `sieve` 7.09, `sort` 23.0 and `updates` 9.76. A profile of what is left: `vec.sort` is a merge sort that makes new vectors at each step, and 27% of the time goes to the allocator of the system. In `strings` it is 29%, and another 29% goes to `memcmp`, which the search for a separator calls at each byte. In `json` it is 25%, and 39% goes to the JSON functions of the runtime.
+[How AICore gets the speed of Rust](../prod-readiness/rust-speed-plan.md) has the cause of each factor above 1.2, and a plan. Before generated code read and wrote the elements of a `Vec` itself (#565), `enums` needed 3.68 times the cycles of Rust, `sieve` 7.09, `sort` 23.0 and `updates` 9.76.
 
 ## Results
 
@@ -48,4 +55,4 @@ The three reports must have the same version of clang and of `rustc`. After that
 
 1. Write `benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` with the same steps. Give both the same data structures, and let both print a number that depends on all of the work, or a compiler can leave it out. About 0.1 to 0.5 seconds is a good length.
 2. Add what they print to `outputs` in `benchmarks/speed.json`.
-3. Record new baselines. A baseline must have all programs.
+3. Record new baselines. A baseline must have all programs, so first remove the old ones from the file. Keep their `targets`.

@@ -1,0 +1,73 @@
+import std.io;
+import std.math;
+import std.vec;
+
+// The planets of the sun: structs of floats in a list, changed in place.
+
+struct Body {
+    x: Float,
+    y: Float,
+    z: Float,
+    vx: Float,
+    vy: Float,
+    vz: Float,
+    mass: Float,
+}
+
+fn energy(bodies: Vec[Body]) -> Float {
+    let mut sum = 0.0;
+    for i in 0..bodies.len {
+        let a = bodies[i];
+        sum += 0.5 * a.mass * (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz);
+        for j in i + 1..bodies.len {
+            let b = bodies[j];
+            let dx = a.x - b.x;
+            let dy = a.y - b.y;
+            let dz = a.z - b.z;
+            sum -= a.mass * b.mass / sqrt(dx * dx + dy * dy + dz * dz);
+        };
+    };
+    sum
+}
+
+fn step(start: Vec[Body], dt: Float) -> Vec[Body] {
+    let mut bodies = start;
+    for i in 0..bodies.len {
+        for j in i + 1..bodies.len {
+            let dx = bodies[i].x - bodies[j].x;
+            let dy = bodies[i].y - bodies[j].y;
+            let dz = bodies[i].z - bodies[j].z;
+            let square = dx * dx + dy * dy + dz * dz;
+            let force = dt / (square * sqrt(square));
+            let mi = bodies[i].mass * force;
+            let mj = bodies[j].mass * force;
+            bodies[i].vx -= dx * mj;
+            bodies[i].vy -= dy * mj;
+            bodies[i].vz -= dz * mj;
+            bodies[j].vx += dx * mi;
+            bodies[j].vy += dy * mi;
+            bodies[j].vz += dz * mi;
+        };
+    };
+    for i in 0..bodies.len {
+        bodies[i].x += dt * bodies[i].vx;
+        bodies[i].y += dt * bodies[i].vy;
+        bodies[i].z += dt * bodies[i].vz;
+    };
+    bodies
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut bodies = [
+        Body {x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: 39.47},
+        Body {x: 4.84, y: -1.16, z: -0.10, vx: 0.6, vy: 2.8, vz: -0.02, mass: 0.037},
+        Body {x: 8.34, y: 4.12, z: -0.4, vx: -1.01, vy: 1.8, vz: 0.008, mass: 0.011},
+        Body {x: 12.89, y: -15.11, z: -0.22, vx: 1.08, vy: 0.86, vz: -0.01, mass: 0.0017},
+        Body {x: 15.37, y: -25.9, z: 0.179, vx: 0.979, vy: 0.594, vz: -0.034, mass: 0.002},
+    ];
+    for _ in 0..1000000 {
+        bodies = step(bodies, 0.01);
+    };
+    println_int(math.round(energy(bodies) * 1000000.0));
+    0
+}

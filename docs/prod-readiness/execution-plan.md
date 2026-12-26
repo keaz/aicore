@@ -241,7 +241,7 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.37 | A correct contributor guide, with the time and memory of each check | [#599] | S | 2.35 |
 | 2.38 | Templates for bugs and pull requests, and a place for questions | [#600] | S | 2.35 |
 | 2.39 | The state of the project at the top of the front page | [#601] | S | – |
-| 2.40 | Measure programs against Rust, find the causes, plan the rest | no issue yet | M | 2.30, 2.32, 2.33, 6.1, 6.2 |
+| 2.40 | Measure programs against Rust, find the causes, plan the rest | no issue, [the plan](rust-speed-plan.md) | M | 2.30, 2.32, 2.33, 6.1, 6.2 |
 
 Notes:
 
@@ -283,6 +283,7 @@ Notes:
 - **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6. [The decisions](ownership-optimizations.md): three small changes went in at once, callbacks that borrow and loops that take their items out in place are recommended, and the rest of MEM-T12 is not built.
 - **2.35 to 2.39** Added on 2026-12-26 by a decision of the user, after a check of what stops a person from outside. [#602] to [#606] follow after the first release.
 - **2.40** Added on 2026-12-26 by a request of the user: the goal is the speed of Rust. It starts when the other performance items are on `main`, because their effect belongs in the numbers.
+  - *Result:* [How AICore gets the speed of Rust](rust-speed-plan.md). 21 programs need 2.3 times the cycles of Rust on average, and 1.2 times with all trials. The largest cause is the C runtime. The user decides about its 14 steps. None is needed for the first release, only the decision when a write to a file reaches the system.
   - *Measure:* the pairs of `make program-speed`, and larger programs where the time goes to texts, maps, JSON, tasks and sockets. Time, instructions, the largest amount of memory, allocations, size of the program and time of the build. Both sides use the release profile and the same algorithm and data structures, on macOS and Linux, on a computer without other work.
   - *Explain:* for each program that is slower than Rust, the functions and instructions that cost the difference, found with a profiler and proven with an experiment. A guess is not a cause.
   - *Plan:* the causes in the order of their gain, each with the expected factor, the size of the work and the issue that covers it ([#566], [#568], [#571]) or a proposal for a new one. It says where a difference stays by design, such as checks for overflow and for the end of a list, and what it costs.

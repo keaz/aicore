@@ -1,0 +1,47 @@
+import std.io;
+import std.map;
+import std.option;
+import std.string;
+import std.vec;
+
+// Counts the words of a large text, and sorts them by how often they occur.
+
+fn text_of(lines: Int) -> String {
+    let stems = ["River", "stone", "Light", "garden", "winter", "Paper", "music", "silver"];
+    let mut x = 12345;
+    let mut parts: Vec[String] = [];
+    for _ in 0..lines {
+        let mut words: Vec[String] = [];
+        for _ in 0..10 {
+            x = (x * 1103515245 + 12345) % 2147483648;
+            let stem = stems[x / 65536 % 8];
+            words = vec.push(words, f"{stem}{x / 1024 % 500}");
+        };
+        parts = vec.push(parts, string.join(words, " "));
+    };
+    string.join(parts, "\n")
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let text = text_of(60000);
+    let counts: Map[String, Int] = map.new_map();
+    let mut total = 0;
+    for line in string.split(text, "\n") {
+        for word in string.split(string.to_lower(string.trim(line)), " ") {
+            map.insert(counts, word, map.get(counts, word).unwrap_or(0) + 1);
+            total += 1;
+        };
+    };
+    let sorted = vec.sort(
+        map.entries(counts),
+        |a: MapEntry[String, Int], b: MapEntry[String, Int]| -> Bool {
+            a.value > b.value || a.value == b.value && string.compare(a.key, b.key) < 0
+        },
+    );
+    let mut sum = 0;
+    for i in 0..sorted.len {
+        sum = (sum * 31 + sorted[i].value * i + string.byte_count(sorted[i].key)) % 1000003;
+    };
+    println_str(f"{total} {sorted.len} {sorted[0].key} {sorted[0].value} {sum}");
+    0
+}

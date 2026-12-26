@@ -1,0 +1,46 @@
+import std.io;
+import std.vec;
+
+// Closures over a list of structs: filter, map, fold, count and find.
+
+struct Sale {
+    shop: Int,
+    item: String,
+    amount: Int,
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut sales: Vec[Sale] = [];
+    let mut x = 12345;
+    for i in 0..2000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        sales = vec.push(
+            sales,
+            Sale {shop: x / 1024 % 20, item: f"item {i % 50}", amount: x / 4096 % 900},
+        );
+    };
+    let mut total = 0;
+    for round in 0..5000 {
+        let shop = round % 20;
+        let mine = vec.filter_vec(sales, |sale: Sale| -> Bool {
+            sale.shop == shop
+        });
+        let amounts = vec.map_vec(mine, |sale: Sale| -> Int {
+            sale.amount * 2
+        });
+        total += vec.fold_vec(amounts, 0, |sum: Int, amount: Int| -> Int {
+            sum + amount
+        });
+        total += vec.count(sales, |sale: Sale| -> Bool {
+            sale.amount > round % 900
+        });
+        total += match vec.find(sales, |sale: Sale| -> Bool {
+            sale.amount == round % 900 && sale.shop > 3
+        }) {
+            Some(sale) => sale.shop,
+            None => 0,
+        };
+    };
+    println_int(total);
+    0
+}

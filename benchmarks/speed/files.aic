@@ -1,0 +1,43 @@
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+// Writes a table into a file line by line, reads it line by line, and once as a whole.
+
+fn run(path: String) -> Result[String, FsError] effects { fs } capabilities { fs } {
+    let out = fs.open_write(path)?;
+    for i in 0..200000 {
+        fs.file_write_str(out, f"{i},name{i % 100},{i * 3}\n")?;
+    };
+    fs.file_close(out)?;
+    let file = fs.open_read(path)?;
+    let mut sum = 0;
+    let mut lines = 0;
+    while let Some(line) = fs.file_read_line(file)? {
+        let cells = string.split(line, ",");
+        sum += string.parse_int(cells[2]).unwrap_or(0) + string.byte_count(cells[1]);
+        lines += 1;
+    };
+    fs.file_close(file)?;
+    let whole = fs.read_text(path)?;
+    let mut nines = 0;
+    for line in string.split(whole, "\n") {
+        if string.ends_with(line, "9") {
+            nines += 1;
+        };
+    };
+    fs.delete(path)?;
+    Ok(f"{lines} {sum} {nines}")
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let Ok(path) = fs.temp_file("speed") else {
+        return 1;
+    };
+    match run(path) {
+        Ok(text) => println_str(text),
+        Err(_) => return 1,
+    };
+    0
+}

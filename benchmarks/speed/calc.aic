@@ -1,0 +1,114 @@
+import std.box;
+import std.bytes;
+import std.io;
+import std.string;
+import std.vec;
+
+// Reads and computes 200,000 formulas: a parser that makes a tree for each one.
+
+enum Expr {
+    Number(Int),
+    Add(Box[Expr], Box[Expr]),
+    Sub(Box[Expr], Box[Expr]),
+    Mul(Box[Expr], Box[Expr]),
+    Negate(Box[Expr]),
+}
+
+struct Parser {
+    text: Vec[UInt8],
+    at: Int,
+}
+
+fn peek(parser: Parser) -> UInt8 {
+    if parser.at < parser.text.len {
+        parser.text[parser.at]
+    } else {
+        0u8
+    }
+}
+
+// Skips one byte, and the spaces after it.
+fn skip(parser: Parser) -> Parser {
+    let mut next = parser;
+    next.at += 1;
+    while peek(next) == 32u8 {
+        next.at += 1;
+    };
+    next
+}
+
+fn sum(parser: Parser) -> (Expr, Parser) {
+    let (first, after) = product(parser);
+    let mut left = first;
+    let mut rest = after;
+    loop {
+        let sign = peek(rest);
+        if sign != 43u8 && sign != 45u8 {
+            break;
+        };
+        let (right, next) = product(skip(rest));
+        left = if sign == 43u8 {
+            Expr::Add(new_box(left), new_box(right))
+        } else {
+            Expr::Sub(new_box(left), new_box(right))
+        };
+        rest = next;
+    };
+    (left, rest)
+}
+
+fn product(parser: Parser) -> (Expr, Parser) {
+    let (first, after) = atom(parser);
+    let mut left = first;
+    let mut rest = after;
+    while peek(rest) == 42u8 {
+        let (right, next) = atom(skip(rest));
+        left = Expr::Mul(new_box(left), new_box(right));
+        rest = next;
+    };
+    (left, rest)
+}
+
+fn atom(parser: Parser) -> (Expr, Parser) {
+    let sign = peek(parser);
+    if sign == 40u8 {
+        let (inner, rest) = sum(skip(parser));
+        return (inner, skip(rest));
+    };
+    if sign == 45u8 {
+        let (inner, rest) = atom(skip(parser));
+        return (Expr::Negate(new_box(inner)), rest);
+    };
+    let mut rest = parser;
+    let mut value = 0;
+    while peek(rest) >= 48u8 && peek(rest) <= 57u8 {
+        value = value * 10 + peek(rest) as Int - 48;
+        rest.at += 1;
+    };
+    while peek(rest) == 32u8 {
+        rest.at += 1;
+    };
+    (Expr::Number(value), rest)
+}
+
+fn eval(expr: Expr) -> Int {
+    match expr {
+        Number(value) => value,
+        Add(left, right) => eval(*left) + eval(*right),
+        Sub(left, right) => eval(*left) - eval(*right),
+        Mul(left, right) => eval(*left) * eval(*right) % 1000003,
+        Negate(inner) => -eval(*inner),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for i in 0..200000 {
+        let text = f"({i} + {i % 17}) * -(3 - {i % 5}) + 12 * ({i % 100} - 4 * 2)";
+        let parser = Parser {text: bytes.to_byte_values(bytes.from_string(text)), at: 0};
+        let (expr, _) = sum(parser);
+        total = (total + eval(expr)) % 1000000007;
+    };
+    println_int(total);
+    0
+}
