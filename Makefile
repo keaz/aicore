@@ -24,7 +24,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update program-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update cost-summary program-speed agent-tasks-check packages-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -77,6 +77,7 @@ help:
 	@echo "  make memory-counts-update  Write the counts of this build, and print what changed"
 	@echo "  make ownership-check  Compare what some programs can do with memory with the reviewed reports"
 	@echo "  make ownership-update  Write the reports of this build, and print what changed"
+	@echo "  make cost-summary  One table with the last results of the four gates about cost"
 	@echo "  make program-speed Compare the speed of whole programs with the baseline and with Rust (nightly)"
 	@echo "  make agent-tasks-check  Test the tasks for the test with AI agents, without an agent"
 	@echo "  make packages-check  Build the packages of scripts/ci/packages.txt with this compiler (network)"
@@ -482,11 +483,16 @@ memory-counts-update:
 # AGAINST=REF also compares with the commit where this branch left REF, and its std.
 ownership-check:
 	python3 scripts/ci/ownership_gate_tests.py
+	python3 scripts/ci/cost_summary_tests.py
 	python3 scripts/ci/ownership-gate.py $(if $(AGAINST),--against "$(AGAINST)")
 
 # Writes the reports of this build to benchmarks/memory/ownership/, for a review.
 ownership-update:
 	python3 scripts/ci/ownership-gate.py --update
+
+# Reads the reports in target/e8/ and measures nothing.
+cost-summary:
+	python3 scripts/ci/cost-summary.py
 
 program-speed:
 	python3 scripts/ci/program-speed.py

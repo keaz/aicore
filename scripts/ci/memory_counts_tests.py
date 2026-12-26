@@ -25,6 +25,7 @@ spec = importlib.util.spec_from_file_location("memory_counts", HERE / "memory-co
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate_report = sys.modules["gate_report"]
+exemptions = sys.modules["exemptions"]
 
 # `aic build SOURCE --release --count-memory -o PROGRAM`: the program prints the first line
 # of the source and writes the second one as its report. The file `change.sed` stands for a
@@ -332,6 +333,41 @@ class Counts(unittest.TestCase):
             code, result, output = self.gate("--against", ref)
             self.assertEqual((code, result["status"], result["not_compared"]["ref"]), (0, "passed", ref))
             self.assertIn(f"not compared with {ref}", output)
+
+    def accept(self, **changes: str) -> None:
+        entry = {"program": "programs/two.aic", "function": "main", "kind": "copy.count"}
+        entry |= {"owner": "someone", "reason": "#1 removes it", "until": "2100-01-31"} | changes
+        file = self.root / exemptions.FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps([entry]))
+
+    def test_an_exception_accepts_what_rose_in_its_function(self):
+        other = place(4, function="other", copy={"count": 70})
+        self.write("two", place(3, copy={"count": 5000}), other)
+        self.update()
+        self.compiler("s/5070/6070/;s/5000/6000/")
+        self.accept()
+        code, result, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        self.assertEqual((code, self.verdicts(result)["two"]), (0, "worse"), output)
+        self.assertIn(
+            "copy.count in `main`: accepted until 2100-01-31 by someone: #1 removes it", output
+        )
+        two = result["comparisons"][0]["programs"]["programs/two.aic"]
+        self.assertEqual((two["above_limits"], len(two["accepted"])), ([], 1))
+        # The other function counts as before.
+        self.compiler("s/5070/7070/;s/5000/6000/;s/70}/1070}/")
+        self.assert_warns("failed")
+
+    def test_an_exception_that_ended_or_is_not_needed_is_said(self):
+        self.update()
+        self.accept()
+        code, _, output = self.gate(AIC_REQUIRE_MEMORY_COUNTS="1")
+        self.assertEqual(code, 0)
+        self.assertIn("in `main` of programs/two.aic fits nothing any more", output)
+        self.compiler('s/"count": 5000/"count": 6000/g')
+        self.accept(until="2026-01-31")
+        _, output = self.assert_warns("failed")
+        self.assertIn("ended on 2026-01-31, so the loss counts again", output)
 
     def test_variables_for_programs_are_not_passed_on(self):
         with mock.patch.dict(os.environ, {"AIC_TEST_MODE": "1", "AIC_CLANG": "clang"}):

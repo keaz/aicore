@@ -25,6 +25,7 @@ spec = importlib.util.spec_from_file_location("ownership_gate", HERE / "ownershi
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 gate_report = sys.modules["gate_report"]
+exemptions = sys.modules["exemptions"]
 
 # `aic check SOURCE --report-ownership=full --json` writes the program as its report, and
 # `aic diff --ownership --before OLD --after NEW --json` compares two of them. The file
@@ -194,6 +195,7 @@ class Ownership(unittest.TestCase):
         self.assertEqual(self.verdicts(result), {"one": "same", "two": "worse"})
         two = result["comparisons"][0]["programs"]["programs/two.aic"]
         self.assertEqual((two["can_stop"], two["cause"]), (["main"], "the compiler"))
+        self.assertEqual(two["functions"][0]["can_stop"], ["share_added"])
         self.assertIn(
             "    programs/two.aic:3 main\n"
             "      worse: a second owner on every turn of a loop: 'items', kept by the call "
@@ -229,15 +231,15 @@ class Ownership(unittest.TestCase):
     def test_a_guess_does_not_stop_a_build(self):
         share = {"kind": "share_added", "new": {"in_loop": True}}
         for match, change, expected in (
-            ("key", share, True),
-            ("moved", share, True),
-            ("maybe_renamed", share, False),
-            ("key", {"kind": "share_added", "new": {"in_loop": False}}, False),
-            ("key", {"kind": "reason_added"}, True),
-            ("key", {"kind": "place_added"}, False),
+            ("key", share, ["share_added"]),
+            ("moved", share, ["share_added"]),
+            ("maybe_renamed", share, []),
+            ("key", {"kind": "share_added", "new": {"in_loop": False}}, []),
+            ("key", {"kind": "reason_added"}, ["reason_added"]),
+            ("key", {"kind": "place_added"}, []),
         ):
             function = {"match": match, "changes": [{"kind": "operation_added"}, change]}
-            self.assertEqual(gate.can_stop(function), expected, function)
+            self.assertEqual(gate.stopping_kinds(function), expected, function)
 
     def test_callers_are_in_the_line_of_the_function_that_changed(self):
         self.write("programs/two", {"caller": "free", "main": "free", "caller2": "free"})
@@ -396,6 +398,87 @@ class Ownership(unittest.TestCase):
             self.assertIn(f"not compared with {ref}", output)
             is_known = ref == "main"
             self.assertEqual(len(result["comparisons"]), 2 if is_known else 1)
+
+    def accept(self, *entries: dict) -> None:
+        """Writes an exception for each entry, which has only what is different."""
+        base = {"program": "programs/two.aic", "function": "main", "kind": "share_added"}
+        base |= {"owner": "someone", "reason": "#1 removes it", "until": "2100-01-31"}
+        file = self.root / exemptions.FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps([base | entry for entry in entries]))
+
+    def test_an_exception_accepts_a_finding_until_its_day(self):
+        self.write("programs/two", {"main": "copy", "caller": "copy"})
+        self.update()
+        self.compiler(copy="loop_share")
+        self.accept({})
+        code, result, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        self.assertEqual((code, self.verdicts(result)["two"]), (0, "worse"), output)
+        self.assertIn("(accepted until 2100-01-31 by someone: #1 removes it)", output)
+        self.assertNotIn("can stop a build", output)
+        two = result["comparisons"][0]["programs"]["programs/two.aic"]
+        self.assertEqual([it["accepted"][0]["owner"] for it in two["functions"]], ["someone"] * 2)
+        # The last day counts.
+        for day, expected in (("2100-01-31", 0), ("2100-02-01", 1)):
+            today = exemptions.datetime.date.fromisoformat(day)
+            with mock.patch.object(exemptions, "today", lambda: today):
+                code, _, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+                self.assertEqual(code, expected, output)
+                self.assertEqual(self.gate()[0], 0)
+        self.assertIn("ended on 2100-01-31, so the loss counts again", output)
+
+    def test_an_exception_for_something_else_accepts_nothing(self):
+        self.update()
+        self.compiler(copy="loop_share")
+        for other in (
+            {"program": "programs/one.aic"},
+            {"function": "caller"},
+            {"kind": "answer_lost"},
+        ):
+            with self.subTest(other=other):
+                self.accept(other)
+                _, output = self.assert_warns("failed")
+                self.assertIn("fits nothing any more. Remove it from", output)
+
+    def test_a_broken_file_with_exceptions_is_an_error(self):
+        self.update()
+        file = self.root / exemptions.FILE
+        for entry, reason in (
+            ({"until": "2100-1-31"}, "entry 1 needs a day such as 2027-01-31 in `until`"),
+            ({"until": "20270131"}, "entry 1 needs a day such as 2027-01-31 in `until`"),
+            ({"owner": " "}, "entry 1 has a field without a text"),
+            ({"kind": "place_added"}, "entry 1 has the kind place_added"),
+            ({"more": "x"}, "entry 1 needs program, function, kind, owner, reason, until"),
+        ):
+            with self.subTest(entry=entry):
+                self.accept(entry)
+                code, result, output = self.gate()
+                self.assertEqual((code, result["status"]), (1, "failed"), output)
+                self.assertIn(reason, output)
+        file.write_text("{")
+        self.assertEqual(self.gate()[0], 1)
+        # The counts gate reads this one.
+        self.accept({"kind": "copy.count"})
+        code, _, output = self.gate(AIC_REQUIRE_OWNERSHIP="1")
+        self.assertEqual((code, "copy.count" in output), (0, False), output)
+
+    def test_a_new_exception_does_not_hide_a_loss_from_the_reviewer(self):
+        self.commit()
+        self.compiler(copy="loop_share")
+        self.write("std/costs", {"std.costs::f": "loop_share"})
+        self.accept({}, {"program": "std", "function": "std.costs::f"})
+        code, result, output = self.gate("--against", "main", AIC_REQUIRE_OWNERSHIP="1")
+        self.assertEqual((code, result["status"]), (0, "passed"), output)
+        self.assertEqual(output.count("is new. A reviewer must agree: accepted until"), 2)
+        of_commit = result["comparisons"][2]["programs"]["programs/two.aic"]
+        self.assertEqual(of_commit["can_stop"], ["main", "caller"])
+        self.assertNotIn("fits nothing", output)
+        # Without the older commit nothing says whether the one for `std` is needed.
+        self.assertNotIn("fits nothing", self.gate()[2])
+        self.git("add", "benchmarks")
+        self.git("commit", "-q", "-m", "two")
+        output = self.gate("--against", "HEAD", AIC_REQUIRE_OWNERSHIP="1")[2]
+        self.assertNotIn("is new", output)
 
 
 if __name__ == "__main__":

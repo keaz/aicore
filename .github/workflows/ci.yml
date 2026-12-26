@@ -278,6 +278,11 @@ jobs:
           AGAINST: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: make ownership-check
 
+      # One table on the page of the run, from the reports of the steps before.
+      - name: Cost summary
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make cost-summary
+
       - name: Agent task checks
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make agent-tasks-check

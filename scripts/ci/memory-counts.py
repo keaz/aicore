@@ -30,6 +30,7 @@ A higher count can be right. Then `--update` writes it, and the reviewer of the 
 sees it in the diff of counts.json. `--against` compares with the programs and the counts
 of the older commit, so a change cannot hide a higher count behind a new counts.json or a
 new program. That comparison warns, and the reviewer decides.
+`benchmarks/memory/exceptions.json` can accept a higher count until a day.
 docs/verification-quality/memory-gates.md has more about it.
 """
 
@@ -47,6 +48,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+from exemptions import Exemption, Exemptions
 from gate_report import (
     OlderCommit,
     Result,
@@ -130,10 +132,17 @@ class Verdict(NamedTuple):
     # The counts that are different, before and now.
     changes: dict[str, tuple[int, int]] = {}
     places: list[tuple[PlaceKey, Place, dict[str, tuple[int, int]]]] = []
+    # What each count rose in functions with an exception, and these exceptions.
+    accepted: dict[str, int] = {}
+    exemptions: list[Exemption] = []
 
     def above_limits(self) -> list[str]:
         """The counts that rose too much."""
-        return [name for name, change in self.changes.items() if is_above_limits(name, *change)]
+        return [
+            name
+            for name, (before, now) in self.changes.items()
+            if is_above_limits(name, before, now - self.accepted.get(name, 0))
+        ]
 
 
 def is_above_limits(name: str, before: int, now: int) -> bool:
@@ -341,6 +350,26 @@ def verdict_of(
     return compare(before, now)
 
 
+def accept(
+    exemptions: Exemptions, among: list[Exemption], verdicts: dict[str, Verdict]
+) -> dict[str, Verdict]:
+    """The verdicts without what the counts rose in functions with one of these exceptions."""
+
+    def one(program: str, verdict: Verdict) -> Verdict:
+        accepted: dict[str, int] = {}
+        found: dict[Exemption, None] = {}
+        for (_, function, _), _, changes in verdict.places:
+            for name, (before, now) in changes.items():
+                if now <= before:
+                    continue
+                if it := exemptions.find(program, (function,), name, among):
+                    accepted[name] = accepted.get(name, 0) + now - before
+                    found[it] = None
+        return verdict._replace(accepted=accepted, exemptions=list(found))
+
+    return {name: one(name, verdict) for name, verdict in verdicts.items()}
+
+
 # ---------------------------------------------------------------------------------------
 # Output
 
@@ -364,6 +393,8 @@ def print_verdict(program: str, verdict: Verdict) -> None:
     for name, change in verdict.changes.items():
         mark = "  above the limits" if name in above else ""
         print(f"      {shown_change(name, *change)}{mark}")
+    for it in verdict.exemptions:
+        print(f"      {it.kind} in `{it.function}`: {it.text()}")
     for key, place, changes in verdict.places[:SHOWN_PLACES]:
         gone = "" if place.positions else " (not in this build)"
         print(f"    at {location(program, key, place)} in `{key[1]}`{gone}: {key[2]}")
@@ -381,6 +412,7 @@ def as_json(program: str, verdict: Verdict) -> dict:
         "reason": verdict.reason or None,
         "changes": pairs(verdict.changes),
         "above_limits": verdict.above_limits(),
+        "accepted": [it._asdict() for it in verdict.exemptions],
         "places": [
             {
                 "file": location(program, key, Place({})),
@@ -406,6 +438,7 @@ def summary(title: str, verdicts: dict[str, Verdict]) -> list[str]:
         lines += ["", "| Program | Verdict | Counts | Largest change |", "|---|---|---|---|"]
     for name, it in different.items():
         counts = it.reason or "<br>".join(shown_change(key, *old) for key, old in it.changes.items())
+        counts += "".join(f"<br>{one.kind} {one.text()}" for one in it.exemptions)
         place = ""
         if it.places:
             key, now, _ = it.places[0]
@@ -443,13 +476,11 @@ def measure_all(
 
 
 def compare_with_commit(
-    aic: str, ref: str, here: dict[str, Measured | NotMeasured], jobs: int
-) -> tuple[str, dict[str, Verdict]]:
+    aic: str, commit: OlderCommit, here: dict[str, Measured | NotMeasured], jobs: int
+) -> dict[str, Verdict]:
     """Runs the programs of the older commit with this compiler, and compares with the
     counts that were reviewed there."""
-    commit = OlderCommit(ROOT, ref)
-    title = commit.title
-    reviewed = parse_reviewed(commit.read(REVIEWED).decode(), f"{REVIEWED} of {title}")
+    reviewed = parse_reviewed(commit.read(REVIEWED).decode(), f"{REVIEWED} of {commit.title}")
     with tempfile.TemporaryDirectory(prefix="aic-counts-base.") as folder:
         files = {}
         now: dict[str, Measured | NotMeasured] = {}
@@ -463,7 +494,7 @@ def compare_with_commit(
             files[name].write_bytes(commit.read(name))
         measured = measure_all(aic, files.values(), jobs)
         now.update({name: measured[path] for name, path in files.items()})
-    return title, {name: verdict_of(reviewed[name], now[name]) for name in reviewed}
+    return {name: verdict_of(reviewed[name], now[name]) for name in reviewed}
 
 
 def update(path: Path, here: dict[str, Measured | NotMeasured]) -> str:
@@ -508,6 +539,8 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
         raise Result("skipped", f"no counts for {platform.system()}, only for Linux and macOS")
     if options.update and is_on_github():
         raise Unusable("a person reviews the counts, so CI does not write them")
+    exemptions = Exemptions(ROOT, COMPARED)
+    reviewed_exemptions = None
     reviewed = None if options.update else read_reviewed(ROOT / REVIEWED)
     sources = {
         source.relative_to(ROOT).as_posix(): source
@@ -522,23 +555,30 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
 
     names = sorted(reviewed.keys() | here.keys())
     verdicts = {name: verdict_of(reviewed.get(name), here.get(name)) for name in names}
+    verdicts = accept(exemptions, exemptions.here, verdicts)
     comparisons = [(REVIEWED, verdicts)]
     status, reason = result_of(verdicts)
     if any(verdict.changes for verdict in verdicts.values()):
         reason += f"; `{COMMAND} --update` accepts the new counts"
     if options.against:
         try:
-            comparisons.append(compare_with_commit(aic, options.against, here, options.jobs))
+            commit = OlderCommit(ROOT, options.against)
+            reviewed_exemptions = exemptions.of_commit(commit)
+            of_commit = compare_with_commit(aic, commit, here, options.jobs)
+            of_commit = accept(exemptions, reviewed_exemptions, of_commit)
+            comparisons.append((commit.title, of_commit))
         except Unusable as problem:
             gate.warn(f"not compared with {options.against}: {problem}")
             report["not_compared"] = {"ref": options.against, "reason": str(problem)}
     for title, of_title in comparisons:
         print_comparison(title, of_title)
-        of_commit, why = result_of(of_title)
-        if title != REVIEWED and of_commit != "passed":
+        of_this, why = result_of(of_title)
+        if title != REVIEWED and of_this != "passed":
             gate.warn(f"compared with {title}: {why}. A reviewer must agree")
         programs = {name: as_json(name, verdict) for name, verdict in of_title.items()}
         report["comparisons"].append({"with": title, "programs": programs})
+    without = {name for name, verdict in verdicts.items() if verdict.word == "not measured"}
+    exemptions.warn(gate, reviewed_exemptions, without)
     return status, reason
 
 

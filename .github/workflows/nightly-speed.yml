@@ -44,6 +44,10 @@ jobs:
       - name: Speed of whole programs
         run: make program-speed
 
+      - name: Cost summary
+        if: ${{ !cancelled() }}
+        run: make cost-summary
+
       - name: Upload program speed
         if: always()
         uses: actions/upload-artifact@v4

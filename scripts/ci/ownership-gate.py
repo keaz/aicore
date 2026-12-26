@@ -26,6 +26,7 @@ The last line and `target/e8/ownership.json` have the result:
 
 The last three only warn. With AIC_REQUIRE_OWNERSHIP=1 they are an error. The gate also
 fails without that variable when there are no reviewed reports, or when it stops itself.
+`benchmarks/memory/exceptions.json` can accept a finding until a day.
 
 `--against` makes two more comparisons. The reviewed reports of the older commit show what
 a change of them hides. And the modules of `std` in both versions, read by this compiler,
@@ -45,6 +46,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+from exemptions import Exemption, Exemptions
 from gate_report import (
     OlderCommit,
     Result,
@@ -76,6 +78,9 @@ WORDS = {
 # From the one that matters most.
 ORDER = ("not compared", "worse", "review", "better", "changed", "same")
 
+# The kinds of changes that can stop a build. A second owner only does so in a loop.
+STOPPING = ("share_added", "answer_lost", "reason_added")
+
 # What a change means, by its `kind`.
 MEANINGS = {
     "share_added": "a second owner",
@@ -101,8 +106,8 @@ class NotCompared(Exception):
 class Verdict(NamedTuple):
     word: str
     reason: str = ""
-    # The functions of `aic diff --ownership`, the worst first. `can_stop` says whether the
-    # function has a finding that can stop a build.
+    # The functions of `aic diff --ownership`, the worst first. `can_stop` has the kinds of
+    # findings that can stop a build, and `accepted` the exceptions for such findings.
     functions: list[dict] = []
     # What made a program worse: `the compiler`, `std`, or both.
     cause: str = ""
@@ -175,16 +180,39 @@ def readable(value: object, indent: int = 0) -> str:
 # Comparing
 
 
-def can_stop(function: dict) -> bool:
+def stopping_kinds(function: dict) -> list[str]:
     # `aic diff` is not sure that this is the function of before.
     if function.get("match") == "maybe_renamed":
-        return False
-    return any(
-        change["kind"] in ("answer_lost", "reason_added")
-        or change["kind"] == "share_added"
-        and change["new"]["in_loop"]
+        return []
+    kinds = [
+        change["kind"]
         for change in function.get("changes", ())
-    )
+        if change["kind"] in STOPPING
+        and (change["kind"] != "share_added" or change["new"]["in_loop"])
+    ]
+    return list(dict.fromkeys(kinds))
+
+
+def accept(
+    exemptions: Exemptions, among: list[Exemption], verdicts: dict[str, Verdict]
+) -> dict[str, Verdict]:
+    """The verdicts without the findings that one of these exceptions accepts."""
+
+    def one(program: str, function: dict) -> dict:
+        # An exception for a function also counts for its callers.
+        names = {function["key"], function.get("begins_in")}
+        found = {
+            kind: exemptions.find(program, names, kind, among) for kind in function["can_stop"]
+        }
+        return function | {
+            "can_stop": [kind for kind, it in found.items() if it is None],
+            "accepted": [it._asdict() for it in found.values() if it],
+        }
+
+    return {
+        name: it._replace(functions=[one(name, function) for function in it.functions])
+        for name, it in verdicts.items()
+    }
 
 
 def verdict_of_functions(functions: list[dict]) -> Verdict:
@@ -222,7 +250,9 @@ def compare(aic: str, before: bytes | NotCompared | None, now: bytes | NotCompar
         return Verdict("not compared", f"{error['code']}: {error['message']}")
     # The others only have another name.
     functions = [it for it in comparison["functions"] if it["verdict"] in WORDS]
-    verdict = verdict_of_functions([it | {"can_stop": can_stop(it)} for it in functions])
+    verdict = verdict_of_functions([
+        it | {"can_stop": stopping_kinds(it), "accepted": []} for it in functions
+    ])
     if verdict.word == "worse" and comparison["same_source"]:
         return verdict._replace(cause="the compiler")
     return verdict
@@ -315,6 +345,8 @@ def shown_functions(program: str, verdict: Verdict) -> list[tuple[str, str]]:
             what += f"; also in {', '.join(it['key'] for it in callers)}"
         if any(it["can_stop"] for it in (first, *callers)):
             what += " (can stop a build)"
+        accepted = [Exemption(**it).text() for one in (first, *callers) for it in one["accepted"]]
+        what += "".join(f" ({text})" for text in dict.fromkeys(accepted))
         place = f"{in_repository(program, first['file'])}:{first['line']}"
         lines.append((f"{place} {first['key']}", f"{first['verdict']}: {what}"))
     return lines
@@ -502,6 +534,8 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
     if options.update and is_on_github():
         raise Unusable("a person reviews the reports, so CI does not write them")
     programs = find_programs(ROOT)
+    exemptions = Exemptions(ROOT, STOPPING)
+    reviewed_exemptions = None
     reviewed = {} if options.update else reviewed_reports(ROOT, programs, "this commit")
     aic = examples.compiler(options)
     here = make_reports(aic, programs, options.jobs)
@@ -509,19 +543,24 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
         return "passed", update(aic, programs, here, options.jobs)
 
     verdicts = compare_all(aic, reviewed, here, options.jobs)
+    verdicts = accept(exemptions, exemptions.here, verdicts)
     comparisons = [(REVIEWED, verdicts)]
     judged = dict(verdicts)
     if options.against:
         try:
             commit = OlderCommit(ROOT, options.against)
+            reviewed_exemptions = exemptions.of_commit(commit)
             with tempfile.TemporaryDirectory(prefix="aic-ownership-base.") as folder:
                 older = Path(folder)
                 commit.extract(older, STD, *FOLDERS, REVIEWED)
-                of_std = compare_std(aic, older, options.jobs)
-                comparisons.append((f"{STD} of {commit.title}", {STD: of_std}))
-                if of_std.stopping():
-                    judged[STD] = of_std
+                of_std = {STD: compare_std(aic, older, options.jobs)}
+                # No update can accept a loss in `std`, so a new exception counts too.
+                of_std = accept(exemptions, exemptions.here, of_std)
+                comparisons.append((f"{STD} of {commit.title}", of_std))
+                if of_std[STD].stopping():
+                    judged |= of_std
                 of_commit = compare_with_commit(aic, commit, older, here, options.jobs)
+                of_commit = accept(exemptions, reviewed_exemptions, of_commit)
                 comparisons.append((commit.title, of_commit))
         except Unusable as problem:
             gate.warn(f"not compared with {options.against}: {problem}")
@@ -533,6 +572,10 @@ def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[
             gate.warn(f"compared with {title}: {numbers(of_title)}. A reviewer must agree")
         of_programs = {name: as_json(title, name, it) for name, it in of_title.items()}
         report["comparisons"].append({"with": title, "programs": of_programs})
+    without = {name for name, verdict in verdicts.items() if verdict.word == "not compared"}
+    if STD not in {name for _, of_title in comparisons for name in of_title}:
+        without.add(STD)
+    exemptions.warn(gate, reviewed_exemptions, without)
     status, reason = result_of(judged.items())
     if any(verdict.functions for verdict in verdicts.values()):
         reason += f"; `{COMMAND} --update` accepts the new reports"

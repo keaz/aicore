@@ -46,6 +46,7 @@ make memory-soak
 make memory-speed
 make memory-counts
 make ownership-check
+make cost-summary
 make program-speed
 make agent-tasks-check
 cargo test --locked --test e8_conformance_tests

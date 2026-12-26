@@ -255,7 +255,7 @@ The last line is the result of the run:
 
 ### When it stops a build
 
-All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
+All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. An [exception](#exceptions) accepts a higher count for some time. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
 
 A count is above the limits when it rose by **more than 1% and by at least 10 operations, or 1000 bytes**. For a count that was 0 only the second part counts.
 
@@ -337,7 +337,7 @@ Two kinds of findings can stop a build. All others only warn.
 | A value gets a second owner in a loop, and did not before. The next change of the value then copies it. | `share_added` with `new.in_loop` |
 | An operation was absent, and nobody knows now. Or there is one more reason for unknown answers. | `answer_lost`, `reason_added` |
 
-The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
+The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. An [exception](#exceptions) accepts a finding for some time. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
 
 **When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false.
 
@@ -358,7 +358,46 @@ A change can make a program worse and update its report in the same commit. So C
 
 After a change of `model_version`, all programs are `not compared`. Then review the change of the cost model, and write all reports again.
 
+**Going back.** To turn the gate off, remove the variable, and it only warns again. Nothing else depends on it.
+
 **In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `aic diff` ends with 1 when a function is worse.
+
+## Exceptions
+
+An update accepts a loss for good. An exception accepts it until a day, and the reviewed file stays the good one. Use it when a later change removes the loss again, or for a loss in `std` that is right: there is no reviewed file for `std` that an update could change.
+
+The counts gate and the ownership gate read `benchmarks/memory/exceptions.json`. The file does not exist as long as there is no exception:
+
+```json
+[
+  {
+    "program": "benchmarks/memory/counts/json.aic",
+    "function": "order",
+    "kind": "share_added",
+    "owner": "the-login-of-a-person",
+    "reason": "#568 moves the value",
+    "until": "2027-01-31"
+  }
+]
+```
+
+| Field | Ownership gate | Counts gate |
+|---|---|---|
+| `program` | the path of the program, or `std` | the path of the program |
+| `function` | the key that the gate shows, such as `order` or `std.vec::count`. It also counts for its callers, which are worse because of it. | the function of the place, as the gate shows it |
+| `kind` | `share_added`, `answer_lost` or `reason_added` | a count such as `copy.count` |
+| `owner`, `reason`, `until` | who takes care of it, why, and the last day | the same |
+
+- The gate still shows the loss, with the owner, the reason and the day.
+- In the counts gate the exception accepts only what the count rose in this function. The rest of the program is judged as before.
+- After its last day an exception accepts nothing, and the gate says that it ended. So a run can fail without a change of the code. That is only a warning in `make ci`. It is an error where the variable of the gate asks for a complete result.
+- An exception that fits nothing gives a warning. Remove it then.
+- A file with a missing field, an unknown `kind` or a wrong day is always an error.
+- With `AGAINST=REF`, an exception that the older commit does not have gives a warning, and it does not count when the gate compares with the reviewed file of that commit. The reviewer sees both, the loss and the new exception.
+
+## One table for all four gates
+
+`make cost-summary` prints the results of `make ownership-check`, `make memory-counts`, `make memory-speed` and `make program-speed` in one table. It reads their reports in `target/e8/` and measures nothing. A report from another commit is no result. In CI the table is on the page of the run of `memory-linux`, and of the nightly run that measures whole programs. The commands in it give the same results on a developer machine.
 
 ## Test with AI agents
 
