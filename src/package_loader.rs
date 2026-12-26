@@ -10,6 +10,7 @@ use crate::package_workflow::{resolve_dependency_context, PackageOptions};
 use crate::parser;
 use crate::project_root::{find_project_root, project_dir};
 use crate::span::Span;
+use crate::std_policy::help_for_removed_module;
 use crate::toolchain;
 use crate::type_names;
 
@@ -686,12 +687,18 @@ impl<'a> Loader<'a> {
             return Ok(Some(path));
         }
 
+        let mut message = format!("cannot resolve import '{key}'");
         let mut help = "create the module file and declaration, or fix the import path".to_string();
         let is_std = import.path.first().map(String::as_str) == Some("std");
         if is_std {
             match self.std_file(&import.path) {
                 Ok(Some(path)) => return Ok(Some(path)),
-                Ok(None) => {}
+                Ok(None) => {
+                    if let Some(successor) = help_for_removed_module(&key) {
+                        message = format!("`{key}` is not a part of `std` any more");
+                        help = successor;
+                    }
+                }
                 Err(reason) => help = format!("{reason:#}"),
             }
         } else if let Some(path) = self.conventional_module_file(&import.path) {
@@ -711,7 +718,7 @@ impl<'a> Loader<'a> {
         self.diagnostics.push(
             Diagnostic::error(
                 "E2100",
-                format!("cannot resolve import '{}'", key),
+                message,
                 &machine_paths::normalize_separators_path(current_file),
                 import.span,
             )

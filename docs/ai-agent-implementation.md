@@ -606,6 +606,7 @@ Diagnostics:
 - Deprecated APIs declared in static policy table.
 - Typecheck emits warning diagnostics for deprecated API usage.
   - `E6001` warning with replacement guidance.
+- Modules that left `std`: `REMOVED_MODULES` has the package or a sentence for each. `resolve_import` in `src/package_loader.rs` takes the text and the help of `E2100` from it when no file has the module, so a project can still have a module with the old name. This table is the only place of the compiler that names a package.
 - Compatibility baseline:
   - `docs/std-api-baseline.json`
 - Policy lint command:

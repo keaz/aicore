@@ -210,7 +210,7 @@ Recent core-language additions:
 - `E1284`: closure parameter count mismatches expected `Fn(...) -> ...` context.
 - `E1285`: closure parameter type mismatches expected `Fn(...) -> ...` context.
 - `E1286`: closure return type mismatches expected `Fn(...) -> ...` context.
-- `E2100`: import names a module that does not resolve to any file.
+- `E2100`: import names a module that does not resolve to any file. For a module that left `std`, the help names its successor.
 - `E2101`: an imported (non-entry) file has no `module ...;` declaration.
 - `E2102`: symbol not accessible: a private item, trait or field of another module, a `pub(crate)` item or field of another package, a module qualifier that is not directly imported, or a user-written call to a runtime intrinsic. Also what `std` keeps for itself: a literal of a handle type (`FileHandle { handle: 0 }`), a use of its number, of the memory of a `Vec` or of a payload number, and a change of `v.len`. `aic diag apply-fixes` changes a match arm `Err(_) => FileHandle { handle: 0 }` in `main` to `Err(_) => return 1`.
 - `E2103`: module import cycle (including a module importing itself).

@@ -163,6 +163,13 @@ import missing.part;
 fn main() -> Int { 0 }
 ```
 
+For a module that `std` had in an older version, the error says so, and the help names the package that has it now, or what a program does without it:
+
+```text
+error[E2100]: `std.pool` is not a part of `std` any more
+  help: a package has it: add https://github.com/keaz/aicore-pool to `[dependencies]` in `aic.toml`, and write `import pool;`
+```
+
 ## Diagnostic mapping
 
 - `E2100`: import cannot be resolved

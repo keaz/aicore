@@ -47,6 +47,8 @@ To intentionally break compatibility, update:
 
 and document rationale in the related issue/PR.
 
+A module that leaves `std` also gets a row in `REMOVED_MODULES` in `src/std_policy.rs`. The row has the address of the package that has the module now, or a sentence that says what a program does without it. `E2100` shows it for an `import` of the module.
+
 ### Migration notes
 
 | Change | What to do |

@@ -290,6 +290,54 @@ pub fn find_deprecated_api(module: &str, symbol: &str) -> Option<&'static Deprec
         .find(|entry| entry.module == module && entry.symbol == symbol)
 }
 
+/// What a program uses in place of a module that left `std`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Successor {
+    /// A package with its address, and the module of it that a program imports.
+    Package {
+        address: &'static str,
+        module: &'static str,
+    },
+    /// No package has it. The text says what a program does now.
+    Advice(&'static str),
+}
+
+/// The modules that left `std`, for the help of `E2100`. The compiler names a package in
+/// this table and nowhere else.
+pub static REMOVED_MODULES: &[(&str, Successor)] = &[
+    (
+        "std.pool",
+        Successor::Package {
+            address: "https://github.com/keaz/aicore-pool",
+            module: "pool",
+        },
+    ),
+    (
+        "std.retry",
+        Successor::Package {
+            address: "https://github.com/keaz/aicore-retry",
+            module: "retry",
+        },
+    ),
+    (
+        "std.secure_errors",
+        Successor::Advice(
+            "match on the error of the call, such as `CryptoError` or `TlsError`, and choose the category in the program",
+        ),
+    ),
+];
+
+/// The help for the import of a module that left `std`.
+pub fn help_for_removed_module(module: &str) -> Option<String> {
+    let (_, successor) = REMOVED_MODULES.iter().find(|(name, _)| *name == module)?;
+    Some(match successor {
+        Successor::Package { address, module } => format!(
+            "a package has it: add {address} to `[dependencies]` in `aic.toml`, and write `import {module};`"
+        ),
+        Successor::Advice(text) => text.to_string(),
+    })
+}
+
 /// The first version of the snapshot that has the parameter modes.
 pub const MODES_SCHEMA_VERSION: u32 = 2;
 /// The first version that has the items and fields that only `std` itself can use, and the
