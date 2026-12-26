@@ -43,16 +43,31 @@ struct Regex {
     flags: Int,
 }
 
-/// `RegexMatch` is a `struct` in `std.regex`.
+/// One match of a pattern.
+///
+/// `start` and `end` are byte indexes in the text, like the result of `string.index_of`, and the
+/// byte at `end` is the first one after the match. Use them with `byte_substring` of `std.bytes`,
+/// because `string.substring` counts characters.
 ///
 /// ## Example
 /// ```aic
-/// // Use `RegexMatch` through `std.regex` APIs.
+/// import std.bytes;
+/// import std.regex;
+///
+/// let text = "né: 42";
+/// let Ok(digits) = regex.compile("[0-9]+") else { return };
+/// let Ok(Some(m)) = regex.captures(digits, text) else { return };
+/// assert_eq(m.start, 5);
+/// assert_eq(bytes.byte_substring(text, m.start, m.end), "42");
 /// ```
 struct RegexMatch {
+    /// The text of the match.
     full: String,
+    /// The text of each group in parentheses. A group without a part in the match is empty.
     groups: Vec[String],
+    /// The index of the first byte.
     start: Int,
+    /// The index after the last byte.
     end: Int,
 }
 
@@ -125,6 +140,10 @@ intrinsic fn aic_regex_replace_intrinsic(regex: Regex, text: String, replacement
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError];
+
+/// The first match after a match that ended at the byte `after`, or the first match of all for
+/// -1. The runtime part of `find_all`.
+intrinsic fn aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError];
 
 /// No regex flags.
 fn no_flags() -> Int {
@@ -242,74 +261,41 @@ fn captures(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError
     aic_regex_captures_intrinsic(regex, text)
 }
 
-/// `find_all_step` in `std.regex`.
+/// All matches in the order of the text. Two matches never have a character in common, and the
+/// vector is empty when there is no match.
+///
+/// `^` matches only at the start of the text, or of a line with `flag_multiline`, and not after
+/// each match. An empty match counts, except directly after another match: `b*` has the matches
+/// `""`, `"bb"` and `""` in `abba`, and none between `bb` and the last `a`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `find_all_step` with module-specific arguments.
+/// import std.regex;
+/// import std.vec;
+///
+/// let Ok(digits) = regex.compile("[0-9]+") else { return };
+/// let Ok(found) = regex.find_all(digits, "7 é 42") else { return };
+/// assert_eq(vec.vec_len(found), 2);
+/// assert_eq(found[1].full, "42");
+/// assert_eq(found[1].start, 5);
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn find_all_step(regex: Regex, text: String, cursor: Int, acc: Vec[RegexMatch], m: RegexMatch) -> Result[Vec[RegexMatch], RegexError] {
-    let next_cursor = if m.end > m.start {
-        cursor + m.end
-    } else {
-        cursor + 1
-    };
-    let next_acc = vec.push(acc, RegexMatch {
-        full: m.full,
-        groups: m.groups,
-        start: m.start + cursor,
-        end: m.end + cursor,
-    });
-    find_all_collect(regex, text, next_cursor, next_acc)
-}
-
-/// `find_all_collect` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `find_all_collect` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn find_all_collect(regex: Regex, text: String, cursor: Int, acc: Vec[RegexMatch]) -> Result[Vec[RegexMatch], RegexError] {
-    let text_len = string.len(text);
-    if cursor > text_len {
-        Ok(acc)
-    } else {
-        let window = string.substring(text, cursor, text_len);
-        match captures(regex, window) {
-            Ok(found) => match found {
-                Some(m) => find_all_step(regex, text, cursor, acc, m),
-                None => Ok(acc),
-            },
-            Err(err) => Err(err),
-        }
-    }
-}
-
-/// `find_all` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `find_all` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `InvalidInput` for a text with a zero byte, and the errors of `compile`.
 fn find_all(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError] {
-    let empty: Vec[RegexMatch] = vec.new_vec();
-    find_all_collect(regex, text, 0, empty)
+    let mut found: Vec[RegexMatch] = vec.new_vec();
+    let mut after = -1;
+    loop {
+        match aic_regex_captures_after_intrinsic(regex, text, after) {
+            Ok(next) => match next {
+                Some(m) => {
+                    after = m.end;
+                    found = vec.push(found, m);
+                },
+                None => break,
+            },
+            Err(err) => return Err(err),
+        }
+    };
+    Ok(found)
 }

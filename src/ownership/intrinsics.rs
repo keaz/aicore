@@ -226,6 +226,7 @@ const BORROWING: &[&str] = &[
     "aic_proc_run_timeout_intrinsic",
     "aic_proc_run_with_intrinsic",
     "aic_proc_spawn_intrinsic",
+    "aic_regex_captures_after_intrinsic",
     "aic_regex_captures_intrinsic",
     "aic_regex_find_intrinsic",
     "aic_regex_is_match_intrinsic",

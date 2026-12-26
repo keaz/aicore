@@ -75,25 +75,24 @@ fn range_contains(r: Range[Int], value: Int) -> Bool {
     }
 }
 
-/// `range_len` is the number of values in the range (0 when it is empty).
+/// The number of values in the range, and 0 when it is empty. For a range with more values than
+/// the largest `Int` the result is the largest `Int`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `range_len` with module-specific arguments.
+/// import std.range;
+///
+/// assert_eq(range.range_len(2..5), 3);
+/// assert_eq(range.range_len(2..=5), 4);
+/// assert_eq(range.range_len(5..2), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn range_len(r: Range[Int]) -> Int {
     if range_is_empty(r) {
         0
     } else if r.inclusive {
-        r.end - r.start + 1
+        r.end.saturating_sub(r.start).saturating_add(1)
     } else {
-        r.end - r.start
+        r.end.saturating_sub(r.start)
     }
 }
 
@@ -247,21 +246,18 @@ fn slice_vec_by[T](v: Vec[T], r: Range[Int]) -> Option[Vec[T]] {
     slice_vec(v, r.start, Some(r.end), r.inclusive)
 }
 
-/// `slice_string` is the characters of `s` in the bounds (character
-/// indexes), or `None` when they are out of range.
+/// The characters of `s` in the bounds, or `None` when the bounds are not in the text. They count
+/// characters, as in `s[a..b]`, and an absent `end` is the end of the text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.range` and call `slice_string` with module-specific arguments.
+/// import std.range;
+///
+/// assert(range.slice_string("né", 1, None(), false) == Some("é"));
+/// assert(range.slice_string("né", 0, Some(3), false) == None());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn slice_string(s: String, start: Int, end: Option[Int], inclusive: Bool) -> Option[String] {
-    match slice_bounds(string.len(s), start, end, inclusive) {
+    match slice_bounds(string.char_count(s), start, end, inclusive) {
         Some(bounds) => Some(string.substring(s, bounds.0, bounds.1)),
         None => None,
     }

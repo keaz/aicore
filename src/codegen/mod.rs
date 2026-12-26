@@ -2066,6 +2066,7 @@ const BUILTIN_INTRINSIC_LOWERINGS: &[&str] = &[
     "aic_rand_int_intrinsic",
     "aic_rand_range_intrinsic",
     "aic_rand_seed_intrinsic",
+    "aic_regex_captures_after_intrinsic",
     "aic_regex_captures_intrinsic",
     "aic_regex_compile_intrinsic",
     "aic_regex_find_intrinsic",

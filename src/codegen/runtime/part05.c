@@ -1985,6 +1985,7 @@ int64_t aic_rt_regex_captures(
     const char* text_ptr,
     int64_t text_len,
     int64_t text_cap,
+    int64_t after,
     char** out_full_ptr,
     int64_t* out_full_len,
     char** out_groups_ptr,
@@ -2000,6 +2001,7 @@ int64_t aic_rt_regex_captures(
     (void)text_ptr;
     (void)text_len;
     (void)text_cap;
+    (void)after;
     if (out_full_ptr != NULL) {
         *out_full_ptr = NULL;
     }
@@ -2247,6 +2249,39 @@ int64_t aic_rt_regex_find(
     return 0;
 }
 
+/* The first match in `text` from the byte `start`. The offsets count from the start of the text,
+ * and `^` does not match at `start` only because the search begins there. */
+static int aic_rt_regex_search(
+    const regex_t* compiled,
+    int64_t flags,
+    const char* text,
+    size_t text_len,
+    size_t start,
+    size_t match_count,
+    regmatch_t* matches
+) {
+    int after_line_end =
+        (flags & AIC_RT_REGEX_FLAG_MULTILINE) != 0 && start > 0 && text[start - 1] == '\n';
+    int options = start > 0 && !after_line_end ? REG_NOTBOL : 0;
+#ifdef REG_STARTEND
+    /* The system can look at the bytes in front of `start`, for example for `\b`. */
+    matches[0].rm_so = (regoff_t)start;
+    matches[0].rm_eo = (regoff_t)text_len;
+    return regexec(compiled, text, match_count, matches, options | REG_STARTEND);
+#else
+    (void)text_len;
+    int rc = regexec(compiled, text + start, match_count, matches, options);
+    for (size_t i = 0; rc == 0 && i < match_count; ++i) {
+        if (matches[i].rm_so >= 0) {
+            matches[i].rm_so += (regoff_t)start;
+            matches[i].rm_eo += (regoff_t)start;
+        }
+    }
+    return rc;
+#endif
+}
+
+/* The first match, or with `after` >= 0 the next one after a match that ended at this byte. */
 int64_t aic_rt_regex_captures(
     const char* pattern_ptr,
     int64_t pattern_len,
@@ -2255,6 +2290,7 @@ int64_t aic_rt_regex_captures(
     const char* text_ptr,
     int64_t text_len,
     int64_t text_cap,
+    int64_t after,
     char** out_full_ptr,
     int64_t* out_full_len,
     char** out_groups_ptr,
@@ -2285,7 +2321,7 @@ int64_t aic_rt_regex_captures(
     if (out_found != NULL) {
         *out_found = 0;
     }
-    if (text_len < 0 || (text_len > 0 && text_ptr == NULL)) {
+    if (text_len < 0 || (text_len > 0 && text_ptr == NULL) || after > text_len) {
         return 2;
     }
 
@@ -2309,7 +2345,20 @@ int64_t aic_rt_regex_captures(
     }
     regmatch_t* matches = (regmatch_t*)calloc(raw_match_count, sizeof(regmatch_t));
 
-    int rc = regexec(&compiled, text, raw_match_count, matches, 0);
+    size_t start = after > 0 ? (size_t)after : 0;
+    int rc = aic_rt_regex_search(
+        &compiled, flags, text, (size_t)text_len, start, raw_match_count, matches);
+    if (rc == 0 && matches[0].rm_so == matches[0].rm_eo && (int64_t)matches[0].rm_eo == after) {
+        /* An empty match directly after the last match is not a match of its own. */
+        rc = REG_NOMATCH;
+        if (start < (size_t)text_len) {
+            do {
+                start += 1;
+            } while (((unsigned char)text[start] & 0xC0u) == 0x80u);
+            rc = aic_rt_regex_search(
+                &compiled, flags, text, (size_t)text_len, start, raw_match_count, matches);
+        }
+    }
 #ifdef REG_NOMATCH
     if (rc == REG_NOMATCH) {
         free(matches);

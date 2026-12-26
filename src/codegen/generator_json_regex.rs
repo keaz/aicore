@@ -1474,6 +1474,7 @@ impl<'a> Generator<'a> {
             "is_match" | "aic_regex_is_match_intrinsic" => "is_match",
             "find" | "aic_regex_find_intrinsic" => "find",
             "captures" | "aic_regex_captures_intrinsic" => "captures",
+            "aic_regex_captures_after_intrinsic" => "captures_after",
             "replace" | "aic_regex_replace_intrinsic" => "replace",
             _ => return None,
         };
@@ -1510,6 +1511,15 @@ impl<'a> Generator<'a> {
                 if self.sig_matches_shape(
                     name,
                     &["Regex", "String"],
+                    "Result[Option[RegexMatch], RegexError]",
+                ) =>
+            {
+                Some(self.gen_regex_captures_call(name, args, span, fctx))
+            }
+            "captures_after"
+                if self.sig_matches_shape(
+                    name,
+                    &["Regex", "String", "Int"],
                     "Result[Option[RegexMatch], RegexError]",
                 ) =>
             {
@@ -1797,10 +1807,10 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> Option<Value> {
-        if args.len() != 2 {
+        if args.len() != 2 && args.len() != 3 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "captures expects two arguments",
+                "captures expects two or three arguments",
                 self.file,
                 span,
             ));
@@ -1817,6 +1827,14 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        // The end of the match before, or -1 for the first one.
+        let after_repr = match args.get(2) {
+            Some(after) => {
+                let value = self.gen_expr(after, fctx)?;
+                value.repr.unwrap_or_else(|| "0".to_string())
+            }
+            None => "-1".to_string(),
+        };
         let (pattern_ptr, pattern_len, pattern_cap, flags_repr) =
             self.regex_parts(&regex, args[0].span, fctx)?;
         let (text_ptr, text_len, text_cap) = self.string_parts(&text, args[1].span, fctx)?;
@@ -1844,7 +1862,7 @@ impl<'a> Generator<'a> {
 
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_regex_captures(i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i8** {}, i64* {}, i8** {}, i64* {}, i64* {}, i64* {}, i64* {})",
+            "  {} = call i64 @aic_rt_regex_captures(i8* {}, i64 {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i8** {}, i64* {}, i8** {}, i64* {}, i64* {}, i64* {}, i64* {})",
             err,
             pattern_ptr,
             pattern_len,
@@ -1853,6 +1871,7 @@ impl<'a> Generator<'a> {
             text_ptr,
             text_len,
             text_cap,
+            after_repr,
             out_full_ptr_slot,
             out_full_len_slot,
             out_groups_ptr_slot,

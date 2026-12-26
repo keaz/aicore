@@ -8967,6 +8967,11 @@
     {
       "module": "std.regex",
       "kind": "fn",
+      "signature": "aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError]"
+    },
+    {
+      "module": "std.regex",
+      "kind": "fn",
       "signature": "aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError]"
     },
     {
@@ -9013,16 +9018,6 @@
       "module": "std.regex",
       "kind": "fn",
       "signature": "find_all(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError]"
-    },
-    {
-      "module": "std.regex",
-      "kind": "fn",
-      "signature": "find_all_collect(regex: Regex, text: String, cursor: Int, acc: Vec[RegexMatch]) -> Result[Vec[RegexMatch], RegexError]"
-    },
-    {
-      "module": "std.regex",
-      "kind": "fn",
-      "signature": "find_all_step(regex: Regex, text: String, cursor: Int, acc: Vec[RegexMatch], m: RegexMatch) -> Result[Vec[RegexMatch], RegexError]"
     },
     {
       "module": "std.regex",

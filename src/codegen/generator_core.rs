@@ -713,7 +713,7 @@ impl<'a> Generator<'a> {
             "declare i64 @aic_rt_regex_find(i8*, i64, i64, i64, i8*, i64, i64, i8**, i64*)\n",
         );
         text.push_str(
-            "declare i64 @aic_rt_regex_captures(i8*, i64, i64, i64, i8*, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i64*)\n",
+            "declare i64 @aic_rt_regex_captures(i8*, i64, i64, i64, i8*, i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i64*)\n",
         );
         text.push_str(
             "declare i64 @aic_rt_regex_replace(i8*, i64, i64, i64, i8*, i64, i64, i8*, i64, i64, i8**, i64*)\n\n",

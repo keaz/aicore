@@ -74,7 +74,8 @@ Behavior notes:
 - `is_match` returns `Ok(true|false)`; no-match is not an error.
 - `find` returns the first matched substring or `Err(NoMatch)`.
 - `captures` returns first match details as `Ok(Some(RegexMatch { full, groups, start, end }))`; `groups` is ordered by capture index and excludes the full match; no-match is `Ok(None())`.
-- `find_all` returns all non-overlapping matches in source order; no-match is `Ok(Vec[])`.
+- `find_all` returns all matches in the order of the text; no-match is `Ok(Vec[])`. `^` matches at the start of the text, or of a line with `flag_multiline`, and not again after each match. An empty match counts, except directly after another match.
+- `start` and `end` of a `RegexMatch` are byte indexes, like the result of `string.index_of`. Use them with `byte_substring` of `std.bytes`, because `string.substring` counts characters.
 - `replace` replaces only the first match; if no match, original text is returned.
 
 ## Example

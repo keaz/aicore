@@ -2521,7 +2521,7 @@ fn panic_runtime_and_ir_abi_match() {
         .llvm_ir
         .contains("declare i64 @aic_rt_regex_is_match(i8*, i64, i64, i64, i8*, i64, i64, i64*)"));
     assert!(output.llvm_ir.contains(
-        "declare i64 @aic_rt_regex_captures(i8*, i64, i64, i64, i8*, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i64*)"
+        "declare i64 @aic_rt_regex_captures(i8*, i64, i64, i64, i8*, i64, i64, i64, i8**, i64*, i8**, i64*, i64*, i64*, i64*)"
     ));
     assert!(output.llvm_ir.contains(
         "declare i64 @aic_rt_regex_replace(i8*, i64, i64, i64, i8*, i64, i64, i8*, i64, i64, i8**, i64*)"

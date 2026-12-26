@@ -4694,6 +4694,111 @@ fn main() -> Int effects { env, io } capabilities { env, io  } {
     assert_eq!(stdout, "42\n");
 }
 
+/// Each search after the first one began with a new text, so `^` matched again, and the
+/// positions of the search are bytes, but the new text was cut at a character.
+#[test]
+fn regex_find_all_keeps_the_text_in_front_of_a_match() {
+    let src = r#"
+import std.bytes;
+import std.io;
+import std.regex;
+import std.string;
+import std.vec;
+
+fn show(pattern: String, flags: Int, text: String) -> () effects { io, panic } capabilities { io } {
+    let Ok(re) = regex.compile_with_flags(pattern, flags) else { panic("pattern") };
+    let Ok(found) = regex.find_all(re, text) else { panic("search") };
+    let mut line = pattern;
+    for m in found {
+        line = f"{line} {m.start}-{m.end}";
+        if m.full != bytes.byte_substring(text, m.start, m.end) { panic("another text") };
+    };
+    println_str(line);
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    show("^a", 0, "aaa");
+    show("^", 0, "abc");
+    show("$", 0, "abc");
+    show("b$", 0, "bbb");
+    show("b", 0, "éébéb");
+    show("b*", 0, "abba");
+    show("x*", 0, "éa");
+    show("x*", 0, "");
+    show("(a)(b)?", 0, "abab a");
+    show("^b", regex.flag_multiline(), "ab\nbb\nb");
+    show("^", regex.flag_multiline(), "a\n\nb");
+    show("$", regex.flag_multiline(), "ab\nb");
+    let Ok(a) = regex.compile("a") else { return 1 };
+    let Ok(many) = regex.find_all(a, string.repeat("a", 5000)) else { return 1 };
+    println_str(f"{vec.vec_len(many)}");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "^a 0-1",
+        "^ 0-0",
+        "$ 3-3",
+        "b$ 2-3",
+        "b 4-5 7-8",
+        "b* 0-0 1-3 4-4",
+        "x* 0-0 2-2 3-3",
+        "x* 0-0",
+        "(a)(b)? 0-2 2-4 5-6",
+        "^b 3-4 6-7",
+        "^ 0-0 2-2 3-3",
+        "$ 2-2 4-4",
+        "5000",
+    ];
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
+/// The limit was the number of bytes, and `range_len` had an overflow.
+#[test]
+fn bounds_of_a_text_count_characters_and_wide_ranges_have_a_length() {
+    let src = r#"
+import std.io;
+import std.range;
+
+fn show(part: Option[String]) -> String { match part { Some(t) => f"[{t}]", None => "none" } }
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(show(range.slice_string("né", 0, Some(2), false)));
+    println_str(show(range.slice_string("né", 0, Some(3), false)));
+    println_str(show(range.slice_string("né", 1, Some(1), true)));
+    println_str(show(range.slice_string("né", 1, Some(2), true)));
+    println_str(show(range.slice_string("né", 2, None(), false)));
+    println_str(show(range.slice_string("né", 3, None(), false)));
+    println_str(show(range.slice_string_by("né", 1..2)));
+    let low = -9223372036854775807;
+    let high = 9223372036854775807;
+    println_str(f"{range.range_len(low..high)} {range.range_len(0..=high)} {range.range_len(1..=high)}");
+    println_str("né"[0..3]);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_ne!(code, 0);
+    let expected = [
+        "[né]",
+        "none",
+        "[é]",
+        "none",
+        "[]",
+        "none",
+        "[é]",
+        "9223372036854775807 9223372036854775807 9223372036854775807",
+    ];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+    assert!(stderr.contains("AICore panic"), "{stderr}");
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"
