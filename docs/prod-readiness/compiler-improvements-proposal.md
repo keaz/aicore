@@ -2,11 +2,12 @@
 
 Status: proposal of 2026-12-26. Nothing here is implemented, unless it says "today". No issue exists for these ideas yet. The user decides about them. The measurements ran with the compiler of commit `48a89e36`, and the trials with changed copies of the compiler of `baa30326`. Numbers such as `#565` are issues of this repository.
 
-Each statement comes from a program that I ran, unless it has the mark *(read)* or *(estimate)*. Speed is given in counted instructions, because other work ran on the machine. Each number is the best of three runs.
+Each statement comes from a program that I ran, unless it has the mark *(read)* or *(estimate)*. Speed is given in counted instructions, because other work ran on the machine. Each number is the best of three runs. The issues #575 to #585 about the cost of memory came after the first version. [A section of its own](#the-issues-about-cost-575-to-585) says what my evidence means for them.
 
 - [Conclusion](#conclusion)
 - [Part 1: Mistakes that the compiler can find](#part-1-mistakes-that-the-compiler-can-find)
 - [Part 2: Speed and memory of built programs](#part-2-speed-and-memory-of-built-programs)
+- [The issues about cost, #575 to #585](#the-issues-about-cost-575-to-585)
 - [Part 3: Ideas that need the facts of this language](#part-3-ideas-that-need-the-facts-of-this-language)
 - [Ideas that I checked and do not recommend now](#ideas-that-i-checked-and-do-not-recommend-now)
 - [Ranking](#ranking)
@@ -24,7 +25,7 @@ The part that is needed exists already. The solver has an evaluator that confirm
 2. **It compares two versions of a function.** I changed one operator in 402 places of working functions. `aic check` accepted 357 of these changes. The comparison showed a different result for 287 of them, with the arguments that show it. For an agent that changes code, this is the answer to "did I break something?".
 3. **Its answers were right.** For 2,295 calls of 193 functions, the built program gave the same result each time.
 
-For speed, two causes of slow programs are not in any issue yet: a list such as `[a, b, c]` asks for memory three times, and `text = text + part` copies the whole text each time. Both have a simple way out.
+For speed, two causes of slow programs are not in any issue yet: a list such as `[a, b, c]` asks for memory twice and calls C for each value, and `text = text + part` copies the whole text each time. Both have a simple way out.
 
 I recommend this order after the first release:
 
@@ -115,17 +116,17 @@ The numbers are billions of instructions.
 
 ### A list asks for memory once
 
-**Today.** The compiler turns `[a, b, c]` into a list with one value and two calls of `push`. The block has room for one value, so it grows two times. One call of the small function needs 1,370 instructions.
+**Today.** The compiler turns `[a, b, c]` into a list with one value and two calls of `push`. The first block has room for one value, so the list needs a second one. One call of the small function needs 1,370 instructions.
 
 **Proposal.** The compiler knows the length. It asks for one block of the right size and writes the values. This needs 2.9 times fewer instructions. Size S.
 
-**Later.** When a list does not leave its function, it can be on the stack. The ownership check knows most of the facts for this. In the trial LLVM then removed the list completely. Size L, because each function that takes the list must keep its promise not to keep it. The gain in real programs is not known.
+**Later.** When a list does not leave its function, it can be on the stack. In the trial LLVM then removed the list completely. #585 covers this under the name "escape analysis", so I do not propose it again. The gain in real programs is not known.
 
 ### Appending to a text in place
 
 **Today.** `text = text + part` makes a new text, copies both parts and releases the old one. The cost grows with the square of the length: for twice the length, the program needs 3.6 to 3.8 times the instructions.
 
-**Proposal.** When the old text has only one owner and gets the new value, the runtime appends in place, as `push` does for lists. The code does not change. In the trial, the JSON program needed 0.02 s instead of 0.39 s, and less memory. Size M. #571 names the speed of texts, but not this cause.
+**Proposal.** When the old text has only one owner and gets the new value, the runtime appends in place, as `push` does for lists. The code does not change. In the trial, the JSON program needed 0.02 s instead of 0.39 s, and less memory. Today it asks for 1.2 million blocks with 21.6 GB in total, to make 4.4 MB of text. Size M. #571 names the speed of texts, but not this cause.
 
 **How often.** I found fewer than 40 such lines in `std`, the packages and the examples. The documents teach a list with `string.join`, which is fast. An agent that knows other languages writes the slow form.
 
@@ -156,6 +157,60 @@ This result surprised me. The compiler could use the proofs of `total` to remove
 | Division by zero | 70 of 76 | 3 of 3 |
 
 So this idea should wait until #564 can measure real programs.
+
+## The issues about cost, #575 to #585
+
+These issues cover contracts for the cost of memory (`no_alloc`, `no_copy`, `no_rc`, `allocation_limit`), a report about ownership, a comparison of two versions, counters, and MEM-T12. I do not propose any of that again. I made more trials for them. **They support the goal, and they suggest a smaller start and another order.**
+
+### The case is real
+
+Two programs differ in one line: the second one reads a list after the call that updates it. Both print the same.
+
+| | Read before | Read after |
+|---|---|---|
+| Instructions | 0.028 billion | 0.665 billion |
+| Requests of memory | 14 | 20,014 |
+| Bytes requested | 0.5 MB | 5,243 MB |
+
+`--report-shares` finds the place. `aic diff --semantic` reports no change when a parameter goes from "borrow" to "take".
+
+### What the evidence says about each issue
+
+| Issue | Evidence | Suggestion |
+|---|---|---|
+| #576, #577 | A simple search through the LLVM text answers "can this function reach a request of memory?". It follows the calls into the C runtime. The compiler has such a search for #562 (`src/codegen/reach.rs`). | **Shrink.** Start with this search over the generated functions, and add the exact places later. Then the answer cannot differ from the code. |
+| #579 | See [the table below](#three-attributes-or-one). | **Shrink:** `no_alloc` first. **Decide first** what a panic means. |
+| #580, #582 | Working code has many shares: 979 inside of loops in ten projects, 914 of them in the self-host compiler. 496 of the 979 are texts, which are never copied for a change today. | **Change the rule.** "A new share in a loop" would warn too often. Warn when a share can lead to a copy, or when a counter grows. |
+| #581 | `AIC_LEAK_STATS=1` with `--check-leaks` prints the number of requests already. I added counters for requests, bytes and shares to the C runtime with about ten lines. They gave the same numbers in each run, and cost at most 1.5 % more instructions. | **Move to the front, in two steps.** The totals are small work. The place of each event can follow. |
+| #583 | No measurement. The size of a text or list is mostly known only at run time. | Keep it last. |
+| #585 | A list on the stack: 0.05 instead of 9.58 billion instructions. For the reuse of `Box` blocks I have no evidence. | The list comes first among its candidates. |
+
+### Three attributes or one
+
+I asked for each function in the examples and packages what it can reach. This covers 215 functions in examples of the folders `core` and `verify`, and 46 in the calculator and four packages.
+
+| The function can reach | Examples | Calculator and packages |
+|---|---|---|
+| A panic | 168 | 27 |
+| A request of memory, with the text of the panic | 168 | 27 |
+| A request of memory, without panics | 101 | 16 |
+| A request, a share or a release, without panics | 102 | 16 |
+
+This shows three things:
+
+- **A panic asks for memory.** If `no_alloc` counts this, each function with `v[i]` or `a + b` breaks it, unless a proof removes the check. Only 66 of 261 functions could have the attribute, instead of 144. I recommend that `no_alloc` does not count the way into a panic, and that the documents say so.
+- **`no_alloc` and `no_rc` give nearly the same answer.** Of the 144 functions without a request, 143 also have no share and no release. So `no_rc` can wait until a program needs it. I did not measure `no_copy`.
+- **A release can ask for memory too.** The runtime keeps a list of work for values inside of values, and this list can grow. In 13 functions of the examples this is the only request. Either `no_alloc` names this exception, or the list gets a fixed size.
+
+### The order that I suggest
+
+1. The totals of #581, and the growth check of [idea 7](#7-a-program-that-grows-too-fast).
+2. #576 and #577 as a search over the generated functions, and `no_alloc` from #579.
+3. #578 and #580.
+4. #582, after texts append in place. That change makes a share of a text matter, so older numbers do not fit any more.
+5. #585, #583 and the other attributes.
+
+`aic diff --ownership` (#580) and [`aic diff --behavior`](#2-did-this-change-alter-the-behavior) belong together. The first one says that a change costs more, and the second one says that it gives the same results. An agent that makes code faster needs both answers.
 
 ## Part 3: Ideas that need the facts of this language
 
@@ -264,9 +319,13 @@ Without the old version, trying functions finds only panics. In a second set of 
 
 ### 7. A program that grows too fast
 
-**Facts that it needs:** effects, for calls that always do the same. **Covered:** new. **Size:** M.
+**Facts that it needs:** effects, for calls that always do the same. **Covered:** new, it uses the counters of #581. **Size:** S after #581.
 
-An agent often writes code that is right for 10 values and too slow for 100,000. A test does not show it. I counted the instructions of the text program for 50,000, 100,000, 200,000 and 400,000 parts. Between each two sizes the cost grew with the power 1.84, 1.90 and 1.94. A power near 2 means "the square of the length", and it does not depend on the load of the machine. `aic bench` could call a function with `n`, `2n` and `4n` values and report the power. I tested this with one program only.
+An agent often writes code that is right for 10 values and too slow for 100,000. A test does not show it. `--report-shares` says "shares: none" for `text = text + "x"` in a loop, because each round makes a new text and shares nothing.
+
+I counted the bytes that this program requests for 50,000, 100,000, 200,000 and 400,000 parts: 1.25, 5.00, 20.0 and 80.0 GB. For twice the size it is four times as much, so the cost grows with the square. The number of requests only doubles, so it does not show the problem. Counted instructions show it less clearly, with powers from 1.84 to 1.94.
+
+**Proposal.** `aic bench` calls a function with `n`, `2n` and `4n` values and reports the power. This needs no stored numbers from an older version, unlike #582, and the load of the machine does not matter. I tested it with one program only.
 
 ### 8. A built program limits itself
 
@@ -301,10 +360,9 @@ The order follows the question of the user: mistakes at compile time first, then
 | 8 | A report when all tasks wait | M | two programs | new |
 | 9 | One byte for the number of a variant | with #568 | measured | extends #568 |
 | 10 | Constants can call functions | M | one program | new |
-| 11 | Report of the growth of a function | M | one program | new |
-| 12 | Lists on the stack | L | one program | new |
-| 13 | Fewer checks through proofs | M | small gain | new |
-| 14 | A built program limits itself | L | none | new |
+| 11 | Report of the growth of a function | S after #581 | one program | extends #581 |
+| 12 | Fewer checks through proofs | M | small gain | new |
+| 13 | A built program limits itself | L | none | new |
 
 **What comes first.** Start with rank 1, because ranks 2, 7 and 10 use the same part. Rank 3 can run beside it, and it fits well with #565. Nothing here blocks the first release, except the decision about shifts.
 
@@ -332,6 +390,7 @@ These are drafts. No issue exists.
 ## Method and limits
 
 - **Trials for part 1 and part 3:** a changed compiler ran the proofs of `total` over all functions, and the evaluator over functions without effects and type parameters. I added lists, bit operations and texts to the evaluator. It used up to 300 calls and 5,000 steps for each call.
+- **Trials for the issues about cost:** the counters are in the C runtime. The search for requests of memory uses the LLVM text of debug builds, before clang optimizes it. It takes calls through a pointer as harmless, and 16 functions of the examples can reach such a call. So the numbers of functions without a request are upper limits. 37 of 145 programs did not build alone and are missing.
 - **Trials for part 2:** I changed the LLVM text between the compiler and clang, and for texts also the C runtime. These changes show the gain. They are not finished code.
 - **Code that was checked:** of 555 example files, 444 pass `aic check` alone. The others need their project, or they show an error on purpose. A web application and a Postgres client did not pass with this version of `std`, so they are not in the numbers.
 - **The changed operators** are not the mistakes that agents make. They show what a comparison can see, and not how often it helps.
