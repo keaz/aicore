@@ -933,9 +933,8 @@ impl Block {
 /// `lhs op rhs`, as in `3 < n`. The count of a shift does not say the type of the
 /// value: `1 << n`.
 pub fn left_takes_type_of_right(op: BinOp, lhs: &Expr, rhs: &Expr) -> bool {
-    let is_shift = matches!(op, BinOp::Shl | BinOp::Shr | BinOp::Ushr);
     let is_logic = matches!(op, BinOp::And | BinOp::Or);
-    !is_shift && !is_logic && lhs.has_untyped_number() && !rhs.has_untyped_number()
+    !op.is_shift() && !is_logic && lhs.has_untyped_number() && !rhs.has_untyped_number()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

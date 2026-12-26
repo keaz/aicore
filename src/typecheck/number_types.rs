@@ -55,7 +55,7 @@ impl Checker<'_> {
             return error;
         };
         // More bits on the left are another result of a shift.
-        let is_shift = matches!(operands.op, BinOp::Shl | BinOp::Shr | BinOp::Ushr);
+        let is_shift = operands.op.is_shift();
         let place = operands.expected.map(|ty| self.normalize_type(ty));
         let place = place.filter(|_| !operands.op.is_comparison());
         let place = place.as_deref().and_then(numeric_kind);

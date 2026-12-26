@@ -3060,6 +3060,66 @@ fn main() -> Int { 0 }
 }
 
 #[test]
+fn shift_checks_are_skipped_only_when_the_amount_is_proved() {
+    let src = r#"
+const THREE: Int = 3;
+fn unknown(x: Int, n: Int) -> Int { x << n }
+fn literal(x: Int) -> Int { (x << 3) >> 63 }
+fn constant(x: Int) -> Int { x << THREE }
+fn masked(x: Int, n: Int) -> Int { x >>> (n & 63) }
+fn masked_too_wide(x: Int, n: Int) -> Int { x >>> (n & 64) }
+fn bounded(x: Int, n: Int) -> Int requires n >= 0 && n < 64 { x >> n }
+fn half_bounded(x: Int, n: Int) -> Int requires n < 64 { x >> n }
+fn unsigned(x: UInt8, n: UInt8) -> UInt8 requires n < 8 { x << n }
+fn signed_remainder(x: Int, n: Int) -> Int { x << (n % 64) }
+fn wide_unknown(x: UInt128, n: UInt128) -> UInt128 { x << n }
+fn wide_literal(x: Int128) -> Int128 { x << 127 }
+fn wide_masked(x: Int128, n: Int128) -> Int128 { x >> (n & 127) }
+fn wide_remainder(x: UInt128, n: UInt128) -> UInt128 { x >> (n % 128) }
+fn wide_bounded(x: UInt128, n: UInt128) -> UInt128 requires n <= 127 { x >>> n }
+fn wide_cast(x: UInt128, n: UInt8) -> UInt128 { x << (n as UInt128) }
+fn wide_cast_bounded(x: Int128, n: UInt8) -> Int128 requires n < 128 { x << (n as Int128) }
+fn compound(x: Int, n: Int) -> Int { let mut y = x; y <<= 1; y >>= n & 7; y >>>= n; y }
+
+fn main() -> Int { 0 }
+"#;
+    let (program, diags) = parse(src, "shift_facts.aic");
+    assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
+    let lowered = lower_runtime_asserts(&build(&program.expect("program")));
+    let output = emit_llvm(&lowered, "shift_facts.aic").expect("llvm");
+    let checks = |name: &str| {
+        llvm_function_body(&output.llvm_ir, &format!("aic_{name}"))
+            .matches("\nshift_out_of_range")
+            .count()
+    };
+    for name in [
+        "literal",
+        "constant",
+        "masked",
+        "bounded",
+        "unsigned",
+        "wide_literal",
+        "wide_masked",
+        "wide_remainder",
+        "wide_bounded",
+        "wide_cast_bounded",
+    ] {
+        assert_eq!(checks(name), 0, "{name}");
+    }
+    for name in [
+        "unknown",
+        "masked_too_wide",
+        "half_bounded",
+        "signed_remainder",
+        "wide_unknown",
+        "wide_cast",
+        "compound",
+    ] {
+        assert_eq!(checks(name), 1, "{name}");
+    }
+}
+
+#[test]
 fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
     let sources = [
         include_str!("mod.rs"),

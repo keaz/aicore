@@ -1743,8 +1743,11 @@ impl<'p> Walk<'p, '_> {
     }
 
     /// Whether the divisor of `lhs op rhs` is not 0, and whether the result fits into the
-    /// type.
+    /// type. The result of a shift fits when its amount is allowed.
     fn is_safe(&self, way: &Way, op: BinOp, kind: IntKind, lhs: &Known, rhs: &Known) -> [bool; 2] {
+        if op.is_shift() {
+            return [true, self.is_shift_amount(way, kind, rhs)];
+        }
         let is_division = matches!(op, BinOp::Div | BinOp::Mod);
         let (Known::Int(a, _), Known::Int(b, _)) = (lhs, rhs) else {
             return [!is_division, false];
@@ -1758,23 +1761,7 @@ impl<'p> Walk<'p, '_> {
         if is_division && !kind.signed {
             return [has_divisor, true];
         }
-        // The operands and all that they depend on have values of their types.
-        let mut facts = way.facts.clone();
-        let within = |sum: &Sum, kind: IntKind| {
-            let above_min = sum.plus(-1, &Sum::number(kind.min()));
-            let below_max = Sum::number(kind.max()).plus(-1, sum);
-            [above_min, below_max]
-        };
-        for atom in facts.connected(a.atoms().chain(b.atoms())) {
-            if let Some(kind) = self.kinds.get(&atom) {
-                let limits = within(&Sum::atom(atom), *kind).into_iter().flatten();
-                limits.for_each(|limit| facts.add(limit));
-            }
-        }
-        for operand in [a, b] {
-            let limits = within(operand, kind).into_iter().flatten();
-            limits.for_each(|limit| facts.add(limit));
-        }
+        let facts = self.facts_with_types(way, &[a, b], kind);
         let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum, &self.effort));
         let result = match (op, a.as_number(), b.as_number()) {
             (BinOp::Add, _, _) => a.plus(1, b),
@@ -1792,6 +1779,34 @@ impl<'p> Walk<'p, '_> {
             false => result.is_some_and(|sum| within(&sum, kind).into_iter().all(holds)),
         };
         [has_divisor, fits]
+    }
+
+    /// Whether a value of the type `kind` can be shifted by `amount`.
+    fn is_shift_amount(&self, way: &Way, kind: IntKind, amount: &Known) -> bool {
+        let Known::Int(amount, _) = amount else {
+            return false;
+        };
+        let facts = self.facts_with_types(way, &[amount], kind);
+        let is_true = |fact: Option<Sum>| fact.is_some_and(|it| facts.prove(&it, &self.effort));
+        limits_of_shift(amount, kind).into_iter().all(is_true)
+    }
+
+    /// The facts of `way`, and that `operands` of the type `kind` and all that they depend on
+    /// have values of their types.
+    fn facts_with_types(&self, way: &Way, operands: &[&Sum], kind: IntKind) -> Facts {
+        let mut facts = way.facts.clone();
+        let atoms = operands.iter().flat_map(|operand| operand.atoms());
+        for atom in facts.connected(atoms) {
+            if let Some(kind) = self.kinds.get(&atom) {
+                let limits = within(&Sum::atom(atom), *kind).into_iter().flatten();
+                limits.for_each(|limit| facts.add(limit));
+            }
+        }
+        for operand in operands {
+            let limits = within(operand, kind).into_iter().flatten();
+            limits.for_each(|limit| facts.add(limit));
+        }
+        facts
     }
 
     /// The result of `lhs op rhs`, where both sides and the result have the type `kind`.
@@ -1830,9 +1845,13 @@ impl<'p> Walk<'p, '_> {
             }
             return Known::Int(sum, kind);
         }
-        let is_division = matches!(op, BinOp::Div | BinOp::Mod);
-        if is_division {
+        // After the operation, its check was true.
+        if matches!(op, BinOp::Div | BinOp::Mod) {
             way.facts.add_not_zero(b.clone());
+        }
+        if let Some(kind) = kind.filter(|_| op.is_shift()) {
+            let limits = limits_of_shift(&b, kind).into_iter().flatten();
+            limits.for_each(|limit| way.facts.add(limit));
         }
         let of_type = kind.map(|kind| (kind.signed, kind.bits));
         let key = (op as u8, of_type, a.clone(), b.clone());
@@ -1892,6 +1911,22 @@ impl Limit {
             _ => false,
         }
     }
+}
+
+/// What is true for a value of the type `kind`: these sums are not negative.
+fn within(sum: &Sum, kind: IntKind) -> [Option<Sum>; 2] {
+    let above_min = sum.plus(-1, &Sum::number(kind.min()));
+    // `UInt128` has values above the largest `i128`.
+    let has_max = kind.signed || kind.bits < 128;
+    let below_max = Sum::number(kind.max()).plus(-1, sum);
+    [above_min, below_max.filter(|_| has_max)]
+}
+
+/// What is true for the amount of a shift of a value of the type `kind`: these sums are not
+/// negative.
+fn limits_of_shift(amount: &Sum, kind: IntKind) -> [Option<Sum>; 2] {
+    let last = Sum::number(i128::from(kind.bits) - 1);
+    [Some(amount.clone()), last.plus(-1, amount)]
 }
 
 /// `sum < 0`.

@@ -5953,6 +5953,7 @@ impl<'a> Checker<'a> {
                             locals: None,
                         };
                         self.help_with_operands(known, &operands);
+                        self.check_constant_shift(*op, expr, &target_ty, *span);
                         expr_ty = result;
                         if contains_unresolved_type(&expr_ty) {
                             continue;
@@ -13115,6 +13116,10 @@ impl<'a> Checker<'a> {
         result_ty: &str,
     ) {
         use crate::const_eval::{self, IntKind, LiteralArith};
+        if op.is_shift() {
+            self.check_constant_shift(op, rhs, result_ty, expr.span);
+            return;
+        }
         if self.in_compile_time_expr
             || !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
             || !is_integer_literal_expr(lhs)
@@ -13145,6 +13150,42 @@ impl<'a> Checker<'a> {
                 "use a wider integer type, or `wrapping_*`, `checked_*` or `saturating_*` for the intended overflow behavior",
             ),
         );
+    }
+
+    /// E1320: a shift of a value of the type `ty` whose amount is literal arithmetic and not
+    /// in `0..bits`. The value does not matter: `x << 64` panics on every run.
+    fn check_constant_shift(
+        &mut self,
+        op: BinOp,
+        amount: &ir::Expr,
+        ty: &str,
+        span: crate::span::Span,
+    ) {
+        use crate::const_eval::{self, IntKind};
+        if self.in_compile_time_expr || !op.is_shift() || !is_integer_literal_expr(amount) {
+            return;
+        }
+        let ty = self.normalize_type(ty);
+        let Some(kind) = IntKind::from_type_name(&ty) else {
+            return;
+        };
+        let Some(amount) = const_eval::wrong_literal_shift(amount, kind) else {
+            return;
+        };
+        let error = Diagnostic::error(
+            "E1320",
+            format!(
+                "integer '{}' by {amount} always panics: the amount for '{ty}' is in 0..{}",
+                const_eval::binary_op_symbol(op),
+                kind.bits
+            ),
+            self.file,
+            span,
+        );
+        self.diagnostics.push(error.with_help(format!(
+            "shift by 0 to {last}, or by `n & {last}` when the amount is to start again at 0",
+            last = kind.bits - 1
+        )));
     }
 
     fn check_binary(
@@ -18682,7 +18723,7 @@ fn is_ident_byte(byte: u8) -> bool {
 /// - E2014: it may run forever (`while`, `loop`, a `for` over an iterator,
 ///   recursion between total functions).
 /// - E2015: an operation in it can trap at run time (unproven overflow,
-///   division by zero, indexing, run-time contract checks).
+///   division by zero, the amount of a shift, indexing, run-time contract checks).
 impl Checker<'_> {
     /// Whether the code being checked is in the body of a total function
     /// (and not inside a closure there).
@@ -19144,25 +19185,27 @@ impl Checker<'_> {
         ty_range: crate::codegen::overflow_facts::Range,
         locals: &BTreeMap<String, String>,
     ) -> crate::codegen::overflow_facts::Range {
-        use crate::codegen::overflow_facts::{self, Range};
-        let facts = self.total.as_ref().map(|total| &total.range_facts);
-        let lookup = |place: &ir::Expr| -> Option<Range> {
-            let ir::ExprKind::Var(name) = &place.kind else {
-                return None;
-            };
-            let ty = locals.get(name)?;
-            let kind = crate::const_eval::IntKind::from_type_name(&self.normalize_type(ty))?;
-            let mut range = overflow_facts::type_range(kind.signed, u32::from(kind.bits))?;
-            if let Some(fact) = facts.and_then(|facts| facts.get(name)) {
-                range = Range::new(range.lo.max(fact.lo), range.hi.min(fact.hi));
-            }
-            Some(range)
-        };
-        overflow_facts::expr_range(expr, ty_range, &lookup)
+        let lookup = |place: &ir::Expr| self.total_name_range(place, locals);
+        crate::codegen::overflow_facts::expr_range(expr, ty_range, &lookup)
     }
 
-    /// Integer `+`, `-`, `*`, `/` and `%` in a total function must be proven
-    /// not to trap.
+    fn total_name_range(
+        &self,
+        place: &ir::Expr,
+        locals: &BTreeMap<String, String>,
+    ) -> Option<crate::codegen::overflow_facts::Range> {
+        let ir::ExprKind::Var(name) = &place.kind else {
+            return None;
+        };
+        let ty = locals.get(name)?;
+        let kind = crate::const_eval::IntKind::from_type_name(&self.normalize_type(ty))?;
+        let facts = self.total.as_ref().map(|total| &total.range_facts);
+        let fact = facts.and_then(|facts| facts.get(name));
+        crate::codegen::overflow_facts::name_range(kind.signed, u32::from(kind.bits), fact)
+    }
+
+    /// Integer `+`, `-`, `*`, `/`, `%`, `<<`, `>>` and `>>>` in a total function must be
+    /// proven not to trap.
     fn check_total_arithmetic(
         &mut self,
         expr: &ir::Expr,
@@ -19206,8 +19249,42 @@ impl Checker<'_> {
                     operation, expr.span, op, "", lhs, None, rhs, kind, locals,
                 )
             }
-            _ => {}
+            _ => self.check_total_shift(
+                (Operation::Value(expr.node), kind),
+                expr.span,
+                (op, ""),
+                rhs,
+                locals,
+            ),
         }
+    }
+
+    /// `<<`, `>>` and `>>>` trap on an amount that is negative or not smaller than the bits.
+    fn check_total_shift(
+        &mut self,
+        (operation, kind): (Operation, crate::const_eval::IntKind),
+        span: crate::span::Span,
+        (op, suffix): (BinOp, &str),
+        amount: &ir::Expr,
+        locals: &BTreeMap<String, String>,
+    ) {
+        let bits = u32::from(kind.bits);
+        let lookup = |place: &ir::Expr| self.total_name_range(place, locals);
+        let proves = crate::codegen::overflow_facts::proves_shift_amount;
+        if !op.is_shift() || proves(amount, kind.signed, bits, &lookup) {
+            return;
+        }
+        let symbol = crate::const_eval::binary_op_symbol(op);
+        self.report_total_operation(
+            (operation, kind),
+            span,
+            format!("integer `{symbol}{suffix}` panics when the amount is not in 0..{bits}"),
+            &format!(
+                "shift by an amount such as `n & {}`, or bound it with `requires`",
+                bits - 1
+            ),
+            None,
+        );
     }
 
     fn report_total_overflow(
@@ -19379,6 +19456,11 @@ impl Checker<'_> {
         let Some(kind) = crate::const_eval::IntKind::from_type_name(&target_norm) else {
             return;
         };
+        if op.is_shift() {
+            let operation = (Operation::Change(value.node), kind);
+            self.check_total_shift(operation, span, (op, "="), value, locals);
+            return;
+        }
         let Some(ty_range) =
             crate::codegen::overflow_facts::type_range(kind.signed, u32::from(kind.bits))
         else {
@@ -22455,6 +22537,38 @@ fn main() -> Int { 0 }
     }
 
     #[test]
+    fn shifts_by_a_wrong_constant_amount_are_rejected() {
+        let wrong = [
+            "fn f(x: Int) -> Int { x << 64 }",
+            "fn f(x: Int8) -> Int8 { x >> -1 }",
+            "fn f(x: UInt8) -> UInt8 { x >>> 8 }",
+            "fn f(x: UInt128) -> UInt128 { x << (64 + 64) }",
+            "fn f(x: Int128) -> Int128 { x >> 128 }",
+            "fn f() -> Int { 1 << 70 }",
+            "fn f(x: UInt16) -> UInt16 { let mut y = x; y <<= 16; y }",
+            "struct S { v: Int32 } fn f(s: S) -> Int32 { let mut t = s; t.v >>>= -32; t.v }",
+        ];
+        for case in wrong {
+            let src = format!("{case} fn main() -> Int {{ 0 }}");
+            assert_eq!(error_codes(&src), vec!["E1320".to_string()], "{case}");
+        }
+        let allowed = [
+            "fn f(x: Int) -> Int { x << 63 }",
+            "fn f(x: UInt8) -> UInt8 { x >>> 7 }",
+            "fn f(x: UInt128) -> UInt128 { x << 127 }",
+            // The bits that `<<` moves out are no error.
+            "fn f() -> UInt8 { 255 << 7 }",
+            "fn f(x: Int, n: Int) -> Int { x << n }",
+        ];
+        for case in allowed {
+            let src = format!("{case} fn main() -> Int {{ 0 }}");
+            assert!(error_codes(&src).is_empty(), "{case}");
+        }
+        let in_const = "const A: Int = 1 << 64; fn main() -> Int { 0 }";
+        assert_eq!(error_codes(in_const), vec!["E1317".to_string()]);
+    }
+
+    #[test]
     fn constant_arithmetic_is_exact_at_the_128_and_64_bit_edges() {
         // Literals hold at most i64::MAX, so wide values are built from
         // products. UInt128 values above i128::MAX fit: its range is
@@ -23568,6 +23682,52 @@ mod total_function_tests {
         );
         // Arithmetic in a closure body is not part of the total function.
         assert_clean("total fn f(x: Int) -> Int { let g = |y: Int| -> Int { y + 1 }; x }");
+    }
+
+    #[test]
+    fn total_functions_reject_shifts_with_an_unproved_amount() {
+        for ty in ["Int", "Int8", "UInt32", "Int128", "UInt128"] {
+            for op in ["<<", ">>", ">>>"] {
+                let src = format!("total fn f(x: {ty}, n: {ty}) -> {ty} {{ x {op} n }}");
+                assert_codes(&src, &["E2015"]);
+                let compound =
+                    format!("total fn f(n: {ty}) -> {ty} {{ let mut y = n; y {op}= n; y }}");
+                assert_codes(&compound, &["E2015"]);
+            }
+        }
+        // One less or one more than allowed.
+        for clause in ["n >= -1 && n < 64", "n >= 0 && n <= 64", "n < 64"] {
+            assert_codes(
+                &format!("total fn f(x: Int, n: Int) -> Int requires {clause} {{ x << n }}"),
+                &["E2015"],
+            );
+        }
+        // The remainder of a negative number is negative.
+        for ty in ["Int", "Int128"] {
+            let src = format!("total fn f(x: {ty}, n: {ty}) -> {ty} {{ x >> (n % 64) }}");
+            assert_codes(&src, &["E2015"]);
+        }
+        for ty in ["UInt64", "UInt128"] {
+            for amount in ["63", "(n & 63)", "(n % 64)"] {
+                let src = format!("total fn f(x: {ty}, n: {ty}) -> {ty} {{ x << {amount} }}");
+                assert_clean(&src);
+            }
+            let bounded = "requires n < 64 { x >>> n }";
+            assert_clean(&format!("total fn f(x: {ty}, n: {ty}) -> {ty} {bounded}"));
+            let after_test = "{ if n < 64 { x << n } else { 0 } }";
+            assert_clean(&format!(
+                "total fn f(x: {ty}, n: {ty}) -> {ty} {after_test}"
+            ));
+        }
+        assert_clean("total fn f(x: Int, n: Int) -> Int { x << ((n & 31) + 32) }");
+        assert_clean("total fn f(x: Int, n: Int) -> Int { let mut y = x; y >>= n & 63; y }");
+        assert_clean(
+            "total fn f() -> Int { let mut bits = 0; for i in 0..64 { bits |= 1 << i; }; bits }",
+        );
+        assert_codes(
+            "total fn f() -> Int { let mut bits = 0; for i in 0..65 { bits |= 1 << i; }; bits }",
+            &["E2015"],
+        );
     }
 
     #[test]

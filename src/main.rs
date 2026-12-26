@@ -4161,7 +4161,11 @@ fn eval_repl_expr(
             let value = eval_repl_expr(expr, env)?;
             match op {
                 UnaryOp::Neg => match value {
-                    ReplValue::Int(v) => Ok(ReplValue::Int(-v)),
+                    ReplValue::Int(v) => {
+                        let negated = v.checked_neg();
+                        let negated = negated.ok_or_else(|| repl_overflow("neg", "negation"))?;
+                        Ok(ReplValue::Int(negated))
+                    }
                     ReplValue::Float(v) => Ok(ReplValue::Float(-v)),
                     other => Err(format!(
                         "unary `-` expects number, got {}",
@@ -4212,7 +4216,11 @@ fn eval_repl_expr(
             let right = eval_repl_expr(rhs, env)?;
             match op {
                 BinOp::Add => match (left, right) {
-                    (ReplValue::Int(a), ReplValue::Int(b)) => Ok(ReplValue::Int(a + b)),
+                    (ReplValue::Int(a), ReplValue::Int(b)) => {
+                        let sum = a.checked_add(b);
+                        let sum = sum.ok_or_else(|| repl_overflow("add", "addition"))?;
+                        Ok(ReplValue::Int(sum))
+                    }
                     (ReplValue::Float(a), ReplValue::Float(b)) => Ok(ReplValue::Float(a + b)),
                     (ReplValue::Int(a), ReplValue::Float(b)) => Ok(ReplValue::Float(a as f64 + b)),
                     (ReplValue::Float(a), ReplValue::Int(b)) => Ok(ReplValue::Float(a + b as f64)),
@@ -4225,13 +4233,35 @@ fn eval_repl_expr(
                         b.type_name()
                     )),
                 },
-                BinOp::Sub => repl_eval_numeric_binop(left, right, "-", |a, b| a - b, |a, b| a - b),
-                BinOp::Mul => repl_eval_numeric_binop(left, right, "*", |a, b| a * b, |a, b| a * b),
+                BinOp::Sub => repl_eval_numeric_binop(
+                    left,
+                    right,
+                    "-",
+                    |a, b| {
+                        let difference = a.checked_sub(b);
+                        difference.ok_or_else(|| repl_overflow("sub", "subtraction"))
+                    },
+                    |a, b| a - b,
+                ),
+                BinOp::Mul => repl_eval_numeric_binop(
+                    left,
+                    right,
+                    "*",
+                    |a, b| {
+                        let product = a.checked_mul(b);
+                        product.ok_or_else(|| repl_overflow("mul", "multiplication"))
+                    },
+                    |a, b| a * b,
+                ),
                 BinOp::Div => match (left, right) {
                     (ReplValue::Int(_), ReplValue::Int(0)) => {
                         Err("division by zero is not allowed".to_string())
                     }
-                    (ReplValue::Int(a), ReplValue::Int(b)) => Ok(ReplValue::Int(a / b)),
+                    (ReplValue::Int(a), ReplValue::Int(b)) => {
+                        let quotient = a.checked_div(b);
+                        let quotient = quotient.ok_or_else(|| repl_overflow("div", "division"))?;
+                        Ok(ReplValue::Int(quotient))
+                    }
                     (ReplValue::Float(_), ReplValue::Float(0.0))
                     | (ReplValue::Float(_), ReplValue::Int(0))
                     | (ReplValue::Int(_), ReplValue::Float(0.0)) => {
@@ -4250,7 +4280,8 @@ fn eval_repl_expr(
                     (ReplValue::Int(_), ReplValue::Int(0)) => {
                         Err("modulo by zero is not allowed".to_string())
                     }
-                    (ReplValue::Int(a), ReplValue::Int(b)) => Ok(ReplValue::Int(a % b)),
+                    // `MIN % -1` is 0.
+                    (ReplValue::Int(a), ReplValue::Int(b)) => Ok(ReplValue::Int(a.wrapping_rem(b))),
                     (a, b) => Err(format!(
                         "`%` expects Int operands, got ({},{})",
                         a.type_name(),
@@ -4283,8 +4314,8 @@ fn eval_repl_expr(
                 },
                 BinOp::Shl => match (left, right) {
                     (ReplValue::Int(a), ReplValue::Int(b)) => {
-                        let shift = (b as u64 & 63) as u32;
-                        Ok(ReplValue::Int(a.wrapping_shl(shift)))
+                        let amount = repl_shift_amount("shl", b)?;
+                        Ok(ReplValue::Int(a << amount))
                     }
                     (a, b) => Err(format!(
                         "`<<` expects Int operands, got ({},{})",
@@ -4294,8 +4325,8 @@ fn eval_repl_expr(
                 },
                 BinOp::Shr => match (left, right) {
                     (ReplValue::Int(a), ReplValue::Int(b)) => {
-                        let shift = (b as u64 & 63) as u32;
-                        Ok(ReplValue::Int(a.wrapping_shr(shift)))
+                        let amount = repl_shift_amount("shr", b)?;
+                        Ok(ReplValue::Int(a >> amount))
                     }
                     (a, b) => Err(format!(
                         "`>>` expects Int operands, got ({},{})",
@@ -4305,8 +4336,8 @@ fn eval_repl_expr(
                 },
                 BinOp::Ushr => match (left, right) {
                     (ReplValue::Int(a), ReplValue::Int(b)) => {
-                        let shift = (b as u64 & 63) as u32;
-                        Ok(ReplValue::Int(((a as u64).wrapping_shr(shift)) as i64))
+                        let amount = repl_shift_amount("ushr", b)?;
+                        Ok(ReplValue::Int(((a as u64) >> amount) as i64))
                     }
                     (a, b) => Err(format!(
                         "`>>>` expects Int operands, got ({},{})",
@@ -4331,15 +4362,27 @@ fn eval_repl_expr(
     }
 }
 
+/// The text of the panic that the operation has in a program.
+fn repl_overflow(op: &str, noun: &str) -> String {
+    format!("integer_overflow{{op:{op},type:Int}}: Int {noun} overflows")
+}
+
+fn repl_shift_amount(op: &str, amount: i64) -> Result<u32, String> {
+    let bits = u32::try_from(amount).ok().filter(|bits| *bits < 64);
+    bits.ok_or_else(|| {
+        format!("shift_out_of_range{{op:{op},type:Int}}: Int shift amount is not in 0..64")
+    })
+}
+
 fn repl_eval_numeric_binop(
     left: ReplValue,
     right: ReplValue,
     op_name: &str,
-    int_op: fn(i64, i64) -> i64,
+    int_op: fn(i64, i64) -> Result<i64, String>,
     float_op: fn(f64, f64) -> f64,
 ) -> Result<ReplValue, String> {
     match (left, right) {
-        (ReplValue::Int(a), ReplValue::Int(b)) => Ok(ReplValue::Int(int_op(a, b))),
+        (ReplValue::Int(a), ReplValue::Int(b)) => int_op(a, b).map(ReplValue::Int),
         (ReplValue::Float(a), ReplValue::Float(b)) => Ok(ReplValue::Float(float_op(a, b))),
         (ReplValue::Int(a), ReplValue::Float(b)) => Ok(ReplValue::Float(float_op(a as f64, b))),
         (ReplValue::Float(a), ReplValue::Int(b)) => Ok(ReplValue::Float(float_op(a, b as f64))),

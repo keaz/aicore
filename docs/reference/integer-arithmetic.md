@@ -4,7 +4,9 @@ See also: [Expressions](./expressions.md), [Types](./types.md), [Contracts](./co
 
 Integer arithmetic in AICore never wraps silently. An operation whose exact
 result does not fit its type stops the program with a structured panic, unless
-the code asks for another overflow policy with a method.
+the code asks for another overflow policy with a method. A
+[shift](#shifts-and-bitwise-operators) by a negative amount, or by at least the
+number of bits of the type, does the same.
 
 The checks are generated in `src/codegen/generator_arith.rs`, the checks the
 compiler removes are decided in `src/codegen/overflow_facts.rs`, and the
@@ -122,7 +124,8 @@ fn main() -> Int {
 ## Checks the compiler removes
 
 The compiler leaves out an overflow check when interval arithmetic proves that
-the exact result fits the type. It knows:
+the exact result fits the type, and the check of a shift when it proves that the
+amount is allowed. It knows:
 
 - integer literals;
 - the range of each local's declared type (`UInt8` is `0..=255`);
@@ -138,15 +141,20 @@ the exact result fits the type. It knows:
 fn area(w: Int, h: Int) -> Int requires w >= 0 && w <= 100000 && h >= 0 && h <= 100000 {
     w * h // no overflow check: the product is at most 10^10
 }
+
+fn bit(flags: UInt32, n: UInt32) -> Bool requires n < 32 {
+    ((flags >> n) & 1) == 1 // no check of the shift: `n` is in 0..32
+}
 ```
 
-128-bit operations always keep their check. In optimized builds (`-O1` and
+128-bit arithmetic always keeps its check. The check of a 128-bit shift goes away
+like the others: `x << 3`, `x << (n & 127)`, or a bound in `requires`. In optimized builds (`-O1` and
 above) LLVM removes further checks that its own range analysis proves.
 
 ## Cost
 
-A check is one `llvm.{s,u}{add,sub,mul}.with.overflow` intrinsic and a branch
-to a cold panic block. The REST runtime soak gate
+A check is one `llvm.{s,u}{add,sub,mul}.with.overflow` intrinsic, or one
+comparison for a shift, and a branch to a cold panic block. The REST runtime soak gate
 (`scripts/ci/rest-runtime-soak-gate.py`, budgets in
 `benchmarks/service_baseline/rest-runtime-soak-gate.v1.json`) runs with
 checked arithmetic and must stay within its existing budgets; overflow checks
@@ -184,8 +192,41 @@ needs the runtime's header. A plain C string has none.
 
 ## Shifts and bitwise operators
 
-`<<`, `>>`, `>>>`, `&`, `|`, `^` and `~` are not arithmetic and do not trap.
-`<<` discards the bits shifted past the type's width (`1 << 63` is `Int`'s
-minimum). Keep shift amounts in `0..bits`; the result of a negative shift
-amount, or one of at least the bit width, is not defined (a constant shift
-outside that range is `E1317` in a `const`).
+`&`, `|`, `^` and `~` never panic.
+
+`<<`, `>>` and `>>>` move the bits of the left value. `<<` discards the bits that
+it moves out of the type, without a panic: `1 << 63` is `Int`'s minimum, and
+`3u8 << 7` is `128`. `>>` keeps the sign, and `>>>` fills with zeros.
+
+The amount has the type of the left value. It is allowed from 0 to the number of
+bits minus 1, so in `0..64` for an `Int` and in `0..8` for a `UInt8`. Any other
+amount panics, also in `<<=`, `>>=` and `>>>=`, and with and without
+optimization:
+
+| Expression | Result |
+| --- | --- |
+| `1 << n` with `n: Int = 64` | panic `shift_out_of_range{op:shl,type:Int}: Int shift amount is not in 0..64` |
+| `x >> n` with `n: Int8 = -1` | panic `shift_out_of_range{op:shr,type:Int8}: Int8 shift amount is not in 0..8` |
+| `x >>>= n` with `n: UInt128 = 128` | panic `shift_out_of_range{op:ushr,type:UInt128}: UInt128 shift amount is not in 0..128` |
+
+When the amount is made of integer literals only and is not allowed, `aic check`
+reports it: `E1320`, or `E1317` in a `const` initializer and in the default of a
+field.
+
+```aic error=E1320
+fn high_bit(x: Int) -> Int {
+    x >> 64
+}
+```
+
+Some languages use only the low bits of the amount. Say this in the code when it
+is what you want. It has no check:
+
+```aic
+fn rotate_left(x: UInt64, n: UInt64) -> UInt64 {
+    (x << (n & 63)) | (x >> ((64 - (n & 63)) & 63))
+}
+```
+
+A `total` function needs an amount that the compiler proves, or it is
+[`E2015`](./effects.md#total-functions).

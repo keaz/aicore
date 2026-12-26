@@ -8,6 +8,9 @@
 //!   lower to `llvm.{s,u}{add,sub,mul}.with.overflow` and a branch to the
 //!   panic; the check is skipped when `overflow_facts` proves the result
 //!   fits. (`/` traps on `MIN / -1` in `emit_integer_division_guards`.)
+//! - `<<`, `>>` and `>>>` panic when the amount is negative or not smaller than the bit
+//!   width, with `shift_out_of_range{op:<op>,type:<T>}: <T> shift amount is not in 0..<bits>`.
+//!   The check is skipped in the same way.
 //! - `wrapping_add/sub/mul/neg` keep the low bits (two's complement).
 //! - `checked_add/sub/mul/div/rem/neg` return `None` on overflow (and on a
 //!   zero divisor for `div` / `rem`).
@@ -111,17 +114,12 @@ impl<'a> Generator<'a> {
     /// function's `requires` facts.
     fn local_range(name: &str, fctx: &FnCtx) -> Option<Range> {
         let local = find_local(&fctx.vars, name)?;
-        let mut range = Self::ltype_range(&local.ty)?;
-        for fact in [
+        let (signed, bits) = int_shape(&local.ty)?;
+        let facts = [
             fctx.range_facts.get(name),
             fctx.local_ranges.get(&local.ptr),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            range = Range::new(range.lo.max(fact.lo), range.hi.min(fact.hi));
-        }
-        Some(range)
+        ];
+        overflow_facts::name_range(signed, bits, facts.into_iter().flatten())
     }
 
     /// The range of a name or of the value inside of a type with a condition.
@@ -160,8 +158,8 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Whether `lhs op rhs` on `ty` provably cannot overflow. `lhs` is a
-    /// place name for `place op= rhs`.
+    /// Whether `lhs op rhs` on `ty` provably cannot overflow, or is a shift by an amount that
+    /// is provably allowed. `lhs` is a place name for `place op= rhs`.
     pub(super) fn arith_overflow_proven(
         &self,
         op: BinOp,
@@ -170,13 +168,18 @@ impl<'a> Generator<'a> {
         ty: &LType,
         fctx: &FnCtx,
     ) -> bool {
+        let lookup = |place: &ir::Expr| self.place_range(place, fctx);
+        if op.is_shift() {
+            return int_shape(ty).is_some_and(|(signed, bits)| {
+                overflow_facts::proves_shift_amount(rhs, signed, bits, &lookup)
+            });
+        }
         if ArithOp::from_bin_op(op).is_none() {
             return false;
         }
         let Some(ty_range) = Self::ltype_range(ty) else {
             return false;
         };
-        let lookup = |place: &ir::Expr| self.place_range(place, fctx);
         let lhs_range = match lhs {
             OverflowOperand::Expr(expr) => overflow_facts::expr_range(expr, ty_range, &lookup),
             OverflowOperand::Local(name) => Self::local_range(name, fctx).unwrap_or(ty_range),
@@ -283,6 +286,53 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("{ok_label}:"));
         fctx.current_label = ok_label;
         value
+    }
+
+    /// The check that the amount of a shift is not negative and smaller than the bit width of
+    /// `ty`: LLVM has no result for another amount.
+    pub(super) fn emit_shift_guard(
+        &mut self,
+        op: BinOp,
+        ty: &LType,
+        amount: &str,
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) {
+        let bits = integer_width_bits(ty).unwrap_or(64);
+        // The value of a module constant is a number here.
+        if amount
+            .parse()
+            .is_ok_and(|amount| (0..bits).contains(&amount))
+        {
+            return;
+        }
+        let op_name = match op {
+            BinOp::Shl => "shl",
+            BinOp::Shr => "shr",
+            _ => "ushr",
+        };
+        let is_wrong = self.new_temp();
+        // As an unsigned number, a negative amount is a large one.
+        fctx.lines.push(format!(
+            "  {is_wrong} = icmp uge {} {amount}, {bits}",
+            llvm_type(ty)
+        ));
+        let fail_label = self.new_label("shift_out_of_range");
+        let ok_label = self.new_label("shift_in_range");
+        fctx.lines.push(format!(
+            "  br i1 {is_wrong}, label %{fail_label}, label %{ok_label}"
+        ));
+        fctx.lines.push(format!("{fail_label}:"));
+        let type_name = render_type(ty);
+        self.emit_static_panic(
+            &format!(
+                "shift_out_of_range{{op:{op_name},type:{type_name}}}: {type_name} shift amount is not in 0..{bits}"
+            ),
+            span,
+            fctx,
+        );
+        fctx.lines.push(format!("{ok_label}:"));
+        fctx.current_label = ok_label;
     }
 
     /// `$arith:<mode>_<op>:<Type>(receiver[, operand])`: the explicit

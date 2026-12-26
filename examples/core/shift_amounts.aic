@@ -1,0 +1,49 @@
+module examples.core.shift_amounts;
+
+// `<<`, `>>` and `>>>` take an amount from 0 to the number of bits minus 1. Any other
+// amount panics, like an addition that overflows. The compiler leaves the check out where
+// it knows the amount.
+//
+// Prints:
+//   flags 5: bit 2 is set
+//   rotated: 165
+//   bit 8: shift_out_of_range{op:shr,type:UInt8}: UInt8 shift amount is not in 0..8
+//   bit -1: shift_out_of_range{op:shl,type:Int}: Int shift amount is not in 0..64
+//   42
+import std.io;
+import std.panic;
+
+// The check runs here, because the caller chooses `bit`.
+fn is_set(flags: UInt8, bit: UInt8) -> Bool {
+    ((flags >> bit) & 1) == 1
+}
+
+// No check: `n & 7` is from 0 to 7. A rotation by 9 is one by 1.
+total fn rotate_left(value: UInt8, n: UInt8) -> UInt8 {
+    (value << (n & 7)) | (value >> ((8 - (n & 7)) & 7))
+}
+
+// No check either: the caller promises it.
+total fn low_bits(count: Int) -> Int requires count >= 0 && count < 63 {
+    (1 << count).wrapping_sub(1)
+}
+
+fn show(what: String, result: Result[Bool, PanicInfo]) -> () effects { io } capabilities { io } {
+    match result {
+        Ok(value) => println_str(f"{what}: {value}"),
+        Err(info) => println_str(f"{what}: {info.message}"),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let flags: UInt8 = 5;
+    if is_set(flags, 2) {
+        println_str(f"flags {flags}: bit 2 is set")
+    };
+    println_str(f"rotated: {rotate_left(210, 9)}");
+    show("bit 8", panic.catch(|| is_set(flags, 8)));
+    let missing = -1;
+    show("bit -1", panic.catch(|| 1 << missing == 0));
+    print_int(low_bits(6) - 21);
+    0
+}

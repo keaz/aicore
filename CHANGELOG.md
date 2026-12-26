@@ -31,6 +31,7 @@ There is no release before this one. "Older" means a program for a compiler that
 | Change | What to do |
 |---|---|
 | Integer `+`, `-`, `*` and unary `-` panic when the result does not fit. Before, the result was wrong without a message. | Use `wrapping_add`, `checked_add` or `saturating_add` where this is wanted ([integers](docs/reference/integer-arithmetic.md)). |
+| `<<`, `>>` and `>>>` panic when the amount is negative or not smaller than the number of bits. Before, the result was any number. A wrong amount that is a constant is `E1320`. | Write `x << (n & 63)` when the amount is to start again at 0 ([shifts](docs/reference/integer-arithmetic.md#shifts-and-bitwise-operators)). |
 | A value with a resource handle or a `drop` method has one owner. A use after a move is `E1277`, also for files, sockets, channels, tasks and locks after the call that ends them. | [Memory](docs/reference/memory.md#ownership-of-resource-handles) |
 | A reference is a parameter or a local name only. It cannot be stored, returned or kept over an `await` (`E1332`). | Return the value, or put it into a `Box`. |
 | A function that changes a `Map` or `Set` of its caller says so with a `RefMut` or `&mut self`, or it is `E1378`. | `aic migrate` |

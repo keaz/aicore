@@ -22,6 +22,9 @@
 //!
 //! 128-bit operations are never proven (their ranges do not fit `i128`
 //! arithmetic for `UInt128`).
+//!
+//! The same ranges prove that the amount of `<<`, `>>` and `>>>` is not negative and smaller
+//! than the bit width ([`proves_shift_amount`]), here also for 128 bits.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -187,6 +190,86 @@ pub(crate) fn proves_negation(operand: Range, ty: Range) -> bool {
     operand.lo > ty.lo && ty.contains(Range::new(-operand.hi, -operand.lo))
 }
 
+/// Whether the amount of a shift, an expression of an integer type with `bits` bits, is
+/// always in `0..bits`.
+pub(crate) fn proves_shift_amount(
+    amount: &ir::Expr,
+    signed: bool,
+    bits: u32,
+    place_range: PlaceRange<'_>,
+) -> bool {
+    let range = match type_range(signed, bits) {
+        Some(ty) => Some(expr_range(amount, ty, place_range)),
+        None => wide_range(amount, signed, place_range),
+    };
+    let allowed = Range::new(0, i128::from(bits) - 1);
+    range.is_some_and(|range| allowed.contains(range))
+}
+
+/// The range of an expression of a type with 128 bits. The type itself has no [`Range`], so
+/// each part needs one of its own.
+fn wide_range(expr: &ir::Expr, signed: bool, place_range: PlaceRange<'_>) -> Option<Range> {
+    if let Some(value) = plain_int_literal(expr) {
+        return Some(Range::exact(value));
+    }
+    let range = |expr| wide_range(expr, signed, place_range);
+    match &expr.kind {
+        ir::ExprKind::Var(_) | ir::ExprKind::FieldAccess { .. } => place_range(expr),
+        ir::ExprKind::Call { .. } => place_range(cast_place(expr)?),
+        ir::ExprKind::Binary { op, lhs, rhs } => match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => arith_range(*op, range(lhs)?, range(rhs)?),
+            // A side from 0 on limits the result.
+            BinOp::BitAnd => {
+                let sides = [range(lhs), range(rhs)].into_iter().flatten();
+                let limits = sides.filter(|side| side.lo >= 0).map(|side| side.hi);
+                Some(Range::new(0, limits.min()?))
+            }
+            BinOp::Mod => {
+                let divisor = plain_int_literal(rhs).filter(|it| *it > 0)?;
+                let is_positive = !signed || range(lhs).is_some_and(|lhs| lhs.lo >= 0);
+                Some(Range::new(
+                    if is_positive { 0 } else { 1 - divisor },
+                    divisor - 1,
+                ))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The range of a name whose type is the integer type with `bits` bits, narrowed by `facts`.
+pub(crate) fn name_range<'f>(
+    signed: bool,
+    bits: u32,
+    facts: impl IntoIterator<Item = &'f Range>,
+) -> Option<Range> {
+    let ty = type_range(signed, bits);
+    // The limits of a type with 128 bits as far as an `i128` goes.
+    let widest = Range::new(if signed { i128::MIN } else { 0 }, i128::MAX);
+    let narrowed = facts.into_iter().fold(ty.unwrap_or(widest), |range, fact| {
+        Range::new(range.lo.max(fact.lo), range.hi.min(fact.hi))
+    });
+    // `UInt128` has numbers above `i128::MAX`.
+    let is_exact = ty.is_some() || signed || narrowed.hi < i128::MAX;
+    is_exact.then_some(narrowed)
+}
+
+/// The place in a lossless `as` cast of a name or a field.
+fn cast_place(expr: &ir::Expr) -> Option<&ir::Expr> {
+    let ir::ExprKind::Call { callee, args, .. } = &expr.kind else {
+        return None;
+    };
+    match (&callee.kind, args.as_slice()) {
+        (ir::ExprKind::Var(name), [arg])
+            if name.starts_with(crate::ast::CAST_BUILTIN_PREFIX) && is_place(arg) =>
+        {
+            Some(arg)
+        }
+        _ => None,
+    }
+}
+
 /// Gives the range of a name or a field, when something is known about it.
 pub(crate) type PlaceRange<'a> = &'a dyn Fn(&ir::Expr) -> Option<Range>;
 
@@ -221,14 +304,7 @@ pub(crate) fn expr_range(expr: &ir::Expr, ty: Range, place_range: PlaceRange<'_>
             Some(Range::new(-inner.hi, -inner.lo))
         }
         ir::ExprKind::Binary { op, lhs, rhs } => binary_range(*op, lhs, rhs, ty, place_range),
-        ir::ExprKind::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
-            (ir::ExprKind::Var(name), [arg])
-                if name.starts_with(crate::ast::CAST_BUILTIN_PREFIX) && is_place(arg) =>
-            {
-                place_range(arg)
-            }
-            _ => None,
-        },
+        ir::ExprKind::Call { .. } => cast_place(expr).and_then(place_range),
         _ => None,
     };
     range.map_or(ty, |range| range.clamp(ty))
@@ -318,6 +394,24 @@ mod tests {
         assert_eq!(type_range(false, 64), Some(Range::new(0, u64::MAX as i128)));
         assert_eq!(type_range(true, 128), None);
         assert_eq!(type_range(false, 128), None);
+    }
+
+    #[test]
+    fn a_name_with_128_bits_has_a_range_only_when_it_is_exact() {
+        let bytes = Range::new(0, 255);
+        let below = Range::new(i128::MIN, 127);
+        assert_eq!(name_range(false, 8, []), Some(U8));
+        assert_eq!(name_range(false, 8, [&below]), Some(Range::new(0, 127)));
+        assert_eq!(name_range(false, 128, []), None);
+        assert_eq!(name_range(false, 128, [&below]), Some(Range::new(0, 127)));
+        assert_eq!(name_range(true, 128, [&below]), Some(below));
+        assert_eq!(
+            name_range(true, 128, [&below, &bytes]),
+            Some(Range::new(0, 127))
+        );
+        // From 5 on, a `UInt128` can be more than the highest `i128`.
+        let from = Range::new(5, i128::MAX);
+        assert_eq!(name_range(false, 128, [&from]), None);
     }
 
     #[test]

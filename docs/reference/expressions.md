@@ -124,7 +124,8 @@ octal_int      = ("0o" | "0O") ("0".."7" | "_")+ ;
     - the checks are skipped when the divisor is a non-zero literal (the overflow check also needs a literal other than `-1`), or a parameter that the function's `requires` proves non-zero (`b != 0`, `b > 0`, `b >= 1`, `b < 0`, ...) and that the body never rebinds or assigns. `requires b > 0` also rules out `-1`; `requires b != 0` keeps the overflow check.
   - Float division follows IEEE 754 (division by zero yields an infinity or NaN, no panic).
 - Bitwise:
-  - `& | ^` require two operands of the same integer type (any width) and produce that type; `Bool` and float operands are `E1230`. Shift operands are described in [Integer Arithmetic and Overflow](./integer-arithmetic.md).
+  - `& | ^` require two operands of the same integer type (any width) and produce that type; `Bool` and float operands are `E1230`.
+  - `<< >> >>>` require two operands of the same integer type. An amount that is negative or not smaller than the number of bits panics with `shift_out_of_range{op:<shl|shr|ushr>,type:<T>}: <T> shift amount is not in 0..<bits>`, and is `E1320` when it is made of literals. `<<` discards the bits that it moves out. For an amount that starts again at 0, write `x << (n & 63)`. See [Shifts and bitwise operators](./integer-arithmetic.md#shifts-and-bitwise-operators).
   - `>>` is arithmetic right-shift, `>>>` is logical right-shift (`-16 >> 2` is `-4`, `-16 >>> 60` is `15`)
   - unary `~` requires an integer and produces the same type (`E1222` otherwise)
 - Comparison operators (`< <= > >=`) require two operands of the same type (`E1232`) and return `Bool`. The type must be a float or have the core trait `Ord` (`E1355`).

@@ -66,6 +66,11 @@ impl IntKind {
         }
     }
 
+    /// Whether a value of the kind can be shifted by `amount` bits.
+    fn can_shift_by(self, amount: ExactInt) -> bool {
+        !amount.is_negative() && amount.magnitude() < u128::from(self.bits)
+    }
+
     /// Largest value of the kind as an unsigned number, exact for `UInt128`.
     fn max_unsigned(self) -> u128 {
         if !self.signed && self.bits == 128 {
@@ -435,7 +440,7 @@ pub fn eval_expr(
             );
             // The right operand has the type of the left one, but for shifts.
             let rhs_expected = match op {
-                BinOp::Shl | BinOp::Shr | BinOp::Ushr => operand_expected,
+                op if op.is_shift() => operand_expected,
                 _ => lhs.num_kind().or(operand_expected),
             };
             let rhs = match eval_expr(rhs, rhs_expected, lookup) {
@@ -519,6 +524,13 @@ pub fn literal_binary_overflow(
         Err(LiteralFail::Overflow) => LiteralArith::Overflows,
         Err(LiteralFail::NotConstant) => LiteralArith::NotConstant,
     }
+}
+
+/// The amount of a shift of a value of `kind`, when it is integer literal arithmetic and
+/// not in `0..bits`, so that the shift panics on every run.
+pub fn wrong_literal_shift(amount: &ir::Expr, kind: IntKind) -> Option<String> {
+    let amount = literal_value(amount, kind).ok()?;
+    (!kind.can_shift_by(amount)).then(|| amount.to_string())
 }
 
 enum LiteralFail {
@@ -769,14 +781,14 @@ fn eval_binary(
             else {
                 return Err(unsupported(&lhs, &rhs));
             };
-            let is_shift = matches!(op, BinOp::Shl | BinOp::Shr | BinOp::Ushr);
+            let is_shift = op.is_shift();
             // A shift keeps the left operand's kind; the amount may differ.
             let kind = if is_shift {
                 ka.or(expected).unwrap_or(IntKind::INT)
             } else {
                 ka.or(*kb).or(expected).unwrap_or(IntKind::INT)
             };
-            if is_shift && (b.is_negative() || b.magnitude() >= u128::from(kind.bits)) {
+            if is_shift && !kind.can_shift_by(*b) {
                 return Err(err(ConstEvalErrorKind::ShiftOutOfRange {
                     amount: *b,
                     kind,

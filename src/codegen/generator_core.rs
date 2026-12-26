@@ -5396,8 +5396,8 @@ impl<'a> Generator<'a> {
         Some(self.temp_value(joined, fctx))
     }
 
-    /// `lhs op rhs`. Integer `+`, `-` and `*` trap on overflow unless
-    /// `overflow_proven`; integer `/` and `%` are guarded per `divisor`.
+    /// `lhs op rhs`. Unless `is_proven`, integer `+`, `-` and `*` trap on overflow, and a
+    /// shift traps on an amount out of range; integer `/` and `%` are guarded per `divisor`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gen_binary(
         &mut self,
@@ -5405,7 +5405,7 @@ impl<'a> Generator<'a> {
         lhs: Value,
         rhs: Value,
         divisor: DivisorFact,
-        overflow_proven: bool,
+        is_proven: bool,
         fctx: &mut FnCtx,
         span: crate::span::Span,
     ) -> Option<Value> {
@@ -5478,13 +5478,7 @@ impl<'a> Generator<'a> {
                         let mut rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
                         if let Some(arith) = ArithOp::from_bin_op(op) {
                             let reg = self.emit_trapping_int_op(
-                                arith,
-                                lhs_ty,
-                                &lhs_repr,
-                                &rhs_repr,
-                                overflow_proven,
-                                span,
-                                fctx,
+                                arith, lhs_ty, &lhs_repr, &rhs_repr, is_proven, span, fctx,
                             );
                             return Some(Value {
                                 ty: lhs_ty.clone(),
@@ -5577,14 +5571,15 @@ impl<'a> Generator<'a> {
                     BinOp::Ushr => "lshr",
                     _ => unreachable!(),
                 };
+                let lhs_repr = lhs.repr.unwrap_or_else(|| "0".to_string());
+                let rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
+                if op.is_shift() && !is_proven {
+                    self.emit_shift_guard(op, &lhs.ty, &rhs_repr, span, fctx);
+                }
                 let reg = self.new_temp();
                 fctx.lines.push(format!(
-                    "  {} = {} {} {}, {}",
-                    reg,
-                    inst,
-                    llvm_type(&lhs.ty),
-                    lhs.repr.unwrap_or_else(|| "0".to_string()),
-                    rhs.repr.unwrap_or_else(|| "0".to_string())
+                    "  {reg} = {inst} {} {lhs_repr}, {rhs_repr}",
+                    llvm_type(&lhs.ty)
                 ));
                 Some(Value {
                     ty: lhs.ty,

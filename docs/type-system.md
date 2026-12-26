@@ -155,6 +155,7 @@ fn bad_u64_to_int(a: UInt64) -> Int { a } // E1202
   - `E1232`: comparison operand mismatch
   - `E1233`: logical operator requires `Bool`
 - Integer `+`, `-`, `*` and unary `-` trap at run time on overflow (`integer_overflow{op:..,type:..}` panic); literal-only operations that always overflow are `E1320`. `wrapping_*`, `checked_*` (`Option[T]`) and `saturating_*` methods choose another policy (`E1321` on misuse). See [Integer Arithmetic and Overflow](./reference/integer-arithmetic.md).
+- `<<`, `>>` and `>>>` trap at run time when the amount is negative or not smaller than the number of bits (`shift_out_of_range{op:..,type:..}` panic); an amount of literals that is not allowed is `E1320`.
 
 Examples:
 
@@ -218,6 +219,7 @@ fn bad_mixed(a: Float32, b: Float64) -> Int {
 - Unsigned integer division/modulo use unsigned operations.
 - Right shift `>>` is arithmetic for signed integers and logical for unsigned integers.
 - Unsigned-right shift `>>>` is logical.
+- The amount of a shift is checked before the operation, unless the compiler proves it.
 
 ## Wave 1 `std.numeric` contract (`#320`)
 

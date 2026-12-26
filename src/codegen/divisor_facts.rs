@@ -117,13 +117,10 @@ pub(crate) fn divisor_fact(expr: &ir::Expr, params: &BTreeMap<String, DivisorFac
     }
 }
 
-/// The value of an integer literal or a negated integer literal. Literals with
-/// wide-literal metadata are not folded, so their guards stay in place.
+/// The value of an integer literal or a negated integer literal.
 pub(crate) fn plain_int_literal(expr: &ir::Expr) -> Option<i128> {
     match &expr.kind {
-        ir::ExprKind::Int(value, ..) if expr.int_literal_metadata().is_none() => {
-            i128::try_from(*value).ok()
-        }
+        ir::ExprKind::Int(value, ..) => i128::try_from(*value).ok(),
         // A second minus is no part of a literal. The callers ask for each level of an
         // expression, so this must not go through all levels below it.
         ir::ExprKind::Unary {

@@ -71,7 +71,7 @@ Notes:
   - add/sub/mul: `add`/`sub`/`mul`
   - signed: `sdiv`/`srem`, signed comparisons (`slt`/`sle`/`sgt`/`sge`)
   - unsigned: `udiv`/`urem`, unsigned comparisons (`ult`/`ule`/`ugt`/`uge`)
-  - shifts use arithmetic/logical behavior based on signedness (`ashr` vs `lshr`).
+  - shifts use arithmetic/logical behavior based on signedness (`ashr` vs `lshr`), after an unsigned comparison of the amount with the width that branches to a panic (LLVM has no result for an amount out of range). The comparison is left out when the amount is proved.
 - `>>>` always lowers to logical right shift (`lshr`).
 
 Wave 1 extension contract (`#317`):
