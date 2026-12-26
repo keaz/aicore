@@ -2022,27 +2022,17 @@ static char* aic_rt_proc_read_text_file(const char* path, int64_t* out_len) {
     if (f == NULL) {
         return NULL;
     }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
-        return NULL;
-    }
-    int64_t size = ftell(f);
-    if (size < 0) {
-        fclose(f);
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
-        return NULL;
-    }
-    char* buffer = (char*)malloc((size_t)size + 1);
-    size_t read_n = fread(buffer, 1, (size_t)size, f);
+    char* text = NULL;
+    size_t len = 0;
+    int err = aic_rt_file_read_rest(f, &text, &len);
     fclose(f);
-    buffer[read_n] = '\0';
-    if (out_len != NULL) {
-        *out_len = (int64_t)read_n;
+    if (err != 0) {
+        return NULL;
     }
-    return buffer;
+    if (out_len != NULL) {
+        *out_len = (int64_t)len;
+    }
+    return text;
 }
 
 static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_path) {

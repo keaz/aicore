@@ -303,44 +303,7 @@ int64_t aic_rt_fs_read_bytes(
         return aic_rt_fs_map_errno(errno);
     }
 
-    if (fseek(f, 0, SEEK_END) != 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-    int64_t size = ftell(f);
-    if (size < 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-
-    char* buffer = (char*)malloc((size_t)size + 1);
-
-    size_t read_n = fread(buffer, 1, (size_t)size, f);
-    if (read_n != (size_t)size && ferror(f)) {
-        int err = errno;
-        free(buffer);
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-    fclose(f);
-
-    buffer[read_n] = '\0';
-    if (out_ptr != NULL) {
-        *out_ptr = buffer;
-    } else {
-        free(buffer);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)read_n;
-    }
-    return 0;
+    return aic_rt_fs_read_all(f, out_ptr, out_len);
 }
 
 int64_t aic_rt_fs_write_bytes(

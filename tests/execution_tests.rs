@@ -4986,6 +4986,63 @@ fn shown(found: Result[(Int, Int), ChannelError]) -> String {
     );
 }
 
+/// The size of a pipe is not known, and the one of a file in `/proc` is 0.
+#[cfg(unix)]
+#[test]
+fn a_file_is_read_to_its_end_and_not_to_its_size() {
+    let src = r#"
+import std.bytes;
+import std.fs;
+import std.io;
+import std.string;
+
+fn text(read: Result[String, FsError]) -> String {
+    match read { Ok(t) => f"{string.len(t)} {string.substring(t, 0, 1)}", Err(Io) => "io", Err(_) => "another error" }
+}
+fn data(read: Result[Bytes, FsError]) -> String {
+    match read { Ok(d) => f"{bytes.byte_len(d)}", Err(Io) => "io", Err(_) => "another error" }
+}
+
+fn main() -> Int effects { io, fs } capabilities { io, fs } {
+    println_str(text(fs.read_text("pipe")));
+    println_str(data(fs.read_bytes("pipe")));
+    println_str(data(fs.read_bytes("size")));
+    println_str(data(fs.read_bytes("empty")));
+    println_str(data(fs.read_bytes("folder")));
+    println_str(text(fs.read_text("folder")));
+    if fs.exists("/proc/self/status") {
+        println_str(match fs.read_text("/proc/self/status") { Ok(t) => if string.contains(t, "Pid:") { "proc" } else { t }, Err(_) => "error" });
+        println_str(match fs.read_bytes("/proc/self/status") { Ok(d) => if bytes.byte_len(d) > 100 { "proc" } else { "short" }, Err(_) => "error" });
+    };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_setup(src, |dir| {
+        fs::write(dir.join("size"), "a".repeat(5000)).expect("write");
+        fs::write(dir.join("empty"), "").expect("write");
+        fs::create_dir(dir.join("folder")).expect("create a directory");
+        let pipe = dir.join("pipe");
+        let made = Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("run mkfifo").success());
+        // Each write waits for a reader.
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                fs::write(&pipe, "y".repeat(300_000)).expect("write to the pipe");
+            }
+        });
+    });
+    assert_eq!(code, 0, "stderr={stderr}");
+    let mut expected = vec!["300000 y", "300000", "5000", "0", "io", "io"];
+    if cfg!(target_os = "linux") {
+        expected.extend(["proc", "proc"]);
+    }
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 /// The first `CN=` of the whole subject was the result, also one inside of another part. So a
 /// certificate could show any name.
 #[test]

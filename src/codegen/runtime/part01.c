@@ -9833,49 +9833,58 @@ int64_t aic_rt_fs_exists(const char* path_ptr, int64_t path_len, int64_t path_ca
     return ok ? 1 : 0;
 }
 
+static void aic_rt_write_text_out(char** out_ptr, int64_t* out_len, char* owned, size_t len);
+
+/* Reads from the position of `f` to the end. The size of the file is only a hint: a pipe and
+ * most files in /proc have none, and a file can grow. Returns 0 or an `errno` value. */
+static int aic_rt_file_read_rest(FILE* f, char** out_ptr, size_t* out_len) {
+    struct stat info;
+    size_t capacity = 4096;
+    if (fstat(fileno(f), &info) == 0) {
+        /* A directory can be opened, and reading it fails only on some systems. */
+        if (S_ISDIR(info.st_mode)) {
+            return EISDIR;
+        }
+        if (S_ISREG(info.st_mode) && info.st_size > 0) {
+            /* One byte more, so the first read sees the end. */
+            capacity = (size_t)info.st_size + 1;
+        }
+    }
+    char* buffer = (char*)malloc(capacity + 1);
+    size_t len = 0;
+    for (;;) {
+        len += fread(buffer + len, 1, capacity - len, f);
+        if (ferror(f)) {
+            int err = errno;
+            free(buffer);
+            return err == 0 ? EIO : err;
+        }
+        if (len < capacity) {
+            break;
+        }
+        if (capacity > (size_t)INT64_MAX / 2 - 1) {
+            free(buffer);
+            return EFBIG;
+        }
+        capacity *= 2;
+        buffer = (char*)realloc(buffer, capacity + 1);
+    }
+    buffer[len] = '\0';
+    *out_ptr = buffer;
+    *out_len = len;
+    return 0;
+}
+
 /* Reads the rest of `f` and closes it. */
 static int64_t aic_rt_fs_read_all(FILE* f, char** out_ptr, int64_t* out_len) {
-    /* A directory can be opened, and its size says nothing. */
-    struct stat info;
-    if (fstat(fileno(f), &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR) {
-        fclose(f);
-        return 5;
-    }
-    if (fseek(f, 0, SEEK_END) != 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-    int64_t size = ftell(f);
-    if (size < 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        int err = errno;
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
-
-    char* buffer = (char*)malloc((size_t)size + 1);
-
-    size_t read_n = fread(buffer, 1, (size_t)size, f);
-    if (read_n != (size_t)size && ferror(f)) {
-        int err = errno;
-        free(buffer);
-        fclose(f);
-        return aic_rt_fs_map_errno(err);
-    }
+    char* text = NULL;
+    size_t len = 0;
+    int err = aic_rt_file_read_rest(f, &text, &len);
     fclose(f);
-
-    buffer[read_n] = '\0';
-    if (out_ptr != NULL) {
-        *out_ptr = buffer;
+    if (err != 0) {
+        return aic_rt_fs_map_errno(err);
     }
-    if (out_len != NULL) {
-        *out_len = (int64_t)read_n;
-    }
+    aic_rt_write_text_out(out_ptr, out_len, text, len);
     return 0;
 }
 
