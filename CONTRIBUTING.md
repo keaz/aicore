@@ -64,9 +64,9 @@ The first of these tests builds for some minutes and needs about 8 GB of memory.
 2. Fork the repository, and make a branch from the newest `main`. A change of a package goes to the repository of the package.
 3. Make one change for one purpose, and run the check for it.
 4. Open a pull request against `main`. Say what changes and why, and which checks you ran.
-5. If this is your first pull request here, GitHub waits for the maintainer before it runs the checks.
+5. If this is your first pull request here, GitHub waits for the maintainer before it runs the checks. They need about 40 minutes, and the one that counts is `CI Status Summary`.
 
-The maintainer reviews each pull request, usually within a week, but this is not promised. If a check fails in a part that you did not touch, say so in the pull request. You do not have to repair it.
+The maintainer reviews each pull request, usually within a week, but this is not promised. If a check fails in a part that you did not touch, say so in the pull request. You do not have to repair it. [This table](docs/contributing.md#when-main-is-red) says what a red check means.
 
 ## Code written with AI
 
