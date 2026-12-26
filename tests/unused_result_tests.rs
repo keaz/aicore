@@ -275,7 +275,6 @@ fn a_lost_result_is_an_error() {
         "save(1);",
         "write();",
         "let r = save(1); r;",
-        "Err(\"low\");",
         "{ save(1) };",
         "if c.n > 0 { save(1); };",
         "if c.n > 0 { save(1) } else { Ok(0) };",
@@ -348,6 +347,42 @@ fn the_help_for_a_lost_result_fits_the_function() {
         assert_eq!(found.len(), 1, "{function}: {found:#?}");
         let help = found[0].help.join(" ");
         assert!(help.contains(text), "{function}: {help}");
+    }
+}
+
+/// No call can fail there, so nothing speaks of a lost error.
+#[test]
+fn an_unused_constructor_has_a_help_of_its_own() {
+    for (body, message, helps) in [
+        (
+            "match save(1) { Ok(_) => Ok(0), Err(_) => Err(\"low\") }; Ok(0)",
+            "`Ok(0)` is not used",
+            &["`return Ok(0);`", "`let result = match"][..],
+        ),
+        (
+            "Ok(1); Ok(0)",
+            "`Ok(1)` is not used",
+            &["`return Ok(1);`", "remove it"],
+        ),
+        (
+            "Err(\"low\"); Ok(0)",
+            "`Err(\"low\")` is not used",
+            &["`return Err(\"low\");`", "remove it"],
+        ),
+    ] {
+        let function = format!(
+            "fn f() -> Result[Int, String] effects {{ io }} capabilities {{ io }} {{ {body} }}\n"
+        );
+        let found = diagnostics_with_results(&function, "");
+        assert_eq!(
+            (found[0].code.as_str(), &*found[0].message),
+            ("E6009", message)
+        );
+        let help = found[0].help.join(" ");
+        for text in helps {
+            assert!(help.contains(text), "{body}: {help}");
+        }
+        assert!(!help.contains("handles it here"), "{body}: {help}");
     }
 }
 

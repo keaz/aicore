@@ -276,7 +276,7 @@ Recent core-language additions:
 - `E6006`: unused variable warning with safe underscore-prefix autofix; reported without a flag.
 - `E6007`: historical Windows build target net/TLS strategy guard (retained for compatibility; not emitted after Windows parity landed).
 - `E6008`: a statement throws away the result of a call that does nothing else (`vec.push(v, x);`), with a safe autofix that keeps the new value.
-- `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`).
+- `E6009`: a statement ignores a `Result`, so an error is lost (`fs.write_text(path, text);`). Also for an `Ok(..)` or `Err(..)` that nothing uses, as in a branch of a `match` statement.
 
 ## Check/build parity
 

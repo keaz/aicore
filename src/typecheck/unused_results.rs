@@ -440,10 +440,30 @@ impl Checker<'_> {
 
     fn lost_error(&self, unused: &Unused) -> Diagnostic {
         let expr = unused.expr;
+        if matches!(called_name(expr), Some("Ok" | "Err")) {
+            return self.unused_constructor(unused);
+        }
         let of = called_name(expr).map_or(String::new(), |name| format!(" of '{name}'"));
         let message = format!("the `Result`{of} is not used, so an error is lost");
         let error = Diagnostic::error("E6009", message, self.file, expr.span);
         self.with_ways_to_handle(error, unused)
+    }
+
+    /// `Ok(..)` and `Err(..)` cannot fail: the value was meant for something.
+    fn unused_constructor(&self, unused: &Unused) -> Diagnostic {
+        let text = self.short_text(unused.expr, 30);
+        let message = format!("`{text}` is not used");
+        let error = Diagnostic::error("E6009", message, self.file, unused.expr.span);
+        let error = match base_type_name(&unused.returns) == "Result" {
+            true => error.with_help(format!("`return {text};` returns it to the caller")),
+            false => error,
+        };
+        match unused.is_statement {
+            true => error.with_help("remove it when nothing needs it"),
+            false => error.with_help(
+                "use the value of the whole expression, as in `let result = match .. { .. };`, or write `()` in each branch that has nothing to do",
+            ),
+        }
     }
 
     /// Says how to handle the `Result` that `unused` has.
