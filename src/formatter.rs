@@ -2660,7 +2660,11 @@ impl<'a> Printer<'a> {
                 if *mutable {
                     self.out.push_str("mut ");
                 }
+                // `&&a` reads as the operator `&&`.
+                let needs_paren = !mutable && matches!(expr.kind, ir::ExprKind::Borrow { .. });
+                let in_head = self.open_paren(needs_paren);
                 self.expr(expr, PREFIX_OPERAND_PREC, indent);
+                self.close_paren(needs_paren, in_head);
             }
             ir::ExprKind::Await { expr } => {
                 let needs_paren = matches!(
@@ -4599,6 +4603,12 @@ impl Point {
             fmt(src),
             "// crlf\nfn main() -> Int {\n    // inner\n    0 // tail\n}\n"
         );
+    }
+
+    #[test]
+    fn a_reference_to_a_reference_keeps_its_parens() {
+        let src = "fn f(a: Int) -> Int {\n    let b = &(&(&a));\n    let c = &mut &a;\n    g(&(a && b))\n}\n";
+        assert_eq!(fmt(src), src);
     }
 
     #[test]
