@@ -15,6 +15,7 @@ This directory demonstrates `OPS-T2` sandbox policy behavior.
 - `net_blocked_demo.aic`
 - `proc_blocked_demo.aic`
 - `time_blocked_demo.aic`
+- `c_code_refused.aic`: a program with a C function. With a policy that denies something, `aic run` stops with `E5041` and does not start it
 
 Run with a policy file:
 

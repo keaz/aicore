@@ -62,7 +62,9 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
             offline: options.offline,
         },
     )?;
-    let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    let mut diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    let manifest = project_root.join("aic.toml");
+    diagnostics.extend(options.policy.errors_for_c_code(&front, &link, &manifest));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(RunEnd::NotStarted(EXIT_DIAGNOSTIC_ERROR));

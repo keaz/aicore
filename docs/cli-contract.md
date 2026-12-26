@@ -235,7 +235,7 @@ Stable `run` flags include:
 
 - `--offline`
 - `--sandbox` (`none|ci|strict`)
-- `--sandbox-config` (JSON policy file path)
+- `--sandbox-config` (JSON policy file path; with this option or `--sandbox`, a policy that denies something refuses a program with C code: `E5041`)
 - `--check-leaks` (tracks every heap block; exits non-zero on leaks, double release and use after free)
 - `--asan` (compile/run with AddressSanitizer: the generated code and the runtime)
 - `--tsan` (compile/run with ThreadSanitizer, which reports data races; not together with `--asan`)

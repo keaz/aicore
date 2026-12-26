@@ -673,6 +673,112 @@ fn run_custom_sandbox_policy_blocks_multiple_domains_with_machine_readable_error
     }
 }
 
+/// The runtime checks the permissions, and C code calls the system without it.
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn a_policy_that_denies_something_refuses_c_code() {
+    let dir = tempdir().expect("tempdir");
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().expect("folder")).expect("make the folder");
+        fs::write(path, text).expect("write the file");
+    };
+    let unlink = "extern \"C\" fn unlink(path: String) -> Int32 effects { };\n";
+    let deletes = "unsafe { unlink(\"kept.txt\") } as Int";
+    write(
+        "own.aic",
+        &format!("{unlink}fn main() -> Int {{ {deletes} }}\n"),
+    );
+    write("kept.txt", "");
+    // The function is in a package that the program uses.
+    write(
+        "tool/aic.toml",
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n",
+    );
+    write(
+        "tool/src/main.aic",
+        &format!("module tool.main;\n{unlink}pub fn clean() -> Int {{ {deletes} }}\n"),
+    );
+    write(
+        "app/aic.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[dependencies]\ntool = { path = \"../tool\" }\n",
+    );
+    write(
+        "app/src/main.aic",
+        "module app.main;\nimport tool.main;\nfn main() -> Int { main.clean() }\n",
+    );
+    // An object file and a library can run code before `main` without a declaration.
+    write(
+        "linked/aic.toml",
+        "[package]\nname = \"linked\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[native]\nlibs = [\"c\"]\n",
+    );
+    write(
+        "linked/src/main.aic",
+        "module linked.main;\nfn main() -> Int { 0 }\n",
+    );
+    let policy = |fs: bool, time: bool| {
+        format!(
+            r#"{{"profile": "test", "permissions": {{"fs": {fs}, "net": true, "proc": true, "time": {time}}}}}"#
+        )
+    };
+    write("closed.json", &policy(false, false));
+    write("no-time.json", &policy(true, false));
+    write("open.json", &policy(true, true));
+    let run = |args: &[&str]| {
+        Command::new(support::aic())
+            .arg("run")
+            .args(args)
+            .current_dir(dir.path())
+            .env("AIC_STD_ROOT", repo_root().join("std"))
+            .output()
+            .expect("run aic")
+    };
+
+    let function = "the C function `unlink`";
+    let cases = [
+        ("own.aic", "own.aic:1:1", function),
+        ("app/src/main.aic", "tool/src/main.aic:2:1", function),
+        (
+            "linked/src/main.aic",
+            "linked/aic.toml:1:1",
+            "the C code that `[native]` links",
+        ),
+    ];
+    for (program, place, what) in cases {
+        for (name, denied) in [("closed.json", "`fs`, `time`"), ("no-time.json", "`time`")] {
+            for profile in [&[][..], &["--profile"]] {
+                let output = run(&[&[program, "--sandbox-config", name], profile].concat());
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{program} {name}: {output:?}"
+                );
+                let text = String::from_utf8_lossy(&output.stdout);
+                let message = format!(
+                    "error[E5041]: the sandbox `test` denies {denied}, and it cannot stop {what}\n"
+                );
+                assert!(text.starts_with(&message), "{program} {name}: {text}");
+                assert!(text.contains(place), "{program} {name}: {text}");
+                assert_eq!(text.matches("error[").count(), 1, "{program}: {text}");
+            }
+        }
+        assert!(dir.path().join("kept.txt").exists(), "{program}");
+    }
+
+    // A policy that denies nothing, and no policy, let the program run.
+    for args in [
+        &["own.aic"][..],
+        &["own.aic", "--sandbox-config", "open.json"],
+    ] {
+        write("kept.txt", "");
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(!dir.path().join("kept.txt").exists(), "{args:?}");
+    }
+    let output = run(&["linked/src/main.aic", "--sandbox-config", "open.json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
 #[test]
 fn telemetry_schema_contract_is_stable() {
     let schema_path = repo_root().join("docs/security-ops/telemetry.schema.json");

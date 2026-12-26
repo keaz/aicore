@@ -132,8 +132,9 @@ value is no proof of a right. The functions for one kind only (`write_file_strea
 ## What this does not do
 
 **It protects against mistakes, not against hostile code.** An `extern` function with an empty `effects { }` clause can
-delete a file, and the compiler cannot look into C. `aic run --sandbox-config` does not stop a C function either: the
-runtime of AICore makes its checks. Code that nobody trusts needs a container or a virtual machine.
+delete a file, and the compiler cannot look into C. `aic run` refuses a program with C code when its policy denies
+something (`E5041`), but `aic check` and `aic build` do not. Code that nobody trusts needs a container or a virtual
+machine.
 
 A hard link or a mounted disk below a directory counts as a part of it. Whoever puts it there has the right to do so.
 

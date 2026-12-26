@@ -843,10 +843,11 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E5038` | [#507] f-string `let` parity (2b.4): codegen backstop for a `let` initializer that fails without a diagnostic |
 | `E5039` | no `main` in the entry file of an executable |
 | `E5040` | a program with TLS and no OpenSSL at build time |
+| `E5041` | a program with C code under a sandbox policy that denies something |
 | `E6008` | [#550] (2.10): an unused result of a call that does nothing else |
 | `E6009` | [#550] (2.10): an ignored `Result` |
 | `E2132`-`E2134` | [#557] packages from git |
-| `E0011`+, `E1112`-`E1199`, `E2135`+, `E5041`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
+| `E0011`+, `E1112`-`E1199`, `E2135`+, `E5042`+, `E6010`+ | unassigned (lexer, resolver, packages, codegen backstops, std policy) |
 
 ## Conflict hot spots
 

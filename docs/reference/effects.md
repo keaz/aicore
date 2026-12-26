@@ -113,7 +113,7 @@ fn main() -> Int { 0 }
 
 `aic diag apply-fixes` writes the missing clauses, also the one in the trait.
 
-**The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. `aic run --sandbox-config` does not stop a C function either. Read [what the sandbox does not stop](../security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) before you run code that you do not trust.
+**The clause protects against mistakes, not against hostile code.** `extern "C" fn unlink(path: String) -> Int32 effects { };` lets a function without any effect delete a file, because the compiler cannot look into C. `aic run` refuses such a program when its [sandbox](../security-ops/sandbox-operations.md#c-code-is-refused) denies something (`E5041`). Read [what the sandbox does not stop](../security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) before you run code that you do not trust.
 
 ### A directory as a value
 

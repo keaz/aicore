@@ -18,6 +18,7 @@ Safety rules:
 - extern declarations must state their effects (`E2010`); callers inherit them, so a pure function cannot call an effectful extern even inside `unsafe { ... }` (`E2001`)
 - extern declarations must otherwise remain plain (`E2121`)
 - extern calls require explicit `unsafe` boundary (`E2122`)
+- `aic run` with a sandbox policy that denies something refuses programs with extern functions or `[native]` entries (`E5041`)
 - unsupported ABI types are rejected (`E2123`)
 - raw value coverage includes the existing fixed-width scalars for params/returns, plus `String` parameters as the current target's `ptr-len-cap` view
 

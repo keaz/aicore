@@ -198,6 +198,7 @@ check_pass=(
   "examples/ops/sandbox_profiles/net_blocked_demo.aic"
   "examples/ops/sandbox_profiles/proc_blocked_demo.aic"
   "examples/ops/sandbox_profiles/time_blocked_demo.aic"
+  "examples/ops/sandbox_profiles/c_code_refused.aic"
   "examples/ops/observability_demo/main.aic"
   "examples/core/async_ping.aic"
   "examples/core/async_trait_methods.aic"

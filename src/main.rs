@@ -63,7 +63,9 @@ use aicore::perf_gate::{
 use aicore::project::{init_project, InitResult};
 use aicore::project_root::{create_ignored_dir, find_project_root, project_dir, relative_path};
 use aicore::property_test_runner::run_property_tests_with_settings;
-use aicore::sandbox::{load_policy as load_sandbox_policy, run_with_policy, SandboxProfile};
+use aicore::sandbox::{
+    load_policy as load_sandbox_policy, run_with_policy, SandboxPolicy, SandboxProfile,
+};
 use aicore::sarif::diagnostics_to_sarif;
 use aicore::scaffold;
 use aicore::selfhost_mode::{normalize_selfhost_mode, selfhost_evidence_problems};
@@ -3357,7 +3359,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
     };
     let work = WorkDir::new("run")?;
     let out = work.path().join("aicore_run_bin");
-    let build_code = build_file(options, opt_level, &out, &work, runtime)?;
+    let build_code = build_file(options, &policy, opt_level, &out, &work, runtime)?;
     if build_code != EXIT_OK {
         return Ok(RunEnd::NotStarted(build_code));
     }
@@ -4897,6 +4899,7 @@ fn print_build_warnings(front: &FrontendOutput, diagnostics: &[Diagnostic]) {
 
 fn build_file(
     options: &RunArgs,
+    policy: &SandboxPolicy,
     opt_level: OptimizationLevel,
     output: &Path,
     work: &WorkDir,
@@ -4907,7 +4910,8 @@ fn build_file(
     let project_root = find_project_root(input);
     let link = resolve_native_link_options(&project_root)?;
     let front = run_frontend_without_tests(input, FrontendOptions { offline })?;
-    let diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    let mut diagnostics = front.build_diagnostics(ArtifactKind::Exe);
+    diagnostics.extend(policy.errors_for_c_code(&front, &link, &project_root.join("aic.toml")));
     if has_errors(&diagnostics) {
         print!("{}", diagnostics_pretty(&diagnostics));
         return Ok(EXIT_DIAGNOSTIC_ERROR);

@@ -64,6 +64,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | Change | What to do |
 |---|---|
 | `aic web-gen` is gone. | See the attributes above. |
+| `aic run` with a sandbox policy that denies something refuses a program with C code (`E5041`). The sandbox cannot stop C code. | Use functions of `std`, or a policy that denies nothing for a program that you trust ([sandbox](docs/security-ops/sandbox-operations.md)). |
 | `aic build --compiler-mode` with `selfhost`, `supported` or `default` works only for the source in `compiler/aic/`, because the self-host compiler is a [demonstrator](docs/selfhost/README.md). | Leave the option out. |
 | `aic release` is gone. It was only for the release of `aic` itself. | [Check a download](docs/release/verify-download.md) with public information. Maintainers use [`scripts/release/release_ops.py`](docs/release-security-ops.md#commands). |
 | An installed `aic` uses its own copy of the standard library, and not a `std` folder of the project. | `aic setup` after each update |

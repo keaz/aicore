@@ -4,7 +4,12 @@ use std::process::{Command, ExitStatus};
 
 use serde::{Deserialize, Serialize};
 
+use crate::codegen::LinkOptions;
+use crate::diagnostics::{attach_line_columns, Diagnostic};
+use crate::driver::FrontendOutput;
+use crate::ir;
 use crate::program_guard::Program;
+use crate::span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxProfile {
@@ -40,6 +45,18 @@ impl SandboxPermissions {
             time: true,
         }
     }
+
+    fn denied(&self) -> Vec<&'static str> {
+        [
+            (self.fs, "`fs`"),
+            (self.net, "`net`"),
+            (self.proc, "`proc`"),
+            (self.time, "`time`"),
+        ]
+        .into_iter()
+        .filter_map(|(is_allowed, name)| (!is_allowed).then_some(name))
+        .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +86,50 @@ impl SandboxPolicy {
             }
         }
         Ok(())
+    }
+
+    /// An error for all C code of a program, when the policy denies something. The runtime of
+    /// AICore checks the permissions, and C code calls the system without it. An object file
+    /// can run code before `main`, also when the program declares no C function. `manifest`
+    /// is the `aic.toml` that `link` comes from.
+    pub fn errors_for_c_code(
+        &self,
+        front: &FrontendOutput,
+        link: &LinkOptions,
+        manifest: &Path,
+    ) -> Vec<Diagnostic> {
+        let denied = self.permissions.denied();
+        if denied.is_empty() {
+            return Vec::new();
+        }
+        let error = |what: String, file: &str, span: Span| {
+            let message = format!(
+                "the sandbox `{}` denies {}, and it cannot stop {what}",
+                self.profile,
+                denied.join(", ")
+            );
+            Diagnostic::error("E5041", message, file, span).with_help(
+                "use functions of `std` in place of the C code, or run a program that you trust with a policy that denies nothing",
+            )
+        };
+        let mut errors = Vec::new();
+        for (module, item) in front.item_modules.iter().zip(&front.ir.items) {
+            let ir::Item::Function(func) = item else {
+                continue;
+            };
+            if func.is_extern {
+                let module = module.as_ref().map(|module| module.join("."));
+                let file = module.and_then(|module| front.module_files.get(&module));
+                let what = format!("the C function `{}`", func.name);
+                errors.push(error(what, file.unwrap_or(&front.file), func.span));
+            }
+        }
+        if *link != LinkOptions::default() {
+            let what = "the C code that `[native]` links".to_string();
+            errors.push(error(what, &manifest.to_string_lossy(), Span::new(0, 0)));
+        }
+        attach_line_columns(&mut errors);
+        errors
     }
 }
 

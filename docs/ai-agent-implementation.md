@@ -1098,6 +1098,7 @@ Verifier-focused examples:
 - Permissions in the runtime (`part01.c`):
   - `aic_rt_sandbox()` has the settings. `aic_rt_env_set_args` calls it before the program starts, and it reads the environment only then. Do not read `AIC_SANDBOX_*` or `AIC_TEST_NO_REAL_IO` in another place, because the program can change its environment.
   - `aic_rt_sandbox_keeps(name)` says which variables nobody may change. Each function that changes the environment, or takes variables for a child, asks it.
+- C code: `SandboxPolicy::errors_for_c_code` gives `E5041` for each `extern` function and for `[native]`, when the policy denies something. `build_file` in `src/main.rs` and `run_profiled` in `src/profile.rs` call it before they generate code. A new way to run a program with a policy must call it too.
 
 ### Compatibility and migration policy (E9-T6)
 
