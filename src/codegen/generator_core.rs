@@ -461,6 +461,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_map_size(i64, i64*)\n");
         text.push_str("declare void @aic_rt_map_items(i8*, i64, i64, i8**, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_bytes_byte_at(i8*, i64, i64, i64)\n");
+        text.push_str("declare i64 @aic_rt_bytes_find_byte(i8*, i64, i64, i64, i64*)\n");
         text.push_str("declare void @aic_rt_bytes_from_byte_values(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare void @aic_rt_bytes_from_u8_values(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_buffer_new(i64, i64*)\n");

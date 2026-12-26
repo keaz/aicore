@@ -58,6 +58,8 @@ impl<'a> Generator<'a> {
             "is_ascii" | "aic_string_is_ascii_intrinsic" => "is_ascii",
             "aic_bytes_byte_at_intrinsic" => "bytes_byte_at",
             "aic_bytes_from_byte_values_intrinsic" => "bytes_from_byte_values",
+            "aic_bytes_to_byte_values_intrinsic" => "bytes_to_byte_values",
+            "aic_bytes_find_byte_intrinsic" => "bytes_find_byte",
             "bytes_to_string_lossy" | "aic_string_bytes_to_string_lossy_intrinsic" => {
                 "bytes_to_string_lossy"
             }
@@ -483,6 +485,14 @@ impl<'a> Generator<'a> {
                     || self.sig_matches_shape(name, &["Vec[Int]"], "String") =>
             {
                 Some(self.gen_bytes_from_byte_values_call(args, span, fctx))
+            }
+            "bytes_to_byte_values" if self.sig_matches_shape(name, &["String"], "Vec[UInt8]") => {
+                Some(self.gen_bytes_to_byte_values_call(name, args, span, fctx))
+            }
+            "bytes_find_byte"
+                if self.sig_matches_shape(name, &["String", "UInt8"], "Option[Int]") =>
+            {
+                Some(self.gen_bytes_find_byte_call(name, args, span, fctx))
             }
             "join" if self.sig_matches_shape(name, &["Vec[String]", "String"], "String") => {
                 Some(self.gen_string_join_call(args, span, fctx))
@@ -918,6 +928,92 @@ impl<'a> Generator<'a> {
             runtime_fn, values_ptr, values_len, values_cap, out_ptr_slot, out_len_slot
         ));
         self.load_string_from_out_slots(&out_ptr_slot, &out_len_slot, fctx)
+    }
+
+    /// A string and a `Vec[UInt8]` have the same bytes in memory, so this is one copy.
+    fn gen_bytes_to_byte_values_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [data] = args else {
+            return self.wrong_bytes_arguments(name, "expects (String)", span);
+        };
+        let value = self.gen_expr(data, fctx)?;
+        if value.ty != LType::String {
+            return self.wrong_bytes_arguments(name, "expects (String)", span);
+        }
+        let result_ty = self.bytes_result_type(name, span)?;
+        let (ptr, len, _) = self.string_parts(&value, data.span, fctx)?;
+        let slots = ["i8*", "i64", "i64"].map(|ty| {
+            let slot = self.new_temp();
+            fctx.lines.push(format!("  {slot} = alloca {ty}"));
+            slot
+        });
+        let [out_ptr, out_len, out_cap] = &slots;
+        fctx.lines.push(format!(
+            "  call void @aic_rt_vec_slice(i8* {ptr}, i64 {len}, i64 {len}, i64 0, i64 {len}, i64 1, i8** {out_ptr}, i64* {out_len}, i64* {out_cap}, i8* null)"
+        ));
+        self.load_vec_from_slots(&result_ty, out_ptr, out_len, out_cap, span, fctx)
+    }
+
+    fn gen_bytes_find_byte_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        let [data, wanted] = args else {
+            return self.wrong_bytes_arguments(name, "expects (String, UInt8)", span);
+        };
+        let value = self.gen_expr(data, fctx)?;
+        let wanted_value = self.gen_expr(wanted, fctx)?;
+        if value.ty != LType::String || wanted_value.ty != LType::UInt8 {
+            return self.wrong_bytes_arguments(name, "expects (String, UInt8)", span);
+        }
+        let result_ty = self.bytes_result_type(name, span)?;
+        let (ptr, len, cap) = self.string_parts(&value, data.span, fctx)?;
+        let byte = self.cast_integral_value_to_i64(&wanted_value, name, wanted.span, fctx)?;
+        let index_slot = self.new_temp();
+        let found = self.new_temp();
+        let index = self.new_temp();
+        let is_found = self.new_temp();
+        fctx.lines.extend([
+            format!("  {index_slot} = alloca i64"),
+            format!("  {found} = call i64 @aic_rt_bytes_find_byte(i8* {ptr}, i64 {len}, i64 {cap}, i64 {byte}, i64* {index_slot})"),
+            format!("  {index} = load i64, i64* {index_slot}"),
+            format!("  {is_found} = icmp ne i64 {found}, 0"),
+        ]);
+        let index = Value {
+            ty: LType::Int,
+            repr: Some(index),
+        };
+        self.wrap_option_with_condition(&result_ty, index, &is_found, span, fctx)
+    }
+
+    fn bytes_result_type(&mut self, name: &str, span: crate::span::Span) -> Option<LType> {
+        let result = self.fn_sigs.get(name).map(|sig| sig.ret.clone());
+        if result.is_none() {
+            let message = format!("unknown function '{name}' in codegen");
+            let error = Diagnostic::error("E5012", message, self.file, span);
+            self.diagnostics.push(error);
+        }
+        result
+    }
+
+    fn wrong_bytes_arguments(
+        &mut self,
+        name: &str,
+        expected: &str,
+        span: crate::span::Span,
+    ) -> Option<Value> {
+        let message = format!("{name} {expected}");
+        let error = Diagnostic::error("E5011", message, self.file, span);
+        self.diagnostics.push(error);
+        None
     }
 
     pub(super) fn gen_string_bool_binary_call(

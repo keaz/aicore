@@ -10767,8 +10767,8 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
         "std/bytes.aic must implement byte_len via string intrinsic"
     );
     assert!(
-        bytes_source.contains("aic_string_format_intrinsic(\"{0}{1}\", pieces)"),
-        "std/bytes.aic must implement concat via string intrinsic"
+        bytes_source.contains("f\"{left}{right}\""),
+        "std/bytes.aic must join the two parts in one step"
     );
     // Backend-lowered intrinsics are signature-only declarations; the code
     // generator provides their implementation (see `aic verify-intrinsics`).
@@ -10802,6 +10802,17 @@ fn unit_std_bytes_intrinsics_are_runtime_backed_and_public_apis_delegate() {
         ),
         "std/bytes.aic must declare byte substring runtime intrinsic binding"
     );
+    for (name, function) in [
+        ("aic_bytes_to_byte_values_intrinsic", "to_byte_values"),
+        ("aic_bytes_find_byte_intrinsic", "find_byte"),
+    ] {
+        let declaration = format!("intrinsic fn {name}(");
+        assert!(bytes_source.contains(&declaration), "{function}");
+        assert!(
+            bytes_source.contains(&format!("    {name}(data.data")),
+            "{function}"
+        );
+    }
     assert!(
         bytes_source.contains("aic_bytes_byte_at_intrinsic(data.data, index)"),
         "std/bytes.aic byte_at must bridge Bytes.data into runtime intrinsic"

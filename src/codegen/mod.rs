@@ -1267,6 +1267,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_bytes_to_byte_values_intrinsic",
+        runtime_symbol: "aic_rt_vec_slice",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["String"],
+            ret: "Vec[UInt8]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_bytes_find_byte_intrinsic",
+        runtime_symbol: "aic_rt_bytes_find_byte",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["String", "UInt8"],
+            ret: "Option[Int]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_string_byte_substring_intrinsic",
         runtime_symbol: "aic_rt_string_byte_substring",
         signatures: &[IntrinsicSignatureShape {

@@ -67,6 +67,34 @@ intrinsic fn aic_bytes_byte_at_intrinsic(data: String, index: Int) -> UInt8;
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_bytes_from_byte_values_intrinsic(values: Vec[UInt8]) -> String;
 
+/// `aic_bytes_to_byte_values_intrinsic` copies the bytes into a vector.
+///
+/// ## Example
+/// ```aic
+/// // Use `bytes.to_byte_values`.
+/// ```
+///
+/// ## Effects
+/// None.
+///
+/// ## Errors
+/// None.
+intrinsic fn aic_bytes_to_byte_values_intrinsic(data: String) -> Vec[UInt8];
+
+/// `aic_bytes_find_byte_intrinsic` gives the index of the first byte `value`.
+///
+/// ## Example
+/// ```aic
+/// // Use `bytes.find_byte`.
+/// ```
+///
+/// ## Effects
+/// None.
+///
+/// ## Errors
+/// None.
+intrinsic fn aic_bytes_find_byte_intrinsic(data: String, value: UInt8) -> Option[Int];
+
 /// `aic_string_byte_substring_intrinsic` in `std.bytes`.
 ///
 /// ## Example
@@ -126,8 +154,7 @@ fn aic_bytes_len_intrinsic(data: String) -> Int {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn aic_bytes_concat_intrinsic(left: String, right: String) -> String {
-    let pieces = append(vec_of(left), vec_of(right));
-    aic_string_format_intrinsic("{0}{1}", pieces)
+    f"{left}{right}"
 }
 
 /// `aic_bytes_is_valid_utf8_intrinsic` in `std.bytes`.
@@ -235,20 +262,8 @@ fn is_empty(data: Bytes) -> Bool {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn concat(left: Bytes, right: Bytes) -> Bytes {
-    let mut values = to_byte_values(left);
-    let right_values = to_byte_values(right);
-    let mut i = 0;
-    while i < right_values.len {
-        let value = match aic_vec_get_intrinsic(right_values, i) {
-            Some(v) => v,
-            None => zero_u8(),
-        };
-        values = aic_vec_push_intrinsic(values, value);
-        i = i + 1;
-    };
-    match from_byte_values(values) {
-        Ok(data) => data,
-        Err(_) => empty(),
+    Bytes {
+        data: aic_bytes_concat_intrinsic(left.data, right.data),
     }
 }
 
@@ -367,28 +382,7 @@ fn byte_slice(data: Bytes, start: Int, end: Int) -> Result[Bytes, BytesError] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn find_byte(data: Bytes, value: UInt8) -> Option[Int] {
-    let len = byte_len(data);
-    let mut i = 0;
-    let mut found = -1;
-    while i < len {
-        let b = match byte_at(data, i) {
-            Ok(v) => v,
-            Err(_) => zero_u8(),
-        };
-        if b == value && found < 0 {
-            found = i;
-        } else {
-            ();
-        };
-        i = i + 1;
-    };
-    if found >= 0 {
-        let out: Option[Int] = Some(found);
-        out
-    } else {
-        let out: Option[Int] = None();
-        out
-    }
+    aic_bytes_find_byte_intrinsic(data.data, value)
 }
 
 /// `starts_with` in `std.bytes`.
@@ -510,16 +504,5 @@ fn from_byte_values(values: Vec[UInt8]) -> Result[Bytes, BytesError] {
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn to_byte_values(data: Bytes) -> Vec[UInt8] {
-    let mut out: Vec[UInt8] = vec.new_vec();
-    let len = byte_len(data);
-    let mut i = 0;
-    while i < len {
-        let value = match byte_at(data, i) {
-            Ok(v) => v,
-            Err(_) => zero_u8(),
-        };
-        out = aic_vec_push_intrinsic(out, value);
-        i = i + 1;
-    };
-    out
+    aic_bytes_to_byte_values_intrinsic(data.data)
 }

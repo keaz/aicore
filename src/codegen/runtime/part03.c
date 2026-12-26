@@ -302,6 +302,27 @@ int64_t aic_rt_bytes_byte_at(const char* data_ptr, int64_t data_len, int64_t dat
     return (int64_t)(unsigned char)data_ptr[index];
 }
 
+/* Whether a byte has the value. `out_index` gets the index of the first one. */
+int64_t aic_rt_bytes_find_byte(
+    const char* data_ptr,
+    int64_t data_len,
+    int64_t data_cap,
+    int64_t value,
+    int64_t* out_index
+) {
+    (void)data_cap;
+    *out_index = 0;
+    if (!aic_rt_string_slice_valid(data_ptr, data_len) || data_len == 0) {
+        return 0;
+    }
+    const char* found = memchr(data_ptr, (int)value, (size_t)data_len);
+    if (found == NULL) {
+        return 0;
+    }
+    *out_index = found - data_ptr;
+    return 1;
+}
+
 void aic_rt_bytes_from_byte_values(
     const char* values_ptr,
     int64_t values_len,

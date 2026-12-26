@@ -17071,6 +17071,98 @@ fn main() -> Int effects { io, fs } capabilities { io, fs  } {
 }
 
 #[test]
+fn bytes_functions_give_the_same_as_a_loop_over_the_bytes() {
+    let src = r#"
+import std.bytes;
+import std.io;
+import std.result;
+import std.testing;
+import std.vec;
+
+fn at(data: Bytes, index: Int) -> UInt8 {
+    bytes.byte_at(data, index).unwrap_or(0)
+}
+
+fn first_index(data: Bytes, value: UInt8) -> Int {
+    for i in 0..bytes.byte_len(data) {
+        if at(data, i) == value {
+            return i;
+        } else {
+            ();
+        };
+    };
+    -1
+}
+
+/// The bytes from `start` to `end`. The number 256 is the byte 0 again.
+fn run_of(start: Int, end: Int) -> Bytes {
+    let mut values: Vec[UInt8] = [];
+    for i in start..end {
+        values = values.push(i.wrapping_to_u8());
+    };
+    bytes.from_byte_values(values).unwrap_or(bytes.empty())
+}
+
+fn check_one(data: Bytes) -> () effects { panic } {
+    let size = bytes.byte_len(data);
+    let values = bytes.to_byte_values(data);
+    assert_eq(values.len(), size);
+    for i in 0..size {
+        assert(values[i] == at(data, i));
+    };
+    // A change of the vector does not change the bytes.
+    let longer = values.push(7u8);
+    assert_eq(longer.len(), size + 1);
+    assert_eq(bytes.byte_len(data), size);
+    for i in 0..256 {
+        let value = i.wrapping_to_u8();
+        let found = match bytes.find_byte(data, value) {
+            Some(index) => index,
+            None => -1,
+        };
+        assert_eq(found, first_index(data, value));
+    };
+}
+
+fn check_two(left: Bytes, right: Bytes) -> () effects { panic } {
+    let both = bytes.concat(left, right);
+    let size = bytes.byte_len(left);
+    assert_eq(bytes.byte_len(both), size + bytes.byte_len(right));
+    for i in 0..bytes.byte_len(both) {
+        let expected = if i < size {
+            at(left, i)
+        } else {
+            at(right, i - size)
+        };
+        assert(at(both, i) == expected);
+    };
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let parts = [
+        bytes.empty(),
+        run_of(0, 1),
+        run_of(255, 257),
+        run_of(120, 137),
+        run_of(0, 300),
+        bytes.from_string("{0}{1}"),
+    ];
+    for left in parts {
+        check_one(left);
+        for right in parts {
+            check_two(left, right);
+        };
+    };
+    println_str("same");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    assert_eq!(stdout, "same\n");
+}
+
+#[test]
 fn exec_bytes_and_buffer_random_access_helpers() {
     let src = r#"
 import std.io;
