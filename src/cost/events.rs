@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::calls::{Callback, Calls, Reached};
+use super::calls::{Callback, Calls, Reached, Target};
 use super::llvm::{Call, Callee, Function, Module, Place, Source};
 use super::model::Costs;
 use super::runtime::Runtime;
@@ -67,8 +67,8 @@ pub struct Trace {
     /// without an event. What a function of the compiler does is in the events of its
     /// callers.
     pub functions: BTreeMap<String, Source>,
-    /// What runs through an address with a type, for the types in `callbacks`.
-    pub by_type: BTreeMap<String, Part>,
+    /// What can run as each of the targets in `callbacks`.
+    pub by_target: BTreeMap<Target, Part>,
     /// Code whose origin the model does not know.
     pub problems: Vec<String>,
 }
@@ -114,7 +114,7 @@ impl Trace {
         let mut trace = Trace {
             events: Vec::new(),
             functions: BTreeMap::new(),
-            by_type: BTreeMap::new(),
+            by_target: BTreeMap::new(),
             problems: Vec::new(),
         };
         let mut covered: BTreeSet<&str> = BTreeSet::new();
@@ -158,9 +158,9 @@ impl Trace {
         }
         for event in &trace.events {
             for callback in &event.callbacks {
-                if !trace.by_type.contains_key(&callback.ty) {
-                    let part = reader.with_type(&callback.ty);
-                    trace.by_type.insert(callback.ty.clone(), part);
+                if !trace.by_target.contains_key(&callback.target) {
+                    let part = reader.with_target(&callback.target);
+                    trace.by_target.insert(callback.target.clone(), part);
                 }
             }
         }
@@ -223,7 +223,7 @@ impl<'a> Reader<'a> {
                 // when the type says so.
                 for callback in reader.calls.callbacks(name) {
                     if reader.calls.has_address(name) {
-                        next.join(&reader.with_type(&callback.ty), false);
+                        next.join(&reader.with_target(&callback.target), false);
                     }
                 }
                 if reader.helpers[name] != next {
@@ -262,8 +262,8 @@ impl<'a> Reader<'a> {
         part
     }
 
-    fn with_type(&self, ty: &str) -> Part {
-        self.part(&self.calls.with_type(ty))
+    fn with_target(&self, target: &Target) -> Part {
+        self.part(&self.calls.with_target(target))
     }
 
     /// Notes the helpers that a function uses.

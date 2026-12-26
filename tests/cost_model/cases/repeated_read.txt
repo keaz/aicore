@@ -8,11 +8,11 @@ keep (aic_keep)
   parameter numbers: take
   8:5 move of 'numbers'
 main (aic_main)
-  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique
   14:21 share of 'numbers' (read_again): retain? at 14:16
   12:19 source
     allocate?
-    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
   13:16 source
     calls total: nothing
   13:33 source

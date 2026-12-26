@@ -4,19 +4,19 @@ greeting (__aic_async_poll_)
   4:5 source
     allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
 twice (__aic_async_poll_)
-  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique
   parameter name: take
   8:32 share of 'name' (read_again): retain? at 8:23
   9:33 move of 'name'
   8:17 source
     can run greeting: allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
-    allocate?, release?, free?, bookkeeping?
+    release?, free?
   8:23 source
     retain?
     allocate
   9:18 source
     can run greeting: allocate?, reallocate?, copy?, detach?, release?, free?, check_unique?
-    allocate?, release?, free?, bookkeeping?
+    release?, free?
   9:24 source
     allocate
   11:1 scope_end
@@ -24,7 +24,7 @@ twice (__aic_async_poll_)
 main (__aic_async_poll_)
   in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping
   14:5 source
-    can run twice: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    can run twice: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
     allocate?, release?, free?, bookkeeping?
   14:11 source
     allocate

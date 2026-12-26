@@ -14,6 +14,7 @@ use super::llvm::{
     called_type, callee_and_arguments, names, operands, split_type, Call, Callee, Module,
 };
 use super::model::{Costs, Unknown};
+use super::releases::Depths;
 use super::runtime::{Runtime, RuntimeFunction, CONTENTS};
 use super::values::{Origins, Parameter, Part, Values};
 
@@ -22,8 +23,16 @@ use super::values::{Origins, Parameter, Part, Values};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Callback {
     pub parameter: Parameter,
+    pub target: Target,
+}
+
+/// A function that somebody else has to name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Target {
     /// The type of the function, like `i64 (i8*, i64)`.
     pub ty: String,
+    /// Whether it runs inside of a release.
+    pub in_release: bool,
 }
 
 /// What one call can do, up to the next functions of the module.
@@ -40,6 +49,8 @@ pub struct Reached {
     pub in_runtime: BTreeSet<String>,
     /// The addresses that come from a parameter of the function with the call.
     pub callbacks: BTreeSet<Callback>,
+    /// Whether the functions above run inside of a release that the call starts.
+    pub is_release: bool,
 }
 
 /// The routines for a type have these ends in their names, and the runtime calls them
@@ -90,6 +101,7 @@ pub struct Calls<'a> {
     is_whole: bool,
     callbacks: BTreeMap<&'a str, BTreeSet<Callback>>,
     origins: RefCell<HashMap<OriginKey, Rc<Origins>>>,
+    depths: RefCell<Depths>,
 }
 
 /// The place of the call, the number of the argument, and the parts of it.
@@ -107,6 +119,7 @@ impl<'a> Calls<'a> {
             is_whole,
             callbacks: BTreeMap::new(),
             origins: RefCell::default(),
+            depths: RefCell::default(),
         };
         calls.find_addresses();
         calls.find_callbacks();
@@ -116,6 +129,18 @@ impl<'a> Calls<'a> {
     /// The addresses in the parameters of `function` that it calls.
     pub fn callbacks(&self, function: &str) -> impl Iterator<Item = &Callback> {
         self.callbacks.get(function).into_iter().flatten()
+    }
+
+    pub(super) fn module(&self) -> &'a Module {
+        self.module
+    }
+
+    pub(super) fn runtime(&self) -> &'a Runtime {
+        self.runtime
+    }
+
+    pub(super) fn depths(&self) -> &RefCell<Depths> {
+        &self.depths
     }
 
     /// Whether the program has the address of `function`.
@@ -156,7 +181,7 @@ impl<'a> Calls<'a> {
             }
         }
         // A block of the runtime itself has these, such as one with a text.
-        for name in self.runtime.tables().flatten() {
+        for name in self.runtime.tables.values().flatten() {
             if self.runtime.table(name).is_none() {
                 for role in roles(name) {
                     let routines = self.addresses.routines.entry(role).or_default();
@@ -199,12 +224,16 @@ impl<'a> Calls<'a> {
                         for (at, argument) in &function.addresses {
                             let origins = self.origins(name, call, *at, &[]);
                             let ty = self.type_of_argument(call, *at, argument);
-                            found.extend(callbacks(&origins, ty.unwrap_or_default()));
+                            let target = Target {
+                                ty: ty.unwrap_or_default().to_string(),
+                                in_release: function.nests_releases,
+                            };
+                            found.extend(callbacks(&origins, &target));
                         }
                     }
                     Callee::Pointer => {
-                        let (origins, ty) = self.pointer(name, call);
-                        found.extend(callbacks(&origins, &ty));
+                        let (origins, target) = self.pointer(name, call);
+                        found.extend(callbacks(&origins, &target));
                     }
                 }
                 if !found.is_empty() {
@@ -219,7 +248,7 @@ impl<'a> Calls<'a> {
                 for callback in self.callbacks(callee) {
                     let Parameter { index, parts } = &callback.parameter;
                     let origins = self.origins(caller, call, *index, parts);
-                    found.extend(callbacks(&origins, &callback.ty));
+                    found.extend(callbacks(&origins, &callback.target));
                 }
                 let known = self.callbacks.entry(caller).or_default();
                 let before = known.len();
@@ -261,22 +290,36 @@ impl<'a> Calls<'a> {
     }
 
     /// The address that `call` goes to, and the type of the function there.
-    fn pointer(&self, function: &str, call: &Call) -> (Origins, String) {
+    fn pointer(&self, function: &str, call: &Call) -> (Origins, Target) {
         let instruction = &self.text[call.at.clone()];
         let origins = match callee_and_arguments(instruction) {
             Some((address, _)) => self.values.origins(function, address, &[]),
             None => Origins::open(),
         };
-        (origins, called_type(instruction).unwrap_or_default())
+        let target = Target {
+            ty: called_type(instruction).unwrap_or_default(),
+            in_release: false,
+        };
+        (origins, target)
     }
 
     /// What `call` in the code of `function` can do.
     pub fn reached(&self, function: &str, call: &Call) -> Reached {
+        self.with_list(self.reached_without_list(function, call))
+    }
+
+    /// Everything that can run as `target`.
+    pub fn with_target(&self, target: &Target) -> Reached {
+        self.with_list(self.target_without_list(target))
+    }
+
+    /// Like [`Calls::reached`], without the memory for releases that have to wait.
+    pub(super) fn reached_without_list(&self, function: &str, call: &Call) -> Reached {
         let mut reached = Reached::default();
         let callee = match &call.callee {
             Callee::Pointer => {
-                let (origins, ty) = self.pointer(function, call);
-                self.join_origins(&origins, &ty, &mut reached);
+                let (origins, target) = self.pointer(function, call);
+                self.join_origins(&origins, &target, &mut reached);
                 return reached;
             }
             Callee::Name(callee) => callee.as_str(),
@@ -290,7 +333,7 @@ impl<'a> Calls<'a> {
             for callback in self.callbacks(callee) {
                 let Parameter { index, parts } = &callback.parameter;
                 let origins = self.origins(function, call, *index, parts);
-                self.join_origins(&origins, &callback.ty, &mut reached);
+                self.join_origins(&origins, &callback.target, &mut reached);
             }
             return reached;
         }
@@ -299,17 +342,18 @@ impl<'a> Calls<'a> {
             reached.costs.unknown.insert(reason);
             return reached;
         };
-        if let Some(costs) = Runtime::release_without_routine(callee) {
-            if gets_no_routine(&self.arguments(call), of_runtime) {
-                reached.costs = costs;
-                return reached;
-            }
-        }
+        reached.is_release = of_runtime.nests_releases;
         reached.costs.join(&of_runtime.costs, true);
         for (at, argument) in &of_runtime.addresses {
             let origins = self.origins(function, call, *at, &[]);
             match self.type_of_argument(call, *at, argument) {
-                Some(ty) => self.join_origins(&origins, ty, &mut reached),
+                Some(ty) => {
+                    let target = Target {
+                        ty: ty.to_string(),
+                        in_release: of_runtime.nests_releases,
+                    };
+                    self.join_origins(&origins, &target, &mut reached);
+                }
                 None => {
                     reached.costs.unknown.insert(Unknown::FunctionValue);
                 }
@@ -350,10 +394,22 @@ impl<'a> Calls<'a> {
         }
     }
 
-    /// Everything that can run through an address with the type `ty`.
-    pub fn with_type(&self, ty: &str) -> Reached {
-        let mut reached = Reached::default();
-        self.join_with_type(ty, &mut reached);
+    pub(super) fn target_without_list(&self, target: &Target) -> Reached {
+        let mut reached = Reached {
+            is_release: target.in_release,
+            ..Reached::default()
+        };
+        self.join_with_type(&target.ty, &mut reached);
+        reached
+    }
+
+    /// What the function `name` of the runtime calls when nobody knows its arguments.
+    pub(super) fn kept_without_list(&self, function: &RuntimeFunction) -> Reached {
+        let mut reached = Reached {
+            is_release: function.nests_releases,
+            ..Reached::default()
+        };
+        self.join_kept(function, &mut reached);
         reached
     }
 
@@ -368,13 +424,14 @@ impl<'a> Calls<'a> {
         }
     }
 
-    fn join_origins(&self, origins: &Origins, ty: &str, reached: &mut Reached) {
+    fn join_origins(&self, origins: &Origins, target: &Target, reached: &mut Reached) {
+        reached.is_release |= target.in_release;
         for function in &origins.functions {
             self.join_address(function, reached);
         }
-        reached.callbacks.extend(callbacks(origins, ty));
+        reached.callbacks.extend(callbacks(origins, target));
         if origins.is_open {
-            self.join_with_type(ty, reached);
+            self.join_with_type(&target.ty, reached);
         }
     }
 
@@ -440,17 +497,6 @@ impl<'a> Calls<'a> {
     }
 }
 
-/// Whether the runtime gets `null` for each routine that it wants.
-fn gets_no_routine(arguments: &[&str], function: &RuntimeFunction) -> bool {
-    let addresses = function.addresses.iter().map(|(at, _)| *at);
-    let mut routines = addresses.chain(function.tables.iter().copied()).peekable();
-    let is_null = |at: usize| {
-        let argument = arguments.get(at).map(|argument| split_type(argument).1);
-        argument == Some("null")
-    };
-    routines.peek().is_some() && routines.all(is_null)
-}
-
 /// The function pointers in the runtime that this file does not know.
 pub fn unknown_callbacks(runtime: &Runtime) -> Vec<String> {
     let is_known = |name: &str| {
@@ -460,7 +506,7 @@ pub fn unknown_callbacks(runtime: &Runtime) -> Vec<String> {
             || argument_type(name).is_some()
             || OF_RUNTIME.contains(&name)
     };
-    let callbacks = runtime.functions().flat_map(|(function, known)| {
+    let callbacks = runtime.functions.iter().flat_map(|(function, known)| {
         let names = known.calls_back.iter().filter(|name| !is_known(name));
         names.map(move |name| format!("`{function}` calls `{name}`"))
     });
@@ -492,9 +538,9 @@ fn argument_type(name: &str) -> Option<&'static str> {
     found.map(|(_, ty)| *ty)
 }
 
-fn callbacks<'o>(origins: &'o Origins, ty: &'o str) -> impl Iterator<Item = Callback> + 'o {
+fn callbacks<'o>(origins: &'o Origins, target: &'o Target) -> impl Iterator<Item = Callback> + 'o {
     origins.parameters.iter().map(move |parameter| Callback {
         parameter: parameter.clone(),
-        ty: ty.to_string(),
+        target: target.clone(),
     })
 }

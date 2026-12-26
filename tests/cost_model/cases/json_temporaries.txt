@@ -14,36 +14,32 @@ text_of (aic_text_of)
   12:1 scope_end
     release?, free?
 user_of (aic_user_of)
-  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping, unknown (library: qsort)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, unknown (library: qsort)
   parameter text: borrow
   16:22 move of a temporary value
   16:5 source
-    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?, unknown (library: qsort)
-    allocate?, release?, free?, bookkeeping?
+    allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, unknown (library: qsort)
+    release?, free?
   16:22 source
     allocate?, copy?, free?
-    2 times release?, free?
-    allocate?, release?, free?, bookkeeping?
+    3 times release?, free?
   17:1 scope_end
-    release?, free?
-    allocate?, release?, free?, bookkeeping?
+    2 times release?, free?
 main (aic_main)
-  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, bookkeeping, unknown (library: qsort)
+  in all: allocate, reallocate, copy, detach, retain, release, free, check_unique, unknown (library: qsort)
   21:21 move of a temporary value
   20:5 source
-    release?, free?
-    allocate?, release?, free?, bookkeeping?
+    2 times release?, free?
   20:22 source
     calls text_of: allocate?, copy?, release?, free?
   20:53 source
     allocate?
   24:5 source
-    allocate?, release?, free?, bookkeeping?
+    release?, free?
   24:11 source
-    calls user_of: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?, unknown (library: qsort)
+    calls user_of: allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, unknown (library: qsort)
   25:21 source
     calls vec_len: nothing
   28:1 scope_end
-    allocate?, release?, free?, bookkeeping?
-    release?, free?
+    2 times release?, free?
 wrapper: main: allocate?, bookkeeping?

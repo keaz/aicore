@@ -1,6 +1,8 @@
 //! The operations that programs cost, and the places in the source that they
 //! belong to. The model is in `docs/adr/0004-cost-model.md`.
 
+#[path = "../src/cost/c_source.rs"]
+mod c_source;
 #[path = "cost_model/mod.rs"]
 mod cost_model;
 
@@ -11,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aicore::codegen::ArtifactKind;
+use aicore::cost;
 use aicore::cost::calls::unknown_callbacks;
 use aicore::ownership::{KeptValue, Mode};
 use cost_model::events::{Event, Origin, Trace};
@@ -19,6 +22,7 @@ use cost_model::model::{Costs, Operation, Unknown};
 use cost_model::runtime::Runtime;
 use cost_model::summary::Summaries;
 use cost_model::trace::{compile, same_file, Compiled, FileSites, Sites};
+use cost_model::{model, runtime};
 
 const CASES: &str = "tests/cost_model/cases";
 
@@ -379,7 +383,7 @@ int64_t nothing(const char* text) {
     return (int64_t)strlen(text);
 }
 "#;
-    let runtime = Runtime::of(source);
+    let runtime = c_source::read_source(source);
     let answer = |name: &str| {
         let function = runtime.get(name).expect("a function");
         let reasons = function.costs.unknown.iter().map(ToString::to_string);
@@ -418,7 +422,7 @@ int64_t nothing(const char* text) {
 /// a file or start a thread do not.
 #[test]
 fn a_function_of_the_runtime_that_calls_the_system_is_unknown() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let costs = |name: &str| &runtime.get(name).expect("a function").costs;
     for name in ["aic_rt_string_hash", "aic_rt_map_text_hash"] {
         assert!(costs(name).is_empty(), "{name}: {:?}", costs(name));
@@ -439,17 +443,35 @@ fn a_function_of_the_runtime_that_calls_the_system_is_unknown() {
 
 #[test]
 fn the_tables_for_the_runtime_are_up_to_date() {
-    assert_eq!(Runtime::out_of_date(), Vec::<String>::new());
-    assert_eq!(unknown_callbacks(&Runtime::read()), Vec::<String>::new());
+    assert_eq!(c_source::out_of_date(), Vec::<String>::new());
+    assert_eq!(unknown_callbacks(cost::runtime()), Vec::<String>::new());
+}
+
+/// The build script writes the table, and the compiler reads it.
+#[test]
+fn the_compiler_has_what_the_c_source_says() {
+    let read = c_source::read();
+    assert_eq!(*cost::runtime(), read);
+    assert!(read.nested_releases > 0);
+    for (name, nests) in [
+        ("aic_rt_release", true),
+        ("aic_rt_vec_release", true),
+        ("aic_rt_box_release", true),
+        ("aic_rt_string_concat", false),
+        ("aic_rt_string_hash", false),
+    ] {
+        let function = read.get(name).expect("a function");
+        assert_eq!(function.nests_releases, nests, "{name}");
+    }
 }
 
 /// Set `AIC_BLESS=1` to write the expected files.
 #[test]
 fn each_case_has_the_expected_operations() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let bless = std::env::var_os("AIC_BLESS").is_some();
     for case in cases() {
-        let text = trace_of(&case, ArtifactKind::Exe, &runtime).text();
+        let text = trace_of(&case, ArtifactKind::Exe, runtime).text();
         let expected = case.with_extension("txt");
         if bless {
             fs::write(&expected, &text).expect("write the expected file");
@@ -468,9 +490,9 @@ fn each_case_has_the_expected_operations() {
 /// Without any one of its events, a trace is not the expected one.
 #[test]
 fn a_missing_event_fails_the_comparison() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     for case in cases() {
-        let mut traced = trace_of(&case, ArtifactKind::Exe, &runtime);
+        let mut traced = trace_of(&case, ArtifactKind::Exe, runtime);
         let whole = traced.text();
         let file = traced.compiled.front.file.clone();
         for index in 0..traced.trace.events.len() {
@@ -486,7 +508,7 @@ fn a_missing_event_fails_the_comparison() {
 /// Counts the calls in the text without the reader of the trace.
 #[test]
 fn the_trace_has_each_call_that_counts_or_allocates() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let calls = [
         "@aic_mem_retain(",
         "@aic_mem_release(",
@@ -499,7 +521,7 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
         "@aic_rt_vec_push_counted(",
     ];
     for case in cases() {
-        let traced = trace_of(&case, ArtifactKind::Exe, &runtime);
+        let traced = trace_of(&case, ArtifactKind::Exe, runtime);
         let mut in_text = 0;
         let mut is_counted = false;
         for line in traced.compiled.llvm.lines() {
@@ -535,11 +557,11 @@ fn the_trace_has_each_call_that_counts_or_allocates() {
 
 #[test]
 fn text_that_grows_is_allocated_and_copied_without_a_share() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let traced = trace_of(
         &Path::new(CASES).join("growing_text.aic"),
         ArtifactKind::Exe,
-        &runtime,
+        runtime,
     );
     let kept = &traced.compiled.front.ir.ownership.data.kept;
     assert!(kept
@@ -570,11 +592,11 @@ fn text_that_grows_is_allocated_and_copied_without_a_share() {
 /// before the panic starts.
 #[test]
 fn a_panic_is_not_counted_but_its_text_is() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let traced = trace_of(
         &Path::new(CASES).join("panics.aic"),
         ArtifactKind::Exe,
-        &runtime,
+        runtime,
     );
     assert_eq!(traced.costs_of("next"), Costs::default());
     let checked = traced.costs_of("checked");
@@ -584,10 +606,10 @@ fn a_panic_is_not_counted_but_its_text_is() {
 /// C code can call the functions of a library, so they own their parameters.
 #[test]
 fn a_function_of_a_library_releases_what_a_function_of_a_program_borrows() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let case = Path::new(CASES).join("repeated_read.aic");
-    let in_program = trace_of(&case, ArtifactKind::Exe, &runtime).costs_of("total");
-    let in_library = trace_of(&case, ArtifactKind::Obj, &runtime).costs_of("total");
+    let in_program = trace_of(&case, ArtifactKind::Exe, runtime).costs_of("total");
+    let in_library = trace_of(&case, ArtifactKind::Obj, runtime).costs_of("total");
     assert_eq!(in_program, Costs::default());
     assert!(in_library.operations.contains_key(&Operation::Release));
 }
@@ -736,7 +758,7 @@ impl Comparison {
 #[test]
 #[ignore = "a report about all examples, for the decision record"]
 fn compare_the_shares_with_the_code_of_the_examples() {
-    let runtime = Runtime::read();
+    let runtime = cost::runtime();
     let mut files = Vec::new();
     programs(Path::new("examples"), &mut files);
     files.sort();
@@ -751,7 +773,7 @@ fn compare_the_shares_with_the_code_of_the_examples() {
             if compiled.front.resolution.entry_main().is_none() {
                 continue;
             }
-            let traced = trace_of_compiled(compiled, ArtifactKind::Exe, &runtime);
+            let traced = trace_of_compiled(compiled, ArtifactKind::Exe, runtime);
             part.0 += 1;
             part.1[0].add(&traced, false);
             part.1[1].add(&traced, true);

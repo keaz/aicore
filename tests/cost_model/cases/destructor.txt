@@ -12,7 +12,7 @@ hold (aic_hold)
   19:39 source
     allocate, copy?, free?
   21:1 scope_end
-    allocate?, release?, free?, bookkeeping?; calls Lease::drop: allocate?, copy?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
+    release?, free?; calls Lease::drop: allocate?, copy?, bookkeeping?, unknown (library: fputc), unknown (library: fwrite)
 main (aic_main)
   in all: allocate, copy, release, free, bookkeeping, unknown (library: fputc), unknown (library: fwrite)
   24:5 source

@@ -138,7 +138,7 @@ impl Summaries {
                 calls(&event.by_address, true);
                 if is_whole {
                     for callback in &event.callbacks {
-                        let part = &self.trace.by_type[&callback.ty];
+                        let part = &self.trace.by_target[&callback.target];
                         calls(&part.calls, false);
                         calls(&part.by_address, true);
                     }
@@ -149,7 +149,7 @@ impl Summaries {
                     function,
                     is_whole: true,
                 };
-                for fact in facts(&self.trace.by_type[&callback.ty].costs) {
+                for fact in facts(&self.trace.by_target[&callback.target].costs) {
                     own.entry(fact).or_default().push((node, at));
                 }
             }

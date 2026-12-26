@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use crate::codegen::PUT_OFF_LABEL;
+
 /// A line and a column.
 pub type Place = (usize, usize);
 
@@ -138,6 +140,7 @@ impl Function {
     fn read(source: Option<Source>, body: &[&str], nodes: &Nodes, text: &str) -> Self {
         let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
         let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+        let mut put_off: BTreeSet<usize> = BTreeSet::new();
         for line in body {
             let line = line.trim_end();
             match line.strip_suffix(':') {
@@ -145,7 +148,11 @@ impl Function {
                     if !(blocks.len() == 1 && blocks[0].is_empty()) {
                         blocks.push(Vec::new());
                     }
-                    labels.insert(label.trim_matches('"'), blocks.len() - 1);
+                    let label = label.trim_matches('"');
+                    labels.insert(label, blocks.len() - 1);
+                    if label.starts_with(PUT_OFF_LABEL) {
+                        put_off.insert(blocks.len() - 1);
+                    }
                 }
                 _ if line.trim_start().starts_with(';') => {}
                 _ => blocks.last_mut().expect("a block").push(line.trim_start()),
@@ -155,14 +162,17 @@ impl Function {
             source,
             ..Function::default()
         };
-        for lines in blocks {
+        for (at, lines) in blocks.into_iter().enumerate() {
             let mut block = Block::default();
             for line in lines {
                 let names = names(line);
                 match Call::read(line, nodes, text) {
                     Some(call) => {
                         function.addresses.extend(call.arguments.iter().cloned());
-                        block.calls.push(call);
+                        // The outermost release has the costs of what it puts off.
+                        if !put_off.contains(&at) {
+                            block.calls.push(call);
+                        }
                     }
                     None => function.addresses.extend(names.iter().cloned()),
                 }

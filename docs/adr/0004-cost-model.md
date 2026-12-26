@@ -56,8 +56,13 @@ A `detach` is never alone: its place also has `allocate`, `copy`, `retain` (the 
 (the old block). `bookkeeping` is never alone either: its place also has `allocate`. So a tool that asks for `allocate`
 finds each request for memory without a special rule, and the other name says why.
 
-A release can need such a list as soon as a value has parts with a routine of their own, such as a `Vec[String]`. The
-block of a `String` or of a `Vec[Int]` has none, so its release never asks for memory.
+A release needs such a list only when more than 128 releases run inside each other. The analysis counts how many can: that
+of a `Vec[String]` runs those of the texts, which makes two. So the release of a value costs no `allocate`, except
+
+- when its type contains itself, such as a tree or a list with `Box`;
+- when only the block knows what is in it (a closure, a `dyn` value, a `Map`, a `Box`), and the program has a type of the
+  first kind or a closure that captures a closure. Without them the release has a known end here too;
+- when its type is more than 127 levels deep.
 
 `retain` and `release` count the owners of a block, and also those of a handle such as `Mutex`, `Task` or `Sender`.
 
@@ -152,12 +157,13 @@ The model reads the code that the compiler gives to LLVM. LLVM can remove an ope
 | Decisions, and the places of `retain`, `release`, `allocate` and `cross_thread` in generated code | the profile only |
 | Where a count changes: in generated code or in a call of the runtime | `--check-leaks`, AddressSanitizer and `wasm32` count in the runtime. It is the same operation at the same place. |
 | Whether the count changes with an atomic operation | the block at run time, after `cross_thread` marked it. [#581] counts both kinds. |
-| What a runtime function does | the C source of the runtime. A function that names another one counts as a caller, so the answer can have an operation too many. What the reader cannot follow is `unknown` and never `absent`. The parts for Windows and for `--check-leaks` are left out. On `wasm32` the host has the runtime, and the answer is `unknown`. |
+| What a runtime function does | the C source of the runtime, see below. A function that names another one counts as a caller, so the answer can have an operation too many. What the reader cannot follow is `unknown` and never `absent`. The parts for Windows and for `--check-leaks` are left out. On `wasm32` the host has the runtime, and the answer is `unknown`. |
 | Whether a `reallocate` keeps its address, and how large a block really is | the allocator. The model does not say it. |
 | What a function of the C library, of the system or of OpenSSL does inside | nobody reads it. A short list names those that never ask for heap memory, such as `strlen`, `memcpy`, `read`, `write` and `clock_gettime`. Each other function is `unknown` (`library`), also `fwrite`, which makes the buffer of its stream. |
 
-The C source is a part of the compiler, and the analysis reads it there. It never looks for a C compiler or a file on the
-computer of the user. So the answers stay the same with a runtime that is compiled in advance ([#566]).
+The build script of the compiler reads the C source and writes a table, which is a part of `aic`. On the computer of the
+user nothing reads C code or looks for a C compiler. So the answers stay the same with a runtime that is compiled in
+advance ([#566]).
 
 ### 7. The costs of a function are those of everything that it can run
 
@@ -181,6 +187,8 @@ What a call can run:
   limit can add an operation, and it never takes one away.
 - `possible` for `apply` alone can come from a function in another part of the program that has the same type. The witness
   names it.
+- A list for releases is a cost of the outermost release. The release around another one runs the same routines and more,
+  so each call counts as if it were the outermost. A `drop` method starts a new count.
 - Functions that call each other have the costs of all of them. The search visits each function once for each operation,
   so it always ends.
 
@@ -213,7 +221,7 @@ runs it only when a report or an attribute asks for it.
 ## How the model is tested
 
 `tests/cost_model_tests.rs` reads the code that the compiler gives to LLVM and the C source of the runtime. No build has a
-trace in it.
+trace in it. A test reads the C source again and compares the result with the table in the compiler.
 
 - `tests/cost_model/cases/` has eleven programs, each with the expected decisions and operations at each place.
 - A call that does work and has no place and no origin of the table above is an error of the test. So is an expected file
@@ -272,18 +280,17 @@ functions with a plain type share nothing, as the case `generic_values` shows wi
 Measured with a release build of `aic` on macOS and arm64, in milliseconds. "Check" is the front end, which `aic check`
 runs in any case. The other columns are what the analysis adds.
 
-| Program | Check | Code for LLVM | Reading it | Runtime | Calls and answers | Added |
-|---|---:|---:|---:|---:|---:|---:|
-| `examples/core/costs_of_calls` (40 KB of code) | 57 | 12 | 0 | 38 | 0 | 50 |
-| `examples/io/postgres_tls_scram_reference.aic` (235 KB) | 80 | 20 | 1 | 37 | 1 | 59 |
-| The self-host compiler (81 MB) | 540 | 2,570 | 164 | 38 | 80 | 2,850 |
+| Program | Check | Code for LLVM | Reading it | Calls and answers | Added |
+|---|---:|---:|---:|---:|---:|
+| `examples/core/costs_of_calls` (40 KB of code) | 57 | 13 | 1 | 1 | 15 |
+| `examples/io/postgres_tls_scram_reference.aic` (235 KB) | 80 | 22 | 1 | 1 | 24 |
+| The self-host compiler (81 MB) | 540 | 2,570 | 160 | 81 | 2,810 |
 
 - A normal `aic check` does not run the analysis, so its time stays the same: 0.54 s for the self-host compiler. With the
   analysis it needs 3.4 s and 580 MB of memory instead of 190 MB.
 - Nine tenths of the added time are the code generator. An analysis of the source would be faster, and it would need a
   second list of all operations that the code generator adds, which can differ from the code.
-- After a change the analysis takes the same time as at first: it keeps nothing. A process reads the C source of the
-  runtime once.
+- After a change the analysis takes the same time as at first: it keeps nothing.
 
 [#566]: https://github.com/keaz/aicore/issues/566
 [#568]: https://github.com/keaz/aicore/issues/568

@@ -57,6 +57,9 @@ use super::*;
 use crate::last_use::LastUse;
 use crate::ownership::{category_of_name, MovedParts, ValueCategory};
 
+/// A block with this label runs only while the runtime puts off releases.
+pub(crate) const PUT_OFF_LABEL: &str = "drop_later";
+
 /// The step of a [`ValuePlace`] from a `Box` to the value in it.
 pub(super) const BOX_STEP: usize = usize::MAX;
 
@@ -1350,7 +1353,7 @@ impl<'a> Generator<'a> {
         let ops = self.box_ops_operand(ty);
         let llvm_ty = llvm_type(ty);
         let [state, waits, cell, typed] = [(); 4].map(|()| self.new_temp());
-        let wait_label = self.new_label("drop_later");
+        let wait_label = self.new_label(PUT_OFF_LABEL);
         let now_label = self.new_label("drop_now");
         lines.extend([
             format!("  {state} = call i64 @aic_rt_release_is_deferring()"),

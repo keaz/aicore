@@ -46,7 +46,7 @@ main (aic_main)
   24:37 share of 'numbers' (read_again): retain? at 24:23
   23:19 source
     allocate?
-    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?, bookkeeping?
+    2 times allocate?, reallocate?, copy?, detach?, retain?, release?, free?, check_unique?
   24:23 source
     retain?
     calls sum_elsewhere: allocate?, copy?, retain?, release?, free?, cross_thread?, bookkeeping?, unknown (library: pthread_attr_destroy), unknown (library: pthread_attr_init), unknown (library: pthread_attr_setguardsize), unknown (library: pthread_attr_setstacksize), unknown (library: pthread_create), unknown (library: pthread_detach), unknown (library: pthread_join), unknown (library: pthread_key_create), unknown (library: pthread_setname_np), unknown (library: pthread_setspecific)

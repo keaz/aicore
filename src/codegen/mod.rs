@@ -28,6 +28,7 @@ pub(crate) mod overflow_facts;
 pub(crate) use self::c_callers::CCode;
 pub(crate) use self::edited_source::EditedSource;
 use self::generator_arith::{ArithOp, OverflowOperand};
+pub(crate) use self::generator_memory::PUT_OFF_LABEL;
 use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
 
 mod async_keep;

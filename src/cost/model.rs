@@ -18,6 +18,19 @@ pub enum Operation {
 }
 
 impl Operation {
+    pub const ALL: [Operation; 10] = [
+        Operation::Allocate,
+        Operation::Reallocate,
+        Operation::Copy,
+        Operation::Detach,
+        Operation::Retain,
+        Operation::Release,
+        Operation::Free,
+        Operation::CheckUnique,
+        Operation::CrossThread,
+        Operation::Bookkeeping,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Operation::Allocate => "allocate",
@@ -64,6 +77,30 @@ impl Unknown {
             Unknown::Runtime(_) => "runtime",
             Unknown::Host => "host",
             Unknown::NoInstance => "no_instance",
+        }
+    }
+
+    /// `library:fopen` or `contents`, for the table of the runtime.
+    pub fn to_text(&self) -> String {
+        self.to_string().replace(": ", ":")
+    }
+
+    pub fn from_text(text: &str) -> Self {
+        let function = |name: &str| name.to_string();
+        match text.split_once(':') {
+            Some(("extern", name)) => Unknown::Extern(function(name)),
+            Some(("library", name)) => Unknown::Library(function(name)),
+            Some(("runtime", name)) => Unknown::Runtime(function(name)),
+            _ => {
+                let named = [
+                    Unknown::FunctionValue,
+                    Unknown::Contents,
+                    Unknown::Host,
+                    Unknown::NoInstance,
+                ];
+                let found = named.into_iter().find(|reason| reason.name() == text);
+                found.unwrap_or_else(|| panic!("no reason is called `{text}`"))
+            }
         }
     }
 }

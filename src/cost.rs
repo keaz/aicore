@@ -8,6 +8,7 @@ pub mod calls;
 pub mod events;
 pub mod llvm;
 pub mod model;
+mod releases;
 pub mod runtime;
 pub mod summary;
 pub mod values;
@@ -60,8 +61,12 @@ pub struct Settings<'a> {
     pub is_wasm: bool,
 }
 
-/// The source of the runtime is a part of the compiler, so it stays the same.
-static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+/// What the functions of the runtime cost. The build script has read their source.
+pub fn runtime() -> &'static Runtime {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    let text = include_str!(concat!(env!("OUT_DIR"), "/runtime_costs.txt"));
+    RUNTIME.get_or_init(|| Runtime::from_text(text))
+}
 
 /// The costs of each function of the program, and of those of its package that nothing
 /// calls. The program must have no errors.
@@ -81,14 +86,8 @@ pub fn analyze(front: &FrontendOutput, settings: &Settings) -> Result<Summaries,
     let is_whole = settings.artifact == ArtifactKind::Exe
         && front.resolution.entry_main().is_some()
         && lowered.ownership.exported.is_empty();
-    let of_host;
-    let runtime = match settings.is_wasm {
-        true => {
-            of_host = Runtime::of_host();
-            &of_host
-        }
-        false => RUNTIME.get_or_init(Runtime::read),
-    };
+    let of_host = settings.is_wasm.then(|| runtime().of_host());
+    let runtime = of_host.as_ref().unwrap_or_else(|| runtime());
     Ok(Summaries::new(Trace::read(
         &module, &text, runtime, is_whole,
     )))

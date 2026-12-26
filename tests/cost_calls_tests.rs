@@ -308,6 +308,81 @@ fn a_function_value_from_c_code_in_a_program_is_unknown() {
     assert!(is_absent(&not_called, "twice", CrossThread));
 }
 
+/// Each function replaces a value, so it releases the old one and does nothing else.
+const RELEASED: &str = r#"
+import std.string;
+import std.vec;
+
+struct Order { name: String, tags: Vec[String] }
+struct Lease { id: Int, name: String }
+trait Drop[T] { fn drop(self: T) -> (); }
+impl Drop[Lease] {
+    fn drop(self: Lease) -> () { let _id = self.id; }
+}
+enum Tree { Leaf(String), Node(Vec[Tree]) }
+struct Deep { run: Fn(Int) -> Int }
+
+fn texts(old: Vec[String], next: Vec[String]) -> Int { let mut v = old; v = next; v.len() }
+fn lists(old: Vec[Vec[String]], next: Vec[Vec[String]]) -> Int { let mut v = old; v = next; v.len() }
+fn orders(old: Vec[Order], next: Vec[Order]) -> Int { let mut v = old; v = next; v.len() }
+fn leases(old: Vec[Lease], next: Vec[Lease]) -> Int { let mut v = old; v = next; v.len() }
+fn trees(old: Vec[Tree], next: Vec[Tree]) -> Int { let mut v = old; v = next; v.len() }
+fn closures(old: Vec[Deep], next: Vec[Deep]) -> Int { let mut v = old; v = next; v.len() }
+
+fn wrap(inner: Fn(Int) -> Int) -> Fn(Int) -> Int { |x: Int| -> Int { inner(x) + 1 } }
+
+fn order(name: String) -> Order { Order { name: name, tags: vec_of(name) } }
+
+fn main() -> Int {
+    let one = "a" + int_to_string(1);
+    texts(vec_of(one), vec_of(one))
+        + lists(vec_of(vec_of(one)), vec_of(vec_of(one)))
+        + orders(vec_of(order(one)), vec_of(order(one)))
+        + leases(vec_of(Lease { id: 1, name: one }), vec_of(Lease { id: 2, name: one }))
+        + trees(vec_of(Leaf(one)), vec_of(Node(vec_of(Leaf(one)))))
+        + closures(vec_of(Deep { run: wrap(|x: Int| -> Int { x }) }), vec_of(Deep { run: wrap(|x: Int| -> Int { x }) }))
+}
+"#;
+
+/// Beyond 128 releases inside each other, the next one waits in a list, and the list
+/// needs memory. Most types cannot get there.
+#[test]
+fn a_release_asks_for_memory_only_when_its_type_has_no_known_end() {
+    let costs = costs(RELEASED);
+    for function in ["texts", "lists", "orders", "leases"] {
+        assert!(is_absent(&costs, function, Allocate), "{function}");
+        assert!(!is_absent(&costs, function, Free), "{function}");
+    }
+    for function in ["trees", "closures"] {
+        let witness = possible(&costs, function, Allocate);
+        assert_eq!(witness.steps.len(), 1, "{function}: {witness:?}");
+    }
+}
+
+/// A type without a circle can be too deep as well.
+#[test]
+fn the_analysis_counts_how_deep_a_release_goes() {
+    let limit = aicore::cost::runtime().nested_releases;
+    let mut source = String::from("import std.vec;\n\nstruct S1 { items: Vec[String] }\n");
+    for level in 2..=limit {
+        source.push_str(&format!(
+            "struct S{level} {{ items: Vec[S{}] }}\n",
+            level - 1
+        ));
+    }
+    // The text in the innermost one counts as a release as well.
+    for level in [limit - 1, limit] {
+        source.push_str(&format!(
+            "fn end{level}(old: S{level}, next: S{level}) -> Int {{\n\
+             \x20   let mut s = old;\n    s = next;\n    s.items.len()\n}}\n"
+        ));
+    }
+    source.push_str("fn main() -> Int { 0 }\n");
+    let costs = costs(&source);
+    assert!(is_absent(&costs, &format!("end{}", limit - 1), Allocate));
+    possible(&costs, &format!("end{limit}"), Allocate);
+}
+
 /// A search that stops takes all functions with the type.
 #[test]
 fn a_limit_of_the_search_never_hides_a_cost() {
@@ -572,7 +647,7 @@ fn joined_until_stable(trace: &Trace) -> BTreeMap<(String, bool), Costs> {
                 let mut parts = vec![(&event.calls, &event.by_address)];
                 let of_parameters = event.callbacks.iter().filter(|_| is_whole);
                 for callback in of_parameters {
-                    let part = &trace.by_type[&callback.ty];
+                    let part = &trace.by_target[&callback.target];
                     next.join(&part.costs, false);
                     parts.push((&part.calls, &part.by_address));
                 }

@@ -3,12 +3,12 @@ stamp (aic_stamp)
   parameter page: take
   9:5 move of 'page'
 main (aic_main)
-  in all: allocate, release, free, bookkeeping
+  in all: allocate, release, free
   14:25 move of 'page'
   13:16 source
     calls new_box: allocate?
   14:19 source
     calls stamp: nothing
   16:1 scope_end
-    allocate?, release?, free?, bookkeeping?
+    release?, free?
 wrapper: main: allocate?, bookkeeping?
