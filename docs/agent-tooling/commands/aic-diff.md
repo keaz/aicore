@@ -365,18 +365,18 @@ Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). 
 |---|---|---|
 | `different` | One call ends in two ways. `example` has the shortest arguments that were found, and what each version does. | Decide whether you wanted this. |
 | `no_difference` | `calls` calls ended in the same way. This is **no proof**. | Look at the change, and write a test for the values that matter. |
-| `same_when_both_return` | Proved: when both versions return, the results are equal. It is not proved that they stop for the same arguments. | Look at the arguments with which a version can stop, with `aic check --show-checks`. |
+| `same_when_both_return` | Proved: when both versions return, the results are equal. It is not proved that both return for the same arguments: one of them can stop or never end. | Look at the arguments with which a version can stop, with `aic check --show-checks`. |
 | `equal` | Proved: for all arguments that both versions accept, both return the same result, or both stop. | Nothing. |
 | `not_compared` | No call says anything. `reason` says why. | Test the function. |
 
-- A stop of the program is a result too, for example a division by zero or an index that is not in the list. Two versions that stop for the same kind of reason are equal, also at other places in the code.
+- A stop of the program is a result too, for example a division by zero or an index that is not in the list. When both versions stop, that is no difference. If the reasons are different, for example a wrong index before and a division by zero now, `other_stop` has the first arguments.
 - Only the program `z3` can prove something, and `proof.by` names it. It must be in `PATH` in the version that [`aic check --solver`](../../reference/contracts.md#the-solver) needs. `solver.ran` says whether it ran, and `solver.reason` why not. Without it no function is `equal`.
 - A difference with `found_by: "z3"` is real: both versions ran with these arguments. But it does not count for `--fail-on-difference`, because a computer without `z3` does not find it. So the exit code is the same on each computer.
 - A call that only one version accepts says nothing about the result. It is in `contract_changes`, with the first arguments. It does not count for `--fail-on-difference`: use `aic diff --semantic --fail-on-breaking` for the contract.
 
 ### Limits
 
-- The arguments are small values, and the values that are in the code of both versions with their neighbors. In the functions of the examples, this finds about 85 of 100 changes of one operator. In the text above, `to_pay` uses `shipping` and returns something else for a price of 50, but no call tried this price in a list.
+- The arguments are small values, and the values that are in the code of both versions with their neighbors. For a `Float` also `-0.0` and NaN: two NaN are no difference, and `0.0` and `-0.0` are one. In the functions of the examples, this finds about 85 of 100 changes of one operator. In the text above, `to_pay` uses `shipping` and returns something else for a price of 50, but no call tried this price in a list.
 - One call has at most `--max-steps` steps (20,000 without the option), and all calls of a function have 25 times as many. A loop without an end is no result. When only one version ended, `ended_once` has the arguments. The limits count steps and no time, so each computer gives the same answer.
 - A call can use something that a run does not know, such as a function with type parameters. `unknown_calls` counts these calls.
 - A method that changes its receiver (`&mut self`) is not compared.

@@ -175,7 +175,7 @@
           },
           "value": {
             "type": "string",
-            "description": "The value as a literal of the language."
+            "description": "The value as a literal of the language. `NaN` and `inf` have no literal."
           }
         }
       }
@@ -329,6 +329,27 @@
             "$ref": "#/$defs/one_version"
           },
           "description": "The calls that only one version accepts."
+        },
+        "other_stop": {
+          "description": "The first call that stops in both versions for different reasons. It is no difference.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arguments",
+            "old",
+            "new"
+          ],
+          "properties": {
+            "arguments": {
+              "$ref": "#/$defs/arguments"
+            },
+            "old": {
+              "$ref": "#/$defs/end"
+            },
+            "new": {
+              "$ref": "#/$defs/end"
+            }
+          }
         },
         "proof": {
           "description": "What is true for all arguments that both versions accept.",

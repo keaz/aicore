@@ -2,7 +2,8 @@
 //!
 //! The runs and the values are those of `aic check` (see [`super::trial`]). The numbers and
 //! texts for the values come from the code of both versions. A stop of the program is a
-//! result too: its kind counts, and its place does not.
+//! result too. Two stops are no difference, as in a proof of the solver, but the first ones
+//! with two kinds of reasons are kept.
 //!
 //! Runs only show differences. That two versions do the same is said only by the solver.
 
@@ -40,7 +41,7 @@ pub(crate) enum End {
     Stopped(String),
 }
 
-/// A call that shows a difference.
+/// A call with two different ends.
 #[derive(Debug, Clone)]
 pub(crate) struct Difference {
     pub(crate) arguments: Vec<TriedValue>,
@@ -64,6 +65,8 @@ pub(crate) struct Comparison {
     /// How many of them have two different ends, and the shortest one.
     pub(crate) different: usize,
     pub(crate) example: Option<Difference>,
+    /// The first call that stops in both versions, for two kinds of reasons.
+    pub(crate) other_stop: Option<Difference>,
     /// Only the solver knew the arguments of the example.
     pub(crate) is_from_solver: bool,
     pub(crate) only_old: OneSided,
@@ -290,7 +293,12 @@ impl<'p> Run<'p, '_> {
             }
             (old, new) => match are_same(old, new) {
                 None => found.unknown += 1,
-                Some(true) => found.calls += 1,
+                Some(true) => {
+                    found.calls += 1;
+                    if found.other_stop.is_none() && stop_for_other_reasons(old, new) {
+                        found.other_stop = difference(shown_arguments(self.new, args), old, new);
+                    }
+                }
                 Some(false) => {
                     found.calls += 1;
                     found.different += 1;
@@ -298,12 +306,7 @@ impl<'p> Run<'p, '_> {
                     let length = arguments.iter().map(|it| it.value.len()).sum();
                     if length < self.length {
                         self.length = length;
-                        let (old, new) = (end_of(old), end_of(new));
-                        found.example = old.zip(new).map(|(old, new)| Difference {
-                            arguments,
-                            old,
-                            new,
-                        });
+                        found.example = difference(arguments, old, new);
                     }
                 }
             },
@@ -315,6 +318,14 @@ impl<'p> Run<'p, '_> {
         // The start of a call is work too.
         self.left = self.left.saturating_sub(u64::from(steps) + 10);
     }
+}
+
+fn difference(arguments: Vec<TriedValue>, old: &Outcome, new: &Outcome) -> Option<Difference> {
+    Some(Difference {
+        arguments,
+        old: end_of(old)?,
+        new: end_of(new)?,
+    })
 }
 
 /// How a call ends that returned or stopped.
@@ -330,10 +341,17 @@ fn end_of(outcome: &Outcome) -> Option<End> {
 fn are_same(old: &Outcome, new: &Outcome) -> Option<bool> {
     match (old, new) {
         (Outcome::Returned(old), Outcome::Returned(new)) => are_equal(old, new),
-        (Outcome::Stopped(old), Outcome::Stopped(new)) => Some(kind_of(old) == kind_of(new)),
+        (Outcome::Stopped(_), Outcome::Stopped(_)) => Some(true),
         (Outcome::Returned(_), Outcome::Stopped(_))
         | (Outcome::Stopped(_), Outcome::Returned(_)) => Some(false),
         _ => None,
+    }
+}
+
+fn stop_for_other_reasons(old: &Outcome, new: &Outcome) -> bool {
+    match (old, new) {
+        (Outcome::Stopped(old), Outcome::Stopped(new)) => kind_of(old) != kind_of(new),
+        _ => false,
     }
 }
 
@@ -409,6 +427,9 @@ fn are_equal(a: &Value, b: &Value) -> Option<bool> {
         },
         (Value::Map { .. } | Value::Function(_) | Value::Written(_) | Value::Any, _)
         | (_, Value::Map { .. } | Value::Function(_) | Value::Written(_) | Value::Any) => None,
+        // The bits of a NaN say nothing to a program. The two zeros are different: `1.0 / x`
+        // shows it.
+        (Value::Float(a), Value::Float(b)) => Some(a == b || (a.is_nan() && b.is_nan())),
         (a, b) => Some(a == b),
     }
 }

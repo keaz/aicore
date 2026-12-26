@@ -164,7 +164,8 @@ pub(in crate::contracts) struct Values {
     pub(in crate::contracts) are_all: bool,
 }
 
-/// The values of the type `ty`, with long lists and texts when `is_long` is true. `None`
+/// The values of the type `ty`, with long lists and texts, `-0.0` and NaN when `is_long` is
+/// true. `None`
 /// when a part has a type whose values a program can only make with a function.
 pub(in crate::contracts) fn values_of<'p>(
     program: &TypedProgram<'p>,
@@ -245,8 +246,10 @@ fn values_in<'p>(
         Type::Never => return None,
         Type::Other(name) => {
             if let Some(width) = Float::width_of(name) {
-                let floats = known.floats.iter().map(|it| Float::new(*it, width));
-                some(floats.map(Value::Float).collect())
+                let special: &[f64] = if is_long { &[-0.0, f64::NAN] } else { &[] };
+                let floats = known.floats.iter().chain(special);
+                let floats = floats.map(|it| Value::Float(Float::new(*it, width)));
+                some(floats.collect())
             } else if &**name == "Char" {
                 some(known.chars.iter().copied().map(Value::Char).collect())
             } else if &**name == "String" {

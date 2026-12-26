@@ -133,7 +133,7 @@ fn a_difference_has_the_shortest_arguments_and_both_results() {
     assert_eq!(code, Some(1));
 }
 
-/// A stop of the program is a result. Its kind counts, and its place does not.
+/// A stop of the program is a result.
 #[test]
 fn a_panic_is_a_result() {
     let old = "fn half(n: Int) -> Int { 100 / n }";
@@ -151,7 +151,21 @@ fn a_panic_is_a_result() {
     let moved = "fn half(n: Int) -> Int { let all = 100; let part = all / n; part }";
     assert_eq!(result(old, moved), "no_difference");
     let other = "import std.vec; fn half(n: Int) -> Int { if n == 0 { [1][5] } else { 100 / n } }";
-    assert_eq!(result(old, other), "different");
+    let functions = Versions::new(old, other).functions();
+    assert_eq!(functions[0]["result"], "no_difference");
+    assert_eq!(
+        functions[0]["other_stop"],
+        json!({
+            "arguments": [{"name": "n", "value": "0"}],
+            "old": {"stops": "it divides by zero"},
+            "new": {"stops": "the index is 5 and the `Vec` has 1 element"},
+        })
+    );
+    let (code, text, _) = Versions::new(old, other).run(&["--fail-on-difference"]);
+    assert_eq!(code, Some(0), "{text}");
+    let line =
+        "    both stop for different reasons for `n = 0`\n      old stops: it divides by zero\n";
+    assert!(text.contains(line), "{text}");
     let sum = "fn twice(n: Int) -> Int { n + n }";
     let product = "fn twice(n: Int) -> Int { n * 2 }";
     assert_eq!(result(sum, product), "no_difference");
@@ -189,6 +203,30 @@ fn results_of_many_types_are_compared() {
     ] {
         assert_eq!(result(old, new), "different", "{new}");
     }
+}
+
+/// All parts of two results count, also what the `Eq` of the program does not look at.
+#[test]
+fn equal_results_are_equal_in_all_parts() {
+    let flag = "import std.traits;
+struct Flag { v: Int }
+impl Eq[Flag] { fn eq(self: Flag, other: Flag) -> Bool { true } }
+";
+    let old = format!("{flag}fn f(a: Int) -> Flag {{ Flag {{ v: a }} }}");
+    assert_eq!(
+        result(&old, &old.replace("v: a }", "v: 0 - a }")),
+        "different"
+    );
+    // `-0.0 + 0.0` is `0.0`, and NaN is not equal to itself.
+    let float = |code: &str| format!("fn f(a: Float, b: Float) -> Float {{ {code} }}");
+    assert_eq!(result(&float("a + 0.0"), &float("a")), "different");
+    assert_eq!(result(&float("a + b"), &float("b + a")), "no_difference");
+    assert_eq!(
+        result(&float("a - a"), &float("a * 0.0 - a * 0.0")),
+        "no_difference"
+    );
+    let is_same = |code: &str| format!("fn f(a: Float) -> Bool {{ {code} }}");
+    assert_eq!(result(&is_same("a == a"), &is_same("true")), "different");
 }
 
 #[test]
@@ -605,6 +643,30 @@ fn the_solver_proves_nothing_that_is_not_true() {
         text.contains("because it is not found without `z3`"),
         "{text}"
     );
+
+    // One operation can stop, and the other one cannot, or they round in two ways.
+    for (old, new) in [
+        ("(a + b) - b", "a"),
+        ("a / 2", "a >> 1"),
+        ("a % 4", "a & 3"),
+        ("let _x = a * 2; b", "b"),
+        ("let _x = [1, 2, 3][a & 3]; b", "b"),
+        ("let mut x = a; bump(&mut x); x", "a"),
+        ("let mut x = a; while x == 918273645 { x = a; }; b", "b"),
+        ("first(a)", "0"),
+    ] {
+        let program = |code: &str| {
+            format!(
+                "import std.vec;
+fn bump(x: RefMut[Int]) -> () {{ *x = *x + 1; }}
+fn first(n: Int) -> Int {{ if n > 0 {{ return 5 }} else {{ 0 }} }}
+fn f(a: Int, b: Int) -> Int {{ {code} }}
+"
+            )
+        };
+        let entry = proved(&program(old), &program(new));
+        assert_ne!(entry["result"], "equal", "{old}: {entry:#}");
+    }
 
     // The walk knows nothing about a loop and about texts.
     for (old, new) in [

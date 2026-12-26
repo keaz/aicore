@@ -79,7 +79,7 @@ impl Float {
         is_small.then(|| ExactInt::new(self.value < 0.0, size as u128))
     }
 
-    pub(super) fn is_nan(self) -> bool {
+    pub(in crate::contracts) fn is_nan(self) -> bool {
         self.value.is_nan()
     }
 

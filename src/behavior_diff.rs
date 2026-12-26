@@ -126,6 +126,9 @@ pub struct FunctionReport {
     /// The calls that only one version accepts.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub contract_changes: Vec<OneVersion>,
+    /// The first call that stops in both versions for different reasons. It is no difference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_stop: Option<OtherStop>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proof: Option<Proof>,
     /// Why the function was not compared.
@@ -165,6 +168,13 @@ pub struct OneVersion {
     pub calls: Option<usize>,
     /// The first of these calls.
     pub arguments: Vec<TriedValue>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OtherStop {
+    pub arguments: Vec<TriedValue>,
+    pub old: CallEnd,
+    pub new: CallEnd,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -386,6 +396,7 @@ impl FunctionReport {
             ended_once: None,
             unknown_calls: 0,
             contract_changes: Vec::new(),
+            other_stop: None,
             proof: None,
             reason: None,
         }
@@ -414,6 +425,11 @@ impl FunctionReport {
             version: if is_new { "new" } else { "old" },
             calls: None,
             arguments,
+        });
+        self.other_stop = found.other_stop.map(|it| OtherStop {
+            arguments: it.arguments,
+            old: it.old.into(),
+            new: it.new.into(),
         });
         let one_sided = [("old", found.only_old), ("new", found.only_new)];
         for (version, OneSided { calls, arguments }) in one_sided {
@@ -514,8 +530,8 @@ pub fn render(report: &BehaviorReport) -> String {
                 format!("  {place}: {calls} gave no difference, which is no proof{cause}")
             }
             FunctionResult::SameWhenBothReturn => format!(
-                "  {place} is the same when both versions return (proved by z3); nothing is \
-                 proved about the arguments with which a version stops{cause}"
+                "  {place} is the same when both versions return (proved by z3); it is \
+                 not proved that both return for the same arguments{cause}"
             ),
             FunctionResult::Equal => format!(
                 "  {place} is equal (proved by z3): for all arguments that both versions \
@@ -534,6 +550,12 @@ pub fn render(report: &BehaviorReport) -> String {
             line(format!("    {}{by}", arguments_text(&example.arguments)));
             line(format!("      old {}", end_text(&example.old)));
             line(format!("      new {}", end_text(&example.new)));
+        }
+        if let Some(stop) = &entry.other_stop {
+            let arguments = arguments_text(&stop.arguments);
+            line(format!("    both stop for different reasons {arguments}"));
+            line(format!("      old {}", end_text(&stop.old)));
+            line(format!("      new {}", end_text(&stop.new)));
         }
         for change in &entry.contract_changes {
             let calls = calls_text(change.calls.unwrap_or_default());
