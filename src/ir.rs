@@ -320,6 +320,15 @@ impl Item {
         }
     }
 
+    /// The function, or the methods of an `impl`. In a loaded program no method of a trait
+    /// has code: a default body is in a function of its own (see [`DefaultMethod`]).
+    pub(crate) fn functions_with_code(&self) -> &[Function] {
+        match self {
+            Item::Trait(_) => &[],
+            _ => self.functions(),
+        }
+    }
+
     /// Like [`Item::functions`], to change them.
     pub fn functions_mut(&mut self) -> &mut [Function] {
         match self {

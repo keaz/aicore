@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::values::{number, Clauses, Source};
+use self::values::{number, Clauses, Equality, Source};
 use super::program::{Constant, Data, Type, TypeArgs, TypedProgram};
 use super::terms::{Domain, Term, Terms, Unknown};
 use super::{Contract, Place};
@@ -102,43 +102,8 @@ pub(super) fn questions<'p>(
     is_proved: &dyn Fn(Contract<'p>, &'p ir::Expr) -> bool,
     func: &'p ir::Function,
 ) -> Questions<'p> {
-    let mut walk = Walk {
-        program,
-        is_proved,
-        terms: Terms::default(),
-        state: Some(State {
-            path: Term::Bool(true),
-            locals: Vec::new(),
-        }),
-        returns: Vec::new(),
-        loops: Vec::new(),
-        obligations: Vec::new(),
-        awaited: None,
-        return_type: program.type_with_id(func.ret_type, &TypeArgs::new()),
-        type_args: TypeArgs::new(),
-        is_inside_call: false,
-        open_functions: vec![func.symbol],
-        inlined_call: None,
-        room: MAX_INLINED_IN_ALL,
-        sizes: BTreeMap::new(),
-        quantifiers: 0,
-    };
-    let mut params = Vec::new();
-    let mut invariants = Term::Bool(true);
-    for param in &func.params {
-        let ty = program.type_with_id(param.ty, &walk.type_args);
-        let value = walk.fresh(&ty, &Source::Argument);
-        let are_true = walk.clauses(&value, Clauses::Invariants);
-        invariants = walk.terms.and(invariants, are_true);
-        // No code can change a part of a value that fulfills the condition of its type.
-        let is_possible = walk.clauses(&value, Clauses::Conditions);
-        match walk.terms.is_known(is_possible) {
-            Term::Bool(true) => walk.assume(is_possible),
-            _ => invariants = walk.terms.and(invariants, is_possible),
-        }
-        params.push((param, value.clone()));
-        walk.bind(&param.name, value, param.mutable_receiver);
-    }
+    let mut walk = Walk::new(program, is_proved, func, Terms::default());
+    let (params, invariants) = walk.params(func, &[]);
     walk.function(func);
     Questions {
         terms: walk.terms,
@@ -146,6 +111,67 @@ pub(super) fn questions<'p>(
         invariants,
         obligations: walk.obligations,
     }
+}
+
+/// Two versions of a function with the same arguments.
+pub(super) struct Both<'p> {
+    pub(super) terms: Terms,
+    pub(super) params: Vec<(&'p ir::Param, Value)>,
+    /// The invariants of all structs in the parameters are true.
+    pub(super) invariants: Term,
+    /// True when both versions accept the arguments and return, and the results are not the
+    /// same. `None` when the walk does not know how to compare the results.
+    pub(super) differs: Option<Term>,
+    /// True when both versions accept the arguments and only one of them returns.
+    pub(super) one_returns: Term,
+}
+
+/// Walks through `old` and then through `new`, which have parameters and results of the same
+/// types.
+pub(super) fn both<'p>(
+    old: (&TypedProgram<'p>, &'p ir::Function),
+    new: (&TypedProgram<'p>, &'p ir::Function),
+) -> Both<'p> {
+    let is_proved = |_: Contract<'p>, _: &'p ir::Expr| true;
+    let mut walk = Walk::new(old.0, &is_proved, old.1, Terms::default());
+    let (params, invariants) = walk.params(old.1, &[]);
+    let of_old = walk.ways(old.1);
+    let values = params.iter().map(|(_, value)| value.clone());
+    let values = values.collect::<Vec<_>>();
+    let mut walk = Walk::new(new.0, &is_proved, new.1, walk.terms);
+    walk.params(new.1, &values);
+    let of_new = walk.ways(new.1);
+    let same = walk.equal(&of_old.value, &of_new.value, Equality::OfParts);
+    let terms = &mut walk.terms;
+    let accepted = terms.and(of_old.accepted, of_new.accepted);
+    let both_return = terms.and(of_old.returns, of_new.returns);
+    let both_return = terms.and(accepted, both_return);
+    let differs = match both_return {
+        Term::Bool(false) => Some(both_return),
+        _ => same.map(|same| {
+            let is_other = terms.not(same);
+            terms.and(both_return, is_other)
+        }),
+    };
+    let same_way = terms.equal(of_old.returns, of_new.returns);
+    let other_way = terms.not(same_way);
+    let one_returns = terms.and(accepted, other_way);
+    Both {
+        terms: walk.terms,
+        params,
+        invariants,
+        differs,
+        one_returns,
+    }
+}
+
+/// How a function ends.
+struct Ways {
+    /// True when the function accepts its arguments.
+    accepted: Term,
+    /// True when it returns, and then its result.
+    returns: Term,
+    value: Value,
 }
 
 struct Walk<'p, 'c> {
@@ -177,8 +203,81 @@ struct Walk<'p, 'c> {
     quantifiers: usize,
 }
 
-impl<'p> Walk<'p, '_> {
-    fn function(&mut self, func: &'p ir::Function) {
+impl<'p, 'c> Walk<'p, 'c> {
+    fn new(
+        program: &'c TypedProgram<'p>,
+        is_proved: &'c dyn Fn(Contract<'p>, &'p ir::Expr) -> bool,
+        func: &'p ir::Function,
+        terms: Terms,
+    ) -> Self {
+        Self {
+            program,
+            is_proved,
+            terms,
+            state: Some(State {
+                path: Term::Bool(true),
+                locals: Vec::new(),
+            }),
+            returns: Vec::new(),
+            loops: Vec::new(),
+            obligations: Vec::new(),
+            awaited: None,
+            return_type: program.type_with_id(func.ret_type, &TypeArgs::new()),
+            type_args: TypeArgs::new(),
+            is_inside_call: false,
+            open_functions: vec![func.symbol],
+            inlined_call: None,
+            room: MAX_INLINED_IN_ALL,
+            sizes: BTreeMap::new(),
+            quantifiers: 0,
+        }
+    }
+
+    /// Binds the parameters of `func` to `values`, or to any values when there are none. The
+    /// second result is true when the invariants in them are.
+    fn params(
+        &mut self,
+        func: &'p ir::Function,
+        values: &[Value],
+    ) -> (Vec<(&'p ir::Param, Value)>, Term) {
+        let mut params = Vec::new();
+        let mut invariants = Term::Bool(true);
+        for (index, param) in func.params.iter().enumerate() {
+            let ty = self.program.type_with_id(param.ty, &self.type_args);
+            let value = match values.get(index) {
+                Some(value) => value.clone(),
+                None => self.fresh(&ty, &Source::Argument),
+            };
+            let are_true = self.clauses(&value, Clauses::Invariants);
+            invariants = self.terms.and(invariants, are_true);
+            // No code can change a part of a value that fulfills the condition of its type.
+            let is_possible = self.clauses(&value, Clauses::Conditions);
+            match self.terms.is_known(is_possible) {
+                Term::Bool(true) => self.assume(is_possible),
+                _ => invariants = self.terms.and(invariants, is_possible),
+            }
+            params.push((param, value.clone()));
+            self.bind(&param.name, value, param.mutable_receiver);
+        }
+        (params, invariants)
+    }
+
+    fn ways(&mut self, func: &'p ir::Function) -> Ways {
+        let (accepted, mut exits) = self.function(func);
+        for exit in &mut exits {
+            exit.state.locals.clear();
+        }
+        let (state, value) = self.join(exits);
+        Ways {
+            accepted,
+            returns: state.map_or(Term::Bool(false), |state| state.path),
+            value,
+        }
+    }
+
+    /// The condition under which the function accepts its arguments, and the ways on which
+    /// it returns with a result that its `ensures` clauses allow.
+    fn function(&mut self, func: &'p ir::Function) -> (Term, Vec<Exit>) {
         // The calls in a clause of the trait are questions about the trait.
         let (has_requires, ensures_count) = self.program.clauses_of_trait(func);
         for clause in func.requires_clauses() {
@@ -186,14 +285,14 @@ impl<'p> Walk<'p, '_> {
             self.require(clause, None);
         }
         self.is_inside_call = false;
-        if self.state.is_none() {
-            return;
-        }
+        let Some(accepted) = self.path() else {
+            return (Term::Bool(false), Vec::new());
+        };
         let clauses = func.ensures_clauses();
         let mut panics = Vec::new();
         for clause in &clauses {
             let Some(before) = self.path() else {
-                return;
+                return (accepted, Vec::new());
             };
             for (name, value) in self.old_values(clause) {
                 self.bind(&name, value, false);
@@ -209,18 +308,21 @@ impl<'p> Walk<'p, '_> {
             _ => self.block(&func.body),
         };
         self.return_value(result, func.body.tail.as_deref());
+        let mut ends = Vec::new();
         for exit in std::mem::take(&mut self.returns) {
             self.state = Some(exit.state);
             // The parameters and the old values. Only `&mut self` can have another
             // value now.
             self.leave_scope(scope);
-            self.bind("result", exit.value, false);
+            self.bind("result", exit.value.clone(), false);
             for (index, clause) in clauses.iter().enumerate() {
                 let is_proved = (self.is_proved)(Contract::Function(func), clause);
                 self.is_inside_call = index < ensures_count;
                 self.require(clause, (!is_proved).then_some(Place::Return));
             }
             self.is_inside_call = false;
+            let value = exit.value;
+            ends.extend(self.state.take().map(|state| Exit { state, value }));
         }
         // A clause whose old value panics is not proved.
         for (clause, panics) in clauses.into_iter().zip(panics) {
@@ -229,6 +331,7 @@ impl<'p> Walk<'p, '_> {
                 known.is_open = self.terms.or(known.is_open, panics);
             }
         }
+        (accepted, ends)
     }
 
     /// The names and the present values for each `old(e)` in `clause`.
@@ -906,7 +1009,7 @@ impl<'p> Walk<'p, '_> {
     fn operation(&mut self, op: BinOp, a: Value, b: Value, expr: &ir::Expr) -> Option<Value> {
         match (a, b) {
             (a, b) if matches!(op, BinOp::Eq | BinOp::Ne) => {
-                let equal = self.equal(&a, &b)?;
+                let equal = self.equal(&a, &b, Equality::OfProgram)?;
                 Some(Value::Bool(match op {
                     BinOp::Eq => equal,
                     _ => self.terms.not(equal),

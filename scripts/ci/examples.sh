@@ -169,6 +169,8 @@ check_pass=(
   "examples/e7/semantic_diff_v2.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
   "examples/e7/ownership_patch"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
@@ -550,6 +552,8 @@ fmt_roundtrip=(
   "examples/core/ownership_report.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -895,6 +899,8 @@ run_pass=(
   "examples/core/ownership_report.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/behavior_diff_v1.aic"
+  "examples/e7/behavior_diff_v2.aic"
   "examples/core/hidden_copies.aic"
   "examples/core/no_share.aic"
   "examples/core/no_alloc.aic"
@@ -1321,6 +1327,30 @@ check_ownership_diff() {
   fi
 }
 
+# `aic diff --behavior` for `<name>_v1.aic` and `<name>_v2.aic` prints `<name>.txt`. With
+# `--fail-on-difference` it fails.
+#
+# The line about `z3` is left out, because not each computer has it. So the example has no
+# function that `z3` proves.
+expect_behavior_diff() {
+  in_parallel check_behavior_diff "$@"
+}
+
+check_behavior_diff() {
+  local name="$1"
+  local code=0
+  "${AIC[@]}" diff --behavior "${name}_v1.aic" "${name}_v2.aic" --fail-on-difference >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  if [[ "$code" != 1 ]]; then
+    echo "expected exit code 1, got $code: aic diff --behavior $name" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | grep -v '^solver: ' | diff "$name.txt" - >&2; then
+    echo "unexpected comparison of the results for $name" >&2
+    exit 1
+  fi
+}
+
 # `check_costs_of_patch.py` refuses the patch `later_read.json` of a project, and with
 # `repair.json` after it, it prints `costs.txt`.
 expect_costs_of_patches() {
@@ -1705,6 +1735,7 @@ case "$MODE" in
     expect_share_report "examples/core/hidden_copies.aic"
     expect_ownership_report "examples/core/ownership_report.aic"
     expect_ownership_diff "examples/e7/ownership_diff"
+    expect_behavior_diff "examples/e7/behavior_diff"
     for f in "${fmt_check_pass[@]}"; do
       in_parallel check_format "$f"
     done
@@ -1936,6 +1967,8 @@ fi
     expect_run_value "examples/core/ownership_report.aic" "tea: 4, milk: 6, total: 10"
     expect_run_value "examples/e7/ownership_diff_v1.aic" "tea: 3 sold, 7 letters"
     expect_run_value "examples/e7/ownership_diff_v2.aic" "tea: 3 sold, 7 letters"
+    expect_run_value "examples/e7/behavior_diff_v1.aic" "7"
+    expect_run_value "examples/e7/behavior_diff_v2.aic" "7"
     expect_run_value "examples/e7/ownership_patch/src/main.aic" "3 sold"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"

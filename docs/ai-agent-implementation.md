@@ -179,6 +179,9 @@ Language rules: `docs/reference/contracts.md`. The parser writes each construct 
   - The evaluator stops with `Unknown` at everything that it does not know exactly. A new operation needs a group in `tests/evaluator_comparison_tests.rs`, which compares it with built programs in debug and release.
   - A limit is a number of steps and never a time. An operation that copies or compares a list or a text pays steps for its size.
   - A report must be right in all programs. When it is not sure, the function belongs into the list of `--show-panics`.
+- `behavior_diff` (`aic diff --behavior`) compares the results of two versions. `behavior_diff::definitions` says which functions can do something else: it writes each definition as a text without places, comments and local names, and follows the references. When a new piece of syntax is missing there, a changed function counts as unchanged, so its `match` over the expressions has no `_`. `contracts::versions` calls both functions with the same arguments, and `contracts::solver::same` asks for the proof. Rules for a change:
+  - "equal" needs two proofs: no accepted arguments with two different results, and none with which only one version returns. `walk::both` writes both functions over the same parameters. What the walk does not know is a free name of its own in each version, so it can only prevent a proof.
+  - What only `z3` finds never changes the exit code.
 - `contracts::check_with_solver` runs only for `aic check --solver`, on a program without errors and only for the items of its own package. It never changes `lower_runtime_asserts`: a proof by the solver is a note.
 - Files under `src/contracts/solver/`: `walk.rs` follows a function once and writes, for each open clause at each place, the condition under which the clause is not true (`Obligation`). `walk/values.rs` has the values: a struct is its parts, and an enum is the number of its variant and one payload for each variant. `terms.rs` builds these conditions, writes them as SMT-LIB text and reads the answers. `z3.rs` runs `z3 -smt2 -in`, one process for each question, and keeps the answers of a project in `.aic-cache/solver/`. The name of a file is the SHA-256 of the version and the question, which contains the limits; the file has the text that `z3` wrote, so a kept example goes through the evaluator too. `evaluate.rs` runs the function with the arguments of an example. `program.rs` answers what the type checker knows.
 - Integers are mathematical integers with the limits of their type. Each operation adds the condition that its result fits, because the program panics otherwise and does not go on. `/` and `%` round to zero, unlike `div` and `mod` in SMT-LIB (`Terms::arithmetic`).
@@ -674,6 +677,7 @@ Diagnostics:
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/checks-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
+- `docs/agent-tooling/schemas/behavior-diff.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -694,6 +698,7 @@ Diagnostics:
 - `examples/agent/protocol_check.json`
 - `examples/agent/protocol_ownership.json`
 - `examples/agent/protocol_checks.json`
+- `examples/agent/protocol_behavior_diff.json`
 - `examples/agent/protocol_build.json`
 - `examples/agent/protocol_fix.json`
 - `examples/agent/protocol_testgen.json`

@@ -23,6 +23,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
 - `docs/agent-tooling/schemas/checks-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
+- `docs/agent-tooling/schemas/behavior-diff.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
@@ -52,6 +53,7 @@ Published patch authoring schema:
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
 - `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
+- `aic diff --behavior --json` emits an object conforming to `docs/agent-tooling/schemas/behavior-diff.schema.json`, also when a version has errors.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
   - `parse` -> `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -1177,6 +1179,25 @@ It compares two saved reports of `aic check --report-ownership --json` and compi
 - `schema_version` has the rules of the ownership report: a new field or kind raises the second number, and a change that breaks a reader the first one.
 - Exit code `0`: the comparison is complete, also when a function is worse. `1`: with `--fail-on-regression`, when `summary.worse > 0`. `2`: the reports cannot be compared (`ok` is `false`, `summary` and `functions` are `null`, and stderr has the message), or an option is wrong.
 - `--semantic` and its options do not mix with this mode: a usage error (exit code `2`).
+
+## `aic diff --behavior` output modes
+
+```bash
+aic diff --behavior <old> <new>
+aic diff --behavior <old> <new> --json
+aic diff --behavior <old> <new> --fail-on-difference
+aic diff --behavior <old> <new> --max-steps <N>
+```
+
+It calls the changed functions without effects in both versions with the same arguments. [The guide](agent-tooling/commands/aic-diff.md#compare-the-results-of-functions) has the meaning of each result, and the limits.
+
+- Text: a line with the numbers, and for each changed function its place, its name and the result. A difference has the shortest arguments and what each version does.
+- `--json`: one object with `schema_version`, `phase` (`behavior_diff`), `ok`, `error` (`message`, `diagnostics`, or `null`), `old`, `new`, `max_steps`, `solver` (`name`, `ran`, `reason`), `summary`, `functions` and `notes`.
+  - `summary`: `unchanged`, `different`, `no_difference`, `same_when_both_return`, `equal`, `not_compared`, and `contract_changes`, which are in the other numbers too
+  - `functions[]`: `function`, `file`, `line`, `changed`, `result`, `calls` and `different_calls`; when there is something to say also `example` (`arguments`, `old`, `new`, `found_by`), `calls_over_limit`, `ended_once`, `unknown_calls`, `contract_changes[]`, `proof` (`by`, `proves`) and `reason`
+- `equal` stands only for a proof by `z3`, which `proof` names. The exit code never depends on `z3`.
+- Exit code `0`: the comparison is complete, also with differences. `1`: with `--fail-on-difference`, when a run found a difference; or a version has errors (`ok` is `false`, and `summary` and `functions` are `null`). `2`: an option is wrong. A change of the contract does not count: `aic diff --semantic --fail-on-breaking` is for it.
+- `--max-steps`: the most steps of one call, 20,000 without the option. All calls of a function have 25 times as many.
 
 ## Diagnostics output modes
 

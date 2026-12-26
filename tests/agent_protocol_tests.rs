@@ -113,6 +113,10 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_ownership_diff.json",
         ),
         (
+            "docs/agent-tooling/schemas/behavior-diff.schema.json",
+            "examples/agent/protocol_behavior_diff.json",
+        ),
+        (
             "docs/agent-tooling/schemas/testgen-response.schema.json",
             "examples/agent/protocol_testgen.json",
         ),
@@ -215,6 +219,7 @@ fn contract_json_exposes_protocol_schemas_and_examples() {
         "check",
         "ownership",
         "ownership_diff",
+        "behavior_diff",
         "build",
         "fix",
         "testgen",

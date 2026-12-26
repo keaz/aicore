@@ -13,6 +13,15 @@ const MAX_DEPTH: usize = 4;
 /// How many parts of a value the walk looks at.
 const MAX_PARTS: usize = 64;
 
+/// When two values are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Equality {
+    /// `==` of the program, which a type can define itself.
+    OfProgram,
+    /// All parts are equal.
+    OfParts,
+}
+
 /// Which clauses of the types of a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Clauses {
@@ -311,7 +320,7 @@ impl<'p> Walk<'p, '_> {
 
     /// Whether `a == b`. `None` when the walk does not know how the program compares
     /// them.
-    pub(super) fn equal(&mut self, a: &Value, b: &Value) -> Option<Term> {
+    pub(super) fn equal(&mut self, a: &Value, b: &Value, by: Equality) -> Option<Term> {
         match (a, b) {
             (Value::Int { term: a, .. }, Value::Int { term: b, .. })
             | (Value::Bool(a), Value::Bool(b)) => Some(self.terms.equal(*a, *b)),
@@ -322,10 +331,10 @@ impl<'p> Walk<'p, '_> {
                     ty: other_ty,
                     fields: others,
                 },
-            ) if self.has_plain_equality(ty, other_ty) => {
+            ) if self.has_plain_equality(ty, other_ty, by) => {
                 let mut equal = Term::Bool(true);
                 for ((_, a), (_, b)) in fields.iter().zip(others) {
-                    let part = self.equal(a, b)?;
+                    let part = self.equal(a, b, by)?;
                     equal = self.terms.and(equal, part);
                 }
                 Some(equal)
@@ -341,11 +350,11 @@ impl<'p> Walk<'p, '_> {
                     variant: other,
                     payloads: others,
                 },
-            ) if self.has_plain_equality(ty, other_ty) => {
+            ) if self.has_plain_equality(ty, other_ty, by) => {
                 let mut equal = self.terms.equal(*variant, *other);
                 for (index, payloads) in payloads.iter().zip(others).enumerate() {
                     if let (Some(a), Some(b)) = payloads {
-                        let part = self.equal(a, b)?;
+                        let part = self.equal(a, b, by)?;
                         let is_variant = self.terms.equal(*variant, number(index));
                         let is_other = self.terms.not(is_variant);
                         let part = self.terms.or(is_other, part);
@@ -358,8 +367,8 @@ impl<'p> Walk<'p, '_> {
         }
     }
 
-    fn has_plain_equality(&self, a: &str, b: &str) -> bool {
-        base_of(a) == base_of(b) && !self.program.has_own_equality(a)
+    fn has_plain_equality(&self, a: &str, b: &str, by: Equality) -> bool {
+        base_of(a) == base_of(b) && (by == Equality::OfParts || !self.program.has_own_equality(a))
     }
 
     /// Whether the conditions of all types in `value` are true, or the invariants of all

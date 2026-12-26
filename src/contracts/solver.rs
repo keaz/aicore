@@ -33,6 +33,7 @@ pub(super) mod arguments;
 pub(crate) mod evaluate;
 pub(crate) mod floats;
 pub(crate) mod program;
+mod same;
 pub(super) mod search;
 mod terms;
 #[cfg(test)]
@@ -40,6 +41,7 @@ mod tests;
 mod walk;
 mod z3;
 
+pub(crate) use self::same::{Prover, Sameness};
 pub(super) use self::search::simple_examples;
 
 /// The questions for an example ask for small values first, which are easier to

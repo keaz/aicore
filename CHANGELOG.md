@@ -15,6 +15,7 @@ This file has a section for each release. The newest is at the top. Each section
 - Errors that `aic check` finds by running functions without effects: a function that always stops, or whose result breaks its own `ensures` ([rules](docs/reference/contracts.md#functions-that-fail-when-they-run)).
 - A language server with "find all references" for all files of a project and help for arguments ([editors](docs/ide-integration.md)).
 - A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](docs/reference/contracts.md#the-places-that-can-stop-a-program).
+- A comparison of what two versions return: `aic diff --behavior` calls the changed functions with the same arguments, and shows the shortest ones with two different results ([guide](docs/agent-tooling/commands/aic-diff.md#compare-the-results-of-functions)).
 
 ### Changes that break older programs
 

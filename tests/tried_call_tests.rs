@@ -293,3 +293,20 @@ fn a_type_has_the_name_that_a_reader_knows() {
     assert!(names.clone().any(|it| it == "post.parcel.Item::is_large"));
     assert!(!text.contains('\u{1c0}'), "{text}");
 }
+
+/// The method of a trait without a default body has no code that can run.
+#[test]
+fn a_declared_method_is_not_in_the_list() {
+    let source = "trait Limit[T] { fn most(n: Int) -> Int; }
+struct Item { n: Int }
+impl Limit[Item] { fn most(n: Int) -> Int { n } }
+fn main() -> Int { Item::most(1) }
+";
+    let (code, text) = aic(&["check", "--show-panics"], source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        text.contains("panics: 2 functions ran, 0 did not"),
+        "{text}"
+    );
+    assert!(!text.contains("'most'"), "{text}");
+}

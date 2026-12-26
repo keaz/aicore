@@ -6,6 +6,7 @@ pub mod associated_types;
 pub mod ast;
 mod ast_types;
 pub mod attr_test_runner;
+pub mod behavior_diff;
 pub mod checkpoint;
 pub mod checks;
 pub mod cli_contract;

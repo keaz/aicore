@@ -1,9 +1,10 @@
 # `aic diff` Agent Guide
 
-`aic diff` compares two versions of a program in one of two ways:
+`aic diff` compares two versions of a program in one of three ways:
 
 - `--semantic` compares two source files: what do they declare, and what breaks a caller? This is the first part of this guide.
 - `--ownership` compares two saved reports: what does each function cost now, and did not before? See [Compare two ownership reports](#compare-two-ownership-reports).
+- `--behavior` runs the functions of both versions: which one returns something else now? See [Compare the results of functions](#compare-the-results-of-functions).
 
 Related docs:
 - [Agent-First aic Command Playbook](../aic-command-playbook.md)
@@ -315,3 +316,79 @@ With `ok: false` nothing was compared. `error.code` says why, and `summary` and 
 - The short form has no places, no ways and no `begins_in`. It finds a new operation and a new number of second owners, but not one more place with the same operation.
 
 [`examples/e7/ownership_diff_v1.aic`](../../../examples/e7/ownership_diff_v1.aic) and [`ownership_diff_v2.aic`](../../../examples/e7/ownership_diff_v2.aic) are two versions of a program with the same result, and [`ownership_diff.txt`](../../../examples/e7/ownership_diff.txt) is the comparison.
+
+## Compare the results of functions
+
+`aic diff --behavior` calls each changed function in both versions with the same arguments. It answers the question after a refactoring: does a function return something else now? No test is needed for it, and nobody has to write arguments.
+
+```bash
+aic diff --behavior old/main.aic new/main.aic
+aic diff --behavior old/main.aic new/main.aic --json
+aic diff --behavior old/main.aic new/main.aic --fail-on-difference
+aic diff --behavior old/main.aic new/main.aic --max-steps 1000000
+```
+
+Both arguments are a file or a folder with `aic.toml`. For the example in this repository the answer is:
+
+```text
+behavior: 4 changed functions compared, 2 not compared, 1 unchanged
+  examples/e7/behavior_diff_v2.aic:16: 'sum': 85 calls gave no difference, which is no proof
+  examples/e7/behavior_diff_v2.aic:25: 'shipping' differs in 1 of 13 calls
+    for `total = 50`
+      old returns `0`
+      new returns `5`
+  examples/e7/behavior_diff_v2.aic:33: 'to_pay': 111 calls gave no difference, which is no proof (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.aic:39: 'share': 123 calls gave no difference, which is no proof
+    contract: only the new version accepts 30 calls, the first for `total = 0` and `people = 0`
+  examples/e7/behavior_diff_v2.aic:58: 'show' was not compared: it has effects: `io` (it uses 'sum', which changed)
+  examples/e7/behavior_diff_v2.aic:62: 'main' was not compared: it has effects: `io` (it uses 'share', which changed)
+note: a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`
+```
+
+Implementation source: [`src/behavior_diff.rs`](../../../src/behavior_diff.rs). The schema is [`behavior-diff.schema.json`](../schemas/behavior-diff.schema.json).
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The comparison is complete, also when a function returns something else. |
+| `1` | With `--fail-on-difference`: a run found a difference. Or a version has errors: then `ok` is `false`, `error` has the diagnostics, `summary` and `functions` are `null`, and nothing was compared. |
+| `2` | An option is wrong. |
+
+### Which functions are compared
+
+- A function is compared when its code is different, or the code of something that it uses: a function, a method, a type or a constant. `changed` in the JSON output names it.
+- Comments, the layout, the order of the functions and the names of parameters and local variables are no change. Such a function counts in `summary.unchanged`.
+- The other changed functions are in the list too, with `not_compared` and the `reason`: the function has effects or type parameters, only one version has it, its signature is another one, a type in its signature has other parts, or its calls need too many steps. **Nothing is known about these functions.** Tests have to say whether they are right.
+
+### What the results mean
+
+| `result` | Meaning | What to do |
+|---|---|---|
+| `different` | One call ends in two ways. `example` has the shortest arguments that were found, and what each version does. | Decide whether you wanted this. |
+| `no_difference` | `calls` calls ended in the same way. This is **no proof**. | Look at the change, and write a test for the values that matter. |
+| `same_when_both_return` | Proved: when both versions return, the results are equal. It is not proved that they stop for the same arguments. | Look at the arguments with which a version can stop, with `aic check --show-checks`. |
+| `equal` | Proved: for all arguments that both versions accept, both return the same result, or both stop. | Nothing. |
+| `not_compared` | No call says anything. `reason` says why. | Test the function. |
+
+- A stop of the program is a result too, for example a division by zero or an index that is not in the list. Two versions that stop for the same kind of reason are equal, also at other places in the code.
+- Only the program `z3` can prove something, and `proof.by` names it. It must be in `PATH` in the version that [`aic check --solver`](../../reference/contracts.md#the-solver) needs. `solver.ran` says whether it ran, and `solver.reason` why not. Without it no function is `equal`.
+- A difference with `found_by: "z3"` is real: both versions ran with these arguments. But it does not count for `--fail-on-difference`, because a computer without `z3` does not find it. So the exit code is the same on each computer.
+- A call that only one version accepts says nothing about the result. It is in `contract_changes`, with the first arguments. It does not count for `--fail-on-difference`: use `aic diff --semantic --fail-on-breaking` for the contract.
+
+### Limits
+
+- The arguments are small values, and the values that are in the code of both versions with their neighbors. In the functions of the examples, this finds about 85 of 100 changes of one operator. In the text above, `to_pay` uses `shipping` and returns something else for a price of 50, but no call tried this price in a list.
+- One call has at most `--max-steps` steps (20,000 without the option), and all calls of a function have 25 times as many. A loop without an end is no result. When only one version ended, `ended_once` has the arguments. The limits count steps and no time, so each computer gives the same answer.
+- A call can use something that a run does not know, such as a function with type parameters. `unknown_calls` counts these calls.
+- A method that changes its receiver (`&mut self`) is not compared.
+- For a function with a loop, or with lists, maps or texts, there is hardly ever a proof: here, the solver knows little about them. No proof covers a loop without an end or a full stack.
+
+### Change, compare, decide
+
+1. Keep the old version, for example with `git worktree add ../before HEAD`.
+2. Change the code, and run `aic check`.
+3. Run `aic diff --behavior ../before . --json`.
+4. For each `different`: is this what you wanted? If not, the arguments in `example` are a test that fails. Repair the code, and go back to step 3. If yes, write the arguments into a test and into the message of the commit.
+5. For each entry in `contract_changes`: did you want to accept other arguments?
+6. For each `no_difference` and `not_compared`: name them in the review. Do not write "equal": only `equal` is a proof.
+
+[`examples/e7/behavior_diff_v1.aic`](../../../examples/e7/behavior_diff_v1.aic) and [`behavior_diff_v2.aic`](../../../examples/e7/behavior_diff_v2.aic) are the two versions of the text above.

@@ -1,0 +1,67 @@
+// The second version of `behavior_diff_v1.aic`. An agent wanted to make it simpler.
+module examples.e7.behavior_diff;
+
+import std.io;
+import std.string;
+import std.vec;
+
+const FREE_FROM: Int = 50;
+
+struct Line {
+    price: Int,
+    count: Int,
+}
+
+// Another way to the same result.
+fn sum(lines: Vec[Line]) -> Int {
+    let mut total = 0;
+    for line in lines {
+        let Line { price, count } = line;
+        total = count * price + total;
+    };
+    total
+}
+
+fn shipping(total: Int) -> Int {
+    if total > FREE_FROM {
+        0
+    } else {
+        5
+    }
+}
+
+fn to_pay(lines: Vec[Line]) -> Int {
+    let total = sum(lines);
+    total + shipping(total)
+}
+
+// The condition is weaker by mistake.
+fn share(total: Int, people: Int) -> Int requires people >= 0 {
+    let mut rest = total;
+    let mut parts = 0;
+    for _ in 0..3 {
+        parts += rest / people;
+        rest = rest % people;
+    };
+    parts
+}
+
+// Only the name of the parameter is new, so nothing changed.
+fn title(customer: String) -> String {
+    if customer.len() == 0 {
+        "nobody"
+    } else {
+        customer
+    }
+}
+
+fn show(name: String, lines: Vec[Line]) -> () effects { io } capabilities { io } {
+    println_str(f"{title(name)}: {to_pay(lines)}")
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let lines = [Line {price: 10, count: 2}, Line {price: 5, count: 1}];
+    show("Ada", lines);
+    println_int(share(30, 4));
+    0
+}

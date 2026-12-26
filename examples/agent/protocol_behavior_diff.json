@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "phase": "behavior_diff",
+  "ok": true,
+  "error": null,
+  "old": "old/main.aic",
+  "new": "new/main.aic",
+  "max_steps": 20000,
+  "solver": {
+    "name": "z3",
+    "ran": true
+  },
+  "summary": {
+    "unchanged": 0,
+    "different": 1,
+    "no_difference": 0,
+    "same_when_both_return": 0,
+    "equal": 2,
+    "not_compared": 1,
+    "contract_changes": 1
+  },
+  "functions": [
+    {
+      "function": "shipping",
+      "file": "new/main.aic",
+      "line": 3,
+      "changed": "shipping",
+      "result": "different",
+      "calls": 13,
+      "different_calls": 1,
+      "example": {
+        "arguments": [
+          {
+            "name": "total",
+            "value": "50"
+          }
+        ],
+        "old": {
+          "returns": "0"
+        },
+        "new": {
+          "returns": "5"
+        },
+        "found_by": "runs"
+      }
+    },
+    {
+      "function": "doubled",
+      "file": "new/main.aic",
+      "line": 7,
+      "changed": "doubled",
+      "result": "equal",
+      "calls": 40,
+      "different_calls": 0,
+      "proof": {
+        "by": "z3",
+        "proves": [
+          "same_result_when_both_return",
+          "both_return_or_both_stop"
+        ]
+      }
+    },
+    {
+      "function": "share",
+      "file": "new/main.aic",
+      "line": 11,
+      "changed": "share",
+      "result": "equal",
+      "calls": 36,
+      "different_calls": 0,
+      "contract_changes": [
+        {
+          "version": "new",
+          "calls": 18,
+          "arguments": [
+            {
+              "name": "total",
+              "value": "0"
+            },
+            {
+              "name": "people",
+              "value": "0"
+            }
+          ]
+        }
+      ],
+      "proof": {
+        "by": "z3",
+        "proves": [
+          "same_result_when_both_return",
+          "both_return_or_both_stop"
+        ]
+      }
+    },
+    {
+      "function": "main",
+      "file": "new/main.aic",
+      "line": 15,
+      "changed": "shipping",
+      "result": "not_compared",
+      "calls": 0,
+      "different_calls": 0,
+      "reason": "it has effects: `io`"
+    }
+  ],
+  "notes": [
+    "a change of the contract does not count for `--fail-on-difference`; use `aic diff --semantic --fail-on-breaking`"
+  ]
+}

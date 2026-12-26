@@ -82,18 +82,22 @@ impl Found {
 }
 
 impl Known {
-    pub(in crate::contracts) fn of_function(program: &TypedProgram, func: &ir::Function) -> Self {
+    /// What the versions of a function know, each one in its program.
+    pub(in crate::contracts) fn of_functions(versions: &[(&TypedProgram, &ir::Function)]) -> Self {
         let mut found = Found::default();
-        found.look_at(program, func);
-        let mut seen = BTreeSet::from([func.symbol]);
-        let mut next = 0;
-        // Those of the function itself stay in front.
-        while next < found.callees.len() && seen.len() < MAX_CALLEES {
-            let symbol = found.callees[next];
-            next += 1;
-            if seen.insert(symbol) {
-                if let Some(callee) = program.function(symbol) {
-                    found.look_at(program, callee);
+        for (program, func) in versions {
+            found.callees.clear();
+            found.look_at(program, func);
+            let mut seen = BTreeSet::from([func.symbol]);
+            let mut next = 0;
+            // Those of the function itself stay in front.
+            while next < found.callees.len() && seen.len() < MAX_CALLEES {
+                let symbol = found.callees[next];
+                next += 1;
+                if seen.insert(symbol) {
+                    if let Some(callee) = program.function(symbol) {
+                        found.look_at(program, callee);
+                    }
                 }
             }
         }

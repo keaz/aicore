@@ -298,7 +298,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     },
     CommandContract {
         name: "diff",
-        description: "Compare two versions: what they declare, or what each function costs",
+        description: "Compare two versions: what they declare, what each function costs, or what it returns",
         stable_flags: &[
             "--semantic",
             "--fail-on-breaking",
@@ -306,6 +306,9 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--before",
             "--after",
             "--fail-on-regression",
+            "--behavior",
+            "--fail-on-difference",
+            "--max-steps",
             "--json",
         ],
         output_modes: &["json", "text"],
@@ -465,6 +468,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "What got worse or better between two ownership reports, for each function with the reason and the place.",
     },
     PhaseSchemaContract {
+        phase: "behavior_diff",
+        schema_path: "docs/agent-tooling/schemas/behavior-diff.schema.json",
+        example_path: "examples/agent/protocol_behavior_diff.json",
+        description: "Which functions return something else in the new version, each with the shortest arguments that show it.",
+    },
+    PhaseSchemaContract {
         phase: "build",
         schema_path: "docs/agent-tooling/schemas/build-response.schema.json",
         example_path: "examples/agent/protocol_build.json",
@@ -568,6 +577,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.diff --ownership --json",
         schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
         description: "Comparison of two saved ownership reports; with `ok: false` nothing was compared.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.diff --behavior --json",
+        schema_path: "docs/agent-tooling/schemas/behavior-diff.schema.json",
+        description: "Results of the changed functions in two versions; with `ok: false` a version has errors and nothing was compared.",
     },
     SurfaceSchemaContract {
         surface: "cli.context --json",

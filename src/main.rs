@@ -15,6 +15,7 @@ mod profile;
 
 use aicore::api_conformance;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
+use aicore::behavior_diff;
 use aicore::checkpoint;
 use aicore::checks;
 use aicore::cli_contract::{
@@ -137,7 +138,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["sarif", "show_holes"])]
         report_shares: bool,
         /// List which functions without effects stop when `aic check` tries a few calls, for
-        /// which arguments, and which ones did not run; this proves nothing
+        /// which arguments, and which ones did not run. This
+        /// proves nothing: `--show-checks` lists the places that are not proved
         #[arg(long, conflicts_with_all = ["sarif", "show_holes", "report_shares"])]
         show_panics: bool,
         /// Report what each function can cost: memory, copies and owners; `full` also
@@ -499,17 +501,35 @@ enum Command {
         /// costs more now, and why
         #[arg(long, group = "what", requires_all = ["before", "after"])]
         ownership: bool,
-        #[arg(long, conflicts_with = "ownership")]
+        /// Call the changed functions without effects in two versions of a program, and
+        /// show the results that are different
+        #[arg(long, group = "what", requires_all = ["old_file", "new_file"])]
+        behavior: bool,
+        #[arg(long, conflicts_with_all = ["ownership", "behavior"])]
         fail_on_breaking: bool,
         /// The report of the old version
-        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        #[arg(long, value_name = "REPORT", conflicts_with_all = ["semantic", "behavior"])]
         before: Option<PathBuf>,
         /// The report of the new version
-        #[arg(long, value_name = "REPORT", conflicts_with = "semantic")]
+        #[arg(long, value_name = "REPORT", conflicts_with_all = ["semantic", "behavior"])]
         after: Option<PathBuf>,
         /// End with exit code 1 when a function costs more now
-        #[arg(long, conflicts_with = "semantic")]
+        #[arg(long, conflicts_with_all = ["semantic", "behavior"])]
         fail_on_regression: bool,
+        /// End with exit code 1 when a call has another result now. A change of the
+        /// contract does not count: see `--semantic --fail-on-breaking`
+        #[arg(long, conflicts_with_all = ["semantic", "ownership"])]
+        fail_on_difference: bool,
+        /// The most steps of one call with `--behavior`. All calls of a function have 25
+        /// times as many
+        #[arg(
+            long,
+            value_name = "N",
+            conflicts_with_all = ["semantic", "ownership"],
+            default_value_t = behavior_diff::DEFAULT_MAX_STEPS,
+            value_parser = clap::value_parser!(u32).range(1..)
+        )]
+        max_steps: u32,
         #[arg(long, conflicts_with = "semantic")]
         json: bool,
         #[arg(conflicts_with = "ownership")]
@@ -3175,6 +3195,33 @@ fn run_cli() -> anyhow::Result<i32> {
                     EXIT_USAGE_ERROR
                 }
                 None if fail_on_regression && comparison.has_regression() => EXIT_DIAGNOSTIC_ERROR,
+                None => EXIT_OK,
+            }
+        }
+        Command::Diff {
+            behavior: true,
+            fail_on_difference,
+            max_steps,
+            json,
+            old_file: Some(old),
+            new_file: Some(new),
+            ..
+        } => {
+            let report = behavior_diff::diff_files(&old, &new, max_steps)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else if report.error.is_none() {
+                print!("{}", behavior_diff::render(&report));
+            }
+            match &report.error {
+                Some(error) => {
+                    if !json {
+                        eprint!("{}", diagnostics_pretty(&error.diagnostics));
+                    }
+                    eprintln!("diff: {}", error.message);
+                    EXIT_DIAGNOSTIC_ERROR
+                }
+                None if fail_on_difference && report.has_difference() => EXIT_DIAGNOSTIC_ERROR,
                 None => EXIT_OK,
             }
         }

@@ -28,6 +28,7 @@ pub(crate) mod solver;
 pub(crate) mod text;
 pub mod trial;
 mod values;
+pub(crate) mod versions;
 mod weak_tests;
 
 use calls::Callee;

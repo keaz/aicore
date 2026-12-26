@@ -141,7 +141,7 @@ fn run_functions(front: &FrontendOutput, known: &[Trial]) -> (Vec<Diagnostic>, V
             continue;
         };
         let file = files.of_item(index);
-        functions.extend(item.functions().iter().map(|func| (func, file)));
+        functions.extend(item.functions_with_code().iter().map(|func| (func, file)));
     }
     let own = functions.iter().map(|(func, _)| func.symbol);
     let own = own.collect::<BTreeSet<_>>();
@@ -241,7 +241,7 @@ struct Package<'p> {
 }
 
 /// Why nobody runs `func`. `None` for a function that is no code of its own.
-fn reason_to_skip(func: &ir::Function) -> Option<Result<(), String>> {
+pub(crate) fn reason_to_skip(func: &ir::Function) -> Option<Result<(), String>> {
     let is_const = func.is_const || decode_internal_const(&func.name).is_some();
     let is_written = matches!(
         func.default_method,
@@ -378,9 +378,11 @@ impl<'p, 'a> Trials<'p, 'a> {
             let is_certain = !calls.failed.is_empty();
             return Ok((calls, is_certain));
         }
-        let types = self.types_of(func)?;
-        let known = Known::of_function(self.typed_program(), func);
-        let short = self.values_for(func, &types, &known, false)?;
+        let program = self.typed_program();
+        let types = types_of(program, func)?;
+        let known = Known::of_functions(&[(program, func)]);
+        let no_values = |name| format!("`aic check` makes no values of the type `{name}`");
+        let short = values_for(program, &self.known, func, &known, false).map_err(no_values)?;
         let lists = short.iter().map(|it| it.values.clone()).collect::<Vec<_>>();
         let count = lists
             .iter()
@@ -410,7 +412,7 @@ impl<'p, 'a> Trials<'p, 'a> {
         if !self.can_be_certain(&types, &known) {
             return Ok((calls, false));
         }
-        let long = self.values_for(func, &types, &known, true)?;
+        let long = values_for(program, &self.known, func, &known, true).map_err(no_values)?;
         let mut budget = Budget::LONG_VALUES;
         for args in more_choices(&long) {
             if !self.call(func, args, &mut calls, &mut budget) || !all_stop(&calls) {
@@ -419,35 +421,6 @@ impl<'p, 'a> Trials<'p, 'a> {
         }
         let is_certain = all_stop(&calls) && have_one_reason(&calls.failed);
         Ok((calls, is_certain))
-    }
-
-    fn types_of(&self, func: &ir::Function) -> Result<Vec<Type>, String> {
-        let program = self.typed_program();
-        if func.params.iter().any(|param| program.can_drop(param.ty)) {
-            return Err("a parameter has a `drop` method".to_string());
-        }
-        let types = func.params.iter();
-        let types = types.map(|param| program.type_with_id(param.ty, &TypeArgs::new()));
-        Ok(types.collect())
-    }
-
-    fn values_for(
-        &self,
-        func: &ir::Function,
-        types: &[Type],
-        known: &Known,
-        is_long: bool,
-    ) -> Result<Vec<Values>, String> {
-        let values = func.params.iter().zip(types).map(|(param, ty)| {
-            let values = values_of(self.typed_program(), &self.known, ty, known, is_long);
-            values.ok_or_else(|| {
-                let name = self
-                    .typed_program()
-                    .name_with_id(param.ty, &TypeArgs::new());
-                format!("`aic check` makes no values of the type `{name}`")
-            })
-        });
-        values.collect()
     }
 
     /// Calls `func` with `args`. `false` when the function has no more steps.
@@ -595,9 +568,35 @@ impl<'p, 'a> Trials<'p, 'a> {
     }
 }
 
+/// The types of the parameters of `func`, or the reason why no run can have values of them.
+pub(super) fn types_of(program: &TypedProgram, func: &ir::Function) -> Result<Vec<Type>, String> {
+    if func.params.iter().any(|param| program.can_drop(param.ty)) {
+        return Err("a parameter has a `drop` method".to_string());
+    }
+    let types = func.params.iter();
+    let types = types.map(|param| program.type_with_id(param.ty, &TypeArgs::new()));
+    Ok(types.collect())
+}
+
+/// The values for each parameter of `func`. The error is the name of a type without values.
+pub(super) fn values_for<'p>(
+    program: &TypedProgram<'p>,
+    types: &KnownTypes<'p>,
+    func: &ir::Function,
+    known: &Known,
+    is_long: bool,
+) -> Result<Vec<Values>, String> {
+    let values = func.params.iter().map(|param| {
+        let ty = program.type_with_id(param.ty, &TypeArgs::new());
+        let values = values_of(program, types, &ty, known, is_long);
+        values.ok_or_else(|| program.name_with_id(param.ty, &TypeArgs::new()))
+    });
+    values.collect()
+}
+
 /// More calls after the first ones: each value of each parameter, together with one of the
 /// first two values or the last value of the others.
-fn more_choices(values: &[Values]) -> Vec<Vec<Value>> {
+pub(super) fn more_choices(values: &[Values]) -> Vec<Vec<Value>> {
     let nth = |values: &Values, place: usize| {
         let value = values.values.get(place).or(values.values.last());
         value.cloned().unwrap_or(Value::Any)
@@ -658,29 +657,40 @@ fn have_one_reason(failed: &[Failed]) -> bool {
 
 /// `failed` for the JSON output.
 fn tried_call(func: &ir::Function, failed: &Failed) -> TriedCall {
-    let arguments = func.params.iter().zip(&failed.args);
-    let arguments = arguments.map(|(param, value)| TriedValue {
-        name: param.name.clone(),
-        value: shown(value),
-    });
-    let (result, reason) = match &failed.stopped.why {
-        Why::Panic(reason) => (None, reason.to_string()),
+    let result = match &failed.stopped.why {
+        Why::Panic(_) => None,
         Why::Broken(broken) => {
             let is_own = matches!(broken.owner, Owner::Ensures(it) if std::ptr::eq(it, func));
             let result = broken.names.iter().rfind(|(name, _)| name == "result");
-            let result = result.filter(|_| is_own).map(|(_, value)| shown(value));
-            (result, broken_reason(broken))
+            result.filter(|_| is_own).map(|(_, value)| shown(value))
         }
     };
     TriedCall {
         function: shown_text(func.name.clone()),
-        arguments: arguments.collect(),
+        arguments: shown_arguments(func, &failed.args),
         result,
-        reason: Some(shown_text(reason)),
+        reason: Some(reason_of(&failed.stopped)),
     }
 }
 
-fn shown(value: &Value) -> String {
+pub(super) fn shown_arguments(func: &ir::Function, args: &[Value]) -> Vec<TriedValue> {
+    let arguments = func.params.iter().zip(args);
+    let arguments = arguments.map(|(param, value)| TriedValue {
+        name: param.name.clone(),
+        value: shown(value),
+    });
+    arguments.collect()
+}
+
+/// Why the program stops, as it is in a message after "it stops:".
+pub(super) fn reason_of(stopped: &Stopped) -> String {
+    shown_text(match &stopped.why {
+        Why::Panic(reason) => reason.to_string(),
+        Why::Broken(broken) => broken_reason(broken),
+    })
+}
+
+pub(super) fn shown(value: &Value) -> String {
     let text = shown_text(value.text().unwrap_or_else(|| "..".to_string()));
     match text.chars().count() > MAX_TEXT {
         true => {
