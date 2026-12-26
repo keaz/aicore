@@ -1,36 +1,27 @@
-/// The `std.traits` module declares the core traits of the language.
+/// The core traits of the language.
 ///
-/// The operators `==`, `!=`, `<`, `<=`, `>` and `>=` and the interpolation
-/// `f"{x}"` use them. The compiler implements them for the types of the
-/// language and for the collections of `std`. A struct or enum has `Eq` when all
-/// its parts have it, and the other traits when the program implements them.
+/// The operators `==`, `!=`, `<`, `<=`, `>` and `>=` and the interpolation `f"{x}"` use them. The
+/// compiler implements them for the types of the language and for the collections of `std`. A
+/// struct or enum has `Eq` when all its parts have it, and the other traits when the program
+/// implements them.
+///
 /// The page `docs/reference/core-traits.md` lists every rule.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.traits;
-///
 /// struct Version { major: Int, minor: Int }
-///
 /// impl Ord[Version] {
 ///     fn cmp(self: Version, other: Version) -> Ordering {
 ///         (self.major, self.minor).cmp((other.major, other.minor))
 ///     }
 /// }
-///
 /// impl Display[Version] {
 ///     fn display(self: Version) -> String { f"v{self.major}.{self.minor}" }
 /// }
-///
-/// fn main() -> Int effects { io } capabilities { io } {
-///     let old = Version { major: 1, minor: 9 };
-///     let new = Version { major: 1, minor: 10 };
-///     if old < new && old != new {
-///         println_str(f"{old} is older than {new}");
-///     }
-///     0
-/// }
+/// let old = Version { major: 1, minor: 9 };
+/// let new = Version { major: 1, minor: 10 };
+/// assert(old < new && old != new);
+/// assert_eq(f"{old} is older than {new}", "v1.9 is older than v1.10");
 /// ```
 module std.traits;
 
@@ -38,15 +29,12 @@ module std.traits;
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
-/// fn sign(x: Int) -> Int {
-///     match x.cmp(0) {
-///         Less => -1,
-///         Equal => 0,
-///         Greater => 1,
-///     }
-/// }
+/// let sign = match 5.cmp(3) {
+///     Less => -1,
+///     Equal => 0,
+///     Greater => 1,
+/// };
+/// assert_eq(sign, 1);
 /// ```
 #[derive(Ord, Hash, Debug, Clone)]
 enum Ordering {
@@ -58,21 +46,18 @@ enum Ordering {
     Greater,
 }
 
-/// Values that can be compared for equality. `a == b` is `a.eq(b)`, and
-/// `a != b` is its opposite.
+/// Values that can be compared for equality. `a == b` is `a.eq(b)`, and `a != b` is its opposite.
 ///
-/// A struct or enum has `Eq` without an `impl` when every field and payload has
-/// it. An `impl` replaces this comparison, also inside other values.
+/// A struct or enum has `Eq` without an `impl` when every field and payload has it. An `impl`
+/// replaces this comparison, also inside other values.
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// struct Account { id: Int, note: String }
-///
 /// impl Eq[Account] {
 ///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
 /// }
+/// assert(Account { id: 7, note: "new" } == Account { id: 7, note: "old" });
 /// ```
 trait Eq[T] {
     /// True when both values are equal.
@@ -85,15 +70,13 @@ trait Eq[T] {
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// struct Task { priority: Int, name: String }
-///
 /// impl Ord[Task] {
 ///     fn cmp(self: Task, other: Task) -> Ordering {
 ///         (self.priority, self.name).cmp((other.priority, other.name))
 ///     }
 /// }
+/// assert(Task { priority: 1, name: "wash" } < Task { priority: 2, name: "cook" });
 /// ```
 trait Ord[T] {
     /// The place of `self` relative to `other`.
@@ -102,105 +85,95 @@ trait Ord[T] {
 
 /// Values with a hash of 64 bits. Equal values must have equal hashes.
 ///
-/// The built-in hashes depend only on the value. They are the same in every run
-/// and on every platform, and they do not protect against chosen input.
+/// The built-in hashes depend only on the value. They are the same in every run and on every
+/// platform, and they do not protect against chosen input.
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// struct Account { id: Int, note: String }
-///
 /// impl Eq[Account] {
 ///     fn eq(self: Account, other: Account) -> Bool { self.id == other.id }
 /// }
-///
 /// impl Hash[Account] {
 ///     fn hash(self: Account) -> UInt64 { self.id.hash() }
 /// }
+/// let first = Account { id: 7, note: "new" };
+/// let second = Account { id: 7, note: "old" };
+/// assert_eq(first.hash(), second.hash());
 /// ```
 trait Hash[T] {
     /// The hash of the value.
     fn hash(self: T) -> UInt64;
 }
 
-/// Values with a text for the reader of the program's output. The
-/// interpolation `f"{x}"` uses it.
+/// Values with a text for the reader of the program's output. The interpolation `f"{x}"` uses it.
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// struct Money { cents: Int }
-///
 /// impl Display[Money] {
 ///     fn display(self: Money) -> String { f"{self.cents / 100} EUR" }
 /// }
-///
-/// fn label(price: Money) -> String { f"price: {price}" }
+/// assert_eq(f"price: {Money { cents: 500 }}", "price: 5 EUR");
 /// ```
 trait Display[T] {
     /// The text for the reader of the output.
     fn display(self: T) -> String;
 }
 
-/// Values with a text for the author of the program. It shows the structure:
-/// strings have quotes, and a list is `[1, 2]`.
+/// Values with a text for the author of the program. It shows the structure: strings have quotes,
+/// and a list is `[1, 2]`.
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
-/// fn trace(names: Vec[String]) -> String { names.debug() }
+/// import std.vec;
+/// assert_eq(["Ada", "Lin"].debug(), "[\"Ada\", \"Lin\"]");
 /// ```
 trait Debug[T] {
     /// The text that shows the structure.
     fn debug(self: T) -> String;
 }
 
-/// Values that can be given a second owner. `x.clone()` returns a value that is
-/// equal to `x` and independent of it.
+/// Values that can be given a second owner. `x.clone()` returns a value that is equal to `x` and
+/// independent of it.
 ///
-/// Data has it built in. A value with one owner, such as a file handle or a
-/// struct with a `drop` method, has it only when the program implements it.
+/// Data has it built in. A value with one owner, such as a file handle or a struct with a `drop`
+/// method, has it only when the program implements it.
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// fn twice[T: Clone](x: T) -> (T, T) { (x.clone(), x.clone()) }
+/// let (left, right) = twice("tea");
+/// assert_eq(left, right);
 /// ```
 trait Clone[T] {
     /// A value of its own that is equal to `self`.
     fn clone(self: T) -> T;
 }
 
-/// Errors of the type `E` that convert to a `Target`. The operator `?` uses it when
-/// a function returns another error type than the value has.
+/// Errors of the type `E` that convert to a `Target`. The operator `?` uses it when a function
+/// returns another error type than the value has.
 ///
-/// `x?` then runs `into_error` on the error and returns the result as the error of
-/// the function. This is one step: `?` never combines two conversions. The `impl`
-/// must have a struct or enum of the program as `E` or as `Target` (`E1365`).
+/// `x?` then runs `into_error` on the error and returns the result as the error of the function.
+/// This is one step: `?` never combines two conversions. The `impl` must have a struct or enum of
+/// the program as `E` or as `Target` (`E1365`).
 ///
 /// ## Example
 /// ```aic
-/// import std.traits;
-///
 /// enum ParseError { Empty, TooLong(Int) }
 /// enum AppError { Input(ParseError), Offline }
-///
 /// impl IntoError[ParseError, AppError] {
 ///     fn into_error(self: ParseError) -> AppError { Input(self) }
 /// }
-///
 /// fn parse(text: String) -> Result[Int, ParseError] {
 ///     if text == "" { Err(Empty) } else { Ok(1) }
 /// }
-///
 /// fn load(text: String) -> Result[Int, AppError] {
 ///     let count = parse(text)?;
 ///     Ok(count + 1)
 /// }
+/// assert(load("tea") == Ok(2));
+/// assert(load("") == Err(Input(Empty)));
 /// ```
 trait IntoError[E, Target] {
     /// The error that the caller gets in place of `self`.

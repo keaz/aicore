@@ -1,9 +1,10 @@
-/// The `std.testing` module provides assertions for tests: `assert`,
-/// `assert_eq`, `assert_ne`, their `_msg` forms with a message, and `fail`.
+/// Assertions for tests: `assert`, `assert_eq`, `assert_ne`, their `_msg` forms with a message, and
+/// `fail`.
 ///
-/// A failed assertion panics (effect `panic`) with a structured report. The
-/// first line names the assertion; each further line is `  <field>: <value>`:
+/// A failed assertion panics (effect `panic`) with a structured report. The first line names the
+/// assertion; each further line is `  <field>: <value>`:
 ///
+/// ## Example
 /// ```text
 /// assertion failed: assert_eq
 ///   left: 3
@@ -11,25 +12,20 @@
 ///   message: totals differ
 /// ```
 ///
-/// `left` and `right` are present for `assert_eq` and `assert_ne`; `message`
-/// is present when a non-empty message was given. Strings are shown in double
-/// quotes and characters in single quotes, with `\`, `"`, `'`, newline,
-/// carriage return and tab escaped, so every field stays on one line.
+/// `left` and `right` are present for `assert_eq` and `assert_ne`; `message` is present when a
+/// non-empty message was given. Strings are shown in double quotes and characters in single quotes,
+/// with `\`, `"`, `'`, newline, carriage return and tab escaped, so every field stays on one line.
 ///
-/// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char`
-/// and `String`. Compare other values with `assert(left == right)`.
+/// `assert_eq` and `assert_ne` take the integer and float types, `Bool`, `Char` and `String`.
+/// Compare other values with `assert(left == right)`.
 ///
-/// `Arbitrary` makes the values for functions with `#[property]`, which `aic test`
-/// runs many times. A `Gen` makes the choices for them.
-///
-/// ## Example
+/// `Arbitrary` makes the values for functions with `#[property]`, which `aic test` runs many times.
+/// A `Gen` makes the choices for them.
 /// ```aic
-/// import std.testing;
-///
-/// fn check_order(count: Int, name: String) -> () effects { panic } {
-///     assert_eq(count, 3);
-///     assert_ne_msg(name, "", "an order needs a name");
-/// }
+/// import std.string;
+/// let name = string.to_upper("ada");
+/// assert_eq(name, "ADA");
+/// assert_ne_msg(name, "", "a user needs a name");
 /// ```
 module std.testing;
 
@@ -170,17 +166,27 @@ impl AssertValue[String] {
     }
 }
 
-/// Escape `\`, newline, carriage return and tab so a value fits on one
-/// report line. Quotes are escaped by the `String` and `Char` printers.
+/// The text with `\`, the end of a line, a carriage return and a tab as two characters each, so
+/// that it fits on one line of a report.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(testing.escape_text("a\tb"), "a\\tb");
+/// ```
 fn escape_text(text: String) -> String {
     let slashes = string.replace(text, "\\", "\\\\");
     let newlines = string.replace(string.replace(slashes, "\n", "\\n"), "\r", "\\r");
     string.replace(newlines, "\t", "\\t")
 }
 
-/// The report of a failed assertion, as printed by the assertions:
-/// `assertion failed: <assertion>`, then `  left: ..` and `  right: ..` when
-/// `has_values`, then `  message: ..` when `message` is not empty.
+/// The report of a failed assertion: `assertion failed: <assertion>`, then `  left: ..` and `
+/// right: ..` when `has_values`, then `  message: ..` when `message` is not empty.
+///
+/// ## Example
+/// ```aic
+/// let report = testing.assertion_report("in_order", true, "3", "2", "");
+/// assert_eq(report, "assertion failed: in_order\n  left: 3\n  right: 2");
+/// ```
 fn assertion_report(assertion: String, has_values: Bool, left: String, right: String, message: String) -> String {
     let head = f"assertion failed: {assertion}";
     let values = if has_values {
@@ -197,68 +203,117 @@ fn assertion_report(assertion: String, has_values: Bool, left: String, right: St
     head + values + note
 }
 
-/// Panic with a structured report unless `condition` is true.
+/// Panics with a report when `condition` is false. The report does not show the values, so for two
+/// numbers or texts use `assert_eq`.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// assert([1, 2] == [1, 2]);
+/// ```
 fn assert(condition: Bool) -> () effects { panic } {
     if !condition {
         panic(assertion_report("assert", false, "", "", ""));
     }
 }
 
-/// Like `assert`, with `message` in the report.
+/// The same as `assert`, with `message` in the report.
+///
+/// ## Example
+/// ```aic
+/// let age = 36;
+/// assert_msg(age >= 18, f"{age} is too young");
+/// ```
 fn assert_msg(condition: Bool, message: String) -> () effects { panic } {
     if !condition {
         panic(assertion_report("assert", false, "", "", message));
     }
 }
 
-/// Panic with a report showing both values unless `left == right`.
+/// Panics when the values differ, with both of them in the report. Two `NaN` differ.
+///
+/// ## Example
+/// ```aic
+/// import std.string;
+/// assert_eq(string.to_upper("tea"), "TEA");
+/// ```
 fn assert_eq[T: AssertValue](left: T, right: T) -> () effects { panic } {
     if left != right {
         panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), ""));
     }
 }
 
-/// Like `assert_eq`, with `message` in the report.
+/// The same as `assert_eq`, with `message` in the report.
+///
+/// ## Example
+/// ```aic
+/// import std.string;
+/// assert_eq_msg(string.trim(" tea "), "tea", "spaces around the word");
+/// ```
 fn assert_eq_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
     if left != right {
         panic(assertion_report("assert_eq", true, left.assert_text(), right.assert_text(), message));
     }
 }
 
-/// Panic with a report showing both values when `left == right`.
+/// Panics when the values are equal, with both of them in the report.
+///
+/// ## Example
+/// ```aic
+/// import std.string;
+/// assert_ne(string.to_upper("tea"), "tea");
+/// ```
 fn assert_ne[T: AssertValue](left: T, right: T) -> () effects { panic } {
     if left == right {
         panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), ""));
     }
 }
 
-/// Like `assert_ne`, with `message` in the report.
+/// The same as `assert_ne`, with `message` in the report.
+///
+/// ## Example
+/// ```aic
+/// let user = "ada";
+/// assert_ne_msg(user, "", "a user needs a name");
+/// ```
 fn assert_ne_msg[T: AssertValue](left: T, right: T, message: String) -> () effects { panic } {
     if left == right {
         panic(assertion_report("assert_ne", true, left.assert_text(), right.assert_text(), message));
     }
 }
 
-/// Fail unconditionally, for a branch a test must not reach.
+/// Always panics, for a branch that a test must not reach.
+///
+/// ## Example
+/// ```aic
+/// import std.string;
+/// match string.parse_int("42") {
+///     Ok(number) => assert_eq(number, 42),
+///     Err(_) => fail("42 is a number"),
+/// }
+/// ```
 fn fail(message: String) -> () effects { panic } {
     panic(assertion_report("fail", false, "", "", message));
 }
 
-/// Makes the values of a type for property tests: `aic test` gives them to the functions
-/// with `#[property]`. Numbers, `Bool`, `Char`, `String`, `()`, tuples, `Option`, `Result`,
-/// `Vec` and `Box` have it. `#[derive(Arbitrary)]` gives it to a struct or an enum. Write
-/// an `impl` for a type that allows only some values.
+/// Makes the values of a type for property tests: `aic test` gives them to the functions with
+/// `#[property]`.
 ///
+/// Numbers, `Bool`, `Char`, `String`, `()`, tuples, `Option`, `Result`, `Vec` and `Box` have it.
+/// `#[derive(Arbitrary)]` gives it to a struct or an enum. Write an `impl` for a type that allows
+/// only some values.
+///
+/// ## Example
 /// ```aic
-/// import std.testing;
-///
 /// struct Percent { value: Int } invariant value >= 0 && value <= 100
-///
 /// impl Arbitrary[Percent] {
 ///     fn arbitrary(gen: RefMut[Gen]) -> Percent {
 ///         Percent { value: gen.int_in(0, 100) }
 ///     }
 /// }
+/// let mut gen = testing.seeded_gen(7);
+/// let percent = Percent::arbitrary(&mut gen);
+/// assert(percent.value <= 100);
 /// ```
 trait Arbitrary[T] {
     /// A value that the choices of `gen` decide.
@@ -281,25 +336,58 @@ struct Gen {
 }
 
 impl Gen {
-    /// A number from `low` to `high`, with both ends. The simplest one is the nearest to 0.
+    /// A number from `low` to `high`, with both ends. The simplest one is the nearest to 0. The
+    /// ends come more often than other numbers, because most faults are there.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let mut gen = testing.seeded_gen(7);
+    /// let die = gen.int_in(1, 6);
+    /// assert(die >= 1 && die <= 6);
+    /// ```
     fn int_in(&mut self, low: Int, high: Int) -> Int requires low <= high {
         aic_gen_int_in(&mut self, low, high)
     }
 
     /// `false` or `true`. `false` is the simpler one.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let mut gen = testing.seeded_gen(7);
+    /// let name = if gen.bool() { "Ada" } else { "" };
+    /// println_str(name);
+    /// ```
     fn bool(&mut self) -> Bool {
         aic_arbitrary_bool(&mut self)
     }
 
-    /// A number from 0 to `count - 1`, to choose one of `count` ways. The way 0 should be
-    /// the simplest one. For a recursive type it has to be one that ends, because a value
-    /// with very many parts gets only zeros at last.
+    /// A number from 0 to `count - 1`, to choose one of `count` ways. The way 0 should be the
+    /// simplest one. For a recursive type it has to be one that ends, because a value with very
+    /// many parts gets only zeros at last.
+    ///
+    /// ## Example
+    /// ```aic
+    /// let mut gen = testing.seeded_gen(7);
+    /// let color = match gen.pick(3) {
+    ///     0 => "red",
+    ///     1 => "green",
+    ///     _ => "blue",
+    /// };
+    /// assert_ne(color, "");
+    /// ```
     fn pick(&mut self, count: Int) -> Int requires count > 0 {
         aic_gen_pick(&mut self, count)
     }
 }
 
 /// A `Gen` for code that runs without `aic test`. The same seed gives the same values.
+///
+/// ## Example
+/// ```aic
+/// let mut first = testing.seeded_gen(7);
+/// let mut second = testing.seeded_gen(7);
+/// assert_eq(first.int_in(0, 1000), second.int_in(0, 1000));
+/// ```
 fn seeded_gen(seed: UInt64) -> Gen {
     Gen { seed: seed, given: vec.new_vec(), is_given: false, choices: vec.new_vec(), depth: 0 }
 }
@@ -310,11 +398,10 @@ fn aic_arbitrary_value[T](gen: RefMut[Gen]) -> T {
     aic_arbitrary_intrinsic(gen, marker)
 }
 
-/// Makes a value of the type `T`. Only `aic_arbitrary_value` calls it.
+/// The runtime part of `aic_arbitrary_value`.
 intrinsic fn aic_arbitrary_intrinsic[T](gen: RefMut[Gen], marker: Option[T]) -> T;
 
-/// The text of the trait `Debug` for `value`, or `<Type>` when its type has none. The
-/// compiler looks for the trait of `T`.
+/// The runtime part of `property_value` and `test_result`.
 intrinsic fn aic_debug_text_intrinsic[T](value: T) -> String;
 
 /// The next random number of `gen`: SplitMix64, which is quick and has no bad seeds.
@@ -728,6 +815,13 @@ fn aic_arbitrary_step(gen: RefMut[Gen], step: Int) -> () {
 
 /// The `Gen` that `source` describes: `seed 7`, or the choices of an earlier run with spaces
 /// between them, `3 0 17`. `aic test` starts each run of a property with it.
+///
+/// ## Example
+/// ```aic
+/// let mut gen = testing.gen_from_text("3 0 17");
+/// assert_eq(gen.pick(10), 3);
+/// assert_eq(gen.pick(10), 0);
+/// ```
 fn gen_from_text(source: String) -> Gen {
     let mut gen = seeded_gen(0u64);
     let mut numbers: Vec[UInt64] = vec.new_vec();
@@ -749,7 +843,13 @@ fn gen_from_text(source: String) -> Gen {
     gen
 }
 
-/// Shows the choices of `gen` to `aic test`, which looks for simpler ones after a failure.
+/// Shows the choices of `gen` to `aic test`, which looks for simpler ones after a failure. The
+/// compiler calls it: a test does not need it.
+///
+/// ## Example
+/// ```aic
+/// fn show(gen: Ref[Gen]) -> () effects { io } capabilities { io } { testing.property_choices(gen) }
+/// ```
 fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
     let mut choices = "";
     for i in 0..gen.choices.len() {
@@ -759,14 +859,25 @@ fn property_choices(gen: Ref[Gen]) -> () effects { io } capabilities { io } {
 }
 
 /// Shows an argument of a property to `aic test`: its `debug()` text, or `<Type>` for a type
-/// without `Debug`. The size of the text in bytes comes first, so that it can have any
-/// characters.
+/// without `Debug`. The size of the text in bytes comes first, so that it can have any characters.
+/// The compiler calls it: a test does not need it.
+///
+/// ## Example
+/// ```aic
+/// fn show(count: Int) -> () effects { io } capabilities { io } { testing.property_value(count) }
+/// ```
 fn property_value[T](value: T) -> () effects { io } capabilities { io } {
     let text = aic_debug_text_intrinsic(value);
     aic_test_report_intrinsic(f"aic-property\n{string.byte_length(text)}\n{text}\n");
 }
 
 /// Fails when a test function returned an `Err`. `aic test` calls it with the result.
+///
+/// ## Example
+/// ```aic
+/// let done: Result[Int, String] = Ok(1);
+/// testing.test_result(done);
+/// ```
 fn test_result[T, E](result: Result[T, E]) -> () effects { panic } {
     match result {
         Ok(_) => (),
@@ -774,5 +885,5 @@ fn test_result[T, E](result: Result[T, E]) -> () effects { panic } {
     }
 }
 
-/// Writes `text` to the standard output, also when `aic test` hides the output of the test.
+/// The runtime part of `property_choices` and `property_value`.
 intrinsic fn aic_test_report_intrinsic(text: String) -> () effects { io };

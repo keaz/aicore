@@ -1,74 +1,95 @@
-/// The `std.numeric` module provides runtime-backed big-number APIs.
+/// Whole numbers of any size, and decimal numbers without a rounding error.
+///
+/// `BigInt` and `BigUInt` have as many digits as the memory allows. A `Decimal` has as many digits
+/// as it needs, also after the point, so `0.1 + 0.2` is exactly `0.3`: use it for money. The
+/// functions work with the digits, so they are much slower than those of `Int` and `Float`.
+///
+/// The types have no `==` and no `<`. To see whether two numbers are equal, compare their texts.
+/// Each number that a function of this module returns has only one text: `1.50` becomes `1.5`.
+///
+/// An error is a text for people, such as `invalid decimal: malformed`.
 ///
 /// ## Example
 /// ```aic
-/// import std.numeric;
+/// let Ok(price) = numeric.parse_decimal("19.90") else { panic("no number") };
+/// let Ok(total) = numeric.decimal_mul(price, numeric.decimal_from_int(3)) else { panic("no number") };
+/// assert_eq(numeric.decimal_to_string(total), "59.7");
 /// ```
 module std.numeric;
 
 import std.string;
 
-/// `BigInt` stores a canonical decimal string for signed arbitrary-precision integers.
+/// A whole number of any size. `parse_big_int` and `big_int_from_int` make one. Do not write
+/// `value` yourself: the functions expect a text that they made.
 struct BigInt {
     value: String,
 }
 
-/// `BigUInt` stores a canonical decimal string for unsigned arbitrary-precision integers.
+/// A whole number of any size that is not negative. `parse_big_uint` makes one. Do not write
+/// `value` yourself: the functions expect a text that they made.
 struct BigUInt {
     value: String,
 }
 
-/// `Decimal` stores a canonical decimal string for fixed-point decimal arithmetic.
+/// A decimal number of any size. `parse_decimal` and `decimal_from_int` make one. Do not write
+/// `value` yourself: the functions expect a text that they made.
 struct Decimal {
     value: String,
 }
 
-/// Runtime bridge for signed bigint parsing.
+/// The runtime part of `parse_big_int`.
 intrinsic fn aic_numeric_bigint_parse_intrinsic(text: String) -> Result[String, String];
 
-/// Runtime bridge for signed bigint addition.
+/// The runtime part of `big_int_add`.
 intrinsic fn aic_numeric_bigint_add_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for signed bigint subtraction.
+/// The runtime part of `big_int_sub`.
 intrinsic fn aic_numeric_bigint_sub_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for signed bigint multiplication.
+/// The runtime part of `big_int_mul`.
 intrinsic fn aic_numeric_bigint_mul_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for signed bigint division.
+/// The runtime part of `big_int_div`.
 intrinsic fn aic_numeric_bigint_div_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for unsigned biguint parsing.
+/// The runtime part of `parse_big_uint`.
 intrinsic fn aic_numeric_biguint_parse_intrinsic(text: String) -> Result[String, String];
 
-/// Runtime bridge for unsigned biguint addition.
+/// The runtime part of `big_uint_add`.
 intrinsic fn aic_numeric_biguint_add_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for unsigned biguint subtraction.
+/// The runtime part of `big_uint_sub`.
 intrinsic fn aic_numeric_biguint_sub_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for unsigned biguint multiplication.
+/// The runtime part of `big_uint_mul`.
 intrinsic fn aic_numeric_biguint_mul_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for unsigned biguint division.
+/// The runtime part of `big_uint_div`.
 intrinsic fn aic_numeric_biguint_div_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for decimal parsing.
+/// The runtime part of `parse_decimal`.
 intrinsic fn aic_numeric_decimal_parse_intrinsic(text: String) -> Result[String, String];
 
-/// Runtime bridge for decimal addition.
+/// The runtime part of `decimal_add`.
 intrinsic fn aic_numeric_decimal_add_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for decimal subtraction.
+/// The runtime part of `decimal_sub`.
 intrinsic fn aic_numeric_decimal_sub_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for decimal multiplication.
+/// The runtime part of `decimal_mul`.
 intrinsic fn aic_numeric_decimal_mul_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Runtime bridge for decimal division.
+/// The runtime part of `decimal_div`.
 intrinsic fn aic_numeric_decimal_div_intrinsic(lhs: String, rhs: String) -> Result[String, String];
 
-/// Convert `Result[String, String]` into `Result[BigInt, String]`.
+/// The text of a result as a `BigInt`. The functions of this module call it for the results of the
+/// runtime. It does not check the text: use `parse_big_int`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.map_big_int_result(Ok("42")) else { panic("no number") };
+/// assert_eq(numeric.big_int_to_string(number), "42");
+/// ```
 fn map_big_int_result(raw: Result[String, String]) -> Result[BigInt, String] {
     match raw {
         Ok(value) => Ok(BigInt { value: value }),
@@ -76,7 +97,14 @@ fn map_big_int_result(raw: Result[String, String]) -> Result[BigInt, String] {
     }
 }
 
-/// Convert `Result[String, String]` into `Result[BigUInt, String]`.
+/// The text of a result as a `BigUInt`. The functions of this module call it for the results of the
+/// runtime. It does not check the text: use `parse_big_uint`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.map_big_uint_result(Ok("42")) else { panic("no number") };
+/// assert_eq(numeric.big_uint_to_string(number), "42");
+/// ```
 fn map_big_uint_result(raw: Result[String, String]) -> Result[BigUInt, String] {
     match raw {
         Ok(value) => Ok(BigUInt { value: value }),
@@ -84,7 +112,14 @@ fn map_big_uint_result(raw: Result[String, String]) -> Result[BigUInt, String] {
     }
 }
 
-/// Convert `Result[String, String]` into `Result[Decimal, String]`.
+/// The text of a result as a `Decimal`. The functions of this module call it for the results of the
+/// runtime. It does not check the text: use `parse_decimal`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.map_decimal_result(Ok("42")) else { panic("no number") };
+/// assert_eq(numeric.decimal_to_string(number), "42");
+/// ```
 fn map_decimal_result(raw: Result[String, String]) -> Result[Decimal, String] {
     match raw {
         Ok(value) => Ok(Decimal { value: value }),
@@ -92,106 +127,258 @@ fn map_decimal_result(raw: Result[String, String]) -> Result[Decimal, String] {
     }
 }
 
-/// Parse a signed big integer string.
+/// The number in the text: digits, with a `+` or `-` before them when needed. White space around it
+/// does not count. All other texts are an error, also `1_000` and `1e3`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_big_int("-123456789012345678901234567890") else { panic("no number") };
+/// assert_eq(numeric.big_int_to_string(number), "-123456789012345678901234567890");
+/// assert(numeric.parse_big_int("1.5").is_err());
+/// ```
 fn parse_big_int(text: String) -> Result[BigInt, String] {
     map_big_int_result(aic_numeric_bigint_parse_intrinsic(text))
 }
 
-/// Build a `BigInt` from a platform `Int`.
+/// `value` as a `BigInt`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(numeric.big_int_to_string(numeric.big_int_from_int(-7)), "-7");
+/// ```
 fn big_int_from_int(value: Int) -> BigInt {
     BigInt {
         value: string.int_to_string(value),
     }
 }
 
-/// Convert a `BigInt` to its canonical decimal string.
+/// The number as a text, with a `-` when it is negative and without zeros before the first digit.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_big_int(" +007 ") else { panic("no number") };
+/// assert_eq(numeric.big_int_to_string(number), "7");
+/// ```
 fn big_int_to_string(value: BigInt) -> String {
     value.value
 }
 
-/// Add two `BigInt` values.
+/// The sum of the two numbers. It always fits.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
+/// let Ok(result) = numeric.big_int_add(left, numeric.big_int_from_int(1)) else { panic("no result") };
+/// assert_eq(numeric.big_int_to_string(result), "100000000000000000000");
+/// ```
 fn big_int_add(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
     map_big_int_result(aic_numeric_bigint_add_intrinsic(lhs.value, rhs.value))
 }
 
-/// Subtract two `BigInt` values.
+/// `lhs` minus `rhs`. It always fits.
+///
+/// ## Example
+/// ```aic
+/// let Ok(result) = numeric.big_int_sub(numeric.big_int_from_int(5), numeric.big_int_from_int(8)) else { panic("no result") };
+/// assert_eq(numeric.big_int_to_string(result), "-3");
+/// ```
 fn big_int_sub(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
     map_big_int_result(aic_numeric_bigint_sub_intrinsic(lhs.value, rhs.value))
 }
 
-/// Multiply two `BigInt` values.
+/// The product of the two numbers. It always fits. The time grows with the product of the numbers
+/// of digits.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
+/// let Ok(right) = numeric.parse_big_int("99999999999999999999") else { panic("no number") };
+/// let Ok(result) = numeric.big_int_mul(left, right) else { panic("no result") };
+/// assert_eq(numeric.big_int_to_string(result), "9999999999999999999800000000000000000001");
+/// ```
 fn big_int_mul(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
     map_big_int_result(aic_numeric_bigint_mul_intrinsic(lhs.value, rhs.value))
 }
 
-/// Divide two `BigInt` values.
+/// `lhs` divided by `rhs`, without the part after the point, as `/` of `Int`: -7 divided by 2 is
+/// -3. An error when `rhs` is 0.
+///
+/// ## Example
+/// ```aic
+/// let Ok(result) = numeric.big_int_div(numeric.big_int_from_int(-7), numeric.big_int_from_int(2)) else { panic("no result") };
+/// assert_eq(numeric.big_int_to_string(result), "-3");
+/// assert(numeric.big_int_div(numeric.big_int_from_int(7), numeric.big_int_from_int(0)).is_err());
+/// ```
 fn big_int_div(lhs: BigInt, rhs: BigInt) -> Result[BigInt, String] {
     map_big_int_result(aic_numeric_bigint_div_intrinsic(lhs.value, rhs.value))
 }
 
-/// Parse an unsigned big integer string.
+/// The number in the text: digits, with a `+` before them when needed. White space around it does
+/// not count. All other texts are an error, also one with a `-`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_big_uint("123456789012345678901234567890") else { panic("no number") };
+/// assert_eq(numeric.big_uint_to_string(number), "123456789012345678901234567890");
+/// assert(numeric.parse_big_uint("-1").is_err());
+/// ```
 fn parse_big_uint(text: String) -> Result[BigUInt, String] {
     map_big_uint_result(aic_numeric_biguint_parse_intrinsic(text))
 }
 
-/// Convert a `BigUInt` to its canonical decimal string.
+/// The number as a text, without zeros before the first digit.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_big_uint("007") else { panic("no number") };
+/// assert_eq(numeric.big_uint_to_string(number), "7");
+/// ```
 fn big_uint_to_string(value: BigUInt) -> String {
     value.value
 }
 
-/// Add two `BigUInt` values.
+/// The sum of the two numbers. It always fits.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_uint("99999999999999999999") else { panic("no number") };
+/// let Ok(right) = numeric.parse_big_uint("1") else { panic("no number") };
+/// let Ok(result) = numeric.big_uint_add(left, right) else { panic("no result") };
+/// assert_eq(numeric.big_uint_to_string(result), "100000000000000000000");
+/// ```
 fn big_uint_add(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
     map_big_uint_result(aic_numeric_biguint_add_intrinsic(lhs.value, rhs.value))
 }
 
-/// Subtract two `BigUInt` values.
+/// `lhs` minus `rhs`. An error when `rhs` is larger, because the result cannot be negative.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_uint("8") else { panic("no number") };
+/// let Ok(right) = numeric.parse_big_uint("5") else { panic("no number") };
+/// let Ok(result) = numeric.big_uint_sub(left, right) else { panic("no result") };
+/// assert_eq(numeric.big_uint_to_string(result), "3");
+/// assert(numeric.big_uint_sub(right, left).is_err());
+/// ```
 fn big_uint_sub(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
     map_big_uint_result(aic_numeric_biguint_sub_intrinsic(lhs.value, rhs.value))
 }
 
-/// Multiply two `BigUInt` values.
+/// The product of the two numbers. It always fits. The time grows with the product of the numbers
+/// of digits.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_uint("99999999999999999999") else { panic("no number") };
+/// let Ok(right) = numeric.parse_big_uint("2") else { panic("no number") };
+/// let Ok(result) = numeric.big_uint_mul(left, right) else { panic("no result") };
+/// assert_eq(numeric.big_uint_to_string(result), "199999999999999999998");
+/// ```
 fn big_uint_mul(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
     map_big_uint_result(aic_numeric_biguint_mul_intrinsic(lhs.value, rhs.value))
 }
 
-/// Divide two `BigUInt` values.
+/// `lhs` divided by `rhs`, without the part after the point. An error when `rhs` is 0.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_big_uint("7") else { panic("no number") };
+/// let Ok(right) = numeric.parse_big_uint("2") else { panic("no number") };
+/// let Ok(result) = numeric.big_uint_div(left, right) else { panic("no result") };
+/// assert_eq(numeric.big_uint_to_string(result), "3");
+/// ```
 fn big_uint_div(lhs: BigUInt, rhs: BigUInt) -> Result[BigUInt, String] {
     map_big_uint_result(aic_numeric_biguint_div_intrinsic(lhs.value, rhs.value))
 }
 
-/// Parse a decimal string.
+/// The number in the text: digits, with a `.` between them and a `+` or `-` before them when
+/// needed. White space around it does not count. All other texts are an error, also `1e3` and
+/// `1,5`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_decimal("1.50") else { panic("no number") };
+/// assert_eq(numeric.decimal_to_string(number), "1.5");
+/// assert(numeric.parse_decimal("1,5").is_err());
+/// ```
 fn parse_decimal(text: String) -> Result[Decimal, String] {
     map_decimal_result(aic_numeric_decimal_parse_intrinsic(text))
 }
 
-/// Build a `Decimal` from a platform `Int`.
+/// `value` as a `Decimal`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(numeric.decimal_to_string(numeric.decimal_from_int(-7)), "-7");
+/// ```
 fn decimal_from_int(value: Int) -> Decimal {
     Decimal {
         value: string.int_to_string(value),
     }
 }
 
-/// Convert a `Decimal` to its canonical decimal string.
+/// The number as a text, without zeros at the end of the part after the point. For an amount of
+/// money, add the zeros that you need.
+///
+/// ## Example
+/// ```aic
+/// let Ok(number) = numeric.parse_decimal("007.10") else { panic("no number") };
+/// assert_eq(numeric.decimal_to_string(number), "7.1");
+/// ```
 fn decimal_to_string(value: Decimal) -> String {
     value.value
 }
 
-/// Add two `Decimal` values.
+/// The exact sum of the two numbers.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_decimal("0.1") else { panic("no number") };
+/// let Ok(right) = numeric.parse_decimal("0.2") else { panic("no number") };
+/// let Ok(result) = numeric.decimal_add(left, right) else { panic("no result") };
+/// assert_eq(numeric.decimal_to_string(result), "0.3");
+/// ```
 fn decimal_add(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
     map_decimal_result(aic_numeric_decimal_add_intrinsic(lhs.value, rhs.value))
 }
 
-/// Subtract two `Decimal` values.
+/// The exact value of `lhs` minus `rhs`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_decimal("1") else { panic("no number") };
+/// let Ok(right) = numeric.parse_decimal("0.9") else { panic("no number") };
+/// let Ok(result) = numeric.decimal_sub(left, right) else { panic("no result") };
+/// assert_eq(numeric.decimal_to_string(result), "0.1");
+/// ```
 fn decimal_sub(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
     map_decimal_result(aic_numeric_decimal_sub_intrinsic(lhs.value, rhs.value))
 }
 
-/// Multiply two `Decimal` values.
+/// The exact product of the two numbers. It has as many digits after the point as both have
+/// together, so round after many of them.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_decimal("1.25") else { panic("no number") };
+/// let Ok(right) = numeric.parse_decimal("0.5") else { panic("no number") };
+/// let Ok(result) = numeric.decimal_mul(left, right) else { panic("no result") };
+/// assert_eq(numeric.decimal_to_string(result), "0.625");
+/// ```
 fn decimal_mul(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
     map_decimal_result(aic_numeric_decimal_mul_intrinsic(lhs.value, rhs.value))
 }
 
-/// Divide two `Decimal` values.
+/// `lhs` divided by `rhs`, with at most 18 digits after the point. The digits after them are cut
+/// and not rounded, so a very small result is 0. An error when `rhs` is 0.
+///
+/// ## Example
+/// ```aic
+/// let Ok(left) = numeric.parse_decimal("2") else { panic("no number") };
+/// let Ok(right) = numeric.parse_decimal("3") else { panic("no number") };
+/// let Ok(result) = numeric.decimal_div(left, right) else { panic("no result") };
+/// assert_eq(numeric.decimal_to_string(result), "0.666666666666666666");
+/// ```
 fn decimal_div(lhs: Decimal, rhs: Decimal) -> Result[Decimal, String] {
     map_decimal_result(aic_numeric_decimal_div_intrinsic(lhs.value, rhs.value))
 }

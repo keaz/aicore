@@ -155,11 +155,13 @@ fn read_docs(source: &str, traits: &BTreeSet<String>) -> ModuleDocs {
         };
         if let Some(item) = item {
             match example_in(&comment) {
-                Some((setting, body)) if !body.is_empty() || !setting.declarations.is_empty() => docs.examples.push(Example {
-                    item,
-                    setting,
-                    body,
-                }),
+                Some((setting, body)) if !body.is_empty() || !setting.declarations.is_empty() => {
+                    docs.examples.push(Example {
+                        item,
+                        setting,
+                        body,
+                    })
+                }
                 // Only the compiler and `std` can call a function with this name (`E2102`).
                 _ if item.starts_with("fn aic_") => {}
                 _ if item.starts_with("fn ") => docs.without_example.push(item),
@@ -291,6 +293,7 @@ finished_modules! {
     map
     math
     net
+    numeric
     option
     panic
     path
@@ -302,13 +305,12 @@ finished_modules! {
     set
     signal
     string
+    testing
     time
     tls
+    traits
     vec
 }
-
-/// Modules with real comments, but not yet with an example for each function.
-const EXAMPLES_MISSING: &[&str] = &["numeric", "testing", "traits"];
 
 #[test]
 fn each_module_has_its_examples_tested_or_is_recorded_as_not_finished() {
@@ -320,7 +322,6 @@ fn each_module_has_its_examples_tested_or_is_recorded_as_not_finished() {
         .map(|file| file.expect("a file").path())
         .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
         .filter(|module| !recorded.contains_key(module))
-        .filter(|module| !EXAMPLES_MISSING.contains(&module.as_str()))
         .collect();
     modules.sort();
     let finished: Vec<&str> = FINISHED.iter().map(|name| module_name(name)).collect();
