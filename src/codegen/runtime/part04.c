@@ -7053,52 +7053,6 @@ static int64_t aic_rt_json_parse_value(
     int depth
 );
 
-static int64_t aic_rt_json_parse_string_token(const char* text, size_t len, size_t* pos) {
-    if (*pos >= len || text[*pos] != '"') {
-        return 1;
-    }
-    *pos += 1;
-    while (*pos < len) {
-        char ch = text[*pos];
-        *pos += 1;
-        if (ch == '"') {
-            return 0;
-        }
-        if ((unsigned char)ch < 0x20) {
-            return 1;
-        }
-        if (ch == '\\') {
-            if (*pos >= len) {
-                return 1;
-            }
-            char esc = text[*pos];
-            *pos += 1;
-            switch (esc) {
-                case '"':
-                case '\\':
-                case '/':
-                case 'b':
-                case 'f':
-                case 'n':
-                case 'r':
-                case 't':
-                    break;
-                case 'u':
-                    for (int i = 0; i < 4; ++i) {
-                        if (*pos >= len || aic_rt_json_hex_value(text[*pos]) < 0) {
-                            return 1;
-                        }
-                        *pos += 1;
-                    }
-                    break;
-                default:
-                    return 1;
-            }
-        }
-    }
-    return 1;
-}
-
 static int64_t aic_rt_json_parse_number_token(const char* text, size_t len, size_t* pos) {
     size_t i = *pos;
     if (i < len && text[i] == '-') {

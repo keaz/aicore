@@ -2979,15 +2979,20 @@ static int aic_rt_sandbox_allow_time(void) {
     return aic_rt_sandbox_flag_enabled("AIC_SANDBOX_ALLOW_TIME", 1);
 }
 
+static void aic_rt_log_write_json_escaped(FILE* out, const char* ptr, size_t len);
+
 static int64_t aic_rt_sandbox_violation(const char* domain, const char* operation, int64_t error_code) {
     if (aic_rt_sandbox_flag_enabled("AIC_SANDBOX_DIAGNOSTIC_JSON", 0)) {
         char* profile = aic_rt_env_copy_or("AIC_SANDBOX_PROFILE", "unknown");
         char* trace_id = aic_rt_env_copy_or("AIC_TRACE_ID", "unknown");
+        /* The two names come from the environment, so they can contain any character. */
+        fputs("{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"", stderr);
+        aic_rt_log_write_json_escaped(stderr, trace_id, strlen(trace_id));
+        fputs("\",\"profile\":\"", stderr);
+        aic_rt_log_write_json_escaped(stderr, profile, strlen(profile));
         fprintf(
             stderr,
-            "{\"code\":\"sandbox_policy_violation\",\"trace_id\":\"%s\",\"profile\":\"%s\",\"domain\":\"%s\",\"operation\":\"%s\"}\n",
-            trace_id,
-            profile,
+            "\",\"domain\":\"%s\",\"operation\":\"%s\"}\n",
             domain == NULL ? "" : domain,
             operation == NULL ? "" : operation
         );
@@ -4645,8 +4650,6 @@ void aic_rt_vec_retain(const unsigned char* ptr, int64_t cap, int64_t elem_size)
     aic_rt_retain(aic_rt_vec_base(ptr, cap, (size_t)elem_size));
 }
 
-/* Drops a Vec value's reference to its buffer. The last one releases the
- * elements and frees the buffer. */
 /* Marks the buffer of a Vec that a heap block is about to refer to. */
 void aic_rt_vec_hold(const unsigned char* ptr, int64_t cap, int64_t elem_size) {
     unsigned char* base = elem_size > 0 ? aic_rt_vec_base(ptr, cap, (size_t)elem_size) : NULL;
@@ -4656,6 +4659,8 @@ void aic_rt_vec_hold(const unsigned char* ptr, int64_t cap, int64_t elem_size) {
     }
 }
 
+/* Drops a Vec value's reference to its buffer. The last one releases the
+ * elements and frees the buffer. */
 void aic_rt_vec_release(
     const unsigned char* ptr,
     int64_t cap,
@@ -8436,8 +8441,8 @@ int64_t aic_rt_rand_secure_int(int64_t* out_value) {
     return 0;
 }
 
-// Uniform over [min_inclusive, max_exclusive) without modulo bias: draws that
-// fall in the incomplete last block of 2^64 are rejected.
+// Uniform over [min_inclusive, max_exclusive) without modulo bias: the first
+// 2^64 % span draws are rejected, so a multiple of `span` values is left.
 int64_t aic_rt_rand_secure_range(int64_t min_inclusive, int64_t max_exclusive, int64_t* out_value) {
     if (out_value == NULL) {
         return AIC_RT_RAND_ERR_INVALID_INPUT;

@@ -1866,6 +1866,12 @@ void aic_rt_path_dirname(
     if (path == NULL) {
         return;
     }
+    if (path_len == 0) {
+        /* The empty path has no file name, and it is not the root. */
+        free(path);
+        aic_rt_write_string_out(out_ptr, out_len, aic_rt_copy_bytes(".", 1));
+        return;
+    }
     size_t n = (size_t)path_len;
     while (n > 0 && aic_rt_path_is_sep(path[n - 1])) {
         n -= 1;
@@ -4278,7 +4284,18 @@ static void aic_rt_conc_set_thread_name(const char* name) {
 #if defined(__APPLE__)
     (void)pthread_setname_np(name);
 #elif defined(__linux__)
-    (void)pthread_setname_np(pthread_self(), name);
+    /* Linux refuses a name of more than 15 bytes. The cut is in front of a whole character. */
+    char part[16];
+    size_t len = strlen(name);
+    if (len > sizeof(part) - 1) {
+        len = sizeof(part) - 1;
+        while (len > 0 && ((unsigned char)name[len] & 0xC0u) == 0x80u) {
+            len -= 1;
+        }
+    }
+    memcpy(part, name, len);
+    part[len] = '\0';
+    (void)pthread_setname_np(pthread_self(), part);
 #endif
 }
 
@@ -4402,8 +4419,9 @@ static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
         aic_rt_time_sleep_ms(step);
         remaining -= step;
     }
-    int is_negative = slot->input_value < 0;
-    aic_rt_conc_task_finish(slot, is_negative ? 0 : slot->input_value * 2, is_negative);
+    int64_t doubled = 0;
+    int fails = slot->input_value < 0 || __builtin_mul_overflow(slot->input_value, 2, &doubled);
+    aic_rt_conc_task_finish(slot, fails ? 0 : doubled, fails);
 }
 
 /* The thread has entered the slot of its task. */

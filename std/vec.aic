@@ -876,9 +876,9 @@ fn fold_vec[T, S, effect E](v: Vec[T], init: S, reducer: Fn(S, T) -> S effects {
     acc
 }
 
-/// Stable insertion sort with deterministic output for a deterministic comparator.
+/// A new vector in the order of `less`. Elements that are equal stay in their order.
 fn sort[T, effect E](v: Vec[T], less: Fn(T, T) -> Bool effects { E }) -> Vec[T] effects { E } {
-    // Stable merge sort. Vec values are immutable, so the result is built by
+    // Merge sort. Vec values are immutable, so the result is built by
     // appending to fresh vectors (amortized O(1) per element) instead of
     // swapping elements in place; `v` itself is never changed.
     let n = v.len;

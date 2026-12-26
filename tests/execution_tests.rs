@@ -5266,6 +5266,80 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     );
 }
 
+/// The folder of an empty path was the root. A doubled value had an overflow in C. Linux refuses
+/// a thread name of more than 15 bytes, so a long one was lost.
+#[test]
+fn an_empty_path_a_large_task_value_and_a_long_thread_name_work() {
+    let src = r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.path;
+import std.string;
+import std.time;
+
+fn shown(result: Result[Int, ConcurrencyError]) -> String {
+    match result { Ok(value) => f"{value}", Err(Panic) => "panic", Err(_) => "another error" }
+}
+
+fn double(value: Int) -> String effects { concurrency } capabilities { concurrency } {
+    match concurrent.spawn_task(value, 0) { Ok(task) => shown(concurrent.join_task(task)), Err(_) => "no task" }
+}
+
+fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
+    println_str(f"{path.dirname("")} {path.dirname("/")} {path.dirname("a")} {path.dirname("a/b")}");
+    println_str(f"{double(21)} {double(4611686018427387904)} {double(4611686018427387903)}");
+    // Linux shows the name of a thread in a file.
+    let name = concurrent.spawn_named("a-name-with-é-and-more", || -> String {
+        match fs.read_text("/proc/thread-self/comm") { Ok(text) => string.trim(text), Err(_) => "no file" }
+    });
+    println_str(match concurrent.join_value(name) { Ok(text) => text, Err(_) => "no result" });
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let thread = if cfg!(target_os = "linux") {
+        "a-name-with-é-"
+    } else {
+        "no file"
+    };
+    let expected = [". / . a", "42 panic 9223372036854775806", thread];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
+/// The names in the message come from the environment and went into the JSON as they were.
+#[test]
+fn a_sandbox_message_is_json_with_any_name() {
+    let src = r#"
+import std.fs;
+import std.io;
+
+fn main() -> Int effects { io, fs } capabilities { io, fs } {
+    println_str(match fs.read_text("a") { Err(PermissionDenied) => "denied", _ => "read" });
+    0
+}
+"#;
+    let trace = "a\"b\\c\nd";
+    let envs = [
+        ("AIC_SANDBOX_ALLOW_FS", "0"),
+        ("AIC_SANDBOX_DIAGNOSTIC_JSON", "1"),
+        ("AIC_SANDBOX_PROFILE", "\t\"x"),
+        ("AIC_TRACE_ID", trace),
+    ];
+    let (code, stdout, stderr) =
+        compile_and_run_with_setup_and_args_and_input_and_env(src, &[], "", &envs, |_| {});
+    assert_eq!((code, stdout.as_str()), (0, "denied\n"), "stderr={stderr}");
+    let message: serde_json::Value = serde_json::from_str(stderr.trim()).expect("JSON");
+    assert_eq!(message["trace_id"], trace);
+    assert_eq!(message["profile"], "\t\"x");
+    assert_eq!(message["operation"], "read_text");
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"
