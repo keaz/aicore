@@ -210,7 +210,7 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.5 | Per-code `aic explain` text | [#467] | S | – |
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
-| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.22 |
+| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.23 |
 | 2.9 | A function says what it changes | [#549] | M | 5.8, 5.9 |
 | 2.10 | An ignored result is an error | [#550] | S | – |
 | 2.11 | Contracts and tests that say nothing are reported | [#551] | S | – |
@@ -225,6 +225,7 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.20 | License, security contact, change log, support promise | [#560] | S | – |
 | 2.21 | A user can verify a download | [#561] | M | – |
 | 2.22 | Compile only the functions that a program can reach | [#562] | M | – |
+| 2.23 | The way to a self-hosted compiler, and true documents about it | [#563] | S | – |
 
 Notes:
 
@@ -911,3 +912,4 @@ The roadmap's exit criteria and the waves that meet them:
 [#560]: https://github.com/keaz/aicore/issues/560
 [#561]: https://github.com/keaz/aicore/issues/561
 [#562]: https://github.com/keaz/aicore/issues/562
+[#563]: https://github.com/keaz/aicore/issues/563
