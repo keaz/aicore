@@ -9,7 +9,7 @@ use aicore::codegen::{
     code_fingerprint, ArtifactKind, CountedCode, CountedFile, OptimizationLevel,
 };
 use aicore::driver::FrontendOutput;
-use aicore::project_root::find_project_root;
+use aicore::project_root::{find_project_root, project_dir, shown_path};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -58,14 +58,13 @@ impl CountedBuild<'_> {
     }
 }
 
-/// The name of each source file in the report. It does not depend on the folder of the
-/// project.
+/// The name of each source file in the report. It does not depend on the folders of this
+/// computer.
 fn files_of(
     front: &FrontendOutput,
     input: &Path,
 ) -> anyhow::Result<BTreeMap<PathBuf, CountedFile>> {
-    // The folder of `main.aic` is an empty path.
-    let project = std::path::absolute(Path::new(".").join(find_project_root(input)))?;
+    let project = fs::canonicalize(project_dir(&find_project_root(input)))?;
     let entry_module = front.resolution.entry_module.as_deref().unwrap_or_default();
     let modules = front.module_files.iter();
     let modules = modules.map(|(module, file)| (module.as_str(), file));
@@ -74,10 +73,7 @@ fn files_of(
         let file = std::path::absolute(file)?;
         let path = match module.strip_prefix("std.") {
             Some(name) => format!("std/{}.aic", name.replace('.', "/")),
-            None => {
-                let path = file.strip_prefix(&project).unwrap_or(&file);
-                path.to_string_lossy().into_owned()
-            }
+            None => shown_path(&file, &project),
         };
         let module = module.to_string();
         Ok((file, CountedFile { module, path }))

@@ -471,6 +471,52 @@ copy.count=1 detach.count=1 release.local=1 | \n\
     }
 }
 
+/// The package `util` is in a folder with another name, as a package from git is.
+#[test]
+fn a_file_of_another_package_has_the_name_of_the_package() {
+    let folder = tempdir().expect("a folder");
+    let main = "module app.main;\nimport std.string;\nimport util.main;\n\n\
+                fn main() -> Int { twice(\"a\").len() - 2 }\n";
+    let files = [
+        (
+            "app/aic.toml",
+            "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n\n\
+             [dependencies]\nutil = { path = \"../cache/files\" }\n",
+        ),
+        ("app/src/main.aic", main),
+        (
+            "cache/files/aic.toml",
+            "[package]\nname = \"util\"\nmain = \"src/main.aic\"\n",
+        ),
+        (
+            "cache/files/src/main.aic",
+            "module util.main;\nimport std.string;\n\n\
+             pub fn twice(text: String) -> String { text + text }\n",
+        ),
+    ];
+    for (path, text) in files {
+        let path = folder.path().join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("create a folder");
+        fs::write(path, text).expect("write a file");
+    }
+    let path = folder.path().join("counts.json");
+    let output = Command::new(support::aic())
+        .args(["run", "--propagate-exit-code", "--count-memory"])
+        .arg("--count-memory-output")
+        .args([&path, &folder.path().join("app")])
+        .output()
+        .expect("run aic");
+    let texts = [&output.stdout, &output.stderr].map(|text| String::from_utf8_lossy(text));
+    assert_eq!(output.status.code(), Some(0), "{texts:?}");
+    let report = read_report(&path);
+    let places = report["places"].as_array().expect("places");
+    let files = places.iter().map(|at| at["place"]["file"].as_str());
+    let files = files.collect::<std::collections::BTreeSet<_>>();
+    assert!(files.contains(&Some("util/src/main.aic")), "{files:?}");
+    let mut names = files.iter().map(|file| file.expect("a file"));
+    assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
+}
+
 #[test]
 fn a_report_says_when_it_is_not_complete() {
     let vector = "fn main() -> Int { let v = vec.vec_of(1).push(2); println_int(v.len()); 0 }";

@@ -7,12 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::{escape_c_string_bytes, EditedSource, FnCtx, Generator, SourceMap};
 use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
 use crate::ir;
-use crate::project_root::{find_manifest_root, find_project_root, project_dir};
+use crate::project_root::{find_project_root, project_dir, shown_path};
 use crate::span::Span;
 use crate::type_names::is_std;
 
@@ -154,25 +154,6 @@ fn root_of(entry_file: &Path) -> PathBuf {
     real(project_dir(&find_project_root(entry_file)))
 }
 
-/// The path of `file` from `root`. A file of a package in another folder has the name of
-/// that folder in front. The path never has the other folders of this computer: they
-/// would end in the program.
-fn shown_path(file: &Path, root: &Path) -> String {
-    let file = real(file);
-    let of_package = || {
-        let package = real(&find_manifest_root(&file)?);
-        Some(file.strip_prefix(package.parent()?).ok()?.to_path_buf())
-    };
-    let own = file.strip_prefix(root).ok().map(Path::to_path_buf);
-    let shown = own.or_else(of_package);
-    let shown = shown.unwrap_or_else(|| file.file_name().unwrap_or_default().into());
-    let parts = shown.components().filter_map(|part| match part {
-        Component::Normal(name) => Some(name.to_string_lossy()),
-        _ => None,
-    });
-    parts.collect::<Vec<_>>().join("/")
-}
-
 impl Generator<'_> {
     /// The entry file has the text of `source`, which comes from the file `path`.
     pub(super) fn use_edited_source(&mut self, path: &Path, source: &EditedSource) {
@@ -304,26 +285,32 @@ mod tests {
     }
 
     #[test]
-    fn a_path_starts_at_the_project_or_at_the_folder_of_another_package() {
+    fn a_path_starts_at_the_project_or_at_the_name_of_another_package() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = real(dir.path());
-        let write = |path: &str| {
+        let write = |path: &str, text: &str| {
             let path = root.join(path);
             fs::create_dir_all(path.parent().expect("parent")).expect("create folder");
-            fs::write(&path, "").expect("write file");
+            fs::write(&path, text).expect("write file");
             path
         };
-        write("app/aic.toml");
-        write("other/util/aic.toml");
+        let manifest = "[package]\nname = \"half\"\nmain = \"src/main.aic\"\n";
+        write("app/aic.toml", "");
+        // The cache has the files of each package from git in a folder with this name.
+        write("cache/files/aic.toml", manifest);
+        write("other/util/aic.toml", "not a manifest");
+        let write = |path: &str| write(path, "");
         let main = write("app/src/main.aic");
         let stock = write("app/src/shop/stock.aic");
-        let half = write("other/util/src/half.aic");
+        let half = write("cache/files/src/half.aic");
+        let util = write("other/util/src/util.aic");
         let single = write("single.aic");
         let app = root_of(&main);
         assert_eq!(app, root.join("app"));
         assert_eq!(shown_path(&main, &app), "src/main.aic");
         assert_eq!(shown_path(&stock, &app), "src/shop/stock.aic");
-        assert_eq!(shown_path(&half, &app), "util/src/half.aic");
+        assert_eq!(shown_path(&half, &app), "half/src/half.aic");
+        assert_eq!(shown_path(&util, &app), "util/src/util.aic");
         assert_eq!(shown_path(&single, &app), "single.aic");
         assert_eq!(shown_path(&single, &root_of(&single)), "single.aic");
     }

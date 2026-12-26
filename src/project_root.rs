@@ -7,6 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use crate::package_workflow::read_manifest;
+
 const MANIFEST_NAME: &str = "aic.toml";
 
 /// The project root for `path` (an entry file or a directory): the nearest
@@ -42,6 +44,30 @@ pub fn find_manifest_root(path: &Path) -> Option<PathBuf> {
         .ancestors()
         .find(|dir| has_manifest(dir))
         .map(Path::to_path_buf)
+}
+
+/// The path of `file` in a message or a report. It starts at the folder `root`, which has
+/// no symlinks. A file of another package has the name of its package in front. The path
+/// never has the other folders of this computer.
+pub fn shown_path(file: &Path, root: &Path) -> String {
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let of_package = || {
+        let folder = find_manifest_root(&file)?;
+        let manifest = read_manifest(&folder).ok().flatten();
+        let name = match manifest {
+            Some(manifest) => manifest.package_name.into(),
+            None => folder.file_name()?.to_os_string(),
+        };
+        Some(Path::new(&name).join(file.strip_prefix(&folder).ok()?))
+    };
+    let own = file.strip_prefix(root).ok().map(Path::to_path_buf);
+    let shown = own.or_else(of_package);
+    let shown = shown.unwrap_or_else(|| file.file_name().unwrap_or_default().into());
+    let parts = shown.components().filter_map(|part| match part {
+        Component::Normal(name) => Some(name.to_string_lossy()),
+        _ => None,
+    });
+    parts.collect::<Vec<_>>().join("/")
 }
 
 /// The directory for files that the compiler can make again, or `None` for a path

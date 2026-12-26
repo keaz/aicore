@@ -90,7 +90,7 @@ The function `sum` in this program only reads its vector. It borrows it, so the 
 - The place of an operation is the innermost expression or statement that needs it. Work of the runtime and of functions that the compiler writes for a type, for example to release all parts of a struct, belongs to the place that causes it.
 - A function has places of its own, also a function of `std` or of a package. The place that calls it does not have their operations too.
 - `origin` says what kind of place it is: `source` for an expression or a statement, `scope_end` for the end of a block, where the locals end, and `entry` for the start of a function.
-- `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`.
+- `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`, and a file of another package with the name of the package, such as `util/src/half.aic`.
 - A generic function has the same places for all types that it is used with.
 - What a task does outside of its closure belongs to the place that starts the task.
 - What runs while a panic leaves functions belongs to the place of the panic, in `counts_while_unwinding`. Only `drop` methods have places of their own then.
