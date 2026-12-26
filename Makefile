@@ -688,8 +688,9 @@ docs-check:
 	"$$aic" std-compat --check --baseline docs/std-api-baseline.json >/dev/null
 	python3 scripts/release/release_ops.py policy
 
+# The language has no `null`. A comment may name it, for example the one of JSON.
 no-null-lint:
-	@if matches="$$(rg -n --glob '*.aic' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden)"; then \
+	@if matches="$$(rg -n --glob '*.aic' --glob '!examples/ops/migration_v1_to_v2/**' '\bnull\b' examples std tests/golden | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//')"; then \
 		echo "forbidden 'null' token found in AIC source files:" >&2; \
 		printf '%s\n' "$$matches" >&2; \
 		exit 1; \
