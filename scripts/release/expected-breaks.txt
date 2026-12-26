@@ -1,0 +1,9 @@
+# The examples of the last release that this version breaks on purpose.
+#
+# `scripts/release/last_release.py examples` checks and builds the examples of the last
+# release with this compiler, and `packages` does the same with the packages of that time
+# (`package:<name>`). Each one that fails now is here, with exactly the codes that
+# the compiler reports, and with the line of CHANGELOG.md that tells users what to change.
+# An entry goes away after the next release. From version 1.0 the list stays empty.
+#
+# Format: <path> <code>[,<code>...] # <the line in CHANGELOG.md>

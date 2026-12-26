@@ -11,6 +11,23 @@ This policy defines what AICore treats as compatibility guarantees and how migra
 5. Release metadata formats (repro manifest, SBOM, provenance)
 6. Support policy ([lts-policy.md](release/lts-policy.md), `docs/release/compatibility-matrix.json`)
 
+## Versions Before 1.0
+
+- A patch version (`0.1.0` to `0.1.1`) breaks no program. The exceptions are a wrong result and a security problem.
+- A minor version (`0.1` to `0.2`) can break programs. Each such change has a line in `CHANGELOG.md`, and an error that says what to write now. `aic migrate` has a rule for it when a program can do the change safely.
+- A function of `std` that goes away gives the warning `E6001`, with its replacement, in at least one minor version before.
+- The same source never gets another meaning without a message. When a meaning has to change, the old form is an error for one minor version.
+
+The rules from version 1.0, and the reasons, are in the [decision record](adr/0005-language-versions.md).
+
+### How the promise is tested
+
+`scripts/release/last_release.py` compares the checkout with the newest release. Before the first release it says that there is nothing to compare.
+
+- `last_release.py removals` (in `make docs-check`): a function that is not in `docs/std-api-baseline.json` any more was in `DEPRECATED_APIS` of the last release. Each name that went away has its help in `REMOVED_ITEMS` or `REMOVED_MODULES` (`src/std_policy.rs`) and a line in `CHANGELOG.md`. A patch version takes nothing away.
+- `last_release.py examples` (`make last-release-check`, each night and before a release): this compiler checks and builds the examples of the last release. One that fails is in `scripts/release/expected-breaks.txt`, with the codes and with its line of `CHANGELOG.md`.
+- `last_release.py packages` (in `make packages-check`, each night and before a release): the same for the packages, with their versions from the time of the last release.
+
 ## Compatibility Rules
 
 ### CLI

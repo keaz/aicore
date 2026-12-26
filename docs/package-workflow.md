@@ -358,6 +358,8 @@ A change of the language can break a package that lives in another repository. `
 make packages-check
 ```
 
+`make packages-check` also takes the list of the last release, with the versions of the packages from that time (`scripts/release/last_release.py packages`). So a package that did not change since then has to work too, see the [compatibility policy](compatibility-migration-policy.md#how-the-promise-is-tested).
+
 The workflow `Packages` runs it each night, and the release workflow runs it before it builds a release. To add a package, add a line with its name and its address.
 
 `aic test` refuses real files, sockets and processes. A package whose tests use them sets `AIC_TEST_NO_REAL_IO=0` in its own checks, and its line in the list has to say the same:

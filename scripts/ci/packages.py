@@ -26,6 +26,8 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -81,8 +83,17 @@ def run(name: str, command: list[str], env: dict[str, str]) -> str:
     return result.stdout
 
 
-def newest_version(address: str, env: dict[str, str]) -> str:
-    tags = run("git ls-remote", ["git", "ls-remote", "--tags", "--refs", "--", address], env)
+def newest_version(address: str, env: dict[str, str], before: int | None = None) -> str:
+    """The newest version, or the newest one that was there at the time `before`."""
+    if before is None:
+        tags = run("git ls-remote", ["git", "ls-remote", "--tags", "--refs", "--", address], env)
+    else:
+        with tempfile.TemporaryDirectory(prefix="aic-package-tags.") as folder:
+            clone = ["git", "clone", "--quiet", "--bare", "--filter=blob:none"]
+            run("git clone", [*clone, "--", address, folder], env)
+            shown = "--format=%(creatordate:unix) %(refname)"
+            all_tags = run("git tags", ["git", "-C", folder, "for-each-ref", shown, "refs/tags"], env)
+        tags = "\n".join(it for it in all_tags.splitlines() if int(it.split()[0]) <= before)
     versions = [match.groups() for match in map(VERSION.search, tags.splitlines()) if match]
     if not versions:
         raise Broken("it has no tag such as `v0.1.0`")
@@ -121,6 +132,19 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
             run(f"aic build {shown}", build, env)
 
 
+@contextmanager
+def environment(aic: str | None) -> Iterator[tuple[str, dict[str, str], Path]]:
+    """The compiler, the variables for all commands, and a folder for the packages."""
+    with tempfile.TemporaryDirectory(prefix="aic-packages.") as scratch:
+        env = dict(
+            os.environ,
+            AIC_HOME=str(Path(scratch) / "home"),
+            GIT_ALLOW_PROTOCOL="https:ssh:file",
+            GIT_TERMINAL_PROMPT="0",
+        )
+        yield aic or examples.copy_compiler(Path(scratch) / "aic"), env, Path(scratch)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Builds packages with this compiler.")
     parser.add_argument("--list", type=Path, default=LIST, help="the packages")
@@ -131,17 +155,10 @@ def main() -> int:
         print(f"packages: the list {arguments.list.name} is empty, so nothing was built")
         return 0
 
-    with tempfile.TemporaryDirectory(prefix="aic-packages.") as scratch:
-        aic = arguments.aic or examples.copy_compiler(Path(scratch) / "aic")
-        env = dict(
-            os.environ,
-            AIC_HOME=str(Path(scratch) / "home"),
-            GIT_ALLOW_PROTOCOL="https:ssh:file",
-            GIT_TERMINAL_PROMPT="0",
-        )
+    with environment(arguments.aic) as (aic, env, scratch):
         broken = []
         for number, (name, address, settings) in enumerate(packages):
-            folder = Path(scratch) / str(number)
+            folder = scratch / str(number)
             folder.mkdir()
             version = "no version"
             try:

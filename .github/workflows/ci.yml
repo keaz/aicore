@@ -53,6 +53,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # For the comparison of `std` with the last release, see last_release.py.
+      - name: Tags of the releases
+        run: git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
