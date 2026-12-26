@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+from gate_report import REPORT_FORMAT, Result, about_this_run, failed
 
 PROGRAMS = examples.ROOT / "benchmarks/memory/speed"
 BASELINES = examples.ROOT / "benchmarks/memory/speed.json"
@@ -70,7 +71,6 @@ ALLOWED_LOSS = 1.20
 # `--accept` needs so many reports, and their counts may differ by so much.
 FEWEST_REPORTS = 3
 ALLOWED_SPREAD = 0.02
-REPORT_FORMAT = 1
 
 # They also find a line whose count is broken.
 TIME_COUNTS = r"^[ \t]*(?P<count>\S*)[ \t]+{}$"
@@ -78,18 +78,6 @@ CACHEGRIND_COUNT = r"^==\d+== I\s+refs:(?P<count>.*)$"
 
 # For each program, the limit or the best count of each metric.
 Counts = dict[str, dict[str, float]]
-
-
-class Result(Exception):
-    """Ends the gate. The text is the reason."""
-
-    def __init__(self, status: str, reason: str):
-        super().__init__(reason)
-        self.status = status
-
-
-def failed(reason: str) -> Result:
-    return Result("failed", reason)
 
 
 class Host(NamedTuple):
@@ -124,47 +112,6 @@ def this_host() -> Host:
         raise Result("skipped", f"{platform.system()} is not supported, only Linux and macOS")
     patterns = {metric: re.compile(text, re.MULTILINE) for metric, text in metrics.items()}
     return Host(name, counter, patterns, *rounds)
-
-
-def first_line(*command: str) -> str | None:
-    """What a tool says about its version, or nothing."""
-    try:
-        result = subprocess.run(command, cwd=examples.ROOT, capture_output=True, text=True)
-    except OSError:
-        return None
-    lines = result.stdout.splitlines()
-    return lines[0] if result.returncode == 0 and lines else None
-
-
-def about_this_run() -> dict:
-    """What a person needs to judge the numbers of a report."""
-    commit = first_line("git", "rev-parse", "HEAD")
-    run = None
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        server, repository, number, attempt = (
-            os.environ.get(f"GITHUB_{name}")
-            for name in ("SERVER_URL", "REPOSITORY", "RUN_ID", "RUN_ATTEMPT")
-        )
-        run = f"{server}/{repository}/actions/runs/{number}/attempts/{attempt}"
-    return {
-        "format": REPORT_FORMAT,
-        "machine": {
-            "system": platform.system(),
-            "release": platform.release(),
-            "processor": platform.machine(),
-            "host": None,
-        },
-        "tools": {"clang": clang_version(), "valgrind": first_line("valgrind", "--version")},
-        "revision": {
-            "commit": commit,
-            "changed_files": bool(first_line("git", "status", "--porcelain", "-uno")),
-        },
-        "run": run,
-    }
-
-
-def clang_version() -> str | None:
-    return first_line(os.environ.get("AIC_CLANG") or "clang", "--version")
 
 
 def read_baselines(names: set[str]) -> dict:

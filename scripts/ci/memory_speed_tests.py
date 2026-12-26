@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import gate_report
+
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("memory_speed", HERE / "memory-speed.py")
 speed = importlib.util.module_from_spec(spec)
@@ -68,9 +70,10 @@ class Gate(unittest.TestCase):
         self.set(speed, "BASELINES", self.root / "speed.json")
         self.set(speed, "RESULTS", self.root / "results" / "report.json")
         self.set(speed, "this_host", lambda: self.host)
-        self.set(speed, "clang_version", lambda: "clang version 1")
+        self.set(gate_report, "clang_version", lambda: "clang version 1")
         # `git status` takes long, and a changed file would change the report.
-        self.set(speed, "first_line", lambda *command: "abcdef0123" if "HEAD" in command else None)
+        commit = lambda *command: "abcdef0123" if "HEAD" in command else None  # noqa: E731
+        self.set(gate_report, "first_line", commit)
 
     def set(self, place, name, value):
         patch = mock.patch.object(place, name, value)
