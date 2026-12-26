@@ -5165,10 +5165,12 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     let _ = tcp_close(stream);
     println_str(f"read {join_value(reader).unwrap_or(-3)}");
     // This peer reads all the time, but it needs 2 seconds for the whole text.
+    // Making the text takes longer than the limit with ThreadSanitizer.
+    let long = bytes.from_string(string.repeat("a", 40000000));
     let Ok(slow) = try_spawn(|| -> Int { read_in_steps(address) }) else { return 1; };
     let Ok(stream) = tcp_accept(listener, 1000) else { return 1; };
     let start = time.monotonic_ms();
-    let is_timeout = match tcp_send_timeout(stream, bytes.from_string(string.repeat("a", 40000000)), 500) {
+    let is_timeout = match tcp_send_timeout(stream, long, 500) {
         Err(Timeout) => true,
         _ => false,
     };
