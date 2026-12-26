@@ -1,0 +1,53 @@
+name: Nightly Speed
+
+# A workflow of its own, so that a slower program does not fail a run of the memory
+# gates in nightly-fuzz.yml. It runs earlier, when that one does not need the machines.
+on:
+  schedule:
+    - cron: "45 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-speed-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  program-speed:
+    name: Speed of whole programs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install clang and valgrind (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang valgrind
+
+      - name: Build
+        run: make build
+
+      # Without a baseline for the machine this shows the numbers and passes.
+      # Three reports make the baseline of Linux: `program-speed.py --accept`.
+      - name: Speed of whole programs
+        run: make program-speed
+
+      - name: Upload program speed
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: program-speed-${{ matrix.os }}
+          path: target/e8/program-speed.json
+          if-no-files-found: ignore

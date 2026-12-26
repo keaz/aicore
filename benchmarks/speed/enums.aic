@@ -1,0 +1,54 @@
+import std.io;
+import std.vec;
+
+// Reading a `Vec` of enums and structs, as an interpreter does.
+
+struct Vector {
+    x: Float,
+    y: Float,
+    z: Float,
+}
+
+enum Op {
+    Add(Int),
+    Mul(Int),
+    Xor(Int),
+    Swap,
+    Compare(Vector),
+    Jump(Int, Int),
+    Text(String),
+}
+
+fn step(op: Op, value: Int) -> Int {
+    match op {
+        Add(n) => value + n,
+        Mul(n) => value * n % 1000003,
+        Xor(n) => value ^ n,
+        Swap => value + 1,
+        Compare(v) => value + if v.x > v.y {
+            1
+        } else {
+            2
+        },
+        Jump(from, to) => value + from - to,
+        Text(_) => value + 3,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let ops: Vec[Op] = [
+        Op::Add(5),
+        Op::Mul(7),
+        Op::Xor(9),
+        Op::Swap,
+        Op::Compare(Vector {x: 1.0, y: 2.0, z: 3.0}),
+        Op::Jump(4, 1),
+        Op::Text("abc"),
+    ];
+    let mut value = 1;
+    for i in 0..30000000 {
+        value = step(ops[i % 7], value);
+    };
+    println_int(value);
+    0
+}

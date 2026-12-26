@@ -1,0 +1,22 @@
+import std.io;
+import std.map;
+import std.option;
+
+// `Map` with numbers and with texts as keys, against `HashMap`.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let numbers: Map[Int, Int] = map.new_map();
+    let mut x = 12345;
+    for _ in 0..500000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let key = x % 100000;
+        map.insert(numbers, key, map.get(numbers, key).unwrap_or(0) + 1);
+    };
+    let words: Map[String, Int] = map.new_map();
+    for i in 0..300000 {
+        let key = f"key{i % 20000}";
+        map.insert(words, key, map.get(words, key).unwrap_or(0) + 1);
+    };
+    println_int(map.size(numbers) + map.size(words));
+    0
+}

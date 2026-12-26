@@ -1,0 +1,16 @@
+# The Rust programs of the speed test, see scripts/ci/program-speed.py.
+[package]
+name = "speed"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+
+[profile.release]
+opt-level = 2
+
+# Not a part of the compiler.
+[workspace]

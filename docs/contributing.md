@@ -97,6 +97,11 @@ the reason. The last two mean that your machine has no baseline or cannot count,
 and are no error. The Linux workflows set `AIC_REQUIRE_SPEED_VERDICT=1`, which
 makes them one. See [Speed gate](verification-quality/memory-gates.md#speed-gate).
 
+`make program-speed` measures ten whole programs in the same way and shows how
+many times more than Rust they need. Run it before and after a change of the
+generated code or of the runtime. `nightly-speed.yml` runs it, `make ci` does
+not. See [Speed of whole programs](verification-quality/program-speed.md).
+
 `make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
 has a `main` function with `aic run --check-leaks`. It fails when a program
 leaks, releases a block twice or uses a freed block. A new example must close
@@ -255,7 +260,7 @@ Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, fo
 - Every job in `ci.yml` (Quality, Linux Full Validation, Linux Memory Gates, Execution Matrix, Cross Platform Build, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
 - `packages.yml` builds the newest version of each package in `scripts/ci/packages.txt` with the new compiler, each night and before a release. Its last line names the packages that a change of the compiler breaks. `make packages-check` does the same on your computer. `make ci` does not, because it needs the network.
 - Run CI on a branch before merging with `gh workflow run ci.yml --ref <branch>`, or open a pull request against `main`.
-- Scheduled workflows (`nightly-fuzz.yml`, `packages.yml`, `security.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
+- Scheduled workflows (`nightly-fuzz.yml`, `nightly-speed.yml`, `packages.yml`, `security.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
 
 ### Windows runtime notes
 

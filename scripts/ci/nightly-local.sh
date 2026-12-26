@@ -28,9 +28,10 @@ step tsan make examples-tsan-check
 step thread-tests make test-tsan
 step soak make memory-soak-nightly
 step speed make memory-speed
+step program-speed make program-speed
 [ "$(uname -s)" = Linux ] && step parser-fuzz make test-e8-nightly-fuzz
 step fuzz make memory-fuzz-nightly MEMORY_FUZZ_FIRST_SEED="$first" MEMORY_FUZZ_COUNT="$count"
-grep -hE '^memory-(fuzz|soak|speed): |KiB|from the first' "$logs"/{fuzz,soak,speed}.log | cut -c1-200
+grep -hE '^(memory-(fuzz|soak|speed)|program-speed): |times the instructions|KiB|from the first' "$logs"/{fuzz,soak,speed,program-speed}.log | cut -c1-200
 echo "END $(date '+%F %T')"
 if [ -n "$failed" ]; then echo "RED$failed"; exit 1; fi
 if [ "$count" -lt 50000 ]; then echo "GREEN but no full run: $count of 50000 programs"; exit 0; fi

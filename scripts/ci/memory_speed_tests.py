@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Tests of `memory-speed.py`: each run ends with a result, and only a run that
-compared everything passes. `make memory-speed` runs them before the gate.
+"""Tests of `memory-speed.py` and `speed_gate.py`: each run ends with a result, and
+only a run that compared everything passes. `make memory-speed` runs them before the
+gate.
 
 The compiler, the programs and Cachegrind are small shell scripts here, so the
 tests give the same results on each machine.
@@ -13,20 +14,29 @@ import importlib.util
 import io
 import json
 import os
+import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import example_programs as examples
 import gate_report
+import speed_gate
 
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("memory_speed", HERE / "memory-speed.py")
-speed = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(speed)
 
-REAL_BASELINES = speed.BASELINES
-REAL_PROGRAMS = speed.PROGRAMS
+def script(file: str):
+    """The module of a script, whose name has a `-`."""
+    path = Path(__file__).resolve().parent / file
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+REAL_GATE = script("memory-speed.py").GATE
 
 COMPILER = """#!/bin/sh
 # aic build SOURCE --release -o PROGRAM
@@ -43,7 +53,9 @@ def program(output: str, count: str = "==7== I   refs:      1,000,000", code: in
     return f"#!/bin/sh\n# count {count}\nprintf '%s' '{output}'\nexit {code}\n"
 
 
-class Gate(unittest.TestCase):
+class Fixture(unittest.TestCase):
+    """Two programs, and a baseline that they meet."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="aic-speed-tests.")
         self.addCleanup(folder.cleanup)
@@ -63,17 +75,24 @@ class Gate(unittest.TestCase):
                 }
             },
         }
-        counts = {"instructions": speed.re.compile(speed.CACHEGRIND_COUNT, speed.re.MULTILINE)}
+        counts = {"instructions": re.compile(speed_gate.CACHEGRIND_COUNT, re.MULTILINE)}
         counter = (self.tool("counter", COUNTER),)
-        self.host = speed.Host("Linux test", counter, counts, 1, 1)
-        self.set(speed, "PROGRAMS", self.programs)
-        self.set(speed, "BASELINES", self.root / "speed.json")
-        self.set(speed, "RESULTS", self.root / "results" / "report.json")
-        self.set(speed, "this_host", lambda: self.host)
+        self.host = speed_gate.Host("Linux test", counter, counts, 1, 1)
+        self.set(speed_gate, "this_host", lambda: self.host)
+        self.tested = self.make_gate(
+            name="test-speed",
+            about="A test.",
+            programs=self.programs,
+            baselines=self.root / "speed.json",
+            results=self.root / "results" / "report.json",
+        )
         self.set(gate_report, "clang_version", lambda: "clang version 1")
         # `git status` takes long, and a changed file would change the report.
         commit = lambda *command: "abcdef0123" if "HEAD" in command else None  # noqa: E731
         self.set(gate_report, "first_line", commit)
+
+    def make_gate(self, **fields) -> speed_gate.SpeedGate:
+        return speed_gate.SpeedGate(**fields)
 
     def set(self, place, name, value):
         patch = mock.patch.object(place, name, value)
@@ -94,22 +113,35 @@ class Gate(unittest.TestCase):
         variables = {"AIC_REQUIRE_SPEED_VERDICT": "0", "GITHUB_ACTIONS": "", **(env or {})}
         with (
             mock.patch.dict(os.environ, variables),
-            mock.patch("sys.argv", ["memory-speed.py", *arguments]),
+            mock.patch("sys.argv", ["test-speed.py", *arguments]),
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(output),
         ):
-            code = speed.main()
+            code = self.tested.main()
         return code, output.getvalue()
 
     def gate(self, *arguments: str, **env: str) -> tuple[int, dict]:
         """Runs the gate. The report and the last line must say the same."""
         if self.data is not None:
-            speed.BASELINES.write_text(json.dumps(self.data), encoding="utf-8")
+            self.tested.baselines.write_text(json.dumps(self.data), encoding="utf-8")
         code, output = self.call("--aic", self.aic, *arguments, env=env)
-        report = json.loads(speed.RESULTS.read_text(encoding="utf-8"))
-        self.assertIn(f"\nmemory-speed: {report['status'].upper()}: ", f"\n{output}")
+        report = json.loads(self.tested.results.read_text(encoding="utf-8"))
+        self.assertIn(f"\ntest-speed: {report['status'].upper()}: ", f"\n{output}")
         self.assertTrue(report["reason"])
         return code, report
+
+    def github_report(self, number: int) -> Path:
+        """The report of a run on GitHub."""
+        _, report = self.gate(
+            GITHUB_ACTIONS="true",
+            GITHUB_SERVER_URL="https://github.com",
+            GITHUB_REPOSITORY="a/b",
+            GITHUB_RUN_ID=str(number),
+            GITHUB_RUN_ATTEMPT="1",
+        )
+        file = self.root / f"{number}.json"
+        file.write_text(json.dumps(report), encoding="utf-8")
+        return file
 
     def assert_ends(self, status: str, reason: str) -> dict:
         """Checks the result, also on a runner that must measure."""
@@ -122,6 +154,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, int(status != "passed"))
         return report
 
+
+class Gate(Fixture):
     def test_the_same_counts_pass_and_the_report_has_the_origin(self):
         report = self.assert_ends("passed", "all 2 programs are within 20%")
         self.assertEqual(report["programs"]["two"], {"instructions": 1_000_000})
@@ -149,8 +183,8 @@ class Gate(unittest.TestCase):
         self.write("one", program("11", code=3))
         self.assert_ends("failed", "one ended with 3")
         self.write("one", "#!/bin/sh\nexec sleep 30\n")
-        run_aic = speed.examples.run_aic
-        self.set(speed.examples, "run_aic", lambda *a, **k: run_aic(*a, **k, timeout=1))
+        run_aic = examples.run_aic
+        self.set(examples, "run_aic", lambda *a, **k: run_aic(*a, **k, timeout=1))
         self.assert_ends("failed", "one did not end after 1 s")
 
     def test_a_program_that_does_not_compile_fails(self):
@@ -179,7 +213,7 @@ class Gate(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.data = None
-                speed.BASELINES.write_text(text, encoding="utf-8")
+                self.tested.baselines.write_text(text, encoding="utf-8")
                 self.assert_ends("failed", reason)
 
     def test_no_baseline_is_skipped_and_shows_the_numbers(self):
@@ -188,17 +222,17 @@ class Gate(unittest.TestCase):
         self.assertEqual(report["programs"]["one"], {"instructions": 1_000_000})
 
     def test_a_missing_tool_or_system_has_a_result(self):
-        self.set(speed, "this_host", ORIGINAL_HOST)
-        self.set(speed.sys, "platform", "linux")
-        self.set(speed.shutil, "which", lambda _: None)
+        self.set(speed_gate, "this_host", ORIGINAL_HOST)
+        self.set(sys, "platform", "linux")
+        self.set(speed_gate.shutil, "which", lambda _: None)
         self.assert_ends("unmeasured", "Linux needs `valgrind`")
-        self.set(speed.sys, "platform", "win32")
+        self.set(sys, "platform", "win32")
         self.assert_ends("skipped", "is not supported, only Linux and macOS")
 
     def test_a_virtual_mac_without_counts_is_unmeasured(self):
-        text = speed.TIME_COUNTS.format("instructions retired")
+        text = speed_gate.TIME_COUNTS.format("instructions retired")
         self.host = self.host._replace(
-            name="Apple test", metrics={"instructions": speed.re.compile(text, speed.re.MULTILINE)}
+            name="Apple test", metrics={"instructions": re.compile(text, re.MULTILINE)}
         )
         for name, output in (("one", "11"), ("two", "22")):
             self.write(name, program(output, "           5000  instructions retired"))
@@ -220,7 +254,7 @@ class Gate(unittest.TestCase):
 
     def test_an_error_of_the_gate_fails_and_removes_the_old_report(self):
         self.gate()
-        self.set(speed.examples, "compiler", mock.Mock(side_effect=SystemExit("cargo build failed")))
+        self.set(examples, "compiler", mock.Mock(side_effect=SystemExit("cargo build failed")))
         report = self.assert_ends("failed", "cargo build failed")
         self.assertNotIn("programs", report)
 
@@ -229,27 +263,19 @@ class Gate(unittest.TestCase):
         code, report = self.gate("--record")
         self.assertEqual((code, report["status"]), (1, "failed"))
         self.assertIn("--accept", report["reason"])
-        self.assertEqual(speed.BASELINES.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.tested.baselines.read_text(encoding="utf-8"), before)
 
         self.data["baselines"] = {}
         files = []
         for number, count in enumerate(("1,000,100", "1,000,000", "1,000,300")):
             self.write("two", program("22", f"==7== I   refs:  {count}"))
-            _, report = self.gate(
-                GITHUB_ACTIONS="true",
-                GITHUB_SERVER_URL="https://github.com",
-                GITHUB_REPOSITORY="a/b",
-                GITHUB_RUN_ID=str(number),
-                GITHUB_RUN_ATTEMPT="1",
-            )
-            files.append(self.root / f"{number}.json")
-            files[-1].write_text(json.dumps(report), encoding="utf-8")
+            files.append(self.github_report(number))
 
         def refuse(reason: str, *reports: Path):
             code, output = self.call("--accept", *map(str, reports))
             self.assertEqual(code, 1, output)
             self.assertIn(reason, output)
-            self.assertEqual(json.loads(speed.BASELINES.read_text())["baselines"], {})
+            self.assertEqual(json.loads(self.tested.baselines.read_text())["baselines"], {})
 
         def changed(change) -> Path:
             report = json.loads(files[2].read_text(encoding="utf-8"))
@@ -277,22 +303,20 @@ class Gate(unittest.TestCase):
 
         code, output = self.call("--accept", *map(str, files))
         self.assertEqual(code, 0, output)
-        entry = json.loads(speed.BASELINES.read_text(encoding="utf-8"))["baselines"]["Linux test"]
+        entry = json.loads(self.tested.baselines.read_text(encoding="utf-8"))["baselines"]["Linux test"]
         self.assertEqual(entry["programs"]["two"], {"instructions": 1_000_100})
         self.assertEqual(entry["runs"][0], "https://github.com/a/b/actions/runs/0/attempts/1 (abcdef01)")
-        self.data = json.loads(speed.BASELINES.read_text(encoding="utf-8"))
+        self.data = json.loads(self.tested.baselines.read_text(encoding="utf-8"))
         self.assert_ends("passed", "within 20%")
 
 
 class Files(unittest.TestCase):
     def test_the_baselines_fit_the_programs(self):
-        names = {source.stem for source in REAL_PROGRAMS.glob("*.aic")}
-        self.assertEqual(len(names), 7)
-        with mock.patch.object(speed, "BASELINES", REAL_BASELINES):
-            speed.read_baselines(names)
+        self.assertEqual(len(REAL_GATE.names()), 7)
+        REAL_GATE.read_baselines()
 
     def test_linux_on_github_needs_a_result(self):
-        workflows = speed.examples.ROOT / ".github/workflows"
+        workflows = examples.ROOT / ".github/workflows"
         required = 'AIC_REQUIRE_SPEED_VERDICT: "1"'
         nightly = "AIC_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}"
         for name, step, wanted in (
@@ -304,7 +328,7 @@ class Files(unittest.TestCase):
             self.assertIn(wanted, text.split(step)[1].split("- name:")[0], name)
 
 
-ORIGINAL_HOST = speed.this_host
+ORIGINAL_HOST = speed_gate.this_host
 
 if __name__ == "__main__":
     unittest.main()

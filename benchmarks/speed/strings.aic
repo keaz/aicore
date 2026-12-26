@@ -1,0 +1,23 @@
+import std.io;
+import std.string;
+import std.vec;
+
+// Texts: format, join, split and change.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for round in 0..300 {
+        let mut parts: Vec[String] = [];
+        for i in 0..2000 {
+            parts = vec.push(parts, f"item-{i}-{round}");
+        };
+        let line = string.join(parts, ",");
+        for word in string.split(line, ",") {
+            if string.ends_with(word, "9") {
+                total += string.len(string.to_upper(word));
+            };
+        };
+    };
+    println_int(total);
+    0
+}

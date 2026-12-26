@@ -1,0 +1,18 @@
+import std.io;
+import std.vec;
+
+// Sorting 1 million numbers.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut x = 12345;
+    let mut items: Vec[Int] = [];
+    for _ in 0..1000000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        items = vec.push(items, x);
+    };
+    let sorted = vec.sort(items, |a: Int, b: Int| -> Bool {
+        a < b
+    });
+    println_int(sorted[500000]);
+    0
+}

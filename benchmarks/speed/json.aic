@@ -1,0 +1,38 @@
+import std.io;
+import std.json;
+import std.option;
+import std.result;
+import std.vec;
+
+// JSON: write and read a list of structs, against `serde_json`.
+
+#[derive(Serialize, Deserialize)]
+struct Item {
+    id: Int,
+    name: String,
+    price: Float,
+    tags: Vec[String],
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut items: Vec[Item] = [];
+    for i in 0..200 {
+        let item = Item {id: i, name: f"name {i}", price: 1.5, tags: ["a", "bb", "ccc"]};
+        items = vec.push(items, item);
+    };
+    let mut total = 0;
+    for _ in 0..300 {
+        let Ok(text) = items.to_json() else {
+            return 1;
+        };
+        let Ok(value) = json.parse(text.raw) else {
+            return 1;
+        };
+        let Ok(again) = json.decode_with(value, Some(items)) else {
+            return 1;
+        };
+        total += again.len;
+    };
+    println_int(total);
+    0
+}

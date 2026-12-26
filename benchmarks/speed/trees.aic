@@ -1,0 +1,33 @@
+import std.box;
+import std.io;
+
+// Memory for many small values: trees with `Box`.
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Box[Tree]),
+}
+
+fn build(depth: Int) -> Tree {
+    if depth == 0 {
+        Tree::Leaf
+    } else {
+        Tree::Node(new_box(build(depth - 1)), new_box(build(depth - 1)))
+    }
+}
+
+fn count(tree: Tree) -> Int {
+    match tree {
+        Leaf => 1,
+        Node(left, right) => count(*left) + count(*right) + 1,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for _ in 0..40 {
+        total += count(build(16));
+    };
+    println_int(total);
+    0
+}

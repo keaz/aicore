@@ -1,0 +1,49 @@
+# Speed of whole programs
+
+`make program-speed` measures ten programs, compares them with the numbers of the last version that a person accepted, and shows how many times more than Rust they need. It runs each night in a workflow of its own (`.github/workflows/nightly-speed.yml`), so that a loss of speed does not fail a run of the memory gates. It takes about a minute on a Mac. It is not a part of `make ci`: for the memory management, `make ci` has the [speed gate](memory-gates.md#speed-gate).
+
+`benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` do the same work in the same way. Both print one number at the end that depends on all of the work.
+
+| Program | What it does | Instructions, times Rust | Cycles, times Rust |
+|---|---|---|---|
+| `collatz` | the longest Collatz chain: integers with overflow checks | 1.28 | 1.42 |
+| `mandelbrot` | floating point numbers in loops | 0.99 | 0.98 |
+| `maps` | inserts, reads and changes of a `Map`, next to a `HashMap` | 1.10 | 1.19 |
+| `trees` | makes, reads and releases trees of `Box` | 1.45 | 1.44 |
+| `strings` | splits, joins and formats text | 1.94 | 2.32 |
+| `json` | reads and writes JSON, next to `serde_json` | 3.39 | 3.20 |
+| `enums` | a small machine whose instructions are enums and structs in a `Vec` | 4.51 | 3.64 |
+| `sieve` | a sieve in a `Vec[Bool]` | 18.0 | 6.97 |
+| `sort` | sorts one million numbers | 33.7 | 23.2 |
+| `updates` | changes each element of a `Vec` in its place many times, and adds them | 14.2 | 9.61 |
+
+The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C opt-level=2`, on 2026-12-26.
+
+## Results
+
+The test works as the speed gate: it has the same four results, the same exit codes and options, and `AIC_REQUIRE_SPEED_VERDICT=1` has the same meaning. `scripts/ci/speed_gate.py` has what both share.
+
+- **It fails** when a program needs more than 20% more instructions or, on macOS, cycles than the baseline in `benchmarks/speed.json`; also when one of the two programs of a pair prints something else than `outputs` in that file, or does not compile or run.
+- **It only shows** the factors to Rust, the size of each program and the time of its build. A new version of Rust changes the factors, and other work on the machine changes the time. On Linux, Cachegrind counts instructions only, so there the factor is one of instructions and says nothing about the time. The first build is slower, because it compiles the C runtime for all of them.
+- `target/e8/program-speed.json` has all numbers. The nightly run uploads it as `program-speed-ubuntu-latest` and `program-speed-macos-latest`.
+
+Two runs of one compiler differed by less than 0.5% in instructions and by less than 3% in cycles, with a load average between 11 and 16 on 14 cores. A baseline has the best of 80 runs, and the best of the first 12 can be about 6% above it.
+
+## Baselines
+
+`python3 scripts/ci/program-speed.py --record` writes the baseline of your processor (macOS). Do that when programs get faster, so that the next loss counts from there. When a loss is intended, say why in the commit.
+
+Linux takes its baseline only from three reports of GitHub, as [the speed gate does](memory-gates.md#speed-gate). There is none yet, so on GitHub the test shows the numbers and ends with `SKIPPED`:
+
+```bash
+gh run download RUN_ID --repo keaz/aicore --name program-speed-ubuntu-latest --dir speed/1
+python3 scripts/ci/program-speed.py --accept speed/*/program-speed.json
+```
+
+The three reports must have the same version of clang and of `rustc`. After that, give the step in `nightly-speed.yml` the variable `AIC_REQUIRE_SPEED_VERDICT`, as the step for `make memory-speed` in `nightly-fuzz.yml` has it.
+
+## A new program
+
+1. Write `benchmarks/speed/NAME.aic` and `benchmarks/speed/rust/src/bin/NAME.rs` with the same steps. Give both the same data structures, and let both print a number that depends on all of the work, or a compiler can leave it out. About 0.1 to 0.5 seconds is a good length.
+2. Add what they print to `outputs` in `benchmarks/speed.json`.
+3. Record new baselines. A baseline must have all programs.

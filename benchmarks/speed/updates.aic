@@ -1,0 +1,23 @@
+import std.io;
+import std.vec;
+
+// Changing the elements of a `Vec` in their place.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let size = 5000;
+    let mut items: Vec[Int] = [];
+    for i in 0..size {
+        items = vec.push(items, i);
+    };
+    for _ in 0..4000 {
+        for i in 0..size {
+            items[i] = (items[i] * 31 + i) % 1000003;
+        };
+    };
+    let mut total = 0;
+    for i in 0..size {
+        total += items[i];
+    };
+    println_int(total);
+    0
+}

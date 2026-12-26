@@ -43,6 +43,7 @@ The production gate (3.17 in the [ownership implementation plan](../prod-readine
 - the three example gates and `make test-tsan`
 - the soak test with 1,000,000 requests to each of the two builds, with at most 5% more memory at the end and no open handle or block
 - `make memory-speed` does not fail; on Linux on x86-64 it needs a result
+- `make program-speed` does not fail
 - the parser fuzz (only on Linux)
 
 On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are green. On local machines it is one `GREEN` of `nightly-local.sh` on each system for the same commit.
@@ -162,7 +163,7 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 ## Speed gate
 
-`scripts/ci/memory-speed.py` builds the programs in `benchmarks/memory/speed/` with `--release` and compares their instructions and cycles with `benchmarks/memory/speed.json`. More than 20% above the baseline is a failure. Each run of a program must also print the text in `outputs` of that file: a program that does something else has no useful count. `make memory-speed` first runs `scripts/ci/memory_speed_tests.py`, the tests of the gate itself.
+`scripts/ci/memory-speed.py` builds the programs in `benchmarks/memory/speed/` with `--release` and compares their instructions and cycles with `benchmarks/memory/speed.json`. More than 20% above the baseline is a failure. Each run of a program must also print the text in `outputs` of that file: a program that does something else has no useful count. `make memory-speed` first runs `scripts/ci/memory_speed_tests.py` and `scripts/ci/program_speed_tests.py`, the tests of the gate itself and of the [speed test of whole programs](program-speed.md), which works in the same way.
 
 The last line always has one of four results and the reason:
 

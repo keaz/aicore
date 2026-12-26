@@ -1,0 +1,62 @@
+{
+  "outputs": {
+    "collatz": "559\n",
+    "enums": "395873\n",
+    "json": "60000\n",
+    "mandelbrot": "80511860\n",
+    "maps": "119316\n",
+    "sieve": "348513\n",
+    "sort": "1073540908\n",
+    "strings": "724700\n",
+    "trees": "5242840\n",
+    "updates": "2502683413\n"
+  },
+  "baselines": {
+    "Apple M4 Max": {
+      "targets": {},
+      "clang": "Homebrew clang version 23.1.7",
+      "programs": {
+        "collatz": {
+          "instructions": 3898001982,
+          "cycles": 1893116705
+        },
+        "enums": {
+          "instructions": 2735465893,
+          "cycles": 356900802
+        },
+        "json": {
+          "instructions": 1999917026,
+          "cycles": 333857362
+        },
+        "mandelbrot": {
+          "instructions": 1157483881,
+          "cycles": 620284599
+        },
+        "maps": {
+          "instructions": 752072134,
+          "cycles": 149654049
+        },
+        "sieve": {
+          "instructions": 1805564671,
+          "cycles": 288575892
+        },
+        "sort": {
+          "instructions": 7179704508,
+          "cycles": 1453880459
+        },
+        "strings": {
+          "instructions": 2313450355,
+          "cycles": 432831998
+        },
+        "trees": {
+          "instructions": 2972102911,
+          "cycles": 473074865
+        },
+        "updates": {
+          "instructions": 2915253125,
+          "cycles": 377889939
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+import std.io;
+
+// Floats: the steps of all points of a Mandelbrot picture.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let size = 1200;
+    let mut total = 0;
+    for y in 0..size {
+        for x in 0..size {
+            let real = 3.0 * x.to_f64() / size.to_f64() - 2.0;
+            let imaginary = 2.0 * y.to_f64() / size.to_f64() - 1.0;
+            let mut a = 0.0;
+            let mut b = 0.0;
+            let mut steps = 0;
+            while steps < 200 && a * a + b * b < 4.0 {
+                let next = a * a - b * b + real;
+                b = 2.0 * a * b + imaginary;
+                a = next;
+                steps += 1;
+            };
+            total += steps;
+        };
+    };
+    println_int(total);
+    0
+}

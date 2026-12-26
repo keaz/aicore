@@ -426,6 +426,7 @@
       "class": "rust-test-suites",
       "description": "Rust integration and regression tests that define the behavior contract during cutover and must be replaced, migrated, or explicitly retained.",
       "patterns": [
+        "benchmarks/speed/rust/src/bin/*.rs",
         "tests/*.rs",
         "tests/cost_model/*.rs",
         "tests/newtype_tests/*.rs",
