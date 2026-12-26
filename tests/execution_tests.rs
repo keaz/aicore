@@ -21324,6 +21324,29 @@ fn main() -> Int effects { io } capabilities { io } {
     assert_eq!(stdout, "40\n100\n32\n0\n1\n36\né\n1\n");
 }
 
+/// `string.join` and `char.from_chars` become calls of the runtime. Only their parameter
+/// says what the elements of the empty list are.
+#[test]
+fn exec_an_empty_list_can_be_the_argument_of_a_function_of_the_runtime() {
+    let src = r#"
+import std.char;
+import std.io;
+import std.string;
+import std.vec;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str("<" + string.join([], ",") + ">");
+    println_str("<" + char.from_chars([]) + ">");
+    println_str("<" + char.from_chars(vec.new_vec()) + ">");
+    println_str("<" + string.join(if true { [] } else { ["a"] }, ",") + ">");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(stdout, "<>\n<>\n<>\n<>\n");
+}
+
 #[test]
 fn exec_index_out_of_bounds_and_missing_key_panic() {
     for (body, expected_stdout) in [

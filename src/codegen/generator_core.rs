@@ -5783,13 +5783,15 @@ impl<'a> Generator<'a> {
         value.map(|value| self.temp_value(value, fctx))
     }
 
-    /// Records the numeric parameter type of each argument of a call that
-    /// may lower to a builtin, for `gen_expr_with_expected`. Builtin
-    /// lowerings generate their arguments without an expected type: without
-    /// this, an untyped literal passed to a fixed-width parameter
+    /// Records the parameter type of each argument of a call that may lower to
+    /// a builtin, for `gen_expr_with_expected`: the types of numbers, structs
+    /// and enums. Builtin lowerings generate their arguments without an expected
+    /// type: without this, an untyped literal passed to a fixed-width parameter
     /// (`buffer.buf_write_u8(buf, 1)`) was lowered as `Int` and rejected with
     /// `E5011`, and so was a narrower integer the checker widens into the
-    /// parameter (`UInt8` for `UInt16`). Returns the nodes it recorded.
+    /// parameter (`UInt8` for `UInt16`). The elements of `[]` in
+    /// `string.join([], ",")` have no other type than the one of the parameter.
+    /// Returns the nodes it recorded.
     fn record_builtin_call_arg_types(
         &mut self,
         call_path: &[String],
@@ -5825,9 +5827,10 @@ impl<'a> Generator<'a> {
             let Some(param) = param else {
                 continue;
             };
-            if !(is_integral_type(&param) || is_float_type(&param))
-                || self.builtin_call_arg_types.contains_key(&arg.node)
-            {
+            let is_typed = is_integral_type(&param)
+                || is_float_type(&param)
+                || matches!(param, LType::Struct(_) | LType::Enum(_));
+            if !is_typed || self.builtin_call_arg_types.contains_key(&arg.node) {
                 continue;
             }
             self.builtin_call_arg_types.insert(arg.node, param);
