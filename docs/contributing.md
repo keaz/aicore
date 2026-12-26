@@ -48,7 +48,7 @@ The first build of all tests, which `make ci` needs, takes 15 minutes with one b
 ### Standard library
 
 - The functions are in `std/*.aic`, and the parts that need the runtime in `src/codegen/`.
-- Write an example into the comment of a new function, as an `aic` block under `## Example`. In the finished modules (`std.env`, `std.io`, `std.math` and `std.string`) it runs as a test: `cargo test --locked --test std_doc_examples_tests`. This is the easiest test for a function of `std`. In other modules, add a test file or an example. [Comments in std](std-api/index.md#comments-in-std) has the rules, and `make std-doc-check` finds a function without a comment.
+- Write an example into the comment of a new function, as an `aic` block under `## Example`. In the finished modules it runs as a test: `cargo test --locked --test std_doc_examples_tests`. This is the easiest test for a function of `std`. In other modules, add a test file or an example. [Comments in std](std-api/index.md#comments-in-std) has the rules, and `make std-doc-check` finds a function without a comment.
 - Do not run `aic fmt` on a file of `std/`. 26 of the 32 files do not have its format, so a small change would become a large difference. Format only the lines that you change, by hand.
 - `aic std-compat --check` finds a change that breaks older programs.
 

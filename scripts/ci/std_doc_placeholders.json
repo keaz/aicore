@@ -11,17 +11,14 @@
   "json": 148,
   "map": 48,
   "net": 496,
-  "option": 17,
   "panic": 1,
   "path": 41,
   "proc": 90,
   "rand": 15,
   "range": 33,
   "regex": 55,
-  "result": 17,
   "set": 34,
   "signal": 28,
   "time": 71,
-  "tls": 319,
-  "vec": 224
+  "tls": 319
 }

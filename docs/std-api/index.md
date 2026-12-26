@@ -53,11 +53,11 @@ The command refuses a larger number. A module that is not in the file, and each 
 ## Comments in std
 
 - The first sentences say what the result is. Then name the edge cases that a caller can meet: an empty value, an index out of range, a missing file, a number that does not fit, and which error or value comes then.
-- `## Example` has statements that check the result with `assert_eq` or `assert`. Leave out the import of the module itself, of `std.io` and of `std.testing`, and begin with each other import.
+- `## Example` has statements that check the result with `assert_eq` or `assert`. Leave out the import of the module itself, of `std.io` and of `std.testing`, and begin with each other import. A `fn`, `struct`, `enum`, `trait` or `impl` in it stands outside of the statements, as in a program.
 - Do not repeat what the signature shows, such as the effects.
 - An `intrinsic fn` needs one line, for example "The runtime part of `abs`."
 
-`tests/std_doc_examples_tests.rs` runs the examples of the finished modules `std.env`, `std.io`, `std.math` and `std.string`, and fails for a function without an example. To finish a module, replace all of its placeholder text, run `--update`, and add the module to this test.
+`tests/std_doc_examples_tests.rs` runs the examples of the finished modules, and fails for a function or a method without an example. A method of a trait, a `pub(crate) fn`, an `intrinsic fn` and an `aic_*` function, which programs cannot call, need none. A module is finished when `std_doc_placeholders.json` does not name it. To finish one, replace all of its placeholder text, run `--update`, and add the module to `finished_modules!` in this test.
 
 ## `aic doc` generation contract
 

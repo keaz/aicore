@@ -1,37 +1,39 @@
-/// The `std.option` module provides standard-library `option` APIs.
+/// `Option`, a value that can be missing. The language has no `null`: a function that may have no
+/// result returns an `Option`, and its caller has to say what happens for `None`.
+///
+/// Besides the methods here there are `match`, `if let Some(x) = value`, `let Some(x) = value else
+/// { .. }`, and `value?`, which returns `None` from the function around it. No method panics. A
+/// method that takes a function calls it only when it needs the result.
 ///
 /// ## Example
 /// ```aic
-/// import std.option;
+/// let port = Some(8080);
+/// assert_eq(port.unwrap_or(80), 8080);
+/// let missing: Option[Int] = None;
+/// assert_eq(missing.unwrap_or(80), 80);
 /// ```
 module std.option;
 
-/// `Option` is a `enum` in `std.option`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Option` through `std.option` APIs.
-/// ```
+/// A value, or none. `Some`, `None` and the methods work without an `import`.
 enum Option[T] {
-    /// `None` enum variant.
+    /// There is no value.
     None,
-    /// `Some` enum variant.
+    /// There is a value.
     Some(T),
 }
 
 impl Option {
-    /// `unwrap_or` in `std.option`.
+    /// The value, or `fallback` for `None`. `fallback` is computed in both cases; `unwrap_or_else`
+    /// computes it only for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.option` and call `unwrap_or` with module-specific arguments.
+    /// import std.vec;
+    ///
+    /// assert_eq(vec.first([7, 8]).unwrap_or(0), 7);
+    /// let empty: Vec[Int] = [];
+    /// assert_eq(vec.first(empty).unwrap_or(0), 0);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     total fn unwrap_or[T](self: Option[T], fallback: T) -> T {
         match self {
             Some(value) => value,
@@ -39,18 +41,14 @@ impl Option {
         }
     }
 
-    /// `map` in `std.option`.
+    /// The result of `mapper` for the value, in a `Some`. `None` stays `None`.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.option` and call `map` with module-specific arguments.
+    /// import std.string;
+    /// let name = Some("tea");
+    /// assert(name.map(|text: String| -> Int { text.len() }) == Some(3));
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn map[T, U, effect E](self: Option[T], mapper: Fn(T) -> U effects { E }) -> Option[U] effects { E } {
         match self {
             Some(value) => Some(mapper(value)),
@@ -58,18 +56,19 @@ impl Option {
         }
     }
 
-    /// `and_then` in `std.option`.
+    /// The result of `mapper` for the value, as it is. `None` stays `None`. Use it when the next
+    /// step can have no result either; with `map` the result would be an `Option` in an `Option`.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.option` and call `and_then` with module-specific arguments.
+    /// import std.vec;
+    ///
+    /// let rows = [[1, 2], [3]];
+    /// let number = vec.get(rows, 1).and_then(|row: Vec[Int]| -> Option[Int] { vec.get(row, 0) });
+    /// assert(number == Some(3));
+    /// let missing = vec.get(rows, 1).and_then(|row: Vec[Int]| -> Option[Int] { vec.get(row, 5) });
+    /// assert(missing == None);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn and_then[T, U, effect E](self: Option[T], mapper: Fn(T) -> Option[U] effects { E }) -> Option[U] effects { E } {
         match self {
             Some(value) => mapper(value),
@@ -77,18 +76,12 @@ impl Option {
         }
     }
 
-    /// `is_some` in `std.option`: returns `true` for `Some`.
+    /// `true` for `Some`.
     ///
     /// ## Example
     /// ```aic
-    /// let present = Some(1).is_some(); // true
+    /// assert(Some(1).is_some());
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn is_some[T](self: Option[T]) -> Bool {
         match self {
             Some(_) => true,
@@ -96,18 +89,13 @@ impl Option {
         }
     }
 
-    /// `is_none` in `std.option`: returns `true` for `None`.
+    /// `true` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let empty: Option[Int] = None; let missing = empty.is_none(); // true
+    /// let missing: Option[Int] = None;
+    /// assert(missing.is_none());
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn is_none[T](self: Option[T]) -> Bool {
         match self {
             Some(_) => false,
@@ -115,18 +103,13 @@ impl Option {
         }
     }
 
-    /// `unwrap_or_else` in `std.option`: returns the `Some` value, or the result of `fallback` for `None`.
+    /// The value, or the result of `fallback` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let value = None.unwrap_or_else(|| -> Int { 7 }); // 7
+    /// let missing: Option[Int] = None;
+    /// assert_eq(missing.unwrap_or_else(|| -> Int { 7 }), 7);
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn unwrap_or_else[T, effect E](self: Option[T], fallback: Fn() -> T effects { E }) -> T effects { E } {
         match self {
             Some(value) => value,
@@ -134,18 +117,14 @@ impl Option {
         }
     }
 
-    /// `map_or` in `std.option`: maps the `Some` value with `mapper`, or returns `fallback` for `None`.
+    /// The result of `mapper` for the value, or `fallback` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let len = Some("abc").map_or(0, |s: String| -> Int { 3 }); // 3
+    /// import std.string;
+    /// let size = Some("milk").map_or(0, |text: String| -> Int { text.len() });
+    /// assert_eq(size, 4);
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn map_or[T, U, effect E](self: Option[T], fallback: U, mapper: Fn(T) -> U effects { E }) -> U effects { E } {
         match self {
             Some(value) => mapper(value),
@@ -153,18 +132,14 @@ impl Option {
         }
     }
 
-    /// `ok_or` in `std.option`: converts `Some(v)` to `Ok(v)` and `None` to `Err(err)`.
+    /// A `Result`: `Ok` with the value, or `Err(err)` for `None`. With it, `?` works in a function
+    /// that returns a `Result`.
     ///
     /// ## Example
     /// ```aic
-    /// let checked: Result[Int, String] = Some(2).ok_or("missing"); // Ok(2)
+    /// let checked: Result[Int, String] = Some(2).ok_or("no number");
+    /// assert(checked.is_ok());
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn ok_or[T, E](self: Option[T], err: E) -> Result[T, E] {
         match self {
             Some(value) => Ok(value),
@@ -172,18 +147,14 @@ impl Option {
         }
     }
 
-    /// `ok_or_else` in `std.option`: converts `Some(v)` to `Ok(v)` and `None` to `Err` of the result of `make_err`.
+    /// A `Result`: `Ok` with the value, or `Err` with the result of `make_err` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let checked: Result[Int, String] = None.ok_or_else(|| -> String { "missing" });
+    /// let missing: Option[Int] = None;
+    /// let checked = missing.ok_or_else(|| -> String { "no number" });
+    /// assert(checked.err() == Some("no number"));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn ok_or_else[T, E, effect X](self: Option[T], make_err: Fn() -> E effects { X }) -> Result[T, E] effects { X } {
         match self {
             Some(value) => Ok(value),
@@ -191,18 +162,14 @@ impl Option {
         }
     }
 
-    /// `or` in `std.option`: returns `self` when it is `Some`, otherwise `other`.
+    /// The option itself when it is `Some`, and `other` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let picked = None.or(Some(3)); // Some(3)
+    /// let missing: Option[Int] = None;
+    /// assert(missing.or(Some(3)) == Some(3));
+    /// assert(Some(1).or(Some(3)) == Some(1));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn or[T](self: Option[T], other: Option[T]) -> Option[T] {
         match self {
             Some(value) => Some(value),
@@ -210,18 +177,13 @@ impl Option {
         }
     }
 
-    /// `or_else` in `std.option`: returns `self` when it is `Some`, otherwise the result of `fallback`.
+    /// The option itself when it is `Some`, and the result of `fallback` for `None`.
     ///
     /// ## Example
     /// ```aic
-    /// let picked = None.or_else(|| -> Option[Int] { Some(3) }); // Some(3)
+    /// let missing: Option[Int] = None;
+    /// assert(missing.or_else(|| -> Option[Int] { Some(3) }) == Some(3));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn or_else[T, effect E](self: Option[T], fallback: Fn() -> Option[T] effects { E }) -> Option[T] effects { E } {
         match self {
             Some(value) => Some(value),
@@ -229,18 +191,15 @@ impl Option {
         }
     }
 
-    /// `filter` in `std.option`: keeps the `Some` value only when `predicate` returns `true`.
+    /// The option itself when it is `Some` and `predicate` returns `true` for the value, and `None`
+    /// otherwise.
     ///
     /// ## Example
     /// ```aic
-    /// let even = Some(4).filter(|n: Int| -> Bool { n % 2 == 0 }); // Some(4)
+    /// let even = |n: Int| -> Bool { n % 2 == 0 };
+    /// assert(Some(4).filter(even) == Some(4));
+    /// assert(Some(5).filter(even) == None);
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn filter[T, effect E](self: Option[T], predicate: Fn(T) -> Bool effects { E }) -> Option[T] effects { E } {
         match self {
             Some(value) => if predicate(value) { Some(value) } else { None },
@@ -248,18 +207,13 @@ impl Option {
         }
     }
 
-    /// `zip` in `std.option`: pairs two `Some` values; `None` when either is `None`.
+    /// Both values as a tuple, or `None` when one of them is missing.
     ///
     /// ## Example
     /// ```aic
-    /// let pair = Some(1).zip(Some("a")); // Some((1, "a"))
+    /// let both = Some(1).zip(Some("a"));
+    /// assert(both == Some((1, "a")));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn zip[T, U](self: Option[T], other: Option[U]) -> Option[(T, U)] {
         match self {
             Some(left) => match other {

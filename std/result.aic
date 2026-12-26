@@ -1,37 +1,38 @@
-/// The `std.result` module provides standard-library `result` APIs.
+/// `Result`, the value of an operation or the reason why it failed. The language has no exceptions:
+/// a function that can fail returns a `Result`.
+///
+/// Besides the methods here there are `match`, `if let Ok(x) = result`, `let Ok(x) = result else {
+/// .. }`, and `result?`, which returns the error from the function around it. No method panics. A
+/// method that takes a function calls it only when it needs the result.
 ///
 /// ## Example
 /// ```aic
-/// import std.result;
+/// let good: Result[Int, String] = Ok(8080);
+/// assert_eq(good.unwrap_or(80), 8080);
+/// let bad: Result[Int, String] = Err("no number");
+/// assert_eq(bad.unwrap_or(80), 80);
 /// ```
 module std.result;
 
-/// `Result` is a `enum` in `std.result`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Result` through `std.result` APIs.
-/// ```
+/// A value, or an error. `Ok`, `Err` and the methods work without an `import`.
 enum Result[T, E] {
-    /// `Ok` enum variant.
+    /// The operation worked, and this is its value.
     Ok(T),
-    /// `Err` enum variant.
+    /// The operation failed, and this is the reason.
     Err(E),
 }
 
 impl Result {
-    /// `unwrap_or` in `std.result`.
+    /// The value, or `fallback` for an error. The error is lost. `fallback` is computed in both
+    /// cases; `unwrap_or_else` computes it only for an error.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.result` and call `unwrap_or` with module-specific arguments.
+    /// import std.string;
+    ///
+    /// assert_eq(string.parse_int("42").unwrap_or(0), 42);
+    /// assert_eq(string.parse_int("tea").unwrap_or(0), 0);
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     total fn unwrap_or[T, E](self: Result[T, E], fallback: T) -> T {
         match self {
             Ok(value) => value,
@@ -39,18 +40,13 @@ impl Result {
         }
     }
 
-    /// `map` in `std.result`.
+    /// The result of `mapper` for the value, in an `Ok`. An error stays the same.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.result` and call `map` with module-specific arguments.
+    /// let good: Result[Int, String] = Ok(4);
+    /// assert(good.map(|n: Int| -> Int { n * 2 }).ok() == Some(8));
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn map[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> U effects { X }) -> Result[U, E] effects { X } {
         match self {
             Ok(value) => Ok(mapper(value)),
@@ -58,18 +54,18 @@ impl Result {
         }
     }
 
-    /// `and_then` in `std.result`.
+    /// The result of `mapper` for the value, as it is. An error stays the same, and `mapper` is not
+    /// called. Use it when the next step can fail too.
     ///
     /// ## Example
     /// ```aic
-    /// // Import `std.result` and call `and_then` with module-specific arguments.
+    /// let half = |n: Int| -> Result[Int, String] {
+    ///     if n % 2 == 0 { Ok(n / 2) } else { Err("an odd number") }
+    /// };
+    /// let good: Result[Int, String] = Ok(6);
+    /// assert(good.and_then(half).ok() == Some(3));
+    /// assert(good.and_then(half).and_then(half).err() == Some("an odd number"));
     /// ```
-    ///
-    /// ## Effects
-    /// See the function signature for required effects and capabilities.
-    ///
-    /// ## Errors
-    /// Returns module-defined error variants when the operation fails.
     fn and_then[T, U, E, effect X](self: Result[T, E], mapper: Fn(T) -> Result[U, E] effects { X }) -> Result[U, E] effects { X } {
         match self {
             Ok(value) => mapper(value),
@@ -77,18 +73,13 @@ impl Result {
         }
     }
 
-    /// `is_ok` in `std.result`: returns `true` for `Ok`.
+    /// `true` for `Ok`.
     ///
     /// ## Example
     /// ```aic
-    /// let fine = Ok(1).is_ok(); // true
+    /// let good: Result[Int, String] = Ok(1);
+    /// assert(good.is_ok());
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn is_ok[T, E](self: Result[T, E]) -> Bool {
         match self {
             Ok(_) => true,
@@ -96,18 +87,13 @@ impl Result {
         }
     }
 
-    /// `is_err` in `std.result`: returns `true` for `Err`.
+    /// `true` for `Err`.
     ///
     /// ## Example
     /// ```aic
-    /// let failed = Err("x").is_err(); // true
+    /// let bad: Result[Int, String] = Err("closed");
+    /// assert(bad.is_err());
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn is_err[T, E](self: Result[T, E]) -> Bool {
         match self {
             Ok(_) => false,
@@ -115,18 +101,13 @@ impl Result {
         }
     }
 
-    /// `ok` in `std.result`: converts `Ok(v)` to `Some(v)`, dropping the error.
+    /// The value as an `Option`: `None` for an error, which is lost.
     ///
     /// ## Example
     /// ```aic
-    /// let maybe = parsed.ok();
+    /// let good: Result[Int, String] = Ok(1);
+    /// assert(good.ok() == Some(1));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn ok[T, E](self: Result[T, E]) -> Option[T] {
         match self {
             Ok(value) => Some(value),
@@ -134,18 +115,13 @@ impl Result {
         }
     }
 
-    /// `err` in `std.result`: converts `Err(e)` to `Some(e)`, dropping the value.
+    /// The error as an `Option`: `None` when the operation worked.
     ///
     /// ## Example
     /// ```aic
-    /// let problem = parsed.err();
+    /// let bad: Result[Int, String] = Err("closed");
+    /// assert(bad.err() == Some("closed"));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     total fn err[T, E](self: Result[T, E]) -> Option[E] {
         match self {
             Ok(_) => None,
@@ -153,18 +129,16 @@ impl Result {
         }
     }
 
-    /// `map_err` in `std.result`: maps the error with `mapper` and keeps `Ok` unchanged.
+    /// The result of `mapper` for the error, in an `Err`. A value stays the same. Use it before `?`
+    /// when the function around it has another type of error.
     ///
     /// ## Example
     /// ```aic
-    /// let coded = parsed.map_err(|e: String| -> Int { 400 });
+    /// import std.string;
+    /// let bad: Result[Int, String] = Err("closed");
+    /// let coded = bad.map_err(|text: String| -> Int { text.len() });
+    /// assert(coded.err() == Some(6));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn map_err[T, E, F, effect X](self: Result[T, E], mapper: Fn(E) -> F effects { X }) -> Result[T, F] effects { X } {
         match self {
             Ok(value) => Ok(value),
@@ -172,18 +146,13 @@ impl Result {
         }
     }
 
-    /// `map_or` in `std.result`: maps the `Ok` value with `mapper`, or returns `fallback` for `Err`.
+    /// The result of `mapper` for the value, or `fallback` for an error, which is lost.
     ///
     /// ## Example
     /// ```aic
-    /// let size = parsed.map_or(0, |v: Int| -> Int { v * 2 });
+    /// let good: Result[Int, String] = Ok(4);
+    /// assert_eq(good.map_or(0, |n: Int| -> Int { n * 2 }), 8);
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn map_or[T, E, U, effect X](self: Result[T, E], fallback: U, mapper: Fn(T) -> U effects { X }) -> U effects { X } {
         match self {
             Ok(value) => mapper(value),
@@ -191,18 +160,14 @@ impl Result {
         }
     }
 
-    /// `unwrap_or_else` in `std.result`: returns the `Ok` value, or `fallback` applied to the error.
+    /// The value, or the result of `fallback` for the error.
     ///
     /// ## Example
     /// ```aic
-    /// let value = parsed.unwrap_or_else(|e: String| -> Int { 0 });
+    /// import std.string;
+    /// let bad: Result[Int, String] = Err("closed");
+    /// assert_eq(bad.unwrap_or_else(|text: String| -> Int { text.len() }), 6);
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn unwrap_or_else[T, E, effect X](self: Result[T, E], fallback: Fn(E) -> T effects { X }) -> T effects { X } {
         match self {
             Ok(value) => value,
@@ -210,18 +175,15 @@ impl Result {
         }
     }
 
-    /// `or_else` in `std.result`: returns `self` when it is `Ok`, otherwise `fallback` applied to the error.
+    /// The result itself when it is `Ok`, and the result of `fallback` for the error. `fallback`
+    /// can fail too, also with another type of error.
     ///
     /// ## Example
     /// ```aic
-    /// let retried = first_try.or_else(|e: String| -> Result[Int, String] { Ok(0) });
+    /// let bad: Result[Int, String] = Err("closed");
+    /// let second = bad.or_else(|_text: String| -> Result[Int, Int] { Ok(0) });
+    /// assert(second.ok() == Some(0));
     /// ```
-    ///
-    /// ## Effects
-    /// None; the function is pure.
-    ///
-    /// ## Errors
-    /// None; it never panics.
     fn or_else[T, E, F, effect X](self: Result[T, E], fallback: Fn(E) -> Result[T, F] effects { X }) -> Result[T, F] effects { X } {
         match self {
             Ok(value) => Ok(value),
