@@ -40,6 +40,16 @@ This policy defines what AICore treats as compatibility guarantees and how migra
 - Deprecate first; remove only in a planned window.
 - `aic std-compat --check --baseline docs/std-api-baseline.json` is required in CI.
 
+#### Unstable parts of `std`
+
+A new part of `std` can have the mark `#[unstable]`. The guarantees of this document do not cover it: it can change or go away in each version, and nothing has to be deprecated first.
+
+- The mark comes before a function, a method, a struct, an enum, a trait, a type or a constant of `std`. A method of an unstable type or trait is unstable too.
+- `aic doc` and the editor show the mark.
+- `docs/std-api-baseline.json` has `"unstable": true` for such a part. `aic std-compat --check` accepts each change of it.
+- A part that loses the mark is stable from then on. A stable part cannot get the mark: this is a breaking change.
+- No other package can use the mark. A package says with its version what can change.
+
 ## Migration Workflow
 
 1. Propose breaking change with migration impact section.

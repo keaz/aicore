@@ -2982,6 +2982,12 @@ fn run_cli() -> anyhow::Result<i32> {
                     for change in &report.breaking_visibilities {
                         eprintln!("  {change}");
                     }
+                    for symbol in &report.breaking_marks {
+                        eprintln!(
+                            "  `#[unstable]` on a part that programs can use: {} {}",
+                            symbol.module, symbol.signature
+                        );
+                    }
                     eprintln!("  help: keep APIs compatible or deprecate first before removal");
                     EXIT_DIAGNOSTIC_ERROR
                 } else {

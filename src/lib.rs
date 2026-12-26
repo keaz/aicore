@@ -99,5 +99,6 @@ pub mod totality;
 pub mod type_names;
 mod type_params;
 pub mod typecheck;
+mod unstable;
 pub mod unused_analysis;
 pub mod work_dir;

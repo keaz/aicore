@@ -13,6 +13,7 @@ use crate::ownership::{MUST_END, NO_SHARE};
 use crate::program_tests::is_test;
 use crate::span::Span;
 use crate::suggest;
+use crate::unstable::UNSTABLE;
 
 mod clauses;
 mod effects;
@@ -514,6 +515,8 @@ struct Parser<'a> {
     at_return_type: bool,
     /// In an `ensures` clause, where `old(e)` has a meaning of its own.
     in_ensures: bool,
+    /// The file is a module of `std`.
+    is_std: bool,
 }
 
 /// What a `{` means where an expression is parsed. Brackets and blocks inside
@@ -590,7 +593,8 @@ pub(crate) const ATTRIBUTE_WITHOUT_EFFECT: &str = "E1376";
 /// The attributes that `aic test` reads.
 pub(crate) const TEST_ATTRIBUTES: &[&str] = &["test", "should_panic", "property"];
 
-/// The names of all attributes that something reads.
+/// The names of all attributes that something reads. `#[unstable]` is not here: only `std`
+/// can have it.
 pub(crate) fn known_attributes() -> impl Iterator<Item = &'static str> {
     TEST_ATTRIBUTES
         .iter()
@@ -622,6 +626,7 @@ impl<'a> Parser<'a> {
             pending_angle_closes: Vec::new(),
             at_return_type: false,
             in_ensures: false,
+            is_std: false,
         }
     }
 
@@ -662,6 +667,7 @@ impl<'a> Parser<'a> {
                 "E1001",
                 "expected ';' after module declaration",
             )?;
+            self.is_std = path.first().is_some_and(|root| root == "std");
             Some(ModuleDecl { path, span })
         } else {
             None
@@ -709,6 +715,7 @@ impl<'a> Parser<'a> {
         }
 
         crate::impl_heads::decide_in_file(&mut items);
+        self.validate_unstable_members(&items);
         let end = self.current_span().end;
         Some(Program {
             module,
@@ -1182,6 +1189,69 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `#[unstable]` belongs to a declaration of `std` that a program can name.
+    fn validate_unstable(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let marks = attrs.iter().filter(|attr| attr.name == UNSTABLE);
+        for (index, attr) in marks.enumerate() {
+            let (message, help) = match target {
+                _ if !self.is_std => (
+                    "`#[unstable]` is only for `std`".to_string(),
+                    "remove it: a package says with its version what can change",
+                ),
+                AttributeTarget::Field
+                | AttributeTarget::Variant
+                | AttributeTarget::Param
+                | AttributeTarget::Impl
+                | AttributeTarget::Effect => (
+                    format!(
+                        "`#[unstable]` is not supported on {}",
+                        self.attribute_target_label(target)
+                    ),
+                    "write `#[unstable]` before the function, the type, the trait or the constant",
+                ),
+                _ if index > 0 => (
+                    "`#[unstable]` is there twice".to_string(),
+                    "remove this one",
+                ),
+                _ if !attr.args.is_empty() => (
+                    "`#[unstable]` takes no arguments".to_string(),
+                    "write `#[unstable]`",
+                ),
+                _ => continue,
+            };
+            self.report_attribute_without_effect(attr, message, help);
+        }
+    }
+
+    /// A program uses the method that the trait declares, so a mark in the `impl` of a trait
+    /// would do nothing. An associated type changes together with its trait.
+    fn validate_unstable_members(&mut self, items: &[Item]) {
+        if !self.is_std {
+            return;
+        }
+        for item in items {
+            let (methods, types) = match item {
+                Item::Impl(block) if !block.is_inherent => (&block.methods[..], &block.types[..]),
+                Item::Impl(block) => (&[][..], &block.types[..]),
+                Item::Trait(it) => (&[][..], &it.types[..]),
+                _ => continue,
+            };
+            let methods = methods.iter().flat_map(|method| &method.attrs);
+            let methods = methods.map(|attr| (attr, "a method in the `impl` of a trait"));
+            let types = types.iter().flat_map(|ty| &ty.attrs);
+            let types = types.map(|attr| (attr, "an associated type"));
+            for (attr, place) in methods.chain(types) {
+                if attr.name == UNSTABLE {
+                    self.report_attribute_without_effect(
+                        attr,
+                        format!("`#[unstable]` is not supported on {place}"),
+                        "write `#[unstable]` before the trait or its method",
+                    );
+                }
+            }
+        }
+    }
+
     /// Reports `E2027` for a `#[must_end(..)]` that is not a list of names before a
     /// struct or an enum. The type checker looks for the methods.
     fn validate_must_end(&mut self, attrs: &[Attribute], target: AttributeTarget) {
@@ -1288,8 +1358,9 @@ impl<'a> Parser<'a> {
         self.validate_test_attributes(attrs, target);
         self.validate_derives(attrs, target);
         self.validate_must_end(attrs, target);
+        self.validate_unstable(attrs, target);
         for attr in attrs {
-            if !known_attributes().any(|known| known == attr.name) {
+            if attr.name != UNSTABLE && !known_attributes().any(|known| known == attr.name) {
                 self.report_unknown_attribute(attr);
             }
         }
@@ -9271,6 +9342,77 @@ async fn show_user(
         assert_eq!(show_user.attrs[0].name, "label");
         assert_eq!(show_user.params[0].attrs[0].name, "from");
         assert_eq!(show_user.params[1].attrs[0].name, "from");
+    }
+
+    #[test]
+    fn only_a_declaration_of_std_can_be_unstable() {
+        let good = "module std.new;
+            #[unstable] pub fn a() -> Int { 0 }
+            #[unstable] pub async fn b() -> Int { 0 }
+            #[unstable] intrinsic fn c() -> Int;
+            #[unstable] pub struct D { n: Int }
+            #[unstable] pub enum E { A }
+            #[unstable] pub trait F[T] { #[unstable] fn f(self: T) -> Int; }
+            #[unstable] const G: Int = 1;
+            #[unstable] type H = Int;
+            #[unstable] type I = Int where self > 0;
+            #[unstable] newtype J = Int;
+            impl D { #[unstable] pub fn d(self) -> Int { 0 } }";
+        let (_, diagnostics) = parse(good, "new.aic");
+        assert_eq!(diagnostics, []);
+
+        let trait_impl = "trait T[A] { fn f(self: A) -> Int; } struct A { n: Int }";
+        let cases = [
+            ("#[unstable] fn a() -> Int { 0 }", "is only for `std`"),
+            (
+                "module app; #[unstable] fn a() -> Int { 0 }",
+                "is only for `std`",
+            ),
+            (
+                "module std.new; struct A { #[unstable] n: Int }",
+                "is not supported on a struct field",
+            ),
+            (
+                "module std.new; enum A { #[unstable] B }",
+                "is not supported on an enum variant",
+            ),
+            (
+                "module std.new; fn a(#[unstable] n: Int) -> Int { n }",
+                "is not supported on a parameter",
+            ),
+            (
+                "module std.new; #[unstable] effect db;",
+                "is not supported on an effect",
+            ),
+            (
+                "module std.new; struct A { n: Int } #[unstable] impl A { }",
+                "is not supported on an impl block",
+            ),
+            (
+                "module std.new; trait T[A] { #[unstable] type I; }",
+                "is not supported on an associated type",
+            ),
+            (
+                &format!("module std.new; {trait_impl} impl T[A] {{ #[unstable] fn f(self) -> Int {{ 0 }} }}"),
+                "is not supported on a method in the `impl` of a trait",
+            ),
+            (
+                "module std.new; #[unstable(since = 1)] fn a() -> Int { 0 }",
+                "takes no arguments",
+            ),
+            (
+                "module std.new; #[unstable] #[unstable] fn a() -> Int { 0 }",
+                "is there twice",
+            ),
+        ];
+        for (src, message) in cases {
+            let (_, diagnostics) = parse(src, "new.aic");
+            let [found] = &diagnostics[..] else {
+                panic!("{src}: {diagnostics:#?}");
+            };
+            assert_eq!(found.code, "E1376", "{src}");
+            assert_eq!(found.message, format!("`#[unstable]` {message}"), "{src}");
+        }
     }
 
     /// The compiler knew these attributes before #553.

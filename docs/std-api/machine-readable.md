@@ -53,7 +53,7 @@ Top-level shape:
 
 Field contract:
 
-- `schema_version` (`u32`): currently `4`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown. Versions `1` and `2` have constants and type aliases as functions with internal names (`__aic_const__E`); `--check` compares them under their own names. Versions before `4` have no methods, no `visibility` and no `crate_fields`; with such a baseline the methods are additions, and the visibilities are not compared.
+- `schema_version` (`u32`): currently `6`. Version `1` has no `modes`; a baseline of this version is still accepted, and its modes count as unknown. Versions `1` and `2` have constants and type aliases as functions with internal names (`__aic_const__E`); `--check` compares them under their own names. Versions before `4` have no methods, no `visibility` and no `crate_fields`; with such a baseline the methods are additions, and the visibilities are not compared. Versions before `5` have no `changes`, and versions before `6` have no `unstable`: all their symbols count as stable.
 - `symbols` (`array`): sorted and deduplicated list of exported std API symbols.
 - `symbols[].module` (`string`): declared module path (for example `std.fs`).
 - `symbols[].kind` (`string`): one of `fn`, `const`, `type`, `struct`, `enum`, `trait`, `impl`, `effect`. The signature of a constant is `E: Float`, and the one of a type alias `BufferCountU32 = UInt32`.
@@ -64,6 +64,8 @@ Field contract:
   - `takes`: the caller loses the value.
 - `symbols[].visibility` (`string`, optional): `pub(crate)` when only `std` itself can use the symbol. Absent for a public symbol; an item of `std` without a modifier is public.
 - `symbols[].crate_fields` (`array`, optional): the fields of a struct that are `pub(crate)`.
+- `symbols[].changes` (`array`, optional): the parameters whose `Map` or `Set` changes for the caller, although the call does not lend them with `&mut`.
+- `symbols[].unstable` (`bool`, optional): `true` for a part with [`#[unstable]`](../compatibility-migration-policy.md#unstable-parts-of-std). `--check` accepts each change of it, and refuses the mark on a symbol that the baseline has as stable.
 
 A method of a trait, or of an `impl` without a trait, is a symbol of the kind `fn` with a name such as `Dir::read_text`.
 

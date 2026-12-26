@@ -269,6 +269,7 @@
         "src/typecheck/type_size.rs",
         "src/typecheck/unknown_names.rs",
         "src/typecheck/unused_results.rs",
+        "src/unstable.rs",
         "src/unused_analysis.rs"
       ],
       "removal_allowed": false,

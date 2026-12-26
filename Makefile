@@ -130,6 +130,7 @@ test-unit:
 	$(CARGO) test --locked --test unit_tests
 	$(CARGO) test --locked --test ownership_tests
 	$(CARGO) test --locked --test must_end_tests
+	$(CARGO) test --locked --test unstable_std_tests
 	$(CARGO) test --locked --test std_fields_tests
 	$(CARGO) test --locked --test repo_hygiene_tests
 	$(CARGO) test --locked --test diagnostic_catalog_tests

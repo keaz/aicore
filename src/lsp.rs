@@ -25,6 +25,7 @@ use crate::project_root::{find_project_root, project_dir};
 use crate::quantifiers::{EXISTS, FORALL};
 use crate::span::Span;
 use crate::std_policy;
+use crate::unstable;
 use crate::unused_analysis::unused_variables;
 
 /// `RequestFailed` of the protocol: the request is right, but has no result.
@@ -5427,6 +5428,12 @@ fn attribute_name_at_position(source: &str, line: usize, character: usize) -> Op
 }
 
 fn attribute_hover_markdown(name: &str) -> String {
+    if name == unstable::UNSTABLE {
+        return format!(
+            "```aic\n#[{name}]\n```\n\nMarks a part of `std`. {}",
+            unstable::MEANING
+        );
+    }
     if let Some(completion) = ATTRIBUTE_COMPLETIONS
         .iter()
         .find(|completion| completion.name == name)

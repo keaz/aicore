@@ -2,6 +2,12 @@
 
 This file has a section for each release. The newest is at the top. Each section names the changes that break older programs, because a version before 1.0 can have them. The [support policy](docs/release/lts-policy.md) says which version gets corrections.
 
+## 0.2.0 (not released yet)
+
+### What is new
+
+- A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
+
 ## 0.1.0 (not released yet)
 
 The first release. The language and the standard library can still change, and a version `0.x` can break older programs.
