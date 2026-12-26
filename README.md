@@ -1,21 +1,19 @@
 # AICore
 
-AICore is an **agent-native, IR-first programming language** designed for **human + AI agent collaboration** on real software. It features deterministic formatting, structured diagnostics, a type + effect checker, design-by-contract support, and an LLVM native backend.
+AICore is a compiled programming language for programs that AI agents write and people review. It has static types without `null`, effects that a function has to declare, contracts (`requires`, `ensures`), memory that is freed without a garbage collector, and error messages that a program can read. The compiler `aic` makes native programs with LLVM.
 
-**Inspired by Rust**, AICore inherits many of the principles that make Rust a reliable systems language — strong static typing with no implicit coercions (only lossless integer widening at typed boundaries), an ownership and borrow discipline for memory safety, algebraic data types (`enum`/`struct`), exhaustive pattern matching, explicit error handling via `Result[T, E]` and `Option[T]` (no null), and trait-based generics. AICore extends these foundations with an explicit effect system, design-by-contract (`requires`/`ensures`/`invariant`), an IR-first architecture for deterministic tooling, and structured machine-readable diagnostics — all purpose-built for AI agent workflows at scale.
-
-The canonical source of truth is **IR** (`aic ir --emit json`), while text syntax is a deterministic view (`aic fmt`).
-
----
+- **State:** not production-ready yet. Before version 1.0, a new version can break older programs. The [status](#status) says what works and what is missing.
+- **Systems:** Linux on x64 and macOS on Apple silicon. Windows is [not supported](docs/release/lts-policy.md#supported-systems) at the moment.
+- **Get it:** [build it from the source](docs/local-machine-setup.md). From version 0.1.0 on, the [releases](https://github.com/keaz/aicore/releases) have finished programs ([check and install one](docs/release/verify-download.md)).
+- **Take part:** read [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and packages are the most useful help before version 1.0.
 
 ## Start Here
 
-- New to the project: start with [Local machine setup](docs/local-machine-setup.md), then open the [docs index](docs/index.md).
-- Writing your first program: jump to [Stdlib + IO quick start](#stdlib--io-quick-start) and [Hello World](#hello-world).
-- Exploring the language: use [Language Overview](#language-overview) and [Standard Library](#standard-library).
-- Looking for runnable material: open [Examples](examples/README.md) and [Tests](tests/README.md).
-- Working on agent/tooling flows: use [Agent tooling docs](docs/agent-tooling/README.md).
-- Taking part: read [Contributing](CONTRIBUTING.md). Bug reports and packages are the most useful help before version 1.0.
+- Writing your first program: [Hello World](#hello-world), then the [tutorial](docs/tutorial/01-hello-world.md) and the [quick start for the standard library](#stdlib--io-quick-start).
+- Exploring the language: [Language Overview](#language-overview) and [Standard Library](#standard-library).
+- Looking for runnable material: [Examples](examples/README.md) and [Tests](tests/README.md).
+- Working on agent/tooling flows: [Agent tooling docs](docs/agent-tooling/README.md).
+- Looking for something else: the [docs index](docs/index.md).
 
 ## Stdlib + IO Quick Start
 
@@ -80,6 +78,10 @@ Most existing languages are optimized for human ergonomics first, then toolabili
 - **Strict compatibility contracts** so automation does not break on minor tool changes
 
 AICore implements these constraints directly in the language semantics and compiler pipeline, making agent workflows a first-class target rather than an afterthought.
+
+**Inspired by Rust**, AICore inherits many of the principles that make Rust a reliable systems language — strong static typing with no implicit coercions (only lossless integer widening at typed boundaries), an ownership and borrow discipline for memory safety, algebraic data types (`enum`/`struct`), exhaustive pattern matching, explicit error handling via `Result[T, E]` and `Option[T]` (no null), and trait-based generics. AICore extends these foundations with an explicit effect system, design-by-contract (`requires`/`ensures`/`invariant`), an IR-first architecture for deterministic tooling, and structured machine-readable diagnostics — all purpose-built for AI agent workflows at scale.
+
+The canonical source of truth is **IR** (`aic ir --emit json`), while text syntax is a deterministic view (`aic fmt`).
 
 ---
 
@@ -781,7 +783,7 @@ This installs:
 ```
 ├── src/          # Compiler implementation (lexer, parser, type checker, codegen)
 ├── std/          # Standard library modules
-├── compiler/     # Frozen self-host compiler, a demonstrator that `aic` does not use
+├── compiler/aic/ # Frozen self-host compiler, a demonstrator that `aic` does not use
 ├── examples/     # Runnable and checker-focused examples
 ├── docs/         # Language spec, syntax reference, agent recipes, tutorials
 │   ├── agent-recipes/        # Executable agent workflow recipes

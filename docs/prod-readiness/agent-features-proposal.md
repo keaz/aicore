@@ -13,7 +13,7 @@ Status: proposal of 2026-12-25. The user accepted proposals 1, 2, 3a and 6 for t
 
 ## Summary
 
-AICore was started as an agent-native and verifiable language: its main author is an AI agent, effects are explicit, and everything is verified "compile-time when possible, otherwise runtime checks" ([the first brief](../../OriginalPrompt.md)). So one question decides about each idea here: **does it find a mistake earlier than today?** The best place is the compiler. The second best is a test run that nobody had to write. The worst is silence.
+AICore was started as an agent-native and verifiable language: its main author is an AI agent, effects are explicit, and everything is verified "compile-time when possible, otherwise runtime checks" ([the first brief](../archive/OriginalPrompt.md)). So one question decides about each idea here: **does it find a mistake earlier than today?** The best place is the compiler. The second best is a test run that nobody had to write. The worst is silence.
 
 Silence is still common. I wrote 41 small programs with one typical mistake each. The compiler reported 5 as errors and 2 as warnings. For 6 it printed only a note, and for 28 nothing.
 

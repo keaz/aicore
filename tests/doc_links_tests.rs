@@ -21,6 +21,7 @@ const PAGES: &[&str] = &[
     "COPYRIGHT.md",
     "SECURITY.md",
     "docs/architecture.md",
+    "docs/archive/AICore_Analysis.md",
     "docs/contributing.md",
     "docs/index.md",
     "docs/local-machine-setup.md",

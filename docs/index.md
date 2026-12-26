@@ -23,7 +23,7 @@ Start here if you want the shortest path to the right docs.
 
 - `reference/` for language reference material
 - `adr/` for architecture decision records
-- `archive/` for early analysis documents kept for history; they are out of date
+- `archive/` for the first brief of the project and early analysis documents, kept for history; they are out of date
 - `agent-tooling/` for protocol and workflow docs
 - `examples/` for workflow-oriented example docs
 - `verification-quality/` for gate and release runbooks

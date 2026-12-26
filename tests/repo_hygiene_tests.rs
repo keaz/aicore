@@ -41,6 +41,25 @@ fn is_ignored(root: &Path, path: &str) -> bool {
     }
 }
 
+/// A path on the computer of one person works for nobody else.
+#[test]
+fn no_document_has_a_path_of_a_local_computer() {
+    let root = repo_root();
+    if !in_git_checkout(&root) {
+        return;
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["grep", "-n", "-I", "-E", "/Users/|/Volumes/|file:///home/"])
+        .args(["--", "*.md", "*.yml", "*.json"])
+        .output()
+        .expect("run git grep");
+    // 1 means that nothing was found.
+    let found = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{found}");
+}
+
 /// Paths written by `aic build`, `aic test`, `aic testgen`, the example and
 /// self-host scripts, editors and the OS.
 const ARTEFACT_PATHS: &[&str] = &[

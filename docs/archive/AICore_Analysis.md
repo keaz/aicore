@@ -1,6 +1,6 @@
 # AICore Language: Analysis of AI Agent Code Generation Challenges
 
-> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This analysis was written early in the project and is kept for history only. It is out of date: every tool it lists as missing in Part 2 and Part 3 exists now (`aic query`, `aic scaffold`, `aic patch`, `aic context`, `aic synthesize`, `aic testgen`, `aic checkpoint`, `aic session`, `aic validate-call`, `aic explain`; see [docs/agent-tooling/](../agent-tooling/README.md)), and its file links point to an old checkout. Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status) and the [language production-readiness roadmap](../prod-readiness/language-production-roadmap.md).
+> **Archived on 2026-12-04 (REL-T2, [#475](https://github.com/keaz/aicore/issues/475)).** This analysis was written early in the project and is kept for history only. It is out of date: every tool it lists as missing in Part 2 and Part 3 exists now (`aic query`, `aic scaffold`, `aic patch`, `aic context`, `aic synthesize`, `aic testgen`, `aic checkpoint`, `aic session`, `aic validate-call`, `aic explain`; see [docs/agent-tooling/](../agent-tooling/README.md)). Its code blocks are marked `aic fragment` because they are not maintained. For the current state, read the [README status matrix](../../README.md#status) and the [language production-readiness roadmap](../prod-readiness/language-production-roadmap.md).
 
 
 ## Overview
@@ -18,11 +18,11 @@ The primary author of AICore code is meant to be **autonomous AI agents**, with 
 **Challenge**: AI agents often generate syntactically valid but inconsistently formatted code, making diffs noisy and reviews painful.
 
 **AICore's Solution**:
-- **IR-first architecture**: The canonical IR is the source of truth, not text ([spec.md](file:///Users/kasunranasinghe/Projects/Rust/aicore/docs/spec.md))
+- **IR-first architecture**: The canonical IR is the source of truth, not text ([spec.md](../spec.md))
 - **Deterministic formatter**: `aic fmt` produces canonical output — parse→IR→print is idempotent
-- **Stable ID allocation**: `SymbolId`, `TypeId`, `NodeId` are deterministic ([id-allocation.md](file:///Users/kasunranasinghe/Projects/Rust/aicore/docs/id-allocation.md))
+- **Stable ID allocation**: `SymbolId`, `TypeId`, `NodeId` are deterministic ([id-allocation.md](../id-allocation.md))
 - **Golden tests**: roundtrip parse/format tests enforce stability
-- **Differential roundtrip engine**: [differential.rs](file:///Users/kasunranasinghe/Projects/Rust/aicore/src/differential.rs) validates semantic equivalence
+- **Differential roundtrip engine**: [differential.rs](../../src/differential.rs) validates semantic equivalence
 
 ### ✅ 2. Null Reference Errors
 
@@ -41,7 +41,7 @@ The primary author of AICore code is meant to be **autonomous AI agents**, with 
 **AICore's Solution**:
 - **Explicit effect system** with 8 known effects: `io`, `fs`, `net`, `time`, `rand`, `env`, `proc`, `concurrency`
 - Functions are **pure by default** — any side effect must be declared: `fn f() -> () effects { io } { ... }`
-- **Transitive effect checking**: Interprocedural call-graph analysis catches undeclared transitive effects ([typecheck.rs](file:///Users/kasunranasinghe/Projects/Rust/aicore/src/typecheck.rs#L611-L703))
+- **Transitive effect checking**: Interprocedural call-graph analysis catches undeclared transitive effects ([typecheck.rs](../../src/typecheck.rs))
 - **Effect path diagnostics**: Error `E2005` shows the exact call chain that leaks an undeclared effect
 - **Contracts are pure contexts**: contract expressions cannot contain effectful calls
 

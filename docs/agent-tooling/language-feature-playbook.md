@@ -4,7 +4,7 @@ Purpose: map implemented AICore language features to practical AI-agent authorin
 
 Primary implementation references:
 - [`README.md`](../../README.md)
-- [`OriginalPrompt.md`](../../OriginalPrompt.md)
+- [`OriginalPrompt.md`](../archive/OriginalPrompt.md), the first brief of the project
 - [`src/parser.rs`](../../src/parser.rs)
 - [`src/typecheck.rs`](../../src/typecheck.rs)
 - [`docs/reference/`](../reference/)
