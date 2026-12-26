@@ -203,6 +203,8 @@ Two real losses were tried as well. With the compiler of 3.7, four programs fail
 
 **Linux.** Linux needs `perf` to count, and most virtual machines do not count at all, also those of GitHub. So the gate uses Cachegrind (`apt-get install valgrind`), which runs each program once and counts its instructions. The number hardly depends on the machine, so all Linux machines with one kind of processor share a baseline: `Linux x86_64` or `Linux aarch64`. It depends on clang and the C library. Cachegrind counts no cycles, so on Linux the gate does not find a step that only takes longer, such as an atomic one.
 
+**The baseline of `Linux x86_64`** has the middle counts of five runs on GitHub from 2026-12-26, with four commits. They are less than 0.001% apart. These runs did not compare the outputs yet, but the gate does so each time before it uses the baseline. There is none for `Linux aarch64`.
+
 **A new baseline for Linux** comes only from GitHub, because all Linux machines of a kind share it. `--record` refuses to write one. The jobs `memory-linux` (`ci.yml`) and `sanitizers` (`nightly-fuzz.yml`) upload their report as `memory-speed-linux` and `memory-speed-ubuntu-latest`. Take the reports of three runs, best of one commit:
 
 ```bash

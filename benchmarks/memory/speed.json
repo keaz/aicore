@@ -48,6 +48,40 @@
           "cycles": 211123012
         }
       }
+    },
+    "Linux x86_64": {
+      "targets": {},
+      "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+      "runs": [
+        "https://github.com/keaz/aicore/actions/runs/51883329982 (18e1e3d9)",
+        "https://github.com/keaz/aicore/actions/runs/51883285668 (18e1e3d9)",
+        "https://github.com/keaz/aicore/actions/runs/51889172023 (b97245be)",
+        "https://github.com/keaz/aicore/actions/runs/51893369385 (6a28a6c3)",
+        "https://github.com/keaz/aicore/actions/runs/51898147075 (48a89e36)"
+      ],
+      "programs": {
+        "change_element": {
+          "instructions": 1620702554
+        },
+        "closure": {
+          "instructions": 590224598
+        },
+        "for_in": {
+          "instructions": 1142412473
+        },
+        "pass_string": {
+          "instructions": 1350224633
+        },
+        "push": {
+          "instructions": 1319265064
+        },
+        "read_fields": {
+          "instructions": 1057222197
+        },
+        "structs": {
+          "instructions": 742681139
+        }
+      }
     }
   }
 }
