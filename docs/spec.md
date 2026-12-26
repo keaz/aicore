@@ -199,24 +199,14 @@ Rules:
 - Value/type shadowing with the same identifier is legal.
 - Duplicate declarations within the same namespace and module are errors.
 
-### 2.7 Open issue implementation contracts
+### 2.7 Features with a page of their own
 
-Detailed AI-agent implementation contracts for open language issues live in:
-
-- `docs/reference/open-issue-contracts.md`
-
-Status summary (`current` -> `target`):
-
-- `#128` tuple types: unit/grouping-only parentheses -> tuple types/literals/patterns/projections.
-- `#130` methods: marker-trait impl declarations only -> inherent methods + method call and associated call syntax.
-- `#136` trait methods: marker traits only -> trait method signatures/impl bodies with method resolution (static dispatch MVP; dyn dispatch optional).
-- `#137` borrow completeness: done with #471 and #472 (move tracking, field-aware and flow-sensitive borrows, references that cannot escape).
-- `#138` generic constraints: inline bounds only -> normalized inline + `where` constraints (with equivalent semantics).
-- `#139` inference: limited local inference and explicit closure parameter types -> broader local deterministic inference while keeping function signatures explicit.
-- `#317` 128-bit integer primitives: fixed-width family up to 64-bit -> add `Int128`/`UInt128` with deterministic literal/range/type-operator semantics.
-- `#318` size-family integers: no dedicated size-typed integer family -> add deterministic `ISize`/`USize` with `UInt` aliasing `USize`.
-- `#319` float-width primitives: single `Float` primitive only -> add `Float32`/`Float64` while keeping `Float` as alias to `Float64` with deterministic literal/operator policy.
-- `#320` numeric conversion surface: provided by `x as T` (lossless only) and the `checked_to_*` / `saturating_to_*` / `wrapping_to_*` / `to_f32` / `to_f64` methods (#456) in the language itself; `std.numeric` provides big-number types (`BigInt`, `BigUInt`, `Decimal`). Implicit-cast policy is unchanged.
+- [Tuples](reference/types.md): types, literals, patterns and projections (`t.0`).
+- [Methods and traits](reference/generics.md): methods of a type, trait methods with bodies, `where`, and `dyn Trait` ([rules](reference/dyn-trait-objects.md)).
+- [Borrows and moves](reference/memory.md): move tracking, borrows of single fields along the control flow, and references that cannot escape.
+- Inference is local and deterministic. Signatures of functions stay explicit.
+- Integers have the widths 8 to 128, and `ISize`/`USize` with 64 bits; `UInt` is `USize`. `Float` is `Float64`, next to `Float32`.
+- `x as T` converts without loss only. The methods `checked_to_*`, `saturating_to_*`, `wrapping_to_*`, `to_f32` and `to_f64` say what happens with a value that does not fit. `std.numeric` has numbers of any size (`BigInt`, `BigUInt`, `Decimal`).
 
 ## 3. Canonical IR
 

@@ -233,41 +233,11 @@ See also:
 - `docs/llvm-backend.md` for backend/ABI mapping.
 - `docs/fixed-width-primitives-migration.md` for before/after migration examples.
 
-## Open issue contracts (current vs target)
+## Pages with the details
 
-Detailed per-issue contracts are tracked in:
-
-- `docs/reference/open-issue-contracts.md`
-
-Type-focused status:
-
-- `#136` trait methods and dispatch
-  - Current: trait bounds are marker-only.
-  - Target: trait method signatures + impl method conformance + bounded method resolution (static dispatch MVP).
-- `#137` borrow checker completeness
-  - Current: flow-sensitive borrow checks for fields, loops, closures and arguments (`E1263`-`E1269`, `E1332`-`E1335`), and flow-sensitive move checks for values with a resource handle or a `drop` method, through calls, fields and control-flow joins (`E1277`, `E1278`, `E1327`, `E1328`). References cannot be stored or returned, so a signature needs no lifetimes.
-- `#157` deterministic drop ordering
-  - Current: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
-  - A panic cleans up in the same way, from the function that panics to the closest `panic.catch`, or to the start of the task or of `main`.
-  - A closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`), so no value that a panic left half changed can be seen.
-- `#138` generic constraints and `where`
-  - Current: inline bounds (including `+`) only.
-  - Target: equivalent constraint model across inline and `where` forms.
-- `#139` improved inference
-  - Current: local inference with deterministic unresolved failures (`E1204`, `E1212`, `E1280`).
-  - Target: stronger local inference (closure-context and usage-driven) with explicit ambiguity diagnostics.
-- `#317` fixed-width integer family extension
-  - Current: fixed-width family includes `Int128`/`UInt128` and corresponding literal suffixes.
-  - Target: preserve deterministic integer conversion/operator diagnostics while extending library-level numeric helpers.
-- `#318` size-family integers
-  - Current: `ISize`/`USize` are supported with deterministic 64-bit semantics, and `UInt` aliases `USize`.
-  - Target: keep this aliasing/stability contract and avoid platform-dependent typechecking behavior.
-- `#319` float-width primitives
-  - Current: `Float32`/`Float64` are available, with `Float` as alias to `Float64`.
-  - Target: keep literal and mixed-width diagnostics deterministic while preserving `Float` compatibility.
-- `#320` numeric stdlib module
-  - Current: explicit conversion and overflow policy are provided by `as` and the conversion methods (#456) in the language; `std.numeric` provides big-number types. Implicit-coercion semantics are unchanged.
-
-Related syntax issue with type impact:
-
-- `#128` tuple types are not currently available; target adds tuple type/literal/pattern/projection typing rules.
+- Traits, methods, bounds and `where`: [Generics](reference/generics.md); objects of a trait: [Dyn Trait Objects](reference/dyn-trait-objects.md). A bound has the same meaning after the parameter and in `where`.
+- Tuples: [Types](reference/types.md). A wrong index is `E1228`, an index into something else `E1229`, and a pattern with another number of parts `E1242`.
+- Borrows and moves: [Memory](reference/memory.md#references). The borrow checks are `E1263`-`E1269` and `E1332`-`E1335`, the move checks `E1277`, `E1278`, `E1327` and `E1328`. References cannot be stored or returned, so a signature needs no lifetimes.
+- Order of `drop`: heap data is freed with the last copy of a value; a `drop` method runs once, and a resource handle (`FileHandle`, `Map[K, V]`, `Set[T]`, `Arc[T]`, ...) is closed once, for the owner of the value, wherever it lives. Locals are cleaned up in reverse lexical order at every scope exit, including `return`, `break`, `continue` and `?`. A value that moved on one path only is cleaned up on the others.
+- Panics: a panic cleans up in the same way, from the function that panics to the closest `panic.catch`, or to the start of the task or of `main`. A closure for `panic.catch` captures no `RefMut` (`E1340`) and changes no captured variable (`E1341`), so no value that a panic left half changed can be seen.
+- Inference is local. A type that stays open is an error: `E1204`, `E1212` or `E1280`.

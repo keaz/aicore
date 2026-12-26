@@ -20,6 +20,8 @@ const PAGES: &[&str] = &[
     "CHANGELOG.md",
     "COPYRIGHT.md",
     "SECURITY.md",
+    "docs/architecture.md",
+    "docs/contributing.md",
     "docs/index.md",
     "docs/local-machine-setup.md",
     "docs/release/lts-policy.md",
