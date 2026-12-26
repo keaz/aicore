@@ -540,6 +540,8 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
+        // Not for a list literal inside of the first element.
+        let room = fctx.mem.list_len.take().unwrap_or(1);
         let dyn_elem = match expected_ty.filter(|ty| self.mentions_dyn(ty)) {
             Some(expected) => Some(self.vec_element_info(expected, "vec_of", span)?.0),
             None => None,
@@ -591,8 +593,8 @@ impl<'a> Generator<'a> {
         fctx.lines.push(format!("  {} = alloca i64", out_len_slot));
         fctx.lines.push(format!("  {} = alloca i64", out_cap_slot));
         fctx.lines.push(format!(
-            "  call void @aic_rt_vec_of(i8* {}, i64 {}, i8** {}, i64* {}, i64* {})",
-            value_ptr, elem_size, out_ptr_slot, out_len_slot, out_cap_slot
+            "  call void @aic_rt_vec_of(i8* {}, i64 {}, i64 {}, i8** {}, i64* {}, i64* {})",
+            value_ptr, elem_size, room, out_ptr_slot, out_len_slot, out_cap_slot
         ));
         self.load_vec_from_slots(
             &result_ty,
@@ -930,6 +932,10 @@ impl<'a> Generator<'a> {
                 span,
             ));
             return None;
+        }
+        // The outermost step of a list literal asks for room for all of its elements.
+        if fctx.mem.list_len.is_none() {
+            fctx.mem.list_len = list_literal_len(args, span);
         }
         // `[Dog { .. }]` for a `Vec[dyn Speak]`: the elements do not tell the
         // type of the Vec.
@@ -1541,4 +1547,22 @@ impl<'a> Generator<'a> {
         self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
+}
+
+/// The length of a list literal, from the arguments of its last step: `[a, b]` is
+/// `vec.push(vec.vec_of(a), b)`, and each step has the span of the literal.
+fn list_literal_len(args: &[ir::Expr], span: crate::span::Span) -> Option<usize> {
+    let mut len = 1;
+    let mut rest = args.first()?;
+    while rest.span == span {
+        let ir::ExprKind::Call { callee, args, .. } = &rest.kind else {
+            return None;
+        };
+        if !crate::ownership::is_list_literal(rest, callee, args) {
+            return None;
+        }
+        len += 1;
+        rest = args.first()?;
+    }
+    (len > 1).then_some(len)
 }

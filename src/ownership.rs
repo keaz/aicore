@@ -4462,7 +4462,7 @@ impl<'w, 'a> Walker<'w, 'a> {
 /// `[a, b]` into `vec.push(vec.vec_of(a), b)`, where each callee and each call
 /// has the span of the literal. In `list.push(b)`, which it also rewrites, the
 /// first argument is shorter than the call and starts with it.
-fn is_list_literal(expr: &ir::Expr, callee: &ir::Expr, args: &[ir::Expr]) -> bool {
+pub(crate) fn is_list_literal(expr: &ir::Expr, callee: &ir::Expr, args: &[ir::Expr]) -> bool {
     let Some(first) = args.first() else {
         return false;
     };

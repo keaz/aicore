@@ -257,6 +257,8 @@ pub(super) struct MemCtx {
     pub(super) borrowed: BTreeMap<String, Vec<ValuePlace>>,
     /// The slots of the iterators that go through a `Vec` in its place.
     pub(super) vec_views: BTreeSet<String>,
+    /// The length of the list literal whose first element comes next.
+    pub(super) list_len: Option<usize>,
     /// The slots of the hidden owners of the values of `let (a, b) = value;`.
     pub(super) destructured: BTreeSet<String>,
 }

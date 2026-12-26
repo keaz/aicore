@@ -5380,29 +5380,33 @@ void aic_rt_vec_with_capacity(
     *out_cap = (int64_t)cap_n;
 }
 
-/* The value moves into the new buffer. */
+/* The value moves into the new buffer, which has room for `room` elements. */
 void aic_rt_vec_of(
     const unsigned char* value_ptr,
     int64_t elem_size,
+    int64_t room,
     unsigned char** out_ptr,
     int64_t* out_len,
     int64_t* out_cap
 ) {
     aic_rt_vec_set_empty(out_ptr, out_len, out_cap);
     size_t elem_n = 0;
+    size_t room_n = 0;
     if (!aic_rt_vec_checked_non_negative_long(elem_size, &elem_n) ||
+        !aic_rt_vec_checked_non_negative_long(room, &room_n) ||
         elem_n == 0 ||
+        room_n == 0 ||
         value_ptr == NULL ||
         out_ptr == NULL ||
         out_len == NULL ||
         out_cap == NULL) {
         return;
     }
-    unsigned char* out = aic_rt_vec_alloc_buffer(1, elem_n);
+    unsigned char* out = aic_rt_vec_alloc_buffer(room_n, elem_n);
     aic_rt_vec_fill_buffer(out, value_ptr, 1, elem_n, NULL);
     *out_ptr = out;
     *out_len = 1;
-    *out_cap = 1;
+    *out_cap = room;
 }
 
 /* Copies the element's bytes out; the caller adds the references it keeps. */

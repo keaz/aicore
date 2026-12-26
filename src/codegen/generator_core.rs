@@ -310,7 +310,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_vec_cap(i8*, i64, i64)\n");
         text.push_str("declare void @aic_rt_vec_new(i8**, i64*, i64*)\n");
         text.push_str("declare void @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)\n");
-        text.push_str("declare void @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)\n");
+        text.push_str("declare void @aic_rt_vec_of(i8*, i64, i64, i8**, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_vec_get(i8*, i64, i64, i64, i64, i8*)\n");
         text.push_str("declare void @aic_rt_vec_push_counted(i8**, i64*, i64*, i64, i8*, i8*)\n");
         text.push_str("declare void @aic_rt_vec_pop(i8**, i64*, i64*, i64, i8*)\n");

@@ -538,6 +538,36 @@ fn main() -> Int {
 }
 
 #[test]
+fn a_list_literal_asks_for_the_room_of_all_its_elements() {
+    let src = r#"
+import std.vec;
+
+fn numbers(n: Int) -> Vec[Int] { [n, n + 1, n + 2, n + 3, n + 4] }
+fn nested(n: Int) -> Vec[Vec[Int]] { [[n, n], [n], [], [n, n, n]] }
+fn written_out(n: Int) -> Vec[Int] { vec.push(vec.vec_of(n), n) }
+
+fn main() -> Int { numbers(1).len + nested(1).len + written_out(1).len }
+"#;
+    let llvm = emit_checked(src);
+    for (name, rooms) in [
+        ("numbers", vec!["5"]),
+        ("nested", vec!["4", "2", "1", "3"]),
+        ("written_out", vec!["1"]),
+    ] {
+        let block = find_define_block(&llvm, &format!("@aic_{name}("));
+        let mut found: Vec<_> = block
+            .split("call void @aic_rt_vec_of(")
+            .skip(1)
+            .map(|call| call.split(", ").nth(2).unwrap_or(call))
+            .collect();
+        let mut rooms: Vec<_> = rooms.iter().map(|room| format!("i64 {room}")).collect();
+        found.sort_unstable();
+        rooms.sort_unstable();
+        assert_eq!(found, rooms, "{name}:\n{block}");
+    }
+}
+
+#[test]
 fn sums_over_lists_and_trees_of_boxes_do_not_count() {
     let src = r#"
 import std.box;
@@ -2132,7 +2162,7 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare void @aic_rt_vec_with_capacity(i64, i64, i8**, i64*, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare void @aic_rt_vec_of(i8*, i64, i8**, i64*, i64*)"));
+        .contains("declare void @aic_rt_vec_of(i8*, i64, i64, i8**, i64*, i64*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_vec_get(i8*, i64, i64, i64, i64, i8*)"));
