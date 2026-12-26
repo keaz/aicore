@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::std_policy::{Successor, REMOVED_ITEMS, REMOVED_MODULES};
+use aicore::std_policy::{Successor, REMOVED_FIELDS, REMOVED_ITEMS, REMOVED_MODULES};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -244,6 +244,43 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
     let found = check("std.pool");
     let codes: Vec<_> = found.iter().map(|it| &it["code"]).collect();
     assert_eq!(codes, ["E1314"]);
+}
+
+/// The same for a field that left a type of `std`, in a literal and in a read.
+#[test]
+fn a_field_that_left_a_type_of_std_names_its_successor() {
+    let installed = Installed::new();
+    for (module, ty, fields, help) in REMOVED_FIELDS {
+        for field in *fields {
+            let source = format!(
+                "module app.main;\nimport {module};\nfn f() -> {ty} {{ {ty} {{ {field}: None() }} }}\nfn g(value: {ty}) -> () {{ let _ = value.{field}; }}\nfn main() -> Int {{ 0 }}\n"
+            );
+            installed.write("main.aic", &source);
+            let output = Command::new(support::aic())
+                .args(["check", "main.aic", "--json"])
+                .current_dir(installed.folder.path())
+                .env_remove("AIC_STD_ROOT")
+                .output()
+                .expect("run aic");
+            let found: Vec<Value> = serde_json::from_slice(&output.stdout).expect("diagnostics");
+            for (code, line) in [("E1225", 3), ("E1228", 4)] {
+                let mut found = found.iter();
+                let error = found.find(|it| it["code"] == code).expect(code);
+                assert_eq!(error["spans"][0]["start_line"], line);
+                assert_eq!(error["help"][0], *help);
+            }
+        }
+        let (_, place) = help.split_once("see ").expect("a document");
+        let (file, anchor) = place.split_once('#').expect("a place in it");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(root.join(file)).expect("read the document");
+        let headings = text.lines().filter_map(|line| line.strip_prefix("### "));
+        let mut anchors = headings.map(|it| {
+            let letters = it.chars().filter(|c| c.is_alphanumeric() || *c == ' ');
+            letters.collect::<String>().to_lowercase().replace(' ', "-")
+        });
+        assert!(anchors.any(|it| it == anchor), "{place}");
+    }
 }
 
 /// The same for a function or a type that left a module that is still in `std`.

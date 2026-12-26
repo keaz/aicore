@@ -10803,16 +10803,11 @@ impl<'a> Checker<'a> {
                     }
 
                     let Some(expected) = info.fields.get(field_name) else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1225",
-                            format!(
-                                "struct member '{}.{}' does not exist",
-                                self.user_struct_name(name),
-                                field_name
-                            ),
-                            self.file,
-                            *span,
-                        ));
+                        let written = fields.iter().map(|(name, _, _)| name.as_str());
+                        let written = written.collect::<BTreeSet<_>>();
+                        let diagnostic =
+                            self.unknown_literal_field(&info, name, field_name, &written, *span);
+                        self.diagnostics.push(diagnostic);
                         continue;
                     };
                     if let Some(field_visibility) = info.field_visibility.get(field_name).copied() {
@@ -11211,7 +11206,10 @@ impl<'a> Checker<'a> {
                 self.diagnostics.push(diag);
                 return "<?>".to_string();
             }
-            if unknown_names::std_module_of_methods(base_type_name(&base_ty_norm)).is_some() {
+            if let Some(help) = crate::std_policy::removed_field(&info.module, base_ty, field) {
+                diag = diag.with_help(help);
+            } else if unknown_names::std_module_of_methods(base_type_name(&base_ty_norm)).is_some()
+            {
                 diag = self.with_method_for_field(diag, &base_ty_norm, field, span);
             } else if let Some(suggested) =
                 crate::suggest::closest_name(field, info.fields.keys().map(String::as_str))

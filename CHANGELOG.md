@@ -77,6 +77,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | `std.url` is gone. The package `http` reads the URL of a request. | [Addresses without `std.url`](docs/io-migration.md#addresses-without-stdurl) |
 | `std.pool`, `std.retry` and `std.secure_errors` are gone. Pools of connections and retries are the packages [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry). | [Pools and retries are packages](docs/io-migration.md#15-pools-and-retries-are-packages) |
 | `std.config` and `std.log` are gone. They are the packages [`config`](https://github.com/keaz/aicore-config) and [`log`](https://github.com/keaz/aicore-log), and a logger is a value there. | [Configurations and logs are packages](docs/io-migration.md#16-configurations-and-logs-are-packages) |
+| `TlsConfig` holds the text of the certificates and of the key, and not their paths. | [`TlsConfig` holds certificates and not paths](docs/io-migration.md#12-tlsconfig-holds-certificates-and-not-paths) |
 | A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |

@@ -370,6 +370,21 @@ pub static REMOVED_ITEMS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The fields that left a type of `std` that stays, with the help for a use of one.
+pub static REMOVED_FIELDS: &[(&str, &str, &[&str], &str)] = &[(
+    "std.tls",
+    "TlsConfig",
+    &["ca_cert_path", "client_cert_path", "client_key_path"],
+    "`ca_cert_pem`, `client_cert_pem` and `client_key_pem` hold the text of the file and not its path: read the file with `fs.read_text(path)`, see docs/io-migration.md#12-tlsconfig-holds-certificates-and-not-paths",
+)];
+
+/// The help for a use of a field that left the type `ty` of `std`.
+pub fn removed_field(module: &str, ty: &str, field: &str) -> Option<&'static str> {
+    let mut rows = REMOVED_FIELDS.iter();
+    let row = rows.find(|row| row.0 == module && row.1 == ty && row.2.contains(&field));
+    row.map(|(_, _, _, help)| *help)
+}
+
 /// The modules of `std` that had `name`, each with the help for a use of it.
 pub fn removed_items(name: &str) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
     let rows = REMOVED_ITEMS.iter();

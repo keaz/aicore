@@ -1,4 +1,5 @@
-//! The help for a function or a type that left a module of `std` (`REMOVED_ITEMS`).
+//! The help for a function, a type or a field that left `std` (`REMOVED_ITEMS`,
+//! `REMOVED_FIELDS`).
 
 use super::*;
 use crate::std_policy;
@@ -31,6 +32,38 @@ impl Checker<'_> {
                 Ok(())
             }
             None => Err(error),
+        }
+    }
+
+    /// The error for a field in a literal of `ty` that the type does not have. `written` has
+    /// the names of all fields in the literal.
+    pub(super) fn unknown_literal_field(
+        &self,
+        info: &StructInfo,
+        ty: &str,
+        field: &str,
+        written: &BTreeSet<&str>,
+        span: crate::span::Span,
+    ) -> Diagnostic {
+        let ty = self.user_struct_name(ty);
+        let message = format!("struct member '{ty}.{field}' does not exist");
+        let error = Diagnostic::error("E1225", message, self.file, span);
+        if let Some(help) = std_policy::removed_field(&info.module, &ty, field) {
+            return error.with_help(help);
+        }
+        let names = info.fields.keys().map(String::as_str).filter(|name| {
+            let visibility = info.field_visibility.get(*name);
+            visibility.is_none_or(|it| self.field_is_accessible_from_current(&info.module, *it))
+        });
+        let names = names.collect::<Vec<_>>();
+        let missing = names.iter().copied().filter(|name| !written.contains(name));
+        if let Some(close) = crate::suggest::closest_name(field, missing) {
+            let place = self.identifier_range_in(span, field, false);
+            return Self::with_did_you_mean(error, field, &close, place);
+        }
+        match names.is_empty() {
+            true => error,
+            false => error.with_help(format!("'{ty}' has the fields `{}`", names.join("`, `"))),
         }
     }
 }

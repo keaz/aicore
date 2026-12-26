@@ -221,7 +221,7 @@ The rule holds for `FileHandle`, the sockets, `TlsStream`, `ProcHandle`, `ByteBu
 | `v.len = 0`, `Vec { ptr: ..., len: ..., cap: ... }` | `vec.clear(v)`, `vec.new_vec()`, `vec.new_vec_with_capacity(n)` |
 | `&x.handle` (`E1336`, retired) | `E2102`, as every use of the field |
 
-A project with a folder `std` of its own can still use these fields there, because the folder counts as a part of the library. Tests of a module of `std` need this; other programs should not do it.
+A folder `std` in a project gives no right to these fields. It is no part of the library, so a module `std.*` in it is an error (`E1314`).
 
 ### 12. `TlsConfig` holds certificates and not paths
 
@@ -232,7 +232,7 @@ The fields `ca_cert_path`, `client_cert_path` and `client_key_path` are now `ca_
 | `ca_cert_path: None()` | `ca_cert_pem: None()` |
 | `ca_cert_path: Some("ca.pem")` | `ca_cert_pem: Some(ca)`, after `let ca = fs.read_text("ca.pem")?;` |
 
-The function that reads the file needs `effects { fs }` and `capabilities { fs }`. The function that connects does not. A missing file is now an `FsError` of `read_text`.
+The function that reads the file needs `effects { fs }` and `capabilities { fs }`. The function that connects does not. A missing file is now an `FsError` of `read_text`. An old name in a literal (`E1225`) or in a read of the field (`E1228`) says this in its help.
 
 ### 13. A TLS client checks the name of the server
 
