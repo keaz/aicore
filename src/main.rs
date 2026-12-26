@@ -1642,7 +1642,7 @@ fn run_cli() -> anyhow::Result<i32> {
                     input: canonical_machine_path(&input),
                     ok: !has_any_errors,
                     cache_hit: false,
-                    fingerprint: compute_input_fingerprint(&input, offline)?,
+                    fingerprint: fingerprint_of(&input, offline, has_any_errors)?,
                     has_errors: has_any_errors,
                     diagnostics: diagnostics_to_show(diagnostics, max_errors),
                     shares: shares.filter(|_| !has_any_errors),
@@ -5379,6 +5379,15 @@ impl CheckData {
                 }
             }
         }
+    }
+}
+
+/// Identifies what the check of `input` depends on. Empty when an error of the project,
+/// such as a broken `aic.toml`, leaves this open: the diagnostics have that error.
+fn fingerprint_of(input: &Path, offline: bool, has_errors: bool) -> anyhow::Result<String> {
+    match compute_input_fingerprint(input, offline) {
+        Err(_) if has_errors => Ok(String::new()),
+        fingerprint => fingerprint,
     }
 }
 

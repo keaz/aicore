@@ -4434,6 +4434,23 @@ fn check_report_shares_keeps_diagnostics_and_exit_codes() {
     }
 }
 
+/// A broken `aic.toml` was plain text here, also with `--json`.
+#[test]
+fn a_report_in_json_has_the_errors_of_the_manifest() {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("aic.toml"), "[package]\nname = app\n").expect("write manifest");
+    fs::create_dir(dir.path().join("src")).expect("src");
+    fs::write(dir.path().join("src/main.aic"), "fn main() -> Int { 0 }\n").expect("write source");
+    let input = dir.path().to_string_lossy().to_string();
+    for option in ["--report-shares"] {
+        let out = run_aic(&["check", &input, option, "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{option}");
+        let response: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(response["diagnostics"][0]["code"], "E2128", "{response}");
+        assert_eq!(response["ok"], false, "{response}");
+    }
+}
+
 #[test]
 fn check_warn_unused_emits_deterministic_agent_readable_warnings() {
     let first = run_aic(&[
