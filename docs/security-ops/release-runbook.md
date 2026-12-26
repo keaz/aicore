@@ -1,6 +1,6 @@
 # Release Runbook
 
-This runbook describes how a release is made and checked.
+This runbook describes how a release is checked, and what to do when a check fails. The steps to make one are in [Release Files And Systems](../release/matrix.md#make-a-release).
 
 ## Cross-Platform Pipeline
 
@@ -8,7 +8,6 @@ Release matrix is defined in `.github/workflows/release.yml` and `docs/release/m
 
 - `linux-x64`
 - `macos-arm64`
-- `windows-x64` (not supported)
 
 Each target produces an archive, a reproducibility manifest and an SBOM, with an attestation of GitHub for all three. One `SHA256SUMS` covers all targets.
 
@@ -42,6 +41,8 @@ python3 scripts/selfhost/release_provenance.py verify --provenance target/selfho
 
 ## Failure Response
 
+- `Version and change log` in `release-preflight`:
+  - correct the date in `CHANGELOG.md` or the version in `Cargo.toml`; the message names the file
 - checksum mismatch in `release-check`:
   - do not publish the files; run the workflow again for the same tag
 - attestation failure in `release-check`:

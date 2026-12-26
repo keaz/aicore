@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Make the files of a release from the programs that the release workflow built.
 
-    pack   write one archive with `aic` and the licenses
-    sums   write SHA256SUMS for all files of a release
-    notes  write the text that shows a user how to check a download
+    changes  write the section of a version in CHANGELOG.md, when it is ready for a release
+    pack     write one archive with `aic` and the licenses
+    sums     write SHA256SUMS for all files of a release
+    notes    write the text of a release: the changes, and how a user checks a download
 
 The files depend only on the input: the same program, `Cargo.lock` and Rust
 toolchain give the same archive.
@@ -112,8 +113,32 @@ def sums(folder: Path) -> Path:
     return folder / SUMS
 
 
+def changes(version: str, repository: str) -> str:
+    """The section of `version` in CHANGELOG.md. A test version takes the newest one."""
+    if not VERSION.fullmatch(version):
+        fail(f"`{version}` is no version such as `v0.1.0`")
+    sections = re.split(r"^## ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), flags=re.M)
+    if version.startswith("vtest-"):
+        section = sections[1]
+    else:
+        section = next((it for it in sections if it.startswith(f"{version[1:]} ")), None)
+        if section is None:
+            fail(f"CHANGELOG.md has no section `## {version[1:]} (date)`")
+        if not re.match(r"\S+ \(\d{4}-\d{2}-\d{2}\)\n", section):
+            fail(f"CHANGELOG.md has no date for {version[1:]}: `## {section.splitlines()[0]}`")
+        manifest = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        if f'\nversion = "{version[1:]}"\n' not in manifest:
+            fail(f"Cargo.toml has another version than {version[1:]}")
+    # A link in the file starts at the root of the repository.
+    base = f"https://github.com/{repository}/blob/{version}/"
+    text = section.split("\n", 1)[1].strip()
+    return re.sub(r"\]\((?!https?://|#)", f"]({base}", text)
+
+
 def notes(folder: Path, version: str, repository: str) -> str:
     lines = [
+        changes(version, repository),
+        "",
         "## Check your download",
         "",
         f"Each file is built by the workflow `release.yml` of this repository from the tag `{version}`."
@@ -130,6 +155,9 @@ def notes(folder: Path, version: str, repository: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("changes")
+    command.add_argument("--version", required=True)
+    command.add_argument("--repository", required=True)
     command = commands.add_parser("pack")
     command.add_argument("--program", type=Path, required=True)
     command.add_argument("--version", required=True)
@@ -144,6 +172,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "pack":
         print(pack(args.program, args.version, args.target, args.output))
+    elif args.command == "changes":
+        print(changes(args.version, args.repository))
     elif args.command == "sums":
         print(sums(args.folder))
     else:

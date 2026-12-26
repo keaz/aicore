@@ -1,0 +1,106 @@
+module example.io.http_exchange;
+
+// A client asks a server two questions over HTTP/1.1, on this computer. Both are
+// in this program and use only `std.net`. A real server needs a package, because
+// this one knows one method and no request body.
+
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.string;
+import std.vec;
+
+const LIMIT_MS: Int = 5000;
+
+const MAX_HEAD: Int = 8192;
+
+// TCP can deliver a message in parts, so one read is not enough.
+fn read_head(stream: TcpStream) -> Result[String, NetError] effects { net } {
+    let mut head = bytes.empty();
+    while !string.contains(bytes.to_string_lossy(head), "\r\n\r\n") {
+        if bytes.byte_len(head) >= MAX_HEAD {
+            return Err(InvalidInput());
+        };
+        head = bytes.concat(head, tcp_recv(stream, 1024, LIMIT_MS)?);
+    };
+    Ok(bytes.to_string_lossy(head))
+}
+
+fn response(status: String, body: String) -> String {
+    let size = string.byte_length(body);
+    f"HTTP/1.1 {status}\r\ncontent-type: text/plain\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n{body}"
+}
+
+fn answer(head: String) -> String {
+    let request = string.split(string.split(head, "\r\n")[0], " ");
+    if request.len() != 3 || request[0] != "GET" {
+        return response("400 Bad Request", "only GET");
+    };
+    match request[1] {
+        "/hello" => response("200 OK", "hello from AICore"),
+        path => response("404 Not Found", f"nothing at {path}"),
+    }
+}
+
+fn serve(listener: TcpListener, requests: Int) -> Result[Int, NetError] effects { net } {
+    for _ in 0..requests {
+        let stream = tcp_accept(listener, LIMIT_MS)?;
+        let text = answer(read_head(stream)?);
+        let _ = tcp_send(stream, bytes.from_string(text))?;
+    };
+    Ok(requests)
+}
+
+fn get(addr: String, path: String) -> Result[String, NetError]
+    effects { net }
+    capabilities { net }
+{
+    let stream = tcp_connect(addr, LIMIT_MS)?;
+    let request = f"GET {path} HTTP/1.1\r\nhost: {addr}\r\nconnection: close\r\n\r\n";
+    let _ = tcp_send(stream, bytes.from_string(request))?;
+    // The server closes the connection after its answer.
+    let mut text = bytes.empty();
+    loop {
+        match tcp_recv(stream, 1024, LIMIT_MS) {
+            Ok(part) => {
+                text = bytes.concat(text, part);
+            },
+            Err(ConnectionClosed) => break,
+            Err(error) => return Err(error),
+        }
+    };
+    Ok(bytes.to_string_lossy(text))
+}
+
+fn exchange() -> Result[(), NetError]
+    effects { concurrency, io, net }
+    capabilities { concurrency, io, net }
+{
+    let listener = tcp_listen("127.0.0.1:0")?;
+    let addr = tcp_local_addr(listener)?;
+    let Ok(server) = try_spawn(|| -> Result[Int, NetError] {
+        serve(listener, 2)
+    }) else {
+        println_str("no thread for the server");
+        return Ok(());
+    };
+    for path in ["/hello", "/other"] {
+        let text = get(addr, path)?;
+        let status = string.split(text, "\r\n")[0];
+        let body = string.split(text, "\r\n\r\n")[1];
+        println_str(f"{path}: {status}: {body}");
+    };
+    match join_value(server) {
+        Ok(served) => println_str(f"served {served?}"),
+        Err(_) => println_str("the server stopped"),
+    };
+    Ok(())
+}
+
+fn main() -> Int effects { concurrency, io, net } capabilities { concurrency, io, net } {
+    match exchange() {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+}

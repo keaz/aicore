@@ -13,7 +13,7 @@ Only the second check protects you from an attacker. The attestation is signed b
 
 ## 1. Download
 
-Choose the version and your system: `linux-x64` or `macos-arm64`. The [support policy](lts-policy.md#supported-systems) has the list of systems.
+Choose the version and your system: `linux-x64` or `macos-arm64`. The [support policy](lts-policy.md#supported-systems) has the list of systems. The program for Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12.
 
 ```bash
 VERSION=v0.1.0
@@ -99,11 +99,7 @@ aic run hello/src/main.aic
 
 ## Windows
 
-Windows is [not supported](lts-policy.md#supported-systems) at the moment. When a release has a file for it, the check of section 3 is the same with the archive `aicore-<version>-windows-x64.zip`. For the checksum, compare the output of this PowerShell command with the line in `SHA256SUMS`:
-
-```text
-(Get-FileHash -Algorithm SHA256 aicore-<version>-windows-x64.zip).Hash.ToLower()
-```
+Windows is [not supported](lts-policy.md#supported-systems) at the moment. A release has no file for it.
 
 ## How a release gets these files
 

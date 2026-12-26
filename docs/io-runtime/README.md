@@ -42,7 +42,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 
 - Linux/macOS: full runtime support for fs/env/path/proc/net/time/rand/concurrency.
 - Linux/macOS: `std.signal` supports SIGINT/SIGTERM/SIGHUP registration + blocking waits.
-- Windows: `std.proc`, `std.net`, and `std.concurrent` use the shared runtime backend and are validated by Windows CI smoke coverage for proc lifecycle, TCP loopback, async wait failure paths, deterministic worker-pool behavior, and Windows-target `net` lowering smoke.
+- Windows is [not supported](../release/lts-policy.md#supported-systems), and its CI jobs run only when somebody starts them by hand. `std.proc`, `std.net`, and `std.concurrent` use the shared runtime backend and are validated by Windows CI smoke coverage for proc lifecycle, TCP loopback, async wait failure paths, deterministic worker-pool behavior, and Windows-target `net` lowering smoke.
 - Windows `std.net` supported substrate: TCP loopback (`tcp_listen`/`tcp_local_addr`/`tcp_connect`/`tcp_accept`/`tcp_send`/`tcp_recv`/`tcp_close`) plus async accept/recv wait/cancel/shutdown client-transport flows.
 - Windows `std.net` partial substrate: UDP, DNS, socket tuning, peer-address, and shutdown-tuning helpers are implemented through the shared runtime backend but are not yet covered by Windows CI smoke; library authors should keep typed `NetError` branches around those paths until broader validation lands.
 - Windows `std.net` typed fallback contract: unsupported socket-option paths return `NetError::Io`; invalid-handle/type misuse remains `NetError::InvalidInput`; peer-close still surfaces `NetError::ConnectionClosed`.
@@ -106,6 +106,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 - CLI file pipeline: `examples/io/cli_file_pipeline.aic`
 - Subprocess orchestration: `examples/io/run_program.aic`, `examples/io/subprocess_pipeline.aic`, `examples/io/process_pipeline.aic` (with the shell)
 - Networking TCP loopback: `examples/io/tcp_echo.aic`
+- A small HTTP exchange over TCP: `examples/io/http_exchange.aic`
 - Async worker-pool loopback: `examples/io/async_net_worker_pool.aic`
 - Async submit+await bridge (reactor polling): `examples/io/async_await_submit_bridge.aic`
 - Graceful shutdown via OS signal: `examples/io/signal_shutdown.aic` (manual signal required)

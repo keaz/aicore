@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Run the jobs for Windows too. It is not supported, so they can fail.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,18 +30,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # First, because the other gates take hours.
+      - name: Version and change log
+        run: |
+          python3 scripts/release/release_files.py changes \
+            --version "$VERSION" --repository "$GITHUB_REPOSITORY"
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Install clang
+      - name: Install clang and valgrind
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang
+          sudo apt-get install -y clang valgrind
 
+      # As in `memory-linux` of ci.yml: `make ci` has the gates with sanitizers too.
+      - name: Limit address randomization for the sanitizers
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      # The zip of this release needs a newer glibc than the runner can have. The
+      # wheel has the same program for older systems.
+      - name: Install z3
+        env:
+          Z3_WHEEL: z3_solver-5.5.0.0-py3-none-manylinux_2_27_x86_64.whl
+          Z3_SHA256: fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/Z3Prover/z3/releases/download/z3-5.5.0/$Z3_WHEEL"
+          echo "$Z3_SHA256  $Z3_WHEEL" | sha256sum --check
+          unzip -j "$Z3_WHEEL" '*/bin/z3' -d z3
+          chmod +x z3/z3
+          echo "$RUNNER_TEMP/z3" >> "$GITHUB_PATH"
+
+      # Without z3, `make ci` leaves out the solver tests and says so only in its output.
       - name: Full CI gate
+        env:
+          AIC_REQUIRE_Z3: "1"
         run: make ci
 
       - name: Release policy gate
@@ -136,17 +170,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            bin_name: aic
-            python: python3
-          - os: macos-latest
-            bin_name: aic
-            python: python3
-          - os: windows-latest
-            bin_name: aic.exe
-            python: python
-
+        # A program can need the glibc of the system that built it, so Linux builds
+        # on the oldest runner. docs/release/verify-download.md names its version.
+        os: ${{ fromJSON(inputs.windows && '["ubuntu-22.04", "macos-latest", "windows-latest"]' || '["ubuntu-22.04", "macos-latest"]') }}
+    env:
+      PROGRAM: target/release/aic${{ matrix.os == 'windows-latest' && '.exe' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -154,9 +182,12 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
 
+      # Without a cache: the program comes only from this commit and `Cargo.lock`.
       - name: Build binary
         run: cargo build --release --locked --bin aic
 
@@ -171,17 +202,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          ${{ matrix.python }} scripts/release/release_ops.py manifest \
+          python scripts/release/release_ops.py manifest \
             --output "dist/repro-manifest-${TARGET}.json" --source-date-epoch 1700000000
-          ${{ matrix.python }} scripts/release/release_ops.py sbom \
+          python scripts/release/release_ops.py sbom \
             --output "dist/sbom-${TARGET}.json" --source-date-epoch 1700000000
 
       - name: Pack the program and the licenses
         shell: bash
         run: |
           set -euo pipefail
-          ${{ matrix.python }} scripts/release/release_files.py pack \
-            --program "target/release/${{ matrix.bin_name }}" \
+          python scripts/release/release_files.py pack \
+            --program "$PROGRAM" \
             --version "$VERSION" --target "$TARGET" --output dist
 
       - name: Attest the files
@@ -258,13 +289,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.windows && '["ubuntu-24.04", "ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-24.04", "ubuntu-latest", "macos-latest"]') }}
     steps:
+      # Only the script and the example. The program must not find the sources that
+      # it was built from.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          path: check
+          sparse-checkout: |
+            scripts/release
+            examples/io
 
       - name: Install clang (Linux)
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang
@@ -282,9 +320,9 @@ jobs:
           set -euo pipefail
           TARGET="$(echo "${RUNNER_OS}-${RUNNER_ARCH}" | tr '[:upper:]' '[:lower:]')"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            scripts/release/check_download.sh release "$VERSION" "$TARGET"
+            check/scripts/release/check_download.sh release "$VERSION" "$TARGET"
           else
-            scripts/release/check_download.sh --no-attestation release "$VERSION" "$TARGET"
+            check/scripts/release/check_download.sh --no-attestation release "$VERSION" "$TARGET"
           fi
 
   release-publish:
@@ -312,4 +350,3 @@ jobs:
           files: release/*
           body_path: release-notes.md
           fail_on_unmatched_files: true
-          generate_release_notes: true

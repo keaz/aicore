@@ -166,6 +166,7 @@ fn a_user_can_check_install_and_use_a_download() {
     assert!(output.status.success(), "{text}");
     assert!(text.contains("installed AICore standard library"), "{text}");
     assert!(text.contains("check: ok"), "{text}");
+    assert!(text.contains("served 2"), "{text}");
 
     let calls = fs::read_to_string(release.calls()).expect("gh was called");
     for part in [
@@ -407,27 +408,75 @@ fn a_package_with_an_unknown_license_or_without_a_text_is_an_error() {
     }
 }
 
+/// The text of a release with this change log. The scripts look for it in their own
+/// repository, so they get one.
+fn text_of_a_release(folder: &Path, changes: &str, version: &str) -> Output {
+    let root = tempdir().expect("tempdir");
+    let scripts = root.path().join("scripts/release");
+    fs::create_dir_all(&scripts).expect("create folder");
+    for name in ["release_files.py", "third_party_licenses.py"] {
+        let source = repo_root().join("scripts/release").join(name);
+        fs::copy(source, scripts.join(name)).expect("copy script");
+    }
+    fs::write(root.path().join("CHANGELOG.md"), changes).expect("write change log");
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[package]\nname = \"aicore\"\nversion = \"1.2.0\"\n",
+    )
+    .expect("write manifest");
+    Command::new("python3")
+        .arg(scripts.join("release_files.py"))
+        .arg("notes")
+        .arg(folder)
+        .args(["--version", version, "--repository", "keaz/aicore"])
+        .output()
+        .expect("run release_files.py")
+}
+
 #[test]
-fn the_text_of_a_release_names_each_file_and_the_page() {
+fn the_text_of_a_release_has_its_changes_and_each_file() {
     let release = Release::with_script();
-    let notes = release_files(&[
-        "notes",
-        release.folder().to_str().expect("path"),
-        "--version",
-        "v0.1.0",
-        "--repository",
-        "keaz/aicore",
-    ]);
+    let changes = "# Change Log\n\nText.\n\n## 1.2.0 (2027-01-15)\n\nNew: [this](docs/a.md#b), \
+                   [that](https://example.org/x).\n\n### Known limits\n\nOne.\n\n\
+                   ## 1.1.0 (2027-01-02)\n\nOlder.\n";
+    let notes = text_of_a_release(&release.folder(), changes, "v1.2.0");
+    assert!(notes.status.success(), "{}", text(&notes));
     let notes = text(&notes);
+    let base = "https://github.com/keaz/aicore/blob/v1.2.0";
+    let first = format!(
+        "New: [this]({base}/docs/a.md#b), [that](https://example.org/x).\n\n### Known limits\n\nOne.\n\n\
+         ## Check your download\n"
+    );
+    assert!(notes.starts_with(&first), "{notes}");
+    assert!(!notes.contains("Older."), "{notes}");
     let name = release.archive.file_name().expect("name").to_string_lossy();
     assert!(notes.contains(&format!("| `{name}` | `")), "{notes}");
-    assert!(
-        notes.contains(&format!(
-            "https://github.com/keaz/aicore/blob/v0.1.0/{PAGE}"
-        )),
-        "{notes}"
-    );
+    assert!(notes.contains(&format!("{base}/{PAGE}")), "{notes}");
     assert!(!notes.contains("attestations.jsonl"), "{notes}");
+}
+
+/// A run by hand has a version such as `vtest-7`, and takes the newest section.
+#[test]
+fn a_version_that_is_not_ready_has_no_text() {
+    let release = Release::with_script();
+    let folder = release.folder();
+    let open = "# Change Log\n\n## 1.2.0 (not released yet)\n\nNew.\n";
+    let test_run = text_of_a_release(&folder, open, "vtest-7");
+    assert!(test_run.status.success(), "{}", text(&test_run));
+    assert!(text(&test_run).starts_with("New.\n"), "{}", text(&test_run));
+    for (changes, version, reason) in [
+        (open, "v1.2.0", "CHANGELOG.md has no date for 1.2.0"),
+        (open, "v1.3.0", "CHANGELOG.md has no section `## 1.3.0"),
+        (
+            "## 1.3.0 (2027-01-15)\n\nNew.\n",
+            "v1.3.0",
+            "Cargo.toml has another version than 1.3.0",
+        ),
+    ] {
+        let output = text_of_a_release(&folder, changes, version);
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
 }
 
 /// The commands of a text, one per line, without the `\` of a long command.
@@ -485,7 +534,17 @@ fn the_workflow_attests_the_files_and_checks_them_before_it_publishes() {
     assert!(build.contains("attestations: write"), "{build}");
     assert!(build.contains("uses: actions/attest@v"), "{build}");
 
+    // A mistake there would show up only after hours.
+    let preflight = job(&workflow, "release-preflight");
+    let first = preflight.find("release_files.py changes").expect("changes");
+    assert!(
+        first < preflight.find("make ci").expect("make ci"),
+        "{preflight}"
+    );
+
     let check = job(&workflow, "release-check");
+    // The program must not find the sources that it was built from.
+    assert!(check.contains("path: check"), "{check}");
     assert!(check.contains("needs: release-files"), "{check}");
     assert!(check.contains(&format!("{CHECK} release")), "{check}");
     // A user has no token and no secret.
@@ -495,4 +554,39 @@ fn the_workflow_attests_the_files_and_checks_them_before_it_publishes() {
     let publish = job(&workflow, "release-publish");
     assert!(publish.contains("needs: release-check"), "{publish}");
     assert!(!workflow.contains("secrets."), "a secret in the workflow");
+}
+
+/// Without z3, `make ci` passes and leaves out the solver tests.
+#[test]
+fn a_release_runs_the_solver_tests() {
+    let step_with_z3 = |name: &str, end: &str| {
+        let workflow = read(&format!(".github/workflows/{name}"));
+        let (_, rest) = workflow.split_once("- name: Install z3\n").expect("z3");
+        let (step, rest) = rest.split_once(end).expect(end);
+        assert!(rest.contains("AIC_REQUIRE_Z3: \"1\""), "{name}");
+        step.trim_end().to_string()
+    };
+    assert_eq!(
+        step_with_z3("release.yml", "      # Without z3,"),
+        step_with_z3("ci.yml", "      - name: Solver checks")
+    );
+}
+
+/// Windows is not supported, so its jobs run only when somebody asks for them.
+#[test]
+fn a_tag_and_a_push_do_not_run_windows() {
+    for name in ["release.yml", "ci.yml"] {
+        let workflow = read(&format!(".github/workflows/{name}"));
+        for (at, _) in workflow.match_indices("windows-latest\"") {
+            let line = workflow[..at].rsplit('\n').next().expect("line");
+            assert!(line.contains("inputs.windows && '["), "{name}: {line}");
+        }
+        if let Some(at) = workflow.find("runs-on: windows-latest") {
+            let job = &workflow[..at];
+            assert!(
+                job.trim_end().ends_with("if: inputs.windows"),
+                "{name}: {job}"
+            );
+        }
+    }
 }

@@ -249,7 +249,7 @@ Notes:
   - package rows without a covering test;
   - rows whose claims were never run.
 - **2.7** Includes a doc test that compiles every `aic` code block, a grammar that is generated from or tested against the parser, and an accurate README status matrix. For example, `docs/reference/effects.md` still names the frozen self-host type checker as the implementation.
-- **2.8** The release notes list the known limitations at release time: heap memory is not freed, no recursive types, no trait default methods.
+- **2.8** The text of a release is the section of its version in `CHANGELOG.md`, with the known limits. `release_files.py` refuses a version without a date there. [Release Files And Systems](../release/matrix.md#make-a-release) has the steps. A release does not wait for Windows (decision of 2026-12-24).
 
 - **2.9 to 2.12** Added on 2026-12-25 by a decision of the user. The reasons, the measurements and the examples are in [the proposal](agent-features-proposal.md). 2.9 and 2.10 make programs invalid that are valid today, so they come before the first release.
 - **2.9** [Proposal 1](agent-features-proposal.md#1-a-function-says-what-it-changes). A function that changes a `Map` or `Set` of its caller takes a `RefMut`, or it takes the map and returns it. This includes a field of a parameter and `&self`. Done when:

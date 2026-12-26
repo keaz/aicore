@@ -245,8 +245,8 @@ Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, fo
 
 ## Continuous Integration Policy
 
-- `.github/workflows/ci.yml` must be green on `main` for Linux, macOS and Windows. Treat a red `main` as a release blocker and fix it before merging unrelated work.
-- Every job in `ci.yml` (Quality, Linux Full Validation, Linux Memory Gates, Execution Matrix, Cross Platform Build, Windows Runtime Smoke, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
+- `.github/workflows/ci.yml` must be green on `main` for Linux and macOS. The jobs for Windows run only when somebody starts the workflow by hand with the option `windows`, because Windows is [not supported](release/lts-policy.md#supported-systems) at the moment. Treat a red `main` as a release blocker and fix it before merging unrelated work.
+- Every job in `ci.yml` (Quality, Linux Full Validation, Linux Memory Gates, Execution Matrix, Cross Platform Build, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
 - `packages.yml` builds the newest version of each package in `scripts/ci/packages.txt` with the new compiler, each night and before a release. Its last line names the packages that a change of the compiler breaks. `make packages-check` does the same on your computer. `make ci` does not, because it needs the network.
 - Run CI on a branch before merging with `gh workflow run ci.yml --ref <branch>`, or open a pull request against `main`.
 - Scheduled workflows (`nightly-fuzz.yml`, `packages.yml`, `security.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.

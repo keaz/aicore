@@ -4,7 +4,7 @@ This file has a section for each release. The newest is at the top. Each section
 
 ## 0.1.0 (not released yet)
 
-The first release. The version, the date and the list of downloads are added when it is published.
+The first release. The language and the standard library can still change, and a version `0.x` can break older programs.
 
 ### What it has
 
@@ -18,11 +18,33 @@ The first release. The version, the date and the list of downloads are added whe
 
 ### Known limits
 
-- The Windows build is not supported.
-- A program that opens TLS connections needs OpenSSL on the computer that builds it.
-- The compiler needs `clang`.
+**Systems**
+
+- There are downloads for Linux on x64 and for macOS on Apple silicon. The program for Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12. For Linux on ARM and macOS on Intel, build `aic` from the source.
+- Windows is not supported.
+- The program has no signature of Apple. The [page about downloads](docs/release/verify-download.md) says how you check it and start it on macOS.
+- `aic` needs `clang` for each build. A program that opens TLS connections needs OpenSSL on each computer that runs it, with the same major version (3 or 4) as on the computer that builds it. To build it, you also need `pkg-config`.
+
+**Language and standard library**
+
+- A reference is a parameter or a local name. It cannot be stored or returned (`E1332`).
+- A `Map` or `Set` cannot hold a value with one owner, such as a file or a type with a `drop` method (`E1362`). The [list of limits of the memory model](docs/reference/memory.md#limits-that-stay) has more of this kind, and what to do.
+- A constant cannot be a pattern of `match`. Use the value itself, or a guard.
+- The functions that `map` and `filter` of an iterator take cannot have effects. Use a `for` loop.
+- Generic functions that call each other with a type that grows at each step pass `aic check`, and `aic build` refuses them (`E5037`).
+- An error of `std.json` does not name the field that is wrong.
+- The standard library has TCP, UDP and TLS, but no HTTP. HTTP, routing and other parts are packages.
+
+**Tools**
+
+- Packages come from folders and git repositories. There is no public registry.
+- The message of a panic names the file and the line. A stack trace has only the names of the functions, and on Linux only addresses.
 - The compiler is written in Rust. The [self-host compiler](docs/selfhost/README.md) in the repository is a demonstrator, and not for programs.
-- The [list of limits of the memory model](docs/reference/memory.md#limits-that-stay)
+
+**Security**
+
+- The sandbox of `aic run` is no protection against hostile code. Its checks are inside the program, and a folder `std/` in a project can get around them. The [page about the sandbox](docs/security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) says what it does not stop.
+- Only the newest version gets corrections ([support policy](docs/release/lts-policy.md)).
 
 ### Changes that break older programs
 
