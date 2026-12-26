@@ -70,7 +70,7 @@ The maintainer reviews each pull request, usually within a week, but this is not
 
 ## Code written with AI
 
-Code and text written with AI are welcome. Much of AICore was made that way. You are responsible for your change, as if you wrote it by hand:
+Code and text written with AI are welcome. You are responsible for your change, as if you wrote it by hand:
 
 - You tested it.
 - You can explain it, and you answer the questions of the review.
