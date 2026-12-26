@@ -57,7 +57,8 @@ Behavior notes:
 
 - Unknown bits produce `Err(InvalidInput)`.
 - `flag_multiline() + flag_dot_matches_newline()` is currently unsupported and returns `Err(UnsupportedFeature)`.
-- Matching uses POSIX ERE semantics in the runtime.
+- Matching uses POSIX ERE semantics in the runtime. `.`, a list such as `[é]` and `flag_case_insensitive` work with the characters of UTF-8, and `[[:alpha:]]` has the letters of all languages. This needs one of the locales `C.UTF-8`, `UTF-8` and `en_US.UTF-8` on the computer. Without one, they work with single bytes.
+- `\b`, `\<` and `[[:<:]]` are not part of POSIX. The system decides whether they work.
 
 ## Error model
 

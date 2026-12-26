@@ -150,7 +150,7 @@ fn no_flags() -> Int {
     0
 }
 
-/// Case-insensitive matching (ASCII semantics from the runtime regex engine).
+/// The pattern matches also with the other case of a letter, for example `é` with `É`.
 fn flag_case_insensitive() -> Int {
     1
 }

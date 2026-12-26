@@ -2065,6 +2065,48 @@ static char* aic_rt_regex_copy(const char* ptr, int64_t len) {
     return aic_rt_fs_copy_name(ptr, len);
 }
 
+/* The functions of the system take a text as single bytes in the locale "C", which a program
+ * starts with. Then `.` is a part of a character, and `[é]` is one of two bytes. */
+static locale_t aic_rt_regex_utf8 = (locale_t)0;
+static pthread_once_t aic_rt_regex_utf8_once = PTHREAD_ONCE_INIT;
+
+static void aic_rt_regex_utf8_init(void) {
+    static const char* const names[] = {"C.UTF-8", "UTF-8", "en_US.UTF-8"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        aic_rt_regex_utf8 = newlocale(LC_CTYPE_MASK, names[i], (locale_t)0);
+        if (aic_rt_regex_utf8 != (locale_t)0) {
+            return;
+        }
+    }
+}
+
+/* Selects UTF-8 for this thread and returns the locale to go back to. */
+static locale_t aic_rt_regex_use_utf8(void) {
+    pthread_once(&aic_rt_regex_utf8_once, aic_rt_regex_utf8_init);
+    /* Without such a locale nothing changes: (locale_t)0 only asks for the present one. */
+    return uselocale(aic_rt_regex_utf8);
+}
+
+static int aic_rt_regex_compile_utf8(regex_t* compiled, const char* pattern, int options) {
+    locale_t before = aic_rt_regex_use_utf8();
+    int rc = regcomp(compiled, pattern, options);
+    uselocale(before);
+    return rc;
+}
+
+static int aic_rt_regex_exec_utf8(
+    const regex_t* compiled,
+    const char* text,
+    size_t match_count,
+    regmatch_t* matches,
+    int options
+) {
+    locale_t before = aic_rt_regex_use_utf8();
+    int rc = regexec(compiled, text, match_count, matches, options);
+    uselocale(before);
+    return rc;
+}
+
 static int64_t aic_rt_regex_map_compile_error(int err) {
     switch (err) {
 #ifdef REG_ESPACE
@@ -2085,6 +2127,10 @@ static int64_t aic_rt_regex_map_exec_error(int err) {
 #ifdef REG_ESPACE
         case REG_ESPACE:
             return 5;  // TooComplex
+#endif
+#ifdef REG_ILLSEQ
+        case REG_ILLSEQ:
+            return 2;  // InvalidInput
 #endif
         default:
             return 6;  // Internal
@@ -2122,7 +2168,7 @@ static int64_t aic_rt_regex_compile_pattern(
         cflags |= REG_NEWLINE;
     }
 
-    int rc = regcomp(out_regex, pattern, cflags);
+    int rc = aic_rt_regex_compile_utf8(out_regex, pattern, cflags);
     free(pattern);
     if (rc != 0) {
         return aic_rt_regex_map_compile_error(rc);
@@ -2168,7 +2214,7 @@ int64_t aic_rt_regex_is_match(
         regfree(&compiled);
         return 2;
     }
-    int rc = regexec(&compiled, text, 0, NULL, 0);
+    int rc = aic_rt_regex_exec_utf8(&compiled, text, 0, NULL, 0);
     free(text);
     regfree(&compiled);
 #ifdef REG_NOMATCH
@@ -2221,7 +2267,7 @@ int64_t aic_rt_regex_find(
         return 2;
     }
     regmatch_t match;
-    int rc = regexec(&compiled, text, 1, &match, 0);
+    int rc = aic_rt_regex_exec_utf8(&compiled, text, 1, &match, 0);
     if (rc != 0) {
         free(text);
         regfree(&compiled);
@@ -2267,10 +2313,10 @@ static int aic_rt_regex_search(
     /* The system can look at the bytes in front of `start`, for example for `\b`. */
     matches[0].rm_so = (regoff_t)start;
     matches[0].rm_eo = (regoff_t)text_len;
-    return regexec(compiled, text, match_count, matches, options | REG_STARTEND);
+    return aic_rt_regex_exec_utf8(compiled, text, match_count, matches, options | REG_STARTEND);
 #else
     (void)text_len;
-    int rc = regexec(compiled, text + start, match_count, matches, options);
+    int rc = aic_rt_regex_exec_utf8(compiled, text + start, match_count, matches, options);
     for (size_t i = 0; rc == 0 && i < match_count; ++i) {
         if (matches[i].rm_so >= 0) {
             matches[i].rm_so += (regoff_t)start;
@@ -2487,7 +2533,7 @@ int64_t aic_rt_regex_replace(
     }
 
     regmatch_t match;
-    int rc = regexec(&compiled, text, 1, &match, 0);
+    int rc = aic_rt_regex_exec_utf8(&compiled, text, 1, &match, 0);
     if (rc != 0) {
 #ifdef REG_NOMATCH
         if (rc == REG_NOMATCH) {

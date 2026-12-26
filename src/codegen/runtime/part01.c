@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <locale.h>
 #include <stdint.h>
 #include <math.h>
 #include <setjmp.h>
@@ -57,6 +58,7 @@
 #endif
 #ifdef __APPLE__
 #include <sys/random.h>
+#include <xlocale.h>
 #endif
 #if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #include <sys/event.h>

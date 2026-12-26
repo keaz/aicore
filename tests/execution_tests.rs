@@ -4755,6 +4755,44 @@ fn main() -> Int effects { io, panic } capabilities { io } {
     assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
 }
 
+/// The functions of the system took a text as single bytes, so `.` gave a half character.
+#[test]
+fn a_regex_works_with_characters_and_not_with_bytes() {
+    let src = r#"
+import std.io;
+import std.regex;
+
+fn show(pattern: String, flags: Int, text: String) -> () effects { io, panic } capabilities { io } {
+    let Ok(re) = regex.compile_with_flags(pattern, flags) else { panic("pattern") };
+    let Ok(found) = regex.find_all(re, text) else { panic("search") };
+    let mut line = pattern;
+    for m in found { line = f"{line} {m.start}-{m.end}[{m.full}]"; };
+    println_str(line);
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    show(".", 0, "aé€😀");
+    show("^.{2}$", 0, "é€");
+    show("[é]", 0, "è é");
+    show("[^a]", 0, "aé");
+    show("É", regex.flag_case_insensitive(), "é");
+    show("[[:alpha:]]+", 0, "née 5");
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        ". 0-1[a] 1-3[é] 3-6[€] 6-10[😀]",
+        "^.{2}$ 0-5[é€]",
+        "[é] 3-5[é]",
+        "[^a] 1-3[é]",
+        "É 0-2[é]",
+        "[[:alpha:]]+ 0-4[née]",
+    ];
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), expected);
+}
+
 /// The limit was the number of bytes, and `range_len` had an overflow.
 #[test]
 fn bounds_of_a_text_count_characters_and_wide_ranges_have_a_length() {
