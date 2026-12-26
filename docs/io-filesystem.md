@@ -12,7 +12,7 @@ It covers the current surface: byte APIs, file-handle APIs, directory helpers, s
 - Fallible APIs return `Result[_, FsError]`.
 - Error categories are stable and deterministic across platforms.
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
-- `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_close` are the handle lifecycle APIs.
+- `open_read` / `open_write` / `open_append` and `file_read_line` / `file_write_str` / `file_close` are the handle lifecycle APIs. Close a file before another program or another handle reads it: a later version may keep writes in memory until the file is closed or the program ends normally.
 - `mkdir`, `mkdir_all`, `rmdir`, `list_dir`, `walk_dir`, `temp_file`, and `temp_dir` cover directory and temp-path workflows.
 - `create_symlink`, `read_symlink`, and `set_readonly` are explicit and may fail differently by platform.
 - `open_dir` and `scratch_dir` give a `Dir`, a value for one directory: see [One directory only](#one-directory-only).

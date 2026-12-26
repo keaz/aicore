@@ -930,7 +930,8 @@ fn write_stderr_stream(content: String) -> Result[Int, IoError] effects { io } c
 }
 
 /// Writes a text to an open file and returns the number of its bytes. A file that is closed is
-/// the error `InvalidInput`, and one that is open for reading only is `Io`.
+/// the error `InvalidInput`, and one that is open for reading only is `Io`. `FileHandle` in `std.fs`
+/// says when the text reaches the file.
 ///
 /// ## Example
 /// ```aic

@@ -66,6 +66,16 @@ struct FsMetadata {
 
 /// An open file, from `open_read`, `open_write`, `open_append` or a method of `Dir`. The file is
 /// closed when the owner of the handle goes away, or before that with `file_close`.
+///
+/// ## When a write reaches the file
+///
+/// Today each `file_write_str` gives its text to the system at once. A later version of `aic` may
+/// keep writes in memory until the file is closed or the program ends normally. Then a program that
+/// is killed can lose them, and `file_close` reports an error of the last writes.
+///
+/// So do not depend on what happens today. When another program, or another handle, has to see the
+/// data, close the file first. The version that keeps writes in memory gets a function that writes
+/// them out while the file stays open, with the name `file_flush`. It does not exist yet.
 struct FileHandle {
     pub(crate) handle: Int,
 }
@@ -1772,6 +1782,7 @@ fn open_write(path: String) -> Result[FileHandle, FsError] effects { fs } capabi
 /// let Ok(log) = fs.open_append("server.log") else { panic("no file") };
 /// assert(fs.file_write_str(log, "start\n").is_ok());
 /// assert(fs.file_write_str(log, "stop\n").is_ok());
+/// assert(fs.file_close(log).is_ok());
 /// ```
 fn open_append(path: String) -> Result[FileHandle, FsError] effects { fs } capabilities { fs } {
     aic_fs_open_append_intrinsic(path)
@@ -1798,8 +1809,9 @@ fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects {
     aic_fs_file_read_line_intrinsic(file)
 }
 
-/// Writes a text to an open file and returns `Ok(true)`. It adds no line end. The text goes to the
-/// system at once, so another program can see it after this call.
+/// Writes a text to an open file and returns `Ok(true)`. It adds no line end. Others can only be
+/// sure to see the text after `file_close`: a later version may keep writes in memory until then,
+/// see `FileHandle`.
 ///
 /// `InvalidInput` for a file that is closed. For a file from `open_read`, it is an error.
 ///
@@ -1808,14 +1820,16 @@ fn file_read_line(file: FileHandle) -> Result[Option[String], FsError] effects {
 /// let Ok(file) = fs.open_write("pieces.txt") else { panic("no file") };
 /// assert(fs.file_write_str(file, "one ").is_ok());
 /// assert(fs.file_write_str(file, "two").is_ok());
+/// assert(fs.file_close(file).is_ok());
 /// assert_eq(fs.read_text("pieces.txt").unwrap_or(""), "one two");
 /// ```
 fn file_write_str(file: FileHandle, content: String) -> Result[Bool, FsError] effects { fs } {
     aic_fs_file_write_str_intrinsic(file, content)
 }
 
-/// Closes a file before its owner goes away, and returns `Ok(true)`. It also says when the last
-/// data could not be written.
+/// Closes a file before its owner goes away, and returns `Ok(true)`. All writes are in the file
+/// then. It is an error when the last data could not be written, so look at the result after a
+/// write.
 ///
 /// The call uses `file` up: a later use is the error `E1277`.
 ///
@@ -2109,6 +2123,7 @@ impl Dir {
     /// let Ok(dir) = fs.scratch_dir() else { panic("no directory") };
     /// let Ok(file) = dir.open_write("a.txt") else { panic("no file") };
     /// assert(fs.file_write_str(file, "one").is_ok());
+    /// assert(fs.file_close(file).is_ok());
     /// assert_eq(dir.read_text("a.txt").unwrap_or(""), "one");
     /// ```
     fn open_write(self, name: String) -> Result[FileHandle, FsError] effects { fs } {
