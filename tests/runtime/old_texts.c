@@ -70,6 +70,74 @@ static void old_string_change_case(TestText text, int is_upper, char** out, int6
     *out_len = (int64_t)new_len;
 }
 
+/* Splits the text, or puts `with` in the place of each `delimiter`. */
+static size_t old_string_split(TestText text, TestText delimiter, AicString* parts) {
+    size_t count = 0;
+    size_t cursor = 0;
+    while (cursor <= text.len) {
+        int64_t pos = old_string_find_first_raw(text.ptr, text.len, delimiter.ptr, delimiter.len, cursor);
+        size_t end = pos < 0 ? text.len : (size_t)pos;
+        parts[count++] = (AicString) { text.ptr + cursor, (int64_t)(end - cursor), 0 };
+        if (pos < 0) {
+            break;
+        }
+        cursor = (size_t)pos + delimiter.len;
+    }
+    return count;
+}
+
+static void test_split_and_replace(TestText text, TestText delimiter, TestText with) {
+    int64_t len = (int64_t)text.len;
+    int64_t delimiter_len = (int64_t)delimiter.len;
+    AicString* old = (AicString*)aic_rt_sys_malloc((text.len + 1) * sizeof(AicString));
+    size_t old_count = 1;
+    if (delimiter.len == 0) {
+        old[0] = (AicString) { text.ptr, len, 0 };
+    } else {
+        old_count = old_string_split(text, delimiter, old);
+    }
+    AicString* new = NULL;
+    int64_t new_count = 0;
+    aic_rt_string_split(
+        text.ptr, len, len, delimiter.ptr, delimiter_len, delimiter_len, (char**)&new, &new_count);
+    if ((size_t)new_count != old_count) {
+        test_fail("the number of parts", text);
+    }
+    size_t replaced_len = 0;
+    for (size_t i = 0; i < old_count; ++i) {
+        if (new[i].len != old[i].len || new[i].cap != old[i].len || new[i].ptr[new[i].len] != '\0'
+            || (old[i].len > 0 && memcmp(new[i].ptr, old[i].ptr, (size_t)old[i].len) != 0)) {
+            test_fail("a part", text);
+        }
+        free((void*)new[i].ptr);
+        replaced_len += (size_t)old[i].len + (i > 0 ? with.len : 0);
+    }
+    free(new);
+
+    char* replaced = NULL;
+    int64_t new_len = 0;
+    aic_rt_string_replace(text.ptr, len, len, delimiter.ptr, delimiter_len, delimiter_len,
+        with.ptr, (int64_t)with.len, (int64_t)with.len, &replaced, &new_len);
+    if ((size_t)new_len != replaced_len || replaced[replaced_len] != '\0') {
+        test_fail("the length after replace", text);
+    }
+    const char* at = replaced;
+    for (size_t i = 0; i < old_count; ++i) {
+        if (i > 0 && with.len > 0) {
+            if (memcmp(at, with.ptr, with.len) != 0) {
+                test_fail("replace", text);
+            }
+            at += with.len;
+        }
+        if (old[i].len > 0 && memcmp(at, old[i].ptr, (size_t)old[i].len) != 0) {
+            test_fail("replace", text);
+        }
+        at += old[i].len;
+    }
+    free(replaced);
+    aic_rt_sys_free(old);
+}
+
 static void test_one_text(TestText text) {
     int64_t len = (int64_t)text.len;
     int is_utf8 = old_string_utf8_is_valid(text.ptr, text.len);
@@ -140,6 +208,11 @@ static void test_texts(void) {
             for (int kind = 0; kind < TEST_KINDS; ++kind) {
                 TestText text = test_random_text((TestKind)kind, size);
                 test_one_text(text);
+                TestText delimiter = test_random_text((TestKind)kind, test_below(4));
+                TestText with = test_random_text((TestKind)kind, test_below(5));
+                test_split_and_replace(text, delimiter, with);
+                test_free(delimiter);
+                test_free(with);
                 if (size <= 64) {
                     /* A part of the text, and one that is there only by chance. */
                     size_t part_len = test_below(size + 1);

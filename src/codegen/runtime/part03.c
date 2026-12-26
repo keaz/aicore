@@ -472,6 +472,48 @@ void aic_rt_bytes_from_u8_values(
     }
 }
 
+/* The places of a needle in a text. */
+typedef struct {
+    size_t* at;
+    size_t count;
+    size_t first[64];
+} AicRtPlaces;
+
+/* Finds all places of `needle`, which is not empty, in one walk. */
+static void aic_rt_string_find_places(
+    const char* text,
+    size_t text_len,
+    const char* needle,
+    size_t needle_len,
+    AicRtPlaces* places
+) {
+    size_t room = sizeof(places->first) / sizeof(places->first[0]);
+    places->at = places->first;
+    places->count = 0;
+    size_t cursor = 0;
+    for (;;) {
+        int64_t found = aic_rt_string_find_first_raw(text, text_len, needle, needle_len, cursor);
+        if (found < 0) {
+            return;
+        }
+        if (places->count == room) {
+            size_t bytes = room * sizeof(size_t);
+            size_t* more = (size_t*)aic_rt_sys_malloc(bytes * 2);
+            if (more == NULL) {
+                aic_rt_out_of_memory(1, bytes * 2);
+            }
+            memcpy(more, places->at, bytes);
+            if (places->at != places->first) {
+                aic_rt_sys_free(places->at);
+            }
+            places->at = more;
+            room *= 2;
+        }
+        places->at[places->count++] = (size_t)found;
+        cursor = (size_t)found + needle_len;
+    }
+}
+
 void aic_rt_string_split(
     const char* s_ptr,
     int64_t s_len,
@@ -498,51 +540,33 @@ void aic_rt_string_split(
 
     size_t text_len = (size_t)s_len;
     size_t delim_len = (size_t)delimiter_len;
-    size_t part_count = 1;
+    AicRtPlaces places;
+    places.at = places.first;
+    places.count = 0;
     if (delim_len > 0) {
-        size_t cursor = 0;
-        while (cursor <= text_len) {
-            int64_t pos = aic_rt_string_find_first_raw(s_ptr, text_len, delimiter_ptr, delim_len, cursor);
-            if (pos < 0) {
-                break;
-            }
-            part_count += 1;
-            cursor = (size_t)pos + delim_len;
-        }
+        aic_rt_string_find_places(s_ptr, text_len, delimiter_ptr, delim_len, &places);
     }
-    if (part_count > (size_t)INT64_MAX) {
+    /* The places are in memory, and there are 8 bytes for each. */
+    size_t part_count = places.count + 1;
+    if (part_count > SIZE_MAX / sizeof(AicString)) {
         aic_rt_string_runtime_panic("split", "OVERFLOW", "segment-count-overflow");
         return;
     }
 
-    AicString* items = (AicString*)calloc(part_count, sizeof(AicString));
-
-    size_t out_index = 0;
+    AicString* items = (AicString*)malloc(part_count * sizeof(AicString));
     size_t cursor = 0;
-    if (delim_len == 0) {
-        char* only = aic_rt_copy_bytes(s_ptr, text_len);
-        items[0].ptr = only;
-        items[0].len = (int64_t)text_len;
-        items[0].cap = (int64_t)text_len;
-        out_index = 1;
-    } else {
-        while (cursor <= text_len) {
-            int64_t pos = aic_rt_string_find_first_raw(s_ptr, text_len, delimiter_ptr, delim_len, cursor);
-            size_t end = pos < 0 ? text_len : (size_t)pos;
-            size_t seg_len = end >= cursor ? (end - cursor) : 0;
-            char* seg = aic_rt_copy_bytes(s_ptr + cursor, seg_len);
-            items[out_index].ptr = seg;
-            items[out_index].len = (int64_t)seg_len;
-            items[out_index].cap = (int64_t)seg_len;
-            out_index += 1;
-            if (pos < 0) {
-                break;
-            }
-            cursor = (size_t)pos + delim_len;
-        }
+    for (size_t i = 0; i < part_count; ++i) {
+        size_t end = i < places.count ? places.at[i] : text_len;
+        size_t part_len = end - cursor;
+        items[i].ptr = aic_rt_copy_bytes(s_ptr + cursor, part_len);
+        items[i].len = (int64_t)part_len;
+        items[i].cap = (int64_t)part_len;
+        cursor = end + delim_len;
     }
-
-    aic_rt_string_write_vec_out(out_ptr, out_count, items, out_index);
+    if (places.at != places.first) {
+        aic_rt_sys_free(places.at);
+    }
+    aic_rt_string_write_vec_out(out_ptr, out_count, items, part_count);
 }
 
 int64_t aic_rt_string_split_first(
