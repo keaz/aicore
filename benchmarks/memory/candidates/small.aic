@@ -1,0 +1,87 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// Blocks that do not leave the function that makes them.
+// Argument: `list`, `list_no_block`, `one`, `closure`, `closure_no_block`, `text`,
+// `text_of_texts` or `text_no_block`.
+
+fn largest(a: Int, b: Int, c: Int) -> Int {
+    let all = [a, b, c];
+    let mut best = all[0];
+    for x in all {
+        if x > best {
+            best = x;
+        };
+    };
+    best
+}
+
+fn largest_no_block(a: Int, b: Int, c: Int) -> Int {
+    let mut best = a;
+    if b > best {
+        best = b;
+    };
+    if c > best {
+        best = c;
+    };
+    best
+}
+
+fn shifted(value: Option[Int], by: Int) -> Int {
+    value.map(|x: Int| -> Int {
+        x + by
+    }).unwrap_or(0)
+}
+
+fn shifted_no_block(value: Option[Int], by: Int) -> Int {
+    match value {
+        Some(x) => x + by,
+        None => 0,
+    }
+}
+
+fn label(n: Int) -> Int {
+    len(f"item {n}")
+}
+
+fn label_of_text(word: String) -> Int {
+    len(f"item {word}")
+}
+
+fn one(a: Int) -> Int {
+    let all = [a];
+    all[0]
+}
+
+fn label_no_block(n: Int) -> Int {
+    let mut digits = 1;
+    let mut rest = n / 10;
+    while rest > 0 {
+        digits += 1;
+        rest = rest / 10;
+    };
+    5 + digits
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let word = f"{1000000}";
+    let mut total = 0;
+    for i in 0..2000000 {
+        total += match what {
+            "list" => largest(i, 7, total % 100),
+            "list_no_block" => largest_no_block(i, 7, total % 100),
+            "one" => one(i),
+            "closure" => shifted(Some(i), total % 100),
+            "closure_no_block" => shifted_no_block(Some(i), total % 100),
+            "text" => label(i),
+            "text_of_texts" => label_of_text(word),
+            "text_no_block" => label_no_block(i),
+            _ => 0,
+        };
+    };
+    print_int(total);
+    0
+}

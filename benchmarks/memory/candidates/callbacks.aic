@@ -1,0 +1,121 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// What does a callback cost that only reads its argument? `keep` returns a part of it.
+// Argument: `sort`, `sort_direct`, `count`, `count_direct` or `keep`.
+
+struct User {
+    name: String,
+    city: String,
+    age: Int,
+}
+
+fn words(n: Int) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec();
+    let mut seed = 12345;
+    for _ in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        out = out.push(f"w{seed}");
+    };
+    out
+}
+
+fn users(n: Int) -> Vec[User] {
+    let mut out: Vec[User] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(User {name: f"user {i}", city: f"city {i % 10}", age: i % 90});
+    };
+    out
+}
+
+fn is_old(u: User) -> Bool {
+    u.age > 60
+}
+
+fn less(a: String, b: String) -> Bool {
+    a < b
+}
+
+// `vec.sort` with a direct call in the place of the callback.
+fn sort_direct(v: Vec[String]) -> Vec[String] {
+    let n = v.len();
+    if n <= 1 {
+        v
+    } else {
+        let mid = n / 2;
+        merge_direct(sort_direct(vec.slice(v, 0, mid)), sort_direct(vec.slice(v, mid, n)))
+    }
+}
+
+fn merge_direct(left: Vec[String], right: Vec[String]) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec_with_capacity(left.len() + right.len());
+    let mut i = 0;
+    let mut j = 0;
+    while i < left.len() || j < right.len() {
+        let take_right = if i >= left.len() {
+            true
+        } else if j >= right.len() {
+            false
+        } else {
+            less(right[j], left[i])
+        };
+        if take_right {
+            out = out.push(right[j]);
+            j += 1;
+        } else {
+            out = out.push(left[i]);
+            i += 1;
+        };
+    };
+    out
+}
+
+fn count_direct(v: Vec[User]) -> Int {
+    let mut total = 0;
+    for u in v {
+        if is_old(u) {
+            total += 1;
+        };
+    };
+    total
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut total = 0;
+    if what == "sort" {
+        for _ in 0..5 {
+            let sorted = vec.sort(words(20000), |a: String, b: String| -> Bool {
+                a < b
+            });
+            total += len(sorted[7]);
+        };
+    } else if what == "sort_direct" {
+        for _ in 0..5 {
+            total += len(sort_direct(words(20000))[7]);
+        };
+    } else if what == "count" {
+        let all = users(1000);
+        for _ in 0..2000 {
+            total += vec.count(all, |u: User| -> Bool {
+                u.age > 60
+            });
+        };
+    } else if what == "count_direct" {
+        let all = users(1000);
+        for _ in 0..2000 {
+            total += count_direct(all);
+        };
+    } else if what == "keep" {
+        let all = users(1000);
+        for _ in 0..200 {
+            total += vec.map_vec(all, |u: User| -> String {
+                u.name
+            }).len();
+        };
+    };
+    print_int(total);
+    0
+}

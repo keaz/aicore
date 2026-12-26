@@ -1,0 +1,80 @@
+import std.concurrent;
+import std.env;
+import std.io;
+import std.vec;
+
+// What does it cost to hand a value to another thread?
+// Argument: `make_texts`, `send_texts`, `send_texts_kept`, `send_numbers`.
+
+fn texts(n: Int) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(f"text {i}");
+    };
+    out
+}
+
+fn numbers(n: Int) -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(i);
+    };
+    out
+}
+
+fn round_trips(kept: Bool) -> Int effects { concurrency } capabilities { concurrency } {
+    let made: Result[(Sender[Vec[String]], Receiver[Vec[String]]), ConcurrencyError] = try_buffered_channel(
+        2,
+    );
+    let Ok(to, from) = made else {
+        return 1;
+    };
+    let mut value = texts(100000);
+    let mut total = 0;
+    for _ in 0..200 {
+        if kept {
+            let _ = send(to, value);
+            let Ok(back) = recv(from) else {
+                return -1;
+            };
+            total += back.len();
+        } else {
+            let _ = send(to, value);
+            let Ok(back) = recv(from) else {
+                return -1;
+            };
+            value = back;
+        };
+    };
+    total + value.len()
+}
+
+fn main() -> Int effects { concurrency, env, io } capabilities { concurrency, env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut total = 0;
+    if what == "make_texts" {
+        total = texts(100000).len();
+    } else if what == "send_texts" {
+        total = round_trips(false);
+    } else if what == "send_texts_kept" {
+        total = round_trips(true);
+    } else if what == "send_numbers" {
+        let made: Result[(Sender[Vec[Int]], Receiver[Vec[Int]]), ConcurrencyError] = try_buffered_channel(
+            2,
+        );
+        let Ok(to, from) = made else {
+            return 1;
+        };
+        let mut value = numbers(100000);
+        for _ in 0..200 {
+            let _ = send(to, value);
+            let Ok(back) = recv(from) else {
+                return 1;
+            };
+            value = back;
+        };
+        total = value.len();
+    };
+    print_int(total);
+    0
+}

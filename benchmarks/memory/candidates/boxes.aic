@@ -1,0 +1,143 @@
+import std.box;
+import std.env;
+import std.io;
+
+// What does a list or a tree cost whose cells are made again at each change?
+// Argument: `list_new`, `list_kept`, `list_in_place`, `tree_new`, `tree_kept` or
+// `tree_in_place`. A value that is `kept` has a second owner.
+
+enum List {
+    End,
+    Cell(Int, Box[List]),
+}
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Int, Box[Tree]),
+}
+
+fn build(n: Int) -> List {
+    let mut out: List = End();
+    for i in 0..n {
+        out = Cell(i, new_box(out));
+    };
+    out
+}
+
+fn add(list: List, by: Int) -> List {
+    match list {
+        End => End(),
+        Cell(value, next) => Cell(value + by, new_box(add(*next, by))),
+    }
+}
+
+// The box stays, and only its contents change.
+fn add_in_place(list: List, by: Int) -> List {
+    match list {
+        End => End(),
+        Cell(value, next) => {
+            let mut rest = next;
+            *rest = add_in_place(*rest, by);
+            Cell(value + by, rest)
+        },
+    }
+}
+
+fn sum(list: List) -> Int {
+    match list {
+        End => 0,
+        Cell(value, next) => value + sum(*next),
+    }
+}
+
+fn insert(tree: Tree, value: Int) -> Tree {
+    match tree {
+        Leaf => Node(new_box(Leaf()), value, new_box(Leaf())),
+        Node(left, here, right) => if value < here {
+            Node(new_box(insert(*left, value)), here, right)
+        } else {
+            Node(left, here, new_box(insert(*right, value)))
+        },
+    }
+}
+
+// The box of the side that changes stays.
+fn insert_in_place(tree: Tree, value: Int) -> Tree {
+    match tree {
+        Leaf => Node(new_box(Leaf()), value, new_box(Leaf())),
+        Node(left, here, right) => if value < here {
+            let mut side = left;
+            *side = insert_in_place(*side, value);
+            Node(side, here, right)
+        } else {
+            let mut side = right;
+            *side = insert_in_place(*side, value);
+            Node(left, here, side)
+        },
+    }
+}
+
+fn depth(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(left, _, right) => {
+            let l = depth(*left);
+            let r = depth(*right);
+            1 + if l > r {
+                l
+            } else {
+                r
+            }
+        },
+    }
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut total = 0;
+    if what == "list_new" {
+        let mut list = build(1000);
+        for _ in 0..2000 {
+            list = add(list, 1);
+        };
+        total = sum(list);
+    } else if what == "list_kept" {
+        let list = build(1000);
+        for _ in 0..2000 {
+            total += sum(add(list, 1)) % 7;
+        };
+        total += sum(list);
+    } else if what == "list_in_place" {
+        let mut list = build(1000);
+        for _ in 0..2000 {
+            list = add_in_place(list, 1);
+        };
+        total = sum(list);
+    } else if what == "tree_new" || what == "tree_in_place" {
+        let mut tree: Tree = Leaf();
+        let mut seed = 1;
+        for _ in 0..50000 {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            tree = if what == "tree_new" {
+                insert(tree, seed)
+            } else {
+                insert_in_place(tree, seed)
+            };
+        };
+        total = depth(tree);
+    } else if what == "tree_kept" {
+        let mut tree: Tree = Leaf();
+        let mut seed = 1;
+        for i in 0..50000 {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            let before = tree;
+            tree = insert(tree, seed);
+            if i % 10000 == 0 {
+                total += depth(before);
+            };
+        };
+        total += depth(tree);
+    };
+    print_int(total);
+    0
+}

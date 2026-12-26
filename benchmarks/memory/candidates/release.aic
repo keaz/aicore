@@ -1,0 +1,77 @@
+import std.box;
+import std.env;
+import std.io;
+import std.map;
+import std.time;
+import std.vec;
+
+// How long does the end of a large value take? The output has times, so it is not the same
+// in each run.
+// Argument: `texts`, `list`, `map` or `numbers`.
+
+enum List {
+    End,
+    Cell(Int, Box[List]),
+}
+
+fn texts(n: Int) -> Vec[String] {
+    let mut out: Vec[String] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(f"text {i}");
+    };
+    out
+}
+
+fn list(n: Int) -> List {
+    let mut out: List = End();
+    for i in 0..n {
+        out = Cell(i, new_box(out));
+    };
+    out
+}
+
+fn numbers(n: Int) -> Vec[Int] {
+    let mut out: Vec[Int] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(i);
+    };
+    out
+}
+
+fn table(n: Int) -> Map[Int, String] {
+    let mut out: Map[Int, String] = map.new_map();
+    for i in 0..n {
+        out = map.insert(out, i, f"text {i}");
+    };
+    out
+}
+
+fn end[T](_value: T) -> () {
+}
+
+fn main() -> Int effects { env, io, time } capabilities { env, io, time } {
+    let what = env.arg_at(1).unwrap_or("");
+    let n = 1000000;
+    let start = monotonic_ms();
+    let mut middle = start;
+    if what == "texts" {
+        let value = texts(n);
+        middle = monotonic_ms();
+        end(value);
+    } else if what == "list" {
+        let value = list(n);
+        middle = monotonic_ms();
+        end(value);
+    } else if what == "map" {
+        let value = table(n);
+        middle = monotonic_ms();
+        end(value);
+    } else if what == "numbers" {
+        let value = numbers(n);
+        middle = monotonic_ms();
+        end(value);
+    };
+    let stop = monotonic_ms();
+    println_str(f"{what}: {(middle - start)} ms to make, {(stop - middle)} ms to end");
+    0
+}

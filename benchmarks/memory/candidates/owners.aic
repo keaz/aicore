@@ -1,0 +1,105 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// The same change of a vector with one owner, and with a second owner of each kind.
+// Argument: `unique`, `alias`, `captured`, `stored`, `drop` or `drop_loop`.
+
+struct Row {
+    id: Int,
+    name: String,
+}
+
+// A value with a `drop` method has one owner at each time.
+struct Guard {
+    id: Int,
+    name: String,
+}
+
+trait Drop[T] {
+    fn drop(self: T) -> ();
+}
+
+impl Drop[Guard] {
+    fn drop(self: Guard) -> () {
+    }
+}
+
+struct Later {
+    size: Fn() -> Int,
+}
+
+fn rows(n: Int) -> Vec[Row] {
+    let mut out: Vec[Row] = [];
+    for i in 0..n {
+        out = out.push(Row {id: i, name: f"row {i}"});
+    };
+    out
+}
+
+fn guards(n: Int) -> Vec[Guard] {
+    let mut out: Vec[Guard] = [];
+    for i in 0..n {
+        out = out.push(Guard {id: i, name: f"guard {i}"});
+    };
+    out
+}
+
+fn changed(all: Vec[Row], at: Int) -> Vec[Row] {
+    let mut out = all;
+    out[at].id += 1;
+    out
+}
+
+fn next_guards(all: Vec[Guard]) -> Vec[Guard] {
+    let mut out: Vec[Guard] = vec.new_vec_with_capacity(all.len());
+    for guard in all {
+        out = out.push(guard);
+    };
+    out
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut total = 0;
+    if what == "drop" {
+        for _ in 0..200 {
+            total += guards(1000).len();
+        };
+    } else if what == "drop_loop" {
+        let mut all = guards(1000);
+        for _ in 0..200 {
+            all = next_guards(all);
+        };
+        total = all.len();
+    } else {
+        let mut all = rows(1000);
+        for round in 0..2000 {
+            let at = round % 1000;
+            if what == "unique" {
+                all = changed(all, at);
+            } else if what == "alias" {
+                let before = all;
+                all = changed(all, at);
+                total += before[at].id;
+            } else if what == "captured" {
+                let before = || -> Int {
+                    all[at].id
+                };
+                let next = changed(all, at);
+                total += before();
+                all = next;
+            } else if what == "stored" {
+                let later = Later {size: || -> Int {
+                    all[at].id
+                }};
+                all = changed(all, at);
+                total += later.size();
+            };
+        };
+        total += all[7].id;
+    };
+    print_int(total);
+    0
+}

@@ -1,0 +1,228 @@
+# Ownership Optimizations That Are Left (MEM-T12)
+
+Decided on 2026-12-26 for [#585]. This page says what the compiler does already, where programs spend memory operations, what each remaining optimization would bring, and whether to build it. The numbers are instructions of `--release` programs (M: million), because other work ran on the machine and made times useless.
+
+## Decisions
+
+The candidates, the largest gain in usual programs first. "Now" is the compiler with the three changes that this issue made, except for these three, where it is the compiler before.
+
+| # | Candidate | Workload | Now | With it | Size | Decision |
+|---|---|---|---|---|---|---|
+| 1 | [A loop that leaves with an item reads the others in place](#1-a-loop-that-leaves-with-an-item) | search in 1,000 items | 2,196 M | 69 M | S | **yes, done** |
+| 2 | [A list literal asks for one block](#2-one-block-for-a-list-literal) | list of three numbers | 3,018 M | 1,868 M | S | **yes, done** |
+| 3 | [`substring` reads only what it needs](#3-parts-of-a-text) | 8 characters of 19,000 | 127,740 M | 1,619 M | S | **yes, done** |
+| 4 | [A callback borrows what its result cannot hold](#4-callbacks-that-only-read) | `vec.count` with a closure | 86 M | 28 M | M | **yes**, an issue for Wave 6 |
+| 5 | [A closure moves at its last use](#5-closures-that-move) | `iter().filter().map()` | 1,049 M | 343 M | M | **yes**, the same issue |
+| 6 | [A loop that keeps its items takes them out in place](#6-a-loop-that-keeps-all-its-items) | a new vector of the same items | 363 M | 87 M | M | **yes**, an issue for Wave 6 |
+| 7 | [A number is written into the f-string](#7-numbers-in-an-f-string) | `f"item {n}"` | 3,859 M | about 2,664 M | S | **yes**, with [#571] |
+| 8 | [A list on the stack](#8-a-list-on-the-stack) | list of three numbers | 1,364 M | 326 M | L | **no** for now |
+| 9 | [Reuse of `Box` cells](#9-reuse-of-box-cells-mem-t12) | insert into a tree | 821 M | 156 M | M | **no**: the program can do it today |
+| 10 | [Fewer uniqueness checks](#10-fewer-uniqueness-checks) | writes to a vector | 546 M | 427 M | M | **no** |
+| 11 | [A cache of free blocks](#11-a-cache-of-free-blocks) | insert into a tree | 842 M | 521 M | S | **no**: worse for other programs |
+| 12 | [Views of a part of a vector](#12-views-of-a-part) | 1,000 elements of 100,000 | 107 M | 105 M | M | **no**: nothing to gain |
+| 13 | [A cheaper way to another thread](#13-the-way-to-another-thread) | 100,000 texts, 200 times | 791 M | – | L | **no** |
+| 14 | [A later end of large values](#14-the-end-of-large-values) | 1,000,000 values | up to 38 ms | – | M | **no** |
+
+"Size" is the work in the compiler, as in the execution plan. No candidate costs a program anything that does not use it, except where the text says so.
+
+### MEM-T12
+
+[Section 3.11](ownership-implementation-plan.md#311-mem-t12-reuse-of-blocks-and-borrowed-parameters-of-fn-values-optional) of the ownership plan has three parts:
+
+- **Reuse of blocks: no.** The change of a box in place exists, and it needs an eighth of the instructions for a list and a fifth for a tree. Only 4 of the 17 lines that make a `Box` in the examples could use an automatic reuse, and none in the packages. [`box_map_in_place.aic`](../../examples/core/box_map_in_place.aic) shows the way to write it.
+- **Uniqueness test left out where the analysis proves one owner: no.** A compiler that never asks would save at most a quarter of the instructions and 16 % of the cycles in a loop that only writes, and less than 3 % in the other programs.
+- **Borrowed parameters of `Fn` values: yes**, but by the type of the result and not by looking at every closure that can arrive. That needs no analysis of the whole program.
+
+So #585 closes MEM-T12: the first two parts are not built, and the third gets an issue of its own.
+
+## How It Was Measured
+
+- **Machine.** Apple M4 Max, 36 GB, macOS 27.2.1, Homebrew clang 23.1.7. All programs are for arm64.
+- **Compilers.** *Before*: `7e584e59`. *After*: the same with the three changes. *Inline*: after, together with the direct access to elements of [#565] (`3cbbc335`), which comes in Wave 6 and makes other costs visible. *Trials*: inline with a prototype.
+- **Workloads.** [`benchmarks/memory/candidates/`](../../benchmarks/memory/candidates) has the programs with fixed inputs. Each argument is one case, and most cases have a second one that computes the same without the cost in question. `owners.aic` has the same change for a vector with one owner, with a second name, with a closure that captures it and with elements that have a `drop` method.
+- **Runs.** One run to warm up and five that count (three for `substring` before the change). The programs are built with `--release` and count nothing. A second build with `--count-memory` gives the numbers of operations, and has to print the same.
+- **Spread.** The tables have the best run. The worst one has usually less than 0.5 % more instructions, and never more than 5 %. Cases below 100 million instructions vary more, up to 12 %, because the start of the program counts too. The machine was busy (a load of 40 to 60), so cycles are less certain, and no decision depends on a difference below 10 %.
+- **Raw results.** [`results.jsonl`](../../benchmarks/memory/candidates/results.jsonl) has every run and all counts. To repeat them:
+
+```bash
+python3 benchmarks/memory/candidates/measure.py target/debug/aic after --raw results.jsonl
+```
+
+The numbers 546 and 427 (candidate 10) and 842 and 521 (candidate 11) come from earlier trials on `e3dd6f42`, with changed copies of the generated code or the runtime. They are not in the raw results.
+
+## What the Compiler Does Already
+
+These paths exist, so none of them is a candidate.
+
+| Path | Where |
+|---|---|
+| A direct call borrows the arguments that the function only reads | `src/ownership/calls.rs` |
+| Names, patterns and items of a loop that only read borrow | `src/ownership/data.rs`, `src/last_use.rs` |
+| A closure that does not leave has its environment on the stack: no block (`small.aic`, `closure`) | `emit_borrowed_box` in `src/codegen/generator_borrow.rs` |
+| The last use hands a value over, also into a `return` and to another thread | `src/last_use.rs`, `src/ownership/data.rs` |
+| `v[i] = f(v[i])`, `*b = f(*b)` and `x.f = f(x.f)` move the old value into the call | `src/ownership/data.rs` |
+| A part leaves a box that ends there, and a change through `*b` stays in the cell | `src/codegen/generator_box.rs` |
+| `pop`, and taking the first element, are views of the same buffer | `aic_rt_vec_pop` in `src/codegen/runtime/part01.c` |
+| `text += part` writes behind the old bytes | `src/codegen/runtime/part03.c` |
+| Direct access to the elements of a `Vec` and the bytes of a text | [#565], Wave 6 |
+| A value ends without recursion, however deep it is | `aic_rt_releases` in `src/codegen/runtime/part01.c` |
+
+Other issues own these: the size of an enum ([#568]), sort, JSON and the text of numbers ([#571]), the peak of a vector that grows ([#595]), and the room for a loop that fills a vector ([#596]).
+
+## Where the Operations Are
+
+- **The 379 programs in `examples/`.** 41 % of the blocks are boxes, 30 % come from f-strings and 9 % from list literals. A bit more than half of the questions for one owner get the answer "yes". Nearly all shares come from one program, which shares on purpose.
+- **The programs of the speed test ([#564]).** Almost no shares. With [#565] the time is in blocks (`trees`, `strings`, `sort`, `json`) and no longer in calls of the runtime.
+- **A web service.** One request for the state costs 47 blocks, 39 shares and 21 questions. 13 of the shares were items of a `for` loop that looked for a route, and finding task number 50 took 50 more. Candidate 1 removes them. No request made a hidden copy of a shared vector.
+- **A calculator.** 10,000 lines cost 397,000 blocks for 27 MB. 6.4 MB of them are vectors with one element and room for four, because `push` makes that room ([#596]).
+
+## The Candidates
+
+### 1. A loop that leaves with an item
+
+**Before.** `for item in items { if item.id == id { return Some(item); }; }` keeps an item on one path. So the loop took every item out of the vector: a question and, with a second owner of the vector, a share for each one. A search with an index needed a quarter of the instructions.
+
+**Now.** The loop reads the items where they are, and only the item that leaves gets an owner: 10,000 shares for 10,000 searches, and 7,515,000 before.
+
+**Safe because** an item that is kept on a path that leaves the loop cannot be read by a later turn, and the loop keeps the vector until it ends, as every loop does that only reads. When the loop can go on after an item is kept, nothing changes. A `drop` method runs in the same order as before, also for values that a closure in an item holds.
+
+**What a program sees.** The compiler now knows about the share of the item that leaves. So `#[no_share]` refuses such a loop (`E1372`), as it always refused `return Some(items[i]);`, and `--report-shares` names it. Before, the shares were made in the runtime, and no report had them. To move the item, a function takes it out with `vec.take_at`.
+
+**Cost.** One set operation for each item that a loop keeps, in an analysis that runs anyway. In the packages and the examples, 60 loops keep an item, and 7 of them only when they leave. These 7 are the searches: headers, parameters and routes.
+
+### 2. One block for a list literal
+
+**Before.** `[a, b, c]` asked for a block with room for one element, and the second element for a block with room for four.
+
+**Now.** The first request has room for all elements. A program never needs more requests than before, also when the list grows later. `vec.vec_cap([1, 2, 3])` is 3 and no longer 4.
+
+**Safe because** only the size of the block changes. The elements still arrive one after the other, so a panic in the third one ends the first two as before.
+
+**Cost.** The generator counts the elements once. 176 of the 259 list literals in the packages and the examples have two or more elements.
+
+### 3. Parts of a text
+
+**Before.** `string.substring` and `string.char_at` checked the UTF-8 encoding of the whole text in each call, and then counted characters from the start. Eight characters of a text of 19,000 cost 319,000 instructions on average, and a walk through the whole text also when they were at its start.
+
+**Now.** Both functions read the text once and stop at the end of the part. They count eight bytes at a time while these are ASCII.
+
+**Behavior.** A `String` that `bytes.byte_substring` cut inside of a character is not valid. `substring` stopped the program for each part of it, and `char_at` gave `None` for each index. Now the characters before the broken one can be read. A part that has the broken one still stops the program, or gives `None`.
+
+### 4. Callbacks that only read
+
+**Today.** A call of a function value hands every argument over, because the caller does not know what the closure does. `vec.count(users, |u: User| -> Bool { u.age > 60 })` therefore makes a share for each user and releases it: 86 M instead of 30 M for the same loop without a callback. The same happens in `any`, `all`, `find`, `filter`, the comparison of `sort` and a field such as `applies: Fn(User) -> Bool`.
+
+**Proposal.** The type of the function decides. When the result is `Bool`, a number, or `()`, it has no room for the argument, and the function borrows its data. When the result can hold the argument, as in `fold`, the function takes it as today, so `fold(items, [], |out, x| out.push(x))` keeps growing in place.
+
+**Measured.** A rule in a struct 257 M to 24 M, `count` 86 M to 28 M, `sort` 639 M to 606 M. The first two are then as fast as a loop without a callback. The prototype gave the same output as before in all four kinds of build, without leaks.
+
+**Safe when** both sides follow the same rule. There are three places: the call, the body of a closure, and the adapter of a named function. The analysis has the first two as well. A closure that keeps such an argument, for example in a channel, adds a share there. Values with one owner still move.
+
+**Go** when the gate of the examples, the leak gate and the memory fuzz tests pass, and no program of [#564] gets slower. **Size** M. 61 of the 147 calls of a function value in the packages, the examples and `std` pass data, and 26 of these have such a result.
+
+### 5. Closures that move
+
+**Today.** A closure can hold a value with a `drop` method. So a name with a closure in it is never handed over at its last use; it gets a second owner, and the name ends with its scope. A lazy iterator hands its state from step to step, with a closure in it: 11 shares for each item.
+
+**Measured.** With a hand over at the last use, `all.iter().filter(..).map(..)` needs 343 M instead of 1,049 M. A plain loop needs 23 M.
+
+**Safe when** nobody can see that the closure ends earlier. The documents promise the end at the end of the scope, so this needs a rule: only when nothing in the captures can have a `drop` method. The type of a function value does not say this, but the checker knows it for a closure that it sees. For a parameter it needs a mark in the environment, or a promise in the documents that is weaker than today.
+
+**Decision.** Yes, but after candidate 4, in the same issue: the rule for the end is a decision about the language, and lazy iterators are rare in the programs today.
+
+### 6. A loop that keeps all its items
+
+**Today.** A loop that hands its items over calls `next` of the iterator, which takes the first element of a vector and makes a new view of the rest. A loop with an index makes a share for each item and is still faster: 87 M instead of 363 M.
+
+**Proposal.** Step through the buffer as in candidate 1. When the loop is the only owner of the vector, move each item out and mark the slots as empty; otherwise share the item. One question at the start of the loop is enough, because nobody else can get the vector while the loop has it.
+
+**Safe when** a `break`, a `return` or a panic in the body ends the items that are left, once and in the same order. The runtime does that already when a vector gives its first element away.
+
+**Go** when `moved` needs no more instructions than `moved_index`, and the order of `drop` is the same in the tests of the loops. **Size** M. 53 loops in the packages and the examples are of this kind.
+
+### 7. Numbers in an f-string
+
+**Today.** `f"item {n}"` writes the number into a block of its own and copies it into the text: two blocks for each text. The same text with a `String` in it needs 2,664 M instead of 3,859 M.
+
+**Proposal.** The runtime writes the number into the block of the text. An integer of 64 bits has at most 20 characters, so the room is known. **Safe** because nothing can see the block between. **Go** with [#571], which writes numbers with 64 bits at the same place. Blocks of f-strings are 30 % of all blocks of the examples.
+
+### 8. A list on the stack
+
+**Today.** `let all = [a, b, c];` in a function that only reads the list needs one block: 1,364 M, and 326 M without a list. About 520 instructions of each call are for the list.
+
+**Idea.** A list that does not leave its function can be on the stack, as the environment of a closure is. That needs an analysis of where a vector goes, and a mark in the value for the runtime, because every function of `std` can get such a list.
+
+**No for now.** The gain is large only for small lists in functions that run very often. The ten programs of [#564] make at most 200 lists with a literal, and the web service makes none for a request. **Go again** when a real program spends more than 5 % of its instructions on such blocks. The counts of `--count-memory` show it: `allocate` at a list literal, with the same number of `free` in the same function.
+
+### 9. Reuse of `Box` cells (MEM-T12)
+
+**Today.** `Node(box.new_box(insert(*left, key)), here, right)` frees the cell of `left` and asks for a new one.
+
+| | New cells | In place |
+|---|---|---|
+| list of 1,000 cells, changed 2,000 times | 1,128 M | 137 M |
+| tree with 50,000 keys, built by insertion | 821 M | 156 M |
+
+**In place** is what the language can do today: `let mut side = left; *side = insert(*side, key); Node(side, here, right)`. The contents move into the call, and the result goes back into the cell. With a second owner the cell is copied first, so the other owner sees no change.
+
+The plan asked for a list with 1,000,000 cells. A function that calls itself for each cell overflows the stack there, so the check used 100,000: the program has 100,026 blocks in all, and no cell is new.
+
+**No.** The automatic reuse would bring at most the same, for the 4 places in the examples that are written the other way, and it needs a new analysis in each branch of a `match`. The guide for agents and the reference show the pattern instead. **Go again** when programs with trees are slow and their authors cannot use it.
+
+### 10. Fewer uniqueness checks
+
+**Bound.** The trial answered every question with yes, without looking. So no analysis can be better. On top of [#565], `updates` needed 427 instead of 546 million instructions and 71 instead of 84 million cycles, `sieve` 252 instead of 337 and 68 instead of 76. `sort` and `strings` got 2 to 3 % better, and all others stayed as they were.
+
+**No.** The check is one load and one compare that the processor predicts. An analysis that proves one owner for a whole loop would find a part of these cases and save a part of these numbers.
+
+### 11. A cache of free blocks
+
+**Trial.** The runtime kept the last free blocks of each small size and gave them out again without the allocator.
+
+**No.** Trees built by insertion (842 to 521), small lists (2,712 to 1,783) and `sort` (2,478 to 1,967) got better, but `trees` of [#564] got worse (3,004 to 3,941), and so did the list with new cells (1,158 to 1,493). The allocator of the system is good at this already. The cache would also hide errors from AddressSanitizer.
+
+### 12. Views of a part
+
+**Measured.** `vec.slice` copies its part, and a loop over the copy needs 107 M. A loop with an index over the same part needs 105 M. A copy of numbers is cheap, and a view would keep the whole buffer alive.
+
+**No.** `string.split` makes a text for each part, about 700 instructions. A view of a text would change what a `String` is in every function of the runtime. That is a question for the language and not for this issue.
+
+### 13. The way to another thread
+
+**Measured.** A vector with one owner goes to another thread without a copy. The runtime walks through its 100,000 texts and asks each one for its owners: about 30 instructions for each text and each time. A vector of numbers has nothing to ask. A sender that keeps the value copies it, 10,189 M: that is the rule of [values that cross threads](../reference/memory.md#values-that-cross-threads), and an `Arc` avoids it.
+
+**No.** The walk is the proof that nobody else has a part. Leaving it out needs a mark in each buffer that every share clears, and shares are far more frequent than sends.
+
+### 14. The end of large values
+
+**Measured.** On the busy machine, the end of 1,000,000 texts takes 14 ms, of a map with 1,000,000 texts 14 ms, of a list with 1,000,000 boxes 38 ms, and of 1,000,000 numbers less than 1 ms. Making these values takes 8 to 144 ms.
+
+**No.** A program that cannot wait can send the value to a task that ends it. A runtime that ends values later would give up a promise of the language: a value ends when its last owner goes.
+
+## Values With a Second Owner, a Capture or a `drop` Method
+
+`owners.aic` makes 2,000 changes of one element in a vector of 1,000 rows.
+
+| Case | Instructions | Copied | What happens |
+|---|---|---|---|
+| one owner | 15.6 M | 6 KB | in place |
+| `let before = all;` is read later | 88 M | 62,506 KB | the vector is copied before each change |
+| a closure captures it and is called later | 89 M | 62,506 KB | the same |
+| a struct with a closure keeps it | 90 M | 62,506 KB | the same |
+| elements with a `drop` method go to a new vector, 200 times | 83 M | 6 KB | each element moves, no share |
+
+A copy of a vector costs a share for each element with data in it. None of the candidates changes these cases, and the three changes of this issue are tested with all of them: with a vector that the caller still has, a loop over a new vector, a body that changes the vector, and closures that hold a value with a `drop` method.
+
+## What It Cost the Compiler
+
+The self-host compiler, `compiler/aic/tools/aic_selfhost` with its libraries, is the largest program in the repository. `aic check --report-shares` on it runs the whole ownership analysis. Before the three changes it needed 65,874 million instructions, and after them 65,570. That is no difference: both are the best of three runs of a compiler that was built without optimization. The three changes add no pass and no new data, only one test for each kept item and one count for each list literal.
+
+The prototypes for the candidates 4 and 5 were not measured here, because they are not finished. They look at the type of each called function value once.
+
+[#564]: https://github.com/keaz/aicore/issues/564
+[#565]: https://github.com/keaz/aicore/issues/565
+[#568]: https://github.com/keaz/aicore/issues/568
+[#571]: https://github.com/keaz/aicore/issues/571
+[#585]: https://github.com/keaz/aicore/issues/585
+[#595]: https://github.com/keaz/aicore/issues/595
+[#596]: https://github.com/keaz/aicore/issues/596

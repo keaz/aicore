@@ -20,7 +20,7 @@ The plan turns the memory model of MEM-T2 ([#470]) and MEM-T3 ([#471]) into the 
 | 3.5 | Panic boundary, `drop` on panic | [#474] | M | 3.7, 3.9 | no |
 | 3.10 | Show parameter modes, `#[no_share]`, guide for agents | MEM-T11, needs issue | M | 3.6 | no |
 | 4.9 | Native concurrency payloads, `Arc` with shared access | [#484] | M | 3.7, 3.9 | as its issue says |
-| 3.11 | Reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, needs issue | M | 3.9, 3.3 | no |
+| 3.11 | Reuse of blocks, borrowed parameters of `Fn` values | MEM-T12, [decided](ownership-optimizations.md#mem-t12) | M | 3.9, 3.3 | no |
 | 3.12 | Runtime tables that several threads can use | MEM-T13, needs issue | M | 3.8 | no |
 | 3.13 | Memory test gates: sanitizers and generated programs | MEM-T14, needs issue | M | 3.12 | no |
 | 3.14 | Out of memory and stack overflow stop with a message | MEM-T15, needs issue | M | 3.5 | no |
@@ -334,6 +334,8 @@ The issue stays as it is, with these decisions and additions:
 ### 3.11 MEM-T12: Reuse of blocks, and borrowed parameters of `Fn` values (optional)
 
 Do this only if measurements after 3.9 and 3.3 show a need.
+
+**Status.** Decided on 2026-12-26 with [the measurements of #585](ownership-optimizations.md#mem-t12): no reuse of blocks, because a program can change its cells in place today; no analysis for the uniqueness test; and borrowed parameters of `Fn` values by the type of the result, in an issue of its own. The text below is the plan from before.
 
 **Scope.**
 

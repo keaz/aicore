@@ -1,0 +1,144 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// `for` loops over a vector with one or two owners.
+// Argument: `returned`, `broken`, `index`, `made`, `both`, `read`, `moved`, `moved_index`,
+// `shared` or `shared_index`.
+
+struct Item {
+    id: Int,
+    title: String,
+}
+
+fn items(n: Int) -> Vec[Item] {
+    let mut out: Vec[Item] = [];
+    for i in 0..n {
+        out = out.push(Item {id: i, title: f"item {i}"});
+    };
+    out
+}
+
+fn returned(all: Vec[Item], id: Int) -> Option[Item] {
+    for item in all {
+        if item.id == id {
+            return Some(item);
+        };
+    };
+    None
+}
+
+fn broken(all: Vec[Item], id: Int) -> Option[Item] {
+    let mut found: Option[Item] = None;
+    for item in all {
+        if item.id == id {
+            found = Some(item);
+            break;
+        };
+    };
+    found
+}
+
+fn by_index(all: Vec[Item], id: Int) -> Option[Item] {
+    for i in 0..all.len() {
+        if all[i].id == id {
+            return Some(all[i]);
+        };
+    };
+    None
+}
+
+// Keeps some items and goes on, and returns early for others.
+fn both(all: Vec[Item], id: Int) -> Vec[Item] {
+    let mut out: Vec[Item] = [];
+    for item in all {
+        if item.id == id {
+            return [item];
+        };
+        if item.id % 100 == 99 {
+            out = out.push(item);
+        };
+    };
+    out
+}
+
+fn read(all: Vec[Item], id: Int) -> Int {
+    let mut n = 0;
+    for item in all {
+        if item.id != id {
+            n += item.title.len();
+        };
+    };
+    n
+}
+
+// The vector ends with the loop, so the loop hands its items over.
+fn moved(all: Vec[Item]) -> Vec[Item] {
+    let mut out: Vec[Item] = [];
+    for item in all {
+        out = out.push(item);
+    };
+    out
+}
+
+fn moved_index(all: Vec[Item]) -> Vec[Item] {
+    let mut out: Vec[Item] = [];
+    for i in 0..all.len() {
+        out = out.push(all[i]);
+    };
+    out
+}
+
+fn length(found: Option[Item]) -> Int {
+    match found {
+        Some(item) => item.title.len(),
+        None => 0,
+    }
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut all = items(1000);
+    let mut total = 0;
+    for round in 0..10000 {
+        let id = 500 + round % 500;
+        total += match what {
+            "returned" => length(returned(all, id)),
+            "broken" => length(broken(all, id)),
+            "index" => length(by_index(all, id)),
+            "made" => if round < 100 {
+                length(returned(items(1000), id))
+            } else {
+                0
+            },
+            "both" => both(all, id).len(),
+            "read" => read(all, id),
+            "shared" => if round < 1000 {
+                moved(all).len()
+            } else {
+                0
+            },
+            "shared_index" => if round < 1000 {
+                moved_index(all).len()
+            } else {
+                0
+            },
+            "moved" => if round < 1000 {
+                all = moved(all);
+                1
+            } else {
+                0
+            },
+            "moved_index" => if round < 1000 {
+                all = moved_index(all);
+                1
+            } else {
+                0
+            },
+            _ => 0,
+        };
+    };
+    print_int(total);
+    0
+}

@@ -1,0 +1,98 @@
+module examples.core.box_map_in_place;
+
+// Lists and trees that change without a new `Box`.
+//
+// `Cell(value + by, box.new_box(add(*next, by)))` makes a new box for each cell, and the old
+// one goes away. The functions here keep the box and change what is in it: `*rest = add(*rest,
+// by);` hands the contents over to `add` and puts the result back. A cell that has a second
+// owner is copied first, so nobody sees a change of a value that it still has.
+//
+//     aic run --count-memory examples/core/box_map_in_place.aic
+
+import std.box;
+import std.io;
+import std.vec;
+
+enum List {
+    End,
+    Cell(Int, Box[List]),
+}
+
+enum Tree {
+    Leaf,
+    Node(Box[Tree], Int, Box[Tree]),
+}
+
+fn count_down(from: Int) -> List {
+    let mut list: List = End();
+    for i in 0..from {
+        list = Cell(i, box.new_box(list));
+    };
+    list
+}
+
+fn add(list: List, by: Int) -> List {
+    match list {
+        End => End(),
+        Cell(value, next) => {
+            let mut rest = next;
+            *rest = add(*rest, by);
+            Cell(value + by, rest)
+        },
+    }
+}
+
+fn sum(list: List) -> Int {
+    let mut total = 0;
+    let mut rest = list;
+    while let Cell(value, next) = rest {
+        total += value;
+        rest = *next;
+    };
+    total
+}
+
+// Only the new key gets boxes.
+fn insert(tree: Tree, key: Int) -> Tree {
+    match tree {
+        Leaf => Node(box.new_box(Leaf()), key, box.new_box(Leaf())),
+        Node(left, here, right) => if key < here {
+            let mut side = left;
+            *side = insert(*side, key);
+            Node(side, here, right)
+        } else {
+            let mut side = right;
+            *side = insert(*side, key);
+            Node(left, here, side)
+        },
+    }
+}
+
+fn size(tree: Tree) -> Int {
+    match tree {
+        Leaf => 0,
+        Node(left, _, right) => size(*left) + 1 + size(*right),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut list = count_down(1000);
+    for _ in 0..10 {
+        list = add(list, 1);
+    };
+    println_str(f"sum {sum(list)}");
+
+    // `before` is a second owner, so this call copies the cells.
+    let before = list;
+    let after = add(list, 1);
+    println_str(f"before {sum(before)}, after {sum(after)}");
+
+    let mut tree: Tree = Leaf();
+    for key in [50, 30, 70, 20, 40, 60, 80] {
+        tree = insert(tree, key);
+    };
+    let small = tree;
+    tree = insert(tree, 65);
+    println_str(f"{size(small)} keys, then {size(tree)}");
+    0
+}

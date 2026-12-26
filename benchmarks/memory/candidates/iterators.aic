@@ -1,0 +1,110 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// Callbacks of `Option`, of a lazy iterator and of a struct of the program. The names with
+// `_match` and `_loop` do the same without a callback.
+// Argument: `option`, `option_match`, `lazy`, `lazy_loop`, `rule`, `rule_match`.
+
+struct User {
+    name: String,
+    age: Int,
+}
+
+struct Rule {
+    applies: Fn(User) -> Bool,
+}
+
+fn users(n: Int) -> Vec[User] {
+    let mut out: Vec[User] = vec.new_vec();
+    for i in 0..n {
+        out = out.push(User {name: f"user {i}", age: i % 90});
+    };
+    out
+}
+
+fn first(all: Vec[User], i: Int) -> Option[User] {
+    if i < all.len() {
+        Some(all[i])
+    } else {
+        None
+    }
+}
+
+fn hits(rule: Rule, all: Vec[User]) -> Int {
+    let mut n = 0;
+    for u in all {
+        if rule.applies(u) {
+            n += 1;
+        };
+    };
+    n
+}
+
+fn hits_match(limit: Int, all: Vec[User]) -> Int {
+    let mut n = 0;
+    for u in all {
+        if u.age > limit {
+            n += 1;
+        };
+    };
+    n
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let all = users(1000);
+    let limit = all.len() / 20;
+    let mut total = 0;
+    for round in 0..1000 {
+        total += match what {
+            "option" => {
+                let mut n = 0;
+                for i in 0..1000 {
+                    n += first(all, i).map(|u: User| -> Int {
+                        u.age + round
+                    }).unwrap_or(0);
+                };
+                n
+            },
+            "option_match" => {
+                let mut n = 0;
+                for i in 0..1000 {
+                    n += match first(all, i) {
+                        Some(u) => u.age + round,
+                        None => 0,
+                    };
+                };
+                n
+            },
+            "lazy" => {
+                let mut n = 0;
+                for age in all.iter().filter(|u: User| -> Bool {
+                    u.age > limit
+                }).map(|u: User| -> Int {
+                    u.age
+                }) {
+                    n += age;
+                };
+                n
+            },
+            "lazy_loop" => {
+                let mut n = 0;
+                for u in all {
+                    if u.age > limit {
+                        n += u.age;
+                    };
+                };
+                n
+            },
+            "rule" => hits(Rule {applies: |u: User| -> Bool {
+                u.age > limit
+            }}, all),
+            "rule_match" => hits_match(limit, all),
+            _ => 0,
+        };
+    };
+    print_int(total);
+    0
+}

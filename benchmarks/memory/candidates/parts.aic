@@ -1,0 +1,59 @@
+import std.env;
+import std.io;
+import std.string;
+import std.vec;
+
+// What do parts of a large value cost that are only read?
+// Argument: `slice`, `slice_range`, `substring` or `split`.
+
+fn sum(v: Vec[Int]) -> Int {
+    let mut total = 0;
+    for x in v {
+        total += x;
+    };
+    total
+}
+
+fn sum_range(v: Vec[Int], start: Int, end: Int) -> Int {
+    let mut total = 0;
+    for i in start..end {
+        total += v[i];
+    };
+    total
+}
+
+fn main() -> Int effects { env, io } capabilities { env, io } {
+    let what = env.arg_at(1).unwrap_or("");
+    let mut total = 0;
+    let mut numbers: Vec[Int] = vec.new_vec();
+    let mut line = "";
+    for i in 0..100000 {
+        numbers = numbers.push(i % 1000);
+        if i < 5000 {
+            line += f"{i % 997},";
+        };
+    };
+    for _ in 0..100 {
+        if what == "slice" {
+            for part in 0..100 {
+                total += sum(vec.slice(numbers, part * 1000, part * 1000 + 1000)) % 7;
+            };
+        } else if what == "slice_range" {
+            for part in 0..100 {
+                total += sum_range(numbers, part * 1000, part * 1000 + 1000) % 7;
+            };
+        } else if what == "substring" {
+            for at in 0..4000 {
+                if string.starts_with(string.substring(line, at, at + 8), "99") {
+                    total += 1;
+                };
+            };
+        } else if what == "split" {
+            for part in string.split(line, ",") {
+                total += len(part);
+            };
+        };
+    };
+    print_int(total);
+    0
+}

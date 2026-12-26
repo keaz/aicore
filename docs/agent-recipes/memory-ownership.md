@@ -360,6 +360,7 @@ fn main() -> Int effects { io } capabilities { io } {
 - Make a box with `box.new_box(value)`. `Box::new(..)` and `Box { .. }` do not exist.
 - `*b` reads or moves the contents. Write `(*b).field`, not `b.field`.
 - In a pattern, write the pattern of the contents. `Cons(value, rest)` gives `rest` the type `Box[List]`.
+- `box.new_box(insert(*left, key))` makes a new box and frees the old one. In code that runs often, keep the box: `let mut side = left; *side = insert(*side, key); Node(side, found, right)`. A cell with a second owner is copied first, so nobody else sees the change. See [`box_map_in_place.aic`](../../examples/core/box_map_in_place.aic).
 - An empty variant is a call in an expression (`Nil()`) and a plain name in a pattern (`Nil`).
 - Any number of children: `struct Folder { name: String, folders: Vec[Folder] }` needs no `Box`.
 - No `Rc`, no `Option::take`, no `mem::replace`: use a part by name, and the compiler moves it when nothing reads it later.
