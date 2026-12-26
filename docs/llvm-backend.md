@@ -187,6 +187,10 @@ Artifact behavior:
 - `exe` and `lib`: the runtime C has OpenSSL in it only when the module can open a TLS connection. `src/codegen/reach.rs` follows the names in the finished module, from `main` or from the functions after a line `; exported`.
 - `exe` + `--target wasm32`: emits standalone `.wasm` with host-import runtime bindings (no runtime C object linked).
 
+## Only the code that a program needs (`[SPEED-T1]`)
+
+- The linker leaves out the functions and data of the C runtime and of static C libraries that nothing uses (`-dead_strip` on macOS, `--gc-sections` on Linux). A program that prints a number is smaller than 100 KB. `wasm-ld` does the same for WebAssembly. A C function that a program finds by its name at run time (`dlsym`) has no use that the linker sees: mark it with `__attribute__((used, retain))`.
+
 ## Optimization Levels (`[PERF-T1]`)
 
 `aic build`, `aic run` and `aic test` have the same options for the optimization level. Without them it is `O0`:

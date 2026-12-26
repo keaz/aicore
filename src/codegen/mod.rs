@@ -2392,6 +2392,29 @@ impl CompileOptions {
         }
         flags
     }
+
+    /// Puts each function and each global into a section of its own, so that a
+    /// linker can leave out one of them. Objects for macOS and WebAssembly are
+    /// divided like this without a flag.
+    fn section_flags(&self) -> &'static [&'static str] {
+        match target_is_linux(self.target_triple.as_deref()) {
+            true => &["-ffunction-sections", "-fdata-sections"],
+            false => &[],
+        }
+    }
+
+    /// Lets the linker leave out what nothing in the program refers to, also in
+    /// the C runtime and in C libraries. `wasm-ld` does this without a flag.
+    fn dead_code_flag(&self) -> Option<&'static str> {
+        let target = self.target_triple.as_deref();
+        if target_is_macos(target) {
+            Some("-Wl,-dead_strip")
+        } else if target_is_linux(target) {
+            Some("-Wl,--gc-sections")
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -2656,6 +2679,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 command.arg(&tls_flags.define_flag);
                 command
                     .args(options.optimization_flags())
+                    .args(options.section_flags())
                     .arg(&ll_path)
                     .arg(&runtime_path);
                 if options.static_link {
@@ -2684,6 +2708,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
                 if cfg!(not(target_os = "windows")) {
                     command.arg("-pthread").arg("-lm");
                 }
+                command.args(options.dead_code_flag());
             }
             command.arg("-o").arg(output_path);
             run_checked_command(command, &clang_bin, "building executable artifact")?;
@@ -2705,6 +2730,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             }
             command
                 .args(options.optimization_flags())
+                .args(options.section_flags())
                 .arg("-c")
                 .arg(&ll_path)
                 .arg("-o")
@@ -2725,6 +2751,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             }
             clang_module
                 .args(options.optimization_flags())
+                .args(options.section_flags())
                 .arg("-c")
                 .arg(&ll_path)
                 .arg("-o")
@@ -2752,6 +2779,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             clang_runtime.arg(&tls_flags.define_flag);
             clang_runtime
                 .args(options.optimization_flags())
+                .args(options.section_flags())
                 .arg("-c")
                 .arg(&runtime_path)
                 .arg("-o")

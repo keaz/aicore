@@ -268,6 +268,11 @@ In `src/codegen/`:
 
 - `aic build --artifact exe|obj|lib`
 
+### Only the code that a program needs (`[SPEED-T1]`)
+
+- The compiler passes `-dead_strip` or `--gc-sections` to the linker (`CompileOptions::dead_code_flag`). A function of the C runtime that only the linker would keep, such as one for `dlsym`, needs `__attribute__((used, retain))`. There is none today.
+- Tests: `tests/dead_code_tests.rs`
+
 ### WebAssembly target (`[INTEROP-T2]`)
 
 - CLI target: `aic build --target wasm32 <input.aic>`
