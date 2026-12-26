@@ -189,6 +189,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      # The list of licenses reads all packages of `Cargo.lock` without the network, and a
+      # build of the program alone does not get the ones that only tests need.
+      - name: Get the packages
+        run: cargo fetch --locked
+
       # Without a cache: the program comes only from this commit and `Cargo.lock`.
       - name: Build binary
         run: cargo build --release --locked --bin aic

@@ -4,7 +4,7 @@
     third_party_licenses.py --target macos-arm64
 
 The packages come from `cargo metadata`, and the texts from the sources that
-`cargo` already has, so this needs no network. The same `Cargo.lock` and target
+`cargo` already has (`cargo fetch --locked`), so this needs no network. The same `Cargo.lock` and target
 give the same text. A package without a text, or with a license that is not in
 `ACCEPTED`, is an error. `release_files.py pack` puts the text into the archive.
 """
@@ -58,7 +58,7 @@ def linked_packages(manifest: Path, target: str) -> list[dict]:
     command += ["--manifest-path", str(manifest), "--filter-platform", TRIPLES[target]]
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
-        fail(f"`cargo metadata` failed:\n{result.stderr}")
+        fail(f"`cargo metadata` failed. Run `cargo fetch --locked` first:\n{result.stderr}")
     metadata = json.loads(result.stdout)
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
