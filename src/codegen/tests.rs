@@ -3076,6 +3076,7 @@ fn every_builtin_intrinsic_lowering_is_dispatched_by_the_generator() {
         include_str!("generator_memory.rs"),
         include_str!("generator_net_tls_buffer.rs"),
         include_str!("generator_path_proc.rs"),
+        include_str!("generator_programs.rs"),
         include_str!("generator_string_math.rs"),
     ];
     let table_start = sources[0]

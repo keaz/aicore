@@ -2020,65 +2020,6 @@ static int64_t aic_rt_proc_map_win_error(uint64_t err) {
 }
 #endif
 
-static char* aic_rt_proc_read_text_file(const char* path, int64_t* out_len) {
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    FILE* f = fopen(path, "rb");
-    if (f == NULL) {
-        return NULL;
-    }
-    char* text = NULL;
-    size_t len = 0;
-    int err = aic_rt_file_read_rest(f, &text, &len);
-    fclose(f);
-    if (err != 0) {
-        return NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)len;
-    }
-    return text;
-}
-
-static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_path) {
-    if (out_path == NULL) {
-        return 3;
-    }
-    *out_path = NULL;
-#ifdef _WIN32
-    char tmp[L_tmpnam];
-    if (tmpnam_s(tmp, sizeof(tmp)) != 0) {
-        return 4;
-    }
-    size_t n = strlen(tmp);
-    char* out = (char*)malloc(n + 1);
-    memcpy(out, tmp, n + 1);
-    FILE* f = fopen(out, "wb");
-    if (f != NULL) {
-        fclose(f);
-    }
-    *out_path = out;
-    return 0;
-#else
-    char* tmp = aic_rt_env_copy_or("TMPDIR", "/tmp");
-    const char* eff = (prefix != NULL && prefix[0] != '\0') ? prefix : "aic_proc_";
-    size_t needed = strlen(tmp) + 1 + strlen(eff) + 6 + 1;
-    char* tmpl = (char*)malloc(needed);
-    snprintf(tmpl, needed, "%s/%sXXXXXX", tmp, eff);
-    aic_rt_sys_free(tmp);
-    int fd = mkstemp(tmpl);
-    if (fd < 0) {
-        int err = errno;
-        free(tmpl);
-        return aic_rt_proc_map_errno(err);
-    }
-    close(fd);
-    *out_path = tmpl;
-    return 0;
-#endif
-}
-
 static int64_t aic_rt_proc_decode_wait_status(int status) {
 #ifdef _WIN32
     return (int64_t)status;
@@ -2091,27 +2032,6 @@ static int64_t aic_rt_proc_decode_wait_status(int status) {
     }
     return 1;
 #endif
-}
-
-static int64_t aic_rt_proc_write_text_file(const char* path, const char* text, size_t n) {
-    if (path == NULL) {
-        return 3;
-    }
-    FILE* f = fopen(path, "wb");
-    if (f == NULL) {
-        return aic_rt_proc_map_errno(errno);
-    }
-    if (n > 0) {
-        size_t wrote = fwrite(text, 1, n, f);
-        if (wrote != n) {
-            fclose(f);
-            return 4;
-        }
-    }
-    if (fclose(f) != 0) {
-        return 4;
-    }
-    return 0;
 }
 
 static int64_t aic_rt_proc_validate_env_items(const AicString* items, int64_t count) {
@@ -2147,6 +2067,69 @@ static int64_t aic_rt_proc_validate_env_items(const AicString* items, int64_t co
 }
 
 #ifdef _WIN32
+static char* aic_rt_proc_read_text_file(const char* path, int64_t* out_len) {
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    FILE* f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    char* text = NULL;
+    size_t len = 0;
+    int err = aic_rt_file_read_rest(f, &text, &len);
+    fclose(f);
+    if (err != 0) {
+        return NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = (int64_t)len;
+    }
+    return text;
+}
+
+static int64_t aic_rt_proc_make_temp_file_path(const char* prefix, char** out_path) {
+    (void)prefix;
+    if (out_path == NULL) {
+        return 3;
+    }
+    *out_path = NULL;
+    char tmp[L_tmpnam];
+    if (tmpnam_s(tmp, sizeof(tmp)) != 0) {
+        return 4;
+    }
+    size_t n = strlen(tmp);
+    char* out = (char*)malloc(n + 1);
+    memcpy(out, tmp, n + 1);
+    FILE* f = fopen(out, "wb");
+    if (f != NULL) {
+        fclose(f);
+    }
+    *out_path = out;
+    return 0;
+}
+
+static int64_t aic_rt_proc_write_text_file(const char* path, const char* text, size_t n) {
+    if (path == NULL) {
+        return 3;
+    }
+    FILE* f = fopen(path, "wb");
+    if (f == NULL) {
+        return aic_rt_proc_map_errno(errno);
+    }
+    if (n > 0) {
+        size_t wrote = fwrite(text, 1, n, f);
+        if (wrote != n) {
+            fclose(f);
+            return 4;
+        }
+    }
+    if (fclose(f) != 0) {
+        return 4;
+    }
+    return 0;
+}
+
 static int aic_rt_proc_env_name_overridden(
     const char* entry,
     const AicString* items,
@@ -2461,17 +2444,123 @@ static int64_t aic_rt_proc_run_shell_with_options(
     }
     return 0;
 }
+
+static int64_t aic_rt_proc_run_shell(
+    const char* command,
+    int64_t* out_status,
+    char** out_stdout_ptr,
+    int64_t* out_stdout_len,
+    char** out_stderr_ptr,
+    int64_t* out_stderr_len
+) {
+    if (out_status != NULL) {
+        *out_status = 0;
+    }
+    if (out_stdout_ptr != NULL) {
+        *out_stdout_ptr = NULL;
+    }
+    if (out_stdout_len != NULL) {
+        *out_stdout_len = 0;
+    }
+    if (out_stderr_ptr != NULL) {
+        *out_stderr_ptr = NULL;
+    }
+    if (out_stderr_len != NULL) {
+        *out_stderr_len = 0;
+    }
+    if (command == NULL || command[0] == '\0') {
+        return 3;
+    }
+
+    char* stdout_path = NULL;
+    char* stderr_path = NULL;
+    int64_t mk_out = aic_rt_proc_make_temp_file_path("aic_proc_out_", &stdout_path);
+    if (mk_out != 0) {
+        free(stdout_path);
+        return mk_out;
+    }
+    int64_t mk_err = aic_rt_proc_make_temp_file_path("aic_proc_err_", &stderr_path);
+    if (mk_err != 0) {
+        free(stdout_path);
+        free(stderr_path);
+        return mk_err;
+    }
+
+    size_t wrapped_n = strlen(command) + strlen(stdout_path) + strlen(stderr_path) + 40;
+    char* wrapped = (char*)malloc(wrapped_n);
+    snprintf(
+        wrapped,
+        wrapped_n,
+        "( %s ) >\"%s\" 2>\"%s\"",
+        command,
+        stdout_path,
+        stderr_path
+    );
+
+    int rc = system(wrapped);
+    int err = errno;
+    free(wrapped);
+    if (rc == -1) {
+        remove(stdout_path);
+        remove(stderr_path);
+        free(stdout_path);
+        free(stderr_path);
+        return aic_rt_proc_map_errno(err);
+    }
+
+    int64_t stdout_n = 0;
+    int64_t stderr_n = 0;
+    char* stdout_text = aic_rt_proc_read_text_file(stdout_path, &stdout_n);
+    char* stderr_text = aic_rt_proc_read_text_file(stderr_path, &stderr_n);
+    remove(stdout_path);
+    remove(stderr_path);
+    free(stdout_path);
+    free(stderr_path);
+    if (stdout_text == NULL || stderr_text == NULL) {
+        free(stdout_text);
+        free(stderr_text);
+        return 4;
+    }
+
+    if (out_status != NULL) {
+        *out_status = aic_rt_proc_decode_wait_status(rc);
+    }
+    if (out_stdout_ptr != NULL) {
+        *out_stdout_ptr = stdout_text;
+    } else {
+        free(stdout_text);
+    }
+    if (out_stdout_len != NULL) {
+        *out_stdout_len = stdout_n;
+    }
+    if (out_stderr_ptr != NULL) {
+        *out_stderr_ptr = stderr_text;
+    } else {
+        free(stderr_text);
+    }
+    if (out_stderr_len != NULL) {
+        *out_stderr_len = stderr_n;
+    }
+    return 0;
+}
 #endif
 
-#ifndef _WIN32
 /*
+ * How std.proc starts processes. (Windows has its own way above.)
+ *
+ * A program gets a list of arguments, and no shell reads them, so each of them
+ * arrives as it is. The functions that take a command start the shell in this way.
+ *
  * The child of a `fork` in a program with threads may call only functions that
  * take no lock and allocate nothing: another thread can hold the lock of
  * `malloc` or `setenv` at the moment of the fork. The parent therefore prepares
- * everything, and each `fork` holds `aic_rt_env_lock`. The same lock covers the
- * creation of a pipe until it is marked close-on-exec, so no other child
- * inherits it.
+ * everything, and each `fork` holds `aic_rt_env_lock`.
  */
+#ifndef _WIN32
+#if defined(__linux__) && !defined(SYS_close_range)
+#define SYS_close_range 436
+#endif
+
 static int aic_rt_proc_env_same_name(const char* entry, const AicString* item) {
     const char* eq = memchr(item->ptr, '=', (size_t)item->len);
     if (eq == NULL) {
@@ -2522,30 +2611,6 @@ static char** aic_rt_proc_build_env(const AicString* items, int64_t count) {
     }
     block[len] = NULL;
     return block;
-}
-
-/* Runs `command` with the shell and waits for it. `system` would do the same,
- * but POSIX does not require it to be safe for threads, and on macOS it runs
- * one command of the process at a time. Returns -1 with `errno` set on failure. */
-static int aic_rt_proc_shell_status(const char* command) {
-    (void)pthread_mutex_lock(&aic_rt_env_lock);
-    pid_t pid = fork();
-    if (pid == 0) {
-        execl("/bin/sh", "sh", "-c", command, (char*)NULL);
-        _exit(127);
-    }
-    int fork_errno = errno;
-    (void)pthread_mutex_unlock(&aic_rt_env_lock);
-    if (pid < 0) {
-        errno = fork_errno;
-        return -1;
-    }
-    int status = 0;
-    pid_t rc = waitpid(pid, &status, 0);
-    while (rc < 0 && errno == EINTR) {
-        rc = waitpid(pid, &status, 0);
-    }
-    return rc < 0 ? -1 : status;
 }
 
 static int64_t aic_rt_proc_wait_for_pid(
@@ -2630,6 +2695,498 @@ static int64_t aic_rt_proc_wait_for_pid(
     }
 }
 
+/* The descriptor that a child reports a failure with. The next ones are closed. */
+#define AIC_RT_PROC_REPORT 3
+
+typedef struct {
+    char** args;  /* the name first; ends with NULL */
+    char** files; /* where the program can be, in this order; ends with NULL */
+} AicProgram;
+
+/* What a child gets. The descriptors come after AIC_RT_PROC_REPORT, or are -1 for
+ * the ones of this process. */
+typedef struct {
+    int input;
+    int output;
+    int errors;
+    int report;
+    const char* cwd; /* empty for the present folder */
+    char** env;      /* NULL for the present environment */
+} AicProgramPlace;
+
+static int aic_rt_proc_words_are_valid(const AicString* words, int64_t count) {
+    if (words == NULL || count <= 0 || words[0].len <= 0) {
+        return 0;
+    }
+    for (int64_t i = 0; i < count; ++i) {
+        size_t len = (size_t)words[i].len;
+        /* The system ends a text at the first zero byte. */
+        if (len > 0 && (words[i].ptr == NULL || memchr(words[i].ptr, '\0', len) != NULL)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* What a caller can choose for the programs that it starts. */
+typedef struct {
+    const char* search;    /* the folders for the names of programs; NULL for the PATH of the child */
+    const char* input;     /* NULL for the input of this process */
+    size_t input_len;
+    const char* cwd;       /* empty for the present folder */
+    const AicString* env;
+    int64_t env_count;
+} AicProgramOptions;
+
+/* The caller frees the result with `aic_rt_sys_free`. */
+static char* aic_rt_proc_search_path(const AicProgramOptions* options) {
+    const char* path = options->search;
+    size_t len = path != NULL ? strlen(path) : 0;
+    /* The last entry with a name counts. */
+    for (int64_t i = options->env_count; path == NULL && i > 0; --i) {
+        const AicString* entry = &options->env[i - 1];
+        if (entry->len >= 5 && memcmp(entry->ptr, "PATH=", 5) == 0) {
+            path = entry->ptr + 5;
+            len = (size_t)entry->len - 5;
+        }
+    }
+    if (path == NULL) {
+        return aic_rt_env_copy_or("PATH", "/usr/bin:/bin");
+    }
+    char* copy = (char*)aic_rt_sys_malloc(len + 1);
+    memcpy(copy, path, len);
+    copy[len] = '\0';
+    return copy;
+}
+
+/* The caller frees `args` of the result, which has everything in it. */
+static AicProgram aic_rt_proc_program(const AicString* words, size_t count, const char* path) {
+    size_t name_len = (size_t)words[0].len;
+    int is_path = memchr(words[0].ptr, '/', name_len) != NULL;
+    size_t places = 1;
+    size_t text = 0;
+    for (size_t i = 0; i < count; ++i) {
+        text += (size_t)words[i].len + 1;
+    }
+    if (!is_path) {
+        for (const char* at = path; *at != '\0'; ++at) {
+            places += *at == ':';
+        }
+        /* Each place has a folder, or a '.' for an empty one, a '/', the name and a zero. */
+        text += strlen(path) + places * (name_len + 3);
+    }
+    char** args = (char**)malloc((count + places + 2) * sizeof(char*) + text);
+    char** files = args + count + 1;
+    char* cursor = (char*)(files + places + 1);
+    for (size_t i = 0; i < count; ++i) {
+        size_t len = (size_t)words[i].len;
+        args[i] = cursor;
+        if (len > 0) {
+            memcpy(cursor, words[i].ptr, len);
+        }
+        cursor[len] = '\0';
+        cursor += len + 1;
+    }
+    args[count] = NULL;
+    if (is_path) {
+        files[0] = args[0];
+        files[1] = NULL;
+        return (AicProgram){args, files};
+    }
+    const char* folder = path;
+    for (size_t i = 0; i < places; ++i) {
+        size_t len = strcspn(folder, ":");
+        files[i] = cursor;
+        /* An empty entry is the present folder. */
+        if (len == 0) {
+            *cursor++ = '.';
+        }
+        memcpy(cursor, folder, len);
+        cursor += len;
+        *cursor++ = '/';
+        memcpy(cursor, args[0], name_len + 1);
+        cursor += name_len + 1;
+        folder += len + 1;
+    }
+    files[places] = NULL;
+    return (AicProgram){args, files};
+}
+
+/* `fd`, or a copy of it, after AIC_RT_PROC_REPORT and without a way into another
+ * program. Returns -1 with `errno` when there is none, also for an `fd` of -1. */
+static int aic_rt_proc_own_fd(int fd) {
+    if (fd > AIC_RT_PROC_REPORT) {
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+        return fd;
+    }
+    if (fd < 0) {
+        return -1;
+    }
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, AIC_RT_PROC_REPORT + 1);
+    int err = errno;
+    (void)close(fd);
+    errno = err;
+    return copy;
+}
+
+/* Returns 0, or the `errno` of the failure. */
+static int aic_rt_proc_pipe_pair(int ends[2]) {
+    int raw[2];
+    if (pipe(raw) != 0) {
+        return errno;
+    }
+    ends[0] = aic_rt_proc_own_fd(raw[0]);
+    int err = ends[0] < 0 ? errno : 0;
+    ends[1] = aic_rt_proc_own_fd(raw[1]);
+    return ends[1] < 0 ? errno : err;
+}
+
+static void aic_rt_proc_drop_fd(int* fd) {
+    if (*fd >= 0) {
+        (void)close(*fd);
+    }
+    *fd = -1;
+}
+
+/* A file without a name, which goes away with its last descriptor. */
+static int aic_rt_proc_nameless_file(void) {
+    char* folder = aic_rt_env_copy_or("TMPDIR", "/tmp");
+    size_t bytes = strlen(folder) + sizeof("/aic_proc_XXXXXX");
+    char* name = (char*)aic_rt_sys_malloc(bytes);
+    snprintf(name, bytes, "%s/aic_proc_XXXXXX", folder);
+    aic_rt_sys_free(folder);
+    int fd = mkstemp(name);
+    int err = errno;
+    if (fd >= 0) {
+        (void)unlink(name);
+    }
+    aic_rt_sys_free(name);
+    errno = err;
+    return aic_rt_proc_own_fd(fd);
+}
+
+/* Returns 0, or the `errno` of the failure. */
+static int aic_rt_proc_fill_file(int fd, const char* text, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t part = write(fd, text + done, len - done);
+        if (part < 0 && errno != EINTR) {
+            return errno;
+        }
+        done += part > 0 ? (size_t)part : 0;
+    }
+    return lseek(fd, 0, SEEK_SET) < 0 ? errno : 0;
+}
+
+/* The text of the file. A process that still writes to it does not matter. */
+static int64_t aic_rt_proc_take_file(int fd, char** out_text, int64_t* out_len) {
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        return aic_rt_proc_map_errno(errno);
+    }
+    size_t size = (size_t)info.st_size;
+    char* text = (char*)malloc(size + 1);
+    size_t done = 0;
+    while (done < size) {
+        ssize_t part = pread(fd, text + done, size - done, (off_t)done);
+        if (part < 0 && errno == EINTR) {
+            continue;
+        }
+        if (part < 0) {
+            int err = errno;
+            free(text);
+            return aic_rt_proc_map_errno(err);
+        }
+        if (part == 0) {
+            break;
+        }
+        done += (size_t)part;
+    }
+    text[done] = '\0';
+    *out_text = text;
+    *out_len = (int64_t)done;
+    return 0;
+}
+
+/* In the child: closes everything after AIC_RT_PROC_REPORT. Another thread of this
+ * process can have opened a file or a socket at any moment. In the new program, a
+ * connection would stay open, and the program could read it. */
+static void aic_rt_proc_close_others(void) {
+    int first = AIC_RT_PROC_REPORT + 1;
+#ifdef __linux__
+    if (syscall(SYS_close_range, (unsigned)first, ~0U, 0U) == 0) {
+        return;
+    }
+#endif
+#ifdef __APPLE__
+    struct proc_fdinfo open_fds[256];
+    for (int closed = 1; closed > 0;) {
+        int bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, open_fds, sizeof(open_fds));
+        closed = 0;
+        for (size_t i = 0; bytes > 0 && i < (size_t)bytes / sizeof(open_fds[0]); ++i) {
+            if (open_fds[i].proc_fd >= first && close(open_fds[i].proc_fd) == 0) {
+                closed += 1;
+            }
+        }
+    }
+#else
+    struct rlimit limit;
+    int end = 1 << 20;
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < (rlim_t)end) {
+        end = (int)limit.rlim_cur;
+    }
+    for (int fd = first; fd < end; ++fd) {
+        (void)close(fd);
+    }
+#endif
+}
+
+/* In the child. Returns the `errno` of the first step that fails. */
+static int aic_rt_proc_become(const AicProgram* program, const AicProgramPlace* place) {
+    if (place->input >= 0 && dup2(place->input, STDIN_FILENO) < 0) {
+        return errno;
+    }
+    if (place->output >= 0 && dup2(place->output, STDOUT_FILENO) < 0) {
+        return errno;
+    }
+    if (place->errors >= 0 && dup2(place->errors, STDERR_FILENO) < 0) {
+        return errno;
+    }
+    aic_rt_proc_close_others();
+    if (place->cwd[0] != '\0' && chdir(place->cwd) != 0) {
+        return errno;
+    }
+    /* A program that waits for signals (`std.signal`) blocks them. The new program would
+     * keep the mask, and `kill` would not end it. */
+    sigset_t none;
+    (void)sigemptyset(&none);
+    (void)sigprocmask(SIG_SETMASK, &none, NULL);
+    char** env = place->env != NULL ? place->env : environ;
+    int reason = ENOENT;
+    for (char** file = program->files; *file != NULL; ++file) {
+        (void)execve(*file, program->args, env);
+        if (errno == EACCES) {
+            /* A later place can have one that runs. */
+            reason = EACCES;
+        } else if (errno != ENOENT && errno != ENOTDIR) {
+            return errno;
+        }
+    }
+    return reason;
+}
+
+/* The caller holds `aic_rt_env_lock`. Returns -1 with `errno` on failure. */
+static pid_t aic_rt_proc_fork_program(const AicProgram* program, const AicProgramPlace* place) {
+    pid_t pid = fork();
+    if (pid != 0) {
+        return pid;
+    }
+    if (dup2(place->report, AIC_RT_PROC_REPORT) < 0) {
+        _exit(127);
+    }
+    (void)fcntl(AIC_RT_PROC_REPORT, F_SETFD, FD_CLOEXEC);
+    int reason = aic_rt_proc_become(program, place);
+    ssize_t written = write(AIC_RT_PROC_REPORT, &reason, sizeof(reason));
+    (void)written;
+    _exit(127);
+}
+
+/* Waits until all children run their program. Returns 0, or the `errno` of the first
+ * that has none: the end of the pipe that a child has goes away with its `exec`. */
+static int aic_rt_proc_read_report(int fd) {
+    int reason = 0;
+    ssize_t len = 0;
+    do {
+        len = read(fd, &reason, sizeof(reason));
+    } while (len < 0 && errno == EINTR);
+    if (len < 0) {
+        return errno;
+    }
+    return len == (ssize_t)sizeof(reason) ? reason : 0;
+}
+
+static void aic_rt_proc_stop_all(const pid_t* pids, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        (void)kill(pids[i], SIGKILL);
+    }
+    for (size_t i = 0; i < count; ++i) {
+        while (waitpid(pids[i], NULL, 0) < 0 && errno == EINTR) {
+        }
+    }
+}
+
+/* Starts the programs of `stages`, each with the output of the one before as its
+ * input. Each stage is a list of words. Descriptors of -1 are the ones of this
+ * process. When one of the programs does not start, none of them runs on. */
+static int64_t aic_rt_proc_start(
+    const AicString* stages,
+    size_t count,
+    const AicProgramOptions* options,
+    int output,
+    int errors,
+    pid_t* pids
+) {
+    if (options->cwd == NULL) {
+        return 3;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!aic_rt_proc_words_are_valid((const AicString*)(const void*)stages[i].ptr, stages[i].len)) {
+            return 3;
+        }
+    }
+    int64_t env_valid = aic_rt_proc_validate_env_items(options->env, options->env_count);
+    if (env_valid != 0) {
+        return env_valid;
+    }
+    int input = -1;
+    if (options->input != NULL) {
+        input = aic_rt_proc_nameless_file();
+        if (input < 0 || aic_rt_proc_fill_file(input, options->input, options->input_len) != 0) {
+            aic_rt_proc_drop_fd(&input);
+            return 4;
+        }
+    }
+    AicProgram* programs = (AicProgram*)malloc(count * sizeof(AicProgram));
+    char* path = aic_rt_proc_search_path(options);
+    for (size_t i = 0; i < count; ++i) {
+        const AicString* words = (const AicString*)(const void*)stages[i].ptr;
+        programs[i] = aic_rt_proc_program(words, (size_t)stages[i].len, path);
+    }
+    aic_rt_sys_free(path);
+
+    int report[2] = {-1, -1};
+    int err = aic_rt_proc_pipe_pair(report);
+    size_t started = 0;
+    (void)pthread_mutex_lock(&aic_rt_env_lock);
+    char** env = options->env_count > 0 ? aic_rt_proc_build_env(options->env, options->env_count) : NULL;
+    while (err == 0 && started < count) {
+        int link[2] = {-1, -1};
+        if (started + 1 < count) {
+            err = aic_rt_proc_pipe_pair(link);
+        }
+        if (err == 0) {
+            AicProgramPlace place = {
+                .input = input,
+                .output = link[1] >= 0 ? link[1] : output,
+                .errors = errors,
+                .report = report[1],
+                .cwd = options->cwd,
+                .env = env,
+            };
+            pid_t pid = aic_rt_proc_fork_program(&programs[started], &place);
+            if (pid < 0) {
+                err = errno;
+            } else {
+                pids[started] = pid;
+                started += 1;
+            }
+        }
+        aic_rt_proc_drop_fd(&input);
+        aic_rt_proc_drop_fd(&link[1]);
+        input = link[0];
+    }
+    (void)pthread_mutex_unlock(&aic_rt_env_lock);
+    aic_rt_sys_free(env);
+    aic_rt_proc_drop_fd(&input);
+    aic_rt_proc_drop_fd(&report[1]);
+    if (err == 0) {
+        err = aic_rt_proc_read_report(report[0]);
+    }
+    aic_rt_proc_drop_fd(&report[0]);
+    for (size_t i = 0; i < count; ++i) {
+        free(programs[i].args);
+    }
+    free(programs);
+    if (err != 0) {
+        aic_rt_proc_stop_all(pids, started);
+        return aic_rt_proc_map_errno(err);
+    }
+    return 0;
+}
+
+/* Waits for all processes. The status is the one of the last, or 124 when
+ * `timeout_ms` is not 0 and over: then the ones that still run are stopped. */
+static int64_t aic_rt_proc_wait_all(
+    const pid_t* pids, size_t count, int64_t timeout_ms, int64_t* out_status
+) {
+    int64_t start = aic_rt_clock_monotonic_ms();
+    for (size_t i = 0; i < count; ++i) {
+        int64_t left = 0;
+        if (timeout_ms > 0) {
+            left = timeout_ms - (aic_rt_clock_monotonic_ms() - start);
+            left = left > 0 ? left : 1;
+        }
+        int status = 0;
+        int timed_out = 0;
+        int64_t waited = aic_rt_proc_wait_for_pid(pids[i], left, &status, &timed_out);
+        if (waited != 0 || timed_out) {
+            aic_rt_proc_stop_all(pids + i + 1, count - i - 1);
+            *out_status = 124;
+            return waited;
+        }
+        *out_status = aic_rt_proc_decode_wait_status(status);
+    }
+    return 0;
+}
+
+/* Runs the programs of `stages` to their end. */
+static int64_t aic_rt_proc_run_stages(
+    const AicString* stages,
+    size_t count,
+    const AicProgramOptions* options,
+    int64_t timeout_ms,
+    int64_t* out_status,
+    char** out_stdout_ptr,
+    int64_t* out_stdout_len,
+    char** out_stderr_ptr,
+    int64_t* out_stderr_len
+) {
+    *out_status = 0;
+    *out_stdout_ptr = NULL;
+    *out_stdout_len = 0;
+    *out_stderr_ptr = NULL;
+    *out_stderr_len = 0;
+    if (stages == NULL || count == 0 || timeout_ms < 0) {
+        return 3;
+    }
+    int64_t result = 4;
+    int output = aic_rt_proc_nameless_file();
+    int errors = aic_rt_proc_nameless_file();
+    if (output >= 0 && errors >= 0) {
+        pid_t* pids = (pid_t*)malloc(count * sizeof(pid_t));
+        result = aic_rt_proc_start(stages, count, options, output, errors, pids);
+        if (result == 0) {
+            result = aic_rt_proc_wait_all(pids, count, timeout_ms, out_status);
+        }
+        free(pids);
+    }
+    if (result == 0) {
+        result = aic_rt_proc_take_file(output, out_stdout_ptr, out_stdout_len);
+    }
+    if (result == 0) {
+        result = aic_rt_proc_take_file(errors, out_stderr_ptr, out_stderr_len);
+        if (result != 0) {
+            free(*out_stdout_ptr);
+            *out_stdout_ptr = NULL;
+            *out_stdout_len = 0;
+        }
+    }
+    aic_rt_proc_drop_fd(&output);
+    aic_rt_proc_drop_fd(&errors);
+    return result;
+}
+
+/* Not from PATH, because the caller can have given the child another one. */
+#define AIC_RT_PROC_SHELL_FOLDER "/bin"
+
+/* The shell with `command`. The result points to `words`. */
+static AicString aic_rt_proc_shell_stage(AicString words[3], AicString command) {
+    words[0] = (AicString){"sh", 2, 2};
+    words[1] = (AicString){"-c", 2, 2};
+    words[2] = command;
+    return (AicString){(const char*)(const void*)words, 3, 3};
+}
+
 static int64_t aic_rt_proc_run_shell_with_options(
     const char* command,
     const char* stdin_text,
@@ -2644,243 +3201,61 @@ static int64_t aic_rt_proc_run_shell_with_options(
     char** out_stderr_ptr,
     int64_t* out_stderr_len
 ) {
-    if (out_status != NULL) {
-        *out_status = 0;
-    }
-    if (out_stdout_ptr != NULL) {
-        *out_stdout_ptr = NULL;
-    }
-    if (out_stdout_len != NULL) {
-        *out_stdout_len = 0;
-    }
-    if (out_stderr_ptr != NULL) {
-        *out_stderr_ptr = NULL;
-    }
-    if (out_stderr_len != NULL) {
-        *out_stderr_len = 0;
-    }
-    if (command == NULL || command[0] == '\0') {
-        return 3;
-    }
-    if (timeout_ms < 0) {
-        return 3;
-    }
-    int64_t env_valid = aic_rt_proc_validate_env_items(env_items, env_count);
-    if (env_valid != 0) {
-        return env_valid;
-    }
-
-    char* stdout_path = NULL;
-    char* stderr_path = NULL;
-    char* stdin_path = NULL;
-    int64_t mk_out = aic_rt_proc_make_temp_file_path("aic_proc_out_", &stdout_path);
-    if (mk_out != 0) {
-        free(stdout_path);
-        return mk_out;
-    }
-    int64_t mk_err = aic_rt_proc_make_temp_file_path("aic_proc_err_", &stderr_path);
-    if (mk_err != 0) {
-        remove(stdout_path);
-        free(stdout_path);
-        free(stderr_path);
-        return mk_err;
-    }
-    int64_t mk_in = aic_rt_proc_make_temp_file_path("aic_proc_in_", &stdin_path);
-    if (mk_in != 0) {
-        remove(stdout_path);
-        remove(stderr_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return mk_in;
-    }
-    int64_t wrote = aic_rt_proc_write_text_file(stdin_path, stdin_text, stdin_len);
-    if (wrote != 0) {
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return wrote;
-    }
-
-    int setup_pipe[2] = {-1, -1};
-    pid_t pid = -1;
-    int start_errno = 0;
-    char** child_env = NULL;
-    (void)pthread_mutex_lock(&aic_rt_env_lock);
-    if (env_count > 0) {
-        child_env = aic_rt_proc_build_env(env_items, env_count);
-    }
-    if (pipe(setup_pipe) != 0) {
-        start_errno = errno;
-    } else {
-        for (int i = 0; i < 2; ++i) {
-            int flags = fcntl(setup_pipe[i], F_GETFD);
-            if (flags >= 0) {
-                (void)fcntl(setup_pipe[i], F_SETFD, flags | FD_CLOEXEC);
-            }
-        }
-        pid = fork();
-        if (pid < 0) {
-            start_errno = errno;
-        }
-    }
-    if (pid != 0) {
-        (void)pthread_mutex_unlock(&aic_rt_env_lock);
-        aic_rt_sys_free(child_env);
-    }
-    if (pid < 0) {
-        if (setup_pipe[0] >= 0) {
-            close(setup_pipe[0]);
-            close(setup_pipe[1]);
-        }
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return aic_rt_proc_map_errno(start_errno);
-    }
-    if (pid == 0) {
-        close(setup_pipe[0]);
-        int out_fd = open(stdout_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        if (out_fd < 0) {
-            int child_err = errno;
-            (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-            _exit(126);
-        }
-        int err_fd = open(stderr_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        if (err_fd < 0) {
-            int child_err = errno;
-            (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-            close(out_fd);
-            _exit(126);
-        }
-        int in_fd = open(stdin_path, O_RDONLY);
-        if (in_fd < 0) {
-            int child_err = errno;
-            (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-            close(out_fd);
-            close(err_fd);
-            _exit(126);
-        }
-        if (dup2(in_fd, STDIN_FILENO) < 0 ||
-            dup2(out_fd, STDOUT_FILENO) < 0 ||
-            dup2(err_fd, STDERR_FILENO) < 0) {
-            int child_err = errno;
-            (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-            close(in_fd);
-            close(out_fd);
-            close(err_fd);
-            _exit(126);
-        }
-        close(in_fd);
-        close(out_fd);
-        close(err_fd);
-
-        if (cwd != NULL && cwd[0] != '\0' && chdir(cwd) != 0) {
-            int child_err = errno;
-            (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-            _exit(126);
-        }
-
-        if (child_env != NULL) {
-            environ = child_env;
-        }
-        execl("/bin/sh", "sh", "-c", command, (char*)NULL);
-        int child_err = errno;
-        (void)write(setup_pipe[1], &child_err, sizeof(child_err));
-        _exit(127);
-    }
-
-    close(setup_pipe[1]);
-    int setup_result = 0;
-    ssize_t setup_n = read(setup_pipe[0], &setup_result, sizeof(setup_result));
-    while (setup_n < 0 && errno == EINTR) {
-        setup_n = read(setup_pipe[0], &setup_result, sizeof(setup_result));
-    }
-    close(setup_pipe[0]);
-    if (setup_n < 0) {
-        int err = errno;
-        (void)waitpid(pid, NULL, 0);
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return aic_rt_proc_map_errno(err);
-    }
-    if (setup_n > 0) {
-        (void)waitpid(pid, NULL, 0);
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return aic_rt_proc_map_errno(setup_result);
-    }
-
-    int wait_status = 0;
-    int timed_out = 0;
-    int64_t waited = aic_rt_proc_wait_for_pid(pid, timeout_ms, &wait_status, &timed_out);
-    if (waited != 0) {
-        remove(stdout_path);
-        remove(stderr_path);
-        remove(stdin_path);
-        free(stdout_path);
-        free(stderr_path);
-        free(stdin_path);
-        return waited;
-    }
-
-    int64_t stdout_n = 0;
-    int64_t stderr_n = 0;
-    char* stdout_text = aic_rt_proc_read_text_file(stdout_path, &stdout_n);
-    char* stderr_text = aic_rt_proc_read_text_file(stderr_path, &stderr_n);
-    remove(stdout_path);
-    remove(stderr_path);
-    remove(stdin_path);
-    free(stdout_path);
-    free(stderr_path);
-    free(stdin_path);
-    if (stdout_text == NULL || stderr_text == NULL) {
-        free(stdout_text);
-        free(stderr_text);
-        return 4;
-    }
-
-    if (out_status != NULL) {
-        if (timed_out) {
-            *out_status = 124;
-        } else {
-            *out_status = aic_rt_proc_decode_wait_status(wait_status);
-        }
-    }
-    if (out_stdout_ptr != NULL) {
-        *out_stdout_ptr = stdout_text;
-    } else {
-        free(stdout_text);
-    }
-    if (out_stdout_len != NULL) {
-        *out_stdout_len = stdout_n;
-    }
-    if (out_stderr_ptr != NULL) {
-        *out_stderr_ptr = stderr_text;
-    } else {
-        free(stderr_text);
-    }
-    if (out_stderr_len != NULL) {
-        *out_stderr_len = stderr_n;
-    }
-    return 0;
+    int64_t len = (int64_t)strlen(command);
+    AicString words[3];
+    AicString stage = aic_rt_proc_shell_stage(words, (AicString){command, len, len});
+    AicProgramOptions options = {
+        .search = AIC_RT_PROC_SHELL_FOLDER,
+        .input = stdin_text,
+        .input_len = stdin_len,
+        .cwd = cwd,
+        .env = env_items,
+        .env_count = env_count,
+    };
+    return aic_rt_proc_run_stages(
+        &stage,
+        1,
+        &options,
+        timeout_ms,
+        out_status,
+        out_stdout_ptr,
+        out_stdout_len,
+        out_stderr_ptr,
+        out_stderr_len
+    );
 }
-#endif
 
+/* Runs `commands`, each with a shell of its own, so all output of one is the input of
+ * the next. `input` is NULL for the input of this process. */
+static int64_t aic_rt_proc_run_shells(
+    const AicString* commands,
+    size_t count,
+    const char* input,
+    int64_t* out_status,
+    char** out_stdout_ptr,
+    int64_t* out_stdout_len,
+    char** out_stderr_ptr,
+    int64_t* out_stderr_len
+) {
+    AicString* stages = (AicString*)malloc(count * 4 * sizeof(AicString));
+    AicString* words = stages + count;
+    int64_t result = 0;
+    for (size_t i = 0; i < count; ++i) {
+        stages[i] = aic_rt_proc_shell_stage(words + i * 3, commands[i]);
+        result = commands[i].len <= 0 ? 3 : result;
+    }
+    if (result == 0) {
+        AicProgramOptions options = {.search = AIC_RT_PROC_SHELL_FOLDER, .input = input, .cwd = ""};
+        result = aic_rt_proc_run_stages(
+            stages, count, &options, 0,
+            out_status, out_stdout_ptr, out_stdout_len, out_stderr_ptr, out_stderr_len
+        );
+    }
+    free(stages);
+    return result;
+}
+
+/* The command reads the input of this process. */
 static int64_t aic_rt_proc_run_shell(
     const char* command,
     int64_t* out_status,
@@ -2889,100 +3264,22 @@ static int64_t aic_rt_proc_run_shell(
     char** out_stderr_ptr,
     int64_t* out_stderr_len
 ) {
-    if (out_status != NULL) {
-        *out_status = 0;
-    }
-    if (out_stdout_ptr != NULL) {
-        *out_stdout_ptr = NULL;
-    }
-    if (out_stdout_len != NULL) {
-        *out_stdout_len = 0;
-    }
-    if (out_stderr_ptr != NULL) {
-        *out_stderr_ptr = NULL;
-    }
-    if (out_stderr_len != NULL) {
-        *out_stderr_len = 0;
-    }
-    if (command == NULL || command[0] == '\0') {
-        return 3;
-    }
-
-    char* stdout_path = NULL;
-    char* stderr_path = NULL;
-    int64_t mk_out = aic_rt_proc_make_temp_file_path("aic_proc_out_", &stdout_path);
-    if (mk_out != 0) {
-        free(stdout_path);
-        return mk_out;
-    }
-    int64_t mk_err = aic_rt_proc_make_temp_file_path("aic_proc_err_", &stderr_path);
-    if (mk_err != 0) {
-        free(stdout_path);
-        free(stderr_path);
-        return mk_err;
-    }
-
-    size_t wrapped_n = strlen(command) + strlen(stdout_path) + strlen(stderr_path) + 40;
-    char* wrapped = (char*)malloc(wrapped_n);
-    snprintf(
-        wrapped,
-        wrapped_n,
-        "( %s ) >\"%s\" 2>\"%s\"",
+    return aic_rt_proc_run_shell_with_options(
         command,
-        stdout_path,
-        stderr_path
+        NULL,
+        0,
+        "",
+        NULL,
+        0,
+        0,
+        out_status,
+        out_stdout_ptr,
+        out_stdout_len,
+        out_stderr_ptr,
+        out_stderr_len
     );
-
-#ifdef _WIN32
-    int rc = system(wrapped);
-#else
-    int rc = aic_rt_proc_shell_status(wrapped);
-#endif
-    int err = errno;
-    free(wrapped);
-    if (rc == -1) {
-        remove(stdout_path);
-        remove(stderr_path);
-        free(stdout_path);
-        free(stderr_path);
-        return aic_rt_proc_map_errno(err);
-    }
-
-    int64_t stdout_n = 0;
-    int64_t stderr_n = 0;
-    char* stdout_text = aic_rt_proc_read_text_file(stdout_path, &stdout_n);
-    char* stderr_text = aic_rt_proc_read_text_file(stderr_path, &stderr_n);
-    remove(stdout_path);
-    remove(stderr_path);
-    free(stdout_path);
-    free(stderr_path);
-    if (stdout_text == NULL || stderr_text == NULL) {
-        free(stdout_text);
-        free(stderr_text);
-        return 4;
-    }
-
-    if (out_status != NULL) {
-        *out_status = aic_rt_proc_decode_wait_status(rc);
-    }
-    if (out_stdout_ptr != NULL) {
-        *out_stdout_ptr = stdout_text;
-    } else {
-        free(stdout_text);
-    }
-    if (out_stdout_len != NULL) {
-        *out_stdout_len = stdout_n;
-    }
-    if (out_stderr_ptr != NULL) {
-        *out_stderr_ptr = stderr_text;
-    } else {
-        free(stderr_text);
-    }
-    if (out_stderr_len != NULL) {
-        *out_stderr_len = stderr_n;
-    }
-    return 0;
 }
+#endif
 
 /* A child process. Threads that wait for it hold no lock. The process is reaped
  * by the last thread that leaves the closed slot, so its id cannot belong to
@@ -3122,28 +3419,23 @@ static int aic_rt_proc_wait_exit(pid_t pid, int options, siginfo_t* out_info) {
 }
 #endif
 
+#ifdef _WIN32
 int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t command_cap, int64_t* out_handle) {
     (void)command_cap;
     AIC_RT_SANDBOX_BLOCK_PROC("spawn", 2);
-    if (out_handle != NULL) {
-        *out_handle = 0;
-    }
+    *out_handle = 0;
     char* command = aic_rt_fs_copy_name(command_ptr, command_len);
     if (command == NULL || command[0] == '\0') {
         free(command);
         return 3;
     }
     aic_rt_proc_limits_ensure();
-#ifndef _WIN32
-    aic_rt_proc_reap_left();
-#endif
     AicProcSlot* slot =
         (AicProcSlot*)aic_rt_slot_take(&aic_rt_procs, aic_rt_proc_table_limit);
     if (slot == NULL) {
         free(command);
         return 4;
     }
-#ifdef _WIN32
     size_t wrapped_n = strlen(command) + 12;
     char* wrapped = (char*)malloc(wrapped_n);
     snprintf(wrapped, wrapped_n, "cmd.exe /C %s", command);
@@ -3174,29 +3466,109 @@ int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t 
     }
     CloseHandle(process_info.hThread);
     slot->process = process_info.hProcess;
-#else
-    (void)pthread_mutex_lock(&aic_rt_env_lock);
-    pid_t pid = fork();
-    if (pid == 0) {
-        execl("/bin/sh", "sh", "-c", command, (char*)NULL);
-        _exit(127);
-    }
-    int fork_errno = errno;
-    (void)pthread_mutex_unlock(&aic_rt_env_lock);
-    free(command);
-    if (pid < 0) {
-        aic_rt_slot_put(&aic_rt_procs, slot);
-        return aic_rt_proc_map_errno(fork_errno);
-    }
-    slot->pid = pid;
-#endif
     atomic_store(&slot->waited, 0);
-    int64_t handle = aic_rt_slot_open(slot);
-    if (out_handle != NULL) {
-        *out_handle = handle;
-    }
+    *out_handle = aic_rt_slot_open(slot);
     return 0;
 }
+
+/* No program with a list of arguments on Windows: `Io`. */
+int64_t aic_rt_proc_spawn_program(
+    const char* words_ptr,
+    int64_t words_len,
+    int64_t words_cap,
+    const char* stdin_ptr,
+    int64_t stdin_len,
+    int64_t stdin_cap,
+    const char* cwd_ptr,
+    int64_t cwd_len,
+    int64_t cwd_cap,
+    const char* env_ptr,
+    int64_t env_len,
+    int64_t env_cap,
+    int64_t timeout_ms,
+    int64_t reads_input,
+    int64_t* out_handle
+) {
+    (void)words_ptr, (void)words_len, (void)words_cap;
+    (void)stdin_ptr, (void)stdin_len, (void)stdin_cap;
+    (void)cwd_ptr, (void)cwd_len, (void)cwd_cap;
+    (void)env_ptr, (void)env_len, (void)env_cap;
+    (void)timeout_ms, (void)reads_input;
+    AIC_RT_SANDBOX_BLOCK_PROC("spawn_program", 2);
+    *out_handle = 0;
+    return 4;
+}
+#else
+static int64_t aic_rt_proc_spawn_stage(
+    const AicString* stage, const AicProgramOptions* options, int64_t* out_handle
+) {
+    aic_rt_proc_limits_ensure();
+    aic_rt_proc_reap_left();
+    AicProcSlot* slot =
+        (AicProcSlot*)aic_rt_slot_take(&aic_rt_procs, aic_rt_proc_table_limit);
+    if (slot == NULL) {
+        return 4;
+    }
+    int64_t result = aic_rt_proc_start(stage, 1, options, -1, -1, &slot->pid);
+    if (result != 0) {
+        aic_rt_slot_put(&aic_rt_procs, slot);
+        return result;
+    }
+    atomic_store(&slot->waited, 0);
+    *out_handle = aic_rt_slot_open(slot);
+    return 0;
+}
+
+int64_t aic_rt_proc_spawn(const char* command_ptr, int64_t command_len, int64_t command_cap, int64_t* out_handle) {
+    AIC_RT_SANDBOX_BLOCK_PROC("spawn", 2);
+    *out_handle = 0;
+    if (command_len <= 0) {
+        return 3;
+    }
+    AicString words[3];
+    AicString stage = aic_rt_proc_shell_stage(words, (AicString){command_ptr, command_len, command_cap});
+    AicProgramOptions options = {.search = AIC_RT_PROC_SHELL_FOLDER, .cwd = ""};
+    return aic_rt_proc_spawn_stage(&stage, &options, out_handle);
+}
+
+/* A process in the background has no time limit: nobody waits for it. */
+int64_t aic_rt_proc_spawn_program(
+    const char* words_ptr,
+    int64_t words_len,
+    int64_t words_cap,
+    const char* stdin_ptr,
+    int64_t stdin_len,
+    int64_t stdin_cap,
+    const char* cwd_ptr,
+    int64_t cwd_len,
+    int64_t cwd_cap,
+    const char* env_ptr,
+    int64_t env_len,
+    int64_t env_cap,
+    int64_t timeout_ms,
+    int64_t reads_input,
+    int64_t* out_handle
+) {
+    (void)stdin_cap, (void)cwd_cap, (void)env_cap;
+    AIC_RT_SANDBOX_BLOCK_PROC("spawn_program", 2);
+    *out_handle = 0;
+    if (timeout_ms != 0) {
+        return 3;
+    }
+    char* cwd = aic_rt_fs_copy_name(cwd_ptr, cwd_len);
+    AicString stage = {words_ptr, words_len, words_cap};
+    AicProgramOptions options = {
+        .input = reads_input ? NULL : stdin_len > 0 ? stdin_ptr : "",
+        .input_len = (size_t)stdin_len,
+        .cwd = cwd,
+        .env = (const AicString*)(const void*)env_ptr,
+        .env_count = env_len,
+    };
+    int64_t result = aic_rt_proc_spawn_stage(&stage, &options, out_handle);
+    free(cwd);
+    return result;
+}
+#endif
 
 int64_t aic_rt_proc_wait(int64_t handle, int64_t* out_status) {
     AIC_RT_SANDBOX_BLOCK_PROC("wait", 2);
@@ -3376,6 +3748,12 @@ int64_t aic_rt_proc_pipe(
     AIC_RT_CLEAR_OUT(out_stdout_ptr);
     AIC_RT_CLEAR_OUT(out_stderr_ptr);
     AIC_RT_SANDBOX_BLOCK_PROC("pipe", 2);
+#ifndef _WIN32
+    AicString commands[2] = {{left_ptr, left_len, left_len}, {right_ptr, right_len, right_len}};
+    return aic_rt_proc_run_shells(
+        commands, 2, NULL, out_status, out_stdout_ptr, out_stdout_len, out_stderr_ptr, out_stderr_len
+    );
+#else
     char* left = aic_rt_fs_copy_name(left_ptr, left_len);
     char* right = aic_rt_fs_copy_name(right_ptr, right_len);
     if (left == NULL || right == NULL || left[0] == '\0' || right[0] == '\0') {
@@ -3398,6 +3776,7 @@ int64_t aic_rt_proc_pipe(
     );
     free(command);
     return result;
+#endif
 }
 
 int64_t aic_rt_proc_run_with(
@@ -3525,6 +3904,11 @@ int64_t aic_rt_proc_pipe_chain(
     }
     const AicString* stages = (const AicString*)(const void*)stages_ptr;
     size_t count = (size_t)stages_len;
+#ifndef _WIN32
+    return aic_rt_proc_run_shells(
+        stages, count, "", out_status, out_stdout_ptr, out_stdout_len, out_stderr_ptr, out_stderr_len
+    );
+#else
     size_t total = 0;
     for (size_t i = 0; i < count; ++i) {
         int64_t stage_len_long = stages[i].len;
@@ -3572,6 +3956,63 @@ int64_t aic_rt_proc_pipe_chain(
     );
     free(command);
     return result;
+#endif
+}
+
+/* Each of the `stages` is a list of words: a program and its arguments. */
+int64_t aic_rt_proc_run_programs(
+    const char* stages_ptr,
+    int64_t stages_len,
+    int64_t stages_cap,
+    const char* stdin_ptr,
+    int64_t stdin_len,
+    int64_t stdin_cap,
+    const char* cwd_ptr,
+    int64_t cwd_len,
+    int64_t cwd_cap,
+    const char* env_ptr,
+    int64_t env_len,
+    int64_t env_cap,
+    int64_t timeout_ms,
+    int64_t* out_status,
+    char** out_stdout_ptr,
+    int64_t* out_stdout_len,
+    char** out_stderr_ptr,
+    int64_t* out_stderr_len
+) {
+    (void)stages_cap, (void)stdin_cap, (void)cwd_cap, (void)env_cap;
+    AIC_RT_CLEAR_OUT(out_stdout_ptr);
+    AIC_RT_CLEAR_OUT(out_stderr_ptr);
+    AIC_RT_SANDBOX_BLOCK_PROC("run_program", 2);
+#ifdef _WIN32
+    /* No program with a list of arguments on Windows: `Io`. */
+    (void)stages_ptr, (void)stages_len, (void)stdin_ptr, (void)stdin_len;
+    (void)cwd_ptr, (void)cwd_len, (void)env_ptr, (void)env_len, (void)timeout_ms;
+    (void)out_status, (void)out_stdout_len, (void)out_stderr_len;
+    return 4;
+#else
+    char* cwd = aic_rt_fs_copy_name(cwd_ptr, cwd_len);
+    AicProgramOptions options = {
+        .input = stdin_len > 0 ? stdin_ptr : "",
+        .input_len = (size_t)stdin_len,
+        .cwd = cwd,
+        .env = (const AicString*)(const void*)env_ptr,
+        .env_count = env_len,
+    };
+    int64_t result = aic_rt_proc_run_stages(
+        (const AicString*)(const void*)stages_ptr,
+        (size_t)stages_len,
+        &options,
+        timeout_ms,
+        out_status,
+        out_stdout_ptr,
+        out_stdout_len,
+        out_stderr_ptr,
+        out_stderr_len
+    );
+    free(cwd);
+    return result;
+#endif
 }
 
 #if defined(_WIN32) && !defined(AIC_RT_WINDOWS_SHARED_RUNTIME)

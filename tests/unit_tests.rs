@@ -4119,6 +4119,8 @@ fn unit_std_proc_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_proc_current_pid_intrinsic", 0usize),
         ("aic_proc_run_timeout_intrinsic", 2usize),
         ("aic_proc_pipe_chain_intrinsic", 1usize),
+        ("aic_proc_run_programs_intrinsic", 2usize),
+        ("aic_proc_spawn_program_intrinsic", 3usize),
     ] {
         assert_intrinsic_declaration(&proc_source, "std/proc.aic", name, arity);
     }

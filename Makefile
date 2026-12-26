@@ -204,6 +204,7 @@ STD_AND_CLI_TESTS := \
 	weak_tests_tests \
 	other_languages_tests \
 	deep_code_tests \
+	program_arguments_tests \
 	work_dir_tests
 
 test-std-and-cli:

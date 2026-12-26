@@ -56,6 +56,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |
 | Parts of `std` that a package can do are gone, such as `std.args`, `std.error_context`, `IntChannel` and the framed reads of `std.net`. | `aic check` names what replaces each of them. |
+| A process that `std.proc` starts gets no open file and no connection of its parent. | Give it the data as input, or the name of the file. For text from outside, use [`run_program`](docs/io-process-env-path.md#programs-and-the-shell), which needs no shell. |
 | Arguments of the network, bytes and buffer functions have types with a fixed width, such as `UInt16`. | [Fixed-width migration](docs/fixed-width-primitives-migration.md) |
 
 **Tools**

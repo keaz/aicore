@@ -552,7 +552,13 @@ impl<'a> Generator<'a> {
             "declare i64 @aic_rt_proc_run_timeout(i8*, i64, i64, i64, i64*, i8**, i64*, i8**, i64*)\n",
         );
         text.push_str(
-            "declare i64 @aic_rt_proc_pipe_chain(i8*, i64, i64, i64*, i8**, i64*, i8**, i64*)\n\n",
+            "declare i64 @aic_rt_proc_pipe_chain(i8*, i64, i64, i64*, i8**, i64*, i8**, i64*)\n",
+        );
+        text.push_str(
+            "declare i64 @aic_rt_proc_run_programs(i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i64, i64*, i8**, i64*, i8**, i64*)\n",
+        );
+        text.push_str(
+            "declare i64 @aic_rt_proc_spawn_program(i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i8*, i64, i64, i64, i64, i64*)\n\n",
         );
         text.push_str("declare i64 @aic_rt_net_tcp_listen(i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_net_tcp_local_addr(i64, i8**, i64*)\n");

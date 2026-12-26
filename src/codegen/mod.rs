@@ -61,6 +61,7 @@ mod generator_net_tls_buffer;
 mod generator_panic;
 mod generator_path_proc;
 mod generator_place;
+mod generator_programs;
 mod generator_reference;
 mod generator_refill;
 mod generator_shared_objects;
@@ -600,6 +601,22 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         signatures: &[IntrinsicSignatureShape {
             params: &["String", "RunOptions"],
             ret: "Result[ProcOutput, ProcError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_proc_run_programs_intrinsic",
+        runtime_symbol: "aic_rt_proc_run_programs",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Vec[Vec[String]]", "RunOptions"],
+            ret: "Result[ProcOutput, ProcError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
+        intrinsic: "aic_proc_spawn_program_intrinsic",
+        runtime_symbol: "aic_rt_proc_spawn_program",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Vec[String]", "RunOptions", "Bool"],
+            ret: "Result[Int, ProcError]",
         }],
     },
     IntrinsicBindingExpectation {

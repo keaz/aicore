@@ -57,6 +57,7 @@
 #include <sys/syscall.h>
 #endif
 #ifdef __APPLE__
+#include <libproc.h>
 #include <sys/random.h>
 #include <xlocale.h>
 #endif

@@ -419,6 +419,7 @@ fn a_function_of_std_with_a_path_an_address_or_a_command_has_the_clause() {
         "addr",
         "host",
         "command",
+        "program",
         "left",
         "right",
         "stages",

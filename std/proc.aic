@@ -1,8 +1,26 @@
-/// The `std.proc` module provides standard-library `proc` APIs.
+/// The `std.proc` module starts other programs.
+///
+/// Use `run_program`, `spawn_program` and `pipe_programs`. They take a program and a
+/// list of arguments, and each argument arrives as it is.
+///
+/// `run`, `run_with`, `run_timeout`, `pipe`, `pipe_chain` and `spawn` give a text to the
+/// shell (`/bin/sh`). The shell reads spaces, quotes, `;`, `$(..)`, `*` and more as its
+/// own language. Text from outside, such as a file name, in such a command can start any
+/// other command. Use them only for a command that is a constant of your program.
 ///
 /// ## Example
 /// ```aic
+/// import std.io;
 /// import std.proc;
+/// import std.vec;
+///
+/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
+///     match run_program("ls", ["-l", "a file; with (this) name"]) {
+///         Ok(result) => print_str(result.stdout),
+///         Err(_) => print_str("ls does not start\n"),
+///     };
+///     0
+/// }
 /// ```
 module std.proc;
 
@@ -59,16 +77,22 @@ struct ProcResult {
     stderr: String,
 }
 
-/// `RunOptions` is a `struct` in `std.proc`.
+/// `RunOptions` says how a program runs.
 ///
 /// ## Example
 /// ```aic
 /// // Use `RunOptions` through `std.proc` APIs.
 /// ```
 struct RunOptions {
+    /// The input of the program. It ends after this text.
     stdin: String,
+    /// The working folder. An empty text is the one of this program.
     cwd: String,
+    /// Variables (`NAME=VALUE`) that the program gets besides the ones of this program,
+    /// or in place of them. In a sandbox, the names of its limits are `PermissionDenied`,
+    /// as with `set` in `std.env`.
     env: Vec[String],
+    /// The program is stopped after this time, and its status is 124. 0 is no limit.
     timeout_ms: Int,
 }
 
@@ -202,6 +226,14 @@ intrinsic fn aic_proc_run_timeout_intrinsic(command: String, timeout_ms: Int) ->
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_proc_pipe_chain_intrinsic(stages: Vec[String]) -> Result[ProcOutput, ProcError] effects { proc, env };
+
+/// Runs `stages` without a shell, each with the output of the one before as its input.
+/// The first word of a stage is the program, the others are its arguments.
+intrinsic fn aic_proc_run_programs_intrinsic(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcOutput, ProcError] effects { proc, env };
+
+/// Starts a program without a shell. `words` has the program first. With `reads_input`,
+/// it reads the input of this program, not `options.stdin`.
+intrinsic fn aic_proc_spawn_program_intrinsic(words: Vec[String], options: RunOptions, reads_input: Bool) -> Result[Int, ProcError] effects { proc, env };
 /// `aic_proc_own_handle_intrinsic` in `std.proc`.
 ///
 /// Returns `handle` as the owner of its process. A struct literal around an id,
@@ -219,7 +251,9 @@ intrinsic fn aic_proc_pipe_chain_intrinsic(stages: Vec[String]) -> Result[ProcOu
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_proc_own_handle_intrinsic[T](handle: T) -> T;
 
-/// `spawn` in `std.proc`.
+/// Starts a command of the shell in the background.
+///
+/// The shell reads `command`. Never put text from outside into it: use `spawn_program`.
 ///
 /// ## Example
 /// ```aic
@@ -274,7 +308,9 @@ fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
     aic_proc_kill_intrinsic(handle.handle)
 }
 
-/// `run` in `std.proc`.
+/// Runs a command of the shell and waits for it.
+///
+/// The shell reads `command`. Never put text from outside into it: use `run_program`.
 ///
 /// ## Example
 /// ```aic
@@ -294,7 +330,9 @@ fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } c
     }
 }
 
-/// `pipe` in `std.proc`.
+/// Runs two commands of the shell, the second one with the output of the first as its input.
+///
+/// The shell reads `left` and `right`. Never put text from outside into them: use `pipe_programs`.
 ///
 /// ## Example
 /// ```aic
@@ -314,7 +352,9 @@ fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { 
     }
 }
 
-/// `run_with` in `std.proc`.
+/// Runs a command of the shell with `options` and waits for it.
+///
+/// The shell reads `command`. Never put text from outside into it: use `run_program_with`.
 ///
 /// ## Example
 /// ```aic
@@ -370,7 +410,9 @@ fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { pr
     }
 }
 
-/// `run_timeout` in `std.proc`.
+/// Runs a command of the shell and stops it after `timeout_ms` with the status 124.
+///
+/// The shell reads `command`. Never put text from outside into it: use `run_program_with`.
 ///
 /// ## Example
 /// ```aic
@@ -390,7 +432,9 @@ fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError
     }
 }
 
-/// `pipe_chain` in `std.proc`.
+/// Runs commands of the shell, each with the output of the one before as its input.
+///
+/// The shell reads `stages`. Never put text from outside into them: use `pipe_programs`.
 ///
 /// ## Example
 /// ```aic
@@ -408,6 +452,121 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
         Ok(value) => proc_result_from_raw(value),
         Err(err) => Err(err),
     }
+}
+
+/// Runs a program with a list of arguments and waits for it.
+///
+/// No shell reads the arguments, so each of them arrives as it is, also with spaces,
+/// quotes, `;`, `$(..)`, `*` or a new line. The program is a path, or a name that is
+/// searched in `PATH`. Its input is empty.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.proc;
+/// import std.vec;
+///
+/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
+///     match run_program("printf", ["%s", "photo.png; echo INJECTED"]) {
+///         Ok(result) => print_str(result.stdout),
+///         Err(_) => print_str("printf does not start\n"),
+///     };
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// `NotFound` when the program does not exist, `PermissionDenied` when this program has not
+/// the right to run it, and `InvalidInput` for a program without a name and for a text with a
+/// zero byte, which the system cannot give to a program. A program that starts and fails is
+/// no error: its `status` is not 0.
+fn run_program(program: String, args: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
+    run_program_with(program, args, proc_no_options())
+}
+
+/// Runs a program with a list of arguments and `options`, and waits for it. See
+/// `run_program`.
+///
+/// ## Errors
+/// As `run_program`. `NotFound` is also for a `cwd` that does not exist, and `InvalidInput`
+/// for an entry of `env` that is not `NAME=VALUE` and for a `timeout_ms` below 0. The program
+/// is searched in the `PATH` of `env` when it has one, and a path of a program that is not
+/// absolute starts in `cwd`.
+fn run_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
+    pipe_programs_with([vec.append([program], args)], options)
+}
+
+/// Runs programs, each with the output of the one before as its input, and waits for all of
+/// them. The first word of a stage is the program, the others are its arguments. See
+/// `run_program`.
+///
+/// The result has the status and the output of the last program, and the errors of all.
+///
+/// ## Example
+/// ```aic
+/// import std.io;
+/// import std.proc;
+/// import std.vec;
+///
+/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
+///     match pipe_programs([["printf", "%s", "pear\napple\n"], ["sort"]]) {
+///         Ok(result) => print_str(result.stdout),
+///         Err(_) => print_str("a program does not start\n"),
+///     };
+///     0
+/// }
+/// ```
+///
+/// ## Errors
+/// As `run_program`, for each program. When one of them does not start, the others are
+/// stopped. A list without a stage and a stage without a word are `InvalidInput`.
+fn pipe_programs(stages: Vec[Vec[String]]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
+    pipe_programs_with(stages, proc_no_options())
+}
+
+/// `pipe_programs` with `options`: the first program gets the input, and the folder, the
+/// variables and the time limit are for all of them.
+///
+/// ## Errors
+/// As `pipe_programs` and `run_program_with`.
+fn pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
+    match aic_proc_run_programs_intrinsic(stages, options) {
+        Ok(raw) => proc_result_from_raw(raw),
+        Err(err) => Err(err),
+    }
+}
+
+/// Starts a program with a list of arguments in the background. See `run_program`.
+///
+/// The program has the input and the outputs of this program, so it can also be an editor
+/// that you wait for.
+///
+/// ## Errors
+/// As `run_program`.
+fn spawn_program(program: String, args: Vec[String]) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
+    proc_spawn_words(vec.append([program], args), proc_no_options(), true)
+}
+
+/// `spawn_program` with `options`. The input of the program is `options.stdin`.
+///
+/// ## Errors
+/// As `run_program_with`. A `timeout_ms` that is not 0 is `InvalidInput`, because nobody
+/// watches the program: use `is_running` and `kill`.
+fn spawn_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
+    proc_spawn_words(vec.append([program], args), options, false)
+}
+
+/// `proc_spawn_words` starts the program that is the first of `words`.
+pub(crate) fn proc_spawn_words(words: Vec[String], options: RunOptions, reads_input: Bool) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
+    match aic_proc_spawn_program_intrinsic(words, options, reads_input) {
+        Ok(handle) => Ok(aic_proc_own_handle_intrinsic(ProcHandle { handle: handle })),
+        Err(err) => Err(err),
+    }
+}
+
+/// `proc_no_options` are the options of a program that needs none.
+pub(crate) fn proc_no_options() -> RunOptions {
+    RunOptions { stdin: "", cwd: "", env: [], timeout_ms: 0 }
 }
 
 /// `proc_pid_from_int` validates the process number of the runtime and converts it to `UInt32`.

@@ -372,10 +372,17 @@ std.proc [-]
 std.proc [env, proc]
   pipe
   pipe_chain
+  pipe_programs
+  pipe_programs_with
+  proc_spawn_words
   run
+  run_program
+  run_program_with
   run_timeout
   run_with
   spawn
+  spawn_program
+  spawn_program_with
 std.proc [proc]
   current_pid
 std.rand [rand]

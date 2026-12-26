@@ -197,6 +197,8 @@ impl<'a> Generator<'a> {
             "current_pid" | "aic_proc_current_pid_intrinsic" => "current_pid",
             "run_timeout" | "aic_proc_run_timeout_intrinsic" => "run_timeout",
             "pipe_chain" | "aic_proc_pipe_chain_intrinsic" => "pipe_chain",
+            "aic_proc_run_programs_intrinsic" => "run_programs",
+            "aic_proc_spawn_program_intrinsic" => "spawn_program",
             _ => return None,
         };
 
@@ -254,6 +256,24 @@ impl<'a> Generator<'a> {
                 ) =>
             {
                 Some(self.gen_proc_pipe_chain_call(name, args, span, fctx))
+            }
+            "run_programs"
+                if self.sig_matches_shape(
+                    name,
+                    &["Vec[Vec[String]]", "RunOptions"],
+                    "Result[ProcOutput, ProcError]",
+                ) =>
+            {
+                Some(self.gen_proc_run_programs_call(name, args, span, fctx))
+            }
+            "spawn_program"
+                if self.sig_matches_shape(
+                    name,
+                    &["Vec[String]", "RunOptions", "Bool"],
+                    "Result[Int, ProcError]",
+                ) =>
+            {
+                Some(self.gen_proc_spawn_program_call(name, args, span, fctx))
             }
             _ => None,
         }
@@ -563,63 +583,13 @@ impl<'a> Generator<'a> {
             return None;
         }
         let options = self.gen_expr(&args[1], fctx)?;
-        let (stdin_value, cwd_value, env_value, timeout_value) =
-            self.proc_run_options_parts(&options, args[1].span, fctx)?;
-
-        let (command_ptr, command_len, command_cap) =
+        let (command, command_len, command_cap) =
             self.string_parts(&command, args[0].span, fctx)?;
-        let (stdin_ptr, stdin_len, stdin_cap) =
-            self.string_parts(&stdin_value, args[1].span, fctx)?;
-        let (cwd_ptr, cwd_len, cwd_cap) = self.string_parts(&cwd_value, args[1].span, fctx)?;
-        let (env_ptr, env_len, env_cap) =
-            self.vec_ptr_len_cap_i8(&env_value, args[1].span, fctx)?;
-
-        let status_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", status_slot));
-        let stdout_ptr_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i8*", stdout_ptr_slot));
-        let stdout_len_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", stdout_len_slot));
-        let stderr_ptr_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i8*", stderr_ptr_slot));
-        let stderr_len_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", stderr_len_slot));
-
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_proc_run_with(i8* {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i8* {}, i64 {}, i64 {}, i64 {}, i64* {}, i8** {}, i64* {}, i8** {}, i64* {})",
-            err,
-            command_ptr,
-            command_len,
-            command_cap,
-            stdin_ptr,
-            stdin_len,
-            stdin_cap,
-            cwd_ptr,
-            cwd_len,
-            cwd_cap,
-            env_ptr,
-            env_len,
-            env_cap,
-            timeout_value.repr.clone().unwrap_or_else(|| "0".to_string()),
-            status_slot,
-            stdout_ptr_slot,
-            stdout_len_slot,
-            stderr_ptr_slot,
-            stderr_len_slot
-        ));
-        self.build_proc_output_result(
+        let options = self.proc_run_options_args(&options, args[1].span, fctx)?;
+        self.call_for_proc_output(
             name,
-            &err,
-            status_slot,
-            stdout_ptr_slot,
-            stdout_len_slot,
-            stderr_ptr_slot,
-            stderr_len_slot,
+            "aic_rt_proc_run_with",
+            &format!("i8* {command}, i64 {command_len}, i64 {command_cap}, {options}"),
             span,
             fctx,
         )

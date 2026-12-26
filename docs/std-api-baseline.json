@@ -7067,6 +7067,11 @@
     {
       "module": "std.proc",
       "kind": "fn",
+      "signature": "aic_proc_run_programs_intrinsic(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcOutput, ProcError] effects { proc, env }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
       "signature": "aic_proc_run_timeout_intrinsic(command: String, timeout_ms: Int) -> Result[ProcOutput, ProcError] effects { proc, env }"
     },
     {
@@ -7078,6 +7083,11 @@
       "module": "std.proc",
       "kind": "fn",
       "signature": "aic_proc_spawn_intrinsic(command: String) -> Result[Int, ProcError] effects { proc, env }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "aic_proc_spawn_program_intrinsic(words: Vec[String], options: RunOptions, reads_input: Bool) -> Result[Int, ProcError] effects { proc, env }"
     },
     {
       "module": "std.proc",
@@ -7118,7 +7128,23 @@
     {
       "module": "std.proc",
       "kind": "fn",
+      "signature": "pipe_programs(stages: Vec[Vec[String]]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
       "signature": "proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError]"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "proc_no_options() -> RunOptions",
+      "visibility": "pub(crate)"
     },
     {
       "module": "std.proc",
@@ -7143,12 +7169,28 @@
     {
       "module": "std.proc",
       "kind": "fn",
+      "signature": "proc_spawn_words(words: Vec[String], options: RunOptions, reads_input: Bool) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }",
+      "visibility": "pub(crate)"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
       "signature": "proc_zero_u32() -> UInt32"
     },
     {
       "module": "std.proc",
       "kind": "fn",
       "signature": "run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "run_program(program: String, args: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "run_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
@@ -7164,6 +7206,16 @@
       "module": "std.proc",
       "kind": "fn",
       "signature": "spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "spawn_program(program: String, args: Vec[String]) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }"
+    },
+    {
+      "module": "std.proc",
+      "kind": "fn",
+      "signature": "spawn_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }"
     },
     {
       "module": "std.proc",
