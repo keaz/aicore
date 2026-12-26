@@ -1190,7 +1190,6 @@ These limits belong to the model. No later version is planned to remove them.
 | A copy that nobody meant is no error. It costs time and memory when the value changes later. | `aic check --report-shares`, and [`#[no_share]`](#no_share) where a copy would be too slow. |
 | A closure or `dyn` value stays until the end of its scope, also after its last use. | Put it into a block of its own. |
 | A program cannot use a socket, file or process that it inherits from the process that started it: no function makes a handle out of a number. | Open the resource in the program, for example connect to an address that the other process passes on. |
-| A folder `std` in the project counts as a part of the standard library, so its modules can make handles. | Use such a folder only to replace or test a module of `std`. |
 | The compiler does not see what C code does. | A function called through `extern "C"` must not free its arguments or keep them. `--asan` finds many mistakes. |
 | Freed memory goes back to the allocator of the system, which can keep some of it. The process can then look larger than its values. | Compare `peak_bytes` of a run with `AIC_LEAK_STATS=1`, and not the size of the process. |
 

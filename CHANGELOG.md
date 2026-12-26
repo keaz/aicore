@@ -46,7 +46,7 @@ The first release. The language and the standard library can still change, and a
 
 **Security**
 
-- The sandbox of `aic run` is no protection against hostile code. Its checks are inside the program, and a folder `std/` in a project can get around them. The [page about the sandbox](docs/security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) says what it does not stop.
+- The sandbox of `aic run` is no protection against hostile code. Its checks are inside the program. The [page about the sandbox](docs/security-ops/sandbox-operations.md#what-the-sandbox-does-not-stop) says what it does not stop.
 - Only the newest version gets corrections ([support policy](docs/release/lts-policy.md)).
 
 ### Changes that break older programs
