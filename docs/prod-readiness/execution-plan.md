@@ -210,7 +210,7 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.5 | Per-code `aic explain` text | [#467] | S | – |
 | 2.6 | Std essentials: CSPRNG, CLI arguments, assertions | [#498] | M | – |
 | 2.7 | Docs match the implementation | [#475] | M | 2.1 to 2.6 |
-| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.23 |
+| 2.8 | First tagged release | [#476] | M | Wave 1, 2.7, 2.9 to 2.34 |
 | 2.9 | A function says what it changes | [#549] | M | 5.8, 5.9 |
 | 2.10 | An ignored result is an error | [#550] | S | – |
 | 2.11 | Contracts and tests that say nothing are reported | [#551] | S | – |
@@ -226,6 +226,17 @@ Goal: agents fix most errors in one iteration, and a tagged release exists.
 | 2.21 | A user can verify a download | [#561] | M | – |
 | 2.22 | Compile only the functions that a program can reach | [#562] | M | – |
 | 2.23 | The way to a self-hosted compiler, and true documents about it | [#563] | S | – |
+| 2.24 | Cost model, and reports that agree with the generated code | [#576] | M | – |
+| 2.25 | The cost of a function with the functions that it calls | [#577] | L | 2.24 |
+| 2.26 | Ownership report for agents, with a version | [#578] | M | 2.25 |
+| 2.27 | `#[no_alloc]`, then `#[no_copy]` and `#[no_rc]` | [#579] | L | 2.25 |
+| 2.28 | Compare the ownership of two versions. Part (a): `aic diff --semantic` shows new takes and shares | [#580] | S + L | (a): –; rest: 2.26 |
+| 2.29 | Count allocations, copies and references in special builds | [#581] | L | 2.24 |
+| 2.30 | CI reports a program that got more expensive | [#582] | M | 2.28, 2.29 |
+| 2.31 | `#[allocation_limit(N)]` | [#583] | L | 2.27, 2.29 |
+| 2.32 | Ownership evidence in `context`, `query` and hover, and weakened attributes | [#584] | M | 2.26 to 2.28 |
+| 2.33 | Measure the remaining memory optimizations, decide MEM-T12 | [#585] | M | 2.29, 2.30 |
+| 2.34 | Text that grows in a loop has a linear cost (first part of #571) | [#571] | S | – |
 
 Notes:
 
@@ -256,6 +267,14 @@ Notes:
 - **2.11** Part (a) of [proposal 3](agent-features-proposal.md#3-contracts-are-tried-without-a-test-and-weak-ones-show-it). A clause that is true for each result, a test without a check, a check of constants and a check of a value with itself are reported. Today such a clause gets the note "discharged at compile time". Part (b), the made-up values, comes after the release.
 - **2.12** [Proposal 6](agent-features-proposal.md#6-a-wrong-name-or-a-foreign-form-gets-the-right-answer). The compiler looks into all of `std` before it compares letters. Each fix has a confidence, and `aic diag apply-fixes` applies only certain ones: today it writes `insert(..)` for `assert(..)` and `n ==0= 1` for `n === 1`. Foreign forms stay errors, with the AICore form as the hint.
 - **2.13 to 2.16** Added on 2026-12-26 by a decision of the user: the language contains only language features. The rule is in `AGENTS.md`, and [the capability boundary](service-and-p2p-capability-boundary.md#the-rule) says what may be in `std`. They remove attributes, a command and modules, so they come before the first release. Where the packages live is to be decided before 2.14.
+- **2.24 to 2.34** Added on 2026-12-26 by a decision of the user: the cost contracts and ownership reports of [#575] come before the first release. The text of the epic says that it adds no new condition for the release; this decision replaces that sentence. For all of them:
+  - *Order:* 2.24, 2.28 (a) and 2.34 can start at once. After 2.24 come 2.25 and 2.29 in parallel, after 2.25 come 2.26 and 2.27, then the rest of 2.28, then 2.30, 2.31 and 2.32 in parallel. 2.33 is the last one. The longest chain is 2.24, 2.25, 2.26, 2.28, 2.30, 2.33.
+  - *With 2.22:* it changes which functions the compiler writes. 2.24 compares with the generated code after 2.22, so it merges after it.
+  - *With Wave 6:* the speed test of 6.1 does not exist yet. 2.30 compares counted operations and uses `make memory-speed` for time. It takes over the speed test when 6.1 is done.
+- **2.27** Two rules to settle before the code, see the comment on [#579]: what a panic does is not counted, and the reference says which kind of build the check judges, because the functions of a library own all their parameters. `#[no_alloc]` is the first of the three.
+- **2.31** An honest answer for a loop without a known end is an error that says "not proved". If the numbers of 2.29 show that almost no real function gets a bound, report that to the user before the code is finished.
+- **2.33** This item only measures and decides. An optimization that it recommends gets an issue of its own in Wave 6.
+- **2.34** `t = t + x` copies the whole text at each step: 200,000 steps need 4.1 billion instructions and 400,000 steps 15.7 billion. When `t` has one owner and the old value is not read again, the text grows in place, as `vec.push` does. The rest of [#571] stays 6.8.
 
 2.1, 2.2, 2.3, 2.5 and 2.6 can run in parallel. Then 2.4, then 2.7. 2.9 to 2.12 can run in parallel after the items they need. 2.8 is the last one.
 
@@ -768,7 +787,7 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 | 6.5 | An enum is as large as its largest variant | [#568] | L | 6.1 |
 | 6.6 | A constant as a pattern | [#569] | S | – |
 | 6.7 | JSON errors name the field, other names for fields | [#570] | M | – |
-| 6.8 | Faster sort, JSON and strings | [#571] | M | 6.1 to 6.3 |
+| 6.8 | Faster sort, JSON and strings (growing text is 2.34) | [#571] | M | 6.1 to 6.3 |
 | 6.9 | Real documentation for `std`, two functions for editors | [#572] | L | 2.14 to 2.16, 2.19 |
 | 6.10 | A policy for language versions | [#573] | M | – |
 | 6.11 | Reuse the results of the last build | [#574] | L | 2.17, 2.22 |
@@ -805,7 +824,10 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1376` | attributes that would do nothing (no issue) |
 | `E1377` | a struct literal without parentheses before a block (no issue) |
 | `E1378`-`E1380` | [#549] (2.9): a function changes a value of its caller |
-| `E1381`-`E1399` | unassigned |
+| `E1381` | code with too many levels (no issue) |
+| `E1382`-`E1386` | [#579] (2.27): `#[no_alloc]`, `#[no_copy]` and `#[no_rc]` |
+| `E1387`-`E1389` | [#583] (2.31): `#[allocation_limit(N)]` |
+| `E1390`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |
 | `E2016`-`E2020` | [#492] effect polymorphism (5.6) |
@@ -943,3 +965,14 @@ The roadmap's exit criteria and the waves that meet them:
 [#572]: https://github.com/keaz/aicore/issues/572
 [#573]: https://github.com/keaz/aicore/issues/573
 [#574]: https://github.com/keaz/aicore/issues/574
+[#575]: https://github.com/keaz/aicore/issues/575
+[#576]: https://github.com/keaz/aicore/issues/576
+[#577]: https://github.com/keaz/aicore/issues/577
+[#578]: https://github.com/keaz/aicore/issues/578
+[#579]: https://github.com/keaz/aicore/issues/579
+[#580]: https://github.com/keaz/aicore/issues/580
+[#581]: https://github.com/keaz/aicore/issues/581
+[#582]: https://github.com/keaz/aicore/issues/582
+[#583]: https://github.com/keaz/aicore/issues/583
+[#584]: https://github.com/keaz/aicore/issues/584
+[#585]: https://github.com/keaz/aicore/issues/585
