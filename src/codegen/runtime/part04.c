@@ -6624,6 +6624,32 @@ static int64_t aic_rt_tls_peer_name_copy(X509_NAME* name, char** out_ptr, int64_
     }
     return 0;
 }
+
+/* The last common name of a subject. The text of the whole subject is not good enough for
+ * this: any part of it can contain `/CN=`. */
+static int64_t aic_rt_tls_peer_cn_copy(const X509_NAME* name, char** out_ptr, int64_t* out_len) {
+    int last = -1;
+    int next = -1;
+    while ((next = X509_NAME_get_index_by_NID(name, NID_commonName, last)) >= 0) {
+        last = next;
+    }
+    if (last < 0) {
+        return 5;
+    }
+    unsigned char* text = NULL;
+    int len = ASN1_STRING_to_UTF8(
+        &text, X509_NAME_ENTRY_get_data(X509_NAME_get_entry(name, last)));
+    if (len < 0) {
+        return 5;
+    }
+    if (len == 0 || memchr(text, 0, (size_t)len) != NULL) {
+        OPENSSL_free(text);
+        return 5;
+    }
+    aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes((char*)text, (size_t)len), (size_t)len);
+    OPENSSL_free(text);
+    return 0;
+}
 #endif
 
 int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
@@ -6647,6 +6673,32 @@ int64_t aic_rt_tls_peer_subject(int64_t tls_handle, char** out_ptr, int64_t* out
         return 6;
     }
     int64_t rc = aic_rt_tls_peer_name_copy(X509_get_subject_name(cert), out_ptr, out_len);
+    X509_free(cert);
+    return rc;
+#endif
+}
+
+int64_t aic_rt_tls_peer_cn(int64_t tls_handle, char** out_ptr, int64_t* out_len) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    AIC_RT_SANDBOX_BLOCK_NET("tls_peer_cn", 2);
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    AIC_RT_USE_TLS(slot, tls_handle);
+    if (slot == NULL) {
+        return aic_rt_tls_handle_error(tls_handle);
+    }
+#if !AIC_RT_TLS_OPENSSL
+    return 5;
+#else
+    X509* cert = aic_rt_tls_peer_certificate(slot);
+    if (cert == NULL) {
+        return 6;
+    }
+    int64_t rc = aic_rt_tls_peer_cn_copy(X509_get_subject_name(cert), out_ptr, out_len);
     X509_free(cert);
     return rc;
 #endif

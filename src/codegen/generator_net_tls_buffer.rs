@@ -526,6 +526,7 @@ impl<'a> Generator<'a> {
             "aic_tls_async_pressure_intrinsic" => "tls_async_runtime_pressure",
             "aic_tls_close_intrinsic" => "tls_close",
             "aic_tls_peer_subject_intrinsic" => "tls_peer_subject",
+            "aic_tls_peer_cn_intrinsic" => "tls_peer_cn",
             "aic_tls_peer_issuer_intrinsic" => "tls_peer_issuer",
             "aic_tls_peer_fingerprint_sha256_intrinsic" => "tls_peer_fingerprint_sha256",
             "aic_tls_peer_san_entries_intrinsic" => "tls_peer_san_entries",
@@ -683,6 +684,9 @@ impl<'a> Generator<'a> {
                 if self.sig_matches_shape(name, &["Int"], "Result[String, TlsError]") =>
             {
                 Some(self.gen_tls_peer_subject_call(name, args, span, fctx))
+            }
+            "tls_peer_cn" if self.sig_matches_shape(name, &["Int"], "Result[String, TlsError]") => {
+                Some(self.gen_tls_peer_cn_call(name, args, span, fctx))
             }
             "tls_peer_issuer"
                 if self.sig_matches_shape(name, &["Int"], "Result[String, TlsError]") =>
@@ -1863,6 +1867,23 @@ impl<'a> Generator<'a> {
             args,
             "aic_rt_tls_peer_subject",
             "aic_tls_peer_subject_intrinsic",
+            span,
+            fctx,
+        )
+    }
+
+    pub(super) fn gen_tls_peer_cn_call(
+        &mut self,
+        name: &str,
+        args: &[ir::Expr],
+        span: crate::span::Span,
+        fctx: &mut FnCtx,
+    ) -> Option<Value> {
+        self.gen_tls_peer_string_call(
+            name,
+            args,
+            "aic_rt_tls_peer_cn",
+            "aic_tls_peer_cn_intrinsic",
             span,
             fctx,
         )

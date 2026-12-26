@@ -886,7 +886,7 @@ Notes:
 - `tls_recv_exact*` and `byte_stream_recv_exact*` are deadline-based exact byte readers.
 - `tls_recv_framed*` and `byte_stream_recv_framed*` decode a 4-byte big-endian length prefix and enforce frame-size bounds.
 - `tls_version_code` reports bounded negotiated protocol codes (`12` or `13`) and `tls_version` remains the compatibility enum wrapper (`Tls12` or `Tls13`).
-- `tls_peer_cn` extracts the peer certificate common name from the subject string.
+- `tls_peer_cn` gives the last common name (CN) in the subject of the certificate. It is `ProtocolError` when there is none. It does not check the other side: `tls_connect` compares the name of the host with the certificate.
 - Canonical deterministic Postgres-style secure client replay: `examples/io/postgres_tls_scram_reference.aic`.
 - Replay contract: `docs/security-ops/postgres-tls-scram-replay.v1.json`.
 - A program that opens TLS connections needs OpenSSL when `aic` compiles it, and without it `aic build` stops with `E5040`. See [OpenSSL versions](std-api/tls.md#openssl).

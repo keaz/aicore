@@ -1242,6 +1242,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_tls_peer_cn_intrinsic",
+        runtime_symbol: "aic_rt_tls_peer_cn",
+        signatures: &[IntrinsicSignatureShape {
+            params: &["Int"],
+            ret: "Result[String, TlsError]",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_tls_peer_issuer_intrinsic",
         runtime_symbol: "aic_rt_tls_peer_issuer",
         signatures: &[IntrinsicSignatureShape {

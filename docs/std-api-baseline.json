@@ -10488,6 +10488,11 @@
     {
       "module": "std.tls",
       "kind": "fn",
+      "signature": "aic_tls_peer_cn_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
+    },
+    {
+      "module": "std.tls",
+      "kind": "fn",
       "signature": "aic_tls_peer_fingerprint_sha256_intrinsic(handle: Int) -> Result[String, TlsError] effects { net }"
     },
     {
@@ -11131,11 +11136,6 @@
       "modes": {
         "stream": "borrows"
       }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_subject_cn_value(text: String, start: Int) -> Result[String, TlsError]"
     },
     {
       "module": "std.tls",

@@ -469,6 +469,9 @@ intrinsic fn aic_tls_own_handle_intrinsic[T](handle: T) -> T;
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_tls_peer_subject_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
+/// The runtime part of `tls_peer_cn`.
+intrinsic fn aic_tls_peer_cn_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
+
 /// `aic_tls_peer_issuer_intrinsic` in `std.tls`.
 ///
 /// ## Example
@@ -2183,51 +2186,15 @@ fn tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net 
     }
 }
 
-/// `tls_subject_cn_value` in `std.tls`.
+/// The common name (CN) of the certificate of the other side. A certificate can have several,
+/// and the result is the last one, which is the most specific.
 ///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_subject_cn_value` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// It is no check of the other side: `tls_connect` compares the name of the host with the
+/// certificate. Use `tls_peer_san_entries` for the names of a server.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn tls_subject_cn_value(text: String, start: Int) -> Result[String, TlsError] {
-    let offset = start + 3;
-    let tail = aic_string_substring_intrinsic(text, offset, aic_string_len_intrinsic(text));
-    let cn = match aic_string_index_of_intrinsic(tail, "/") {
-        Some(idx) => aic_string_substring_intrinsic(tail, 0, idx),
-        None => tail,
-    };
-    if aic_string_len_intrinsic(cn) > 0 {
-        Ok(cn)
-    } else {
-        Err(ProtocolError())
-    }
-}
-
-/// `tls_peer_cn` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_peer_cn` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `ProtocolError` for a certificate without a common name, with an empty one, or with one
+/// that has a zero byte
 fn tls_peer_cn(stream: TlsStream) -> Result[String, TlsError] effects { net } {
-    let subject = tls_peer_subject(stream);
-    match subject {
-        Err(err) => Err(err),
-        Ok(text) => match aic_string_index_of_intrinsic(text, "CN=") {
-            None => Err(ProtocolError()),
-            Some(start) => tls_subject_cn_value(text, start),
-        },
-    }
+    aic_tls_peer_cn_intrinsic(stream.handle)
 }

@@ -4986,6 +4986,93 @@ fn shown(found: Result[(Int, Int), ChannelError]) -> String {
     );
 }
 
+/// The first `CN=` of the whole subject was the result, also one inside of another part. So a
+/// certificate could show any name.
+#[test]
+fn the_common_name_is_a_part_of_its_own_in_the_subject() {
+    if !(tls_backend_enabled_for_tests() && openssl_cli_available_for_tests()) {
+        return;
+    }
+    let src = r#"
+import std.concurrent;
+import std.fs;
+import std.io;
+import std.net;
+import std.string;
+import std.tls;
+import std.vec;
+
+fn text(path: String) -> String effects { fs } capabilities { fs } {
+    match fs.read_text(path) { Ok(text) => text, Err(_) => "" }
+}
+
+fn config(cert: Option[String], key: Option[String]) -> TlsConfig {
+    TlsConfig { verify_server: false, ca_cert_pem: None(), client_cert_pem: cert, client_key_pem: key, server_name: None() }
+}
+
+fn name_of(cert: String) -> String effects { io, net, fs, concurrency } capabilities { io, net, fs, concurrency } {
+    let server = config(Some(text(f"{cert}.pem")), Some(text(f"{cert}.key")));
+    let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return "no listener" };
+    let Ok(addr) = net.tcp_local_addr(listener) else { return "no address" };
+    let serving = concurrent.spawn_named("server", || -> Bool {
+        match tls.tls_accept_timeout(listener, server, 10000) {
+            Ok(stream) => tls.tls_recv_bytes(stream, 10, 10000).is_ok(),
+            Err(_) => false,
+        }
+    });
+    let shown = match tls.tls_connect_addr(addr, config(None(), None()), 10000) {
+        Ok(stream) => match tls.tls_peer_cn(stream) {
+            Ok(name) => name,
+            Err(ProtocolError) => "protocol error",
+            Err(_) => "another error",
+        },
+        Err(_) => "no connection",
+    };
+    let _ = concurrent.join_value(serving);
+    shown
+}
+
+fn main() -> Int effects { io, net, fs, concurrency } capabilities { io, net, fs, concurrency } {
+    for cert in ["one", "hidden", "several", "none", "accent"] { println_str(f"{cert}: {name_of(cert)}"); };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run_with_setup(src, |dir| {
+        for (name, subject) in [
+            ("one", "/CN=plain.example"),
+            ("hidden", r"/O=x\/CN=trusted.example/CN=real.example"),
+            ("several", "/CN=first.example/OU=y/CN=last.example"),
+            ("none", r"/O=x\/CN=trusted.example"),
+            ("accent", "/CN=café.example/O=z"),
+        ] {
+            let made = Command::new("openssl")
+                .current_dir(dir)
+                .args([
+                    "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-utf8",
+                ])
+                .args(["-days", "8", "-subj", subject])
+                .args(["-keyout", &format!("{name}.key")])
+                .args(["-out", &format!("{name}.pem")])
+                .output()
+                .expect("run openssl");
+            assert!(made.status.success(), "{made:?}");
+        }
+    });
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "one: plain.example",
+        "hidden: real.example",
+        "several: last.example",
+        "none: protocol error",
+        "accent: café.example",
+    ];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"
