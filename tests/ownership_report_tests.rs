@@ -483,5 +483,5 @@ fn a_check_without_the_report_stays_as_it_was() {
     let shares: Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(shares["phase"], "check");
     assert!(shares.get("programs").is_none());
-    assert_eq!(shares["shares"].as_array().map(Vec::len), Some(2));
+    assert_eq!(shares["shares"].as_array().map(Vec::len), Some(3));
 }

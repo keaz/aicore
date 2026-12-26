@@ -245,6 +245,8 @@ const ELEMENT: &str = "[]";
 /// The step from the iterator of a loop to its current item. The number of the
 /// loop follows.
 const LOOP_ITEM: &str = "[item ";
+/// The step from the iterator of a loop to the items that are left. Each turn reads it.
+const NEXT: &str = "[next]";
 /// The step from a value to one that it only leads to, as an `Arc` does.
 const SHARED_VALUE: &str = "[shared]";
 
@@ -1646,7 +1648,7 @@ impl<'l> Lowering<'l> {
         let Some(iterator) = iterator else {
             return Value::owned();
         };
-        self.read(&iterator.child("[next]"), expr.span, out);
+        self.read(&iterator.child(NEXT), expr.span, out);
         if self.locals[iterator.root]
             .vec_loop
             .is_some_and(|vec_loop| vec_loop.hands_over)
@@ -3105,9 +3107,14 @@ impl Liveness<'_, '_> {
             self.owners.branches.extend(&keep.branches);
         }
         if self.record && keep.refused == Some(ShareReason::Element) {
+            let mut kept = BTreeSet::new();
             for place in &keep.places {
-                self.lowering.collect_loops(place, &mut self.kept_items);
+                self.lowering.collect_loops(place, &mut kept);
             }
+            // An item that leaves together with the loop is no reason to move all the
+            // items before it, too.
+            kept.retain(|root| live.contains_key(&(Place::root(*root).child(NEXT), None)));
+            self.kept_items.extend(kept);
         }
         if share.is_none() {
             // The value moves away from the bindings that borrow it.

@@ -486,6 +486,57 @@ fn main() -> Int { total([User { name: f"user {1}", tags: [f"tag {1}"] }]) }
     );
 }
 
+/// The code of a program that passes `aic check`.
+fn emit_checked(src: &str) -> String {
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("main.aic");
+    fs::write(&file, src).expect("write source");
+    let front = run_frontend(&file).expect("frontend");
+    let errors = &front.diagnostics;
+    assert!(!has_errors(errors), "diagnostics={errors:#?}");
+    let output = emit_llvm(&front.lowered(), "main.aic").expect("llvm");
+    output.llvm_ir
+}
+
+#[test]
+fn a_for_loop_that_only_leaves_with_an_item_moves_no_other_item() {
+    let src = r#"
+import std.vec;
+
+struct User { name: String, tags: Vec[String] }
+
+fn returned(users: Vec[User], name: String) -> Option[User] {
+    for user in users { if user.name == name { return Some(user); }; };
+    None()
+}
+
+fn broken(users: Vec[User], name: String) -> User {
+    let mut found = User { name: "none", tags: [] };
+    for user in users { if user.name == name { found = user; break; }; };
+    found
+}
+
+fn goes_on(users: Vec[User], name: String) -> Vec[User] {
+    let mut found: Vec[User] = [];
+    for user in users { if user.name == name { found = found.push(user); }; };
+    found
+}
+
+fn users() -> Vec[User] { [User { name: f"user {1}", tags: [] }] }
+
+fn main() -> Int {
+    let one = returned(users(), "a").is_some();
+    broken(users(), "a").tags.len + goes_on(users(), "a").len + if one { 1 } else { 0 }
+}
+"#;
+    let llvm = emit_checked(src);
+    for (name, moves) in [("returned", false), ("broken", false), ("goes_on", true)] {
+        let block = find_define_block(&llvm, &format!("@aic_{name}("));
+        // The iterator hands the items out one after the other.
+        assert_eq!(block.contains("next_SUser"), moves, "{name}:\n{block}");
+    }
+}
+
 #[test]
 fn sums_over_lists_and_trees_of_boxes_do_not_count() {
     let src = r#"

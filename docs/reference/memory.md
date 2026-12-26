@@ -365,7 +365,7 @@ A name that borrows costs nothing: no count changes when it gets the value or wh
   - a value around the place has a `drop` method, which needs all of its parts
 - **A longer text from the old one.** `t = t + x;` and `t += x;` write behind the old bytes, see [Value semantics of collections](#value-semantics-of-collections).
 - **A `match`** takes the payload out of a value that nothing reads later.
-- **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A body that changes the vector it goes through still sees the items that were there at the start.
+- **A `for` loop over a `Vec`** reads the items where they are. When the body keeps an item, the loop hands it over if the vector ends with the loop, and shares it otherwise. A loop that ends with the item that it keeps, as in `return Some(item);` or `found = item; break;`, still reads all the others where they are. A body that changes the vector it goes through still sees the items that were there at the start.
 - **A closure** borrows what it captures when it is only called, or passed to a function that only calls it. A closure that is stored, returned or passed on owns its captures.
 
 None of this changes what a program computes. It can show in one place: a closure or `dyn` value can hold something with a `drop` method. When a name only borrows such a value, the `drop` runs when the owner goes away. With `let d = holder.item; ... holder = other;` that is at the assignment if `d` is not used after it, and at the end of the scope of `d` otherwise.
@@ -430,6 +430,7 @@ fn append(lines: Vec[String], line: String) -> Int {
 
 - Only the body of the function is checked, not the functions it calls.
 - The check uses the same analysis as `--report-shares`. What the compiler cannot decide counts as a share.
+- An item that leaves its `for` loop, as in `return Some(item);`, gets a second owner, in the same way as `return Some(items[i]);`. To move it, take it out of the vector: `let (found, rest) = vec.take_at(items, i);`.
 - On anything else than a function with a body the attribute is `E1373`.
 
 ### `#[no_alloc]`

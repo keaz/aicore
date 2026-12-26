@@ -2995,6 +2995,153 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 
 #[test]
+fn a_for_loop_leaves_with_its_item() {
+    assert_users_output(
+        r#"
+fn users() -> Vec[User] { [user(1), user(2), user(3)] }
+
+fn returned(users: Vec[User], name: String) -> Option[User] {
+    for u in users { if u.name == name { return Some(u); }; };
+    None()
+}
+
+fn broken(users: Vec[User], name: String) -> User {
+    let mut found = user(0);
+    for u in users { if u.name == name { found = u; break; }; };
+    found
+}
+
+fn part(users: Vec[User], name: String) -> String {
+    for u in users { if u.name == name { return u.tags[1]; }; };
+    "none"
+}
+
+fn from_inside(rows: Vec[Vec[User]], name: String) -> Option[User] {
+    'rows: for row in rows {
+        for u in row {
+            if u.name == "user2" { continue 'rows; };
+            if u.name == name { return Some(u); };
+        };
+    };
+    None()
+}
+
+// Keeps every item, and leaves with one of them.
+fn some_kept(users: Vec[User], name: String) -> Vec[User] {
+    let mut out: Vec[User] = [];
+    for u in users {
+        if u.name == name { return out.push(u); };
+        out = out.push(u);
+    };
+    out
+}
+
+fn changed(users: Vec[User], name: String) -> User {
+    for u in users {
+        if u.name == name {
+            let mut own = u;
+            own.tags = own.tags.push("new");
+            return own;
+        };
+    };
+    user(0)
+}
+
+// The loop goes through the items that were there when it started.
+fn refilled(name: String) -> User {
+    let mut all = users();
+    let mut found = user(0);
+    for u in all {
+        all = [];
+        if u.name == name { found = u; break; };
+        all = all.push(u);
+    };
+    all.push(found)[0]
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let kept = users();
+    match returned(kept, "user2") { Some(u) => show(u.tags), None => println_str("none") };
+    match returned(users(), "user3") { Some(u) => show(u.tags), None => println_str("none") };
+    println_str(f"{returned(users(), \"user9\").is_none()}");
+    println_str(f"{broken(kept, \"user1\").name} {broken(users(), \"user9\").name}");
+    println_str(f"{part(kept, \"user3\")} {part(users(), \"user9\")}");
+    let rows = [[user(1), user(2), user(3)], [user(4), user(5)]];
+    println_str(f"{from_inside(rows, \"user3\").is_none()} {from_inside(rows, \"user5\").is_some()}");
+    println_str(f"{some_kept(users(), \"user2\").len} {some_kept(kept, \"user9\").len}");
+    show(changed(kept, "user2").tags);
+    show(changed(users(), "user2").tags);
+    show(kept[1].tags);
+    println_str(refilled("user2").name);
+    0
+}
+"#,
+        &[
+            "a2;b2;",
+            "a3;b3;",
+            "true",
+            "user1 user0",
+            "b3 none",
+            "true true",
+            "2 3",
+            "a2;b2;new;",
+            "a2;b2;new;",
+            "a2;b2;",
+            "user2",
+        ],
+    );
+}
+
+#[test]
+fn a_for_loop_that_leaves_with_its_item_ends_the_others_after_it() {
+    assert_drop_order(
+        r#"
+// What a closure holds ends with the last owner of the closure.
+struct Named { name: String, call: Fn() -> Int effects { io } }
+
+fn named(name: String) -> Named effects { io } capabilities { io } {
+    let noisy = make(name);
+    Named { name: name, call: || noisy.name.len() }
+}
+
+fn all() -> Vec[Named] effects { io } capabilities { io } {
+    [named("one"), named("two"), named("three")]
+}
+
+fn returned(items: Vec[Named], name: String) -> Option[Named] effects { io } capabilities { io } {
+    for item in items { if item.name == name { return Some(item); }; };
+    None()
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let found = returned(all(), "two");
+    println_str("returned");
+    let mut last = named("none");
+    for item in all() {
+        println_str(f"see {item.name}");
+        if item.name == "two" { last = item; break; };
+    };
+    println_str(f"end {last.name}");
+    if found.is_some() { 0 } else { 1 }
+}
+"#,
+        &[
+            "drop one",
+            "drop three",
+            "returned",
+            "see one",
+            "see two",
+            "drop none",
+            "drop one",
+            "drop three",
+            "end two",
+            "drop two",
+            "drop two",
+        ],
+    );
+}
+
+#[test]
 fn a_for_loop_sees_the_items_that_were_there_when_it_started() {
     assert_users_output(
         r#"

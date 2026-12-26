@@ -67,6 +67,7 @@ There is no release before this one. "Older" means a program for a compiler that
 | A type of a function names its effects: `Fn(Int) -> Int` takes no function with effects (`E2016`). | `Fn(Int) -> Int effects { io }`, or an [effect variable](docs/reference/effects.md#effect-variables) |
 | An `extern` function names its effects, also when it has none (`E2010`). | Add `effects { }` or the effects. |
 | The `drop` method of a value counts as a call where the value ends, so its effects belong to that function. | [Effects of `drop` methods](docs/reference/effects.md#effects-of-drop-methods) |
+| A `for` loop that ends with the item that it keeps, as in `return Some(item);`, gives this item a second owner and reads all others where they are. In a function marked `#[no_share]` this is `E1372`, as it was for `return Some(items[i]);`. | Take the item out with `vec.take_at`, or remove the attribute. |
 | An attribute that does nothing is an error (`E1376`). This includes the attributes of the former web framework, such as `get` and `validate`. | [Attributes of a web framework](docs/security-ops/migration.md#attributes-of-a-web-framework) |
 | Private functions, types and fields of another module are out of reach (`E2102`). Only `std` can make handles. | Make them `pub`, or use a function of the module. |
 

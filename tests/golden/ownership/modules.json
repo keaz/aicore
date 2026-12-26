@@ -76,16 +76,10 @@
             }
           ],
           "possible": [
-            "allocate",
-            "reallocate",
-            "copy",
-            "detach",
-            "retain",
             "release",
-            "free",
-            "check_unique"
+            "free"
           ],
-          "share_count": 0,
+          "share_count": 1,
           "unknown": []
         },
         {
@@ -106,16 +100,11 @@
             }
           ],
           "possible": [
-            "allocate",
-            "reallocate",
-            "copy",
-            "detach",
             "retain",
             "release",
-            "free",
-            "check_unique"
+            "free"
           ],
-          "share_count": 0,
+          "share_count": 1,
           "unknown": []
         },
         {
@@ -124,20 +113,15 @@
           "line": 31,
           "parameters": [
             {
-              "mode": "takes",
+              "mode": "borrows",
               "name": "names",
               "value": "data"
             }
           ],
           "possible": [
-            "allocate",
-            "reallocate",
-            "copy",
-            "detach",
             "retain",
             "release",
-            "free",
-            "check_unique"
+            "free"
           ],
           "share_count": 0,
           "unknown": []
@@ -148,20 +132,14 @@
           "line": 33,
           "parameters": [
             {
-              "mode": "takes",
+              "mode": "borrows",
               "name": "numbers",
               "value": "data"
             }
           ],
           "possible": [
-            "allocate",
-            "reallocate",
-            "copy",
-            "detach",
-            "retain",
             "release",
-            "free",
-            "check_unique"
+            "free"
           ],
           "share_count": 0,
           "unknown": []

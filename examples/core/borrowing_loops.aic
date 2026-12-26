@@ -46,6 +46,17 @@ fn names_of(users: Vec[User]) -> Vec[String] {
     names
 }
 
+// The loop reads the users before the right one where they are. Only the user
+// that leaves the loop gets a second owner.
+fn find(users: Vec[User], name: String) -> Option[User] {
+    for user in users {
+        if user.name == name {
+            return Some(user);
+        };
+    };
+    None
+}
+
 // Both fields move out of `user`, so `vec.push` changes the vector in place.
 fn add_tag(user: User, tag: String) -> User {
     User {name: user.name, tags: vec.push(user.tags, tag)}
@@ -84,6 +95,11 @@ fn main() -> Int effects { io } capabilities { io } {
         tagged = add_tag(tagged, f"extra {i}");
     };
     println_str(f"{tagged.name}: {tagged.tags.len} tags, first {first_tag(tagged)}");
+
+    match find(users, "user 42") {
+        Some(user) => println_str(f"found {user.name}, {first_tag(user)}"),
+        None => println_str("not found"),
+    };
 
     // The closure is only called, so it borrows `label`.
     let label = f"total of {users.len}";
