@@ -853,6 +853,40 @@ sys.exit(0)
     .expect("write ir json compiler");
 }
 
+/// A build prints the path of its program, which has the name of the compiler's role.
+#[cfg(unix)]
+#[test]
+fn selfhost_parity_accepts_a_target_folder_that_is_a_link() {
+    let project = tempdir().expect("tempdir");
+    let elsewhere = tempdir().expect("tempdir");
+    // macOS has a link in the path of the temporary folder.
+    let root = project.path().canonicalize().expect("project path");
+    std::os::unix::fs::symlink(elsewhere.path(), root.join("target")).expect("link target");
+    fs::write(root.join("pass.aic"), "").expect("write source");
+    let case = json!({"name": "a", "path": "pass.aic", "expected": "pass", "actions": ["build"]});
+    let manifest = json!({"schema_version": 1, "name": "link", "cases": [case]});
+    fs::write(root.join("manifest.json"), manifest.to_string()).expect("write manifest");
+    let compiler = "import sys\nprint('built ' + sys.argv[-1])\n";
+    fs::write(root.join("compiler.py"), compiler).expect("write compiler");
+    let path = |name: &str| root.join(name).to_string_lossy().to_string();
+    let compiler = format!("python3 {}", path("compiler.py"));
+    let mut args = Vec::new();
+    for (name, value) in [
+        ("--manifest", path("manifest.json")),
+        ("--root", path("")),
+        ("--reference", compiler.clone()),
+        ("--candidate", compiler),
+        ("--artifact-dir", path("target/parity")),
+        ("--report", path("report.json")),
+    ] {
+        args.push(name.to_string());
+        args.push(value);
+    }
+    let output = run_parity(&args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+}
+
 #[test]
 fn selfhost_parity_manifest_lists_cases() {
     let output = run_parity(&[

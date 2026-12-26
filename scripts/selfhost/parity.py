@@ -361,8 +361,9 @@ def decode_timeout_output(value: str | bytes | None) -> str:
 
 
 def normalize_output(value: str, cwd: Path, artifact_root: Path | None = None) -> str:
-    root = str(cwd.resolve())
-    text = value.replace(root, "$ROOT")
+    text = value
+    # The project path comes last: when `target` is a link, only the full path that
+    # `artifact_root` has finds the artifacts in the text.
     if artifact_root is not None:
         artifact_abs = str(artifact_root.resolve())
         try:
@@ -372,6 +373,7 @@ def normalize_output(value: str, cwd: Path, artifact_root: Path | None = None) -
         for base in {artifact_abs, artifact_rel, str(artifact_root)}:
             text = text.replace(f"{base}/reference/", f"{base}/$ROLE/")
             text = text.replace(f"{base}/candidate/", f"{base}/$ROLE/")
+    text = text.replace(str(cwd.resolve()), "$ROOT")
     return text.replace("\r\n", "\n")
 
 
