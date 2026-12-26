@@ -1,0 +1,41 @@
+name: Repeat Lost Jobs
+
+# GitHub gives up a job that waits too long for a free machine, which happens with macOS.
+# Then the whole run is red, although no test failed. This starts such jobs again. What it
+# leaves for a person is in `reason_to_leave` of the script.
+on:
+  workflow_run:
+    workflows: [CI, Nightly Fuzz, Nightly Speed, Packages, Release]
+    types: [completed]
+  # GitHub does not promise an event for the end of a run that a workflow started again.
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: repeat-lost-jobs
+  cancel-in-progress: false
+
+jobs:
+  repeat:
+    name: Repeat Lost Jobs
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # The script of the default branch. This job may start runs, so it must never run
+      # the code of a pull request.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Start lost jobs again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ci_jobs.py repeat

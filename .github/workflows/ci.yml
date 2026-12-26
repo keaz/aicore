@@ -14,9 +14,11 @@ on:
         type: boolean
         default: false
 
+# A new push stops the older run of a pull request, but never a run of `main`. There the
+# newest push waits for the end of the run, and replaces another push that waits.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
@@ -610,24 +612,16 @@ jobs:
       - selfhost-bootstrap
       - cross-platform-build
       - vscode-extension
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Validate job outcomes
-        run: |
-          set -euo pipefail
-          echo "quality=${{ needs.quality.result }}"
-          echo "tests-linux-full=${{ needs.tests-linux-full.result }}"
-          echo "memory-linux=${{ needs.memory-linux.result }}"
-          echo "execution-matrix=${{ needs.execution-matrix.result }}"
-          echo "execution-levels=${{ needs.execution-levels.result }}"
-          echo "selfhost-bootstrap=${{ needs.selfhost-bootstrap.result }}"
-          echo "cross-platform-build=${{ needs.cross-platform-build.result }}"
-          echo "vscode-extension=${{ needs.vscode-extension.result }}"
+      - name: Checkout
+        uses: actions/checkout@v4
 
-          [[ "${{ needs.quality.result }}" == "success" ]]
-          [[ "${{ needs.tests-linux-full.result }}" == "success" ]]
-          [[ "${{ needs.memory-linux.result }}" == "success" ]]
-          [[ "${{ needs.execution-matrix.result }}" == "success" ]]
-          [[ "${{ needs.execution-levels.result }}" == "success" ]]
-          [[ "${{ needs.selfhost-bootstrap.result }}" == "success" ]]
-          [[ "${{ needs.cross-platform-build.result }}" == "success" ]]
-          [[ "${{ needs.vscode-extension.result }}" == "success" ]]
+      # Green only when each job of `needs` passed.
+      - name: Validate job outcomes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/ci_jobs.py summary

@@ -78,7 +78,7 @@ Only a maintainer who may publish does this. A tag starts the release, and a pub
 
 6. When `release-publish` is green, do the commands of [Check And Install A Download](verify-download.md) with the published files.
 
-When a job fails before `release-publish`, nothing is published. For a failure of GitHub, such as a runner that does not start, repeat only the failed jobs: `gh run rerun <run> --failed`. For a defect, correct it on `main`, and remove the tag before you make it again. When the release is published, do not move its tag. Make a new version.
+When a job fails before `release-publish`, nothing is published. For a failure of GitHub, such as a runner that does not start, repeat only the failed jobs: `gh run rerun <run> --failed`. For a test run by hand, `repeat-lost-jobs.yml` does this by itself; for a tag, a maintainer decides. For a defect, correct it on `main`, and remove the tag before you make it again. When the release is published, do not move its tag. Make a new version.
 
 ## Local Check
 

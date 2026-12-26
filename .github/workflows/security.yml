@@ -11,9 +11,11 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
+# A new push stops the older run of a pull request, but never a run of `main`. There the
+# newest push waits for the end of the run, and replaces another push that waits.
 concurrency:
   group: security-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   audit:

@@ -157,6 +157,7 @@ test-exec:
 
 # A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
 STD_AND_CLI_TESTS := \
+	ci_jobs_tests \
 	cost_calls_tests \
 	cost_contracts_tests \
 	cost_model_tests \

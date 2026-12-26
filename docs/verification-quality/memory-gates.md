@@ -50,7 +50,7 @@ On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are gree
 
 - **A failure starts the row again,** also when a new run stops the run later and GitHub shows it as "cancelled". Save the seed, and add a test for it.
 - **A run that did not end does not count,** and does not start the row again when none of its jobs failed.
-- **Repeat only a job that never started** because GitHub had no free machine: `gh run rerun ID --failed`. A repeated job has the same seeds. A job that started and reached its time limit is a failure.
+- **Repeat only a job that never started** because GitHub had no free machine: `gh run rerun ID --failed`. `repeat-lost-jobs.yml` does it by itself when nothing else failed in the run. A repeated job has the same seeds. A job that started and reached its time limit is a failure.
 - For each run, write down the commit, the first and the last seed, the systems, and the lines of the gates that start with `memory-fuzz:`, `memory-soak:`, `memory-speed:`, `leak-gate:`, `address-sanitizer-gate:` and `thread-sanitizer-gate:`.
 
 ### Full runs on a local machine

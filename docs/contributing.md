@@ -260,7 +260,21 @@ Run the test for some files only with `AIC_DOC_TEST_FILTER=<path substring>`, fo
 - Every job in `ci.yml` (Quality, Linux Full Validation, Linux Memory Gates, Execution Matrix, Cross Platform Build, Self-Host Bootstrap, VS Code Extension Build) is expected to be a required status check for `main`.
 - `packages.yml` builds the newest version of each package in `scripts/ci/packages.txt` with the new compiler, each night and before a release. Its last line names the packages that a change of the compiler breaks. `make packages-check` does the same on your computer. `make ci` does not, because it needs the network.
 - Run CI on a branch before merging with `gh workflow run ci.yml --ref <branch>`, or open a pull request against `main`.
-- Scheduled workflows (`nightly-fuzz.yml`, `nightly-speed.yml`, `packages.yml`, `security.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
+- Scheduled workflows (`nightly-fuzz.yml`, `nightly-speed.yml`, `packages.yml`, `security.yml`, `repeat-lost-jobs.yml`) are disabled by GitHub after 60 days without repository activity. Re-enable them with `gh workflow enable <file>` and confirm the next scheduled run passes.
+
+### When `main` is red
+
+A pull request needs one check, `CI Status Summary`. It is green only when each job that it waits for passed. When it is red, open it: the page of the run and the error lines say for each job which of these cases it is.
+
+| The check says | What it means | What to do |
+|---|---|---|
+| Failed | A test or a tool failed. | Look for the same failure in the newest run of `main`. If it is there, it is not from your change: say so in the pull request, and a maintainer corrects `main` first. If it is not there, it is from your change. |
+| Not tested, because the job never started | GitHub had no free machine. No test failed. | Nothing. `repeat-lost-jobs.yml` starts these jobs again when nothing else failed, until the run has started 5 times. After that, a maintainer runs `gh run rerun <run> --failed`. |
+| Stopped before the end | Somebody or a time limit stopped the job. | For a pull request, a newer push does this, and only the newest run counts. |
+
+A push to `main` never stops a run of `main`. While a run is going on, one push waits, and a newer push replaces it. So on a day with many pushes, not each commit gets its own run, but the newest one always does, and its run tests the commits between too. The reason is the time: a run needs about 35 minutes and several macOS machines, and GitHub gives only a few of them to one account at the same time. To test one commit in between, use `gh workflow run ci.yml --ref <branch>` with a branch on this commit.
+
+A release is stricter. `release.yml` publishes only when each of its jobs passed, and no workflow starts the jobs of a release again. See [Make A Release](release/matrix.md#make-a-release).
 
 ### Windows runtime notes
 
