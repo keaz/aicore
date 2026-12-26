@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::driver::COMPILER_THREAD_STACK_BYTES;
+
 /// As many jobs at the same time as the machine has cores.
 pub fn default_jobs() -> NonZeroUsize {
     std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
@@ -86,7 +88,9 @@ pub(crate) fn run_all<J: Send>(
         };
         let mut threads = Vec::new();
         for _ in 0..at_once.get().min(most) {
-            match std::thread::Builder::new().spawn_scoped(scope, run) {
+            // The work compiles programs, see `COMPILER_THREAD_STACK_BYTES`.
+            let thread = std::thread::Builder::new().stack_size(COMPILER_THREAD_STACK_BYTES);
+            match thread.spawn_scoped(scope, run) {
                 Ok(thread) => threads.push(thread),
                 Err(error) if threads.is_empty() => return Err(error.into()),
                 // The system has no more threads for this process.
@@ -165,6 +169,24 @@ mod tests {
         };
         run_all(0..5, at_once(usize::MAX), 5, work).expect("run");
         assert!((1..=5).contains(&threads.into_inner().expect("threads").len()));
+    }
+
+    /// A job compiles a program, and the compiler needs more than the 2 MiB that a thread
+    /// has by default.
+    #[test]
+    fn a_job_has_the_stack_of_the_compiler() {
+        fn use_stack(levels: usize) -> usize {
+            let block = std::hint::black_box([levels as u8; 1024 * 1024]);
+            match levels {
+                0 => 0,
+                _ => use_stack(levels - 1) + usize::from(block[levels] == levels as u8),
+            }
+        }
+        let work = |levels| {
+            assert_eq!(use_stack(levels), levels);
+            Vec::new()
+        };
+        run_all([16], at_once(1), 1, work).expect("run");
     }
 
     #[test]
