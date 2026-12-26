@@ -249,15 +249,19 @@ jobs:
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make memory-soak
 
+      # Without a result, such as without a baseline, this step fails here.
       - name: Memory speed
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        env:
+          AIC_REQUIRE_SPEED_VERDICT: "1"
         run: make memory-speed
 
       - name: Agent task checks
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make agent-tasks-check
 
-      # The numbers of this machine, to copy into `benchmarks/memory/speed.json`.
+      # The result and the numbers. `memory-speed.py --accept` makes a baseline of
+      # three of them, which a person reviews and commits.
       - name: Upload memory speed
         if: always()
         uses: actions/upload-artifact@v4

@@ -456,6 +456,7 @@ memory-soak-nightly:
 	python3 scripts/ci/memory-soak.py --requests "$(MEMORY_SOAK_REQUESTS)"
 
 memory-speed:
+	python3 scripts/ci/memory_speed_tests.py
 	python3 scripts/ci/memory-speed.py
 
 agent-tasks-check:

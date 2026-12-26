@@ -91,6 +91,11 @@ another example uses.
 line of the output (and of `make ci`) says `NOT RUN`. The Linux workflow installs
 `z3` and sets `AIC_REQUIRE_Z3=1`, which makes a missing `z3` an error.
 
+`make memory-speed` ends with `PASSED`, `FAILED`, `SKIPPED` or `UNMEASURED` and
+the reason. The last two mean that your machine has no baseline or cannot count,
+and are no error. The Linux workflows set `AIC_REQUIRE_SPEED_VERDICT=1`, which
+makes them one. See [Speed gate](verification-quality/memory-gates.md#speed-gate).
+
 `make examples-leak-check` (`scripts/ci/leak-gate.py`) runs every example that
 has a `main` function with `aic run --check-leaks`. It fails when a program
 leaks, releases a block twice or uses a freed block. A new example must close

@@ -568,7 +568,7 @@ fn a_release_runs_the_solver_tests() {
         step.trim_end().to_string()
     };
     assert_eq!(
-        step_with_z3("release.yml", "      # Without z3,"),
+        step_with_z3("release.yml", "      # Without these,"),
         step_with_z3("ci.yml", "      - name: Solver checks")
     );
 }

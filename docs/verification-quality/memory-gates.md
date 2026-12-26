@@ -11,7 +11,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
 | `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
-| `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; anything on a machine without a baseline |
+| `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
@@ -26,16 +26,33 @@ The first six are part of `make ci`.
 | `make memory-fuzz` | 300 programs | 50,000 programs, two parts | 300 in `make ci`, 50,000 each night |
 | `make test-tsan` | no | yes | each night |
 | soak test | 100,000 requests | 1,000,000 requests | 100,000 in `make ci`, 1,000,000 each night |
-| `make memory-speed` | instructions, judged with a baseline | instructions, judged with a baseline | instructions and cycles, judged on a processor with a baseline |
+| `make memory-speed` | instructions; fails without a result | instructions; fails without a result | instructions and cycles, on a processor with a baseline. The machines of GitHub do not count, so the result there is "unmeasured" |
 | `make agent-tasks-check` | yes | no | `make ci` |
 
 - `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
 - GitHub starts the nightly workflow only for the files on `main`. `gh workflow run nightly-fuzz.yml` starts it at once. Each run has new random programs, because the first seed depends on the number of the run.
 - To read the result: `gh run list --workflow nightly-fuzz.yml`, and `gh run view ID --log-failed` for a red one.
 
+### What a full run is
+
+The production gate (3.17 in the [ownership implementation plan](../prod-readiness/ownership-implementation-plan.md#317-mem-t18-production-gate)) needs seven full runs in a row, and at least one of them on GitHub. A full run tests one commit on Linux and on macOS. On each system, all of this is green:
+
+- 50,000 random programs with seeds that no run had before
+- the three example gates and `make test-tsan`
+- the soak test with 1,000,000 requests to each of the two builds, with at most 5% more memory at the end and no open handle or block
+- `make memory-speed` does not fail; on Linux on x86-64 it needs a result
+- the parser fuzz (only on Linux)
+
+On GitHub this is one run of `nightly-fuzz.yml` in which all seven jobs are green. On local machines it is one `GREEN` of `nightly-local.sh` on each system for the same commit.
+
+- **A failure starts the row again,** also when a new run stops the run later and GitHub shows it as "cancelled". Save the seed, and add a test for it.
+- **A run that did not end does not count,** and does not start the row again when none of its jobs failed.
+- **Repeat only a job that never started** because GitHub had no free machine: `gh run rerun ID --failed`. A repeated job has the same seeds. A job that started and reached its time limit is a failure.
+- For each run, write down the commit, the first and the last seed, the systems, and the lines of the gates that start with `memory-fuzz:`, `memory-soak:`, `memory-speed:`, `leak-gate:`, `address-sanitizer-gate:` and `thread-sanitizer-gate:`.
+
 ### Full runs on a local machine
 
-`scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT` does all steps of the nightly workflow in a clean checkout and ends with `GREEN` or `RED`. A full run is one call on Linux and one on macOS, with 50,000 programs each. Take seeds that no run had: the nightly job uses 100,000 times the number of its run, so local runs start at 900,000,000.
+`scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT` does all steps of the nightly workflow in a clean checkout and ends with `GREEN` or `RED`. A full run is one call on Linux and one on macOS, with 50,000 programs each. With fewer programs the last line is `GREEN but no full run`. Take seeds that no run had: the nightly job uses 100,000 times the number of its run, so local runs start at 900,000,000.
 
 ```bash
 scripts/ci/nightly-local.sh main 900150000 50000
@@ -143,7 +160,20 @@ A mistake that needs a rare combination can pass the 200 cases. The first long r
 
 ## Speed gate
 
-`scripts/ci/memory-speed.py` builds the programs in `benchmarks/memory/speed/` with `--release` and compares their instructions and cycles with `benchmarks/memory/speed.json`. More than 20% above the baseline is a failure.
+`scripts/ci/memory-speed.py` builds the programs in `benchmarks/memory/speed/` with `--release` and compares their instructions and cycles with `benchmarks/memory/speed.json`. More than 20% above the baseline is a failure. Each run of a program must also print the text in `outputs` of that file: a program that does something else has no useful count. `make memory-speed` first runs `scripts/ci/memory_speed_tests.py`, the tests of the gate itself.
+
+The last line always has one of four results and the reason:
+
+| Result | Meaning | Exit code | Exit code with `AIC_REQUIRE_SPEED_VERDICT=1` |
+|---|---|---|---|
+| `PASSED` | right outputs, and no loss above 20% | 0 | 0 |
+| `FAILED` | a loss, a wrong output, a program that does not compile or run, a broken baseline, or a number that this machine should have is missing | 1 | 1 |
+| `SKIPPED` | nothing to compare with: another system, or no baseline for this machine | 0 | 1 |
+| `UNMEASURED` | no `valgrind` on Linux, or a virtual machine with macOS that does not count | 0 | 1 |
+
+`ci.yml`, `nightly-fuzz.yml` (on Linux) and `release.yml` set `AIC_REQUIRE_SPEED_VERDICT=1`. On the machine of a developer the gate only informs when it cannot judge.
+
+`target/e8/memory-speed.json` has the same result and reason, the machine, the versions of clang and valgrind, the commit and whether files were changed, the address of the run on GitHub, and the numbers. The numbers are there only when all programs printed what they should.
 
 | Program | Step | What it repeats | Allowed by the step, in million cycles | Now |
 |---|---|---|---|---|
@@ -169,11 +199,18 @@ The steps gave their limits in seconds on one day. The compiler of that day (`3b
 
 Two real losses were tried as well. With the compiler of 3.7, four programs fail, for example `pass_string` with 48% more instructions and 31% more cycles. With a runtime that reads each count with an atomic addition, `change_element` has 1.4% more instructions and 26% more cycles, and fails too.
 
-**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor the gate says that it did not judge anything.
+**The baseline** belongs to one processor and one version of clang. `python3 scripts/ci/memory-speed.py --record` measures it again with 80 runs of each program, and refuses to write a program that misses its limit. Do that when a new clang changes the numbers, or when a slower program is intended; then say why in the commit. On another processor the result is `SKIPPED`.
 
-**Linux.** Linux needs `perf` to count, and most virtual machines do not count at all, also those of GitHub. So the gate uses Cachegrind (`apt-get install valgrind`), which runs each program once and counts its instructions. The number hardly depends on the machine, so all Linux machines with one kind of processor share a baseline: `Linux x86_64` or `Linux aarch64`. It depends on clang and the C library. Cachegrind counts no cycles, so on Linux the gate does not find a step that only takes longer, such as an atomic one. Without `valgrind` the gate says so and judges nothing.
+**Linux.** Linux needs `perf` to count, and most virtual machines do not count at all, also those of GitHub. So the gate uses Cachegrind (`apt-get install valgrind`), which runs each program once and counts its instructions. The number hardly depends on the machine, so all Linux machines with one kind of processor share a baseline: `Linux x86_64` or `Linux aarch64`. It depends on clang and the C library. Cachegrind counts no cycles, so on Linux the gate does not find a step that only takes longer, such as an atomic one.
 
-**A baseline for Linux** needs one run there, and none is recorded yet. The job `memory-linux` uploads its numbers as `memory-speed-linux`. Copy the entry `Linux x86_64` from `memory-speed.json` into `baselines` in `benchmarks/memory/speed.json` and add `"targets": {}` to it. The targets of the steps are in cycles, so they belong to macOS only.
+**A new baseline for Linux** comes only from GitHub, because all Linux machines of a kind share it. `--record` refuses to write one. The jobs `memory-linux` (`ci.yml`) and `sanitizers` (`nightly-fuzz.yml`) upload their report as `memory-speed-linux` and `memory-speed-ubuntu-latest`. Take the reports of three runs, best of one commit:
+
+```bash
+gh run download RUN_ID --repo keaz/aicore --name memory-speed-linux --dir speed/1
+python3 scripts/ci/memory-speed.py --accept speed/*/memory-speed.json
+```
+
+`--accept` shows how far the counts of the runs are apart, and writes the middle one and the addresses of the runs into `benchmarks/memory/speed.json`. It refuses reports that are not from GitHub, have changed files or no numbers, are from different versions of clang, or differ by more than 2%. Then review the difference, say in the commit why the numbers change, and commit it. A run that failed only because of a loss has its numbers too, so an intended loss can become the new baseline.
 
 ## Test with AI agents
 

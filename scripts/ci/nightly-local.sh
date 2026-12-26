@@ -2,7 +2,9 @@
 # One full run of the nightly memory tests in the current checkout, as the jobs
 # `memory-fuzz` and `sanitizers` of `.github/workflows/nightly-fuzz.yml` do it.
 # Usage: scripts/ci/nightly-local.sh COMMIT FIRST_SEED COUNT
-# Each step runs also when another one fails. The last line is GREEN or RED.
+# Each step runs also when another one fails. The last line is GREEN or RED, or
+# "GREEN but no full run" with fewer programs than one system needs.
+# docs/verification-quality/memory-gates.md says what a full run is.
 set -u
 commit=$1 first=$2 count=$3
 logs=$PWD/target/nightly-logs; mkdir -p "$logs"
@@ -28,6 +30,8 @@ step soak make memory-soak-nightly
 step speed make memory-speed
 [ "$(uname -s)" = Linux ] && step parser-fuzz make test-e8-nightly-fuzz
 step fuzz make memory-fuzz-nightly MEMORY_FUZZ_FIRST_SEED="$first" MEMORY_FUZZ_COUNT="$count"
-grep -hE '^(memory-fuzz|soak|memory-speed)|cases|KiB' "$logs"/{fuzz,soak}.log | tail -8 | cut -c1-200
+grep -hE '^memory-(fuzz|soak|speed): |KiB|from the first' "$logs"/{fuzz,soak,speed}.log | cut -c1-200
 echo "END $(date '+%F %T')"
-if [ -z "$failed" ]; then echo GREEN; else echo "RED$failed"; exit 1; fi
+if [ -n "$failed" ]; then echo "RED$failed"; exit 1; fi
+if [ "$count" -lt 50000 ]; then echo "GREEN but no full run: $count of 50000 programs"; exit 0; fi
+echo GREEN

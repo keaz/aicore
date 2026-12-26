@@ -1,4 +1,13 @@
 {
+  "outputs": {
+    "change_element": "8999\n",
+    "closure": "29999991\n",
+    "for_in": "209880000\n",
+    "pass_string": "150000003\n",
+    "push": "17999970\n",
+    "read_fields": "322020000\n",
+    "structs": "3788890\n"
+  },
   "baselines": {
     "Apple M4 Max": {
       "targets": {

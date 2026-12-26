@@ -135,10 +135,12 @@ jobs:
         if: always()
         run: make memory-soak-nightly
 
-      # Without a baseline for the machine this only prints the numbers. They are
-      # in the artifact too, to copy them into `benchmarks/memory/speed.json`.
+      # Linux needs a result here. The virtual machines with macOS do not count
+      # instructions, so there the result is "unmeasured", which is no error.
       - name: Speed of the memory programs
         if: always()
+        env:
+          AIC_REQUIRE_SPEED_VERDICT: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: make memory-speed
 
       - name: Upload memory speed

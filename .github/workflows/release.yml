@@ -67,10 +67,12 @@ jobs:
           chmod +x z3/z3
           echo "$RUNNER_TEMP/z3" >> "$GITHUB_PATH"
 
-      # Without z3, `make ci` leaves out the solver tests and says so only in its output.
+      # Without these, `make ci` passes when z3 or a result of the speed gate is
+      # missing, and says so only in its output.
       - name: Full CI gate
         env:
           AIC_REQUIRE_Z3: "1"
+          AIC_REQUIRE_SPEED_VERDICT: "1"
         run: make ci
 
       - name: Release policy gate
