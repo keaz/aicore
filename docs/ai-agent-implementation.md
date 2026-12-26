@@ -383,6 +383,8 @@ Notes:
   - `examples/data/json_checked_decoding.aic`
   - `examples/data/json_derive.aic`
   - `examples/data/json_derive_invalid.aic`
+  - `examples/data/json_field_names.aic`
+  - `examples/data/json_field_names_invalid.aic`
   - `examples/data/json_handles_invalid.aic`
   - `examples/data/address_parts.aic`
   - `examples/data/audit_timestamps.aic`
@@ -1750,9 +1752,11 @@ User-facing rules: `docs/reference/core-traits.md#derive` and `docs/reference/js
 - **Two questions, one rule.** `core_gap` answers both. The traits ask whether each part has the trait. `encode`, `decode_with` and `schema` set `CoreNeeds::by_form`, so a struct or enum counts by its parts without a derive (`src/typecheck/json_types.rs`, `E1319`). `json_refusal` has the reasons that both share: keys of a map, `Set` and `Deque`, handles, functions, and an `impl` of only one of the two traits.
 - **Private parts.** `hidden_from_json` refuses a type by its parts when the module of the call does not see the type or one of its fields (`E1319`). `GenericCallSite::module` is the module that decides the type. A derive or an `impl` is the consent of the module of the type. Types of `std` have no private fields for the checker (`resolver::effective_visibility`).
 - **Code (`src/codegen/generator_json_write.rs`, `generator_json_read.rs`, `generator_json_schema.rs`).** One function per type writes into one text buffer, or reads a part of the checked text into a slot. The functions return a code in the order of `JsonError`, and `HAS_ERROR` (8) means that the slot `%error` has the value. Each function has one exit, `finish:`, which releases what it owns, so everything that `cleanup` reads must be set before the first step that can fail. The slot starts as zeros and is a value at each moment. `arm_drop_flags_fn` sets the drop flags after the last step, so `drop` never runs for a value that the program did not get. A new variant of `JsonError` needs a code in `src/codegen/runtime/part05.c`.
+- **Path of an error (#570, `src/codegen/generator_json_path.rs`).** Nothing makes a path while there is no error. `push_json_part` wraps the code for one field, item or entry: a jump to `finish` in it goes first to a block of its own, which calls `@aic_json_error_in`. This function makes a value from the code, if it is not one yet, and puts the name of the part in front of the path (`aic_rt_json_path` in `src/codegen/runtime/json_path.c`). So the innermost function names its part first. `aic_rt_json_path` decides how a name is written and cut. Code for a new kind of part needs the wrapper, or its errors lose a step of the path. The path is the first `String` of each variant of `JsonError` that has a value.
+- **Names of fields.** `src/field_names.rs` reads `#[name("..")]`, the parser checks it (`validate_field_name`, `check_written_names`), and `Generator::json_fields` gives the names in the order of the text. The attribute says nothing about JSON, so another written form has to use the same function.
 - **Depth.** `aic_rt_json_enter` counts the functions of types that contain themselves and of types with an `impl`, which protects the stack. The exact limit is that of the validator of the text.
 
-Verification: `tests/json_types_tests.rs` (the form of each type in both directions, depth, `drop`, panics), `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic`, `examples/core/derive_invalid.aic`, `examples/data/json_derive.aic` and `examples/data/json_derive_invalid.aic`.
+Verification: `tests/field_name_tests.rs` (names of fields, paths of errors), `tests/json_types_tests.rs` (the form of each type in both directions, depth, `drop`, panics), `tests/derive_tests.rs` (compares each derived trait with a hand-written one for all pairs of a list of values), `a_derive_is_a_list_of_known_traits_before_a_struct_or_enum` in `src/parser.rs`, `a_derived_hash_has_the_seed_of_the_maps` in `src/codegen/tests.rs`. Examples: `examples/core/derive.aic`, `examples/core/derive_invalid.aic`, `examples/data/json_derive.aic` and `examples/data/json_derive_invalid.aic`.
 
 ### `Arbitrary` and property tests
 

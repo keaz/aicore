@@ -19,13 +19,13 @@ fn regex_code(err: RegexError) -> Int {
 fn json_code(err: JsonError) -> Int {
     match err {
         InvalidJson => 1,
-        InvalidType => 2,
-        MissingField => 3,
-        InvalidNumber => 4,
-        InvalidString => 5,
-        InvalidInput => 6,
+        InvalidType(_) => 2,
+        MissingField(_) => 3,
+        InvalidNumber(_) => 4,
+        InvalidString(_) => 5,
+        InvalidInput(_) => 6,
         Internal => 7,
-        UnknownVariant(_) => 8,
+        UnknownVariant(_, _) => 8,
     }
 }
 

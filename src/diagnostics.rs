@@ -292,6 +292,13 @@ impl Diagnostic {
         self
     }
 
+    pub fn with_help_if(self, help: Option<String>) -> Self {
+        match help {
+            Some(help) => self.with_help(help),
+            None => self,
+        }
+    }
+
     pub fn with_fix(mut self, mut fix: SuggestedFix) -> Self {
         fix.message = shown_text(fix.message);
         fix.replacement = (fix.replacement).map(|text| written(&text).into_owned());

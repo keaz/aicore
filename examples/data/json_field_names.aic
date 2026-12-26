@@ -1,0 +1,64 @@
+// The JSON of another program has names such as `userId`, and an error says which part of
+// a text is wrong (#570). `docs/reference/json.md` has the rules.
+//
+// Prints:
+//   {"entries":[{"minutesSpent":90,"userId":7}],"weekNumber":52}
+//   entries[1].minutesSpent is missing
+//   entries[1].userId has another type
+//   entries[0].minutesSpent is no number of this type
+//   entries[0] breaks a rule
+//   42
+import std.io;
+import std.json;
+import std.vec;
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    #[name("userId")]
+    user: Int,
+    #[name("minutesSpent")]
+    minutes: Int32,
+} invariant minutes >= 0
+
+#[derive(Serialize, Deserialize)]
+struct Report {
+    #[name("weekNumber")]
+    week: Int,
+    entries: Vec[Entry],
+}
+
+fn load(text: String) -> Result[Report, JsonError] {
+    Report::from_json(parse(text)?)
+}
+
+// A text for the person who sent the report.
+fn why(error: JsonError) -> String {
+    match error {
+        MissingField(path) => f"{path} is missing",
+        InvalidType(path) => f"{path} has another type",
+        InvalidNumber(path) => f"{path} is no number of this type",
+        InvalidInput(path) => f"{path} breaks a rule",
+        _ => "the text is no report",
+    }
+}
+
+fn show(entries: String) -> () effects { io } capabilities { io } {
+    match load(f"{{\"weekNumber\": 52, \"entries\": [{entries}]}}") {
+        Ok(report) => match report.to_json() {
+            Ok(json) => println_str(json.raw),
+            Err(error) => println_str(why(error)),
+        },
+        Err(error) => println_str(why(error)),
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let good = "{\"userId\": 7, \"minutesSpent\": 90}";
+    show(good);
+    show(f"{good}, {{\"userId\": 8}}");
+    show(f"{good}, {{\"userId\": \"8\", \"minutesSpent\": 1}}");
+    show("{\"userId\": 7, \"minutesSpent\": 1.5}");
+    show("{\"userId\": 7, \"minutesSpent\": -5}");
+    println_int(42);
+    0
+}

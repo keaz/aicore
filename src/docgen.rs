@@ -9,6 +9,7 @@ use crate::contracts::{self, old::old_value};
 use crate::cost;
 use crate::driver::FrontendOutput;
 use crate::effect_docs::declarations;
+use crate::field_names;
 use crate::fn_effects::{in_source_form, result_in_source_form};
 use crate::ir;
 use crate::loop_clauses::{self, condition, measure};
@@ -982,7 +983,12 @@ fn render_struct_signature(strukt: &ir::StructDef, types: &BTreeMap<ir::TypeId, 
                 .get(&field.ty)
                 .cloned()
                 .unwrap_or_else(|| "<?>".to_string());
-            (field.name.clone(), ty)
+            let written = field_names::written(&field.name, &field.attrs);
+            let name = match written == field.name {
+                true => field.name.clone(),
+                false => format!("#[name(\"{}\")] {}", written.escape_debug(), field.name),
+            };
+            (name, ty)
         })
         .collect::<Vec<_>>();
     let text = ast::struct_text(strukt.shape, &strukt.name, &generics, &bounds, &fields);

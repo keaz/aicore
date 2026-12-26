@@ -129,6 +129,8 @@ Recent core-language additions:
 - `E1310` (parser): a malformed range pattern or range expression (`..5` in a pattern, `..=` without an end, mixed int/char bounds, float bounds).
 - `E1393` (warning): a new variable in a pattern has the name of a constant (`limit => ..` next to `const limit`).
 - `E1394`: a constant that cannot be the pattern: another type than the matched value, a float or a value with parts, a value that depends on a type parameter, or an unknown name at the end of a range.
+- `E1395`: two fields have one name in written data, because of `#[name("..")]`.
+- `E1396`: `#[name(..)]` does not have exactly one text, or it is there twice.
 - `E1311`: a range used as a value without both bounds (`2..`), or with bounds that are not integers or chars, as a value or in a `for` loop head (`for x in 0.5..2.5`).
 - Tuple and unit structs reuse existing codes: `E1213` (wrong number of values in `Meters(..)`, or `Origin()`), `E1242` (wrong number of sub-patterns), `E1226` (field type mismatch).
 - `E1312`: explicit type arguments (`f::[T](..)`) that do not fit the callee: wrong count, a non-generic callee, a trait-bound or built-in method, an empty list, or no call arguments after them.
@@ -447,6 +449,8 @@ The table below captures high-frequency IO/runtime diagnostics with deterministi
 | `E1386` | A promise about costs is in a wrong place, has arguments, or is there twice. | Write it once before a function or method with a body: `#[no_alloc]`. |
 | `E1393` | A new variable in a pattern has the name of a constant (warning). | Compare in a guard, `value if value == limit`, or write the name of the constant with capital letters. |
 | `E1394` | A constant cannot be the pattern. | Use a constant of the type of the matched value, or compare in a guard: `value if value == LIMIT`. |
+| `E1395` | Two fields have one name in written data. | Give one of them another name with `#[name("..")]`. |
+| `E1396` | `#[name(..)]` has wrong arguments, or it is there twice. | Write one text: `#[name("userId")]`. |
 | `E6004` | Import was declared but never used. | Remove the import or use a symbol from that module. |
 | `E6005` | Function is unreachable from entrypoint or otherwise unused. | Remove dead function code or invoke it from live call paths. |
 | `E6006` | Nothing reads or assigns a variable, a parameter or a name in a pattern. | Prefix with `_` to mark intentional non-use, or remove the binding. |

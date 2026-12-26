@@ -208,6 +208,12 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Gives a struct or enum the core traits `Eq`, `Ord`, `Hash`, `Display`, `Debug` or `Clone`, the JSON traits `Serialize` or `Deserialize`, or `Arbitrary` for property tests, by its fields or payloads. Use `#[derive(Ord, Debug)]`.",
     },
     AttributeCompletion {
+        name: "name",
+        snippet: "name(\"${1:userId}\")]",
+        detail: "the name of a field in written data",
+        documentation: "Gives a field another name in the data that `Serialize` writes and `Deserialize` reads. Use `#[name(\"userId\")]` before a field with a name.",
+    },
+    AttributeCompletion {
         name: "test",
         snippet: "test]",
         detail: "attribute test marker on a function",

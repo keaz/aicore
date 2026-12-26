@@ -9266,7 +9266,7 @@ impl<'a> Checker<'a> {
                                             && !arg_is_tuple
                                             && !contains_unresolved_type(&arg_ty) =>
                                     {
-                                        self.diagnostics.push(Diagnostic::error(
+                                        let error = Diagnostic::error(
                                             "E1215",
                                             format!(
                                                 "variant '{}' expects {} payload argument(s), found 1",
@@ -9274,7 +9274,9 @@ impl<'a> Checker<'a> {
                                             ),
                                             self.file,
                                             expr.span,
-                                        ));
+                                        );
+                                        let help = self.help_for_value_of(&name, &candidate);
+                                        self.diagnostics.push(error.with_help_if(help));
                                         None
                                     }
                                     _ => Some(arg_ty),
@@ -9342,7 +9344,7 @@ impl<'a> Checker<'a> {
                                 Some(format!("{}[{}]", TUPLE_INTERNAL_NAME, items.join(", ")))
                             } else {
                                 let expected = tuple_arity.unwrap_or(1);
-                                self.diagnostics.push(Diagnostic::error(
+                                let error = Diagnostic::error(
                                     "E1215",
                                     format!(
                                         "variant '{}' expects {} payload argument(s), found {}",
@@ -9352,7 +9354,9 @@ impl<'a> Checker<'a> {
                                     ),
                                     self.file,
                                     expr.span,
-                                ));
+                                );
+                                let help = self.help_for_value_of(&name, &candidate);
+                                self.diagnostics.push(error.with_help_if(help));
                                 None
                             };
                             if let Some(arg_ty) = arg_ty {
@@ -14207,7 +14211,7 @@ impl<'a> Checker<'a> {
                             let folded = folded_payload_args(pattern, args, &payload);
                             let count = folded.map_or(args.len(), <[_]>::len);
                             if count != 1 {
-                                self.diagnostics.push(Diagnostic::error(
+                                let error = Diagnostic::error(
                                     "E1242",
                                     format!(
                                         "variant '{}' takes one payload pattern, found {}",
@@ -14215,7 +14219,14 @@ impl<'a> Checker<'a> {
                                     ),
                                     self.file,
                                     pattern.span,
-                                ));
+                                );
+                                let error = match args.is_empty() {
+                                    true => {
+                                        self.with_payload_pattern(error, name, &payload, pattern)
+                                    }
+                                    false => error,
+                                };
+                                self.diagnostics.push(error);
                             }
                             self.check_payload_args(folded, args, &payload, locals, bound_names);
                         } else if !args.is_empty() {

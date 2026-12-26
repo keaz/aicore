@@ -164,6 +164,7 @@ const PANICS: &[&str] = &[
     "char_from_chars",
     "checked_panic",
     "conc_tl_get",
+    "json_path",
     "json_read_variant",
     "json_text_float",
     "json_text_string",

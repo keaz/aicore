@@ -1,12 +1,33 @@
 # JSON Migration Guide
 
-This guide covers programs from before `Serialize` and `Deserialize` ([#482](https://github.com/keaz/aicore/issues/482)). [JSON Forms of Types](reference/json.md) has the rules of today.
+This guide covers two changes: the path in an error ([#570](https://github.com/keaz/aicore/issues/570)), and `Serialize` and `Deserialize` ([#482](https://github.com/keaz/aicore/issues/482)). [JSON Forms of Types](reference/json.md) has the rules of today.
 
-## Source changes
+## An error says where it is
+
+Since version 0.2, six variants of `JsonError` have the place of the error:
+
+| Before | Now |
+|---|---|
+| `InvalidType`, `MissingField`, `InvalidNumber`, `InvalidString`, `InvalidInput` | the same names with the path: `MissingField("notes[2].title")` |
+| `UnknownVariant(text)` | `UnknownVariant(path, text)`, with the same text |
+| `InvalidJson`, `Internal` | no change |
+
+An older program with one of these variants does not compile. No program gets another meaning without an error.
+
+| In the program | Error | Write |
+|---|---|---|
+| `Err(MissingField) => ..` | `E1242` | `Err(MissingField(_)) => ..`, or `Err(MissingField(path)) => ..` to use the path. `aic diag apply-fixes` writes the first form. |
+| `Err(UnknownVariant(text)) => ..` | an error where the program uses `text`, because it is a tuple now | `Err(UnknownVariant(_, text)) => ..` |
+| `Err(InvalidInput)`, `Err(InvalidInput())` in an `impl` | `E1208`, `E1215` | `Err(InvalidInput(""))` for the whole value, or the name of the part: `Err(InvalidInput("day"))`. `decode_with` puts the path of the value before it. |
+| `Err(UnknownVariant(text))` in an `impl` | `E1215` | `Err(UnknownVariant("", text))` |
+
+The path has no value of the JSON, only names and positions. The keys of a map are names, so do not show the path to other people when the keys are secret.
+
+## Source changes of `Serialize` and `Deserialize`
 
 ### `JsonError` has one more variant
 
-`UnknownVariant(String)` is the last variant. `decode_with` and `from_json` return it when no variant of an enum has the name in the text. A number that is no variant is `InvalidType`, as before.
+`UnknownVariant` is the last variant. `decode_with` and `from_json` return it when no variant of an enum has the name in the text. A number that is no variant is `InvalidType`, as before.
 
 - A `match` that lists every variant of `JsonError` needs one more arm. Without it the program does not compile (`E1249`):
 
@@ -16,13 +37,13 @@ import std.json;
 fn text_of(error: JsonError) -> String {
     match error {
         InvalidJson => "no JSON",
-        InvalidType => "another type",
-        MissingField => "a field is missing",
-        InvalidNumber => "no number of this type",
-        InvalidString => "no text",
-        InvalidInput => "refused",
+        InvalidType(path) => f"another type: {path}",
+        MissingField(path) => f"a field is missing: {path}",
+        InvalidNumber(path) => f"no number of this type: {path}",
+        InvalidString(path) => f"no text: {path}",
+        InvalidInput(path) => f"refused: {path}",
         Internal => "internal",
-        UnknownVariant(text) => text,
+        UnknownVariant(path, text) => f"{path}: {text}",
     }
 }
 
@@ -76,8 +97,8 @@ Compare or store the output again after the update.
 
 ### Numbers
 
-- `UInt64` values from 9223372036854775808 were written as negative numbers, such as `-1` for the largest one. Such a text is `Err(InvalidType)`, as before: write it again from the source of the value.
-- A number that is too large for `Float32` is `Err(InvalidNumber)`. It was infinity before.
+- `UInt64` values from 9223372036854775808 were written as negative numbers, such as `-1` for the largest one. Such a text is `InvalidType`, as before: write it again from the source of the value.
+- A number that is too large for `Float32` is `InvalidNumber`. It was infinity before.
 - A float has the shortest text that reads back as the same number: `0.3` and not `0.29999999999999999`, `5e-324` and not `4.9406564584124654e-324`. A `Float32` of `0.1` is `0.1` and not `0.10000000149011612`. Numbers from 1e16 on have an exponent: `1e+16`. Old and new texts read back as the same number, so only a comparison of texts, such as a hash or a golden file, has to change.
 
 All other types have the text that they had.

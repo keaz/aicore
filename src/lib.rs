@@ -33,6 +33,7 @@ mod effect_docs;
 mod effect_names;
 pub mod effects;
 pub mod execution_matrix;
+mod field_names;
 mod fn_effects;
 pub mod format_files;
 pub mod formatter;

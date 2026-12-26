@@ -221,6 +221,7 @@ STD_AND_CLI_TESTS := \
 	map_change_tests \
 	associated_items_tests \
 	constant_pattern_tests \
+	field_name_tests \
 	associated_types_tests \
 	iterator_protocol_tests \
 	trait_contract_tests \

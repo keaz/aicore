@@ -834,6 +834,13 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
   - *Limits:* a value that moved can still show under its old name. `print` in a debugger knows the rules of C only. WebAssembly has no trace.
   - *Cost:* none without `--debug-info`; the programs have the same bytes. No diagnostic codes. Example `examples/ops/stack_trace/`. `make debugger-check` runs the tests with lldb or gdb.
 
+- **6.7** Done. An error of `std.json` says where it is, such as `notes[2].title`, and `#[name("userId")]` gives a field another name in written data. [JSON Forms of Types](../reference/json.md) has the rules.
+  - *Error:* five variants of `JsonError` have the path as a value, and `UnknownVariant` has it before its text. The path has only names and positions, and never a value of the text. A name that comes from outside, the key of a map, is written with escapes and cut.
+  - *Cost:* none without an error. The path is made on the way out of the functions that failed (`src/codegen/generator_json_path.rs`), and a test counts the allocations.
+  - *Decisions:* the attribute is for fields with a name only. On a variant it stays `E1376`, so that a later version can add it.
+  - *For every program:* a pattern or a value without the value that its variant has now is an error with the new form in its help, and `aic diag apply-fixes` corrects the pattern.
+  - Codes `E1395` and `E1396`. Examples `examples/data/json_field_names.aic` (prints 42 last) and `examples/data/json_field_names_invalid.aic`.
+
 ## Wave 7: Programs that cannot stop
 
 Goal: a package can say that no overflow, no bad index and no broken contract stops it, and the compiler proves this in each build. It starts after the first release (2.8). It only adds something, so it does not block version 1.0 and can run next to Wave 6. The measurements and the design are in [the proposal](compile-time-proofs-proposal.md). The numbers there come from a trial compiler.
@@ -890,6 +897,7 @@ Subsystem ranges are defined in `docs/diagnostic-codes.md`. The parser range `E1
 | `E1387`-`E1389` | [#583] (6.14): `#[allocation_limit(N)]` |
 | `E1390`-`E1392` | [#613] (7.7): `#[no_panic]` |
 | `E1393`-`E1394` | [#569] (6.6): constants as patterns |
+| `E1395`-`E1396` | [#570] (6.7): another name for a field |
 | `E1395`-`E1399` | unassigned |
 | `E2010`-`E2011` | [#488] `extern` effects (1.4) |
 | `E2012`-`E2015` | [#487] `panic` and `diverge` effects (2.3) |

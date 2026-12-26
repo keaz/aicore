@@ -16,6 +16,7 @@ const SOURCES: &[&str] = &[
     include_str!("../codegen/runtime/part03.c"),
     include_str!("../codegen/runtime/part04.c"),
     include_str!("../codegen/runtime/part05.c"),
+    include_str!("../codegen/runtime/json_path.c"),
 ];
 
 /// The functions where the operations happen. All others only call them.

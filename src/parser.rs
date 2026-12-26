@@ -5,6 +5,7 @@ use crate::ast::*;
 use crate::cost::contracts::{CONTRACTS, MISPLACED};
 use crate::derive::{self, DERIVE};
 use crate::diagnostics::{Confidence, Diagnostic, SuggestedFix};
+use crate::field_names::{self, NAME};
 use crate::lexer::{
     end_of_expression, lex, lex_template_expression, template_text_start, FloatLiteralSuffixToken,
     IntLiteralSuffixToken, IntLiteralToken, Token, TokenKind,
@@ -570,6 +571,8 @@ enum AttributeTarget {
     TraitMethod,
     Struct,
     Field,
+    /// A field of a tuple struct or a newtype.
+    FieldWithoutName,
     Enum,
     Variant,
     Trait,
@@ -599,7 +602,7 @@ pub(crate) fn known_attributes() -> impl Iterator<Item = &'static str> {
     TEST_ATTRIBUTES
         .iter()
         .copied()
-        .chain([NO_SHARE, MUST_END, DERIVE])
+        .chain([NO_SHARE, MUST_END, DERIVE, NAME])
         .chain(CONTRACTS.iter().map(|contract| contract.attribute))
 }
 
@@ -1252,6 +1255,68 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `#[name("..")]` is one text before a field that has a name.
+    fn validate_field_name(&mut self, attrs: &[Attribute], target: AttributeTarget) {
+        let found = attrs.iter().filter(|attr| attr.name == NAME);
+        for (index, attr) in found.enumerate() {
+            if target != AttributeTarget::Field {
+                self.report_attribute_without_effect(
+                    attr,
+                    format!(
+                        "`#[name(..)]` is not supported on {}",
+                        self.attribute_target_label(target)
+                    ),
+                    "write `#[name(\"userId\")]` before a field with a name, in a struct or in a \
+                     variant with `{ .. }`",
+                );
+                continue;
+            }
+            let (message, help) = if index > 0 {
+                (
+                    "`#[name(..)]` is there twice",
+                    "remove one of the two: a field has one name in written data",
+                )
+            } else if field_names::renamed(attr).is_none() {
+                (
+                    "`#[name(..)]` takes one text that is not empty",
+                    "write `#[name(\"userId\")]` with the name that the field has in written data",
+                )
+            } else {
+                continue;
+            };
+            self.diagnostics
+                .push(Diagnostic::error("E1396", message, self.file, attr.span).with_help(help));
+        }
+    }
+
+    /// Reports `E1395` for two fields that have one name in written data. Two fields that
+    /// have one name in the source are an error of their own.
+    fn check_written_names(&mut self, fields: &[Field]) {
+        for (index, field) in fields.iter().enumerate() {
+            let name = field_names::written(&field.name, &field.attrs);
+            let mut before = fields[..index].iter();
+            let same = before.find(|it| field_names::written(&it.name, &it.attrs) == name);
+            let Some(other) = same.filter(|it| it.name != field.name) else {
+                continue;
+            };
+            let message = format!(
+                "the fields '{}' and '{}' both have the name \"{}\" in written data",
+                other.name,
+                field.name,
+                name.escape_debug()
+            );
+            // The place of the attribute, on the field that has one.
+            let attr = [field, other].iter().find_map(|it| {
+                let mut attrs = it.attrs.iter();
+                attrs.find(|attr| attr.name == NAME).map(|attr| attr.span)
+            });
+            self.diagnostics.push(
+                Diagnostic::error("E1395", message, self.file, attr.unwrap_or(field.span))
+                    .with_help("give one of the two fields another name with `#[name(\"..\")]`"),
+            );
+        }
+    }
+
     /// Reports `E2027` for a `#[must_end(..)]` that is not a list of names before a
     /// struct or an enum. The type checker looks for the methods.
     fn validate_must_end(&mut self, attrs: &[Attribute], target: AttributeTarget) {
@@ -1359,6 +1424,7 @@ impl<'a> Parser<'a> {
         self.validate_derives(attrs, target);
         self.validate_must_end(attrs, target);
         self.validate_unstable(attrs, target);
+        self.validate_field_name(attrs, target);
         for attr in attrs {
             if attr.name != UNSTABLE && !known_attributes().any(|known| known == attr.name) {
                 self.report_unknown_attribute(attr);
@@ -1376,6 +1442,7 @@ impl<'a> Parser<'a> {
             AttributeTarget::TraitMethod => "a trait method signature",
             AttributeTarget::Struct => "a struct",
             AttributeTarget::Field => "a struct field",
+            AttributeTarget::FieldWithoutName => "a field without a name",
             AttributeTarget::Enum => "an enum",
             AttributeTarget::Variant => "an enum variant",
             AttributeTarget::Trait => "a trait",
@@ -2050,6 +2117,7 @@ impl<'a> Parser<'a> {
             "E1014",
             "expected '}' after struct fields",
         )?;
+        self.check_written_names(&fields);
 
         let invariant = if self.at_kind(|k| matches!(k, TokenKind::KwInvariant)) {
             self.bump();
@@ -2086,7 +2154,7 @@ impl<'a> Parser<'a> {
             while !self.at_kind(|k| matches!(k, TokenKind::RParen)) {
                 let field_start = self.current_span().start;
                 let field_attrs = self.parse_attributes();
-                self.validate_attributes(&field_attrs, AttributeTarget::Field);
+                self.validate_attributes(&field_attrs, AttributeTarget::FieldWithoutName);
                 let field_visibility = self.parse_tuple_field_visibility();
                 let ty = self.parse_type()?;
                 fields.push(Field {
@@ -2244,7 +2312,10 @@ impl<'a> Parser<'a> {
         self.bump(); // {
         let mut fields = Vec::new();
         while !self.at_kind(|k| matches!(k, TokenKind::RBrace)) {
-            let (field_name, field_span) =
+            let start = self.current_span().start;
+            let attrs = self.parse_attributes();
+            self.validate_attributes(&attrs, AttributeTarget::Field);
+            let (field_name, _) =
                 self.expect_ident("E1012", "expected field name in struct-like variant")?;
             self.expect(
                 |k| matches!(k, TokenKind::Colon),
@@ -2252,11 +2323,11 @@ impl<'a> Parser<'a> {
                 "expected ':' after variant field name",
             )?;
             let ty = self.parse_type()?;
-            let span = Span::new(field_span.start, ty.span.end);
+            let span = Span::new(start, ty.span.end);
             fields.push(Field {
                 name: field_name,
                 visibility: Visibility::Public,
-                attrs: Vec::new(),
+                attrs,
                 ty,
                 default_value: None,
                 span,
@@ -2272,6 +2343,7 @@ impl<'a> Parser<'a> {
             "E1019",
             "expected '}' after variant fields",
         )?;
+        self.check_written_names(&fields);
         let span = Span::new(open.start, close.end);
         let struct_name = struct_variant_payload_name(enum_name, variant_name);
         self.pending_items.push(Item::Struct(StructDef {
@@ -9439,7 +9511,7 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `no_share`, `must_end`, `derive`, `no_alloc`, `no_copy`, `no_rc`";
+                         `no_share`, `must_end`, `derive`, `name`, `no_alloc`, `no_copy`, `no_rc`";
             assert_eq!(found.help, [known], "{src}");
         }
     }

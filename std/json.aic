@@ -22,25 +22,45 @@ import std.result;
 import std.vec;
 
 /// Why a function of this module failed.
+///
+/// Five variants have the place of the error, and `UnknownVariant` has it first: a path with the
+/// names in the JSON, such as `notes[2].title`. `["first name"]` is a name with other characters
+/// than ASCII letters, digits and `_`, and a long name is cut. The path never has a value of the
+/// JSON. It is empty for the whole value, and for a function that knows no place, such as
+/// `object_get`.
+///
+/// ## Example
+/// ```aic
+/// #[derive(Deserialize)]
+/// struct Note { title: String }
+/// #[derive(Deserialize)]
+/// struct Page { notes: Vec[Note] }
+/// let Ok(text) = json.parse("{\"notes\": [{\"title\": \"a\"}, {}]}") else { panic("no JSON") };
+/// match Page::from_json(text) {
+///     Err(MissingField(path)) => assert_eq(path, "notes[1].title"),
+///     _ => panic("expected MissingField"),
+/// };
+/// ```
 enum JsonError {
     /// The text is no JSON, or there is something after the JSON.
     InvalidJson,
     /// The JSON has another kind, for example a string in the place of a number.
-    InvalidType,
-    /// A field of the struct is not in the object, or the `tag` or the `value` of an enum.
-    MissingField,
+    InvalidType(String),
+    /// A field of the struct is not in the object, or the `tag` or the `value` of an enum. The
+    /// path ends with the name of the field.
+    MissingField(String),
     /// The number is wrong, does not fit into the type, or is infinite or not a number.
-    InvalidNumber,
+    InvalidNumber(String),
     /// The string has a wrong escape, a control character or bytes that are no UTF-8.
-    InvalidString,
+    InvalidString(String),
     /// A key is in an object twice, a rule of the type is false, or the JSON is too long or too
     /// deep.
-    InvalidInput,
+    InvalidInput(String),
     /// An error in the runtime. It is not expected.
     Internal,
-    /// The tag of an enum names no variant. The text has the name and the variants, as in `unknown
-    /// variant 'Cirle', expected 'Circle' or 'Square'`.
-    UnknownVariant(String),
+    /// The tag of an enum names no variant. The second text has the name and the variants, as in
+    /// `unknown variant 'Cirle', expected 'Circle' or 'Square'`.
+    UnknownVariant(String, String),
 }
 
 /// Which of the six kinds a JSON value has. `kind` returns it.
@@ -101,7 +121,7 @@ trait Serialize[T] {
 /// let Ok(shape) = load("{\"tag\": \"Circle\", \"value\": 3}") else { panic("no shape") };
 /// assert(shape == Circle(3));
 /// match load("{\"tag\": \"Cirle\", \"value\": 3}") {
-///     Err(UnknownVariant(text)) => println_str(text),
+///     Err(UnknownVariant(_, text)) => println_str(text),
 ///     _ => panic("expected UnknownVariant"),
 /// }
 /// ```
@@ -222,7 +242,7 @@ fn encode_int(value: Int) -> JsonValue {
 /// A number as JSON, with the shortest text that gives the same number back.
 ///
 /// JSON has no infinity and no "not a number". For them the text is empty, so each later use of the
-/// value is an error. `encode` returns `Err(InvalidNumber())` at once.
+/// value is an error. `encode` returns `Err(InvalidNumber(""))` at once.
 ///
 /// ## Example
 /// ```aic

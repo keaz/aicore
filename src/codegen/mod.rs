@@ -15,6 +15,7 @@ use crate::ast::{
 };
 use crate::contracts::checked_proofs::Check;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
+use crate::field_names;
 use crate::ir;
 use crate::ownership::ParamMode;
 use crate::package_loader::Sources;
@@ -62,6 +63,7 @@ mod generator_fs_env;
 mod generator_functions;
 mod generator_io;
 mod generator_json_objects;
+mod generator_json_path;
 mod generator_json_read;
 mod generator_json_regex;
 mod generator_json_schema;
@@ -2217,6 +2219,8 @@ struct StructTemplate {
     shape: crate::ast::StructShape,
     generics: Vec<String>,
     fields: Vec<(String, String)>,
+    /// The names of the fields in written data.
+    written_names: Vec<String>,
     field_defaults: BTreeMap<String, ir::Expr>,
     /// See `ir::Program::allowed_values`.
     allowed: Option<Vec<crate::condition_ranges::Range>>,
@@ -4275,6 +4279,9 @@ fn collect_type_templates(
                     shape: strukt.shape,
                     generics: strukt.generics.iter().map(|g| g.name.clone()).collect(),
                     fields,
+                    written_names: (strukt.fields.iter())
+                        .map(|field| field_names::written(&field.name, &field.attrs).to_string())
+                        .collect(),
                     field_defaults,
                     allowed: program.allowed_values.get(&strukt.symbol).cloned(),
                 };

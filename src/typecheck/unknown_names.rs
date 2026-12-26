@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use crate::ast::struct_variant_payload_name;
 use crate::lexer::{Token, TokenKind};
 use crate::span::Span;
 use crate::std_names::{self, Answer, StdFunction};
@@ -631,6 +632,95 @@ impl Checker<'_> {
         Some(end + rest.len() - after_dot.len() + member.len())
     }
 
+    /// For a name that is a variant which needs a value and has none, such as `InvalidInput`
+    /// after a new version of a package gave it one: how to write the variant.
+    fn help_for_variant_with_value(&self, name: &str) -> Option<String> {
+        let path = split_variant_path(name);
+        let (owner, variant) = path.map_or((None, name), |(owner, variant)| (Some(owner), variant));
+        let is_meant = |of: &VariantMatch| {
+            let name = Self::unqualified_name(&of.enum_name);
+            owner.is_none_or(|owner| Self::unqualified_name(owner) == name)
+        };
+        let mut found = self.find_variants(variant);
+        found.retain(is_meant);
+        let [of] = &found[..] else {
+            return None;
+        };
+        self.help_for_value_of(name, of)
+    }
+
+    /// How to write the variant `of` as a value. The program has it as `name`, such as
+    /// `Shape::Circle`.
+    pub(super) fn help_for_value_of(&self, name: &str, of: &VariantMatch) -> Option<String> {
+        let variant = split_variant_path(name).map_or(name, |(_, variant)| variant);
+        let (declared, value) = self.shown_payload(of.payload.as_deref()?, false);
+        Some(format!(
+            "the variant is declared as `{variant}{declared}` in the enum '{}': write \
+             `{name}{value}` with a value for each `..`",
+            Self::unqualified_name(&of.enum_name)
+        ))
+    }
+
+    /// The parts of a payload as the declaration of the variant has them, and as a pattern
+    /// or a value with an empty place for each.
+    fn shown_payload(&self, payload: &str, is_pattern: bool) -> (String, String) {
+        let place = if is_pattern { "_" } else { ".." };
+        let base = base_type_name(payload);
+        let args = extract_generic_args(payload).unwrap_or_default();
+        if base == TUPLE_INTERNAL_NAME {
+            let places = vec![place; args.len()].join(", ");
+            return (format!("({})", args.join(", ")), format!("({places})"));
+        }
+        let fields = self.find_struct(payload).filter(|info| {
+            let mut enums = self.resolution.module_enum_infos.iter();
+            enums.any(|((module, owner), of)| {
+                let mut variants = of.variants.keys();
+                *module == info.module
+                    && variants.any(|it| struct_variant_payload_name(owner, it) == base)
+            })
+        });
+        let Some(fields) = fields else {
+            return (format!("({payload})"), format!("({place})"));
+        };
+        let names: Vec<_> = fields.fields.keys().map(String::as_str).collect();
+        let value = match is_pattern {
+            true => " { .. }".to_string(),
+            false => format!(" {{ {}: .. }}", names.join(": .., ")),
+        };
+        (format!(" {{ {} }}", names.join(", ")), value)
+    }
+
+    /// The help and the fix for the pattern `Circle` without the value of the variant.
+    pub(super) fn with_payload_pattern(
+        &self,
+        error: Diagnostic,
+        variant: &str,
+        payload: &str,
+        pattern: &ir::Pattern,
+    ) -> Diagnostic {
+        let (declared, value) = self.shown_payload(payload, true);
+        let use_it = match value.contains('_') {
+            true => ", or a name in the place of `_` to use the value",
+            false => "",
+        };
+        let error = error.with_help(format!(
+            "the variant is declared as `{variant}{declared}`: write `{variant}{value}`{use_it}"
+        ));
+        let span = pattern.span;
+        let source = self.source.as_deref();
+        let written = source.and_then(|source| source.get(span.start..span.end));
+        if !written.is_some_and(|text| text.ends_with(variant)) {
+            return error;
+        }
+        error.with_fix(SuggestedFix {
+            message: format!("write `{variant}{value}`"),
+            replacement: Some(value),
+            start: Some(span.end),
+            end: Some(span.end),
+            confidence: Confidence::Certain,
+        })
+    }
+
     /// Reports E1208 for an unknown variable.
     pub(super) fn report_unknown_symbol(
         &mut self,
@@ -647,6 +737,10 @@ impl Checker<'_> {
             self.file,
             span,
         );
+        if let Some(help) = self.help_for_variant_with_value(name) {
+            self.diagnostics.push(error.with_help(help));
+            return;
+        }
         let place = self.identifier_range_in(span, name, false);
         let mut values = std_names::VALUES.iter();
         if let Some((_, new, is_same)) = values.find(|(it, ..)| *it == name) {

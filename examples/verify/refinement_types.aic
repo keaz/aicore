@@ -65,7 +65,7 @@ fn read_server(text: String) -> String {
         Server::from_json(json)
     }) {
         Ok(server) => server.debug(),
-        Err(InvalidInput) => "a value breaks its condition",
+        Err(InvalidInput(_)) => "a value breaks its condition",
         Err(_) => "no server",
     }
 }

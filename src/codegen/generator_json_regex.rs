@@ -1,3 +1,4 @@
+use super::generator_json_path::JSON_ERRORS;
 use super::*;
 
 /// The value that a struct or enum builder fills slot by slot. A drop flag that
@@ -2378,10 +2379,11 @@ impl<'a> Generator<'a> {
             return None;
         }
 
-        // A variant with a payload has no code.
+        // A variant with a payload has no code, except for one with a text, which starts
+        // empty: the path in a `JsonError`.
         let variant_index = |name: &str| -> Option<usize> {
             let mut variants = layout.variants.iter();
-            variants.position(|v| v.name == name && v.payload.is_none())
+            variants.position(|v| v.name == name && matches!(v.payload, None | Some(LType::String)))
         };
         let Some(fallback_idx) = variant_index(fallback_variant) else {
             self.diagnostics.push(Diagnostic::error(
@@ -2781,15 +2783,7 @@ impl<'a> Generator<'a> {
             err_ty,
             "JsonError",
             "json",
-            &[
-                (1, "InvalidJson"),
-                (2, "InvalidType"),
-                (3, "MissingField"),
-                (4, "InvalidNumber"),
-                (5, "InvalidString"),
-                (6, "InvalidInput"),
-                (7, "Internal"),
-            ],
+            &JSON_ERRORS,
             "Internal",
             err_code,
             span,

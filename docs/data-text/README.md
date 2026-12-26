@@ -46,13 +46,13 @@ Core APIs:
 Rules:
 
 - `parse` accepts the runtime JSON subset used by AICore and returns typed `JsonError` variants for malformed input.
-- `decode_*` validates kind strictly and returns `Err(InvalidType)` on kind mismatch.
+- `decode_*` validates kind strictly and returns `Err(InvalidType(""))` on kind mismatch.
 - `object_get` returns `Result[Option[JsonValue], JsonError]`.
 - `object_get` null handling:
   - `Ok(None())`: key not present
   - `Ok(Some(v))` with `kind(v) == NullValue`: key present with explicit `null`
 - `object_keys` returns the keys in the order of the text, and `object_values` the values in the same order. Use them to go through all entries: `object_get` reads the whole object for each key.
-- An object with a key that is there twice is `Err(InvalidInput)` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`.
+- An object with a key that is there twice is `Err(InvalidInput(path))` for `object_get`, `object_set`, `object_keys`, `object_values` and `decode_with`.
 - `stringify` output is deterministic for a given value.
 
 ### `std.json` serde helpers
@@ -68,14 +68,14 @@ Rules:
 
 - Marker must be `Option[T]`; use `None()` with explicit marker type annotations.
 - `T` must have a JSON form (`E1319`). [JSON Forms of Types](../reference/json.md) has the forms and the types without one.
-- `decode_with` checks the `invariant` of each struct. A false one is `Err(InvalidInput)`.
-- Struct wire format: JSON object keyed by field name.
+- `decode_with` checks the `invariant` of each struct. A false one is `Err(InvalidInput(path))`.
+- Struct wire format: JSON object keyed by field name, or by the name in [`#[name("..")]`](../reference/json.md#names-of-fields).
 - Enum wire format: object with deterministic keys:
   - `"tag"`: name of the variant (a number, its place in the declaration, can be read, too)
   - `"value"`: payload value (`null` for no-payload variants)
 - Schema generation is deterministic for identical source.
 - A `Vec` is an array, and a `Map` with `String` keys is an object in the order of the keys.
-- Backward/forward drift surfaces stable `JsonError` variants (`MissingField`, `UnknownVariant`, `InvalidType`, etc.).
+- Backward/forward drift surfaces stable `JsonError` variants (`MissingField`, `UnknownVariant`, `InvalidType`, etc.) with the path of the wrong part, such as `notes[2].title`.
 
 ### `std.time` datetime APIs (`DT-T5`)
 
@@ -143,7 +143,7 @@ Rules:
 
 ## Wire Format, Determinism, and Versioning Guidance
 
-- Keep struct field names stable in serialized contracts.
+- Keep struct field names stable in serialized contracts. To rename a field in the source only, give it the old name with `#[name("..")]`.
 - Additive evolution strategy:
   - add new struct fields only when consumers can tolerate `MissingField` on old payloads
   - add new enum variants only when consumers can tolerate `UnknownVariant`

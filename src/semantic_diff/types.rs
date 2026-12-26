@@ -11,6 +11,7 @@ use super::conditions::Invariant;
 use super::{render_expr, render_generic_param, render_type, Declarations, SemanticChange};
 use crate::ast::{self, StructShape, Visibility};
 use crate::condition_ranges::Range;
+use crate::field_names;
 use crate::resolver::effective_visibility;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +56,8 @@ struct Field {
     visibility: Visibility,
     ty: String,
     default: Option<String>,
+    /// The name in written data.
+    written: String,
 }
 
 impl Field {
@@ -123,6 +126,7 @@ impl Declarations {
     ) {
         let fields = def.fields.iter().map(|field| {
             let field_of = Field {
+                written: field_names::written(&field.name, &field.attrs).to_string(),
                 visibility: effective_visibility(module, field.visibility, &field.name),
                 ty: render_type(&field.ty),
                 default: field.default_value.as_ref().map(render_expr),
@@ -231,6 +235,7 @@ fn as_struct(body: &Body, other: &Body) -> Option<Body> {
         visibility: Visibility::Public,
         ty: ty.clone(),
         default: None,
+        written: "0".to_string(),
     };
     Some(Body::Struct {
         shape,
@@ -395,6 +400,16 @@ impl Found<'_> {
                     let (ty, new_ty) = (json!(was.ty), json!(is.ty));
                     self.compare("field_type_changed", &item, shown, ty, new_ty);
                     self.compare_visibility(&item, was.visibility, is.visibility);
+                    // Data from the old program does not fit any more, also when other
+                    // modules cannot use the field.
+                    let (written, new_written) = (json!(was.written), json!(is.written));
+                    self.compare(
+                        "field_written_name_changed",
+                        &item,
+                        true,
+                        written,
+                        new_written,
+                    );
                     // A literal can leave out a field with a default value.
                     let is_gone = was.default.is_some() && is.default.is_none();
                     let (default, new_default) = (json!(was.default), json!(is.default));
@@ -463,6 +478,7 @@ pub struct Span(pub Int, pub Int);
 pub struct Old { pub x: Int }
 pub struct Tag[T] { pub value: T }
 struct Same { a: Int, b: Vec[Int] }
+pub struct User { #[name("userId")] pub id: Int, name: String, #[name("kind")] pub kind: Int }
 "#,
             r#"
 pub struct Account { pub id: String, name: String, secret: String, pub(crate) kind: Bool, pub limit: Int, more: Int }
@@ -472,6 +488,7 @@ pub struct Span(pub Int, pub Float64);
 pub struct New { pub x: Int }
 pub struct Tag[T: Eq] { pub value: T }
 struct Same { b: Vec[Int], a: Int }
+pub struct User { #[name("user")] pub id: Int, #[name("userName")] name: String, pub kind: Int }
 "#,
             &[
                 ("field_type_changed", "Account.id", true),
@@ -489,6 +506,9 @@ struct Same { b: Vec[Int], a: Int }
                 ("field_added", "Point.z", true),
                 ("field_type_changed", "Span.1", true),
                 ("generics_changed", "Tag", true),
+                ("field_written_name_changed", "User.id", true),
+                // Old data has the old name, also of a private field.
+                ("field_written_name_changed", "User.name", true),
             ],
         );
     }

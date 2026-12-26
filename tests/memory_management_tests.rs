@@ -5966,13 +5966,13 @@ fn show(t: Option[Box[Tree]]) -> String {
 fn error_name(e: JsonError) -> String {
     match e {
         InvalidJson => "InvalidJson",
-        InvalidType => "InvalidType",
-        MissingField => "MissingField",
-        InvalidNumber => "InvalidNumber",
-        InvalidString => "InvalidString",
-        InvalidInput => "InvalidInput",
+        InvalidType(_) => "InvalidType",
+        MissingField(_) => "MissingField",
+        InvalidNumber(_) => "InvalidNumber",
+        InvalidString(_) => "InvalidString",
+        InvalidInput(_) => "InvalidInput",
         Internal => "Internal",
-        UnknownVariant(text) => text,
+        UnknownVariant(_, text) => text,
     }
 }
 

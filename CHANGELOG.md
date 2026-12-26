@@ -8,6 +8,14 @@ This file has a section for each release. The newest is at the top. Each section
 
 - A part of the standard library can have the mark `#[unstable]`: it can still change. The documentation and the editor show it ([policy](docs/compatibility-migration-policy.md#unstable-parts-of-std)). No part has it yet.
 - A package can say in which version of the language it is written: `language = 1` in `aic.toml`. It does not need the line before version 1.0 ([key](docs/package-workflow.md#the-version-of-the-language)). A package with the line names the unstable parts of `std` that it uses.
+- An error of `std.json` says where it is, such as `notes[2].title` ([errors](docs/reference/json.md#reading)).
+- `#[name("userId")]` gives a field another name in written data ([names of fields](docs/reference/json.md#names-of-fields)).
+
+### Changes that break older programs
+
+| Change | What to do |
+|---|---|
+| Six variants of `JsonError` have the path of the error as a value. | `aic check` names each place and says what to write. `aic diag apply-fixes` corrects most patterns ([guide](docs/json-migration.md#an-error-says-where-it-is)). |
 
 ## 0.1.0 (not released yet)
 

@@ -487,8 +487,8 @@ fn read(text: String) -> Result[Server, JsonError] { Server::from_json(parse(tex
 fn why(text: String) -> String {
     match read(text) {
         Ok(_) => "ok",
-        Err(InvalidInput) => "input",
-        Err(InvalidType) => "type",
+        Err(InvalidInput(_)) => "input",
+        Err(InvalidType(_)) => "type",
         Err(_) => "other",
     }
 }

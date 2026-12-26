@@ -63,7 +63,7 @@ Common `changes[].kind` values:
 - `trait_added`, `trait_removed`, `supertraits_changed`
 - `impl_added`, `impl_removed`: the `impl` of a trait, also a derived one
 - `struct_added`, `struct_removed`, `shape_changed` (for example from a tuple struct to a newtype), `invariant_changed` (also the condition after `where` of a newtype or a refinement type)
-- `field_added`, `field_removed`, `field_type_changed`, `field_default_changed`
+- `field_added`, `field_removed`, `field_type_changed`, `field_default_changed`, `field_written_name_changed` (the name in [`#[name("..")]`](../../reference/json.md#names-of-fields), or without it the name of the field)
 - `enum_added`, `enum_removed`, `variant_added`, `variant_removed`, `variant_changed`
 - `alias_added`, `alias_removed`, `alias_type_changed`
 - `visibility_changed`: of a function, method, struct, enum, trait or field
@@ -160,6 +160,7 @@ Contract-classification detail values:
 - `struct_added`, `enum_added`, `alias_added`: non-breaking
 - `field_type_changed`, `field_removed`: breaking, except for a private field of a struct that other modules can name, because they cannot use the field
 - `field_added`: breaking, because a pattern such as `Point { x, y }` needs the new field, and a literal too when it has no default value. Non-breaking when the old struct has a private field, because then no other module writes such a pattern or a literal
+- `field_written_name_changed`: breaking, because data that the old program wrote does not fit any more. This counts for a private field, too
 - `field_default_changed`: breaking when the default value is gone and other modules can write a literal
 - `variant_added`, `variant_removed`, `variant_changed`: breaking, because a `match` names each variant
 - `visibility_changed`: breaking when fewer modules can use the name. An item of `std` without a modifier counts as `pub`, as in the rest of the language

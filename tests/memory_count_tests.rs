@@ -736,3 +736,35 @@ fn counting_needs_a_program_with_its_runtime() {
         assert!(stderr.contains(message), "{options:?}: {stderr}");
     }
 }
+
+/// An error of `std.json` has a path (#570). A text without an error must not pay for it:
+/// 64 allocations and 28 larger blocks for each round are the numbers from before.
+#[test]
+fn json_without_an_error_makes_no_path() {
+    let body = r#"import std.json;
+enum Shape { Dot, Circle(Int), Label { text: String } }
+struct Item { name: String, shapes: Vec[Shape], counts: Map[String, Int], pair: (Int, Float) }
+struct Page { items: Vec[Item], next: Option[String] }
+
+fn turn(text: String) -> Result[Int, JsonError] {
+    let marker: Option[Page] = None();
+    Ok(string.len(encode(decode_with(parse(text)?, marker)?)?.raw))
+}
+
+fn main() -> Int {
+    let text = "{\"items\":[{\"name\":\"first\",\"shapes\":[{\"tag\":\"Dot\",\"value\":null},{\"tag\":\"Circle\",\"value\":3},{\"tag\":\"Label\",\"value\":{\"text\":\"x\"}}],\"counts\":{\"a\":1,\"b\":2},\"pair\":{\"0\":1,\"1\":2.5}}],\"next\":{\"tag\":\"Some\",\"value\":\"p\"}}";
+    let mut total = 0;
+    for _ in 0..ROUNDS { total = total + turn(text).unwrap_or(0); };
+    println_int(total);
+    0
+}"#;
+    let runs =
+        [1, 11].map(|rounds| count_with(&body.replace("ROUNDS", &rounds.to_string()), &[], &[]));
+    let [one, more] = &runs;
+    assert_eq!([one.stdout(), more.stdout()], ["210\n", "2310\n"]);
+    for (name, limit) in [("allocate.count", 64), ("reallocate.count", 28)] {
+        let round = (more.number(name) - one.number(name)) / 10;
+        assert!(round <= limit, "{name}: {round} for each round");
+    }
+    assert!(more.is_balanced(), "{:#}", more.report);
+}
