@@ -72,7 +72,7 @@ Other issues own these: the size of an enum ([#568]), sort, JSON and the text of
 ## Where the Operations Are
 
 - **The 379 programs in `examples/`.** 41 % of the blocks are boxes, 30 % come from f-strings and 9 % from list literals. A bit more than half of the questions for one owner get the answer "yes". Nearly all shares come from one program, which shares on purpose.
-- **The programs of the speed test ([#564]).** Almost no shares. With [#565] the time is in blocks (`trees`, `strings`, `sort`, `json`) and no longer in calls of the runtime.
+- **The programs of the speed test ([#564]).** Almost no shares. With [#565] most of them need 0.98 to 1.68 times the cycles of the same program in Rust. Three are further behind, and not because of ownership. `sort` (9.2 times) spends 54 % in `vec.sort`, which makes new vectors at each step, and 27 % in the allocator. `json` (3.2 times) spends 39 % in the JSON functions of the runtime and 25 % in the allocator. `strings` (2.3 times) spends 29 % in the allocator and 29 % in `split`, which compares at each byte. These belong to [#571]. The numbers come from the work on [#565], on an earlier base.
 - **A web service.** One request for the state costs 47 blocks, 39 shares and 21 questions. 13 of the shares were items of a `for` loop that looked for a route, and finding task number 50 took 50 more. Candidate 1 removes them. No request made a hidden copy of a shared vector.
 - **A calculator.** 10,000 lines cost 397,000 blocks for 27 MB. 6.4 MB of them are vectors with one element and room for four, because `push` makes that room ([#596]).
 
@@ -171,7 +171,7 @@ The plan asked for a list with 1,000,000 cells. A function that calls itself for
 
 ### 10. Fewer uniqueness checks
 
-**Bound.** The trial answered every question with yes, without looking. So no analysis can be better. On top of [#565], `updates` needed 427 instead of 546 million instructions and 71 instead of 84 million cycles, `sieve` 252 instead of 337 and 68 instead of 76. `sort` and `strings` got 2 to 3 % better, and all others stayed as they were.
+**Bound.** [#565] asks at every write in place, also in a loop over a vector that the function made. The trial answered every question with yes, without looking. So no analysis can be better. On top of [#565], `updates` needed 427 instead of 546 million instructions and 71 instead of 84 million cycles, `sieve` 252 instead of 337 and 68 instead of 76. `sort` and `strings` got 2 to 3 % better, and all others stayed as they were.
 
 **No.** The check is one load and one compare that the processor predicts. An analysis that proves one owner for a whole loop would find a part of these cases and save a part of these numbers.
 
