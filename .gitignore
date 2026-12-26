@@ -1,4 +1,6 @@
 /target
+# `aic build` of a workspace writes its libraries there.
+/examples/**/target/
 
 # Artefacts written by `aic build`, `aic test`, `aic testgen` and the
 # example/self-host scripts. Compilers before issue 542 also wrote

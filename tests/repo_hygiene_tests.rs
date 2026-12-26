@@ -53,6 +53,7 @@ const ARTEFACT_PATHS: &[&str] = &[
     "examples/test/test_results.json",
     "examples/e7/property_framework/test_results.json",
     "examples/io/ffi_string_view_demo/native/ffi_string_view.o",
+    "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
     "tests/generated/case_1.aic",
     ".ci-local-bin/python3",
     "scripts/selfhost/__pycache__/parity.cpython-312.pyc",
@@ -129,7 +130,7 @@ fn is_tracked_artefact(path: &str) -> bool {
         || dirs.iter().any(|dir| {
             matches!(
                 *dir,
-                ".aic" | ".aic-cache" | ".aic-replay" | "__pycache__" | "graphify-out"
+                ".aic" | ".aic-cache" | ".aic-replay" | "target" | "__pycache__" | "graphify-out"
             )
         })
 }
@@ -167,6 +168,7 @@ fn artefact_classifier_matches_expected_paths() {
         "examples/io/native/demo.o",
         "examples/e6/pkg_app/.aic-cache/util-1/aic.toml",
         "examples/test/.aic-replay/a.json",
+        "examples/pkg/workspace_demo/target/workspace/app_pkg/libmain.a",
         ".aic/artifacts/exe/a.out",
         "scripts/selfhost/__pycache__/x.pyc",
         "compiler/.DS_Store",
