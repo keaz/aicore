@@ -2679,9 +2679,9 @@ uses `if` and `exit 1`.
 
 ## Comments and Examples of Std (#534)
 
-- `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.aic` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` has the number of placeholder lines for each unfinished module; a module that is not in it must have none. `--update` writes smaller numbers and refuses larger ones.
-- When you add a function to `std`, write a real comment with its edge cases and an example. Do not copy the comment of a neighbour that still has placeholder text: the gate counts it.
-- `tests/std_doc_examples_tests.rs` runs each `## Example` of the finished modules, which `finished_modules!` lists, also those of the methods in an `impl` of a type. A method of a trait and a `pub(crate) fn` need no example. It puts the examples with the same imports into one program, and each of them prints when it begins and ends. So an example that panics, or that leaves early through `else { return }`, fails with its name. It also tests the gate.
+- `scripts/ci/std_doc_coverage.py` (`make std-doc-check`) finds declarations of `std/*.aic` without a comment, and lines with placeholder text (`PLACEHOLDER_RE`). `scripts/ci/std_doc_placeholders.json` had the number of placeholder lines for each unfinished module. It is empty since #572, so every such line is an error. `--update` never adds one.
+- When you add a function to `std`, write a real comment with its edge cases and an example. The gate refuses placeholder text, and a test fails without the example.
+- `tests/std_doc_examples_tests.rs` runs each `## Example` of all modules, which `finished_modules!` lists, also those of the methods in an `impl` of a type. A method of a trait and a `pub(crate) fn` need no example. It puts the examples with the same imports into one program, and each of them prints when it begins and ends. So an example that panics, or that leaves early through `else { return }`, fails with its name. It also tests the gate.
 - The rules for the text are in `docs/std-api/index.md` ("Comments in std").
 
 ## `if` / `match` Branch Types for Codegen (E5016 / E5007)

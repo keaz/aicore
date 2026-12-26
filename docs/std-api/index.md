@@ -42,13 +42,7 @@ The check treats removed/changed symbols as breaking and additive symbols as com
 
 It also refuses placeholder text, which an old version of the gate wrote for a declaration without a comment, such as "`x` in `std.y`." or "Returns module-defined error variants when the operation fails."
 
-`scripts/ci/std_doc_placeholders.json` has the number of such lines for each module that is not finished. The number must be exact, so it can only get smaller. After you replace placeholder text, write the new numbers:
-
-```bash
-python3 scripts/ci/std_doc_coverage.py --update
-```
-
-The command refuses a larger number. A module that is not in the file, and each new module, must have no placeholder text.
+`scripts/ci/std_doc_placeholders.json` had the number of such lines for each module that was not finished. All modules are finished, so the file is empty, and each such line is an error. `--update` refuses to add one.
 
 ## Comments in std
 
@@ -57,7 +51,7 @@ The command refuses a larger number. A module that is not in the file, and each 
 - Do not repeat what the signature shows, such as the effects.
 - An `intrinsic fn` needs one line, for example "The runtime part of `abs`."
 
-`tests/std_doc_examples_tests.rs` runs the examples of the finished modules, and fails for a function or a method without an example. A method of a trait, a `pub(crate) fn`, an `intrinsic fn` and an `aic_*` function, which programs cannot call, need none. A module is finished when `std_doc_placeholders.json` does not name it. To finish one, replace all of its placeholder text, run `--update`, and add the module to `finished_modules!` in this test.
+`tests/std_doc_examples_tests.rs` runs the examples of all modules, and fails for a function or a method without an example. A method of a trait, a `pub(crate) fn`, an `intrinsic fn` and an `aic_*` function, which programs cannot call, need none. Add a new module to `finished_modules!` in this test.
 
 ## `aic doc` generation contract
 
