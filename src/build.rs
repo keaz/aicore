@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 fn main() -> io::Result<()> {
-    println!("cargo:rerun-if-changed=std");
     let folder = |name: &str| PathBuf::from(env::var(name).expect("set by cargo"));
     let root = folder("CARGO_MANIFEST_DIR").join("std");
+    // The whole path: when two checkouts use one build folder, a relative one lets `cargo`
+    // keep the compiler of the other checkout, which has the path of that one in it.
+    println!("cargo:rerun-if-changed={}", root.display());
     let out = folder("OUT_DIR");
     let mut names = Vec::new();
     for entry in fs::read_dir(&root)? {

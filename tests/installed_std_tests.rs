@@ -71,8 +71,8 @@ impl Installed {
 
 const OLD_IO: &str = "module std.io;\npub fn answer() -> Int { 42 }\n";
 
-fn warning(line: u64) -> Vec<(String, String, u64)> {
-    vec![("E2127".to_string(), "warning".to_string(), line)]
+fn found(severity: &str, line: u64) -> Vec<(String, String, u64)> {
+    vec![("E2127".to_string(), severity.to_string(), line)]
 }
 
 #[test]
@@ -100,10 +100,10 @@ fn an_installed_compiler_brings_its_std() {
     assert_eq!(installed.check(&of_source.to_string_lossy(), None), []);
 }
 
-/// Nothing replaces a `std` of another compiler but `aic setup`, and no compiler uses
-/// one without a message.
+/// Nothing replaces a `std` of another compiler but `aic setup`. No compiler takes one by
+/// itself, and none uses one that somebody named without a warning.
 #[test]
-fn a_std_of_another_compiler_gives_a_warning() {
+fn a_std_of_another_compiler_gets_a_message() {
     let installed = Installed::new();
     let setup = installed.run(&["setup"]);
     assert_eq!(setup.status.code(), Some(0), "{setup:?}");
@@ -112,7 +112,20 @@ fn a_std_of_another_compiler_gives_a_warning() {
     fs::write(&old, "module std.old;\npub fn answer() -> Int { 42 }\n").expect("write module");
     let source = "module app.main;\nimport std.old;\nfn main() -> Int { old.answer() }\n";
     installed.write("main.aic", source);
-    assert_eq!(installed.check("main.aic", None), warning(2));
+    assert_eq!(installed.check("main.aic", None), found("error", 2));
+    let run = installed.run(&["run", "main.aic"]);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let text = String::from_utf8_lossy(&run.stdout) + String::from_utf8_lossy(&run.stderr);
+    let std = installed.std();
+    let std = std.parent().expect("folder").to_string_lossy();
+    for part in [
+        &*std,
+        "it is version ",
+        "was built with version ",
+        "run `aic setup`",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
     assert!(old.exists());
 
     // `aic setup` makes it right, and it does not touch other folders.
@@ -133,10 +146,16 @@ fn a_std_of_another_compiler_gives_a_warning() {
     installed.write("main.aic", source);
     let other = installed.write("other/io.aic", OLD_IO);
     let other = other.parent().expect("folder");
-    assert_eq!(installed.check("main.aic", Some(other)), warning(2));
+    assert_eq!(
+        installed.check("main.aic", Some(other)),
+        found("warning", 2)
+    );
     installed.write("project/main.aic", source);
     installed.write("project/std/io.aic", OLD_IO);
-    assert_eq!(installed.check("project/main.aic", None), warning(2));
+    assert_eq!(
+        installed.check("project/main.aic", None),
+        found("warning", 2)
+    );
     // A project can add a module.
     let source = "module app.main;\nimport std.extra;\nfn main() -> Int { extra.answer() }\n";
     installed.write("project/main.aic", source);
@@ -283,5 +302,5 @@ fn a_compiler_in_its_build_folder_uses_the_std_of_its_source() {
         assert_eq!(String::from_utf8_lossy(&check.stdout).trim(), "[]");
     }
     assert!(!installed.folder.path().join("none").exists());
-    assert_eq!(installed.check("main.aic", None), warning(1));
+    assert_eq!(installed.check("main.aic", None), found("error", 1));
 }

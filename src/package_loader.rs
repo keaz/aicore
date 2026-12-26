@@ -455,9 +455,8 @@ impl<'a> Loader<'a> {
         self.whole_iterator = Some((path.to_path_buf(), whole));
     }
 
-    /// Warns when the program uses a `std` that belongs to another compiler, for
-    /// example an older one. Nothing else shows it: such a program can compile and
-    /// do something else.
+    /// Reports a `std` that belongs to another compiler, for example an older one.
+    /// Nothing else shows it: such a program can compile and do something else.
     fn check_std(&mut self) {
         let files = self.ordered.iter().map(PathBuf::as_path);
         let Some(other) = toolchain::other_std(&self.project_std(), files) else {
@@ -469,7 +468,11 @@ impl<'a> Loader<'a> {
         let import = imports.find(|import| import.path.first().is_some_and(|it| it == "std"));
         let file = machine_paths::normalize_separators_path(&self.entry_path);
         let span = import.map_or_else(|| Span::new(0, 0), |import| import.span);
-        let diagnostic = Diagnostic::warning("E2127", other.message, &file, span);
+        let report = match other.is_error {
+            true => Diagnostic::error,
+            false => Diagnostic::warning,
+        };
+        let diagnostic = report("E2127", other.message, &file, span);
         self.diagnostics.push(diagnostic.with_help(other.help));
     }
 

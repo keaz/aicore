@@ -4,7 +4,7 @@
 //! with its version. It never reads the source folder that it was built from,
 //! because that one can have the `std` of another version. Only a compiler that
 //! runs from its build folder, as in tests and with `cargo run`, uses the `std/`
-//! next to its source.
+//! next to its source, and never the one of an installed compiler.
 
 use std::env;
 use std::fs;
@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use anyhow::Context;
+use sha2::{Digest, Sha256};
 
 pub const ENV_AIC_HOME: &str = "AIC_HOME";
 pub const ENV_AIC_STD_ROOT: &str = "AIC_STD_ROOT";
@@ -29,6 +30,8 @@ struct Places {
     configured: Option<PathBuf>,
     /// The `std/` of the source folder, for a compiler that is not installed.
     source: Option<PathBuf>,
+    /// The same, when that folder does not exist any more.
+    lost: Option<PathBuf>,
     /// The folder for all projects, for an installed compiler.
     shared: Option<PathBuf>,
 }
@@ -36,16 +39,23 @@ struct Places {
 impl Places {
     fn of_this_compiler() -> Self {
         let source = is_in_build_folder().then(source_std_root);
-        let source = source.filter(|root| root.is_dir());
-        let shared = match source {
-            Some(_) => None,
-            None => shared_std_root(),
-        };
         Self {
             configured: configured_std_root(),
-            source,
-            shared,
+            ..Self::besides_configured(source, shared_std_root())
         }
+    }
+
+    /// The places of a compiler that is not installed when `source` has the `std/` of its
+    /// source folder. It must not take the `shared` one instead when that folder is gone:
+    /// the `std` of an installed compiler can be another one.
+    fn besides_configured(source: Option<PathBuf>, shared: Option<PathBuf>) -> Self {
+        let mut places = Self::default();
+        match source {
+            Some(root) if root.is_dir() => places.source = Some(root),
+            Some(root) => places.lost = Some(root),
+            None => places.shared = shared,
+        }
+        places
     }
 
     /// The folders in the order in which an import looks for its file.
@@ -68,6 +78,9 @@ impl Places {
             files.find(|file| file.exists())
         };
         let is_known = STD_FILES.iter().any(|(known, _)| *known == name);
+        if let (None, true, Some(lost)) = (find(), is_known, &self.lost) {
+            anyhow::bail!(source_is_gone(lost));
+        }
         let shared = self.shared.as_ref().filter(|_| is_known);
         let (None, Some(shared)) = (find(), shared) else {
             return Ok(find());
@@ -75,7 +88,7 @@ impl Places {
         write_missing_std(shared)?;
         match find() {
             Some(file) => Ok(Some(file)),
-            None => anyhow::bail!("{}; {RUN_SETUP}", not_of_this_compiler(shared)),
+            None => anyhow::bail!("{}; {RUN_SETUP}", other_version(shared)),
         }
     }
 
@@ -84,8 +97,14 @@ impl Places {
         if let Some(root) = existing.find(|root| root.exists()) {
             return Ok(canonical_or_self(root.clone()));
         }
+        if let Some(lost) = &self.lost {
+            anyhow::bail!(source_is_gone(lost));
+        }
         let shared = self.shared.as_ref().with_context(no_place)?;
         write_missing_std(shared)?;
+        if version_in(shared) != own_version() {
+            anyhow::bail!("{}; {RUN_SETUP}", other_version(shared));
+        }
         Ok(canonical_or_self(shared.clone()))
     }
 
@@ -103,7 +122,9 @@ impl Places {
             let root = roots.iter().find(|root| file.starts_with(root))?;
             let mut known = STD_FILES.iter();
             let own = known.find(|(name, _)| root.join(name) == file);
-            let help = if is(&self.shared, root) {
+            let is_shared = is(&self.shared, root);
+            let is_whole = is_shared || is(&self.configured, root) || is(&self.source, root);
+            let help = if is_shared {
                 RUN_SETUP
             } else if is(&self.configured, root) {
                 "`AIC_STD_ROOT` names this folder: remove the variable, or give it the path of a standard library of this compiler"
@@ -119,8 +140,12 @@ impl Places {
                 fs::read(file).is_ok_and(|found| found == text.as_bytes())
             });
             (!is_own).then(|| OtherStd {
-                message: not_of_this_compiler(root),
+                message: match is_whole {
+                    true => other_version(root),
+                    false => not_of_this_compiler(root),
+                },
                 help,
+                is_error: is_shared,
             })
         })
     }
@@ -131,6 +156,9 @@ impl Places {
 pub struct OtherStd {
     pub message: String,
     pub help: &'static str,
+    /// Nobody chose this `std`: the compiler found it where its own one belongs. A `std`
+    /// that somebody named or edits is only worth a warning.
+    pub is_error: bool,
 }
 
 const RUN_SETUP: &str = "run `aic setup` to install the standard library of this compiler";
@@ -138,6 +166,61 @@ const RUN_SETUP: &str = "run `aic setup` to install the standard library of this
 fn not_of_this_compiler(root: &Path) -> String {
     let root = crate::machine_paths::normalize_separators_path(root);
     format!("the standard library in '{root}' does not belong to this compiler")
+}
+
+/// The same for a folder with a whole `std`.
+fn other_version(root: &Path) -> String {
+    format!(
+        "{}: it is version {}, and aic {} was built with version {}",
+        not_of_this_compiler(root),
+        version_in(root),
+        env!("CARGO_PKG_VERSION"),
+        own_version()
+    )
+}
+
+fn source_is_gone(root: &Path) -> String {
+    let root = crate::machine_paths::normalize_separators_path(root);
+    format!(
+        "this compiler is not installed, and the folder '{root}' that it was built with does not exist any more; build the compiler again, or run `aic setup --std-root <folder>` and set `{ENV_AIC_STD_ROOT}` to that folder"
+    )
+}
+
+/// The version of a `std` is a short hash of its files. The number of the compiler does not
+/// tell two of them apart: it stays the same from one release to the next.
+fn version_of<'f>(files: impl IntoIterator<Item = (&'f str, &'f [u8])>) -> String {
+    let mut hash = Sha256::new();
+    for (name, text) in files {
+        for part in [name.as_bytes(), text] {
+            hash.update(part.len().to_le_bytes());
+            hash.update(part);
+        }
+    }
+    let hash = hash.finalize();
+    hash.iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn own_version() -> String {
+    version_of(
+        STD_FILES
+            .iter()
+            .map(|(name, text)| (*name, text.as_bytes())),
+    )
+}
+
+/// The version of the `std` in `root`. A file that nobody can read counts as an empty one.
+fn version_in(root: &Path) -> String {
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
+    let names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    let mut names: Vec<_> = names.filter(|name| name.ends_with(".aic")).collect();
+    names.sort();
+    let read = |name: &String| fs::read(root.join(name)).unwrap_or_default();
+    let texts: Vec<_> = names.iter().map(read).collect();
+    let files = names.iter().zip(&texts);
+    version_of(files.map(|(name, text)| (name.as_str(), text.as_slice())))
 }
 
 fn no_place() -> String {
@@ -154,8 +237,19 @@ fn is_in_build_folder() -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
     *ANSWER.get_or_init(|| {
         let folder = canonical_or_self(PathBuf::from(env!("AIC_BUILD_FOLDER")));
-        env::current_exe().is_ok_and(|program| canonical_or_self(program).starts_with(folder))
+        env::current_exe().is_ok_and(|program| {
+            let program = canonical_or_self(program);
+            program.starts_with(folder) || is_in_folder_of_cargo(&program)
+        })
     })
+}
+
+/// Whether `program` is in a folder that `cargo` builds in. The path that the build wrote
+/// into the compiler does not lead there any more when it went through a link in a checkout
+/// that is gone, or when somebody moved the folder.
+fn is_in_folder_of_cargo(program: &Path) -> bool {
+    let mut folders = program.ancestors().skip(1);
+    folders.any(|folder| folder.join(".rustc_info.json").is_file())
 }
 
 fn configured_std_root() -> Option<PathBuf> {
@@ -348,7 +442,10 @@ fn non_empty_env(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_of_no_std, install_std, write_missing_std, Places, STD_FILES};
+    use super::{
+        file_of_no_std, install_std, is_in_folder_of_cargo, own_version, version_in,
+        write_missing_std, Places, STD_FILES,
+    };
     use std::fs;
     use std::path::{Path, PathBuf};
     use tempfile::{tempdir, TempDir};
@@ -373,8 +470,8 @@ mod tests {
             ["configured", "project", "source", "shared"].map(|it| std_with(&folder, it, ""));
         let mut places = Places {
             configured: Some(configured.clone()),
-            source: None,
             shared: Some(shared.clone()),
+            ..Places::default()
         };
         let roots = places.roots(&project);
         assert_eq!(roots, [configured.clone(), project.clone(), shared.clone()]);
@@ -387,9 +484,14 @@ mod tests {
         assert_eq!(file, Some(project.join("io.aic")));
         let file = places.file(&folder.path().join("none"), "io.aic");
         assert_eq!(file.expect("file"), Some(shared.join("io.aic")));
-        assert_eq!(places.for_tools().expect("std"), shared);
+        // The tools take no `std` that is not the one of the compiler.
+        let error = places.for_tools().expect_err("another std").to_string();
+        assert!(error.contains("run `aic setup`"), "{error}");
 
         // A compiler in its build folder does not know the shared folder.
+        let of_build = Places::besides_configured(Some(source.clone()), Some(shared));
+        assert_eq!(of_build.shared, None);
+        assert_eq!(of_build.source, Some(source.clone()));
         let places = Places {
             source: Some(source.clone()),
             ..Places::default()
@@ -468,6 +570,71 @@ mod tests {
     }
 
     #[test]
+    fn a_compiler_without_its_source_folder_takes_no_other_std() {
+        let folder = tempdir().expect("tempdir");
+        let shared = std_with(&folder, "shared", "");
+        let source = folder.path().join("checkout/std");
+        let project = folder.path().join("project/std");
+        let places = Places::besides_configured(Some(source.clone()), Some(shared.clone()));
+        let of_import = places.file(&project, "io.aic").expect_err("no std");
+        for error in [of_import, places.for_tools().expect_err("no std")] {
+            let error = error.to_string();
+            let folder = source.to_string_lossy();
+            for part in [
+                &*folder,
+                "does not exist",
+                "build the compiler again",
+                "AIC_STD_ROOT",
+            ] {
+                assert!(error.contains(part), "{error}");
+            }
+        }
+        // A module that no `std` has, and a `std` that somebody named.
+        assert_eq!(places.file(&project, "nothing.aic").expect("no file"), None);
+        let named = Places {
+            configured: Some(shared.clone()),
+            ..places
+        };
+        let file = named.file(&project, "io.aic").expect("file");
+        assert_eq!(file, Some(shared.join("io.aic")));
+        assert_eq!(named.for_tools().expect("std"), shared);
+
+        // An installed compiler does not need the folder.
+        let installed = Places::besides_configured(None, Some(shared.clone()));
+        let file = installed.file(&project, "io.aic").expect("file");
+        assert_eq!(file, Some(shared.join("io.aic")));
+    }
+
+    #[test]
+    fn a_folder_of_cargo_has_its_mark() {
+        let folder = tempdir().expect("tempdir");
+        let program = folder.path().join("target/debug/aic");
+        assert!(!is_in_folder_of_cargo(&program));
+        fs::create_dir_all(folder.path().join("target")).expect("make folder");
+        fs::write(folder.path().join("target/.rustc_info.json"), "{}").expect("write mark");
+        assert!(is_in_folder_of_cargo(&program));
+        assert!(!is_in_folder_of_cargo(&folder.path().join("bin/aic")));
+    }
+
+    #[test]
+    fn the_version_of_a_std_is_the_one_of_its_files() {
+        let folder = tempdir().expect("tempdir");
+        let root = folder.path().join("std");
+        install_std(Some(&root)).expect("install std");
+        assert_eq!(version_in(&root), own_version());
+        // Another file, another name and another text each give another version.
+        let mut versions = vec![own_version()];
+        for (name, text) in [("new.aic", ""), ("other.aic", ""), ("other.aic", "a")] {
+            fs::write(root.join(name), text).expect("write file");
+            versions.push(version_in(&root));
+        }
+        versions.sort();
+        versions.dedup();
+        assert_eq!(versions.len(), 4);
+        assert!(versions.iter().all(|it| it.len() == 8));
+    }
+
+    #[test]
     fn a_folder_that_nobody_can_write_gives_the_reason() {
         let folder = tempdir().expect("tempdir");
         let file = folder.path().join("file");
@@ -496,6 +663,10 @@ mod tests {
             found.map(|it| {
                 let message = "does not belong to this compiler";
                 assert!(it.message.contains(message), "{}", it.message);
+                // Only the shared `std` comes without a decision of somebody.
+                assert_eq!(it.is_error, it.help.contains("aic setup"));
+                let has_versions = it.message.contains(&own_version());
+                assert_eq!(has_versions, !it.help.contains("replaces modules"));
                 it.help
             })
         };
