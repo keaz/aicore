@@ -17,7 +17,6 @@ impl<'a> Generator<'a> {
             "tcp_send_timeout" | "aic_net_tcp_send_timeout_intrinsic" => "tcp_send_timeout",
             "aic_net_tcp_recv_intrinsic" => "tcp_recv",
             "aic_net_tcp_recv_exact_intrinsic" => "tcp_recv_exact",
-            "aic_net_tcp_recv_frame_intrinsic" => "tcp_recv_frame",
             "tcp_close" | "aic_net_tcp_close_intrinsic" => "tcp_close",
             "tcp_set_nodelay" | "aic_net_tcp_set_nodelay_intrinsic" => "tcp_set_nodelay",
             "tcp_get_nodelay" | "aic_net_tcp_get_nodelay_intrinsic" => "tcp_get_nodelay",
@@ -172,7 +171,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_net_tcp_send_timeout_call(name, args, span, fctx))
             }
-            "tcp_recv" | "tcp_recv_exact" | "tcp_recv_frame"
+            "tcp_recv" | "tcp_recv_exact"
                 if self.sig_matches_shape(
                     name,
                     &["Int", "Int", "Int"],
@@ -515,7 +514,6 @@ impl<'a> Generator<'a> {
             "aic_tls_send_timeout_intrinsic" => "tls_send_timeout",
             "aic_tls_recv_intrinsic" => "tls_recv",
             "aic_tls_recv_exact_intrinsic" => "tls_recv_exact",
-            "aic_tls_recv_frame_intrinsic" => "tls_recv_frame",
             "aic_tls_async_send_submit_intrinsic" => "tls_async_send_submit",
             "aic_tls_async_recv_submit_intrinsic" => "tls_async_recv_submit",
             "aic_tls_async_wait_int_intrinsic" => "tls_async_wait_int",
@@ -596,7 +594,7 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_tls_send_timeout_call(name, args, span, fctx))
             }
-            "tls_recv" | "tls_recv_exact" | "tls_recv_frame"
+            "tls_recv" | "tls_recv_exact"
                 if self.sig_matches_shape(
                     name,
                     &["Int", "Int", "Int"],

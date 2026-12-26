@@ -25,7 +25,7 @@ Some parts are older than the rule. These issues remove them:
 | `std.url` and its C code (removed; the package [`http`](https://github.com/keaz/aicore-http) reads URLs) | [#559](https://github.com/keaz/aicore/issues/559) |
 | `std.pool`, `std.retry`, `std.secure_errors` (removed; the packages are [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry)) | [#555](https://github.com/keaz/aicore/issues/555) |
 | `std.config`, `std.log` and their C code (removed; the packages are [`config`](https://github.com/keaz/aicore-config) and [`log`](https://github.com/keaz/aicore-log)) | [#556](https://github.com/keaz/aicore/issues/556) |
-| `std.args`, `std.error_context` (removed), the framed reads of `std.net` and `std.tls`, the old functions for tests in `std.concurrent` (removed), `aic release` | [#559](https://github.com/keaz/aicore/issues/559) |
+| `std.args`, `std.error_context` (removed), the framed reads of `std.net` and `std.tls` (removed), the old functions for tests in `std.concurrent` (removed), `aic release` | [#559](https://github.com/keaz/aicore/issues/559) |
 
 ## Summary
 
@@ -68,7 +68,7 @@ These are low-level capabilities that should be available in the language/runtim
 - DNS lookup/reverse lookup
 - TLS transport and certificate metadata access
 - binary-safe `Bytes` and `ByteBuffer` style APIs
-- exact/deadline/framed byte reads and timeout-bounded writes
+- exact byte reads with a time limit or a deadline, and timeout-bounded writes
 
 ### Service-operability primitives
 
@@ -137,7 +137,7 @@ Repository evidence shows the language/runtime already has the low-level pieces 
 
 - `std.net`, `std.tls`, `std.concurrent`, `std.buffer`, `std.crypto`, `std.time`, `std.proc`, and `std.fs`
 - runtime-backed async TCP/TLS/fs submit-wait lifecycle
-- byte-stream and framed-read APIs suitable for protocol implementations
+- byte streams with exact reads, which suit protocol implementations
 - tasks and channels from which a package builds connection pools for DB/session/channel reuse
 - explicit FFI path for native interop when pure-AICore libraries are not enough
 

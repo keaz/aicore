@@ -13,18 +13,14 @@ This artifact records phase-1 scalar migration choices for issues #311 and #315.
 | API / Field | Chosen Type | Rationale |
 | --- | --- | --- |
 | `std.net.ByteCountU32` | `UInt32` | Network byte counts are non-negative and bounded; wrapper-safe over existing `Int` runtime ABI. |
-| `std.net.FrameLengthU32` | `UInt32` | 4-byte big-endian frame lengths are naturally unsigned (`0..=2^32-1`). |
-| `std.net.tcp_stream_frame_len_be_u32` | `Result[UInt32, NetError]` | Removes signed ambiguity for frame parsing without changing existing `tcp_stream_frame_len_be` contract. |
 | `std.net.tcp_recv_u32` / `udp_recv_from_u32` / `async_tcp_recv_submit_u32` | `max_bytes: UInt32` | Safe non-negative receive bound migration while preserving legacy `Int` overloads. |
 | `std.net.tcp_set_*_buffer_size_u32` | `size_bytes: UInt32` | Buffer sizes are capacity-like non-negative domains. |
-| `std.net.tcp_stream_recv_*_u32` (exact/framed) | `expected/max_frame_bytes: UInt32` | Framed/exact byte goals are non-negative counts. |
+| `std.net.tcp_stream_recv_*_u32` | `expected_bytes: UInt32` | Exact byte goals are non-negative counts. |
 | `std.net.AsyncIntSelectionU32.index` / `AsyncStringSelectionU32.index` | `UInt32` | Selection index is a non-negative position. |
 | `std.net.AsyncRuntimePressureU32` counters/limits | `UInt32` | Runtime pressure counters/limits are non-negative quantities. |
 | `std.tls.TlsByteCountU32` | `UInt32` | TLS receive byte limits are non-negative. |
-| `std.tls.TlsFrameLengthU32` | `UInt32` | TLS frame prefix decode is unsigned by definition. |
-| `std.tls.tls_frame_len_be_u32` | `Result[UInt32, TlsError]` | Aligns frame-length semantics with unsigned payload sizes. |
 | `std.tls.tls_recv_*_u32`, `tls_async_recv*_u32` | `max/expected bytes: UInt32` | Safe wrapper migration for non-negative byte domains. |
-| `std.tls.byte_stream_recv*_u32` | `UInt32` byte/count/frame args | Preserves protocol-agnostic adapter while migrating counts to unsigned wrappers. |
+| `std.tls.byte_stream_recv*_u32` | `UInt32` byte/count args | Preserves protocol-agnostic adapter while migrating counts to unsigned wrappers. |
 | `std.tls.TlsAsync*SelectionU32.index` | `UInt32` | Async selection index is non-negative. |
 | `std.tls.tls_async_runtime_pressure_u32` | `Result[AsyncRuntimePressureU32, TlsError]` | Reuses shared unsigned pressure view for TLS async pressure snapshots. |
 | `std.concurrent.ConcurrencyCapacityU32` | `UInt32` | Channel capacity is a queue-size domain and cannot be negative. |

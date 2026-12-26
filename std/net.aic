@@ -12,7 +12,6 @@ import std.string;
 import std.time;
 
 type ByteCountU32 = UInt32;
-type FrameLengthU32 = UInt32;
 type QueueDepthU32 = UInt32;
 type RuntimeLimitU32 = UInt32;
 type NetPortU16 = UInt16;
@@ -313,8 +312,6 @@ intrinsic fn aic_net_tcp_send_timeout_intrinsic(handle: Int, payload: String, ti
 intrinsic fn aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
 /// The runtime part of `tcp_stream_recv_exact`.
 intrinsic fn aic_net_tcp_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
-/// The runtime part of `tcp_stream_recv_framed`.
-intrinsic fn aic_net_tcp_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net };
 /// `aic_net_tcp_close_intrinsic` in `std.net`.
 ///
 /// ## Example
@@ -984,11 +981,6 @@ fn net_one_u32() -> UInt32 {
     1u32
 }
 
-/// `net_u8_to_u32` in `std.net`.
-fn net_u8_to_u32(value: UInt8) -> UInt32 {
-    value as UInt32
-}
-
 /// `net_int_to_u16` in `std.net`.
 fn net_int_to_u16(value: Int) -> Result[NetPortU16, NetError] {
     match value.checked_to_u16() {
@@ -1070,125 +1062,6 @@ fn net_u32_to_int(value: UInt32) -> Result[Int, NetError] {
     } else {
         Ok(value as Int)
     }
-}
-
-/// `net_u8_to_int` in `std.net`.
-fn net_u8_to_int(value: UInt8) -> Int {
-    value as Int
-}
-
-/// `tcp_stream_frame_byte_to_int` in `std.net`.
-fn tcp_stream_frame_byte_to_int(header: Bytes, index: Int) -> Result[Int, NetError] {
-    match byte_at(header, index) {
-        Ok(value) => Ok(net_u8_to_int(value)),
-        Err(_) => Err(InvalidInput()),
-    }
-}
-
-/// `tcp_stream_frame_byte_to_u32` in `std.net`.
-fn tcp_stream_frame_byte_to_u32(header: Bytes, index: Int) -> Result[UInt32, NetError] {
-    match byte_at(header, index) {
-        Ok(value) => Ok(net_u8_to_u32(value)),
-        Err(_) => Err(InvalidInput()),
-    }
-}
-
-/// `tcp_stream_frame_len_be_u32` in `std.net`.
-fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError] {
-    if byte_len(header) != 4 {
-        Err(InvalidInput())
-    } else {
-        match tcp_stream_frame_byte_to_u32(header, 0) {
-            Err(err) => Err(err),
-            Ok(b0) => match tcp_stream_frame_byte_to_u32(header, 1) {
-                Err(err) => Err(err),
-                Ok(b1) => match tcp_stream_frame_byte_to_u32(header, 2) {
-                    Err(err) => Err(err),
-                    Ok(b2) => match tcp_stream_frame_byte_to_u32(header, 3) {
-                        Err(err) => Err(err),
-                        Ok(b3) => Ok((b0 * 16777216u32) + (b1 * 65536u32) + (b2 * 256u32) + b3),
-                    },
-                },
-            },
-        }
-    }
-}
-
-/// `tcp_stream_frame_len_be` in `std.net`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.net` and call `tcp_stream_frame_len_be` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError] {
-    match tcp_stream_frame_len_be_u32(header) {
-        Ok(value) => net_u32_to_int(value),
-        Err(err) => Err(err),
-    }
-}
-
-/// `tcp_stream_recv_framed_payload_u32` in `std.net`.
-fn tcp_stream_recv_framed_payload_u32(
-    stream: TcpStream,
-    frame_header: Bytes,
-    max_frame_bytes: FrameLengthU32,
-    deadline_ms: Int,
-) -> Result[Bytes, NetError] effects { net, time } {
-    let frame_len = tcp_stream_frame_len_be_u32(frame_header);
-    match frame_len {
-        Err(err) => Err(err),
-        Ok(payload_len) => if payload_len > max_frame_bytes {
-            Err(InvalidInput())
-        } else {
-            tcp_stream_recv_exact_deadline_u32(stream, payload_len, deadline_ms)
-        },
-    }
-}
-
-/// Reads the data of a frame whose length was read before: `frame_header` has these 4 bytes.
-/// A call that fails takes nothing from the stream, so it can come again with the same header.
-///
-/// ## Errors
-/// The errors of `tcp_stream_recv_framed`, and `InvalidInput` for a header that does not have
-/// 4 bytes.
-fn tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    let frame_len = tcp_stream_frame_len_be(frame_header);
-    match frame_len {
-        Err(err) => Err(err),
-        Ok(payload_len) => if payload_len < 0 || payload_len > max_frame_bytes {
-            Err(InvalidInput())
-        } else {
-            tcp_stream_recv_exact_deadline(stream, payload_len, deadline_ms)
-        },
-    }
-}
-
-/// `tcp_stream_recv_framed_deadline` with an unsigned limit.
-fn tcp_stream_recv_framed_deadline_u32(
-    stream: TcpStream,
-    max_frame_bytes: FrameLengthU32,
-    deadline_ms: Int,
-) -> Result[Bytes, NetError] effects { net, time } {
-    match net_u32_to_int(max_frame_bytes) {
-        Ok(max_frame_bytes_int) => tcp_stream_recv_framed_deadline(stream, max_frame_bytes_int, deadline_ms),
-        Err(err) => Err(err),
-    }
-}
-
-/// `tcp_stream_recv_framed_u32` in `std.net`.
-fn tcp_stream_recv_framed_u32(
-    stream: TcpStream,
-    max_frame_bytes: FrameLengthU32,
-    timeout_ms: Int,
-) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = own_deadline(timeout_ms);
-    tcp_stream_recv_framed_deadline_u32(stream, max_frame_bytes, deadline_ms)
 }
 
 /// `net_io_error` in `std.net`.
@@ -1283,31 +1156,6 @@ fn tcp_stream_recv_exact_u32(
 ) -> Result[Bytes, NetError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tcp_stream_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
-}
-
-/// `tcp_stream_recv_framed` with a point in time in place of a duration, as in
-/// `tcp_stream_recv_exact_deadline`.
-fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    match aic_net_tcp_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms)) {
-        Ok(data) => Ok(Bytes { data: data }),
-        Err(err) => Err(err),
-    }
-}
-
-/// Reads a frame and returns its data: 4 bytes with the length, the highest byte first, and then
-/// so many bytes. It waits at most `timeout_ms` for the complete frame.
-///
-/// It is all or nothing, as `tcp_stream_recv_exact` is: a call that fails takes neither the
-/// length nor the data from the stream. So after a `Timeout`, the same call can come again.
-///
-/// ## Errors
-/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before the frame
-/// does or the program closed the stream, and `InvalidInput` for a frame of more than
-/// `max_frame_bytes` bytes and for a negative limit. A frame above the limit stays in the stream:
-/// close the connection, or read the frame with a higher limit.
-fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } {
-    let deadline_ms = own_deadline(timeout_ms);
-    tcp_stream_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
 }
 
 /// `tcp_stream_close` in `std.net`.

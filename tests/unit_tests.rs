@@ -4824,7 +4824,7 @@ fn unit_std_net_tcp_stream_adapter_delegates_to_tcp_byte_apis() {
 }
 
 #[test]
-fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
+fn unit_std_net_tcp_stream_exact_reads_are_deadline_based() {
     let source = fs::read_to_string("std/net.aic").expect("read std/net.aic");
 
     assert!(
@@ -4848,50 +4848,14 @@ fn unit_std_net_tcp_stream_exact_and_framed_reads_are_deadline_based() {
         "std/net.aic deadline APIs must pass the remaining budget to the runtime"
     );
     assert!(
-        source.contains("fn tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError]"),
-        "std/net.aic must expose shared 4-byte big-endian frame parser"
-    );
-    assert!(
-        source.contains(
-            "fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]"
-        ),
-        "std/net.aic must expose fixed-width frame parser variant"
-    );
-    assert!(
-        source.contains(
-            "fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
-        ),
-        "std/net.aic must expose deadline-based framed reads"
-    );
-    assert!(
-        source.contains(
-            "fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }"
-        ),
-        "std/net.aic must expose timeout-based framed reads"
-    );
-    assert!(
         source.contains("fn tcp_stream_recv_exact_u32("),
         "std/net.aic must expose fixed-width exact stream-read wrapper"
-    );
-    assert!(
-        source.contains("fn tcp_stream_recv_framed_u32("),
-        "std/net.aic must expose fixed-width framed stream-read wrapper"
     );
     assert!(
         source.contains(
             "aic_net_tcp_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms))"
         ),
         "an exact read must be one step of the runtime, so that a failed one loses no data"
-    );
-    assert!(
-        source.contains(
-            "aic_net_tcp_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms))"
-        ),
-        "a framed read must be one step of the runtime, so that a failed one loses no header"
-    );
-    assert!(
-        source.contains("tcp_stream_recv_exact_deadline(stream, payload_len, deadline_ms)"),
-        "std/net.aic must read the data of a header with an exact read"
     );
 }
 
@@ -5407,7 +5371,7 @@ fn unit_std_tls_byte_stream_adapter_bridges_tcp_and_tls_byte_paths() {
 }
 
 #[test]
-fn unit_std_tls_exact_and_framed_reads_have_deadline_and_byte_stream_adapters() {
+fn unit_std_tls_exact_reads_have_deadline_and_byte_stream_adapters() {
     let source = fs::read_to_string("std/tls.aic").expect("read std/tls.aic");
 
     assert!(
@@ -5424,45 +5388,9 @@ fn unit_std_tls_exact_and_framed_reads_have_deadline_and_byte_stream_adapters() 
     );
     assert!(
         source.contains(
-            "fn tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
-        ),
-        "std/tls.aic must expose deadline-based framed TLS reads"
-    );
-    assert!(
-        source.contains(
-            "fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }"
-        ),
-        "std/tls.aic must expose timeout-based framed TLS reads"
-    );
-    assert!(
-        source.contains("fn tls_frame_len_be(header: Bytes) -> Result[Int, TlsError]"),
-        "std/tls.aic must expose shared frame-header parser for TLS framed reads"
-    );
-    assert!(
-        source.contains(
-            "fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]"
-        ),
-        "std/tls.aic must expose fixed-width frame-header parser wrapper"
-    );
-    assert!(
-        source.contains(
             "aic_tls_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms))"
         ),
         "an exact read must be one step of the runtime, so that a failed one loses no data"
-    );
-    assert!(
-        source.contains(
-            "aic_tls_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms))"
-        ),
-        "a framed read must be one step of the runtime, so that a failed one loses no header"
-    );
-    assert!(
-        source.contains("tls_recv_exact_deadline(stream, payload_len, deadline_ms)"),
-        "std/tls.aic framed reads must consume exact payload lengths"
-    );
-    assert!(
-        source.contains("fn tls_recv_framed_u32("),
-        "std/tls.aic must expose fixed-width framed TLS read wrapper"
     );
     assert!(
         source.contains(
@@ -5471,30 +5399,12 @@ fn unit_std_tls_exact_and_framed_reads_have_deadline_and_byte_stream_adapters() 
         "std/tls.aic must expose ByteStream deadline exact reads"
     );
     assert!(
-        source.contains(
-            "fn byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }"
-        ),
-        "std/tls.aic must expose ByteStream deadline framed reads"
-    );
-    assert!(
-        source.contains("fn byte_stream_recv_framed_u32("),
-        "std/tls.aic must expose fixed-width ByteStream framed read wrapper"
-    );
-    assert!(
         source.contains("Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact_deadline(tcp, expected_bytes, deadline_ms))"),
         "std/tls.aic ByteStream exact reads must delegate TCP branch to std.net exact reads"
     );
     assert!(
         source.contains("Tls(tls) => byte_stream_map_tls(tls_recv_exact_deadline(tls, expected_bytes, deadline_ms))"),
         "std/tls.aic ByteStream exact reads must delegate TLS branch to tls exact reads"
-    );
-    assert!(
-        source.contains("Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed_deadline(tcp, max_frame_bytes, deadline_ms))"),
-        "std/tls.aic ByteStream framed reads must delegate TCP branch to std.net framed reads"
-    );
-    assert!(
-        source.contains("Tls(tls) => byte_stream_map_tls(tls_recv_framed_deadline(tls, max_frame_bytes, deadline_ms))"),
-        "std/tls.aic ByteStream framed reads must delegate TLS branch to tls framed reads"
     );
 }
 
@@ -5696,12 +5606,6 @@ fn unit_io_docs_bytes_first_signatures_match_std_net_contract() {
             "{name} must document async_runtime_pressure signature"
         );
         assert!(
-            doc.contains(
-                "fn tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]"
-            ),
-            "{name} must document fixed-width frame parser wrapper"
-        );
-        assert!(
             doc.contains("fn async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, NetError] effects { net, concurrency }"),
             "{name} must document fixed-width async pressure wrapper"
         );
@@ -5901,12 +5805,6 @@ fn unit_tls_docs_include_async_submit_wait_bytes_contract() {
         assert!(
             doc.contains("fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency }"),
             "{name} must document tls_async_runtime_pressure signature"
-        );
-        assert!(
-            doc.contains(
-                "fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]"
-            ),
-            "{name} must document fixed-width tls frame parser wrapper"
         );
         assert!(
             doc.contains("fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency }"),

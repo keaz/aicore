@@ -14,7 +14,6 @@ import std.string;
 import std.time;
 
 type TlsByteCountU32 = UInt32;
-type TlsFrameLengthU32 = UInt32;
 type TlsVersionCode = UInt8;
 
 /// `TlsError` is a `enum` in `std.tls`.
@@ -320,8 +319,6 @@ intrinsic fn aic_tls_send_timeout_intrinsic(handle: Int, payload: String, timeou
 intrinsic fn aic_tls_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
 /// The runtime part of `tls_recv_exact`.
 intrinsic fn aic_tls_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
-/// The runtime part of `tls_recv_framed`.
-intrinsic fn aic_tls_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
 /// `aic_tls_async_send_submit_intrinsic` in `std.tls`.
 ///
 /// ## Example
@@ -1478,11 +1475,6 @@ fn tls_one_u32() -> UInt32 {
     1u32
 }
 
-/// `tls_u8_to_u32` in `std.tls`.
-fn tls_u8_to_u32(value: UInt8) -> UInt32 {
-    value as UInt32
-}
-
 /// `tls_int_to_u32` in `std.tls`.
 fn tls_int_to_u32(value: Int) -> Result[UInt32, TlsError] {
     match value.checked_to_u32() {
@@ -1502,103 +1494,6 @@ fn tls_u32_to_int(value: UInt32) -> Result[Int, TlsError] {
         Err(ProtocolError())
     } else {
         Ok(value as Int)
-    }
-}
-
-/// `tls_u8_to_int` in `std.tls`.
-fn tls_u8_to_int(value: UInt8) -> Int {
-    value as Int
-}
-
-/// `tls_frame_byte_to_int` in `std.tls`.
-fn tls_frame_byte_to_int(header: Bytes, index: Int) -> Result[Int, TlsError] {
-    match byte_at(header, index) {
-        Ok(value) => Ok(tls_u8_to_int(value)),
-        Err(_) => Err(ProtocolError()),
-    }
-}
-
-/// `tls_frame_byte_to_u32` in `std.tls`.
-fn tls_frame_byte_to_u32(header: Bytes, index: Int) -> Result[UInt32, TlsError] {
-    match byte_at(header, index) {
-        Ok(value) => Ok(tls_u8_to_u32(value)),
-        Err(_) => Err(ProtocolError()),
-    }
-}
-
-/// `tls_frame_len_be_u32` in `std.tls`.
-fn tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError] {
-    if byte_len(header) != 4 {
-        Err(ProtocolError())
-    } else {
-        match tls_frame_byte_to_u32(header, 0) {
-            Err(err) => Err(err),
-            Ok(b0) => match tls_frame_byte_to_u32(header, 1) {
-                Err(err) => Err(err),
-                Ok(b1) => match tls_frame_byte_to_u32(header, 2) {
-                    Err(err) => Err(err),
-                    Ok(b2) => match tls_frame_byte_to_u32(header, 3) {
-                        Err(err) => Err(err),
-                        Ok(b3) => Ok((b0 * 16777216u32) + (b1 * 65536u32) + (b2 * 256u32) + b3),
-                    },
-                },
-            },
-        }
-    }
-}
-
-/// `tls_frame_len_be` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `tls_frame_len_be` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn tls_frame_len_be(header: Bytes) -> Result[Int, TlsError] {
-    match tls_frame_len_be_u32(header) {
-        Ok(value) => tls_u32_to_int(value),
-        Err(err) => Err(err),
-    }
-}
-
-/// `tls_recv_framed_payload_u32` in `std.tls`.
-fn tls_recv_framed_payload_u32(
-    stream: TlsStream,
-    frame_header: Bytes,
-    max_frame_bytes: TlsFrameLengthU32,
-    deadline_ms: Int,
-) -> Result[Bytes, TlsError] effects { net, time } {
-    let frame_len = tls_frame_len_be_u32(frame_header);
-    match frame_len {
-        Err(err) => Err(err),
-        Ok(payload_len) => if payload_len > max_frame_bytes {
-            Err(ProtocolError())
-        } else {
-            tls_recv_exact_deadline_u32(stream, payload_len, deadline_ms)
-        },
-    }
-}
-
-/// Reads the data of a frame whose length was read before: `frame_header` has these 4 bytes.
-/// A call that fails takes nothing from the stream, so it can come again with the same header.
-///
-/// ## Errors
-/// The errors of `tls_recv_framed`, and `ProtocolError` for a header that does not have
-/// 4 bytes.
-fn tls_recv_framed_payload(stream: TlsStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    let frame_len = tls_frame_len_be(frame_header);
-    match frame_len {
-        Err(err) => Err(err),
-        Ok(payload_len) => if payload_len < 0 || payload_len > max_frame_bytes {
-            Err(ProtocolError())
-        } else {
-            tls_recv_exact_deadline(stream, payload_len, deadline_ms)
-        },
     }
 }
 
@@ -1713,53 +1608,6 @@ fn tls_recv_exact_u32(
 ) -> Result[Bytes, TlsError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
-}
-
-/// `tls_recv_framed` with a point in time in place of a duration, as in
-/// `tls_recv_exact_deadline`.
-fn tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    match aic_tls_recv_frame_intrinsic(stream.handle, max_frame_bytes, own_time_left(deadline_ms)) {
-        Ok(data) => Ok(Bytes { data: data }),
-        Err(err) => Err(err),
-    }
-}
-
-/// `tls_recv_framed_deadline` with an unsigned limit.
-fn tls_recv_framed_deadline_u32(
-    stream: TlsStream,
-    max_frame_bytes: TlsFrameLengthU32,
-    deadline_ms: Int,
-) -> Result[Bytes, TlsError] effects { net, time } {
-    match tls_u32_to_int(max_frame_bytes) {
-        Ok(max_frame_bytes_int) => tls_recv_framed_deadline(stream, max_frame_bytes_int, deadline_ms),
-        Err(err) => Err(err),
-    }
-}
-
-/// Reads a frame and returns its data: 4 bytes with the length, the highest byte first, and then
-/// so many bytes. It waits at most `timeout_ms` for the complete frame.
-///
-/// It is all or nothing, as `tls_recv_exact` is: a call that fails takes neither the length nor
-/// the data from the stream. So after a `Timeout`, the same call can come again.
-///
-/// ## Errors
-/// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before the frame
-/// does or the program closed the stream, and `ProtocolError` for a frame of more than
-/// `max_frame_bytes` bytes and for a negative limit. A frame above the limit stays in the stream:
-/// close the connection, or read the frame with a higher limit.
-fn tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = own_deadline(timeout_ms);
-    tls_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
-}
-
-/// `tls_recv_framed_u32` in `std.tls`.
-fn tls_recv_framed_u32(
-    stream: TlsStream,
-    max_frame_bytes: TlsFrameLengthU32,
-    timeout_ms: Int,
-) -> Result[Bytes, TlsError] effects { net, time } {
-    let deadline_ms = own_deadline(timeout_ms);
-    tls_recv_framed_deadline_u32(stream, max_frame_bytes, deadline_ms)
 }
 
 /// `tls_close` in `std.tls`.
@@ -1971,47 +1819,6 @@ fn byte_stream_recv_exact_u32(
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact_u32(tcp, expected_bytes, timeout_ms)),
         Tls(tls) => byte_stream_map_tls(tls_recv_exact_u32(tls, expected_bytes, timeout_ms)),
-    }
-}
-
-/// `byte_stream_recv_framed` with a point in time in place of a duration.
-fn byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
-    match stream {
-        Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed_deadline(tcp, max_frame_bytes, deadline_ms)),
-        Tls(tls) => byte_stream_map_tls(tls_recv_framed_deadline(tls, max_frame_bytes, deadline_ms)),
-    }
-}
-
-/// `byte_stream_recv_framed_deadline_u32` in `std.tls`.
-fn byte_stream_recv_framed_deadline_u32(
-    stream: ByteStream,
-    max_frame_bytes: TlsFrameLengthU32,
-    deadline_ms: Int,
-) -> Result[Bytes, ByteStreamError] effects { net, time } {
-    match stream {
-        Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed_deadline_u32(tcp, max_frame_bytes, deadline_ms)),
-        Tls(tls) => byte_stream_map_tls(tls_recv_framed_deadline_u32(tls, max_frame_bytes, deadline_ms)),
-    }
-}
-
-/// Reads a complete frame within `timeout_ms`, or takes nothing from the stream: see
-/// `tcp_stream_recv_framed` in `std.net` and `tls_recv_framed`, which also have the errors.
-fn byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
-    match stream {
-        Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed(tcp, max_frame_bytes, timeout_ms)),
-        Tls(tls) => byte_stream_map_tls(tls_recv_framed(tls, max_frame_bytes, timeout_ms)),
-    }
-}
-
-/// `byte_stream_recv_framed_u32` in `std.tls`.
-fn byte_stream_recv_framed_u32(
-    stream: ByteStream,
-    max_frame_bytes: TlsFrameLengthU32,
-    timeout_ms: Int,
-) -> Result[Bytes, ByteStreamError] effects { net, time } {
-    match stream {
-        Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_framed_u32(tcp, max_frame_bytes, timeout_ms)),
-        Tls(tls) => byte_stream_map_tls(tls_recv_framed_u32(tls, max_frame_bytes, timeout_ms)),
     }
 }
 

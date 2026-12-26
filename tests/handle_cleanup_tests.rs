@@ -1545,9 +1545,6 @@ fn send(s: ByteStream, text: String) -> () effects { net } capabilities { net } 
 fn exact(s: ByteStream, count: Int, timeout_ms: Int) -> () effects { io, net, time } capabilities { io, net, time } {
     println_str(shown(byte_stream_recv_exact(s, count, timeout_ms)));
 }
-fn framed(s: ByteStream, limit: Int, timeout_ms: Int) -> () effects { io, net, time } capabilities { io, net, time } {
-    println_str(shown(byte_stream_recv_framed(s, limit, timeout_ms)));
-}
 fn rest(s: ByteStream) -> () effects { io, net } capabilities { io, net } {
     println_str(shown(byte_stream_recv(s, 100, 2000)));
 }
@@ -1564,27 +1561,8 @@ fn uses(client: ByteStream, sender: ByteStream, closed: ByteStream, server: Byte
     exact(server, 3, 100);
     rest(server);
 
-    // The same for a frame, in the middle of the length and in the middle of the data.
-    send(client, "\0\0\0");
-    framed(server, 100, 100);
-    send(client, "\u{5}");
-    framed(server, 100, 100);
-    send(client, "he");
-    framed(server, 100, 100);
-    send(client, "llo!");
-    framed(server, 100, 2000);
-    rest(server);
-    send(client, "\0\0\0\0");
-    framed(server, 0, 2000);
-
-    // A frame above the limit stays in the stream.
-    send(client, "\0\0\0\u{5}large");
-    framed(server, 4, 2000);
-    framed(server, 5, 2000);
-
     exact(server, -1, 100);
     exact(server, 1, -1);
-    framed(server, -1, 100);
 
     // More than the system holds for a connection, with a sender that waits.
     let text = string.repeat("0123456789", 1000000);
@@ -1594,11 +1572,9 @@ fn uses(client: ByteStream, sender: ByteStream, closed: ByteStream, server: Byte
     println_str(joined(task));
 
     // The stream ends in the middle: the part can be read, and then nothing comes.
-    send(client, "\0\0\0\u{5}part");
+    send(client, "part");
     let _ = byte_stream_close(client);
     exact(server, 9, 2000);
-    framed(server, 5, 2000);
-    let _length = byte_stream_recv_exact(server, 4, 2000);
     rest(server);
     exact(server, 1, 2000);
 
@@ -1606,24 +1582,21 @@ fn uses(client: ByteStream, sender: ByteStream, closed: ByteStream, server: Byte
 
     // A handle that the program closed is not a wrong argument.
     exact(closed, 1, 100);
-    framed(closed, 1, 100);
     println_str(shown(byte_stream_recv(closed, 1, 100)));
     println_str(is_sent(byte_stream_send(closed, bytes.from_string("x"))));
     match byte_stream_close(closed) { Ok(_) => println_str("closed twice"), Err(err) => println_str(shown(Err(err))) };
     }
 fn never_open(s: ByteStream) -> () effects { io, net, time } capabilities { io, net, time } {
     exact(s, 1, 100);
-    framed(s, 1, 100);
 }
 "#;
 
 const EXACT_READS_OUTPUT: &str = "timeout; timeout; 'green'; ''; ' tea'; timeout; 'ab'; \
-    timeout; timeout; timeout; 'hello'; '!'; ''; invalid input; 'large'; \
-    invalid input; timeout; invalid input; \
+    invalid input; timeout; \
     timeout; true; sent 10000000; \
-    closed; closed; 'part'; closed; \
-    invalid input; closed; closed; closed; closed; closed; \
-    invalid input; invalid input";
+    closed; 'part'; closed; \
+    invalid input; closed; closed; closed; closed; \
+    invalid input";
 
 #[test]
 fn an_exact_read_of_a_tcp_stream_takes_everything_or_nothing() {

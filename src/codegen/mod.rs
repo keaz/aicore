@@ -717,14 +717,6 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
-        intrinsic: "aic_net_tcp_recv_frame_intrinsic",
-        runtime_symbol: "aic_rt_net_tcp_recv_frame",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int", "Int"],
-            ret: "Result[String, NetError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
         intrinsic: "aic_net_tcp_close_intrinsic",
         runtime_symbol: "aic_rt_net_tcp_close",
         signatures: &[IntrinsicSignatureShape {
@@ -1110,14 +1102,6 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     IntrinsicBindingExpectation {
         intrinsic: "aic_tls_recv_exact_intrinsic",
         runtime_symbol: "aic_rt_tls_recv_exact",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int", "Int"],
-            ret: "Result[String, TlsError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_tls_recv_frame_intrinsic",
-        runtime_symbol: "aic_rt_tls_recv_frame",
         signatures: &[IntrinsicSignatureShape {
             params: &["Int", "Int", "Int"],
             ret: "Result[String, TlsError]",

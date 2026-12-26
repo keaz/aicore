@@ -845,13 +845,6 @@ static void aic_rt_kept_peek(const AicKeptBytes* kept, char* out, size_t len) {
     }
 }
 
-/* What an exact read takes from the stream: `limit` bytes, or a frame. That is a length in
- * 4 bytes, the highest first, and then so many bytes, at most `limit`. */
-typedef struct {
-    int is_frame;
-    int64_t limit;
-} AicExactRead;
-
 #define AIC_RT_EXACT_READ_MAX 16384
 
 /* An exact read whose time is over still takes what came before that, and no more: a peer that
@@ -873,40 +866,21 @@ static int aic_rt_exact_is_late(AicExactLate* late, int64_t count, int64_t there
     return late->left < 0;
 }
 
-/* Takes the bytes of an exact read when all of them are in the store. Returns 0, or how
+/* Takes the `count` bytes of an exact read when all of them are in the store. Returns 0, or how
  * many bytes are missing. Those that came stay in the stream until then, so a read that
- * fails loses nothing. `*out_text` stays NULL for a frame above the limit. */
+ * fails loses nothing. */
 static uint64_t aic_rt_kept_take_exact(
     AicKeptBytes* kept,
-    AicExactRead want,
+    uint64_t count,
     char** out_text,
     int64_t* out_len
 ) {
     uint64_t have = atomic_load(&kept->len);
-    uint64_t count = (uint64_t)want.limit;
-    char header[4];
-    if (want.is_frame) {
-        if (have < sizeof(header)) {
-            return sizeof(header) - have;
-        }
-        aic_rt_kept_peek(kept, header, sizeof(header));
-        count = 0;
-        for (size_t i = 0; i < sizeof(header); ++i) {
-            count = (count << 8) | (unsigned char)header[i];
-        }
-        if (count > (uint64_t)want.limit) {
-            return 0;
-        }
-        have -= sizeof(header);
-    }
     if (have < count) {
         return count - have;
     }
     char* text = (char*)malloc((size_t)count + 1);
     int64_t pos = 0;
-    for (size_t rest = want.is_frame ? sizeof(header) : 0; rest > 0;) {
-        rest -= aic_rt_kept_take(kept, header, rest, &pos);
-    }
     /* Another reader can have bytes from the middle, so this can need more than one step. */
     for (size_t taken = 0; taken < count;) {
         taken += aic_rt_kept_take(kept, text + taken, (size_t)count - taken, &pos);
@@ -3390,10 +3364,10 @@ static int64_t aic_rt_net_available(aic_rt_socket_t fd) {
 #endif
 }
 
-/* A read of `want`, all or nothing. See aic_rt_kept_take_exact. */
-static int64_t aic_rt_net_tcp_recv_whole(
+/* Reads `count` bytes, all or nothing. See aic_rt_kept_take_exact. */
+int64_t aic_rt_net_tcp_recv_exact(
     int64_t handle,
-    AicExactRead want,
+    int64_t count,
     int64_t timeout_ms,
     char** out_ptr,
     int64_t* out_len
@@ -3401,7 +3375,7 @@ static int64_t aic_rt_net_tcp_recv_whole(
     AIC_RT_CLEAR_OUT(out_ptr);
     *out_len = 0;
     AIC_RT_SANDBOX_BLOCK_NET("tcp_recv", 2);
-    if (want.limit < 0 || timeout_ms < 0) {
+    if (count < 0 || timeout_ms < 0) {
         return 6;
     }
     AIC_RT_USE_SOCKET(slot, handle);
@@ -3416,7 +3390,7 @@ static int64_t aic_rt_net_tcp_recv_whole(
         ssize_t n = 0;
         int err = 0;
         pthread_mutex_lock(&slot->read_mutex);
-        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, want, out_ptr, out_len);
+        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, (uint64_t)count, out_ptr, out_len);
         if (missing > 0 && is_ready) {
             int64_t pos = slot->kept.next_pos;
             size_t cap = missing < sizeof(bytes) ? (size_t)missing : sizeof(bytes);
@@ -3425,7 +3399,7 @@ static int64_t aic_rt_net_tcp_recv_whole(
         }
         pthread_mutex_unlock(&slot->read_mutex);
         if (missing == 0) {
-            return *out_ptr == NULL ? 6 : 0;
+            return 0;
         }
         if (is_ready && n == 0) {
             return 8;
@@ -3449,30 +3423,6 @@ static int64_t aic_rt_net_tcp_recv_whole(
         }
         is_ready = waited == 0;
     }
-}
-
-/* Reads `count` bytes. */
-int64_t aic_rt_net_tcp_recv_exact(
-    int64_t handle,
-    int64_t count,
-    int64_t timeout_ms,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AicExactRead want = {0, count};
-    return aic_rt_net_tcp_recv_whole(handle, want, timeout_ms, out_ptr, out_len);
-}
-
-/* Reads a frame of at most `max_bytes` and gives its bytes without the length. */
-int64_t aic_rt_net_tcp_recv_frame(
-    int64_t handle,
-    int64_t max_bytes,
-    int64_t timeout_ms,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AicExactRead want = {1, max_bytes};
-    return aic_rt_net_tcp_recv_whole(handle, want, timeout_ms, out_ptr, out_len);
 }
 
 /* The network error code for `std.io`. A connection that ended is the end of the input there,
@@ -6411,10 +6361,10 @@ int64_t aic_rt_tls_recv(
     return err;
 }
 
-/* A read of `want`, all or nothing. See aic_rt_kept_take_exact. */
-static int64_t aic_rt_tls_recv_whole(
+/* Reads `count` bytes, all or nothing. See aic_rt_kept_take_exact. */
+int64_t aic_rt_tls_recv_exact(
     int64_t tls_handle,
-    AicExactRead want,
+    int64_t count,
     int64_t timeout_ms,
     char** out_ptr,
     int64_t* out_len
@@ -6422,7 +6372,7 @@ static int64_t aic_rt_tls_recv_whole(
     AIC_RT_CLEAR_OUT(out_ptr);
     *out_len = 0;
     AIC_RT_SANDBOX_BLOCK_NET("tls_recv", 2);
-    if (want.limit < 0 || timeout_ms < 0) {
+    if (count < 0 || timeout_ms < 0) {
         return 5;
     }
     AIC_RT_USE_TLS(slot, tls_handle);
@@ -6440,7 +6390,7 @@ static int64_t aic_rt_tls_recv_whole(
         int want_read = 1;
         int64_t err = 0;
         pthread_mutex_lock(&slot->mutex);
-        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, want, out_ptr, out_len);
+        uint64_t missing = aic_rt_kept_take_exact(&slot->kept, (uint64_t)count, out_ptr, out_len);
         if (missing > 0) {
             int64_t pos = slot->kept.next_pos;
             int cap = missing < sizeof(bytes) ? (int)missing : (int)sizeof(bytes);
@@ -6456,7 +6406,7 @@ static int64_t aic_rt_tls_recv_whole(
                       );
         pthread_mutex_unlock(&slot->mutex);
         if (missing == 0) {
-            return *out_ptr == NULL ? 5 : 0;
+            return 0;
         }
         if (rc > 0) {
             if (aic_rt_slot_is_closing(slot)) {
@@ -6476,30 +6426,6 @@ static int64_t aic_rt_tls_recv_whole(
         }
     }
 #endif
-}
-
-/* Reads `count` bytes. */
-int64_t aic_rt_tls_recv_exact(
-    int64_t tls_handle,
-    int64_t count,
-    int64_t timeout_ms,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AicExactRead want = {0, count};
-    return aic_rt_tls_recv_whole(tls_handle, want, timeout_ms, out_ptr, out_len);
-}
-
-/* Reads a frame of at most `max_bytes` and gives its bytes without the length. */
-int64_t aic_rt_tls_recv_frame(
-    int64_t tls_handle,
-    int64_t max_bytes,
-    int64_t timeout_ms,
-    char** out_ptr,
-    int64_t* out_len
-) {
-    AicExactRead want = {1, max_bytes};
-    return aic_rt_tls_recv_whole(tls_handle, want, timeout_ms, out_ptr, out_len);
 }
 
 int64_t aic_rt_tls_close(int64_t tls_handle) {

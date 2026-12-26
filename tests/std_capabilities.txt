@@ -330,12 +330,6 @@ std.net [-]
   tcp_stream_recv_exact_deadline
   tcp_stream_recv_exact_deadline_u32
   tcp_stream_recv_exact_u32
-  tcp_stream_recv_framed
-  tcp_stream_recv_framed_deadline
-  tcp_stream_recv_framed_deadline_u32
-  tcp_stream_recv_framed_payload
-  tcp_stream_recv_framed_payload_u32
-  tcp_stream_recv_framed_u32
   tcp_stream_recv_u32
   tcp_stream_send
   tcp_stream_send_timeout
@@ -425,10 +419,6 @@ std.tls [-]
   byte_stream_recv_exact_deadline
   byte_stream_recv_exact_deadline_u32
   byte_stream_recv_exact_u32
-  byte_stream_recv_framed
-  byte_stream_recv_framed_deadline
-  byte_stream_recv_framed_deadline_u32
-  byte_stream_recv_framed_u32
   byte_stream_recv_u32
   byte_stream_send
   byte_stream_send_timeout
@@ -473,12 +463,6 @@ std.tls [-]
   tls_recv_exact_deadline
   tls_recv_exact_deadline_u32
   tls_recv_exact_u32
-  tls_recv_framed
-  tls_recv_framed_deadline
-  tls_recv_framed_deadline_u32
-  tls_recv_framed_payload
-  tls_recv_framed_payload_u32
-  tls_recv_framed_u32
   tls_recv_u32
   tls_send
   tls_send_bytes

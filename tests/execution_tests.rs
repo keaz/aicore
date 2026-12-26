@@ -10858,337 +10858,56 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 
 #[cfg(not(target_os = "windows"))]
 #[test]
-fn exec_net_tcp_stream_exact_and_framed_reads_with_deadlines() {
+fn exec_net_tcp_stream_exact_reads_with_deadlines() {
     let src = r#"
+import std.buffer;
+import std.bytes;
 import std.io;
 import std.net;
 import std.time;
-import std.bytes;
-import std.vec;
-import std.buffer;
 
-fn bool_to_int(v: Bool) -> Int {
-    if v { 1 } else { 0 }
+fn header(length: UInt32) -> Bytes {
+    let out = new_buffer(4);
+    let _status = buf_write_u32_be(out, length);
+    buffer_to_bytes(out)
 }
 
-fn is_timeout(err: NetError) -> Bool {
-    match err {
-        Timeout => true,
-        _ => false,
-    }
+fn exchange() -> Result[Bool, NetError] effects { io, net, time } capabilities { io, net, time } {
+    let listener = tcp_listen("127.0.0.1:0")?;
+    let client = tcp_connect(tcp_local_addr(listener)?, 1000)?;
+    let server = tcp_accept(listener, 1000)?;
+    match tcp_stream_recv_exact_deadline(server, 1, deadline_after_ms(0)) {
+        Err(Timeout) => println_str("timeout"),
+        _ => println_str("no timeout"),
+    };
+
+    let _sent = tcp_send(client, bytes.from_string("abc"))?;
+    let _sent = tcp_send(client, bytes.from_string("defg"))?;
+    println_str(bytes.to_string_lossy(tcp_stream_recv_exact(server, 7, 2000)?));
+
+    let _sent = tcp_send(client, header(5u32))?;
+    let _sent = tcp_send(client, bytes.from_string("fr"))?;
+    let _sent = tcp_send(client, bytes.from_string("ame"))?;
+    let deadline_ms = deadline_after_ms(2000);
+    let length = tcp_stream_recv_exact_deadline(server, 4, deadline_ms)?;
+    let length = buf_read_u32_be(buffer_from_bytes(length)).unwrap_or(0u32) as Int;
+    println_str(bytes.to_string_lossy(tcp_stream_recv_exact_deadline(server, length, deadline_ms)?));
+
+    println_int(bytes.byte_len(tcp_stream_recv_exact(server, 0, 2000)?));
+    match tcp_stream_recv_exact(server, -1, 2000) {
+        Err(InvalidInput) => println_str("invalid"),
+        _ => println_str("valid"),
+    };
+    Ok(tcp_close(client)? && tcp_close(server)? && tcp_close(listener)?)
 }
 
-fn is_invalid_input(err: NetError) -> Bool {
-    match err {
-        InvalidInput => true,
-        _ => false,
-    }
-}
-
-fn frame_header_u32(len: UInt32) -> Bytes {
-    let header = new_buffer(4);
-    let wrote = buf_write_u32_be(header, len);
-    let _status = wrote;
-    buffer_to_bytes(header)
-}
-
-struct TestTcpStream {
-    stream: TcpStream,
-}
-
-fn test_tcp_stream(stream: TcpStream) -> TestTcpStream {
-    TestTcpStream { stream: stream }
-}
-
-fn test_tcp_stream_send(stream: TestTcpStream, payload: Bytes) -> Result[Int, NetError] effects { net } capabilities { net } {
-    tcp_send(stream.stream, payload)
-}
-
-fn test_tcp_stream_close(stream: TestTcpStream) -> Result[Bool, NetError] effects { net } capabilities { net } {
-    tcp_close(stream.stream)
-}
-
-fn test_tcp_stream_recv(stream: TestTcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net } capabilities { net } {
-    tcp_recv(stream.stream, max_bytes, timeout_ms)
-}
-
-fn test_net_io_error() -> NetError {
-    Io()
-}
-
-struct TestTcpRecvStep {
-    failed: Bool,
-    failure: NetError,
-    chunk: Bytes,
-}
-
-fn test_tcp_stream_recv_step(next: Result[Bytes, NetError]) -> TestTcpRecvStep {
-    match next {
-        Err(err) => TestTcpRecvStep {
-            failed: true,
-            failure: err,
-            chunk: bytes.empty(),
-        },
-        Ok(chunk) => TestTcpRecvStep {
-            failed: false,
-            failure: test_net_io_error(),
-            chunk: chunk,
-        },
-    }
-}
-
-fn test_tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError] {
-    tcp_stream_frame_len_be(header)
-}
-
-fn test_tcp_stream_recv_framed_payload(stream: TestTcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } capabilities { net, time } {
-    let frame_len = test_tcp_stream_frame_len_be(frame_header);
-    match frame_len {
-        Err(err) => Err(err),
-        Ok(payload_len) => if payload_len < 0 || payload_len > max_frame_bytes {
-            Err(InvalidInput())
-        } else {
-            test_tcp_stream_recv_exact_deadline(stream, payload_len, deadline_ms)
-        },
-    }
-}
-
-fn test_tcp_stream_recv_exact_deadline(stream: TestTcpStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } capabilities { net, time } {
-    if expected_bytes < 0 {
-        Err(InvalidInput())
-    } else {
-        let mut remaining = expected_bytes;
-        let mut out = bytes.empty();
-        let mut failed = false;
-        let mut failure: NetError = test_net_io_error();
-        while remaining > 0 && !failed {
-            let timeout_ms = remaining_ms(deadline_ms);
-            if timeout_ms <= 0 {
-                failed = true;
-                failure = Timeout();
-            } else {
-                let next = test_tcp_stream_recv(stream, remaining, timeout_ms);
-                let step = test_tcp_stream_recv_step(next);
-                if step.failed {
-                    failed = true;
-                    failure = step.failure;
-                } else {
-                    let read_count = bytes.byte_len(step.chunk);
-                    if read_count <= 0 {
-                        failed = true;
-                        failure = test_net_io_error();
-                    } else {
-                        out = bytes.concat(out, step.chunk);
-                        remaining = remaining - read_count;
-                    }
-                }
-            }
-        };
-        if failed {
-            Err(failure)
-        } else {
-            Ok(out)
-        }
-    }
-}
-
-fn test_tcp_stream_recv_exact(stream: TestTcpStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } capabilities { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
-    test_tcp_stream_recv_exact_deadline(stream, expected_bytes, deadline_ms)
-}
-
-fn test_tcp_stream_recv_framed_deadline(stream: TestTcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time } capabilities { net, time } {
-    if max_frame_bytes < 0 {
-        Err(InvalidInput())
-    } else {
-        let header = test_tcp_stream_recv_exact_deadline(stream, 4, deadline_ms);
-        match header {
-            Err(err) => Err(err),
-            Ok(frame_header) => test_tcp_stream_recv_framed_payload(stream, frame_header, max_frame_bytes, deadline_ms),
-        }
-    }
-}
-
-fn test_tcp_stream_recv_framed(stream: TestTcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time } capabilities { net, time } {
-    let deadline_ms = deadline_after_ms(timeout_ms);
-    test_tcp_stream_recv_framed_deadline(stream, max_frame_bytes, deadline_ms)
-}
 fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
-    let listener = match tcp_listen("127.0.0.1:0") {
-        Ok(h) => h,
-        Err(_) => return 1,
-    };
-    let listen_addr = match tcp_local_addr(listener) {
-        Ok(addr) => addr,
-        Err(_) => "",
-    };
-    let client = match tcp_connect(listen_addr, 1000) {
-        Ok(h) => h,
-        Err(_) => return 1,
-    };
-    let server = match tcp_accept(listener, 1000) {
-        Ok(h) => h,
-        Err(_) => return 1,
-    };
-
-    let client_stream = test_tcp_stream(client);
-    let server_stream = test_tcp_stream(server);
-
-    let timeout_ok = match test_tcp_stream_recv_exact_deadline(server_stream, 1, deadline_after_ms(0)) {
-        Err(err) => is_timeout(err),
-        _ => false,
-    };
-
-    let sent_exact_a = match test_tcp_stream_send(client_stream, bytes.from_string("abc")) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let sent_exact_b = match test_tcp_stream_send(client_stream, bytes.from_string("defg")) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let exact_payload = match test_tcp_stream_recv_exact(server_stream, 7, 2000) {
-        Ok(v) => v,
-        Err(_) => bytes.empty(),
-    };
-    let exact_ok = bytes.compare_bytes(exact_payload, bytes.from_string("abcdefg")) == 0;
-
-    let frame_payload = bytes.from_string("frame");
-    let frame_header_bytes = frame_header_u32(5u32);
-    let sent_header = match test_tcp_stream_send(client_stream, frame_header_bytes) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let sent_frame_a = match test_tcp_stream_send(client_stream, bytes.from_string("fr")) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let sent_frame_b = match test_tcp_stream_send(client_stream, bytes.from_string("ame")) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let framed_payload = match test_tcp_stream_recv_framed_deadline(server_stream, 64, deadline_after_ms(2000)) {
-        Ok(v) => v,
-        Err(_) => bytes.empty(),
-    };
-    let framed_ok = bytes.compare_bytes(framed_payload, frame_payload) == 0;
-
-    let oversized_header = frame_header_u32(9u32);
-    let sent_oversized_header = match test_tcp_stream_send(client_stream, oversized_header) {
-        Ok(n) => n,
-        Err(_) => 0,
-    };
-    let oversized_ok = match test_tcp_stream_recv_framed(server_stream, 8, 2000) {
-        Err(err) => is_invalid_input(err),
-        _ => false,
-    };
-
-    let closed_client = match test_tcp_stream_close(client_stream) {
-        Ok(_) => 1,
-        Err(_) => 0,
-    };
-    let closed_server = match test_tcp_stream_close(server_stream) {
-        Ok(_) => 1,
-        Err(_) => 0,
-    };
-    let closed_listener = match tcp_close(listener) {
-        Ok(_) => 1,
-        Err(_) => 0,
-    };
-
-    if timeout_ok &&
-        sent_exact_a + sent_exact_b == 7 &&
-        exact_ok &&
-        sent_header == 4 &&
-        sent_frame_a + sent_frame_b == 5 &&
-        framed_ok &&
-        sent_oversized_header == 4 &&
-        oversized_ok &&
-        closed_client + closed_server + closed_listener == 3 {
-        print_int(42);
-    } else {
-        print_int(0);
-    };
-    0
+    match exchange() { Ok(true) => 0, _ => 1 }
 }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "42\n");
-}
-
-#[cfg(not(target_os = "windows"))]
-#[test]
-fn exec_net_tls_fixed_width_frame_len_wrappers_are_deterministic() {
-    let src = r#"
-import std.io;
-import std.net;
-import std.tls;
-import std.buffer;
-import std.bytes;
-
-fn net_err_code(err: NetError) -> Int {
-    match err {
-        InvalidInput => 1,
-        _ => 0,
-    }
-}
-
-fn tls_err_code(err: TlsError) -> Int {
-    match err {
-        ProtocolError => 1,
-        _ => 0,
-    }
-}
-
-fn header_for_len(len: UInt32) -> Bytes {
-    let buf = new_buffer(4);
-    let _w = buf_write_u32_be(buf, len);
-    buffer_to_bytes(buf)
-}
-
-fn main() -> Int effects { io } capabilities { io } {
-    let header_zero = header_for_len(0u32);
-    let header_255 = header_for_len(255u32);
-
-    let net_zero = match tcp_stream_frame_len_be_u32(header_zero) {
-        Ok(value) => if value == 0u32 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-    let net_255 = match tcp_stream_frame_len_be_u32(header_255) {
-        Ok(value) => if value == 255u32 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-    let tls_zero = match tls_frame_len_be_u32(header_zero) {
-        Ok(value) => if value == 0u32 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-    let tls_255 = match tls_frame_len_be_u32(header_255) {
-        Ok(value) => if value == 255u32 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-
-    let invalid = bytes.from_string("abc");
-    let net_invalid = match tcp_stream_frame_len_be_u32(invalid) {
-        Err(err) => net_err_code(err),
-        Ok(_) => 0,
-    };
-    let tls_invalid = match tls_frame_len_be_u32(invalid) {
-        Err(err) => tls_err_code(err),
-        Ok(_) => 0,
-    };
-
-    if net_zero + net_255 + tls_zero + tls_255 + net_invalid + tls_invalid == 6 {
-        print_int(42);
-    } else {
-        print_int(0);
-    };
-    0
-}
-"#;
-    let (code, stdout, stderr) = compile_and_run(src);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "42\n");
+    assert_eq!(stdout, "timeout\nabcdefg\nframe\n0\ninvalid\n");
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -19675,17 +19394,8 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
         },
         _ => false,
     };
-    let recv_framed_ok = match tls_recv_framed(bad, 64, 10) {
-        Err(err) => match err {
-            ProtocolError => true,
-            _ => false,
-        },
-        _ => false,
-    };
     let byte_stream_exact_ok =
         is_protocol_byte_stream(byte_stream_recv_exact(byte_stream_from_tls(bad), 8, 10));
-    let byte_stream_framed_ok =
-        is_protocol_byte_stream(byte_stream_recv_framed(byte_stream_from_tls(bad), 64, 10));
     let subject_ok = is_protocol_string(tls_peer_subject(bad));
     let cn_ok = is_protocol_string(tls_peer_cn(bad));
     let issuer_ok = is_protocol_string(tls_peer_issuer(bad));
@@ -19705,9 +19415,7 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
     let score = bool_to_int(send_ok)
         + bool_to_int(recv_ok)
         + bool_to_int(recv_exact_ok)
-        + bool_to_int(recv_framed_ok)
         + bool_to_int(byte_stream_exact_ok)
-        + bool_to_int(byte_stream_framed_ok)
         + bool_to_int(close_ok)
         + bool_to_int(subject_ok)
         + bool_to_int(cn_ok)
@@ -19717,7 +19425,7 @@ fn main() -> Int effects { io, net, time } capabilities { io, net, time } {
         + bool_to_int(version_ok)
         + bool_to_int(version_code_ok)
         + bool_to_int(accept_ok);
-    if score == 15 {
+    if score == 13 {
         print_int(42);
     } else {
         print_int(score);

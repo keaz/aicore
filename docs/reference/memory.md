@@ -1010,7 +1010,7 @@ AICore runtime: out of memory: cannot allocate 40000000000000000 bytes
 - The program itself has this exit code. `aic run` returns 1 for every program that fails.
 - This is not a panic. No `drop` method runs and no handle is closed, because that could need memory too. Nothing in the program can catch it. Text that the program printed before is not lost.
 - A size that no memory can have ends the program in the same way, such as `vec.reserve(v, 9223372036854775807)`.
-- Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply, or a message that is longer than the limit of `tcp_stream_recv_framed`.
+- Input that is too large for a limit of the library stays an error that the program gets, for example a JSON text that is nested too deeply.
 
 **A size from outside.** Do not trust a length that comes from a file or from the network. `vec.try_reserve` asks for the room and returns an error instead of ending the program:
 

@@ -5736,11 +5736,6 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "aic_net_tcp_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
       "signature": "aic_net_tcp_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, NetError] effects { net }"
     },
     {
@@ -6095,16 +6090,6 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "net_u8_to_int(value: UInt8) -> Int"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "net_u8_to_u32(value: UInt8) -> UInt32"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
       "signature": "net_zero_u16() -> UInt16"
     },
     {
@@ -6436,26 +6421,6 @@
     {
       "module": "std.net",
       "kind": "fn",
-      "signature": "tcp_stream_frame_byte_to_int(header: Bytes, index: Int) -> Result[Int, NetError]"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_frame_byte_to_u32(header: Bytes, index: Int) -> Result[UInt32, NetError]"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError]"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_frame_len_be_u32(header: Bytes) -> Result[FrameLengthU32, NetError]"
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
       "signature": "tcp_stream_get_keepalive(stream: TcpStream) -> Result[Bool, NetError] effects { net }",
       "modes": {
         "stream": "borrows"
@@ -6593,54 +6558,6 @@
       "module": "std.net",
       "kind": "fn",
       "signature": "tcp_stream_recv_exact_u32(stream: TcpStream, expected_bytes: ByteCountU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed_deadline_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed_payload_u32(stream: TcpStream, frame_header: Bytes, max_frame_bytes: FrameLengthU32, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.net",
-      "kind": "fn",
-      "signature": "tcp_stream_recv_framed_u32(stream: TcpStream, max_frame_bytes: FrameLengthU32, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
       "modes": {
         "stream": "borrows"
       }
@@ -6954,11 +6871,6 @@
       "module": "std.net",
       "kind": "type",
       "signature": "ByteCountU32 = UInt32"
-    },
-    {
-      "module": "std.net",
-      "kind": "type",
-      "signature": "FrameLengthU32 = UInt32"
     },
     {
       "module": "std.net",
@@ -9061,11 +8973,6 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "aic_tls_recv_frame_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
       "signature": "aic_tls_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net }"
     },
     {
@@ -9167,38 +9074,6 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "byte_stream_recv_exact_u32(stream: ByteStream, expected_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "byte_stream_recv_framed(stream: ByteStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "byte_stream_recv_framed_deadline(stream: ByteStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "byte_stream_recv_framed_deadline_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "byte_stream_recv_framed_u32(stream: ByteStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time }",
       "modes": {
         "stream": "borrows"
       }
@@ -9454,26 +9329,6 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_frame_byte_to_int(header: Bytes, index: Int) -> Result[Int, TlsError]"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_frame_byte_to_u32(header: Bytes, index: Int) -> Result[UInt32, TlsError]"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_frame_len_be(header: Bytes) -> Result[Int, TlsError]"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_frame_len_be_u32(header: Bytes) -> Result[TlsFrameLengthU32, TlsError]"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
       "signature": "tls_int_to_u32(value: Int) -> Result[UInt32, TlsError]"
     },
     {
@@ -9595,54 +9450,6 @@
     {
       "module": "std.tls",
       "kind": "fn",
-      "signature": "tls_recv_framed(stream: TlsStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_recv_framed_deadline(stream: TlsStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_recv_framed_deadline_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_recv_framed_payload(stream: TlsStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_recv_framed_payload_u32(stream: TlsStream, frame_header: Bytes, max_frame_bytes: TlsFrameLengthU32, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_recv_framed_u32(stream: TlsStream, max_frame_bytes: TlsFrameLengthU32, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time }",
-      "modes": {
-        "stream": "borrows"
-      }
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
       "signature": "tls_recv_u32(stream: TlsStream, max_bytes: TlsByteCountU32, timeout_ms: Int) -> Result[String, TlsError] effects { net }",
       "modes": {
         "stream": "borrows"
@@ -9694,16 +9501,6 @@
       "module": "std.tls",
       "kind": "fn",
       "signature": "tls_u32_to_int(value: UInt32) -> Result[Int, TlsError]"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_u8_to_int(value: UInt8) -> Int"
-    },
-    {
-      "module": "std.tls",
-      "kind": "fn",
-      "signature": "tls_u8_to_u32(value: UInt8) -> UInt32"
     },
     {
       "module": "std.tls",
@@ -9791,11 +9588,6 @@
       "module": "std.tls",
       "kind": "type",
       "signature": "TlsByteCountU32 = UInt32"
-    },
-    {
-      "module": "std.tls",
-      "kind": "type",
-      "signature": "TlsFrameLengthU32 = UInt32"
     },
     {
       "module": "std.tls",

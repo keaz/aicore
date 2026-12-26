@@ -6,7 +6,7 @@
     "symbol",
     "current_signature"
   ],
-  "row_count": 25,
+  "row_count": 21,
   "rows": [
     {
       "module": "std.buffer",
@@ -170,16 +170,6 @@
     },
     {
       "module": "std.net",
-      "symbol": "tcp_stream_frame_len_be",
-      "current_signature": "fn tcp_stream_frame_len_be(header: Bytes) -> Result[Int, NetError]",
-      "category": "net.fixed_protocol_width_domain",
-      "target_type_policy": "Use FrameLengthU32 for 4-byte network frame headers.",
-      "migration_action": "Promote tcp_stream_frame_len_be_u32(header) -> Result[FrameLengthU32, NetError] as primary parser.",
-      "compatibility_wrapper": "Keep tcp_stream_frame_len_be(Int) as compatibility wrapper that converts from u32.",
-      "linked_issue": "#333"
-    },
-    {
-      "module": "std.net",
       "symbol": "tcp_stream_recv",
       "current_signature": "fn tcp_stream_recv(stream: TcpStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net }",
       "category": "net.fixed_protocol_width_domain",
@@ -206,36 +196,6 @@
       "target_type_policy": "Use ByteCountU32 for exact deadline-based receive contracts.",
       "migration_action": "Promote tcp_stream_recv_exact_deadline_u32(stream, expected_bytes: ByteCountU32, deadline_ms).",
       "compatibility_wrapper": "Keep Int variant as wrapper that validates range before invoking u32 variant.",
-      "linked_issue": "#333"
-    },
-    {
-      "module": "std.net",
-      "symbol": "tcp_stream_recv_framed",
-      "current_signature": "fn tcp_stream_recv_framed(stream: TcpStream, max_frame_bytes: Int, timeout_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "category": "net.fixed_protocol_width_domain",
-      "target_type_policy": "Use FrameLengthU32 for framed protocol max-frame constraints.",
-      "migration_action": "Promote tcp_stream_recv_framed_u32(stream, max_frame_bytes: FrameLengthU32, timeout_ms).",
-      "compatibility_wrapper": "Keep Int framed API as compatibility wrapper.",
-      "linked_issue": "#333"
-    },
-    {
-      "module": "std.net",
-      "symbol": "tcp_stream_recv_framed_deadline",
-      "current_signature": "fn tcp_stream_recv_framed_deadline(stream: TcpStream, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "category": "net.fixed_protocol_width_domain",
-      "target_type_policy": "Use FrameLengthU32 for framed deadline-based receive contracts.",
-      "migration_action": "Promote tcp_stream_recv_framed_deadline_u32(stream, max_frame_bytes: FrameLengthU32, deadline_ms).",
-      "compatibility_wrapper": "Keep Int variant and convert through deterministic range checks.",
-      "linked_issue": "#333"
-    },
-    {
-      "module": "std.net",
-      "symbol": "tcp_stream_recv_framed_payload",
-      "current_signature": "fn tcp_stream_recv_framed_payload(stream: TcpStream, frame_header: Bytes, max_frame_bytes: Int, deadline_ms: Int) -> Result[Bytes, NetError] effects { net, time }",
-      "category": "net.fixed_protocol_width_domain",
-      "target_type_policy": "Use FrameLengthU32 for parsed header length and max frame policy.",
-      "migration_action": "Promote tcp_stream_recv_framed_payload_u32(..., max_frame_bytes: FrameLengthU32, ...) as primary.",
-      "compatibility_wrapper": "Keep Int payload variant as compatibility wrapper.",
       "linked_issue": "#333"
     },
     {

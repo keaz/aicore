@@ -1,7 +1,8 @@
-// A message often comes in parts. `tcp_stream_recv_framed` reads one that starts with its
-// length, and `tcp_stream_recv_exact` reads a number of bytes. Both take everything or nothing:
-// after a `Timeout`, the part that came is still in the stream, and the next call gets the
-// complete message. `std.tls` has the same functions, and those of `ByteStream` work for both.
+// A message often comes in parts. `tcp_stream_recv_exact` reads a number of bytes and takes
+// everything or nothing: after a `Timeout`, the part that came is still in the stream, and the
+// next call gets all bytes. This program reads messages that start with their length, and a
+// protocol with another form of the length needs only another `length_of`. `std.tls` has the
+// same function as `tls_recv_exact`, and `byte_stream_recv_exact` works for both.
 
 import std.bytes;
 import std.concurrent;
@@ -10,8 +11,54 @@ import std.net;
 import std.time;
 import std.vec;
 
+/// Reads messages: 4 bytes with the length, the highest byte first, and then so many bytes.
+struct MessageReader {
+    stream: TcpStream,
+    max_bytes: Int,
+    /// The length of the message whose data is not complete yet. The stream does not have
+    /// the length any more, so a call after a `Timeout` finds it here.
+    pending: Option[Int],
+}
+
+fn length_of(header: Bytes) -> Int {
+    let mut length = 0;
+    for index in 0..4 {
+        length = length * 256 + match bytes.byte_at(header, index) {
+            Ok(byte) => byte as Int,
+            Err(_) => 0,
+        };
+    };
+    length
+}
+
+impl MessageReader {
+    /// Waits at most `timeout_ms` for a complete message. After a `Timeout`, the next call goes
+    /// on with the same message. A message above the limit is `InvalidInput`, also in the next
+    /// call: close the connection then.
+    fn next(&mut self, timeout_ms: Int) -> Result[Bytes, NetError]
+        effects { net, time }
+        capabilities { time }
+    {
+        let deadline_ms = deadline_after_ms(timeout_ms);
+        let length = match self.pending {
+            Some(length) => length,
+            None => length_of(tcp_stream_recv_exact_deadline(self.stream, 4, deadline_ms)?),
+        };
+        self.pending = Some(length);
+        if length > self.max_bytes {
+            return Err(InvalidInput());
+        };
+        let data = tcp_stream_recv_exact_deadline(self.stream, length, deadline_ms)?;
+        self.pending = None;
+        Ok(data)
+    }
+}
+
 // The length in 4 bytes, the highest first, and then the text. The parts come slowly.
-fn send_slowly(address: String, parts: Vec[String]) -> Bool effects { net, time } capabilities { net, time } {
+fn send_slowly(address: String, parts: Vec[String]) -> Bool
+    effects { net, time }
+    capabilities { net, time }
+{
     let Ok(stream) = tcp_connect(address, 5000) else {
         return false;
     };
@@ -22,17 +69,17 @@ fn send_slowly(address: String, parts: Vec[String]) -> Bool effects { net, time 
     true
 }
 
-// Waits for a message, and does other work between the calls.
-fn next_message(stream: TcpStream) -> Result[String, NetError] effects { net, time } {
-    let mut waits = 0;
-    while true {
-        match tcp_stream_recv_framed(stream, 1024, 50) {
+// Waits for a message, and could do other work between the calls.
+fn next_message(reader: RefMut[MessageReader]) -> Result[String, NetError]
+    effects { net, time }
+    capabilities { time }
+{
+    for _ in 0..200 {
+        match reader.next(50) {
             Ok(data) => {
                 return Ok(bytes.to_string_lossy(data));
             },
-            Err(Timeout) if waits < 200 => {
-                waits += 1;
-            },
+            Err(Timeout) => (),
             Err(err) => {
                 return Err(err);
             },
@@ -45,11 +92,15 @@ fn show(result: Result[String, NetError]) -> () effects { io } capabilities { io
     match result {
         Ok(text) => println_str(text),
         Err(ConnectionClosed) => println_str("the connection ended"),
+        Err(InvalidInput) => println_str("the message is too long"),
         Err(_) => println_str("another error"),
     }
 }
 
-fn main() -> Int effects { concurrency, io, net, time } capabilities { concurrency, io, net, time } {
+fn main() -> Int
+    effects { concurrency, io, net, time }
+    capabilities { concurrency, io, net, time }
+{
     let Ok(listener) = tcp_listen("127.0.0.1:0") else {
         return 1;
     };
@@ -65,15 +116,12 @@ fn main() -> Int effects { concurrency, io, net, time } capabilities { concurren
     let Ok(stream) = tcp_accept(listener, 5000) else {
         return 1;
     };
-    show(next_message(stream)); // hello world
-    show(next_message(stream)); // bye
-    show(next_message(stream)); // the connection ended
+    let mut reader = MessageReader {stream: stream, max_bytes: 1024, pending: None};
+    show(next_message(&mut reader)); // hello world
+    show(next_message(&mut reader)); // bye
+    show(next_message(&mut reader)); // the connection ended
     match join_value(sender) {
-        Ok(sent) => if sent {
-            0
-        } else {
-            1
-        },
-        Err(_) => 1,
+        Ok(true) => 0,
+        _ => 1,
     }
 }
