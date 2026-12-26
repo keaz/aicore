@@ -791,6 +791,8 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
 | 6.9 | Real documentation for `std`, two functions for editors | [#572] | L | 2.14 to 2.16, 2.19 |
 | 6.10 | A policy for language versions | [#573] | M | – |
 | 6.11 | Reuse the results of the last build | [#574] | L | 2.17, 2.22 |
+| 6.12 | `aic check` runs functions without effects and tries their contracts | [#586] | M | – |
+| 6.13 | `aic diff --behavior` compares the results of two versions | [#587] | M | 6.12 |
 
 ## Diagnostic code blocks
 
@@ -977,3 +979,5 @@ The roadmap's exit criteria and the waves that meet them:
 [#583]: https://github.com/keaz/aicore/issues/583
 [#584]: https://github.com/keaz/aicore/issues/584
 [#585]: https://github.com/keaz/aicore/issues/585
+[#586]: https://github.com/keaz/aicore/issues/586
+[#587]: https://github.com/keaz/aicore/issues/587
