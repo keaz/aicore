@@ -1,0 +1,42 @@
+// The program for `examples/agent/check_costs_of_patch.py`. The patches in the folder
+// `patches` keep its result: `later_read.json` makes it slower, and `repair.json` takes
+// this back.
+module shop;
+
+import std.io;
+import std.vec;
+
+/// Takes one piece of an article away.
+fn sell(stock: Vec[Int], article: Int) -> Vec[Int] {
+    vec.set(stock, article, stock[article] - 1)
+}
+
+/// How many pieces a change of the stock took away.
+#[no_alloc]
+fn audit(before: Int, after: Int) -> Int {
+    before - after
+}
+
+/// Sells each article in `orders`. It reads the old number before `sell` changes the list,
+/// so `sell` gets the only owner of the list.
+fn sell_all(stock: Vec[Int], orders: Vec[Int]) -> Int {
+    let mut now = stock;
+    let mut sold = 0;
+    for article in orders {
+        let before = now[article];
+        now = sell(now, article);
+        sold += audit(before, now[article]);
+    };
+    sold
+}
+
+#[test]
+fn each_order_sells_one_piece() -> () {
+    assert_eq(sell_all([5, 5, 5], [0, 2, 2]), 3);
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let sold = sell_all([5, 5, 5], [0, 2, 2]);
+    println_str(f"{sold} sold");
+    0
+}

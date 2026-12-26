@@ -10,10 +10,12 @@ use crate::ast::decode_internal_const;
 use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
 use crate::cost::llvm::Source;
 use crate::cost::places::Lines;
+use crate::cost::report::Declaration;
 use crate::cost::summary::Summaries;
 use crate::driver::FrontendOutput;
 use crate::ir;
 use crate::machine_paths::{canonical_machine_path_buf, normalize_separators_path};
+use crate::package_loader::{source_text, Sources};
 use crate::package_workflow::read_manifest;
 use crate::project_root::find_manifest_root;
 use crate::span::Span;
@@ -57,6 +59,11 @@ impl Declared {
             false => format!("{}[{}]", self.key, types.join(", ")),
         }
     }
+
+    pub fn declaration(&self) -> Declaration {
+        let name = self.name.rsplit("::").next().unwrap_or(&self.name);
+        (self.file.clone(), self.span.start, name.to_string())
+    }
 }
 
 /// The functions of a program.
@@ -67,9 +74,9 @@ pub struct Functions {
 }
 
 impl Functions {
-    pub fn new(front: &FrontendOutput, summaries: &Summaries) -> Self {
+    pub fn new(front: &FrontendOutput, summaries: &Summaries, sources: &Sources) -> Self {
         let mut functions = Self {
-            all: declared(front),
+            all: declared(front, sources),
             by_code: HashMap::new(),
         };
         functions.find_code(summaries);
@@ -156,7 +163,7 @@ impl Functions {
 }
 
 /// The functions with a body and the invariants, in the order of the source.
-fn declared(front: &FrontendOutput) -> Vec<Declared> {
+fn declared(front: &FrontendOutput, sources: &Sources) -> Vec<Declared> {
     let own: BTreeSet<usize> = front.package_items().map(|(index, _)| index).collect();
     let of_traits: BTreeSet<ir::SymbolId> = front
         .package_functions_of_traits()
@@ -167,7 +174,9 @@ fn declared(front: &FrontendOutput) -> Vec<Declared> {
     let items = front.item_modules.iter().zip(&front.ir.items);
     for (index, (module, item)) in items.enumerate() {
         let file = front.file_of_item(index);
-        let lines = texts.entry(file).or_insert_with(|| Lines::read(file));
+        let lines = texts
+            .entry(file)
+            .or_insert_with(|| Lines::read(file, sources));
         let module = module.as_ref().map(|module| module.join("."));
         let mut add = |name: String, generics: &[ir::GenericParam], span: Span, symbol, is_own| {
             all.push(Declared {
@@ -263,15 +272,15 @@ impl Files {
     }
 
     /// The hash of the names and the texts of the files of the program.
-    pub fn digest(&self, front: &FrontendOutput) -> String {
+    pub fn digest(&self, front: &FrontendOutput, sources: &Sources) -> String {
         let mut files: BTreeMap<String, &str> = BTreeMap::new();
         for file in front.module_files.values().chain([&front.file]) {
             files.insert(self.name(file), file);
         }
         let mut hash = Sha256::new();
         for (name, file) in files {
-            let text = std::fs::read(file).unwrap_or_default();
-            for part in [name.as_bytes(), &text] {
+            let text = source_text(sources, file).unwrap_or_default();
+            for part in [name.as_bytes(), text.as_bytes()] {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part);
             }

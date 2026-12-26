@@ -191,6 +191,7 @@ async function startClient(context: vscode.ExtensionContext): Promise<void> {
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ scheme: 'file', language: 'aic' }],
     synchronize: {
+      configurationSection: 'aic',
       fileEvents: vscode.workspace.createFileSystemWatcher('**/*.aic'),
     },
     outputChannel: getOutputChannel(context),

@@ -1,0 +1,219 @@
+{
+  "protocol_version": "1.2",
+  "phase": "context",
+  "depth": 1,
+  "signature": "fn sell_all(stock: Vec[Int], orders: Vec[Int]) -> Int",
+  "target": {
+    "name": "sell_all",
+    "kind": "function",
+    "signature": "fn sell_all(stock: Vec[Int], orders: Vec[Int]) -> Int",
+    "module": "shop",
+    "parameters": [
+      {
+        "name": "stock",
+        "mode": "takes",
+        "value": "data"
+      },
+      {
+        "name": "orders",
+        "mode": "borrows",
+        "value": "data"
+      }
+    ]
+  },
+  "dependencies": [
+    {
+      "name": "audit",
+      "kind": "function",
+      "signature": "#[no_alloc] fn audit(before: Int, after: Int) -> Int",
+      "module": "shop",
+      "relation": "call",
+      "distance": 1,
+      "parameters": []
+    },
+    {
+      "name": "sell",
+      "kind": "function",
+      "signature": "fn sell(stock: Vec[Int], article: Int) -> Vec[Int]",
+      "module": "shop",
+      "relation": "call",
+      "distance": 1,
+      "parameters": [
+        {
+          "name": "stock",
+          "mode": "takes",
+          "value": "data"
+        }
+      ]
+    }
+  ],
+  "callers": [
+    {
+      "name": "each_order_sells_one_piece",
+      "signature": "fn each_order_sells_one_piece() -> Unit",
+      "module": "shop",
+      "distance": 1
+    },
+    {
+      "name": "main",
+      "signature": "fn main() -> Int effects { io } capabilities { io }",
+      "module": "shop",
+      "distance": 1
+    }
+  ],
+  "contracts": {},
+  "related_tests": [],
+  "ownership": {
+    "model_version": "1.0",
+    "target": "native",
+    "profile": "program",
+    "status": "known",
+    "digest": "1546cb78b748a46a12e141e17a15a0d46c0e1039300ca983bd49981a38393fbe",
+    "promises": [],
+    "instances": {
+      "entries": [
+        {
+          "key": "shop::sell_all",
+          "possible": [
+            "allocate",
+            "reallocate",
+            "copy",
+            "detach",
+            "release",
+            "free",
+            "check_unique"
+          ],
+          "unknown": [],
+          "share_count": 0,
+          "sites": {
+            "entries": [
+              {
+                "key": "call:sell#1",
+                "kind": "call",
+                "origin": "source",
+                "span": {
+                  "line": 27,
+                  "column": 15,
+                  "end_line": 27,
+                  "end_column": 33
+                },
+                "in_loop": true,
+                "operations": {},
+                "calls": [
+                  "shop::sell"
+                ],
+                "reaches": [
+                  "allocate",
+                  "reallocate",
+                  "copy",
+                  "detach",
+                  "release",
+                  "free",
+                  "check_unique"
+                ]
+              },
+              {
+                "key": "assign:now#1",
+                "kind": "operation",
+                "origin": "source",
+                "span": {
+                  "line": 27,
+                  "column": 9,
+                  "end_line": 27,
+                  "end_column": 34
+                },
+                "in_loop": true,
+                "operations": {
+                  "free": "sometimes",
+                  "release": "sometimes"
+                }
+              },
+              {
+                "key": "call:audit#1",
+                "kind": "call",
+                "origin": "source",
+                "span": {
+                  "line": 28,
+                  "column": 17,
+                  "end_line": 28,
+                  "end_column": 44
+                },
+                "in_loop": true,
+                "operations": {},
+                "calls": [
+                  "shop::audit"
+                ],
+                "reaches": []
+              },
+              {
+                "key": "scope_end#1",
+                "kind": "operation",
+                "origin": "scope_end",
+                "span": {
+                  "line": 31,
+                  "column": 1,
+                  "end_line": 31,
+                  "end_column": 2
+                },
+                "in_loop": false,
+                "operations": {
+                  "free": "sometimes",
+                  "release": "sometimes"
+                }
+              }
+            ],
+            "returned": 4,
+            "total": 4,
+            "complete": true
+          },
+          "shares": {
+            "entries": [],
+            "returned": 0,
+            "total": 0,
+            "complete": true
+          },
+          "evidence": [
+            "aic",
+            "check",
+            "examples/e7/ownership_patch",
+            "--report-ownership",
+            "--function",
+            "shop::sell_all",
+            "--json"
+          ]
+        }
+      ],
+      "returned": 1,
+      "total": 1,
+      "complete": true
+    }
+  },
+  "revision": "aa0e76e641d555cbb55400657c86d5dede4cef131a7d1bc2cfca00b599a4c999",
+  "sections": {
+    "dependencies": {
+      "offset": 0,
+      "returned": 2,
+      "total": 2,
+      "complete": true,
+      "beyond_depth": false,
+      "excluded_modules": [
+        "std.iterator",
+        "std.vec"
+      ]
+    },
+    "callers": {
+      "offset": 0,
+      "returned": 2,
+      "total": 2,
+      "complete": true,
+      "beyond_depth": false
+    },
+    "related_tests": {
+      "offset": 0,
+      "returned": 0,
+      "total": 0,
+      "complete": true,
+      "beyond_depth": false
+    }
+  }
+}

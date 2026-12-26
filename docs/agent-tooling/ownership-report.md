@@ -17,6 +17,7 @@ A check without the option does no work for it.
 |---|---|
 | Where does a value get a second owner, and what keeps it? | `aic check --report-shares` |
 | What can this function do, together with all that it calls? Which call allocates? | `aic check --report-ownership` |
+| What does one function cost, next to its callers and what it calls? | `aic context --for function <name> --ownership`, see [the reference](../cli-contract.md#costs-in-aic-context-and-aic-query) |
 | Does a function take or borrow its parameter? | `aic context --for function <name>`, `aic symbols --json`, and `parameters` in this report |
 | What did a change of the source do to the owners? | `aic diff --semantic`, see [its guide](commands/aic-diff.md#ownership) |
 | A function must never get a second owner of data | [`#[no_share]`](../reference/memory.md#no_share) |
@@ -66,6 +67,8 @@ A number in the report counts places in the source. It never says how often a pl
 | `move_later_use` | Read the value before this place, or remove the later read. |
 | `only_read` | Only read the value here. |
 | `build_new` | Build a new value for one of the two owners. |
+
+A hint comes from the owners alone, so check what else the expression does before you follow it. For `move_later_use`, move only the read of what you need, such as `let before = list[i];` or `let count = list.len();`. Leave a later expression where it is when it writes or reads something outside, can panic before other work is done, waits for a lock or a task, or ends a value with a `drop` method: in another place the program does something else. Use `build_new` then, or accept the second owner.
 
 `key` of a site is the longest expression or statement that starts at the place, with a number: `call:vec.push#1`, `for#1`, or `operator:gt#1` for `names.len() > 10`. It does not have the line, so it stays equal when lines move. The number counts the equal places of the function in the order of the source.
 

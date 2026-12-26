@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.2",
+  "command": "query",
+  "ok": true,
+  "project_root": "examples/e7/ownership_patch",
+  "total_symbols": 6,
+  "matched_symbols": 1,
+  "filters": {
+    "name": "a*",
+    "has_contract": false,
+    "has_invariant": false,
+    "has_requires": false,
+    "has_ensures": false
+  },
+  "symbols": [
+    {
+      "name": "audit",
+      "kind": "function",
+      "signature": "#[no_alloc] fn audit(before: Int, after: Int) -> Int",
+      "module": "shop",
+      "location": {
+        "file": "examples/e7/ownership_patch/src/main.aic",
+        "line": 16,
+        "column": 1,
+        "span_start": 445,
+        "span_end": 508
+      },
+      "effects": [],
+      "contracts": {},
+      "parameters": [],
+      "ownership": {
+        "status": "known",
+        "promises": [
+          {
+            "attribute": "no_alloc",
+            "status": "kept"
+          }
+        ],
+        "instances": {
+          "entries": [
+            {
+              "key": "shop::audit",
+              "possible": [],
+              "unknown": [],
+              "share_count": 0
+            }
+          ],
+          "returned": 1,
+          "total": 1,
+          "complete": true
+        }
+      }
+    }
+  ],
+  "files_scanned": 1,
+  "files_indexed": 1,
+  "files_skipped": 0,
+  "skipped_files": [],
+  "ownership": {
+    "model_version": "1.0",
+    "target": "native",
+    "profile": "program"
+  }
+}

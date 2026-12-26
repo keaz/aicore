@@ -1,0 +1,10 @@
+later_read.json:
+  shop::sell_all is worse: share_added
+  second owner in line 26, read again in line 27
+  hint: move_later_use
+  line 26, in a loop: call:sell#1: allocate, check_unique, copy, detach, free, reallocate, release, retain
+  line 28, in a loop: assign:now#1: free, release
+  line 27, in a loop: call:audit#1: nothing
+  line 31, once: scope_end#1: free, release
+repair.json:
+  the costs are as in the project

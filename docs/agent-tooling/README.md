@@ -67,6 +67,7 @@ Diagnostic transport note:
 - `aic check <path> --json`
 - `aic context --for function <name> --depth <n> --limit <n> --project examples/e7/context_query --json`
 - `aic query --kind function --name 'validate*' --module demo.search --has-contract --project examples/e7/symbol_query --json`
+- `aic context --for function sell_all --project examples/e7/ownership_patch --ownership --json`
 - `aic symbols --project examples/e7/symbol_query --json`
 - `aic scaffold fn process_user --param u:User --return 'Result[Int, AppError]' --effect io --capability io --requires 'u.age >= 0' --ensures 'true'`
 - `aic validate-call <target> --arg <type> --project .`

@@ -7,9 +7,10 @@ pub const CLI_JSON_PROTOCOL_NAME: &str = "aic-compiler-json";
 /// The version of an answer when the call names none.
 pub const CLI_JSON_PROTOCOL_DEFAULT_VERSION: &str = "1.0";
 /// The newest version. A command with `--protocol` gives it on demand.
-pub const CLI_JSON_PROTOCOL_CURRENT_VERSION: &str = "1.1";
+pub const CLI_JSON_PROTOCOL_CURRENT_VERSION: &str = "1.2";
 pub const CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS: &[&str] = &[
     CLI_JSON_PROTOCOL_DEFAULT_VERSION,
+    "1.1",
     CLI_JSON_PROTOCOL_CURRENT_VERSION,
 ];
 pub const EXIT_OK: i32 = 0;
@@ -122,6 +123,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--cursor",
             "--project",
             "--protocol",
+            "--ownership",
             "--json",
         ],
         output_modes: &["text", "json"],
@@ -141,6 +143,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--has-requires",
             "--has-ensures",
             "--limit",
+            "--ownership",
             "--json",
         ],
         output_modes: &["text", "json"],
@@ -624,13 +627,23 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
 pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[
     (
         "context",
-        CLI_JSON_PROTOCOL_CURRENT_VERSION,
+        "1.1",
         "docs/agent-tooling/schemas/context-response-1.1.schema.json",
     ),
     (
+        "context",
+        "1.2",
+        "docs/agent-tooling/schemas/context-response-1.2.schema.json",
+    ),
+    (
         "patch",
-        CLI_JSON_PROTOCOL_CURRENT_VERSION,
+        "1.1",
         "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
+    ),
+    (
+        "query",
+        "1.2",
+        "docs/agent-tooling/schemas/query-response-1.2.schema.json",
     ),
 ];
 
@@ -818,7 +831,7 @@ mod tests {
     fn negotiation_accepts_compatible_minor() {
         let requested = vec!["1.4".to_string(), "1.2.3".to_string()];
         let (selected, invalid) = negotiate_protocol_version(&requested);
-        assert_eq!(selected, Some("1.1"));
+        assert_eq!(selected, Some("1.2"));
         assert!(invalid.is_empty());
     }
 
@@ -834,7 +847,8 @@ mod tests {
     fn a_protocol_flag_gives_the_newest_version_that_the_caller_can_read() {
         assert_eq!(parse_protocol_flag("1.0"), Ok("1.0"));
         assert_eq!(parse_protocol_flag("1.1"), Ok("1.1"));
-        assert_eq!(parse_protocol_flag("1.7"), Ok("1.1"));
+        assert_eq!(parse_protocol_flag("1.2"), Ok("1.2"));
+        assert_eq!(parse_protocol_flag("1.7"), Ok("1.2"));
         for wrong in ["2.0", "0.9", "new", ""] {
             assert!(parse_protocol_flag(wrong).is_err(), "{wrong}");
         }

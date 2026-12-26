@@ -170,6 +170,7 @@ check_pass=(
   "examples/e7/semantic_diff_v2.aic"
   "examples/e7/ownership_diff_v1.aic"
   "examples/e7/ownership_diff_v2.aic"
+  "examples/e7/ownership_patch"
   "examples/e7/context_query"
   "examples/e7/symbol_query"
   "examples/e7/agent_commands"
@@ -1296,6 +1297,34 @@ check_ownership_diff() {
   fi
 }
 
+# `check_costs_of_patch.py` refuses the patch `later_read.json` of a project, and with
+# `repair.json` after it, it prints `costs.txt`.
+expect_costs_of_patches() {
+  in_parallel check_costs_of_patches "$@"
+}
+
+check_costs_of_patches() {
+  local project="$1"
+  local script="examples/agent/check_costs_of_patch.py"
+  local slower="$project/patches/later_read.json"
+  local code=0
+  python3 "$script" "${AIC[0]}" "$project" "$slower" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR" || code=$?
+  if [[ $code -ne 1 ]] || ! grep -q "is worse" "$EXAMPLE_OUT"; then
+    echo "expected a patch that costs more: $slower" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! python3 "$script" "${AIC[0]}" "$project" "$slower" "$project/patches/repair.json" >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
+    echo "expected the costs before the patches: $project" >&2
+    cat "$EXAMPLE_OUT" "$EXAMPLE_ERR" >&2 || true
+    exit 1
+  fi
+  if ! tr -d '\r' <"$EXAMPLE_OUT" | diff "$project/costs.txt" - >&2; then
+    echo "unexpected costs of the patches for $project" >&2
+    exit 1
+  fi
+}
+
 # Runs `aic <command> [path]` inside a directory of an example project, so its
 # entry path is relative to that directory. No path means the default entry.
 expect_output_in_dir() {
@@ -1857,6 +1886,7 @@ fi
     expect_run_value "examples/core/ownership_report.aic" "tea: 4, milk: 6, total: 10"
     expect_run_value "examples/e7/ownership_diff_v1.aic" "tea: 3 sold, 7 letters"
     expect_run_value "examples/e7/ownership_diff_v2.aic" "tea: 3 sold, 7 letters"
+    expect_run_value "examples/e7/ownership_patch/src/main.aic" "3 sold"
     expect_run_value "examples/core/hidden_copies.aic" "17"
     expect_run_value "examples/core/no_share.aic" "42"
     expect_run_value "examples/core/no_alloc.aic" "42"
@@ -1985,6 +2015,8 @@ fi
 1 demo.context.tests.test_process_user_ok
 2 demo.context.app.main
 EOF
+    # A patch that makes a program slower and keeps its result, and then its repair.
+    expect_costs_of_patches "examples/e7/ownership_patch"
     "${AIC[@]}" query --project "examples/e7/symbol_query" --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json >"$ARTIFACT_DIR/query_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/query_report.json" >/dev/null
     "${AIC[@]}" symbols --project "examples/e7/symbol_query" --json >"$ARTIFACT_DIR/symbols_report.json"

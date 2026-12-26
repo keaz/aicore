@@ -21,11 +21,12 @@ use super::llvm::Place;
 use super::model::{Costs, Operation, Unknown};
 use super::places::{FilePlaces, Places};
 use super::summary::{Fact, Summaries, Witness};
-use super::{analyze, Profile, Settings};
+use super::{analyze_with_sources, Profile, Settings};
 use crate::codegen::{ArtifactKind, LinkOptions};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::driver::FrontendOutput;
 use crate::ownership::{KeptBy, ParameterMode, ShareEntry};
+use crate::package_loader::Sources;
 use crate::span::Span;
 use crate::suggest::closest_name;
 use crate::symbol_query::QueryError;
@@ -43,6 +44,9 @@ pub const SCHEMA_VERSION: &str = "1.0";
 /// program.
 pub const MODEL_VERSION: &str = "1.0";
 
+/// The answers are the same on each system for which the compiler has the runtime.
+pub const TARGET: &str = "native";
+
 /// What the report has for each function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -59,10 +63,20 @@ pub struct Request<'a> {
     pub form: Form,
     /// Only the functions with this key or name.
     pub function: Option<&'a str>,
+    /// Only the functions that are declared at these places, for `aic context`,
+    /// `aic query` and an editor.
+    pub declared_at: Option<&'a BTreeSet<Declaration>>,
     pub profile: Profile,
     /// The files have names from this folder.
     pub root: &'a Path,
+    /// The text of the files that an editor has not saved.
+    pub sources: &'a Sources,
 }
+
+/// Where the source declares a function: the file as the compiler names it, the start,
+/// and the name without the type. All functions of one `#[derive]` start at the same
+/// place.
+pub type Declaration = (String, usize, String);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
@@ -75,7 +89,6 @@ pub struct Report {
     pub complete: bool,
     pub compiler_version: &'static str,
     pub model_version: &'static str,
-    /// The answers are the same on each system for which the compiler has the runtime.
     pub target: &'static str,
     pub profile: &'static str,
     pub form: Form,
@@ -123,6 +136,8 @@ pub struct FunctionCosts {
     /// The key without the types.
     #[serde(skip)]
     function: String,
+    #[serde(skip)]
+    pub declared_at: Declaration,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -167,7 +182,7 @@ pub struct Step {
 }
 
 /// One place in the code of a function.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SiteEntry {
     /// What is at the place, and its number among the equal ones of the function. It does
     /// not depend on the line.
@@ -191,7 +206,7 @@ pub struct SiteEntry {
 }
 
 /// A value that gets a second owner, in the words of `aic check --report-shares`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ShareSite {
     pub value: String,
     #[serde(rename = "type")]
@@ -258,7 +273,7 @@ impl Report {
                 && functions.all(|function| function.unknown.is_empty()),
             compiler_version: env!("CARGO_PKG_VERSION"),
             model_version: MODEL_VERSION,
-            target: "native",
+            target: TARGET,
             profile: request.profile.name(),
             form: request.form(),
             function: request.function.map(str::to_string),
@@ -279,6 +294,9 @@ impl Request<'_> {
     }
 
     fn wants(&self, function: &Declared) -> bool {
+        if let Some(places) = self.declared_at {
+            return places.contains(&function.declaration());
+        }
         match self.function {
             None => function.is_of_package,
             // Another package can have a function with the same name.
@@ -300,6 +318,13 @@ impl Request<'_> {
     }
 }
 
+impl FunctionCosts {
+    /// The program does not use the function, so it has no code for it.
+    pub fn has_no_instance(&self) -> bool {
+        self.unknown == [Unknown::NoInstance.name()] && self.possible.is_empty()
+    }
+}
+
 fn missing(name: &str, programs: &[ProgramCosts]) -> Option<QueryError> {
     if programs.iter().any(|program| !program.functions.is_empty()) {
         return None;
@@ -316,9 +341,7 @@ fn missing(name: &str, programs: &[ProgramCosts]) -> Option<QueryError> {
 /// A file that `main` does not import is a program of its own, and the two can have
 /// functions in common.
 fn without_repeated(mut programs: Vec<ProgramCosts>) -> Vec<ProgramCosts> {
-    let is_unused = |function: &FunctionCosts| {
-        function.unknown == [Unknown::NoInstance.name()] && function.possible.is_empty()
-    };
+    let is_unused = FunctionCosts::has_no_instance;
     let mut used: BTreeSet<(String, String)> = BTreeSet::new();
     for program in &programs {
         let functions = program.functions.iter().filter(|it| !is_unused(it));
@@ -352,12 +375,13 @@ pub fn program_costs(
         link,
         is_wasm: false,
     };
-    let summaries = analyze(front, &settings)?;
+    let sources = request.sources;
+    let summaries = analyze_with_sources(front, &settings, sources)?;
     let files = Files::new(front, request.root);
-    let functions = Functions::new(front, &summaries);
+    let functions = Functions::new(front, &summaries, sources);
     let is_full = request.form() == Form::Full;
     let places = match is_full {
-        true => Places::read(front, |_| true),
+        true => Places::read(front, sources),
         false => Places::default(),
     };
     let builder = Builder {
@@ -392,7 +416,7 @@ pub fn program_costs(
     Ok(ProgramCosts {
         package: files.package(&front.file),
         input: files.name(&front.file),
-        digest: files.digest(front),
+        digest: files.digest(front, sources),
         functions: costs,
         names: names_of(&functions),
     })
@@ -499,6 +523,7 @@ impl Builder<'_> {
             share_count: self.shares.get(&at).map_or(0, Vec::len),
             details: self.is_full.then_some(details),
             function: function.key.clone(),
+            declared_at: function.declaration(),
         }
     }
 

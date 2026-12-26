@@ -8,6 +8,7 @@ pub mod calls;
 pub mod compare;
 pub mod contracts;
 pub mod events;
+pub mod evidence;
 pub mod llvm;
 pub mod model;
 pub mod places;

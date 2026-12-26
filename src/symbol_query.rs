@@ -6,8 +6,11 @@ use serde::Serialize;
 
 use crate::ast;
 use crate::cost;
+use crate::cost::evidence::{Basis, Detail, Evidence, EvidenceIndex};
+use crate::cost::report::Declaration;
 use crate::machine_paths;
 use crate::ownership::ParameterMode;
+use crate::package_loader::ON_DISK;
 use crate::package_workflow::collect_project_sources;
 use crate::parameter_modes::{has_only_plain_parameters, ModeIndex};
 use crate::parser;
@@ -15,6 +18,8 @@ use crate::project_root::find_project_root;
 use crate::span::Span;
 
 const SCHEMA_VERSION: &str = "1.0";
+/// The version of a query for the costs of the functions.
+const OWNERSHIP_SCHEMA_VERSION: &str = "1.2";
 const QUERY_MAX_LIMIT: usize = 500;
 const QUERY_ERROR_UNSUPPORTED_FILTER_COMBINATION: &str = "unsupported_filter_combination";
 const QUERY_ERROR_LIMIT_OUT_OF_RANGE: &str = "limit_out_of_range";
@@ -110,6 +115,9 @@ pub struct SymbolRecord {
     /// `None` when that is not known, see [`fill_parameter_modes`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameters: Option<Vec<ParameterMode>>,
+    /// What a call of the function costs, when the query asks for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<Evidence>,
 }
 
 impl SymbolRecord {
@@ -119,6 +127,15 @@ impl SymbolRecord {
             Some(owner) => format!("{owner}::{}", self.name),
             None => self.name.clone(),
         }
+    }
+
+    /// The place of a function in the ownership report.
+    pub(crate) fn declaration(&self) -> Declaration {
+        let name = self.name.rsplit("::").next().unwrap_or(&self.name);
+        let SymbolLocation {
+            file, span_start, ..
+        } = &self.location;
+        (file.clone(), *span_start, name.to_string())
     }
 
     /// Whether somebody who writes `name` can mean the symbol. The type can be left out.
@@ -177,8 +194,20 @@ pub struct QueryResponse {
     pub files_indexed: usize,
     pub files_skipped: usize,
     pub skipped_files: Vec<SymbolIndexWarning>,
+    /// What the `ownership` of the symbols is for. Only from version 1.2 on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<Basis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<QueryError>,
+}
+
+/// What a query does besides finding symbols.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct QueryOptions {
+    /// A file with errors is an error of the query.
+    pub strict_index: bool,
+    /// The functions have what a call of them costs. The answer has version 1.2 then.
+    pub ownership: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -259,6 +288,29 @@ pub fn fill_parameter_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
         }
         complete_parameter_modes(&mut index, symbols);
     }
+}
+
+/// Adds what a call of each function costs. The programs that this needs have the modes
+/// too.
+fn fill_ownership_and_modes(entry_path: &Path, symbols: &mut [SymbolRecord]) {
+    let is_function = |symbol: &&SymbolRecord| symbol.kind == SymbolKind::Function;
+    let functions = symbols.iter().filter(is_function);
+    let functions: Vec<Declaration> = functions.map(SymbolRecord::declaration).collect();
+    let mut modes = ModeIndex::default();
+    if !functions.is_empty() {
+        let mut evidence = EvidenceIndex::new(functions, Detail::Short, &ON_DISK);
+        evidence.add_program(&symbol_index_root(entry_path), &mut modes);
+        if entry_path.is_file() {
+            evidence.add_program(entry_path, &mut modes);
+        }
+        evidence.complete(&mut modes);
+        for symbol in symbols.iter_mut() {
+            if symbol.kind == SymbolKind::Function {
+                symbol.ownership = Some(evidence.take(&symbol.declaration()));
+            }
+        }
+    }
+    complete_parameter_modes(&mut modes, symbols);
 }
 
 /// Like [`fill_parameter_modes`], with the programs that `index` has.
@@ -360,6 +412,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                 container: None,
                 owner: None,
                 parameters: None,
+                ownership: None,
             });
         }
 
@@ -432,6 +485,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                         container: None,
                         owner: None,
                         parameters: None,
+                        ownership: None,
                     });
                     let owner = impl_def.target.as_ref().or(impl_def.trait_args.first());
                     let owner = owner.map(render_type_expr);
@@ -466,6 +520,7 @@ fn index_symbols(entry_path: &Path) -> anyhow::Result<SymbolIndexReport> {
                     container: None,
                     owner: None,
                     parameters: None,
+                    ownership: None,
                 }),
             }
         }
@@ -527,6 +582,15 @@ fn parse_error_warning(
 }
 
 pub fn query_symbols(entry_path: &Path, filters: QueryFilters) -> Result<QueryReport, QueryError> {
+    query_symbols_with_options(entry_path, filters, QueryOptions::default())
+}
+
+/// `strict_index` is for the caller, which has the files that were left out in the report.
+pub fn query_symbols_with_options(
+    entry_path: &Path,
+    filters: QueryFilters,
+    options: QueryOptions,
+) -> Result<QueryReport, QueryError> {
     validate_query_filters(&filters)?;
     let index = index_symbols(entry_path).map_err(|err| QueryError {
         code: QUERY_ERROR_INDEX_FAILED,
@@ -544,7 +608,10 @@ pub fn query_symbols(entry_path: &Path, filters: QueryFilters) -> Result<QueryRe
     if let Some(limit) = filters.limit {
         matched.truncate(limit);
     }
-    fill_parameter_modes(entry_path, &mut matched);
+    match options.ownership {
+        true => fill_ownership_and_modes(entry_path, &mut matched),
+        false => fill_parameter_modes(entry_path, &mut matched),
+    }
 
     Ok(QueryReport {
         total_symbols,
@@ -562,24 +629,29 @@ pub fn build_query_response(
     entry_path: &Path,
     filters: QueryFilters,
 ) -> anyhow::Result<QueryResponse> {
-    build_query_response_with_options(entry_path, filters, false)
+    build_query_response_with_options(entry_path, filters, QueryOptions::default())
 }
 
 pub fn build_query_response_with_options(
     entry_path: &Path,
     filters: QueryFilters,
-    strict_index: bool,
+    options: QueryOptions,
 ) -> anyhow::Result<QueryResponse> {
+    let schema_version = match options.ownership {
+        true => OWNERSHIP_SCHEMA_VERSION,
+        false => SCHEMA_VERSION,
+    };
+    let ownership = options.ownership.then(Basis::default);
     let project_root = machine_paths::canonical_machine_path(&symbol_index_root(entry_path));
-    let response = match query_symbols(entry_path, filters.clone()) {
+    let response = match query_symbols_with_options(entry_path, filters.clone(), options) {
         Ok(report) => {
-            let strict_error = if strict_index {
+            let strict_error = if options.strict_index {
                 strict_index_error("query", report.files_skipped, &report.skipped_files)
             } else {
                 None
             };
             QueryResponse {
-                schema_version: SCHEMA_VERSION,
+                schema_version,
                 command: "query",
                 ok: strict_error.is_none(),
                 project_root,
@@ -591,11 +663,12 @@ pub fn build_query_response_with_options(
                 files_indexed: report.files_indexed,
                 files_skipped: report.files_skipped,
                 skipped_files: report.skipped_files,
+                ownership,
                 error: strict_error,
             }
         }
         Err(error) => QueryResponse {
-            schema_version: SCHEMA_VERSION,
+            schema_version,
             command: "query",
             ok: false,
             project_root,
@@ -607,6 +680,7 @@ pub fn build_query_response_with_options(
             files_indexed: 0,
             files_skipped: 0,
             skipped_files: Vec::new(),
+            ownership,
             error: Some(error),
         },
     };
@@ -720,6 +794,7 @@ fn function_symbol_record(
         container,
         owner: None,
         parameters: has_only_plain_parameters(function).then(Vec::new),
+        ownership: None,
     }
 }
 
@@ -758,6 +833,7 @@ fn struct_symbol_record(
         container: None,
         owner: None,
         parameters: None,
+        ownership: None,
     }
 }
 
@@ -787,6 +863,7 @@ fn enum_symbol_record(
         container: None,
         owner: None,
         parameters: None,
+        ownership: None,
     }
 }
 
@@ -813,6 +890,7 @@ fn enum_variant_symbol_record(
         container: Some(enm.name.clone()),
         owner: Some(enm.name.clone()),
         parameters: None,
+        ownership: None,
     }
 }
 
@@ -842,6 +920,7 @@ fn trait_symbol_record(
         container: None,
         owner: None,
         parameters: None,
+        ownership: None,
     }
 }
 
@@ -1311,7 +1390,7 @@ mod tests {
 
     use super::{
         build_query_response_with_options, build_symbols_response_with_options, query_symbols,
-        validate_query_filters, QueryFilters, SymbolKind,
+        validate_query_filters, QueryFilters, QueryOptions, SymbolKind,
     };
 
     #[test]
@@ -1559,7 +1638,10 @@ fn main() -> Int { 0 }
                 has_ensures: false,
                 limit: None,
             },
-            true,
+            QueryOptions {
+                strict_index: true,
+                ownership: false,
+            },
         )
         .expect("query response");
         assert!(!query.ok);

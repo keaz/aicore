@@ -98,7 +98,7 @@ const BY_COST: [&str; 7] = [
     "release",
 ];
 
-fn cost_order(operation: &str) -> usize {
+pub fn cost_order(operation: &str) -> usize {
     let known = BY_COST.iter().position(|it| *it == operation);
     known.unwrap_or(BY_COST.len())
 }

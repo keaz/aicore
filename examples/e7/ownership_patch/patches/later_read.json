@@ -1,0 +1,9 @@
+{
+  "operations": [
+    {
+      "kind": "replace_function_body",
+      "target_function": "sell_all",
+      "new_body": "let mut now = stock;\nlet mut sold = 0;\nfor article in orders {\n    let next = sell(now, article);\n    sold += audit(now[article], next[article]);\n    now = next;\n};\nsold"
+    }
+  ]
+}

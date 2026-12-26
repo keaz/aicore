@@ -1,0 +1,926 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/context-response-1.2.schema.json",
+  "title": "AIC Context Response v1.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "phase",
+    "depth",
+    "signature",
+    "target",
+    "contracts",
+    "revision",
+    "sections",
+    "ownership"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": "1.2"
+    },
+    "phase": {
+      "const": "context"
+    },
+    "depth": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "signature": {
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/context_target"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/context_dependency"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "callers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/context_caller"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "contracts": {
+      "$ref": "#/$defs/context_contracts"
+    },
+    "related_tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "ownership": {
+      "$ref": "#/$defs/ownership"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The digest of all files that the answer depends on. Two answers with the same revision are about the same files."
+    },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "How much of each section the answer has. An answer for a cursor has only the section of the cursor.",
+      "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/page"
+        },
+        "callers": {
+          "$ref": "#/$defs/page"
+        },
+        "related_tests": {
+          "$ref": "#/$defs/page"
+        }
+      }
+    },
+    "skipped_files": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The files with errors. The answer has nothing of what they contain. An answer for a cursor does not repeat them.",
+      "items": {
+        "$ref": "#/$defs/skipped_file"
+      }
+    }
+  },
+  "$defs": {
+    "symbol_kind": {
+      "type": "string",
+      "enum": [
+        "function",
+        "struct",
+        "enum",
+        "variant",
+        "trait",
+        "impl",
+        "module",
+        "effect",
+        "type",
+        "const"
+      ]
+    },
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
+    "context_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "signature"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
+        }
+      }
+    },
+    "context_dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "signature",
+        "relation",
+        "distance"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relation": {
+          "type": "string",
+          "enum": [
+            "signature_type",
+            "call",
+            "effect"
+          ]
+        },
+        "distance": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
+        }
+      }
+    },
+    "context_caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "signature",
+        "distance"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "distance": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "context_contracts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "returned",
+        "total",
+        "complete",
+        "beyond_depth"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The entries of the section before this page."
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The entries on this page."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All entries of the section at this depth."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "No entry of the section comes after this page."
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^(dependencies|callers|related_tests)\\.[1-9][0-9]*\\.[0-9a-f]{16}\\.[0-9a-f]{16}$",
+          "description": "The value of --cursor for the next page."
+        },
+        "beyond_depth": {
+          "type": "boolean",
+          "description": "A greater depth gives more entries."
+        },
+        "excluded_modules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Modules outside of the project, such as those of std, with functions that belong to the section and are not in it."
+        }
+      },
+      "if": {
+        "properties": {
+          "complete": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "next_cursor"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "next_cursor"
+          ]
+        }
+      }
+    },
+    "skipped_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "error_count",
+        "code_count",
+        "codes",
+        "summary"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "allocate",
+        "reallocate",
+        "copy",
+        "detach",
+        "retain",
+        "release",
+        "free",
+        "check_unique",
+        "cross_thread",
+        "bookkeeping"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "function_value",
+        "contents",
+        "extern",
+        "library",
+        "runtime",
+        "host",
+        "no_instance"
+      ]
+    },
+    "promise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attribute",
+        "status"
+      ],
+      "properties": {
+        "attribute": {
+          "type": "string",
+          "enum": [
+            "no_alloc",
+            "no_copy",
+            "no_rc",
+            "no_share"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "kept",
+            "broken",
+            "not_proven",
+            "not_checked"
+          ],
+          "description": "`not_proven`: the function runs code that the compiler does not know, which is an error too. `not_checked`: the program has no code for the function, or other errors hide the answer."
+        }
+      }
+    },
+    "listed_instances": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "returned",
+        "total",
+        "complete"
+      ],
+      "description": "The function, or the first instances of a generic one.",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/instance"
+          }
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many entries are here."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many there are."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "`entries` has all of them."
+        }
+      }
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "source",
+        "scope_end",
+        "entry",
+        "async_frame",
+        "wrapper"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "column"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "origin",
+        "in_loop",
+        "operations"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "What is at the place, and its number among the equal ones of the function: `call:vec.push#1`. It does not depend on the line."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "call",
+            "operation"
+          ],
+          "description": "`call` when a function of the source runs here."
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "span": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "line",
+            "column",
+            "end_line",
+            "end_column"
+          ],
+          "properties": {
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "end_line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "end_column": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "The place is in a loop of this function."
+        },
+        "operations": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/operation"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "always",
+              "sometimes"
+            ]
+          },
+          "description": "What the place does itself, each time that it runs or only sometimes."
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The keys of the functions that run here."
+        },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What the functions in `calls` can do. It is there when `calls` is."
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        }
+      },
+      "dependencies": {
+        "calls": [
+          "reaches"
+        ],
+        "reaches": [
+          "calls"
+        ]
+      }
+    },
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "type",
+        "kept_by",
+        "reason",
+        "in_loop",
+        "at",
+        "later_use",
+        "hints"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "The value as the text report names it."
+        },
+        "type": {
+          "type": "string"
+        },
+        "kept_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "call",
+                "list",
+                "field",
+                "element",
+                "payload",
+                "variable",
+                "closure",
+                "result",
+                "dyn",
+                "branch",
+                "for_loop",
+                "operand"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "read_again",
+            "element",
+            "closure",
+            "caller",
+            "drop",
+            "scope_end"
+          ],
+          "description": "Why the value cannot be handed over."
+        },
+        "in_loop": {
+          "type": "boolean",
+          "description": "Whether the share is made on every turn of a loop."
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "later_use": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The next read of the value; only for `read_again`."
+        },
+        "site": {
+          "type": "string",
+          "description": "The key of the site with the code for the second owner. Missing when that code is in a closure of the function, or when this instance has no such code: a second owner of an `Int` costs nothing."
+        },
+        "hints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "move_later_use",
+              "only_read",
+              "build_new"
+            ]
+          },
+          "description": "What can make the second owner unnecessary."
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "possible",
+        "unknown",
+        "share_count",
+        "sites",
+        "shares",
+        "evidence"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The module, the name and the types of an instance: `list::first[Int]`."
+        },
+        "possible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What a call can do, together with all functions that it calls."
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "uniqueItems": true,
+          "description": "Why the compiler does not know all code that a call can run. When this is empty, each operation that is not in `possible` is absent."
+        },
+        "share_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The places of the function where a value gets a second owner. Each can run many times."
+        },
+        "sites": {
+          "$ref": "#/$defs/listed_sites"
+        },
+        "shares": {
+          "$ref": "#/$defs/listed_shares"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "The command for the complete report about the function, with the functions that it calls."
+        }
+      }
+    },
+    "listed_sites": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "returned",
+        "total",
+        "complete"
+      ],
+      "description": "The places in the function itself: first those in a loop, then those with the most costly work.",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/site"
+          }
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many entries are here."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many there are."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "`entries` has all of them."
+        }
+      }
+    },
+    "listed_shares": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "returned",
+        "total",
+        "complete"
+      ],
+      "description": "The values that get a second owner: first those in a loop.",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/share"
+          }
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many entries are here."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many there are."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "`entries` has all of them."
+        }
+      }
+    },
+    "ownership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_version",
+        "target",
+        "profile",
+        "status"
+      ],
+      "properties": {
+        "model_version": {
+          "type": "string",
+          "description": "The version of the cost model, as in the ownership report."
+        },
+        "target": {
+          "const": "native"
+        },
+        "profile": {
+          "const": "program",
+          "description": "The answers are for an executable, as those of `aic check`."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The `digest` of the program in the ownership report. An equal one says that the report is about the same texts."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "known",
+            "program_has_errors",
+            "no_body",
+            "not_a_function",
+            "not_checked"
+          ],
+          "description": "`known`: `instances` has the answers. `no_body`: the source has no code for the function, such as a method that a trait only declares. `not_checked`: no program with the function was compiled. Do not read another status than `known` as \"costs nothing\"."
+        },
+        "promises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/promise"
+          },
+          "description": "The attributes of the function about costs. Missing when the compiler has not read the function."
+        },
+        "instances": {
+          "$ref": "#/$defs/listed_instances"
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "known"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "promises",
+          "instances",
+          "digest"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "instances"
+          ]
+        }
+      }
+    }
+  }
+}

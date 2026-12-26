@@ -446,7 +446,7 @@ So `shares: none` does not mean that a function is free of allocations or copies
 
 ### `#[no_share]`
 
-`#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow.
+`#[no_share]` before a function or method with a body makes every share in this body an error, `E1372`. The error names what keeps the value, the later use, and the reason of the table above. Use it for a function in which a copy would be too slow. `aic diff --semantic` reports it as a breaking change when the attribute is gone.
 
 ```aic
 import std.vec;

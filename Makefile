@@ -221,6 +221,7 @@ STD_AND_CLI_TESTS := \
 	shift_tests \
 	memory_count_tests \
 	ownership_compare_tests \
+	ownership_evidence_tests \
 	ownership_report_tests \
 	work_dir_tests
 

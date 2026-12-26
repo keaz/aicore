@@ -235,6 +235,11 @@
           "type": "boolean",
           "default": false,
           "description": "Show inlay hints for static contract diagnostics"
+        },
+        "aic.hover.ownership": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show in the hover of a function what a call can cost. The language server analyzes the whole program for each hover"
         }
       }
     },

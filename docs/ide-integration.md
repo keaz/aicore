@@ -22,7 +22,7 @@ For deterministic tooling artifacts:
 Implemented LSP capabilities:
 
 - diagnostics (`textDocument/publishDiagnostics`) for the text in the editor, also when it is not saved, and for `aic.toml` and `aic.lock` of the project, which do not have to be open
-- hover (`textDocument/hover`, including `///` markdown docs with fenced `aic` examples)
+- hover (`textDocument/hover`, including `///` markdown docs with fenced `aic` examples; with the setting `aic.hover.ownership` also [what a call costs](agent-tooling/commands/aic-lsp.md#costs-in-the-hover-text))
 - go-to-definition (`textDocument/definition`), see [Go to definition](#go-to-definition)
 - formatting (`textDocument/formatting`)
 - completion (`textDocument/completion`, including `///` summary + full docs)

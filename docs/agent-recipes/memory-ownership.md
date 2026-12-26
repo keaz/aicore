@@ -667,6 +667,21 @@ fn append(lines: Vec[String], line: String) -> Int {
 fn main() -> Int { append([], "a") }
 ```
 
+### Check the Costs of a Patch
+
+A build can be green and the program slower, or a promise gone. For a function where speed matters:
+
+1. **Save.** Write the full report of the project to `before.json`, as above.
+2. **Apply** the patch in a copy of the project, or make a checkpoint first (`aic checkpoint create`). Never change `before.json` afterwards.
+3. **Check.** `aic check` and `aic test` have to pass. Do not take `#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]` away to get there.
+4. **Compare both ways.** `aic diff --semantic <old file> <new file> --fail-on-breaking` finds a promise that is gone (`cost_contracts_changed`), also when the costs are still the same. `aic diff --ownership … --fail-on-regression` finds new costs, also in functions without a promise.
+5. **Find the cause.** Take the first function that is `worse`. `aic context --for function <name> --ownership --json` has its places, the most important ones first, and `evidence` with the command for all of them.
+6. **Repair, then start again with step 3**, until both comparisons have nothing to say.
+
+Follow a hint only when the program still does the same in the same order. Moving `let before = list[i];` up is fine. Do not move a call that writes, can panic, waits for a lock or ends a value with `drop`: accept the copy, or build a new value.
+
+[`check_costs_of_patch.py`](../../examples/agent/check_costs_of_patch.py) does these steps with [a small project](../../examples/e7/ownership_patch/src/main.aic). It reads only fields, and never a text for people.
+
 ## Promise That a Function Never Allocates
 
 `#[no_alloc]` before a function is checked together with everything that it calls. Use it for a reader or a step of a loop that runs very often.

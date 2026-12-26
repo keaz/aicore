@@ -24,6 +24,7 @@ An answer has the negotiated version only when the call asks for it with `--prot
 | --- | --- |
 | `1.0` | All commands |
 | `1.1` | `aic patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed))<br>`aic context`: the answer says how much of each section it has, and gives cursors for the rest ([reference](../cli-contract.md#pages-of-aic-context)) |
+| `1.2` | `aic context` and `aic query`, only with the flag `--ownership`: what a call costs, and whether the promises of the function hold ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query)) |
 
 ## Published schemas
 
@@ -40,8 +41,8 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - Validate-call response: `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - Validate-type response: `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - Suggest response: `docs/agent-tooling/schemas/suggest-response.schema.json`
-- Context response: `docs/agent-tooling/schemas/context-response.schema.json`, version 1.1: `docs/agent-tooling/schemas/context-response-1.1.schema.json`
-- Query response: `docs/agent-tooling/schemas/query-response.schema.json`
+- Context response: `docs/agent-tooling/schemas/context-response.schema.json`, version 1.1: `docs/agent-tooling/schemas/context-response-1.1.schema.json`, version 1.2: `docs/agent-tooling/schemas/context-response-1.2.schema.json`
+- Query response: `docs/agent-tooling/schemas/query-response.schema.json`, version 1.2: `docs/agent-tooling/schemas/query-response-1.2.schema.json`
 - Symbols response: `docs/agent-tooling/schemas/symbols-response.schema.json`
 - Shared raw diagnostics array: `docs/diagnostics.schema.json`
 - Patch request schema: `docs/agent-tooling/schemas/patch-request.schema.json`, version 1.1: `docs/agent-tooling/schemas/patch-request-1.1.schema.json`
@@ -84,8 +85,12 @@ An answer has the negotiated version only when the call asks for it with `--prot
 - `docs/agent-tooling/schemas/context-response-1.1.schema.json`
   - `aic context --protocol 1.1 --json`
   - `aic context --cursor <next_cursor> --json`
+- `docs/agent-tooling/schemas/context-response-1.2.schema.json`
+  - `aic context --ownership --json`
 - `docs/agent-tooling/schemas/query-response.schema.json`
   - `aic query --json`
+- `docs/agent-tooling/schemas/query-response-1.2.schema.json`
+  - `aic query --ownership --json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
   - `aic symbols --json`
 
@@ -108,8 +113,10 @@ Positive fixtures:
 - `examples/agent/protocol_context.json`
 - `examples/agent/protocol_context_pages.json`
 - `examples/agent/protocol_context_next_page.json`
+- `examples/agent/protocol_context_ownership.json`
 - `examples/agent/protocol_query.json`
 - `examples/agent/protocol_query_partial.json`
+- `examples/agent/protocol_query_ownership.json`
 - `examples/agent/protocol_symbols.json`
 - `examples/agent/protocol_symbols_partial.json`
 - `examples/agent/protocol_path_normalization.md`
@@ -277,6 +284,7 @@ Behavior:
 - `--depth` expands transitive call and caller closure predictably; larger values may reveal additional indirect dependencies/callers
 - `--limit` truncates ranked `dependencies[]`, `callers[]`, and `related_tests[]` after deterministic ordering
 - with `--protocol 1.1`, `sections` has `returned`, `total` and `complete` for each list, and `--cursor <next_cursor>` gives the next page of one list ([reference](../cli-contract.md#pages-of-aic-context)). Version 1.0 does not say that entries are missing
+- with `--ownership`, `ownership` has the costs of the target: possible operations, the most important places with their hints, the state of promises such as `#[no_alloc]`, and the command for the rest ([reference](../cli-contract.md#costs-in-aic-context-and-aic-query))
 - invalid or ambiguous targets return stable non-zero diagnostics instead of partial JSON output
 
 ## Semantic query workflow

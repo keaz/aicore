@@ -1,5 +1,6 @@
 mod effects;
 mod modules;
+mod ownership;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -36,6 +37,8 @@ struct LspServer {
     inlay_type_hints: bool,
     inlay_effect_hints: bool,
     inlay_contract_hints: bool,
+    /// The hover of a function says what a call costs.
+    hover_ownership: bool,
 }
 
 impl Default for LspServer {
@@ -48,6 +51,7 @@ impl Default for LspServer {
             inlay_type_hints: true,
             inlay_effect_hints: true,
             inlay_contract_hints: false,
+            hover_ownership: false,
         }
     }
 }
@@ -301,9 +305,14 @@ impl LspServer {
                     .and_then(|p| p.get("rootUri"))
                     .and_then(Value::as_str)
                     .map(ToString::to_string);
+                let options = message
+                    .get("params")
+                    .and_then(|params| params.get("initializationOptions"));
+                let hover_ownership = ownership::is_asked_for(options);
+                self.hover_ownership = hover_ownership.unwrap_or(false);
 
                 if let Some(id) = id {
-                    outbound.push(json!({
+                    let mut response = json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": {
@@ -341,7 +350,13 @@ impl LspServer {
                                 "version": env!("CARGO_PKG_VERSION")
                             }
                         }
-                    }));
+                    });
+                    // Only a client that knows the option gets another answer than before.
+                    if let Some(is_on) = hover_ownership {
+                        response["result"]["capabilities"]["experimental"] =
+                            json!({ "aic": { "hover": { "ownership": is_on } } });
+                    }
+                    outbound.push(response);
                 }
             }
             "shutdown" => {
@@ -410,6 +425,12 @@ impl LspServer {
             }
             "workspace/didChangeConfiguration" => {
                 self.update_inlay_hint_settings(message);
+                let settings = message
+                    .get("params")
+                    .and_then(|params| params.get("settings"));
+                if let Some(is_on) = ownership::is_asked_for(settings) {
+                    self.hover_ownership = is_on;
+                }
             }
             "textDocument/hover" => {
                 if let Some(id) = id {
@@ -632,6 +653,9 @@ impl LspServer {
         }
         if first.kind == "function" {
             markdown.push_str(&effects::markdown(&path, first, &self.open_files()));
+        }
+        if first.kind == "function" && self.hover_ownership {
+            markdown.push_str(&ownership::markdown(&path, first, &self.open_files()));
         }
         if let Some(doc) = &first.doc_markdown {
             markdown.push_str("\n\n---\n\n");

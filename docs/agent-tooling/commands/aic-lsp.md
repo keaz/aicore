@@ -95,6 +95,14 @@ Supports configuration updates via `workspace/didChangeConfiguration`:
 - `settings.aic.inlayHints.effectAnnotations` (bool)
 - `settings.aic.inlayHints.contractAnnotations` (bool)
 
+## Costs in the hover text
+
+`aic.hover.ownership` (bool, off by default) adds what a call of the function costs, and whether its promises such as `#[no_alloc]` hold: the facts of [`aic context --ownership`](../../cli-contract.md#costs-in-aic-context-and-aic-query).
+
+- Send it in `initialize` as `initializationOptions.aic.hover.ownership`, or later as `settings.aic.hover.ownership` in `workspace/didChangeConfiguration`.
+- A server that knows the option answers `initialize` with `capabilities.experimental.aic.hover.ownership`. A client that does not send it gets the answers as before.
+- The server needs the code of the whole program for this, so such a hover takes longer.
+
 ## Troubleshooting
 
 - No diagnostics:

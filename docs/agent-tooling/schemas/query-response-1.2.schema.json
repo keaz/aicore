@@ -1,0 +1,554 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/query-response-1.2.schema.json",
+  "title": "AIC Query Response v1.2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "command",
+    "ok",
+    "project_root",
+    "total_symbols",
+    "matched_symbols",
+    "filters",
+    "symbols",
+    "files_scanned",
+    "files_indexed",
+    "files_skipped",
+    "skipped_files",
+    "ownership"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.2"
+    },
+    "command": {
+      "const": "query"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "project_root": {
+      "type": "string"
+    },
+    "total_symbols": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "matched_symbols": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "filters": {
+      "$ref": "#/$defs/query_filters"
+    },
+    "symbols": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/symbol_record"
+      }
+    },
+    "files_scanned": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "files_indexed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "files_skipped": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "skipped_files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/symbol_index_warning"
+      }
+    },
+    "error": {
+      "$ref": "#/$defs/query_error"
+    },
+    "ownership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_version",
+        "target",
+        "profile"
+      ],
+      "properties": {
+        "model_version": {
+          "type": "string",
+          "description": "The version of the cost model, as in the ownership report."
+        },
+        "target": {
+          "const": "native"
+        },
+        "profile": {
+          "const": "program",
+          "description": "The answers are for an executable, as those of `aic check`."
+        }
+      },
+      "description": "What the `ownership` of the symbols is for."
+    }
+  },
+  "$defs": {
+    "symbol_index_warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "error_count",
+        "code_count",
+        "codes",
+        "summary"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "symbol_kind": {
+      "type": "string",
+      "enum": [
+        "function",
+        "struct",
+        "enum",
+        "variant",
+        "trait",
+        "impl",
+        "module",
+        "effect",
+        "type",
+        "const"
+      ]
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "line",
+        "column",
+        "span_start",
+        "span_end"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "span_start": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "span_end": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "symbol_contracts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        }
+      }
+    },
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
+    "symbol_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "signature",
+        "module",
+        "location",
+        "effects",
+        "contracts"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "contracts": {
+          "$ref": "#/$defs/symbol_contracts"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "generics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "container": {
+          "type": "string"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
+        },
+        "ownership": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "query_filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "has_contract",
+        "has_invariant",
+        "has_requires",
+        "has_ensures"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "has_contract": {
+          "type": "boolean"
+        },
+        "has_invariant": {
+          "type": "boolean"
+        },
+        "generic_over": {
+          "type": "string"
+        },
+        "has_requires": {
+          "type": "boolean"
+        },
+        "has_ensures": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      }
+    },
+    "query_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "details"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "allocate",
+        "reallocate",
+        "copy",
+        "detach",
+        "retain",
+        "release",
+        "free",
+        "check_unique",
+        "cross_thread",
+        "bookkeeping"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "function_value",
+        "contents",
+        "extern",
+        "library",
+        "runtime",
+        "host",
+        "no_instance"
+      ]
+    },
+    "promise": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attribute",
+        "status"
+      ],
+      "properties": {
+        "attribute": {
+          "type": "string",
+          "enum": [
+            "no_alloc",
+            "no_copy",
+            "no_rc",
+            "no_share"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "kept",
+            "broken",
+            "not_proven",
+            "not_checked"
+          ],
+          "description": "`not_proven`: the function runs code that the compiler does not know, which is an error too. `not_checked`: the program has no code for the function, or other errors hide the answer."
+        }
+      }
+    },
+    "listed_instances": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entries",
+        "returned",
+        "total",
+        "complete"
+      ],
+      "description": "The function, or the first instances of a generic one.",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/instance"
+          }
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many entries are here."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many there are."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "`entries` has all of them."
+        }
+      }
+    },
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "possible",
+        "unknown",
+        "share_count"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The module, the name and the types of an instance: `list::first[Int]`."
+        },
+        "possible": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "uniqueItems": true,
+          "description": "What a call can do, together with all functions that it calls."
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          },
+          "uniqueItems": true,
+          "description": "Why the compiler does not know all code that a call can run. When this is empty, each operation that is not in `possible` is absent."
+        },
+        "share_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The places of the function where a value gets a second owner. Each can run many times."
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "known",
+            "program_has_errors",
+            "no_body",
+            "not_a_function",
+            "not_checked"
+          ],
+          "description": "`known`: `instances` has the answers. `no_body`: the source has no code for the function, such as a method that a trait only declares. `not_checked`: no program with the function was compiled. Do not read another status than `known` as \"costs nothing\"."
+        },
+        "promises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/promise"
+          },
+          "description": "The attributes of the function about costs. Missing when the compiler has not read the function."
+        },
+        "instances": {
+          "$ref": "#/$defs/listed_instances"
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "known"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "promises",
+          "instances"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "instances"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::report::one_line_from;
+pub(super) use changes::cost_order;
 use changes::{compare, Change, Kind};
 use pairs::{without_types, Match, Pair, Pairs};
 use places::Version;

@@ -275,7 +275,7 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         },
         effects: sorted(&function.effects),
         capabilities: sorted(&function.capabilities),
-        cost_contracts: cost::contracts::names(&function.attrs).collect(),
+        cost_contracts: cost::contracts::all_names(&function.attrs).collect(),
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
         changes: None,

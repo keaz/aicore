@@ -7,11 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use serde::Serialize;
+
 use crate::ast::Attribute;
 use crate::codegen::{ArtifactKind, Instance};
 use crate::diagnostics::{Diagnostic, DiagnosticSpan};
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::ownership::NO_SHARE;
 use crate::package_loader::{source_text, Sources};
 use crate::span::Span;
 use crate::type_names::{shown, written};
@@ -23,6 +26,8 @@ use super::Settings;
 
 /// A place for which the promise is not proven, and a generic function without code.
 const NOT_PROVEN: &str = "E1385";
+/// A value gets a second owner in a function with `#[no_share]`.
+const SHARED: &str = "E1372";
 /// The names of the functions of the runtime start like this.
 const RUNTIME: &str = "aic_rt_";
 /// The attribute is in a wrong place, has arguments, or is there twice.
@@ -74,6 +79,102 @@ pub const CONTRACTS: &[Contract] = &[
     },
 ];
 
+/// An attribute about costs, and whether the program keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Promise {
+    /// `no_alloc`, `no_copy`, `no_rc` or `no_share`.
+    pub attribute: &'static str,
+    pub status: PromiseStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromiseStatus {
+    Kept,
+    Broken,
+    /// The function runs code that the compiler does not know. This is an error too.
+    NotProven,
+    /// The program has no code for the function, or other errors hide the answer.
+    NotChecked,
+}
+
+impl PromiseStatus {
+    pub fn words(self) -> &'static str {
+        match self {
+            PromiseStatus::Kept => "kept",
+            PromiseStatus::Broken => "broken",
+            PromiseStatus::NotProven => "not proven",
+            PromiseStatus::NotChecked => "not checked",
+        }
+    }
+}
+
+/// The error of a promise that the program breaks, or that is not proven. Everything else
+/// about the program is right.
+pub fn is_about_promise(diagnostic: &Diagnostic) -> bool {
+    diagnostic.code == SHARED || is_about_contract(diagnostic)
+}
+
+fn is_about_contract(diagnostic: &Diagnostic) -> bool {
+    let mut codes = CONTRACTS.iter().map(|contract| contract.code);
+    diagnostic.code == NOT_PROVEN || codes.any(|code| code == diagnostic.code)
+}
+
+/// The promises of a function of `file`, with what the check of the program said about
+/// them in `diagnostics`. `has_code`: the program has code for the function.
+pub fn promises(
+    function: &ir::Function,
+    file: &str,
+    diagnostics: &[Diagnostic],
+    has_code: bool,
+) -> Vec<Promise> {
+    let errors: Vec<&Diagnostic> = diagnostics.iter().filter(|it| it.is_error()).collect();
+    let status_of = |contract: &Contract, attr: Span| {
+        let is_here = |error: &&&Diagnostic| {
+            let mut spans = error.spans.iter();
+            spans.any(|it| it.file == file && (it.start, it.end) == (attr.start, attr.end))
+        };
+        let mut codes = errors.iter().filter(is_here).map(|error| &*error.code);
+        if codes.clone().any(|code| code == contract.code) {
+            PromiseStatus::Broken
+        } else if codes.any(|code| code == NOT_PROVEN) {
+            PromiseStatus::NotProven
+        } else if !has_code || !errors.iter().all(|error| is_about_contract(error)) {
+            PromiseStatus::NotChecked
+        } else {
+            PromiseStatus::Kept
+        }
+    };
+    let contracts = contracts_of(&function.attrs);
+    let contracts = contracts.map(|(contract, attr)| Promise {
+        attribute: contract.attribute,
+        status: status_of(contract, attr.span),
+    });
+    // The check of the second owners reads the source, so it needs no code.
+    let around = function.span;
+    let is_shared = |error: &&Diagnostic| {
+        let first = error.spans.first();
+        error.code == SHARED
+            && first.is_some_and(|it| {
+                it.file == file && around.start <= it.start && it.end <= around.end
+            })
+    };
+    let mut attributes = function.attrs.iter();
+    let no_share = attributes
+        .any(|attr| attr.name == NO_SHARE)
+        .then(|| Promise {
+            attribute: NO_SHARE,
+            status: if errors.iter().any(is_shared) {
+                PromiseStatus::Broken
+            } else if errors.iter().all(|error| is_about_promise(error)) {
+                PromiseStatus::Kept
+            } else {
+                PromiseStatus::NotChecked
+            },
+        });
+    contracts.chain(no_share).collect()
+}
+
 /// Whether `operation` is work that a contract can forbid. The others go with one of
 /// these, or only read a count.
 pub fn is_judged(operation: &str) -> bool {
@@ -92,6 +193,12 @@ fn contracts_of(attrs: &[Attribute]) -> impl Iterator<Item = (&'static Contract,
 /// The names of the contracts of a function, such as `no_alloc`.
 pub fn names(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
     contracts_of(attrs).map(|(contract, _)| contract.attribute.to_string())
+}
+
+/// Also `no_share`, which promises something about the function alone.
+pub fn all_names(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
+    let no_share = attrs.iter().find(|attr| attr.name == NO_SHARE);
+    names(attrs).chain(no_share.map(|attr| attr.name.clone()))
 }
 
 /// The contracts as they are written before a signature: `#[no_alloc] `. Empty without

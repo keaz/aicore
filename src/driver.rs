@@ -2104,7 +2104,7 @@ impl BuildArtifact {
     }
 }
 
-fn resolve_native_link_options(project_root: &Path) -> anyhow::Result<LinkOptions> {
+pub(crate) fn resolve_native_link_options(project_root: &Path) -> anyhow::Result<LinkOptions> {
     let native = native_link_config(project_root)?;
     Ok(native_to_link_options(project_root, &native))
 }

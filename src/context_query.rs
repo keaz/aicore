@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::ast;
 use crate::cli_contract::CLI_JSON_PROTOCOL_DEFAULT_VERSION;
+use crate::cost::evidence::{self, Basis, Detail, Evidence, EvidenceIndex, Status};
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::effect_docs::{effects_at, EffectDoc};
 use crate::effects::KNOWN_EFFECTS;
@@ -31,6 +32,9 @@ use pages::{Cutter, Reach};
 
 /// The version whose reports have [`ContextPages`].
 const PAGED_PROTOCOL_VERSION: &str = "1.1";
+
+/// The version whose reports also have a [`ContextOwnership`].
+const OWNERSHIP_PROTOCOL_VERSION: &str = "1.2";
 
 /// How many files with errors the text output names.
 const SHOWN_SKIPPED_FILES: usize = 3;
@@ -114,8 +118,20 @@ pub struct ContextReport {
     pub contracts: ContextContracts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub related_tests: Option<Vec<String>>,
+    /// Only when the query asks for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<ContextOwnership>,
     #[serde(flatten)]
     pub pages: Option<ContextPages>,
+}
+
+/// What a call of the target costs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ContextOwnership {
+    #[serde(flatten)]
+    pub basis: Basis,
+    #[serde(flatten)]
+    pub evidence: Evidence,
 }
 
 impl ContextReport {
@@ -139,6 +155,8 @@ pub struct ContextQuery<'a> {
     /// The number of entries that a section can have.
     pub limit: Option<usize>,
     pub cursor: Option<&'a Cursor>,
+    /// The report has what a call of the target costs. This needs the code of the program.
+    pub ownership: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -156,6 +174,7 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
         depth,
         limit,
         cursor,
+        ownership,
     } = query;
     if depth == 0 {
         bail!("--depth must be greater than 0");
@@ -202,14 +221,18 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
             None => Ok(front),
         });
     let mut declared_effects = None;
+    let asked = target_symbol.kind == SymbolKind::Function;
+    let asked = (ownership && asked).then(|| target_symbol.declaration());
+    let mut evidence = EvidenceIndex::new(asked.clone(), Detail::Places, &ON_DISK);
     let mut files: BTreeSet<PathBuf> = package_files(project_root).into_iter().collect();
     match front {
-        Ok(front) => {
+        Ok(mut front) => {
             files.extend(front.module_files.values().map(PathBuf::from));
             files.insert(PathBuf::from(&front.file));
             declared_effects = declared_effects_of(&front, &target_symbol);
             modes.add(&front);
             call_graph.add_program(&front);
+            evidence.add(&mut front, entry);
         }
         // A folder of files without a program and a function of `std` have a
         // context too: the files say which functions they call.
@@ -386,6 +409,15 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
     let callers = cutter.cut(Section::Callers, callers, caller_reach)?;
     let related_tests = cutter.cut(Section::RelatedTests, related_tests, test_reach)?;
 
+    evidence.complete(&mut modes);
+    let ownership = ownership.then(|| ContextOwnership {
+        basis: Basis::default(),
+        evidence: match &asked {
+            Some(function) => evidence.take(function),
+            None => Evidence::without_answer(Status::NotAFunction),
+        },
+    });
+
     // Only the functions that the report shows need modes.
     let mut target_symbol = target_symbol;
     symbol_query::complete_parameter_modes(&mut modes, std::slice::from_mut(&mut target_symbol));
@@ -414,7 +446,10 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
     }
 
     Ok(ContextReport {
-        protocol_version: PAGED_PROTOCOL_VERSION.to_string(),
+        protocol_version: match ownership {
+            Some(_) => OWNERSHIP_PROTOCOL_VERSION.to_string(),
+            None => PAGED_PROTOCOL_VERSION.to_string(),
+        },
         phase: "context".to_string(),
         depth,
         limit,
@@ -441,6 +476,7 @@ pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport
             invariant: target_symbol.invariant.clone(),
         },
         related_tests,
+        ownership,
         pages: Some(cutter.pages),
     })
 }
@@ -475,6 +511,11 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
                 );
             }
         }
+    }
+    if let Some(ownership) = &report.ownership {
+        lines.push("costs of a call:".to_string());
+        let facts = evidence::lines(&ownership.evidence).into_iter();
+        lines.extend(facts.map(|line| format!("  {line}")));
     }
     lines.push(format!("depth: {}", report.depth));
     if let Some(limit) = report.limit {
@@ -1418,6 +1459,7 @@ mod tests {
             depth,
             limit,
             cursor: None,
+            ownership: false,
         })
     }
 
@@ -1835,6 +1877,7 @@ mod tests {
             depth,
             limit,
             cursor: Some(&cursor),
+            ownership: false,
         })
         .map_err(|error| error.to_string())
     }

@@ -1199,3 +1199,88 @@ fn lsp_knows_effect_variables() {
     drop(stdin);
     assert!(child.wait().expect("lsp exit").success());
 }
+
+/// The costs need the code of the whole program, so the hover has them only for a client
+/// that asks. The others get the same answers as before there was the option.
+#[test]
+fn lsp_hover_says_what_a_call_costs_when_the_client_asks() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("main.aic");
+    let main = "module app.main;\n\
+                import std.string;\n\
+                #[no_alloc]\n\
+                fn size(name: String) -> Int { name.len() }\n\
+                fn main() -> Int { size(\"tea\") }\n";
+    fs::write(&path, main).expect("main");
+    let mut child = Command::new(support::aic())
+        .arg("lsp")
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn lsp");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let uri = file_uri(&path);
+    let mut id = 0;
+    let mut send = |method: &str, params: Value| {
+        let mut message = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        if ["textDocument/didOpen", "workspace/didChangeConfiguration"].contains(&method) {
+            send_message(&mut stdin, &message);
+            return Value::Null;
+        }
+        id += 1;
+        message["id"] = json!(id);
+        send_message(&mut stdin, &message);
+        loop {
+            let answer = read_message(&mut stdout);
+            if answer["id"] == id {
+                return answer["result"].clone();
+            }
+        }
+    };
+    let place = json!({"textDocument": {"uri": uri}, "position": {"line": 3, "character": 4}});
+    let root = file_uri(dir.path());
+    let setting = |is_on: bool| json!({"aic": {"hover": {"ownership": is_on}}});
+
+    let params = json!({"rootUri": root, "capabilities": {}});
+    let init = send("initialize", params.clone());
+    assert_eq!(init["capabilities"]["experimental"], Value::Null);
+    let without = send("textDocument/hover", place.clone());
+    let text = |hover: &Value| {
+        hover["contents"]["value"]
+            .as_str()
+            .expect("text")
+            .to_string()
+    };
+    assert!(!text(&without).contains("Costs of a call"), "{without:#}");
+
+    let mut asking = params;
+    asking["initializationOptions"] = setting(true);
+    let init = send("initialize", asking);
+    let experimental = &init["capabilities"]["experimental"];
+    assert_eq!(*experimental, setting(true));
+    let hover = text(&send("textDocument/hover", place.clone()));
+    for line in ["app.main::size: none\n", "#[no_alloc]: kept\n"] {
+        assert!(hover.contains(line), "{hover}");
+    }
+    assert!(hover.contains("aic check "), "{hover}");
+
+    // The text in the editor counts, not the one on the disk.
+    let edited = main.replace("name.len()", "f\"{name}!\".len()");
+    let open = json!({"uri": uri, "languageId": "aic", "version": 1, "text": edited});
+    send("textDocument/didOpen", json!({"textDocument": open}));
+    let hover = text(&send("textDocument/hover", place.clone()));
+    assert!(hover.contains("#[no_alloc]: broken\n"), "{hover}");
+    assert!(hover.contains("\n  4:32 "), "{hover}");
+
+    let settings = json!({"settings": setting(false)});
+    send("workspace/didChangeConfiguration", settings);
+    let hover = send("textDocument/hover", place);
+    assert_eq!(hover, without);
+
+    send("shutdown", Value::Null);
+    drop(stdin);
+    assert!(child.wait().expect("lsp exit").success());
+}

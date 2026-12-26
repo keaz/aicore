@@ -30,8 +30,8 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
-- `docs/agent-tooling/schemas/context-response.schema.json`, and `docs/agent-tooling/schemas/context-response-1.1.schema.json` with `--protocol 1.1`
-- `docs/agent-tooling/schemas/query-response.schema.json`
+- `docs/agent-tooling/schemas/context-response.schema.json`, `docs/agent-tooling/schemas/context-response-1.1.schema.json` with `--protocol 1.1`, and `docs/agent-tooling/schemas/context-response-1.2.schema.json` with `--ownership`
+- `docs/agent-tooling/schemas/query-response.schema.json`, and `docs/agent-tooling/schemas/query-response-1.2.schema.json` with `--ownership`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
 
 Published schema of the report of `aic run --count-memory`:
@@ -725,6 +725,37 @@ Each call reads and checks the project again, so a page takes as long as the who
 The text output, without `--json`, always has the same information: `callers (1 to 1 of 3):`, the cursor, the modules that are not listed, and files with errors.
 
 [`examples/agent/all_callers.py`](../examples/agent/all_callers.py) gets all callers of a function in this way, and starts again when the project changes.
+
+### Costs in `aic context` and `aic query`
+
+With `--ownership`, the answer says what a call of a function costs. The facts are those of [the ownership report](agent-tooling/ownership-report.md):
+
+```bash
+aic context --project examples/e7/ownership_patch --for function sell_all --ownership --json
+aic query --project examples/e7/ownership_patch --kind function --ownership --json
+```
+
+The answer is in version `1.2`, and only this flag gives it. `--protocol 1.2` without the flag gives the answer of version `1.1`, so a client that does not know the field never gets it, and a call without the flag does no work for it.
+
+`aic context` has `ownership` for the target. `aic query` has it for each function, without `sites`, `shares` and `evidence`:
+
+- `model_version`, `target`, `profile`: what the answers are about, as in the report. `aic query` has these three once, at the top
+- `status`: only `known` has costs. `program_has_errors`, `no_body` (a method of a trait without a default), `not_a_function` and `not_checked` say why there are none. They never mean "costs nothing"
+- `digest`: the program that the answer is about, as in the report
+- `promises[]`: each attribute about costs (`attribute`) with its `status`:
+  - `kept`, `broken`
+  - `not_proven`: the function reaches code that the compiler does not know (`E1385`)
+  - `not_checked`: another error stopped the check, or no code uses the generic function
+- `instances`: a function, or each use of a generic function with other types. An entry has `key`, `possible`, `unknown` and `share_count` as in the report, and in `aic context` also:
+  - `sites`: the places that cost, those in a loop first, then the most expensive ones
+  - `shares`: the values that get a second owner, with `later_use` and `hints`. The [table of the hints](agent-tooling/ownership-report.md#one-function) says when a hint does not fit
+  - `evidence`: the command that gives everything about this instance, one word for each element. `digest` is equal there when the program did not change
+
+`instances`, `sites` and `shares` have at most 5 `entries`, with `returned`, `total` and `complete`. `complete: false` means that entries are missing: run `evidence`.
+
+A program whose only errors are broken promises still has its costs, so the answer shows why the promise does not hold. In all other programs with errors, only the functions of files that compile on their own have an answer. The same program gives the same bytes.
+
+The text output has the same facts under `costs of a call:`, or after `costs:` in `aic query`.
 
 ## `aic synthesize` output modes
 

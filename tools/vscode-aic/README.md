@@ -63,6 +63,7 @@ code --install-extension aic-language-tools-*.vsix
 - `aic.inlayHints.typeAnnotations` (default: `true`)
 - `aic.inlayHints.effectAnnotations` (default: `true`)
 - `aic.inlayHints.contractAnnotations` (default: `false`)
+- `aic.hover.ownership` (default: `false`): the hover of a function also says what a call can cost, and whether the program keeps promises such as `#[no_alloc]`. The server analyzes the whole program for each hover
 
 Changes to `aic.server.path`, `aic.server.args`, and `aic.trace.server` automatically restart the language server.
 

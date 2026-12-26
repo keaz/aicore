@@ -8,6 +8,7 @@ use super::events::Origin;
 use super::llvm::Place;
 use crate::driver::FrontendOutput;
 use crate::ir;
+use crate::package_loader::{source_text, Sources};
 use crate::parser::is_destructured_temporary;
 use crate::span::Span;
 use crate::type_names::written;
@@ -28,8 +29,8 @@ pub struct Lines {
 }
 
 impl Lines {
-    pub fn read(file: &str) -> Self {
-        let text = std::fs::read_to_string(file).unwrap_or_default();
+    pub fn read(file: &str, sources: &Sources) -> Self {
+        let text = source_text(sources, file).unwrap_or_default();
         let breaks = text.match_indices('\n').map(|(at, _)| at + 1);
         Self {
             starts: std::iter::once(0).chain(breaks).collect(),
@@ -82,17 +83,11 @@ pub struct FilePlaces {
 }
 
 impl Places {
-    /// Reads the files for which `is_used` is true.
-    pub fn read(front: &FrontendOutput, is_used: impl Fn(&str) -> bool) -> Self {
+    pub fn read(front: &FrontendOutput, sources: &Sources) -> Self {
         let mut items: BTreeMap<String, Vec<ir::Item>> = BTreeMap::new();
         for (at, item) in front.ir.items.iter().enumerate() {
-            let file = front.file_of_item(at);
-            if is_used(file) {
-                items
-                    .entry(file.to_string())
-                    .or_default()
-                    .push(item.clone());
-            }
+            let file = front.file_of_item(at).to_string();
+            items.entry(file).or_default().push(item.clone());
         }
         let empty = ir::Program {
             items: Vec::new(),
@@ -103,7 +98,7 @@ impl Places {
                 items,
                 ..empty.clone()
             };
-            let places = FilePlaces::new(Lines::read(&file), program);
+            let places = FilePlaces::new(Lines::read(&file, sources), program);
             (file, places)
         });
         Self {

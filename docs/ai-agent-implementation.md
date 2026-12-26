@@ -665,8 +665,8 @@ Diagnostics:
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
-- `docs/agent-tooling/schemas/context-response.schema.json`, `docs/agent-tooling/schemas/context-response-1.1.schema.json`
-- `docs/agent-tooling/schemas/query-response.schema.json`
+- `docs/agent-tooling/schemas/context-response.schema.json`, `docs/agent-tooling/schemas/context-response-1.1.schema.json`, `docs/agent-tooling/schemas/context-response-1.2.schema.json`
+- `docs/agent-tooling/schemas/query-response.schema.json`, `docs/agent-tooling/schemas/query-response-1.2.schema.json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
 - Protocol guide:
   - `docs/agent-tooling/protocol-v1.md`
@@ -682,6 +682,7 @@ Diagnostics:
 - `examples/agent/protocol_patch.json`, `protocol_patch_receipt.json`, `protocol_patch_stale.json`
 - `examples/agent/protocol_validate_call.json`
 - `examples/agent/protocol_query.json`
+- `examples/agent/protocol_query_ownership.json`
 - `examples/agent/protocol_symbols.json`
 - `examples/agent/protocol_validate_type.json`
 - `examples/agent/protocol_suggest.json`
@@ -1510,6 +1511,7 @@ The operations that a program costs, their places and the answers "absent", "pos
   - *Which text.* The places come from the debug information. `emit_llvm_of_sources` makes it for the text in the editor, which the file does not have yet.
 - **`src/cost/report.rs`** builds the report for `aic check --report-ownership`, and [its guide](agent-tooling/ownership-report.md) explains the fields. `names.rs` finds the function of the source for each function of the generated code, by the symbol in `CodegenOutput::instances`. The functions for the invariants and the closures have no symbol of the source: the names in the debug information find them. `sites.rs` puts the events at one place together, and `places.rs` names the place after the expression there. The keys of functions and sites must not depend on a line or on a folder: `tests/ownership_report_tests.rs` compares reports of moved lines and of two folders. After a change of the fields, change `docs/agent-tooling/schemas/ownership-report.schema.json` and `SCHEMA_VERSION`; after one of the operations, the reasons or their meaning, `MODEL_VERSION`.
 - **`src/cost/compare.rs`** compares two saved reports for `aic diff --ownership`, and [its guide](agent-tooling/commands/aic-diff.md#compare-two-ownership-reports) explains the answer. It never reads a program. `read.rs` reads a report and refuses what does not fit: a new field that the comparison needs has to make an old report `not_a_report` or raise the first number, and never count as "nothing". `pairs.rs` matches the functions, from the surest rule to a guess (`is_guess`), which is never `worse`. `places.rs` compares the places by their work, with the code of the functions that only one report has in the place of the call. `changes.rs` has the kinds of changes, in the order of importance. `is_judged` in `contracts.rs` decides which operations count: those that a promise can forbid. `loses_more_than`, `costs_more_than` and `pair_shares` in `src/ownership/` also belong to `aic diff --semantic`. After a change of the output, change `docs/agent-tooling/schemas/ownership-diff.schema.json`, whose rules for each kind the tests check, and `SCHEMA_VERSION` in `compare.rs`.
+- **`src/cost/evidence.rs`** gives the costs of one declaration to `aic context --ownership`, `aic query --ownership` and the hover text. It chooses from the report and has no facts of its own: a new field of the report does not appear there by itself. `EvidenceIndex` finds a declaration by its file and position (`Declaration`), and `SHOWN` is the largest number of entries. `contracts::promises` reads the states of the promises from the diagnostics of the same check. A new field raises the version of the protocol (`OWNERSHIP_PROTOCOL_VERSION`), and answers without the flag must stay equal to the last byte. Tests: `tests/ownership_evidence_tests.rs`.
 - **`Sites`** (`tests/cost_model/trace.rs`) has the expressions, statements and blocks of the program. An operation at a place without one of them is an error.
 
 `tests/cost_contracts_tests.rs` tests the promises. `tests/cost_calls_tests.rs` tests the costs over calls. It also checks the comments "Asks for memory" in `examples/core/costs_of_calls/`.

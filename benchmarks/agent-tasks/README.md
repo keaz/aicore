@@ -98,7 +98,7 @@ This protects the list of tasks, the tasks, the compiler and the library. It doe
 
 ## Results
 
-On 2026-12-24 the model Sonnet 5.6 worked on all 27 tasks, one agent for each task, with the guide and the compiler only. All 27 answers were right, and 26 of them had no version that did not compile. The two versions of `from-rust` with errors (`E1001`, `E0001`) had extra lines that the agent had added to `main` for a test of its own. No answer had a mistake against the memory rules. A task took 20 to 160 seconds and about 100,000 tokens, nearly all of them for what the agent reads before it starts. The tasks `ask-the-stock` and `cache-for-caller` came later, on 2026-12-25, and no agent has worked on them yet.
+On 2026-12-24 the model Sonnet 5.6 worked on all 27 tasks, one agent for each task, with the guide and the compiler only. All 27 answers were right, and 26 of them had no version that did not compile. The two versions of `from-rust` with errors (`E1001`, `E0001`) had extra lines that the agent had added to `main` for a test of its own. No answer had a mistake against the memory rules. A task took 20 to 160 seconds and about 100,000 tokens, nearly all of them for what the agent reads before it starts. The tasks `ask-the-stock` and `cache-for-caller` came on 2026-12-25 and `keep-promise` on 2026-12-26, and no agent has worked on them yet.
 
 Each agent also wrote what it had missed. What two or more agents named was corrected:
 
@@ -134,6 +134,7 @@ Each agent also wrote what it had missed. What two or more agents named was corr
 | `early-return` | A file closes on every way out |
 | `shared-vector`, `undo-moves` | A change of a vector does not change its copies |
 | `no-share` | The last use hands a value over |
+| `keep-promise` | A promise about costs stays, and the function does its work without new memory |
 | `tree-remove` | Trees with `Box` |
 | `generic-stack` | A generic function that works for a type with one owner |
 | `channel-end` | A channel ends with its last sender |

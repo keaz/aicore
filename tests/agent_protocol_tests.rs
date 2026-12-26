@@ -145,12 +145,20 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_context.json",
         ),
         (
+            "docs/agent-tooling/schemas/context-response-1.2.schema.json",
+            "examples/agent/protocol_context_ownership.json",
+        ),
+        (
             "docs/agent-tooling/schemas/query-response.schema.json",
             "examples/agent/protocol_query.json",
         ),
         (
             "docs/agent-tooling/schemas/query-response.schema.json",
             "examples/agent/protocol_query_partial.json",
+        ),
+        (
+            "docs/agent-tooling/schemas/query-response-1.2.schema.json",
+            "examples/agent/protocol_query_ownership.json",
         ),
         (
             "docs/agent-tooling/schemas/symbols-response.schema.json",
@@ -300,7 +308,7 @@ fn contract_negotiation_selects_compatible_version() {
 
     let contract: Value = serde_json::from_slice(&out.stdout).expect("contract json");
     assert_eq!(contract["protocol"]["compatible"], true);
-    assert_eq!(contract["protocol"]["selected_version"], "1.1");
+    assert_eq!(contract["protocol"]["selected_version"], "1.2");
     for phase in ["context", "patch"] {
         let newer = &contract["schemas"][phase]["newer_versions"]["1.1"];
         assert!(repo_root().join(newer.as_str().expect("a path")).exists());

@@ -9,7 +9,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 1. Need parse/type/effect feedback: use `aic check --json`.
 2. Need fast hallucination-prevention checks before drafting a call/type: use `aic validate-call`, `aic validate-type`, or `aic suggest --partial`.
 3. Need deterministic edits from diagnostics: use `aic diag apply-fixes --dry-run --json`.
-4. Need focused transitive context around a symbol: use `aic context --for function <name> --depth <n> --limit <n> --protocol 1.1 --json`. Before you change a function, look at `sections.callers`: `complete` is `false` when callers are missing, and `--cursor <next_cursor>` gives the next ones.
+4. Need focused transitive context around a symbol: use `aic context --for function <name> --depth <n> --limit <n> --protocol 1.1 --json`. Before you change a function, look at `sections.callers`: `complete` is `false` when callers are missing, and `--cursor <next_cursor>` gives the next ones. Need to know what a call of the function costs, or why a promise such as `#[no_alloc]` does not hold: add `--ownership`.
 5. Need a spec-first implementation preview: use `aic synthesize --from spec <name> --project . --json`.
 6. Need deterministic harness fixtures from contracts/types/effects: use `aic testgen --strategy <strategy> --for <selector> --project . --json`.
 7. Need a reversible workspace snapshot before or after edits: use `aic checkpoint create --project . --json`, then `aic checkpoint diff`/`restore`.
@@ -17,7 +17,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `aic fmt` and `aic ir --emit json`.
 11. Need executable artifact: use `aic build` (or `aic run` for compile+execute).
-12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`. Need to know whether a change makes a function copy or allocate more: save two reports, and use `aic diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)).
+12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`. Need to know whether a change makes a function copy or allocate more: save two reports, and use `aic diff --ownership` (see [the guide](commands/aic-diff.md#compare-two-ownership-reports)). A patch to a function where speed matters needs both, see [the steps](../agent-recipes/memory-ownership.md#check-the-costs-of-a-patch).
 13. Need interactive editor integration: use `aic lsp`.
 
 ## Decision matrix for autonomous loops
@@ -55,7 +55,7 @@ These are the command outputs automation should parse directly:
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |
 | `aic suggest --partial` | Ranked symbol candidate JSON (`candidate_count`, `candidates[]`) |
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
-| `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`) |
+| `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`; with `--ownership` also `ownership`) |
 | `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`); failures report original spec-file spans and remediation hints on stderr |
 | `aic run --count-memory` | A file with `counts` and `counts_while_unwinding` of the run ([schema](schemas/memory-counts.schema.json), [meaning](../reference/memory-counts.md)). The output of the program stays as it is |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
@@ -104,8 +104,8 @@ Reasoning metadata notes:
 | `aic validate-call <target> --arg <type> ... [--project <path>] [--offline]` | Fast-path callable existence and argument compatibility check | JSON validation report |
 | `aic validate-type <type_expr> [--project <path>] [--offline]` | Fast-path type-expression parsing and symbol visibility check | JSON validation report |
 | `aic suggest --partial <text> [--project <path>] [--limit <n>]` | Ranked symbol suggestion for partial/hallucinated names | JSON candidate report |
-| `aic context --for ... [--depth N] [--limit N] [--cursor C] [--protocol V] [--json]` | Focused transitive symbol context window | Text/JSON context report |
-| `aic query [--kind ... --name ... --module ... --strict-index]` | Semantic symbol retrieval by kind/name/module/effects/contracts/generics with partial-index visibility (`files_scanned/indexed/skipped`, `skipped_files[]`) | Text/JSON query envelope |
+| `aic context --for ... [--depth N] [--limit N] [--cursor C] [--protocol V] [--ownership] [--json]` | Focused transitive symbol context window | Text/JSON context report |
+| `aic query [--kind ... --name ... --module ... --strict-index --ownership]` | Semantic symbol retrieval by kind/name/module/effects/contracts/generics with partial-index visibility (`files_scanned/indexed/skipped`, `skipped_files[]`) | Text/JSON query envelope |
 | `aic symbols [--format text|json] [--strict-index]` | Full workspace symbol export with contract-aware records and partial-index warnings | Text/JSON symbols envelope |
 | `aic scaffold struct|enum|fn|match|test ...` | Generate compile-clean boilerplate templates for the selected target | Text/JSON scaffold payload |
 | `aic synthesize --from spec <name> [--emit-dir <dir>] [--json]` | Spec-first function, and tests that check the function of the project against the spec | Text/JSON artifact bundle |

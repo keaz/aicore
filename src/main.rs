@@ -27,6 +27,7 @@ use aicore::codegen::{
 };
 use aicore::context_query;
 use aicore::cost::compare::{self, Comparison};
+use aicore::cost::evidence;
 use aicore::cost::report as ownership_report;
 use aicore::cost::{Profile, Settings};
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
@@ -49,7 +50,7 @@ use aicore::metrics::{self, MetricsThresholdOverrides};
 use aicore::migration::{run_migration, write_report as write_migration_report};
 use aicore::ownership::{render_share_report, ShareEntry};
 use aicore::package_check::check_package;
-use aicore::package_loader::check_input;
+use aicore::package_loader::{check_input, ON_DISK};
 use aicore::package_registry::{
     install_with_options as pkg_install_with_options,
     publish_with_options as pkg_publish_with_options,
@@ -239,6 +240,10 @@ enum Command {
         /// The version of the JSON answer. From 1.1 on, it says how much of each section it has.
         #[arg(long, value_name = "VERSION", default_value = "1.0", value_parser = parse_protocol_flag)]
         protocol: &'static str,
+        /// Also says what a call of the function can cost, and whether the program keeps the
+        /// promises of its attributes. The JSON answer then has version 1.2.
+        #[arg(long)]
+        ownership: bool,
         #[arg(long)]
         json: bool,
     },
@@ -267,6 +272,10 @@ enum Command {
         limit: Option<usize>,
         #[arg(long)]
         strict_index: bool,
+        /// Also says for each function what a call can cost, and whether the program keeps the
+        /// promises of its attributes. The JSON answer then has version 1.2.
+        #[arg(long)]
+        ownership: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1493,6 +1502,9 @@ fn print_symbol_list(symbols: &[symbol_query::SymbolRecord]) {
         if let Some(invariant) = &symbol.invariant {
             println!("  invariant: {invariant}");
         }
+        for line in symbol.ownership.iter().flat_map(evidence::lines) {
+            println!("  costs: {line}");
+        }
     }
 }
 
@@ -1587,7 +1599,9 @@ fn run_cli() -> anyhow::Result<i32> {
                     None | Some(ReportProfile::Program) => Profile::Program,
                     Some(ReportProfile::Library) => Profile::Library,
                 },
+                declared_at: None,
                 root: &root,
+                sources: &ON_DISK,
             });
             let options = CheckOptions {
                 offline,
@@ -1795,6 +1809,7 @@ fn run_cli() -> anyhow::Result<i32> {
             cursor,
             project,
             protocol,
+            ownership,
             json,
         } => {
             let query = context_query::ContextQuery {
@@ -1803,6 +1818,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 depth,
                 limit,
                 cursor: cursor.as_ref(),
+                ownership,
             };
             let report = match context_query::build_context_report(query) {
                 Ok(report) => report,
@@ -1812,8 +1828,9 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
             };
             if json {
-                // Only a client that knows the pages has a cursor.
-                let has_pages = protocol != CLI_JSON_PROTOCOL_DEFAULT_VERSION || cursor.is_some();
+                // Only a client that knows the pages has a cursor or asks for the ownership.
+                let has_pages =
+                    protocol != CLI_JSON_PROTOCOL_DEFAULT_VERSION || cursor.is_some() || ownership;
                 let report = match has_pages {
                     true => report,
                     false => report.without_pages(),
@@ -1837,6 +1854,7 @@ fn run_cli() -> anyhow::Result<i32> {
             has_ensures,
             limit,
             strict_index,
+            ownership,
             json,
         } => {
             let filters = symbol_query::QueryFilters {
@@ -1851,12 +1869,13 @@ fn run_cli() -> anyhow::Result<i32> {
                 has_ensures,
                 limit,
             };
+            let options = symbol_query::QueryOptions {
+                strict_index,
+                ownership,
+            };
             if json {
-                let response = symbol_query::build_query_response_with_options(
-                    &project,
-                    filters,
-                    strict_index,
-                )?;
+                let response =
+                    symbol_query::build_query_response_with_options(&project, filters, options)?;
                 println!("{}", serde_json::to_string_pretty(&response)?);
                 if response.ok {
                     EXIT_OK
@@ -1874,17 +1893,18 @@ fn run_cli() -> anyhow::Result<i32> {
                         .unwrap_or(EXIT_DIAGNOSTIC_ERROR)
                 }
             } else {
-                let report = match symbol_query::query_symbols(&project, filters) {
-                    Ok(report) => report,
-                    Err(err) => {
-                        eprintln!("{err}");
-                        return Ok(if err.is_usage_error() {
-                            EXIT_USAGE_ERROR
-                        } else {
-                            EXIT_DIAGNOSTIC_ERROR
-                        });
-                    }
-                };
+                let report =
+                    match symbol_query::query_symbols_with_options(&project, filters, options) {
+                        Ok(report) => report,
+                        Err(err) => {
+                            eprintln!("{err}");
+                            return Ok(if err.is_usage_error() {
+                                EXIT_USAGE_ERROR
+                            } else {
+                                EXIT_DIAGNOSTIC_ERROR
+                            });
+                        }
+                    };
                 if strict_index && report.files_skipped > 0 {
                     eprintln!(
                         "query: strict index mode failed because {} file(s) were skipped",

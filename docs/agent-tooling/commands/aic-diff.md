@@ -54,7 +54,7 @@ Common `changes[].kind` values:
 - `parameter_mode_changed`: the function takes a parameter that it borrowed before
 - `share_added`: a value gets a second owner in the function, and did not before
 - `effects_changed`, `capabilities_changed`
-- `cost_contracts_changed`: a promise about costs, such as `#[no_alloc]`, is new or gone
+- `cost_contracts_changed`: a promise about costs (`#[no_share]`, `#[no_alloc]`, `#[no_copy]` or `#[no_rc]`) is new or gone
 - `requires_changed`
 - `ensures_changed`
 - `default_changed`: a method of a trait has a default body now, or no more
@@ -132,7 +132,7 @@ Contract-classification detail values:
 - `effects_changed`, `capabilities_changed`:
   - an added effect or capability is breaking, because the callers need it too
   - a removed one is non-breaking
-- `cost_contracts_changed`: breaking when `detail.removed` has a promise, because a caller with the same promise relies on it; non-breaking for a new one
+- `cost_contracts_changed`: breaking when `detail.removed` has a promise, because a caller with the same promise relies on it, and because the function can get slower now without an error; non-breaking for a new one. `aic diff --ownership` does not see this change: the costs can be the same
 - `requires_changed`:
   - adding/changing preconditions is breaking
   - removing preconditions is non-breaking
