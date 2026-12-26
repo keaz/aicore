@@ -1,298 +1,157 @@
-/// The `std.crypto` module provides standard-library `crypto` APIs.
+/// Checksums, keys from passwords, signatures with a shared key, and the texts `hex` and `base64`
+/// for bytes.
+///
+/// For a token or a key that nobody can guess, use `rand.secure_bytes`. To store a password, use
+/// `pbkdf2_sha256` with a salt of its own for each password, and never `sha256` or `md5`. To
+/// compare a secret, use `secure_eq`.
 ///
 /// ## Example
 /// ```aic
-/// import std.crypto;
+/// import std.bytes;
+/// let message = bytes.from_string("pay 5");
+/// let key = bytes.from_string("a shared key");
+/// let signature = crypto.hmac_sha256_raw(key, message);
+/// assert(crypto.secure_eq(signature, crypto.hmac_sha256_raw(key, message)));
 /// ```
 module std.crypto;
 
 import std.bytes;
 import std.result;
 
-/// `CryptoError` is a `enum` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Use `CryptoError` through `std.crypto` APIs.
-/// ```
+/// Why a function of this module failed.
 enum CryptoError {
-    /// `InvalidInput` enum variant.
+    /// A text that is no `hex` or `base64`, or a number that is not allowed.
     InvalidInput,
-    /// `UnsupportedAlgorithm` enum variant.
+    /// The runtime does not have the algorithm. The functions of this version never return it.
     UnsupportedAlgorithm,
-    /// `Internal` enum variant.
+    /// The runtime could not make the result, for example without enough memory.
     Internal,
 }
 
-/// `aic_crypto_md5_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_md5_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `md5` and `md5_bytes`.
 intrinsic fn aic_crypto_md5_intrinsic(data: String) -> String;
-/// `aic_crypto_sha256_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_sha256_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `sha256`.
 intrinsic fn aic_crypto_sha256_intrinsic(data: String) -> String;
-/// `aic_crypto_sha256_raw_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_sha256_raw_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `sha256_raw`.
 intrinsic fn aic_crypto_sha256_raw_intrinsic(data: String) -> String;
-/// `aic_crypto_hmac_sha256_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_hmac_sha256_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `hmac_sha256`.
 intrinsic fn aic_crypto_hmac_sha256_intrinsic(key: String, message: String) -> String;
-/// `aic_crypto_hmac_sha256_raw_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_hmac_sha256_raw_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `hmac_sha256_raw`.
 intrinsic fn aic_crypto_hmac_sha256_raw_intrinsic(key: String, message: String) -> String;
-/// `aic_crypto_pbkdf2_sha256_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_pbkdf2_sha256_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `pbkdf2_sha256`.
 intrinsic fn aic_crypto_pbkdf2_sha256_intrinsic(password: String, salt: String, iterations: Int, key_length: Int) -> Result[String, CryptoError];
-/// `aic_crypto_hex_encode_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_hex_encode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `hex_encode`.
 intrinsic fn aic_crypto_hex_encode_intrinsic(data: String) -> String;
-/// `aic_crypto_hex_decode_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_hex_decode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `hex_decode`.
 intrinsic fn aic_crypto_hex_decode_intrinsic(hex: String) -> Result[String, CryptoError];
-/// `aic_crypto_base64_encode_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_base64_encode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `base64_encode`.
 intrinsic fn aic_crypto_base64_encode_intrinsic(data: String) -> String;
-/// `aic_crypto_base64_decode_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_base64_decode_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `base64_decode`.
 intrinsic fn aic_crypto_base64_decode_intrinsic(b64: String) -> Result[String, CryptoError];
-/// `aic_crypto_random_bytes_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_random_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `random_bytes`.
 intrinsic fn aic_crypto_random_bytes_intrinsic(count: Int) -> String effects { rand };
-/// `aic_crypto_secure_eq_intrinsic` in `std.crypto`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.crypto` and call `aic_crypto_secure_eq_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `secure_eq`.
 intrinsic fn aic_crypto_secure_eq_intrinsic(a: String, b: String) -> Bool;
 
-/// `md5` in `std.crypto`.
+/// The MD5 checksum of the text, as 32 hexadecimal digits. Anybody can make two texts with the same
+/// one. Use it only where an old format asks for it, and `sha256` for everything else.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `md5` with module-specific arguments.
+/// assert_eq(crypto.md5("hello"), "5d41402abc4b2a76b9719d911017c592");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn md5(data: String) -> String {
     aic_crypto_md5_intrinsic(data)
 }
 
-/// `md5_bytes` in `std.crypto`.
+/// The MD5 checksum of the bytes, as 32 hexadecimal digits. See `md5` for its limits.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `md5_bytes` with module-specific arguments.
+/// import std.bytes;
+/// assert_eq(crypto.md5_bytes(bytes.from_string("hello")), "5d41402abc4b2a76b9719d911017c592");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn md5_bytes(data: Bytes) -> String {
     aic_crypto_md5_intrinsic(data.data)
 }
 
-/// `sha256` in `std.crypto`.
+/// The SHA-256 checksum of the text, as 64 hexadecimal digits. Use it to see whether data changed.
+/// It says nothing about who made them: see `hmac_sha256`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `sha256` with module-specific arguments.
+/// assert_eq(
+///     crypto.sha256("hello"),
+///     "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+/// );
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn sha256(data: String) -> String {
     aic_crypto_sha256_intrinsic(data)
 }
 
-/// `sha256_raw` in `std.crypto`.
+/// The SHA-256 checksum of the text, as 32 bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `sha256_raw` with module-specific arguments.
+/// import std.bytes;
+/// let sum = crypto.sha256_raw("hello");
+/// assert_eq(bytes.byte_len(sum), 32);
+/// assert_eq(crypto.hex_encode(sum), crypto.sha256("hello"));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn sha256_raw(data: String) -> Bytes {
     Bytes {
         data: aic_crypto_sha256_raw_intrinsic(data),
     }
 }
 
-/// `hmac_sha256` in `std.crypto`.
+/// A signature of `message` that only somebody with `key` can make, as 64 hexadecimal digits (HMAC
+/// with SHA-256). Compare two signatures with `secure_eq`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `hmac_sha256` with module-specific arguments.
+/// assert_eq(
+///     crypto.hmac_sha256("key", "The quick brown fox jumps over the lazy dog"),
+///     "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+/// );
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn hmac_sha256(key: String, message: String) -> String {
     aic_crypto_hmac_sha256_intrinsic(key, message)
 }
 
-/// `hmac_sha256_raw` in `std.crypto`.
+/// The same signature as `hmac_sha256`, as 32 bytes, and for a key and a message of any bytes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `hmac_sha256_raw` with module-specific arguments.
+/// import std.bytes;
+/// let key = bytes.from_string("key");
+/// let signature = crypto.hmac_sha256_raw(key, bytes.from_string("pay 5"));
+/// assert(crypto.secure_eq(signature, crypto.hmac_sha256_raw(key, bytes.from_string("pay 5"))));
+/// assert(!crypto.secure_eq(signature, crypto.hmac_sha256_raw(key, bytes.from_string("pay 500"))));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn hmac_sha256_raw(key: Bytes, message: Bytes) -> Bytes {
     Bytes {
         data: aic_crypto_hmac_sha256_raw_intrinsic(key.data, message.data),
     }
 }
 
-/// `pbkdf2_sha256` in `std.crypto`.
+/// A key of `key_length` bytes from a password (PBKDF2 with HMAC-SHA-256). The same arguments give
+/// the same key, so a program can store the salt, the number and the key, and check a password
+/// later.
+///
+/// `salt` is 16 random bytes or more, others for each password. `iterations` makes each try slow,
+/// for the program and for somebody who guesses: a server should take some hundred thousand.
+/// `InvalidInput` when `iterations` or `key_length` is 0 or less, and for a key that is too long.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `pbkdf2_sha256` with module-specific arguments.
+/// import std.bytes;
+/// let salt = bytes.from_string("salt");
+/// let Ok(key) = crypto.pbkdf2_sha256("password", salt, 2, 32) else { panic("no key") };
+/// assert_eq(
+///     crypto.hex_encode(key),
+///     "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+/// );
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int) -> Result[Bytes, CryptoError] {
     let raw = aic_crypto_pbkdf2_sha256_intrinsic(password, salt.data, iterations, key_length);
     match raw {
@@ -301,34 +160,27 @@ fn pbkdf2_sha256(password: String, salt: Bytes, iterations: Int, key_length: Int
     }
 }
 
-/// `hex_encode` in `std.crypto`.
+/// The bytes as hexadecimal digits, two for each byte, with small letters.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `hex_encode` with module-specific arguments.
+/// import std.bytes;
+/// assert_eq(crypto.hex_encode(bytes.from_string("tea")), "746561");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn hex_encode(data: Bytes) -> String {
     aic_crypto_hex_encode_intrinsic(data.data)
 }
 
-/// `hex_decode` in `std.crypto`.
+/// The bytes of a text with hexadecimal digits. Small and large letters are both right.
+/// `InvalidInput` for an odd number of digits and for any other character, also a space.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `hex_decode` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(data) = crypto.hex_decode("746561") else { panic("no hex") };
+/// assert_eq(bytes.to_string_lossy(data), "tea");
+/// assert(crypto.hex_decode("74 65").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn hex_decode(hex: String) -> Result[Bytes, CryptoError] {
     let raw = aic_crypto_hex_decode_intrinsic(hex);
     match raw {
@@ -337,34 +189,28 @@ fn hex_decode(hex: String) -> Result[Bytes, CryptoError] {
     }
 }
 
-/// `base64_encode` in `std.crypto`.
+/// The bytes as base64, with `+` and `/`, and `=` at the end when needed. There are no line ends in
+/// it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `base64_encode` with module-specific arguments.
+/// import std.bytes;
+/// assert_eq(crypto.base64_encode(bytes.from_string("teas")), "dGVhcw==");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn base64_encode(data: Bytes) -> String {
     aic_crypto_base64_encode_intrinsic(data.data)
 }
 
-/// `base64_decode` in `std.crypto`.
+/// The bytes of a base64 text with `+`, `/` and the `=` at the end. `InvalidInput` without these
+/// `=`, with a space or a line end, and for the form with `-` and `_` that URLs use.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `base64_decode` with module-specific arguments.
+/// import std.bytes;
+/// let Ok(data) = crypto.base64_decode("dGVhcw==") else { panic("no base64") };
+/// assert_eq(bytes.to_string_lossy(data), "teas");
+/// assert(crypto.base64_decode("dGVhcw").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn base64_decode(b64: String) -> Result[Bytes, CryptoError] {
     let raw = aic_crypto_base64_decode_intrinsic(b64);
     match raw {
@@ -373,36 +219,31 @@ fn base64_decode(b64: String) -> Result[Bytes, CryptoError] {
     }
 }
 
-/// `random_bytes` in `std.crypto`.
+/// `count` random bytes from the operating system. The result is empty when `count` is 0 or less,
+/// and also when the system has no random values. So for a key or a token use `rand.secure_bytes`,
+/// which returns an error then.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `random_bytes` with module-specific arguments.
+/// import std.bytes;
+/// assert_eq(bytes.byte_len(crypto.random_bytes(16)), 16);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn random_bytes(count: Int) -> Bytes effects { rand } capabilities { rand } {
     Bytes {
         data: aic_crypto_random_bytes_intrinsic(count),
     }
 }
 
-/// `secure_eq` in `std.crypto`.
+/// Whether both have the same bytes. The time does not depend on the place of the first difference,
+/// so nobody can find a secret byte by byte with many tries. The length is not secret.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.crypto` and call `secure_eq` with module-specific arguments.
+/// import std.bytes;
+/// let expected = bytes.from_string("s3cret");
+/// assert(crypto.secure_eq(expected, bytes.from_string("s3cret")));
+/// assert(!crypto.secure_eq(expected, bytes.from_string("s3cres")));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn secure_eq(a: Bytes, b: Bytes) -> Bool {
     aic_crypto_secure_eq_intrinsic(a.data, b.data)
 }

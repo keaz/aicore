@@ -155,7 +155,7 @@ fn read_docs(source: &str, traits: &BTreeSet<String>) -> ModuleDocs {
         };
         if let Some(item) = item {
             match example_in(&comment) {
-                Some((setting, body)) if !body.is_empty() => docs.examples.push(Example {
+                Some((setting, body)) if !body.is_empty() || !setting.declarations.is_empty() => docs.examples.push(Example {
                     item,
                     setting,
                     body,
@@ -277,9 +277,11 @@ macro_rules! finished_modules {
 
 finished_modules! {
     r#box
+    buffer
     bytes
     char
     concurrent
+    crypto
     deque
     env
     fs
@@ -292,6 +294,7 @@ finished_modules! {
     option
     panic
     path
+    proc
     rand
     range
     regex
@@ -300,6 +303,7 @@ finished_modules! {
     signal
     string
     time
+    tls
     vec
 }
 

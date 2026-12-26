@@ -53,7 +53,7 @@ The command refuses a larger number. A module that is not in the file, and each 
 ## Comments in std
 
 - The first sentences say what the result is. Then name the edge cases that a caller can meet: an empty value, an index out of range, a missing file, a number that does not fit, and which error or value comes then.
-- `## Example` has statements that check the result with `assert_eq` or `assert`. Leave out the import of the module itself, of `std.io` and of `std.testing`, and begin with each other import. A `fn`, `struct`, `enum`, `trait` or `impl` in it stands outside of the statements, as in a program.
+- `## Example` has statements that check the result with `assert_eq` or `assert`. When a function needs something from outside, such as a server with a certificate, a `fn` that uses it is enough: the test compiles it. Leave out the import of the module itself, of `std.io` and of `std.testing`, and begin with each other import. A `fn`, `struct`, `enum`, `trait` or `impl` in it stands outside of the statements, as in a program.
 - Do not repeat what the signature shows, such as the effects.
 - An `intrinsic fn` needs one line, for example "The runtime part of `abs`."
 

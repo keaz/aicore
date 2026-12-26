@@ -1,87 +1,89 @@
-/// The `std.proc` module starts other programs.
+/// Starts other programs.
 ///
-/// Use `run_program`, `spawn_program` and `pipe_programs`. They take a program and a
-/// list of arguments, and each argument arrives as it is.
+/// Use `run_program`, `spawn_program` and `pipe_programs`. They take a program and a list of
+/// arguments, and each argument arrives as it is.
 ///
-/// `run`, `run_with`, `run_timeout`, `pipe`, `pipe_chain` and `spawn` give a text to the
-/// shell (`/bin/sh`). The shell reads spaces, quotes, `;`, `$(..)`, `*` and more as its
-/// own language. Text from outside, such as a file name, in such a command can start any
-/// other command. Use them only for a command that is a constant of your program.
+/// `run`, `run_with`, `run_timeout`, `pipe`, `pipe_chain` and `spawn` give a text to the shell
+/// (`/bin/sh`). The shell reads spaces, quotes, `;`, `$(..)`, `*` and more as its own language.
+/// Text from outside, such as a file name, in such a command can start any other command. Use them
+/// only for a command that is a constant of your program.
+///
+/// A `status` is the number with which a program ended, and 0 says that all went well. It is 128
+/// and the number of the signal when a signal ended it, 124 when a time limit stopped it, and 127
+/// when the shell did not find a command.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.proc;
 /// import std.vec;
-///
-/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
-///     match run_program("ls", ["-l", "a file; with (this) name"]) {
-///         Ok(result) => print_str(result.stdout),
-///         Err(_) => print_str("ls does not start\n"),
-///     };
-///     0
-/// }
+/// let Ok(result) = proc.run_program("echo", ["a file; with (this) name"]) else { panic("echo does not start") };
+/// assert_eq(result.status, 0);
+/// assert_eq(result.stdout, "a file; with (this) name\n");
 /// ```
 module std.proc;
 
 import std.result;
 import std.vec;
 
-/// `ProcError` is a `enum` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ProcError` through `std.proc` APIs.
-/// ```
+/// Why a function of this module failed. A program that starts and then fails is no error: its
+/// `status` is not 0.
 enum ProcError {
-    /// `NotFound` enum variant.
+    /// The program or the folder does not exist.
     NotFound,
-    /// `PermissionDenied` enum variant.
+    /// The system does not let this program run it, or the sandbox does not allow other programs.
     PermissionDenied,
-    /// `InvalidInput` enum variant.
+    /// No program or command, a text with a zero byte, a wrong entry of `env`, or a negative time.
     InvalidInput,
-    /// `Io` enum variant.
+    /// Another error of the system.
     Io,
-    /// `UnknownProcess` enum variant.
+    /// The process ended, and its status is gone already.
     UnknownProcess,
 }
 
-/// `ProcOutput` is a `struct` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ProcOutput` through `std.proc` APIs.
-/// ```
+/// What the runtime knows after a program ended. The functions of this module return a `ProcResult`
+/// in its place.
 struct ProcOutput {
     status: Int,
     stdout: String,
     stderr: String,
 }
 
-/// `ProcHandle` stands for a process that `spawn` started. It has one owner.
-/// `wait` and `kill` take it over. When the owner goes away without one of these
-/// calls, the process runs on, and nobody can ask for its status any more.
-/// Several tasks can share one: put it into an `Arc`, give each task a
-/// `try_arc_clone` of it, and call `arc_get` in the task.
+/// A process that `spawn` or `spawn_program` started. It has one owner.
+///
+/// `wait` and `kill` take it over. When the owner goes away without one of these calls, the process
+/// runs on, and nobody can ask for its status any more.
+///
+/// Several tasks can share one: put it into an `Arc`, give each task a `try_arc_clone` of it, and
+/// call `arc_get` in the task.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let Ok(process) = proc.spawn_program("sleep", ["0.1"]) else { panic("no process") };
+/// assert_eq(proc.wait(process).unwrap_or(1), 0);
+/// ```
 struct ProcHandle {
     pub(crate) handle: Int,
 }
 
-/// `ProcExitStatus` is the bounded public process exit-code type.
+/// The number with which a program ended.
 type ProcExitStatus = Int32;
 
-/// `ProcResult` is the bounded public process output model.
+/// How a program ended, and what it wrote. `stdout` and `stderr` have all of it, so a program that
+/// writes very much needs as much memory here.
 struct ProcResult {
     status: ProcExitStatus,
     stdout: String,
     stderr: String,
 }
 
-/// `RunOptions` says how a program runs.
+/// How a program runs. Give all four fields.
 ///
 /// ## Example
 /// ```aic
-/// // Use `RunOptions` through `std.proc` APIs.
+/// import std.vec;
+/// let options = RunOptions { stdin: "tea", cwd: "", env: ["LANG=C"], timeout_ms: 5000 };
+/// let Ok(result) = proc.run_program_with("cat", [], options) else { panic("cat does not start") };
+/// assert_eq(result.stdout, "tea");
 /// ```
 struct RunOptions {
     /// The input of the program. It ends after this text.
@@ -96,175 +98,47 @@ struct RunOptions {
     timeout_ms: Int,
 }
 
-/// `aic_proc_spawn_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_spawn_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `spawn`.
 intrinsic fn aic_proc_spawn_intrinsic(command: String) -> Result[Int, ProcError] effects { proc, env };
-/// `aic_proc_wait_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_wait_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `wait`.
 intrinsic fn aic_proc_wait_intrinsic(handle: Int) -> Result[Int, ProcError] effects { proc };
-/// `aic_proc_kill_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_kill_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `kill`.
 intrinsic fn aic_proc_kill_intrinsic(handle: Int) -> Result[Bool, ProcError] effects { proc };
-/// `aic_proc_run_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_run_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `run`.
 intrinsic fn aic_proc_run_intrinsic(command: String) -> Result[ProcOutput, ProcError] effects { proc, env };
-/// `aic_proc_pipe_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_pipe_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `pipe`.
 intrinsic fn aic_proc_pipe_intrinsic(left: String, right: String) -> Result[ProcOutput, ProcError] effects { proc, env };
-/// `aic_proc_run_with_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_run_with_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `run_with`.
 intrinsic fn aic_proc_run_with_intrinsic(command: String, options: RunOptions) -> Result[ProcOutput, ProcError] effects { proc, env };
-/// `aic_proc_is_running_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_is_running_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_running`.
 intrinsic fn aic_proc_is_running_intrinsic(handle: Int) -> Result[Bool, ProcError] effects { proc };
-/// `aic_proc_current_pid_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_current_pid_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `current_pid`.
 intrinsic fn aic_proc_current_pid_intrinsic() -> Result[Int, ProcError] effects { proc };
-/// `aic_proc_run_timeout_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_run_timeout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `run_timeout`.
 intrinsic fn aic_proc_run_timeout_intrinsic(command: String, timeout_ms: Int) -> Result[ProcOutput, ProcError] effects { proc, env };
-/// `aic_proc_pipe_chain_intrinsic` in `std.proc`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_pipe_chain_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `pipe_chain`.
 intrinsic fn aic_proc_pipe_chain_intrinsic(stages: Vec[String]) -> Result[ProcOutput, ProcError] effects { proc, env };
 
-/// Runs `stages` without a shell, each with the output of the one before as its input.
-/// The first word of a stage is the program, the others are its arguments.
+/// The runtime part of `pipe_programs_with`.
 intrinsic fn aic_proc_run_programs_intrinsic(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcOutput, ProcError] effects { proc, env };
 
-/// Starts a program without a shell. `words` has the program first. With `reads_input`,
-/// it reads the input of this program, not `options.stdin`.
+/// The runtime part of `proc_spawn_words`.
 intrinsic fn aic_proc_spawn_program_intrinsic(words: Vec[String], options: RunOptions, reads_input: Bool) -> Result[Int, ProcError] effects { proc, env };
-/// `aic_proc_own_handle_intrinsic` in `std.proc`.
-///
-/// Returns `handle` as the owner of its process. A struct literal around an id,
-/// `ProcHandle { handle: id }`, is only a second name.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.proc` and call `aic_proc_own_handle_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `spawn` and `proc_spawn_words`.
 intrinsic fn aic_proc_own_handle_intrinsic[T](handle: T) -> T;
 
-/// Starts a command of the shell in the background.
+/// Starts a command of the shell, and does not wait for it. It writes to the output of this
+/// program.
 ///
 /// The shell reads `command`. Never put text from outside into it: use `spawn_program`.
+/// `InvalidInput` for an empty command. A command that does not exist is no error here: the shell
+/// starts, and `wait` gives 127.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `spawn` with module-specific arguments.
+/// let Ok(process) = proc.spawn("exit 3") else { panic("no process") };
+/// assert_eq(proc.wait(process).unwrap_or(0), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
     match aic_proc_spawn_intrinsic(command) {
         Ok(handle) => Ok(aic_proc_own_handle_intrinsic(ProcHandle { handle: handle })),
@@ -272,18 +146,15 @@ fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env }
     }
 }
 
-/// `wait` in `std.proc`.
+/// Waits, without a limit, until the process ends, and returns its status. `UnknownProcess` when
+/// `is_running` or another task saw the end before.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `wait` with module-specific arguments.
+/// import std.vec;
+/// let Ok(process) = proc.spawn_program("true", []) else { panic("no process") };
+/// assert_eq(proc.wait(process).unwrap_or(1), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc } {
     let raw = aic_proc_wait_intrinsic(handle.handle);
     match raw {
@@ -292,36 +163,31 @@ fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc 
     }
 }
 
-/// `kill` in `std.proc`.
+/// Asks the process to end, with the signal `SIGTERM`, and waits until it ended. `Ok(true)` also
+/// when it ended before. A program that ignores the signal lets the call wait without a limit.
+/// `UnknownProcess` when `is_running` or another task saw the end before.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `kill` with module-specific arguments.
+/// import std.vec;
+/// let Ok(process) = proc.spawn_program("sleep", ["60"]) else { panic("no process") };
+/// assert(proc.kill(process).unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
     aic_proc_kill_intrinsic(handle.handle)
 }
 
-/// Runs a command of the shell and waits for it.
+/// Runs a command of the shell and waits for its end. It has the input of this program.
 ///
 /// The shell reads `command`. Never put text from outside into it: use `run_program`.
+/// `InvalidInput` for an empty command.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `run` with module-specific arguments.
+/// let Ok(result) = proc.run("echo tea; exit 3") else { panic("no shell") };
+/// assert_eq(result.stdout, "tea\n");
+/// assert_eq(result.status, 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_intrinsic(command);
     match raw {
@@ -330,20 +196,17 @@ fn run(command: String) -> Result[ProcResult, ProcError] effects { proc, env } c
     }
 }
 
-/// Runs two commands of the shell, the second one with the output of the first as its input.
+/// Runs two commands of the shell, the second one with the output of the first as its input. The
+/// status and the output are those of the second one.
 ///
 /// The shell reads `left` and `right`. Never put text from outside into them: use `pipe_programs`.
+/// `InvalidInput` for an empty command.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `pipe` with module-specific arguments.
+/// let Ok(result) = proc.pipe("echo pear; echo apple", "sort") else { panic("no shell") };
+/// assert_eq(result.stdout, "apple\npear\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_pipe_intrinsic(left, right);
     match raw {
@@ -352,20 +215,18 @@ fn pipe(left: String, right: String) -> Result[ProcResult, ProcError] effects { 
     }
 }
 
-/// Runs a command of the shell with `options` and waits for it.
+/// Runs a command of the shell with `options` and waits for its end.
 ///
-/// The shell reads `command`. Never put text from outside into it: use `run_program_with`.
+/// The shell reads `command`. Never put text from outside into it: use `run_program_with`. The
+/// errors are those of `run_program_with`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `run_with` with module-specific arguments.
+/// import std.vec;
+/// let options = RunOptions { stdin: "", cwd: "/", env: ["CUP=tea"], timeout_ms: 5000 };
+/// let Ok(result) = proc.run_with("pwd; echo $CUP", options) else { panic("no shell") };
+/// assert_eq(result.stdout, "/\ntea\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_with_intrinsic(command, options);
     match raw {
@@ -374,34 +235,30 @@ fn run_with(command: String, options: RunOptions) -> Result[ProcResult, ProcErro
     }
 }
 
-/// `is_running` in `std.proc`.
+/// Whether the process still runs. It does not wait.
+///
+/// The call that finds the end also forgets the process: after `Ok(false)`, all later calls give
+/// `UnknownProcess`, and `wait` cannot tell the status any more. So call it only when the status
+/// does not matter.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `is_running` with module-specific arguments.
+/// import std.vec;
+/// let Ok(process) = proc.spawn_program("sleep", ["60"]) else { panic("no process") };
+/// assert(proc.is_running(process).unwrap_or(false));
+/// assert(proc.kill(process).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_running(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc } {
     aic_proc_is_running_intrinsic(handle.handle)
 }
 
-/// `current_pid` in `std.proc`.
+/// The number of this process in the system.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `current_pid` with module-specific arguments.
+/// let Ok(number) = proc.current_pid() else { panic("no number") };
+/// assert(number > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { proc } {
     let raw = aic_proc_current_pid_intrinsic();
     match raw {
@@ -410,20 +267,18 @@ fn current_pid() -> Result[UInt32, ProcError] effects { proc } capabilities { pr
     }
 }
 
-/// Runs a command of the shell and stops it after `timeout_ms` with the status 124.
+/// The same as `run`, with an empty input, and with a limit: after `timeout_ms` the shell is
+/// stopped, and the status is 124. The output until then is in the result. Other programs that the
+/// command started can run on. 0 is no limit, and a negative number is `InvalidInput`.
 ///
 /// The shell reads `command`. Never put text from outside into it: use `run_program_with`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `run_timeout` with module-specific arguments.
+/// let Ok(result) = proc.run_timeout("echo tea; sleep 60", 200) else { panic("no shell") };
+/// assert_eq(result.status, 124);
+/// assert_eq(result.stdout, "tea\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_run_timeout_intrinsic(command, timeout_ms);
     match raw {
@@ -432,20 +287,18 @@ fn run_timeout(command: String, timeout_ms: Int) -> Result[ProcResult, ProcError
     }
 }
 
-/// Runs commands of the shell, each with the output of the one before as its input.
+/// Runs commands of the shell, each with the output of the one before as its input. The first one
+/// has an empty input. The status and the output are those of the last one.
 ///
 /// The shell reads `stages`. Never put text from outside into them: use `pipe_programs`.
+/// `InvalidInput` for an empty list or an empty command.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.proc` and call `pipe_chain` with module-specific arguments.
+/// import std.vec;
+/// let Ok(result) = proc.pipe_chain(["echo pear; echo apple", "sort", "head -n 1"]) else { panic("no shell") };
+/// assert_eq(result.stdout, "apple\n");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     let raw = aic_proc_pipe_chain_intrinsic(stages);
     match raw {
@@ -454,81 +307,74 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
     }
 }
 
-/// Runs a program with a list of arguments and waits for it.
+/// Runs a program with a list of arguments and waits for its end.
 ///
-/// No shell reads the arguments, so each of them arrives as it is, also with spaces,
-/// quotes, `;`, `$(..)`, `*` or a new line. The program is a path, or a name that is
-/// searched in `PATH`. Its input is empty.
+/// No shell reads the arguments, so each of them arrives as it is, also with spaces, quotes, `;`,
+/// `$(..)`, `*` or a new line. The program is a path, or a name that is searched in `PATH`. Its
+/// input is empty.
+///
+/// `NotFound` when the program does not exist, `PermissionDenied` when this program has not the
+/// right to run it, and `InvalidInput` for a program without a name and for a text with a zero
+/// byte, which the system cannot give to a program. A program that starts and fails is no error:
+/// its `status` is not 0.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.proc;
 /// import std.vec;
-///
-/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
-///     match run_program("printf", ["%s", "photo.png; echo INJECTED"]) {
-///         Ok(result) => print_str(result.stdout),
-///         Err(_) => print_str("printf does not start\n"),
-///     };
-///     0
-/// }
+/// let Ok(result) = proc.run_program("printf", ["%s", "photo.png; echo INJECTED"]) else { panic("printf does not start") };
+/// assert_eq(result.stdout, "photo.png; echo INJECTED");
+/// assert(proc.run_program("no-such-program", []).is_err());
 /// ```
-///
-/// ## Errors
-/// `NotFound` when the program does not exist, `PermissionDenied` when this program has not
-/// the right to run it, and `InvalidInput` for a program without a name and for a text with a
-/// zero byte, which the system cannot give to a program. A program that starts and fails is
-/// no error: its `status` is not 0.
 fn run_program(program: String, args: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     run_program_with(program, args, proc_no_options())
 }
 
-/// Runs a program with a list of arguments and `options`, and waits for it. See
-/// `run_program`.
+/// The same as `run_program`, with `options`.
 ///
-/// ## Errors
-/// As `run_program`. `NotFound` is also for a `cwd` that does not exist, and `InvalidInput`
-/// for an entry of `env` that is not `NAME=VALUE` and for a `timeout_ms` below 0. The program
-/// is searched in the `PATH` of `env` when it has one, and a path of a program that is not
-/// absolute starts in `cwd`.
+/// The program is searched in the `PATH` of `env` when it has one, and a path of a program that is
+/// not absolute starts in `cwd`. The errors are those of `run_program`. `NotFound` is also for a
+/// `cwd` that does not exist, and `InvalidInput` for an entry of `env` that is not `NAME=VALUE` and
+/// for a `timeout_ms` below 0.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let options = RunOptions { stdin: "pear\napple\n", cwd: "", env: [], timeout_ms: 5000 };
+/// let Ok(result) = proc.run_program_with("sort", [], options) else { panic("sort does not start") };
+/// assert_eq(result.stdout, "apple\npear\n");
+/// ```
 fn run_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     pipe_programs_with([vec.append([program], args)], options)
 }
 
-/// Runs programs, each with the output of the one before as its input, and waits for all of
-/// them. The first word of a stage is the program, the others are its arguments. See
-/// `run_program`.
+/// Runs programs, each with the output of the one before as its input, and waits for all of them.
+/// The first word of a stage is the program, the others are its arguments. The result has the
+/// status and the output of the last program, and the errors of all.
 ///
-/// The result has the status and the output of the last program, and the errors of all.
+/// The errors are those of `run_program`, for each program. When one of them does not start, the
+/// others are stopped. A list without a stage and a stage without a word are `InvalidInput`.
 ///
 /// ## Example
 /// ```aic
-/// import std.io;
-/// import std.proc;
 /// import std.vec;
-///
-/// fn main() -> Int effects { io, proc, env } capabilities { io, proc, env } {
-///     match pipe_programs([["printf", "%s", "pear\napple\n"], ["sort"]]) {
-///         Ok(result) => print_str(result.stdout),
-///         Err(_) => print_str("a program does not start\n"),
-///     };
-///     0
-/// }
+/// let Ok(result) = proc.pipe_programs([["printf", "%s", "pear\napple\n"], ["sort"]]) else { panic("a program does not start") };
+/// assert_eq(result.stdout, "apple\npear\n");
 /// ```
-///
-/// ## Errors
-/// As `run_program`, for each program. When one of them does not start, the others are
-/// stopped. A list without a stage and a stage without a word are `InvalidInput`.
 fn pipe_programs(stages: Vec[Vec[String]]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     pipe_programs_with(stages, proc_no_options())
 }
 
-/// `pipe_programs` with `options`: the first program gets the input, and the folder, the
-/// variables and the time limit are for all of them.
+/// The same as `pipe_programs`, with `options`: the first program gets the input, and the folder,
+/// the variables and the time limit are for all of them. The errors are those of `pipe_programs`
+/// and `run_program_with`.
 ///
-/// ## Errors
-/// As `pipe_programs` and `run_program_with`.
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let options = RunOptions { stdin: "pear\napple\n", cwd: "", env: [], timeout_ms: 5000 };
+/// let Ok(result) = proc.pipe_programs_with([["sort"], ["head", "-n", "1"]], options) else { panic("a program does not start") };
+/// assert_eq(result.stdout, "apple\n");
+/// ```
 fn pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc } {
     match aic_proc_run_programs_intrinsic(stages, options) {
         Ok(raw) => proc_result_from_raw(raw),
@@ -536,22 +382,33 @@ fn pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[P
     }
 }
 
-/// Starts a program with a list of arguments in the background. See `run_program`.
+/// Starts a program with a list of arguments, and does not wait for it. It has the input and the
+/// outputs of this program, so it can also be an editor that you wait for with `wait`. The errors
+/// are those of `run_program`.
 ///
-/// The program has the input and the outputs of this program, so it can also be an editor
-/// that you wait for.
-///
-/// ## Errors
-/// As `run_program`.
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let Ok(process) = proc.spawn_program("sleep", ["0.1"]) else { panic("no process") };
+/// println_str("the program goes on");
+/// assert_eq(proc.wait(process).unwrap_or(1), 0);
+/// ```
 fn spawn_program(program: String, args: Vec[String]) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
     proc_spawn_words(vec.append([program], args), proc_no_options(), true)
 }
 
-/// `spawn_program` with `options`. The input of the program is `options.stdin`.
+/// The same as `spawn_program`, with `options`. The input of the program is `options.stdin`.
 ///
-/// ## Errors
-/// As `run_program_with`. A `timeout_ms` that is not 0 is `InvalidInput`, because nobody
-/// watches the program: use `is_running` and `kill`.
+/// The errors are those of `run_program_with`. A `timeout_ms` that is not 0 is `InvalidInput`,
+/// because nobody watches the program: use `is_running` and `kill`.
+///
+/// ## Example
+/// ```aic
+/// import std.vec;
+/// let options = RunOptions { stdin: "", cwd: "/", env: [], timeout_ms: 0 };
+/// let Ok(process) = proc.spawn_program_with("pwd", [], options) else { panic("no process") };
+/// assert_eq(proc.wait(process).unwrap_or(1), 0);
+/// ```
 fn spawn_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc } {
     proc_spawn_words(vec.append([program], args), options, false)
 }
@@ -569,7 +426,14 @@ pub(crate) fn proc_no_options() -> RunOptions {
     RunOptions { stdin: "", cwd: "", env: [], timeout_ms: 0 }
 }
 
-/// `proc_pid_from_int` validates the process number of the runtime and converts it to `UInt32`.
+/// `value` as a `UInt32`, for the number of a process. `InvalidInput` when it does not fit.
+/// `value.checked_to_u32()` does the same with an `Option`.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(proc.proc_pid_from_int(42).unwrap_or(0), 42);
+/// assert(proc.proc_pid_from_int(-1).is_err());
+/// ```
 fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError] {
     match value.checked_to_u32() {
         Some(out) => Ok(out),
@@ -577,22 +441,44 @@ fn proc_pid_from_int(value: Int) -> Result[UInt32, ProcError] {
     }
 }
 
-/// `proc_zero_u32` in `std.proc`.
+/// The number 0. Write `0u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(proc.proc_zero_u32(), 0);
+/// ```
 fn proc_zero_u32() -> UInt32 {
     0u32
 }
 
-/// `proc_one_u32` in `std.proc`.
+/// The number 1. Write `1u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(proc.proc_one_u32(), 1);
+/// ```
 fn proc_one_u32() -> UInt32 {
     1u32
 }
 
-/// `proc_nonnegative_int_to_i32` converts a non-negative bounded `Int` into `Int32`.
+/// `value` as an `Int32`, or the nearest `Int32` when it does not fit. Call
+/// `value.saturating_to_i32()` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(proc.proc_nonnegative_int_to_i32(42), 42);
+/// assert_eq(proc.proc_nonnegative_int_to_i32(5_000_000_000), 2_147_483_647);
+/// ```
 fn proc_nonnegative_int_to_i32(value: Int) -> ProcExitStatus {
     value.saturating_to_i32()
 }
 
-/// `proc_exit_status_from_int` validates and converts runtime `Int` status to bounded `Int32`.
+/// `value` as a `ProcExitStatus`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(proc.proc_exit_status_from_int(124).unwrap_or(0), 124);
+/// ```
 fn proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError] {
     match value.checked_to_i32() {
         Some(out) => Ok(out),
@@ -600,7 +486,15 @@ fn proc_exit_status_from_int(value: Int) -> Result[ProcExitStatus, ProcError] {
     }
 }
 
-/// `proc_result_from_raw` converts runtime process payloads into bounded public models.
+/// A `ProcResult` with the status and the outputs of `raw`. The functions of this module call it
+/// themselves. `InvalidInput` when the status does not fit.
+///
+/// ## Example
+/// ```aic
+/// let raw = ProcOutput { status: 3, stdout: "tea", stderr: "" };
+/// let Ok(result) = proc.proc_result_from_raw(raw) else { panic("no result") };
+/// assert_eq(result.status, 3);
+/// ```
 fn proc_result_from_raw(raw: ProcOutput) -> Result[ProcResult, ProcError] {
     match proc_exit_status_from_int(raw.status) {
         Ok(bounded_status) => Ok(ProcResult {

@@ -1,478 +1,195 @@
-/// The `std.buffer` module provides standard-library `buffer` APIs.
+/// Reads and writes the bytes of a binary format, such as a file header or a message of a network
+/// protocol.
+///
+/// A `ByteBuffer` has bytes and a position. Each `buf_read_*` and `buf_write_*` works at the
+/// position and moves it behind what it read or wrote. So write a message, call `buf_reset`, and
+/// read it from the start. `buf_patch_*` writes at another place and leaves the position.
+///
+/// A name with `_be` puts the most significant byte first, as network protocols do. A name with
+/// `_le` puts it last, as most processors do.
+///
+/// A read or write that fails changes neither the bytes nor the position.
 ///
 /// ## Example
 /// ```aic
-/// import std.buffer;
+/// import std.bytes;
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_be(message, 80).is_ok());
+/// assert(buffer.buf_write_string_prefixed(message, "tea").is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_be(message).unwrap_or(0), 80);
+/// let Ok(name) = buffer.buf_read_length_prefixed(message) else { panic("bad data") };
+/// assert_eq(name.byte_len(), 3);
 /// ```
 module std.buffer;
 
 import std.bytes;
 import std.result;
 
-/// Explicit non-negative capacity domain for buffer APIs.
+/// The number of bytes that a buffer can hold, as an argument that cannot be negative.
 type BufferCapacityU32 = UInt32;
-/// Explicit non-negative offset domain for buffer APIs.
+/// A place in a buffer, as a number that cannot be negative. The first byte has the place 0.
 type BufferOffsetU32 = UInt32;
-/// Explicit non-negative count domain for buffer APIs.
+/// A number of bytes that cannot be negative.
 type BufferCountU32 = UInt32;
 
-/// `BufferError` is a `enum` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Use `BufferError` through `std.buffer` APIs.
-/// ```
+/// Why a function of this module failed.
 enum BufferError {
-    /// `Underflow` enum variant.
+    /// The buffer has fewer bytes after the position than the read needs.
     Underflow,
-    /// `Overflow` enum variant.
+    /// The bytes do not fit into the buffer.
     Overflow,
-    /// `InvalidUtf8` enum variant.
+    /// The bytes of a text are not valid UTF-8.
     InvalidUtf8,
-    /// `InvalidInput` enum variant.
+    /// A negative number, a place after the end, or a buffer that `new_buffer` could not make.
     InvalidInput,
 }
 
-/// `ByteBuffer` is a `struct` in `std.buffer`.
+/// Bytes with a position. It has one owner, and its memory goes back at the end of the owner. The
+/// functions of this module change the buffer itself, so there is no new value to keep.
 ///
 /// ## Example
 /// ```aic
-/// // Use `ByteBuffer` through `std.buffer` APIs.
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert_eq(buffer.buf_size(data), 1);
 /// ```
 struct ByteBuffer {
     pub(crate) handle: Int,
 }
 
-/// `aic_buffer_new_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_new_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `new_buffer`.
 intrinsic fn aic_buffer_new_intrinsic(capacity: Int) -> ByteBuffer;
-/// `aic_buffer_new_growable_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_new_growable_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `new_growable_buffer`.
 intrinsic fn aic_buffer_new_growable_intrinsic(initial_capacity: Int, max_capacity: Int) -> Result[ByteBuffer, BufferError];
-/// `aic_buffer_from_bytes_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_from_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buffer_from_bytes`.
 intrinsic fn aic_buffer_from_bytes_intrinsic(data: Bytes) -> ByteBuffer;
-/// `aic_buffer_to_bytes_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_to_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buffer_to_bytes`.
 intrinsic fn aic_buffer_to_bytes_intrinsic(buf: ByteBuffer) -> Bytes;
-/// `aic_buffer_position_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_position_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_position`.
 intrinsic fn aic_buffer_position_intrinsic(buf: ByteBuffer) -> Int;
-/// `aic_buffer_remaining_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_remaining_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_remaining`.
 intrinsic fn aic_buffer_remaining_intrinsic(buf: ByteBuffer) -> Int;
-/// `aic_buffer_seek_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_seek_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_seek`.
 intrinsic fn aic_buffer_seek_intrinsic(buf: ByteBuffer, position: Int) -> Result[(), BufferError];
-/// `aic_buffer_reset_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_reset_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_reset`.
 intrinsic fn aic_buffer_reset_intrinsic(buf: ByteBuffer) -> ();
-/// `aic_buffer_close_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_close`.
 intrinsic fn aic_buffer_close_intrinsic(buf: ByteBuffer) -> Result[Bool, BufferError];
-/// `aic_buffer_read_u8_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_u8_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_u8`.
 intrinsic fn aic_buffer_read_u8_intrinsic(buf: ByteBuffer) -> Result[UInt8, BufferError];
-/// `aic_buffer_read_i16_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i16_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i16_be`.
 intrinsic fn aic_buffer_read_i16_be_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError];
-/// Unsigned big-endian 16-bit read intrinsic.
+/// The runtime part of `buf_read_u16_be`.
 intrinsic fn aic_buffer_read_u16_be_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError];
-/// `aic_buffer_read_i32_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i32_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i32_be`.
 intrinsic fn aic_buffer_read_i32_be_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError];
-/// Unsigned big-endian 32-bit read intrinsic.
+/// The runtime part of `buf_read_u32_be`.
 intrinsic fn aic_buffer_read_u32_be_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError];
-/// `aic_buffer_read_i64_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i64_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i64_be`.
 intrinsic fn aic_buffer_read_i64_be_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError];
-/// Unsigned big-endian 64-bit read intrinsic.
+/// The runtime part of `buf_read_u64_be`.
 intrinsic fn aic_buffer_read_u64_be_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError];
-/// `aic_buffer_read_i16_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i16_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i16_le`.
 intrinsic fn aic_buffer_read_i16_le_intrinsic(buf: ByteBuffer) -> Result[Int16, BufferError];
-/// Unsigned little-endian 16-bit read intrinsic.
+/// The runtime part of `buf_read_u16_le`.
 intrinsic fn aic_buffer_read_u16_le_intrinsic(buf: ByteBuffer) -> Result[UInt16, BufferError];
-/// `aic_buffer_read_i32_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i32_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i32_le`.
 intrinsic fn aic_buffer_read_i32_le_intrinsic(buf: ByteBuffer) -> Result[Int32, BufferError];
-/// Unsigned little-endian 32-bit read intrinsic.
+/// The runtime part of `buf_read_u32_le`.
 intrinsic fn aic_buffer_read_u32_le_intrinsic(buf: ByteBuffer) -> Result[UInt32, BufferError];
-/// `aic_buffer_read_i64_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_i64_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_i64_le`.
 intrinsic fn aic_buffer_read_i64_le_intrinsic(buf: ByteBuffer) -> Result[Int64, BufferError];
-/// Unsigned little-endian 64-bit read intrinsic.
+/// The runtime part of `buf_read_u64_le`.
 intrinsic fn aic_buffer_read_u64_le_intrinsic(buf: ByteBuffer) -> Result[UInt64, BufferError];
-/// `aic_buffer_read_bytes_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_bytes`.
 intrinsic fn aic_buffer_read_bytes_intrinsic(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError];
-/// `aic_buffer_read_cstring_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_cstring_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_cstring`.
 intrinsic fn aic_buffer_read_cstring_intrinsic(buf: ByteBuffer) -> Result[String, BufferError];
-/// `aic_buffer_read_length_prefixed_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_read_length_prefixed_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_read_length_prefixed`.
 intrinsic fn aic_buffer_read_length_prefixed_intrinsic(buf: ByteBuffer) -> Result[Bytes, BufferError];
-/// `aic_buffer_write_u8_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_u8_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_u8`.
 intrinsic fn aic_buffer_write_u8_intrinsic(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError];
-/// `aic_buffer_write_i16_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i16_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i16_be`.
 intrinsic fn aic_buffer_write_i16_be_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError];
-/// Unsigned big-endian 16-bit write intrinsic.
+/// The runtime part of `buf_write_u16_be`.
 intrinsic fn aic_buffer_write_u16_be_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError];
-/// `aic_buffer_write_i32_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i32_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i32_be`.
 intrinsic fn aic_buffer_write_i32_be_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError];
-/// Unsigned big-endian 32-bit write intrinsic.
+/// The runtime part of `buf_write_u32_be`.
 intrinsic fn aic_buffer_write_u32_be_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError];
-/// `aic_buffer_write_i64_be_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i64_be_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i64_be`.
 intrinsic fn aic_buffer_write_i64_be_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError];
-/// Unsigned big-endian 64-bit write intrinsic.
+/// The runtime part of `buf_write_u64_be`.
 intrinsic fn aic_buffer_write_u64_be_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError];
-/// `aic_buffer_write_i16_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i16_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i16_le`.
 intrinsic fn aic_buffer_write_i16_le_intrinsic(buf: ByteBuffer, value: Int16) -> Result[(), BufferError];
-/// Unsigned little-endian 16-bit write intrinsic.
+/// The runtime part of `buf_write_u16_le`.
 intrinsic fn aic_buffer_write_u16_le_intrinsic(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError];
-/// `aic_buffer_write_i32_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i32_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i32_le`.
 intrinsic fn aic_buffer_write_i32_le_intrinsic(buf: ByteBuffer, value: Int32) -> Result[(), BufferError];
-/// Unsigned little-endian 32-bit write intrinsic.
+/// The runtime part of `buf_write_u32_le`.
 intrinsic fn aic_buffer_write_u32_le_intrinsic(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError];
-/// `aic_buffer_write_i64_le_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_i64_le_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_i64_le`.
 intrinsic fn aic_buffer_write_i64_le_intrinsic(buf: ByteBuffer, value: Int64) -> Result[(), BufferError];
-/// Unsigned little-endian 64-bit write intrinsic.
+/// The runtime part of `buf_write_u64_le`.
 intrinsic fn aic_buffer_write_u64_le_intrinsic(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError];
-/// `aic_buffer_write_bytes_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_bytes_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_bytes`.
 intrinsic fn aic_buffer_write_bytes_intrinsic(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError];
-/// `aic_buffer_write_cstring_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_cstring_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_cstring`.
 intrinsic fn aic_buffer_write_cstring_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError];
-/// `aic_buffer_write_string_prefixed_intrinsic` in `std.buffer`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.buffer` and call `aic_buffer_write_string_prefixed_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `buf_write_string_prefixed`.
 intrinsic fn aic_buffer_write_string_prefixed_intrinsic(buf: ByteBuffer, s: String) -> Result[(), BufferError];
-/// Patch-at-offset unsigned big-endian 16-bit write intrinsic.
+/// The runtime part of `buf_patch_u16_be`.
 intrinsic fn aic_buffer_patch_u16_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError];
-/// Patch-at-offset unsigned big-endian 32-bit write intrinsic.
+/// The runtime part of `buf_patch_u32_be`.
 intrinsic fn aic_buffer_patch_u32_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError];
-/// Patch-at-offset unsigned big-endian 64-bit write intrinsic.
+/// The runtime part of `buf_patch_u64_be`.
 intrinsic fn aic_buffer_patch_u64_be_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError];
-/// Patch-at-offset unsigned little-endian 16-bit write intrinsic.
+/// The runtime part of `buf_patch_u16_le`.
 intrinsic fn aic_buffer_patch_u16_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError];
-/// Patch-at-offset unsigned little-endian 32-bit write intrinsic.
+/// The runtime part of `buf_patch_u32_le`.
 intrinsic fn aic_buffer_patch_u32_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError];
-/// Patch-at-offset unsigned little-endian 64-bit write intrinsic.
+/// The runtime part of `buf_patch_u64_le`.
 intrinsic fn aic_buffer_patch_u64_le_intrinsic(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError];
 
-/// Internal conversion helper for deterministic UInt32 zero value.
+/// The number 0. Write `0u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(buffer.buffer_zero_u32(), 0);
+/// ```
 fn buffer_zero_u32() -> UInt32 {
     0u32
 }
 
-/// Internal conversion helper for deterministic UInt32 one value.
+/// The number 1. Write `1u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(buffer.buffer_one_u32(), 1);
+/// ```
 fn buffer_one_u32() -> UInt32 {
     1u32
 }
 
-/// Internal conversion helper for deterministic Int domain upper-bound.
+/// The largest number that the functions with `_u32` in their name accept: 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(buffer.buffer_u32_int_max(), 2_147_483_647);
+/// ```
 fn buffer_u32_int_max() -> UInt32 {
     2147483647u32
 }
 
-/// Converts Int to UInt32 and returns InvalidInput on out-of-range values.
+/// `value` as a `UInt32`. `InvalidInput` when it is negative or above 4,294,967,295.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(buffer.buffer_int_to_u32(80).unwrap_or(0), 80);
+/// assert(buffer.buffer_int_to_u32(-1).is_err());
+/// ```
 fn buffer_int_to_u32(value: Int) -> Result[UInt32, BufferError] {
     match value.checked_to_u32() {
         Some(out) => Ok(out),
@@ -480,7 +197,14 @@ fn buffer_int_to_u32(value: Int) -> Result[UInt32, BufferError] {
     }
 }
 
-/// Converts UInt32 to Int and returns InvalidInput on out-of-range values.
+/// `value` as an `Int`. `InvalidInput` when it is above 2,147,483,647. `value as Int` has no such
+/// limit.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(buffer.buffer_u32_to_int(80).unwrap_or(0), 80);
+/// assert(buffer.buffer_u32_to_int(4_000_000_000).is_err());
+/// ```
 fn buffer_u32_to_int(value: UInt32) -> Result[Int, BufferError] {
     if value > buffer_u32_int_max() {
         Err(InvalidInput())
@@ -489,23 +213,32 @@ fn buffer_u32_to_int(value: UInt32) -> Result[Int, BufferError] {
     }
 }
 
-/// `new_buffer` in `std.buffer`.
+/// An empty buffer for up to `capacity` bytes. A write that does not fit is `Overflow`: use
+/// `new_growable_buffer` when the size is not known.
+///
+/// With a negative `capacity` there is no buffer, and each read and write of the result is
+/// `InvalidInput`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `new_buffer` with module-specific arguments.
+/// let data = buffer.new_buffer(1);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// match buffer.buf_write_u8(data, 8) {
+///     Err(Overflow) => println_str("the buffer is full"),
+///     _ => panic("another result"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_buffer(capacity: Int) -> ByteBuffer {
     aic_buffer_new_intrinsic(capacity)
 }
 
-/// `new_buffer_u32` in `std.buffer`.
+/// The same as `new_buffer`. `InvalidInput` for a capacity above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(data) = buffer.new_buffer_u32(16) else { panic("no buffer") };
+/// assert_eq(buffer.buf_size(data), 0);
+/// ```
 fn new_buffer_u32(capacity: BufferCapacityU32) -> Result[ByteBuffer, BufferError] {
     match buffer_u32_to_int(capacity) {
         Ok(capacity_int) => Ok(new_buffer(capacity_int)),
@@ -513,23 +246,31 @@ fn new_buffer_u32(capacity: BufferCapacityU32) -> Result[ByteBuffer, BufferError
     }
 }
 
-/// `new_growable_buffer` in `std.buffer`.
+/// An empty buffer that starts with room for `initial_capacity` bytes and grows up to
+/// `max_capacity`. A write that needs more is `Overflow`. Choose the largest message that the
+/// program accepts.
+///
+/// `InvalidInput` when a number is negative, `initial_capacity` is above `max_capacity`, or there
+/// is not enough memory.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `new_growable_buffer` with module-specific arguments.
+/// let Ok(data) = buffer.new_growable_buffer(1, 1024) else { panic("no buffer") };
+/// assert(buffer.buf_write_cstring(data, "more than one byte").is_ok());
+/// assert_eq(buffer.buf_size(data), 19);
+/// assert(buffer.new_growable_buffer(8, 4).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn new_growable_buffer(initial_capacity: Int, max_capacity: Int) -> Result[ByteBuffer, BufferError] {
     aic_buffer_new_growable_intrinsic(initial_capacity, max_capacity)
 }
 
-/// `new_growable_buffer_u32` in `std.buffer`.
+/// The same as `new_growable_buffer`. `InvalidInput` also for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// let Ok(data) = buffer.new_growable_buffer_u32(16, 1024) else { panic("no buffer") };
+/// assert_eq(buffer.buf_size(data), 0);
+/// ```
 fn new_growable_buffer_u32(
     initial_capacity: BufferCapacityU32,
     max_capacity: BufferCapacityU32,
@@ -543,97 +284,109 @@ fn new_growable_buffer_u32(
     }
 }
 
-/// `buffer_from_bytes` in `std.buffer`.
+/// A buffer with a copy of `data` and the position 0, to read it. A write replaces bytes, and the
+/// buffer cannot get longer.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buffer_from_bytes` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea"));
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 116);
+/// assert_eq(buffer.buf_remaining(data), 2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buffer_from_bytes(data: Bytes) -> ByteBuffer {
     aic_buffer_from_bytes_intrinsic(data)
 }
 
-/// `buffer_to_bytes` in `std.buffer`.
+/// A copy of all bytes of the buffer, from the start to the end. The position does not count.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buffer_to_bytes` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u16_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0102");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buffer_to_bytes(buf: ByteBuffer) -> Bytes {
     aic_buffer_to_bytes_intrinsic(buf)
 }
 
-/// `buf_position` in `std.buffer`.
+/// The place of the next read or write, which is the number of bytes before it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_position` with module-specific arguments.
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_position(data), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_position(buf: ByteBuffer) -> Int {
     aic_buffer_position_intrinsic(buf)
 }
 
-/// `buf_position_u32` in `std.buffer`.
+/// The same as `buf_position`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```aic
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_position_u32(data).unwrap_or(0), 4);
+/// ```
 fn buf_position_u32(buf: ByteBuffer) -> Result[BufferOffsetU32, BufferError] {
     buffer_int_to_u32(buf_position(buf))
 }
 
-/// `buf_remaining` in `std.buffer`.
+/// The number of bytes from the position to the end, so what the program can still read. It is not
+/// the free room for writes.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_remaining` with module-specific arguments.
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_remaining(data), 0);
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_remaining(data), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_remaining(buf: ByteBuffer) -> Int {
     aic_buffer_remaining_intrinsic(buf)
 }
 
-/// `buf_remaining_u32` in `std.buffer`.
+/// The same as `buf_remaining`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```aic
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_remaining_u32(data).unwrap_or(0), 4);
+/// ```
 fn buf_remaining_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError] {
     buffer_int_to_u32(buf_remaining(buf))
 }
 
-/// `buf_seek` in `std.buffer`.
+/// Moves the position to `position`, from 0 to `buf_size`. Another number is `InvalidInput`, and
+/// the position stays.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_seek` with module-specific arguments.
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert(buffer.buf_seek(data, 3).is_ok());
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 7);
+/// assert(buffer.buf_seek(data, 5).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_seek(buf: ByteBuffer, position: Int) -> Result[(), BufferError] {
     aic_buffer_seek_intrinsic(buf, position)
 }
 
-/// `buf_seek_u32` in `std.buffer`.
+/// The same as `buf_seek`.
+///
+/// ## Example
+/// ```aic
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert(buffer.buf_seek_u32(data, 0).is_ok());
+/// assert_eq(buffer.buf_position(data), 0);
+/// ```
 fn buf_seek_u32(buf: ByteBuffer, position: BufferOffsetU32) -> Result[(), BufferError] {
     match buffer_u32_to_int(position) {
         Ok(position_int) => buf_seek(buf, position_int),
@@ -641,263 +394,237 @@ fn buf_seek_u32(buf: ByteBuffer, position: BufferOffsetU32) -> Result[(), Buffer
     }
 }
 
-/// `buf_reset` in `std.buffer`.
+/// Moves the position to the start. The bytes stay, so this is the way from writing to reading.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_reset` with module-specific arguments.
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_read_u32_be(data).unwrap_or(0), 7);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_reset(buf: ByteBuffer) -> () {
     aic_buffer_reset_intrinsic(buf)
 }
 
-/// `buf_close` in `std.buffer`.
+/// Gives the memory back now, and not only at the end of the owner. It takes the buffer over, so a
+/// later use of it is `E1277`. The result is always `Ok`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_close` with module-specific arguments.
+/// let data = buffer.new_buffer(1024);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert(buffer.buf_close(data).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_close(buf: ByteBuffer) -> Result[Bool, BufferError] {
     aic_buffer_close_intrinsic(buf)
 }
 
-/// `buf_read_u8` in `std.buffer`.
+/// Reads one byte as a `UInt8`. `Underflow` when there are fewer bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u8` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("07") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u8(data).unwrap_or(0), 7);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u8(buf: ByteBuffer) -> Result[UInt8, BufferError] {
     aic_buffer_read_u8_intrinsic(buf)
 }
 
-/// `buf_read_i16_be` in `std.buffer`.
+/// Reads 2 bytes as a `Int16`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i16_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i16_be(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i16_be(buf: ByteBuffer) -> Result[Int16, BufferError] {
     aic_buffer_read_i16_be_intrinsic(buf)
 }
 
-/// `buf_read_u16_be` in `std.buffer`.
+/// Reads 2 bytes as a `UInt16`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u16_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0102") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u16_be(data).unwrap_or(0), 258);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u16_be(buf: ByteBuffer) -> Result[UInt16, BufferError] {
     aic_buffer_read_u16_be_intrinsic(buf)
 }
 
-/// `buf_read_i32_be` in `std.buffer`.
+/// Reads 4 bytes as a `Int32`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i32_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffffffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i32_be(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i32_be(buf: ByteBuffer) -> Result[Int32, BufferError] {
     aic_buffer_read_i32_be_intrinsic(buf)
 }
 
-/// `buf_read_u32_be` in `std.buffer`.
+/// Reads 4 bytes as a `UInt32`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u32_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("01020304") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u32_be(data).unwrap_or(0), 16_909_060);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u32_be(buf: ByteBuffer) -> Result[UInt32, BufferError] {
     aic_buffer_read_u32_be_intrinsic(buf)
 }
 
-/// `buf_read_i64_be` in `std.buffer`.
+/// Reads 8 bytes as a `Int64`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i64_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("fffffffffffffffe") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i64_be(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i64_be(buf: ByteBuffer) -> Result[Int64, BufferError] {
     aic_buffer_read_i64_be_intrinsic(buf)
 }
 
-/// `buf_read_u64_be` in `std.buffer`.
+/// Reads 8 bytes as a `UInt64`, the most significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u64_be` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0000000000000102") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u64_be(data).unwrap_or(0), 258);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u64_be(buf: ByteBuffer) -> Result[UInt64, BufferError] {
     aic_buffer_read_u64_be_intrinsic(buf)
 }
 
-/// `buf_read_i16_le` in `std.buffer`.
+/// Reads 2 bytes as a `Int16`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i16_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i16_le(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i16_le(buf: ByteBuffer) -> Result[Int16, BufferError] {
     aic_buffer_read_i16_le_intrinsic(buf)
 }
 
-/// `buf_read_u16_le` in `std.buffer`.
+/// Reads 2 bytes as a `UInt16`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u16_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0201") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u16_le(data).unwrap_or(0), 258);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u16_le(buf: ByteBuffer) -> Result[UInt16, BufferError] {
     aic_buffer_read_u16_le_intrinsic(buf)
 }
 
-/// `buf_read_i32_le` in `std.buffer`.
+/// Reads 4 bytes as a `Int32`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i32_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feffffff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i32_le(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i32_le(buf: ByteBuffer) -> Result[Int32, BufferError] {
     aic_buffer_read_i32_le_intrinsic(buf)
 }
 
-/// `buf_read_u32_le` in `std.buffer`.
+/// Reads 4 bytes as a `UInt32`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u32_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("04030201") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u32_le(data).unwrap_or(0), 16_909_060);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u32_le(buf: ByteBuffer) -> Result[UInt32, BufferError] {
     aic_buffer_read_u32_le_intrinsic(buf)
 }
 
-/// `buf_read_i64_le` in `std.buffer`.
+/// Reads 8 bytes as a `Int64`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_i64_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("feffffffffffffff") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_i64_le(data).unwrap_or(0), -2);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_i64_le(buf: ByteBuffer) -> Result[Int64, BufferError] {
     aic_buffer_read_i64_le_intrinsic(buf)
 }
 
-/// `buf_read_u64_le` in `std.buffer`.
+/// Reads 8 bytes as a `UInt64`, the least significant byte first. `Underflow` when there are fewer
+/// bytes after the position.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_u64_le` with module-specific arguments.
+/// import std.crypto;
+/// let Ok(raw) = crypto.hex_decode("0201000000000000") else { panic("bad data") };
+/// let data = buffer.buffer_from_bytes(raw);
+/// assert_eq(buffer.buf_read_u64_le(data).unwrap_or(0), 258);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_u64_le(buf: ByteBuffer) -> Result[UInt64, BufferError] {
     aic_buffer_read_u64_le_intrinsic(buf)
 }
 
-/// `buf_read_bytes` in `std.buffer`.
+/// Reads the next `count` bytes. `Underflow` when there are fewer, and `InvalidInput` for a
+/// negative number.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_bytes` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(word) = buffer.buf_read_bytes(data, 3) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
+/// assert(buffer.buf_read_bytes(data, 6).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_bytes(buf: ByteBuffer, count: Int) -> Result[Bytes, BufferError] {
     aic_buffer_read_bytes_intrinsic(buf, count)
 }
 
-/// `buf_read_bytes_u32` in `std.buffer`.
+/// The same as `buf_read_bytes`. `InvalidInput` for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(word) = buffer.buf_read_bytes_u32(data, 3) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
+/// ```
 fn buf_read_bytes_u32(buf: ByteBuffer, count: BufferCountU32) -> Result[Bytes, BufferError] {
     match buffer_u32_to_int(count) {
         Ok(count_int) => buf_read_bytes(buf, count_int),
@@ -905,402 +632,388 @@ fn buf_read_bytes_u32(buf: ByteBuffer, count: BufferCountU32) -> Result[Bytes, B
     }
 }
 
-/// `buf_read_cstring` in `std.buffer`.
+/// Reads a text up to the next zero byte. The zero byte is not in the text, and the position is
+/// behind it.
+///
+/// `Underflow` when no zero byte comes, and `InvalidUtf8` when the bytes are no text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_cstring` with module-specific arguments.
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_cstring(data, "tea").is_ok());
+/// buffer.buf_reset(data);
+/// assert_eq(buffer.buf_read_cstring(data).unwrap_or(""), "tea");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_cstring(buf: ByteBuffer) -> Result[String, BufferError] {
     aic_buffer_read_cstring_intrinsic(buf)
 }
 
-/// `buf_read_length_prefixed` in `std.buffer`.
+/// Reads a number of 4 bytes, the most significant byte first, and then as many bytes as it says.
+///
+/// `Underflow` when the buffer does not have them all, so a wrong length costs no memory.
+/// `InvalidInput` when the length is negative as an `Int32`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_read_length_prefixed` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_string_prefixed(data, "tea").is_ok());
+/// buffer.buf_reset(data);
+/// let Ok(word) = buffer.buf_read_length_prefixed(data) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(word), "tea");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_read_length_prefixed(buf: ByteBuffer) -> Result[Bytes, BufferError] {
     aic_buffer_read_length_prefixed_intrinsic(buf)
 }
 
-/// `buf_write_u8` in `std.buffer`.
+/// Writes `value` as one byte. `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u8` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(1);
+/// assert(buffer.buf_write_u8(data, 7).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "07");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u8(buf: ByteBuffer, value: UInt8) -> Result[(), BufferError] {
     aic_buffer_write_u8_intrinsic(buf, value)
 }
 
-/// `buf_write_i16_be` in `std.buffer`.
+/// Writes `value` as 2 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i16_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_i16_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffe");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i16_be(buf: ByteBuffer, value: Int16) -> Result[(), BufferError] {
     aic_buffer_write_i16_be_intrinsic(buf, value)
 }
 
-/// `buf_write_u16_be` in `std.buffer`.
+/// Writes `value` as 2 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u16_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u16_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0102");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u16_be(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError] {
     aic_buffer_write_u16_be_intrinsic(buf, value)
 }
 
-/// `buf_write_i32_be` in `std.buffer`.
+/// Writes `value` as 4 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i32_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_i32_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffffffe");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i32_be(buf: ByteBuffer, value: Int32) -> Result[(), BufferError] {
     aic_buffer_write_i32_be_intrinsic(buf, value)
 }
 
-/// `buf_write_u32_be` in `std.buffer`.
+/// Writes `value` as 4 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u32_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_u32_be(data, 16_909_060).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "01020304");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u32_be(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError] {
     aic_buffer_write_u32_be_intrinsic(buf, value)
 }
 
-/// `buf_write_i64_be` in `std.buffer`.
+/// Writes `value` as 8 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i64_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_i64_be(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "fffffffffffffffe");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i64_be(buf: ByteBuffer, value: Int64) -> Result[(), BufferError] {
     aic_buffer_write_i64_be_intrinsic(buf, value)
 }
 
-/// `buf_write_u64_be` in `std.buffer`.
+/// Writes `value` as 8 bytes, the most significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u64_be` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u64_be(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0000000000000102");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u64_be(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError] {
     aic_buffer_write_u64_be_intrinsic(buf, value)
 }
 
-/// `buf_write_i16_le` in `std.buffer`.
+/// Writes `value` as 2 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i16_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_i16_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feff");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i16_le(buf: ByteBuffer, value: Int16) -> Result[(), BufferError] {
     aic_buffer_write_i16_le_intrinsic(buf, value)
 }
 
-/// `buf_write_u16_le` in `std.buffer`.
+/// Writes `value` as 2 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u16_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(2);
+/// assert(buffer.buf_write_u16_le(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0201");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u16_le(buf: ByteBuffer, value: UInt16) -> Result[(), BufferError] {
     aic_buffer_write_u16_le_intrinsic(buf, value)
 }
 
-/// `buf_write_i32_le` in `std.buffer`.
+/// Writes `value` as 4 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i32_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_i32_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feffffff");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i32_le(buf: ByteBuffer, value: Int32) -> Result[(), BufferError] {
     aic_buffer_write_i32_le_intrinsic(buf, value)
 }
 
-/// `buf_write_u32_le` in `std.buffer`.
+/// Writes `value` as 4 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u32_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_u32_le(data, 16_909_060).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "04030201");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u32_le(buf: ByteBuffer, value: UInt32) -> Result[(), BufferError] {
     aic_buffer_write_u32_le_intrinsic(buf, value)
 }
 
-/// `buf_write_i64_le` in `std.buffer`.
+/// Writes `value` as 8 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_i64_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_i64_le(data, -2).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "feffffffffffffff");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_i64_le(buf: ByteBuffer, value: Int64) -> Result[(), BufferError] {
     aic_buffer_write_i64_le_intrinsic(buf, value)
 }
 
-/// `buf_write_u64_le` in `std.buffer`.
+/// Writes `value` as 8 bytes, the least significant byte first. `Overflow` when there is not enough
+/// room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_u64_le` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u64_le(data, 258).is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "0201000000000000");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_u64_le(buf: ByteBuffer, value: UInt64) -> Result[(), BufferError] {
     aic_buffer_write_u64_le_intrinsic(buf, value)
 }
 
-/// `buf_write_bytes` in `std.buffer`.
+/// Writes all bytes of `data`. `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_bytes` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.new_buffer(4);
+/// assert(buffer.buf_write_bytes(data, bytes.from_string("tea")).is_ok());
+/// assert(buffer.buf_write_bytes(data, bytes.from_string("tea")).is_err());
+/// assert_eq(buffer.buf_size(data), 3);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_bytes(buf: ByteBuffer, data: Bytes) -> Result[(), BufferError] {
     aic_buffer_write_bytes_intrinsic(buf, data)
 }
 
-/// `buf_write_cstring` in `std.buffer`.
+/// Writes the text and a zero byte after it. `Overflow` when there is not enough room for both.
+///
+/// A reader stops at the first zero byte. So a text with a zero byte in it comes back shorter: use
+/// `buf_write_string_prefixed` for it.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_cstring` with module-specific arguments.
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_cstring(data, "tea").is_ok());
+/// assert_eq(buffer.buf_size(data), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_cstring(buf: ByteBuffer, s: String) -> Result[(), BufferError] {
     aic_buffer_write_cstring_intrinsic(buf, s)
 }
 
-/// `buf_write_string_prefixed` in `std.buffer`.
+/// Writes the number of bytes of the text in 4 bytes, the most significant byte first, and then the
+/// text. `buf_read_length_prefixed` reads it. `Overflow` when there is not enough room for both.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_write_string_prefixed` with module-specific arguments.
+/// import std.crypto;
+/// let data = buffer.new_buffer(16);
+/// assert(buffer.buf_write_string_prefixed(data, "tea").is_ok());
+/// assert_eq(crypto.hex_encode(buffer.buffer_to_bytes(data)), "00000003746561");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_write_string_prefixed(buf: ByteBuffer, s: String) -> Result[(), BufferError] {
     aic_buffer_write_string_prefixed_intrinsic(buf, s)
 }
 
-/// `buf_patch_u16_be` in `std.buffer`.
+/// Writes `value` as 2 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u16_be` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u16_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_be(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u16_be(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError] {
     aic_buffer_patch_u16_be_intrinsic(buf, offset, value)
 }
 
-/// `buf_patch_u32_be` in `std.buffer`.
+/// Writes `value` as 4 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u32_be` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u32_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u32_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u32_be(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u32_be(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError] {
     aic_buffer_patch_u32_be_intrinsic(buf, offset, value)
 }
 
-/// `buf_patch_u64_be` in `std.buffer`.
+/// Writes `value` as 8 bytes at `offset`, the most significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u64_be` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u64_be(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u64_be(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u64_be(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u64_be(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError] {
     aic_buffer_patch_u64_be_intrinsic(buf, offset, value)
 }
 
-/// `buf_patch_u16_le` in `std.buffer`.
+/// Writes `value` as 2 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u16_le` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u16_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u16_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u16_le(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u16_le(buf: ByteBuffer, offset: Int, value: UInt16) -> Result[(), BufferError] {
     aic_buffer_patch_u16_le_intrinsic(buf, offset, value)
 }
 
-/// `buf_patch_u32_le` in `std.buffer`.
+/// Writes `value` as 4 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u32_le` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u32_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u32_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u32_le(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u32_le(buf: ByteBuffer, offset: Int, value: UInt32) -> Result[(), BufferError] {
     aic_buffer_patch_u32_le_intrinsic(buf, offset, value)
 }
 
-/// `buf_patch_u64_le` in `std.buffer`.
+/// Writes `value` as 8 bytes at `offset`, the least significant byte first. The position stays. Use
+/// it for a length that stands before the data and is known only after them.
+///
+/// It can write over the end and makes the buffer longer then. `InvalidInput` when `offset` is
+/// negative or after the end, and `Overflow` when there is not enough room.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_patch_u64_le` with module-specific arguments.
+/// let message = buffer.new_buffer(64);
+/// assert(buffer.buf_write_u64_le(message, 0).is_ok());
+/// assert(buffer.buf_write_cstring(message, "tea").is_ok());
+/// assert(buffer.buf_patch_u64_le(message, 0, 4).is_ok());
+/// buffer.buf_reset(message);
+/// assert_eq(buffer.buf_read_u64_le(message).unwrap_or(0), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_patch_u64_le(buf: ByteBuffer, offset: Int, value: UInt64) -> Result[(), BufferError] {
     aic_buffer_patch_u64_le_intrinsic(buf, offset, value)
 }
 
-/// `buf_peek_u8` in `std.buffer`.
+/// The byte at `position`. The position of the buffer stays. `Underflow` for the place directly
+/// after the last byte, and `InvalidInput` for a negative one and one further behind.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_peek_u8` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea"));
+/// assert_eq(buffer.buf_peek_u8(data, 1).unwrap_or(0), 101);
+/// assert_eq(buffer.buf_position(data), 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError] {
     let current = buf_position(buf);
     let seek = buf_seek(buf, position);
@@ -1312,39 +1025,40 @@ fn buf_peek_u8(buf: ByteBuffer, position: Int) -> Result[UInt8, BufferError] {
     out
 }
 
-/// `buf_size` in `std.buffer`.
+/// The number of bytes in the buffer. It is not the room that it has.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_size` with module-specific arguments.
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_size(data), 4);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_size(buf: ByteBuffer) -> Int {
     buf_position(buf) + buf_remaining(buf)
 }
 
-/// `buf_size_u32` in `std.buffer`.
+/// The same as `buf_size`, as a `UInt32`. `InvalidInput` when it does not fit.
+///
+/// ## Example
+/// ```aic
+/// let data = buffer.new_buffer(8);
+/// assert(buffer.buf_write_u32_be(data, 7).is_ok());
+/// assert_eq(buffer.buf_size_u32(data).unwrap_or(0), 4);
+/// ```
 fn buf_size_u32(buf: ByteBuffer) -> Result[BufferCountU32, BufferError] {
     buffer_int_to_u32(buf_size(buf))
 }
 
-/// `buf_slice` in `std.buffer`.
+/// A new buffer with a copy of `length` bytes from the place `start`. `InvalidInput` when they are
+/// not all in the buffer.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.buffer` and call `buf_slice` with module-specific arguments.
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(part) = buffer.buf_slice(data, 4, 4) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(buffer.buffer_to_bytes(part)), "time");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, BufferError] {
     if start < 0 || length < 0 {
         Err(InvalidInput())
@@ -1364,7 +1078,15 @@ fn buf_slice(buf: ByteBuffer, start: Int, length: Int) -> Result[ByteBuffer, Buf
     }
 }
 
-/// `buf_slice_u32` in `std.buffer`.
+/// The same as `buf_slice`. `InvalidInput` also for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// let data = buffer.buffer_from_bytes(bytes.from_string("tea time"));
+/// let Ok(part) = buffer.buf_slice_u32(data, 4, 4) else { panic("bad data") };
+/// assert_eq(bytes.to_string_lossy(buffer.buffer_to_bytes(part)), "time");
+/// ```
 fn buf_slice_u32(
     buf: ByteBuffer,
     start: BufferOffsetU32,

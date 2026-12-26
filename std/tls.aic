@@ -1,8 +1,22 @@
-/// The `std.tls` module provides standard-library `tls` APIs.
+/// Encrypted connections with TLS 1.2 and TLS 1.3.
+///
+/// A client calls `tls_connect_addr` with `default_tls_config()`. It checks that the certificate of
+/// the server is good and is for the host of the address. A server calls `tcp_accept` of `std.net`
+/// and then `tls_accept_stream`. `tls_send` and `tls_recv` work like `tcp_send` and `tcp_recv`, and
+/// the protocol inside, such as HTTP, is the work of the program.
+///
+/// A `ByteStream` is a connection with or without TLS, for code that works with both.
+///
+/// A program with these functions needs OpenSSL on the computer that builds it (`E5040`) and on
+/// each one that runs it.
 ///
 /// ## Example
 /// ```aic
-/// import std.tls;
+/// fn first_line(host: String) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     let server = tls.tls_connect_addr(f"{host}:443", tls.default_tls_config(), 5000)?;
+///     tls.tls_send(server, f"HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")?;
+///     tls.tls_recv(server, 1000, 5000)
+/// }
 /// ```
 module std.tls;
 
@@ -13,21 +27,19 @@ import std.result;
 import std.string;
 import std.time;
 
+/// A number of bytes that cannot be negative.
 type TlsByteCountU32 = UInt32;
+/// The version of TLS as a number: 12 for TLS 1.2 and 13 for TLS 1.3.
 type TlsVersionCode = UInt8;
 
-/// `TlsError` is a `enum` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TlsError` through `std.tls` APIs.
-/// ```
+/// Why a function of this module failed.
 enum TlsError {
-    /// `HandshakeFailed` enum variant.
+    /// Both sides found no way to speak TLS with each other, for example because the other side
+    /// speaks no TLS.
     HandshakeFailed,
-    /// `CertificateInvalid` enum variant.
+    /// The certificate of the other side is wrong, or its issuer is not trusted.
     CertificateInvalid,
-    /// `CertificateExpired` enum variant.
+    /// The time of the certificate is over.
     CertificateExpired,
     /// The certificate is for another host name or IP address.
     HostnameMismatch,
@@ -36,9 +48,10 @@ enum TlsError {
     ProtocolError,
     /// The peer closed the connection, or the program closed this handle.
     ConnectionClosed,
-    /// `Cancelled` enum variant.
+    /// `tls_async_cancel_int`, `tls_async_cancel_string` or `tls_async_shutdown` ended the
+    /// operation.
     Cancelled,
-    /// `Io` enum variant.
+    /// There is no connection, or another error of the system.
     Io,
     /// The time was over. The bytes that came before that stay in the stream.
     Timeout,
@@ -48,57 +61,43 @@ enum TlsError {
     ServerNameMissing,
 }
 
-/// `TlsVersion` is a `enum` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TlsVersion` through `std.tls` APIs.
-/// ```
+/// A version of TLS.
 enum TlsVersion {
-    /// `Tls12` enum variant.
+    /// TLS 1.2.
     Tls12,
-    /// `Tls13` enum variant.
+    /// TLS 1.3, the newest one.
     Tls13,
 }
 
-/// `TlsConfig` says which certificates a connection trusts, and with which
-/// certificate it shows who it is.
+/// Which certificates a connection trusts, and with which certificate it shows who it is. Begin
+/// with `default_tls_config()` and change what you need.
 ///
-/// The three `_pem` fields hold the text of a PEM file and not its path. The
-/// program reads the file itself, so only the function that reads it needs the
-/// effect and the capability `fs`:
+/// The three `_pem` fields hold the text of a PEM file and not its path. The program reads the file
+/// itself, so only the function that reads it needs the effect and the capability `fs`:
 ///
-/// - `ca_cert_pem`: the certificates to trust. With `None()`, a client trusts
-///   those of the system.
-/// - `client_cert_pem`: the own certificate, also for a server. More
-///   certificates after it go to the other side with it.
+/// - `ca_cert_pem`: the certificates to trust. With `None`, a client trusts those of the system.
+/// - `client_cert_pem`: the own certificate, also for a server. More certificates after it go to
+///   the other side with it.
 /// - `client_key_pem`: the private key of the own certificate.
 ///
-/// With `verify_server: true`, a client accepts only a certificate from an issuer
-/// that it trusts, and only one for `server_name`. This is a host name such as
-/// `"example.com"`, or an IP address without brackets such as `"::1"`. The
-/// server gets a host name too (SNI), and never an IP address. With `None()`,
-/// `tls_connect_addr` uses the host of its address, `tls_connect` and
-/// `tls_upgrade` have a parameter for it, and the other functions of a client
-/// return `ServerNameMissing`.
+/// With `verify_server: true`, a client accepts only a certificate from an issuer that it trusts,
+/// and only one for `server_name`. This is a host name such as `"example.com"`, or an IP address
+/// without brackets such as `"::1"`. The server gets a host name too (SNI), and never an IP
+/// address. With `None`, `tls_connect_addr` uses the host of its address, `tls_connect` and
+/// `tls_upgrade` have a parameter for it, and the other functions of a client return
+/// `ServerNameMissing`.
 ///
-/// For a server, `verify_server: true` asks each client for a certificate, and
-/// `server_name` has no meaning.
+/// For a server, `verify_server: true` asks each client for a certificate, and `server_name` has no
+/// meaning.
 ///
 /// ## Example
 /// ```aic
 /// import std.fs;
-/// import std.tls;
-///
 /// fn trust_only(path: String) -> Result[TlsConfig, FsError] effects { fs } capabilities { fs } {
 ///     let certificates = fs.read_text(path)?;
-///     Ok(TlsConfig {
-///         verify_server: true,
-///         ca_cert_pem: Some(certificates),
-///         client_cert_pem: None(),
-///         client_key_pem: None(),
-///         server_name: None(),
-///     })
+///     let mut config = tls.default_tls_config();
+///     config.ca_cert_pem = Some(certificates);
+///     Ok(config)
 /// }
 /// ```
 struct TlsConfig {
@@ -109,89 +108,69 @@ struct TlsConfig {
     server_name: Option[String],
 }
 
-/// `TlsStream` is one encrypted connection. It has one owner, and it closes when
-/// the owner goes away.
-///
-/// ## Example
-/// ```aic
-/// // Use `TlsStream` through `std.tls` APIs.
-/// ```
+/// One encrypted connection. It has one owner, and it closes when the owner goes away.
 struct TlsStream {
     pub(crate) handle: Int,
 }
 
-/// `ByteStream` is a `enum` in `std.tls`.
+/// A connection with or without TLS. It has one owner, and it closes when the owner goes away.
 ///
 /// ## Example
 /// ```aic
-/// // Use `ByteStream` through `std.tls` APIs.
+/// import std.bytes;
+/// import std.net;
+/// fn greet(stream: ByteStream) -> Result[Int, ByteStreamError] effects { net } {
+///     tls.byte_stream_send(stream, bytes.from_string("hello"))
+/// }
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert_eq(greet(client).unwrap_or(0), 5);
+/// assert(tls.byte_stream_recv_exact(server, 5, 1000).is_ok());
 /// ```
 enum ByteStream {
-    /// `Tcp` enum variant.
+    /// A connection without TLS.
     Tcp(TcpStream),
-    /// `Tls` enum variant.
+    /// A connection with TLS.
     Tls(TlsStream),
 }
 
-/// `ByteStreamError` is a `enum` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Use `ByteStreamError` through `std.tls` APIs.
-/// ```
+/// Why a function for a `ByteStream` failed.
 enum ByteStreamError {
-    /// `Net` enum variant.
+    /// An error of a connection without TLS.
     Net(NetError),
-    /// `Tls` enum variant.
+    /// An error of a connection with TLS.
     Tls(TlsError),
 }
 
-/// `TlsAsyncIntSelection` is a `struct` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TlsAsyncIntSelection` through `std.tls` APIs.
-/// ```
+/// The first send that was over: its place in the list, and the number of bytes.
 struct TlsAsyncIntSelection {
     index: Int,
     value: Int,
 }
 
-/// `TlsAsyncStringSelection` is a `struct` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Use `TlsAsyncStringSelection` through `std.tls` APIs.
-/// ```
+/// The first receive that was over: its place in the list, and the bytes.
 struct TlsAsyncStringSelection {
     index: Int,
     payload: Bytes,
 }
 
-/// `TlsAsyncIntSelectionU32` is a `struct` in `std.tls`.
+/// A `TlsAsyncIntSelection` with numbers that cannot be negative.
 struct TlsAsyncIntSelectionU32 {
     index: UInt32,
     value: TlsByteCountU32,
 }
 
-/// `TlsAsyncStringSelectionU32` is a `struct` in `std.tls`.
+/// A `TlsAsyncStringSelection` with a place that cannot be negative.
 struct TlsAsyncStringSelectionU32 {
     index: UInt32,
     payload: Bytes,
 }
 
-/// `aic_tls_connect_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_connect_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_connect_with_config`.
 intrinsic fn aic_tls_connect_intrinsic(
     tcp_fd: Int,
     verify_server: Bool,
@@ -204,18 +183,7 @@ intrinsic fn aic_tls_connect_intrinsic(
     server_name: String,
     has_server_name: Bool,
 ) -> Result[Int, TlsError] effects { net };
-/// `aic_tls_connect_addr_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_connect_addr_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_connect_addr`.
 intrinsic fn aic_tls_connect_addr_intrinsic(
     addr: String,
     verify_server: Bool,
@@ -229,18 +197,7 @@ intrinsic fn aic_tls_connect_addr_intrinsic(
     has_server_name: Bool,
     timeout_ms: Int,
 ) -> Result[Int, TlsError] effects { net };
-/// `aic_tls_accept_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_accept_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_accept_timeout`.
 intrinsic fn aic_tls_accept_intrinsic(
     listener_handle: Int,
     verify_server: Bool,
@@ -278,253 +235,61 @@ intrinsic fn aic_tls_connect_timeout_intrinsic(
     has_server_name: Bool,
     timeout_ms: Int,
 ) -> Result[Int, TlsError] effects { net };
-/// `aic_tls_send_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_send_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_send` and `tls_send_bytes`.
 intrinsic fn aic_tls_send_intrinsic(handle: Int, payload: String) -> Result[Int, TlsError] effects { net };
-/// `aic_tls_send_timeout_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_send_timeout_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_send_timeout` and `tls_send_bytes_timeout`.
 intrinsic fn aic_tls_send_timeout_intrinsic(handle: Int, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net };
-/// `aic_tls_recv_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_recv_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_recv`, `tls_recv_u32` and `tls_recv_bytes`.
 intrinsic fn aic_tls_recv_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
-/// The runtime part of `tls_recv_exact`.
+/// The runtime part of `tls_recv_exact_deadline`.
 intrinsic fn aic_tls_recv_exact_intrinsic(handle: Int, count: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net };
-/// `aic_tls_async_send_submit_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_send_submit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_send_submit`.
 intrinsic fn aic_tls_async_send_submit_intrinsic(handle: Int, payload: String, timeout_ms: Int) -> Result[AsyncIntOp, TlsError] effects { net, concurrency };
-/// `aic_tls_async_recv_submit_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_recv_submit_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_recv_submit` and `tls_async_recv_submit_u32`.
 intrinsic fn aic_tls_async_recv_submit_intrinsic(handle: Int, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency };
-/// `aic_tls_async_wait_int_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_wait_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_wait_int`.
 intrinsic fn aic_tls_async_wait_int_intrinsic(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency };
-/// `aic_tls_async_wait_string_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_wait_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_wait_string`.
 intrinsic fn aic_tls_async_wait_string_intrinsic(op: AsyncStringOp, timeout_ms: Int) -> Result[String, TlsError] effects { net, concurrency };
-/// `aic_tls_async_cancel_int_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_cancel_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_cancel_int`.
 intrinsic fn aic_tls_async_cancel_int_intrinsic(op: AsyncIntOp) -> Result[Bool, TlsError] effects { net, concurrency };
-/// `aic_tls_async_cancel_string_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_cancel_string_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_cancel_string`.
 intrinsic fn aic_tls_async_cancel_string_intrinsic(op: AsyncStringOp) -> Result[Bool, TlsError] effects { net, concurrency };
-/// `aic_tls_async_shutdown_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_shutdown_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_shutdown`.
 intrinsic fn aic_tls_async_shutdown_intrinsic() -> Result[Bool, TlsError] effects { net, concurrency };
-/// `aic_tls_async_pressure_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_async_pressure_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_async_runtime_pressure`.
 intrinsic fn aic_tls_async_pressure_intrinsic() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency };
-/// `aic_tls_close_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_close_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_close`.
 intrinsic fn aic_tls_close_intrinsic(handle: Int) -> Result[Bool, TlsError] effects { net };
-/// `aic_tls_own_handle_intrinsic` in `std.tls`.
-///
-/// Returns `handle` as the owner of the stream it names: the value closes the
-/// stream when it goes out of scope. A handle built with a struct literal is
-/// only a second reference, which closes nothing.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_own_handle_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// This function does not fail.
+/// The runtime part of `tls_connect_with_config`, `tls_connect_addr`, `tls_connect_timeout`,
+/// `tls_accept_stream` and `tls_accept_timeout`.
 intrinsic fn aic_tls_own_handle_intrinsic[T](handle: T) -> T;
-/// `aic_tls_peer_subject_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_peer_subject_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_peer_subject`.
 intrinsic fn aic_tls_peer_subject_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
 /// The runtime part of `tls_peer_cn`.
 intrinsic fn aic_tls_peer_cn_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
 
-/// `aic_tls_peer_issuer_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_peer_issuer_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_peer_issuer`.
 intrinsic fn aic_tls_peer_issuer_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
-/// `aic_tls_peer_fingerprint_sha256_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_peer_fingerprint_sha256_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_peer_fingerprint_sha256`.
 intrinsic fn aic_tls_peer_fingerprint_sha256_intrinsic(handle: Int) -> Result[String, TlsError] effects { net };
-/// `aic_tls_peer_san_entries_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_peer_san_entries_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_peer_san_entries`.
 intrinsic fn aic_tls_peer_san_entries_intrinsic(handle: Int) -> Result[Vec[String], TlsError] effects { net };
-/// `aic_tls_version_intrinsic` in `std.tls`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.tls` and call `aic_tls_version_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `tls_version_code`.
 intrinsic fn aic_tls_version_intrinsic(handle: Int) -> Result[Int, TlsError] effects { net };
 
-/// A client that trusts the certificates of the system, checks the certificate of the server,
-/// and has no certificate of its own. It has no `server_name`: `tls_connect_addr` takes it from
-/// the address, and `tls_connect` and `tls_upgrade` from a parameter.
+/// A client that trusts the certificates of the system, checks the certificate of the server, and
+/// has no certificate of its own.
+///
+/// It has no `server_name`: `tls_connect_addr` takes it from the address, and `tls_connect` and
+/// `tls_upgrade` from a parameter.
+///
+/// ## Example
+/// ```aic
+/// let config = tls.default_tls_config();
+/// assert(config.verify_server);
+/// assert(config.server_name == None);
+/// ```
 fn default_tls_config() -> TlsConfig {
     TlsConfig {
         verify_server: true,
@@ -535,18 +300,17 @@ fn default_tls_config() -> TlsConfig {
     }
 }
 
-/// `unsafe_insecure_tls_config` in `std.tls`.
+/// A client that does not check the certificate of the server. Everybody on the way can pretend to
+/// be the server and read all data, so use it only for a test on your own computer. For a
+/// certificate of your own, use `ca_cert_pem` of `TlsConfig` instead.
+///
+/// `server_name` is only the name that the server gets.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `unsafe_insecure_tls_config` with module-specific arguments.
+/// let config = tls.unsafe_insecure_tls_config(None);
+/// assert(!config.verify_server);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig {
     TlsConfig {
         verify_server: false,
@@ -557,18 +321,13 @@ fn unsafe_insecure_tls_config(server_name: Option[String]) -> TlsConfig {
     }
 }
 
-/// `option_text` in `std.tls`.
+/// The text, or an empty one for `None`. `value.unwrap_or("")` does the same.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `option_text` with module-specific arguments.
+/// assert_eq(tls.option_text(Some("tea")), "tea");
+/// assert_eq(tls.option_text(None), "");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn option_text(value: Option[String]) -> String {
     match value {
         Some(text) => text,
@@ -576,18 +335,13 @@ fn option_text(value: Option[String]) -> String {
     }
 }
 
-/// `option_present` in `std.tls`.
+/// Whether there is a text. `value.is_some()` does the same.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `option_present` with module-specific arguments.
+/// assert(tls.option_present(Some("tea")));
+/// assert(!tls.option_present(None));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn option_present(value: Option[String]) -> Bool {
     match value {
         Some(_) => true,
@@ -600,11 +354,20 @@ fn option_present(value: Option[String]) -> Bool {
 ///
 /// The handshake has no time limit. `tls_connect_timeout` and `tls_connect_addr` have one.
 ///
-/// ## Errors
 /// `ConnectionClosed` when the peer ends the connection or the program closed `stream`, and
 /// `ProtocolError` for a wrong configuration, and when the peer sent bytes before the handshake.
 /// `ServerNameMissing` when `config` has `verify_server: true` and no `server_name`. The others say
 /// why the certificate is not good.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
+///     let mut config = tls.default_tls_config();
+///     config.server_name = Some("example.com");
+///     tls.tls_connect_with_config(stream, config)
+/// }
+/// ```
 fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_connect_intrinsic(
         stream.handle,
@@ -624,8 +387,16 @@ fn tls_connect_with_config(stream: TcpStream, config: TlsConfig) -> Result[TlsSt
     }
 }
 
-/// `tls_connect_with_config` with `hostname` as the server name. The handshake has no time limit;
-/// `tls_connect_timeout` has one.
+/// The same as `tls_connect_with_config`, with `hostname` as the server name. The handshake has no
+/// time limit; `tls_connect_timeout` has one.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
+///     tls.tls_connect(stream, "example.com", tls.default_tls_config())
+/// }
+/// ```
 fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     let applied = TlsConfig {
         verify_server: config.verify_server,
@@ -639,20 +410,38 @@ fn tls_connect(stream: TcpStream, hostname: String, config: TlsConfig) -> Result
 
 /// The same as `tls_connect`, for a protocol that starts without TLS and then changes to it. The
 /// handshake has no time limit; `tls_connect_timeout` has one.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// fn start_tls(mail: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
+///     // After the command STARTTLS and the answer of the server.
+///     tls.tls_upgrade(mail, "mail.example.com", tls.default_tls_config())
+/// }
+/// ```
 fn tls_upgrade(stream: TcpStream, hostname: String, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_connect(stream, hostname, config)
 }
 
-/// Connects to `addr`, for example `"example.com:443"`, and makes the TLS handshake. Both
-/// together take at most `timeout_ms`.
+/// Connects to `addr`, for example `"example.com:443"`, and makes the TLS handshake. Both together
+/// take at most `timeout_ms`.
 ///
 /// With `verify_server: true` and no `server_name`, the certificate has to be good for the host of
 /// `addr`. For `"127.0.0.1:443"` and `"[::1]:443"` this is the IP address. Give a `server_name`
 /// when the certificate of the server has another name than the address.
 ///
-/// ## Errors
 /// `Timeout` when the time is over, also when the peer accepts the connection and then sends
 /// nothing. The others say why there is no connection, or why the certificate is not good.
+///
+/// ## Example
+/// ```aic
+/// fn is_secure(host: String) -> Bool effects { net } capabilities { net } {
+///     match tls.tls_connect_addr(f"{host}:443", tls.default_tls_config(), 5000) {
+///         Ok(_) => true,
+///         Err(_) => false,
+///     }
+/// }
+/// ```
 fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
     let raw = aic_tls_connect_addr_intrinsic(
         addr,
@@ -673,14 +462,22 @@ fn tls_connect_addr(addr: String, config: TlsConfig, timeout_ms: Int) -> Result[
     }
 }
 
-/// Makes the TLS handshake as a client on an open TCP connection, for example after the command
-/// of a protocol that starts without TLS. The handshake takes at most `timeout_ms`. `stream`
-/// cannot be used after that: the TLS stream has the connection, and a handshake that fails
-/// closes it.
+/// Makes the TLS handshake as a client on an open TCP connection, for example after the command of
+/// a protocol that starts without TLS. The handshake takes at most `timeout_ms`. `stream` cannot be
+/// used after that: the TLS stream has the connection, and a handshake that fails closes it.
 ///
-/// ## Errors
-/// `Timeout` when the time is over, and the errors of `tls_connect_with_config`. A negative
-/// limit is `ProtocolError`.
+/// `Timeout` when the time is over, and the errors of `tls_connect_with_config`. A negative limit
+/// is `ProtocolError`.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// fn secure(stream: TcpStream) -> Result[TlsStream, TlsError] effects { net } capabilities { net } {
+///     let mut config = tls.default_tls_config();
+///     config.server_name = Some("example.com");
+///     tls.tls_connect_timeout(stream, config, 5000)
+/// }
+/// ```
 fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_connect_timeout_intrinsic(
         stream.handle,
@@ -705,14 +502,18 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 /// takes at most `timeout_ms`. `stream` cannot be used after that: the TLS stream has the
 /// connection, and a handshake that fails closes it.
 ///
-/// A server for more than one client accepts the connections in a loop, and calls this function
-/// in a task of the connection. So a client that sends nothing holds only its own task. The
-/// connection goes to the task through a channel, because a closure keeps what it holds.
+/// A server for more than one client accepts the connections in a loop, and calls this function in
+/// a task of the connection. So a client that sends nothing holds only its own task. The connection
+/// goes to the task through a channel, because a closure keeps what it holds.
+///
+/// `Timeout` when the client did not end the handshake in time, `ConnectionClosed` when it ended
+/// the connection or the program closed `stream`, and `ProtocolError` for a wrong configuration and
+/// a negative limit.
 ///
 /// ## Example
 /// ```aic
 /// import std.concurrent;
-///
+/// import std.net;
 /// // Accepts `count` clients. Each one gets a task of its own.
 /// fn serve(listener: TcpListener, config: TlsConfig, count: Int) -> () effects { net, concurrency } capabilities { concurrency } {
 ///     for _ in 0..count {
@@ -727,11 +528,6 @@ fn tls_connect_timeout(stream: TcpStream, config: TlsConfig, timeout_ms: Int) ->
 ///     }
 /// }
 /// ```
-///
-/// ## Errors
-/// `Timeout` when the client did not end the handshake in time, `ConnectionClosed` when it ended
-/// the connection or the program closed `stream`, and `ProtocolError` for a wrong configuration
-/// and a negative limit.
 fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_accept_stream_intrinsic(
         stream.handle,
@@ -754,13 +550,29 @@ fn tls_accept_stream(stream: TcpStream, config: TlsConfig, timeout_ms: Int) -> R
 /// client has `timeout_ms` for the handshake too, so the call takes at most twice that time. A
 /// handshake that fails closes the connection of the client; the listener stays open.
 ///
-/// The other clients wait in this time, also when the client sends nothing. A server for more
-/// than one client uses `tcp_accept` and `tls_accept_stream`.
+/// The other clients wait in this time, also when the client sends nothing. A server for more than
+/// one client uses `tcp_accept` and `tls_accept_stream`.
 ///
-/// ## Errors
 /// `Timeout` when no client came, and when a client did not end the handshake in time.
 /// `ConnectionClosed` when the client ended the connection, or the program closed `listener`.
 /// `ProtocolError` for a wrong configuration.
+///
+/// ## Example
+/// ```aic
+/// import std.fs;
+/// import std.net;
+/// fn greet_one(listener: TcpListener) -> Result[Int, TlsError] effects { net, fs } capabilities { net, fs } {
+///     let config = TlsConfig {
+///         verify_server: false, // Do not ask the client for a certificate.
+///         ca_cert_pem: None,
+///         client_cert_pem: Some(fs.read_text("server.crt").unwrap_or("")),
+///         client_key_pem: Some(fs.read_text("server.key").unwrap_or("")),
+///         server_name: None,
+///     };
+///     let client = tls.tls_accept_timeout(listener, config, 5000)?;
+///     tls.tls_send(client, "hello")
+/// }
+/// ```
 fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int) -> Result[TlsStream, TlsError] effects { net } {
     let raw = aic_tls_accept_intrinsic(
         listener.handle,
@@ -779,93 +591,118 @@ fn tls_accept_timeout(listener: TcpListener, config: TlsConfig, timeout_ms: Int)
     }
 }
 
-/// `tls_accept_timeout` with 30 seconds. The other clients wait while one makes its handshake. A
-/// server for more than one client uses `tcp_accept` and `tls_accept_stream`.
+/// The same as `tls_accept_timeout`, with 30 seconds. The other clients wait while one makes its
+/// handshake. A server for more than one client uses `tcp_accept` and `tls_accept_stream`.
+///
+/// ## Example
+/// ```aic
+/// import std.fs;
+/// import std.net;
+/// fn greet_one(listener: TcpListener) -> Result[Int, TlsError] effects { net, fs } capabilities { net, fs } {
+///     let config = TlsConfig {
+///         verify_server: false, // Do not ask the client for a certificate.
+///         ca_cert_pem: None,
+///         client_cert_pem: Some(fs.read_text("server.crt").unwrap_or("")),
+///         client_key_pem: Some(fs.read_text("server.key").unwrap_or("")),
+///         server_name: None,
+///     };
+///     let client = tls.tls_accept(listener, config)?;
+///     tls.tls_send(client, "hello")
+/// }
+/// ```
 fn tls_accept(listener: TcpListener, config: TlsConfig) -> Result[TlsStream, TlsError] effects { net } {
     tls_accept_timeout(listener, config, 30000)
 }
 
-/// `tls_send` in `std.tls`.
+/// Sends all bytes of `payload` and returns their number. It waits without a limit while the other
+/// side does not read: `tls_send_timeout` has one.
+///
+/// Several tasks can send on one stream: a text goes out whole before the next one starts.
+/// `ConnectionClosed` when the connection is over.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_send` with module-specific arguments.
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send(peer, "hello")
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_send(stream: TlsStream, payload: String) -> Result[Int, TlsError] effects { net } {
     aic_tls_send_intrinsic(stream.handle, payload)
 }
 
-/// `tls_send_bytes` in `std.tls`.
+/// The same as `tls_send`, for bytes that are no text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_send_bytes` with module-specific arguments.
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send_bytes(peer, bytes.from_string("hello"))
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_send_bytes(stream: TlsStream, data: Bytes) -> Result[Int, TlsError] effects { net } {
     aic_tls_send_intrinsic(stream.handle, data.data)
 }
 
-/// `tls_send_timeout` in `std.tls`.
+/// Sends all bytes of `payload` and returns their number, in at most `timeout_ms` milliseconds,
+/// also when the other side does not read.
+///
+/// `Timeout` when the time is over. Then the other side can have a part of the bytes, and nobody
+/// knows how many, so close the stream. `ProtocolError` for a negative time.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_send_timeout` with module-specific arguments.
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send_timeout(peer, "hello", 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_send_timeout(stream: TlsStream, payload: String, timeout_ms: Int) -> Result[Int, TlsError] effects { net } {
     aic_tls_send_timeout_intrinsic(stream.handle, payload, timeout_ms)
 }
 
-/// `tls_send_bytes_timeout` in `std.tls`.
+/// The same as `tls_send_timeout`, for bytes that are no text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_send_bytes_timeout` with module-specific arguments.
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send_bytes_timeout(peer, bytes.from_string("hello"), 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_send_bytes_timeout(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net } {
     aic_tls_send_timeout_intrinsic(stream.handle, data.data, timeout_ms)
 }
 
-/// `tls_recv` in `std.tls`.
+/// The bytes that are there, at most `max_bytes`, as a text. It waits up to `timeout_ms`
+/// milliseconds for the first one, and not for more of them. So call it again until the message is
+/// complete, or call `tls_recv_exact`.
+///
+/// A part of a message can end inside a letter such as `é`, so for more than plain ASCII use
+/// `tls_recv_bytes`.
+///
+/// `ConnectionClosed` when the other side sends nothing more, which is the normal end. `Timeout`
+/// when nothing came in time, and `ProtocolError` for a negative number. With `max_bytes` 0 the
+/// result is empty.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_recv` with module-specific arguments.
+/// fn answer(server: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send(server, "PING\n")?;
+///     tls.tls_recv(server, 1024, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[String, TlsError] effects { net } {
     aic_tls_recv_intrinsic(stream.handle, max_bytes, timeout_ms)
 }
 
-/// `tls_recv_u32` in `std.tls`.
+/// The same as `tls_recv`, with a `UInt32` as the number of bytes. `ProtocolError` for a number
+/// above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// fn answer(server: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     tls.tls_recv_u32(server, 1024, 5000)
+/// }
+/// ```
 fn tls_recv_u32(
     stream: TlsStream,
     max_bytes: TlsByteCountU32,
@@ -877,18 +714,19 @@ fn tls_recv_u32(
     }
 }
 
-/// `tls_recv_bytes` in `std.tls`.
+/// The same as `tls_recv`, for bytes that are no text.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_recv_bytes` with module-specific arguments.
+/// import std.bytes;
+/// fn all_bytes(server: TlsStream) -> Int effects { net } capabilities { net } {
+///     let mut received = 0;
+///     while let Ok(data) = tls.tls_recv_bytes(server, 4096, 5000) {
+///         received += bytes.byte_len(data);
+///     }
+///     received
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net } {
     let raw = aic_tls_recv_intrinsic(stream.handle, max_bytes, timeout_ms);
     match raw {
@@ -897,7 +735,16 @@ fn tls_recv_bytes(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[
     }
 }
 
-/// `tls_recv_bytes_u32` in `std.tls`.
+/// The same as `tls_recv_bytes`, with a `UInt32` as the number of bytes. `ProtocolError` for a
+/// number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn answer(server: TlsStream) -> Result[Bytes, TlsError] effects { net } capabilities { net } {
+///     tls.tls_recv_bytes_u32(server, 4096, 5000)
+/// }
+/// ```
 fn tls_recv_bytes_u32(
     stream: TlsStream,
     max_bytes: TlsByteCountU32,
@@ -909,39 +756,56 @@ fn tls_recv_bytes_u32(
     }
 }
 
-/// `tls_async_send_submit` in `std.tls`.
+/// Starts to send all bytes of `data` and returns at once. A thread of its own does the work.
+/// `tls_async_wait_int` waits for the end. The send ends with `Timeout` after `timeout_ms`
+/// milliseconds.
+///
+/// The start fails with `ProtocolError` for a negative time, and with `Timeout` when too many
+/// operations are open. The errors of the connection come from the wait.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_send_submit` with module-specific arguments.
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
+///     tls.tls_async_wait_int(op, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_send_submit(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[AsyncIntOp, TlsError] effects { net, concurrency } {
     aic_tls_async_send_submit_intrinsic(stream.handle, data.data, timeout_ms)
 }
 
-/// `tls_async_recv_submit` in `std.tls`.
+/// Starts to wait for bytes, at most `max_bytes`, and returns at once. A thread of its own does the
+/// work. `tls_async_wait_string` waits for the result, which is that of `tls_recv_bytes`. The
+/// receive ends with `Timeout` after `timeout_ms` milliseconds.
+///
+/// The start fails with `ProtocolError` for a negative number, and with `Timeout` when too many
+/// operations are open. The errors of the connection come from the wait.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_recv_submit` with module-specific arguments.
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
+///     tls.tls_send(peer, "PING\n")?;
+///     tls.tls_async_wait_string(op, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_recv_submit(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[AsyncStringOp, TlsError] effects { net, concurrency } {
     aic_tls_async_recv_submit_intrinsic(stream.handle, max_bytes, timeout_ms)
 }
 
-/// `tls_async_recv_submit_u32` in `std.tls`.
+/// The same as `tls_async_recv_submit`, with a `UInt32` as the number of bytes. `ProtocolError` for
+/// a number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_recv_submit_u32(peer, 1024, 5000)?;
+///     tls.tls_async_wait_string(op, 5000)
+/// }
+/// ```
 fn tls_async_recv_submit_u32(
     stream: TlsStream,
     max_bytes: TlsByteCountU32,
@@ -953,34 +817,38 @@ fn tls_async_recv_submit_u32(
     }
 }
 
-/// `tls_async_wait_int` in `std.tls`.
+/// Waits for the end of a send, at most `timeout_ms` milliseconds, and returns the number of bytes.
+///
+/// `Timeout` when it is not over: the send goes on, and another call can wait for it. `Cancelled`
+/// after `tls_async_cancel_int`, and `ProtocolError` when another call took the result and for a
+/// negative time.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_int` with module-specific arguments.
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
+///     tls.tls_async_wait_int(op, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency } {
     aic_tls_async_wait_int_intrinsic(op, timeout_ms)
 }
 
-/// `tls_async_wait_string` in `std.tls`.
+/// Waits for the end of a receive, at most `timeout_ms` milliseconds, and returns the bytes.
+///
+/// `Timeout` when it is not over: the receive goes on, and another call can wait for it.
+/// `Cancelled` after `tls_async_cancel_string`, and `ProtocolError` when another call took the
+/// result and for a negative time.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_string` with module-specific arguments.
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
+///     tls.tls_async_wait_string(op, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency } {
     let raw = aic_tls_async_wait_string_intrinsic(op, timeout_ms);
     match raw {
@@ -989,50 +857,48 @@ fn tls_async_wait_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, Tl
     }
 }
 
-/// `tls_async_cancel_int` in `std.tls`.
+/// Ends a send. The result is `Ok(true)` when it was not over, and `Ok(false)` when it was. The
+/// other side can have a part of the bytes, and nobody knows how many, so close the stream. A wait
+/// for it returns `Cancelled`. `ProtocolError` when a call took its result already.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_cancel_int` with module-specific arguments.
+/// import std.bytes;
+/// fn give_up(peer: TlsStream) -> Result[Bool, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
+///     tls.tls_async_cancel_int(op)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_cancel_int(op: AsyncIntOp) -> Result[Bool, TlsError] effects { net, concurrency } {
     aic_tls_async_cancel_int_intrinsic(op)
 }
 
-/// `tls_async_cancel_string` in `std.tls`.
+/// Ends a receive. The result is `Ok(true)` when it was not over, and `Ok(false)` when it was. No
+/// byte gets lost: the next receive gets what comes. A wait for it returns `Cancelled`.
+/// `ProtocolError` when a call took its result already.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_cancel_string` with module-specific arguments.
+/// fn give_up(peer: TlsStream) -> Result[Bool, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
+///     tls.tls_async_cancel_string(op)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_cancel_string(op: AsyncStringOp) -> Result[Bool, TlsError] effects { net, concurrency } {
     aic_tls_async_cancel_string_intrinsic(op)
 }
 
-/// `tls_async_poll_int` in `std.tls`.
+/// The number of bytes of a send, or `Ok(None)` while it goes on. It does not wait. The errors are
+/// those of `tls_async_wait_int`. `Ok(None)` also comes when the send itself ended with `Timeout`,
+/// so give the loop a limit of its own.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_poll_int` with module-specific arguments.
+/// import std.net;
+/// fn is_sent(op: AsyncIntOp) -> Bool effects { net, concurrency } capabilities { net, concurrency } {
+///     tls.tls_async_poll_int(op) == Ok(Some(5))
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_poll_int(op: AsyncIntOp) -> Result[Option[Int], TlsError] effects { net, concurrency } {
     let waited = tls_async_wait_int(AsyncIntOp { handle: op.handle }, 0);
     match waited {
@@ -1045,18 +911,20 @@ fn tls_async_poll_int(op: AsyncIntOp) -> Result[Option[Int], TlsError] effects {
     }
 }
 
-/// `tls_async_poll_string` in `std.tls`.
+/// The bytes of a receive, or `Ok(None)` while it goes on. It does not wait. The errors are those
+/// of `tls_async_wait_string`. `Ok(None)` also comes when the receive itself ended with `Timeout`,
+/// so give the loop a limit of its own.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_poll_string` with module-specific arguments.
+/// import std.net;
+/// fn has_answer(op: AsyncStringOp) -> Bool effects { net, concurrency } capabilities { net, concurrency } {
+///     match tls.tls_async_poll_string(op) {
+///         Ok(Some(_)) => true,
+///         _ => false,
+///     }
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], TlsError] effects { net, concurrency } {
     let waited = tls_async_wait_string(AsyncStringOp { handle: op.handle }, 0);
     match waited {
@@ -1069,18 +937,22 @@ fn tls_async_poll_string(op: AsyncStringOp) -> Result[Option[Bytes], TlsError] e
     }
 }
 
-/// `tls_async_wait_many_int` in `std.tls`.
+/// Waits for the end of the first of several sends, at most `timeout_ms` milliseconds. The others
+/// go on.
+///
+/// `ProtocolError` for an empty `ops` or a negative time, `Timeout` when none was over in time, and
+/// the error of one that failed. After a call took the result of an operation, leave it out of the
+/// next call: it would return `ProtocolError`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_many_int` with module-specific arguments.
+/// import std.net;
+/// import std.vec;
+/// fn first_sent(ops: Vec[AsyncIntOp]) -> Result[Int, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_many_int(ops, 5000)?;
+///     Ok(first.index)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_many_int(
     ops: Vec[AsyncIntOp],
     timeout_ms: Int,
@@ -1140,7 +1012,17 @@ fn tls_async_wait_many_int(
     }
 }
 
-/// `tls_async_wait_many_int_u32` in `std.tls`.
+/// The same as `tls_async_wait_many_int`, with `UInt32` numbers in the result.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// import std.vec;
+/// fn first_sent(ops: Vec[AsyncIntOp]) -> Result[UInt32, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_many_int_u32(ops, 5000)?;
+///     Ok(first.index)
+/// }
+/// ```
 fn tls_async_wait_many_int_u32(
     ops: Vec[AsyncIntOp],
     timeout_ms: Int,
@@ -1160,18 +1042,23 @@ fn tls_async_wait_many_int_u32(
     }
 }
 
-/// `tls_async_wait_many_string` in `std.tls`.
+/// Waits for the end of the first of several receives, at most `timeout_ms` milliseconds. The
+/// others go on.
+///
+/// `ProtocolError` for an empty `ops` or a negative time, `Timeout` when none was over in time, and
+/// the error of one that failed. After a call took the result of an operation, leave it out of the
+/// next call: it would return `ProtocolError`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_many_string` with module-specific arguments.
+/// import std.bytes;
+/// import std.net;
+/// import std.vec;
+/// fn fastest(ops: Vec[AsyncStringOp]) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_many_string(ops, 5000)?;
+///     Ok(first.payload)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_many_string(
     ops: Vec[AsyncStringOp],
     timeout_ms: Int,
@@ -1231,7 +1118,18 @@ fn tls_async_wait_many_string(
     }
 }
 
-/// `tls_async_wait_many_string_u32` in `std.tls`.
+/// The same as `tls_async_wait_many_string`, with a `UInt32` as the place.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// import std.vec;
+/// fn fastest(ops: Vec[AsyncStringOp]) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_many_string_u32(ops, 5000)?;
+///     Ok(first.payload)
+/// }
+/// ```
 fn tls_async_wait_many_string_u32(
     ops: Vec[AsyncStringOp],
     timeout_ms: Int,
@@ -1248,18 +1146,16 @@ fn tls_async_wait_many_string_u32(
     }
 }
 
-/// `tls_async_wait_any_int` in `std.tls`.
+/// The same as `tls_async_wait_many_int`, for two sends. The index is 0 for `op1` and 1 for `op2`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_any_int` with module-specific arguments.
+/// import std.net;
+/// fn faster(one: AsyncIntOp, two: AsyncIntOp) -> Result[Int, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_any_int(one, two, 5000)?;
+///     Ok(first.value)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_any_int(
     op1: AsyncIntOp,
     op2: AsyncIntOp,
@@ -1269,7 +1165,17 @@ fn tls_async_wait_any_int(
     tls_async_wait_many_int(ops, timeout_ms)
 }
 
-/// `tls_async_wait_any_int_u32` in `std.tls`.
+/// The same as `tls_async_wait_many_int_u32`, for two sends. The index is 0 for `op1` and 1 for
+/// `op2`.
+///
+/// ## Example
+/// ```aic
+/// import std.net;
+/// fn faster(one: AsyncIntOp, two: AsyncIntOp) -> Result[UInt32, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_any_int_u32(one, two, 5000)?;
+///     Ok(first.value)
+/// }
+/// ```
 fn tls_async_wait_any_int_u32(
     op1: AsyncIntOp,
     op2: AsyncIntOp,
@@ -1279,18 +1185,18 @@ fn tls_async_wait_any_int_u32(
     tls_async_wait_many_int_u32(ops, timeout_ms)
 }
 
-/// `tls_async_wait_any_string` in `std.tls`.
+/// The same as `tls_async_wait_many_string`, for two receives. The index is 0 for `op1` and 1 for
+/// `op2`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_wait_any_string` with module-specific arguments.
+/// import std.bytes;
+/// import std.net;
+/// fn faster(one: AsyncStringOp, two: AsyncStringOp) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_any_string(one, two, 5000)?;
+///     Ok(first.payload)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_wait_any_string(
     op1: AsyncStringOp,
     op2: AsyncStringOp,
@@ -1300,7 +1206,18 @@ fn tls_async_wait_any_string(
     tls_async_wait_many_string(ops, timeout_ms)
 }
 
-/// `tls_async_wait_any_string_u32` in `std.tls`.
+/// The same as `tls_async_wait_many_string_u32`, for two receives. The index is 0 for `op1` and 1
+/// for `op2`.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// fn faster(one: AsyncStringOp, two: AsyncStringOp) -> Result[Bytes, TlsError] effects { net, concurrency, time } capabilities { net, concurrency, time } {
+///     let first = tls.tls_async_wait_any_string_u32(one, two, 5000)?;
+///     Ok(first.payload)
+/// }
+/// ```
 fn tls_async_wait_any_string_u32(
     op1: AsyncStringOp,
     op2: AsyncStringOp,
@@ -1310,18 +1227,17 @@ fn tls_async_wait_any_string_u32(
     tls_async_wait_many_string_u32(ops, timeout_ms)
 }
 
-/// `tls_async_send` in `std.tls`.
+/// Sends all bytes of `data` in a thread of its own, waits for the end, and returns their number.
+/// `tls_send_bytes_timeout` does the same without a thread. The errors are those of
+/// `tls_send_timeout`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_send` with module-specific arguments.
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     tls.tls_async_send(peer, bytes.from_string("hello"), 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency } {
     let submitted = tls_async_send_submit(stream, data, timeout_ms);
     match submitted {
@@ -1330,18 +1246,16 @@ fn tls_async_send(stream: TlsStream, data: Bytes, timeout_ms: Int) -> Result[Int
     }
 }
 
-/// `tls_async_recv` in `std.tls`.
+/// Receives bytes in a thread of its own, and waits for them. `tls_recv_bytes` does the same
+/// without a thread and has the same errors.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_recv` with module-specific arguments.
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     tls.tls_async_recv(peer, 1024, 5000)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency } {
     let submitted = tls_async_recv_submit(stream, max_bytes, timeout_ms);
     match submitted {
@@ -1350,7 +1264,16 @@ fn tls_async_recv(stream: TlsStream, max_bytes: Int, timeout_ms: Int) -> Result[
     }
 }
 
-/// `tls_async_recv_u32` in `std.tls`.
+/// The same as `tls_async_recv`, with a `UInt32` as the number of bytes. `ProtocolError` for a
+/// number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     tls.tls_async_recv_u32(peer, 1024, 5000)
+/// }
+/// ```
 fn tls_async_recv_u32(
     stream: TlsStream,
     max_bytes: TlsByteCountU32,
@@ -1363,8 +1286,17 @@ fn tls_async_recv_u32(
     }
 }
 
-/// `tls_async_finish_int` waits for an operation that only the caller knows, as
-/// `net.async_finish_int` does.
+/// Waits for the end of a send, as `tls_async_wait_int`. When the time is over, it also ends the
+/// send, so nothing goes on in the background.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn greet(peer: TlsStream) -> Result[Int, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_send_submit(peer, bytes.from_string("hello"), 5000)?;
+///     tls.tls_async_finish_int(op, 5000)
+/// }
+/// ```
 fn tls_async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError] effects { net, concurrency } {
     match tls_async_wait_int(op, timeout_ms) {
         Ok(value) => Ok(value),
@@ -1381,7 +1313,17 @@ fn tls_async_finish_int(op: AsyncIntOp, timeout_ms: Int) -> Result[Int, TlsError
     }
 }
 
-/// `tls_async_finish_string` is `tls_async_finish_int` for received data.
+/// Waits for the end of a receive, as `tls_async_wait_string`. When the time is over, it also ends
+/// the receive, so nothing goes on in the background.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn answer(peer: TlsStream) -> Result[Bytes, TlsError] effects { net, concurrency } capabilities { net, concurrency } {
+///     let op = tls.tls_async_recv_submit(peer, 1024, 5000)?;
+///     tls.tls_async_finish_string(op, 5000)
+/// }
+/// ```
 fn tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, concurrency } {
     match tls_async_wait_string(op, timeout_ms) {
         Ok(value) => Ok(value),
@@ -1398,39 +1340,36 @@ fn tls_async_finish_string(op: AsyncStringOp, timeout_ms: Int) -> Result[Bytes, 
     }
 }
 
-/// `tls_async_shutdown` in `std.tls`.
+/// Ends all async operations of this module. A wait for one of them returns `Cancelled`. A program
+/// does not have to call this.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_shutdown` with module-specific arguments.
+/// assert(tls.tls_async_shutdown().is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_shutdown() -> Result[Bool, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_tls_async_shutdown_intrinsic()
 }
 
-/// `tls_async_runtime_pressure` in `std.tls`.
+/// How much the async operations of this module have to do, and their limits. `active_ops` counts
+/// those that are not over, and `queue_depth` also those whose result nobody took yet.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_async_runtime_pressure` with module-specific arguments.
+/// let Ok(pressure) = tls.tls_async_runtime_pressure() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_async_runtime_pressure() -> Result[AsyncRuntimePressure, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     aic_tls_async_pressure_intrinsic()
 }
 
-/// `tls_async_runtime_pressure_u32` in `std.tls`.
+/// The same as `tls_async_runtime_pressure`, with `UInt32` numbers.
+///
+/// ## Example
+/// ```aic
+/// let Ok(pressure) = tls.tls_async_runtime_pressure_u32() else { panic("no numbers") };
+/// assert(pressure.active_ops <= pressure.op_limit);
+/// ```
 fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError] effects { net, concurrency } capabilities { concurrency, net } {
     match tls_async_runtime_pressure() {
         Err(err) => Err(err),
@@ -1455,27 +1394,53 @@ fn tls_async_runtime_pressure_u32() -> Result[AsyncRuntimePressureU32, TlsError]
     }
 }
 
-/// `tls_zero_u8` in `std.tls`.
+/// The number 0. Write `0u8` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_zero_u8(), 0);
+/// ```
 fn tls_zero_u8() -> UInt8 {
     0
 }
 
-/// `tls_one_u8` in `std.tls`.
+/// The number 1. Write `1u8` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_one_u8(), 1);
+/// ```
 fn tls_one_u8() -> UInt8 {
     1
 }
 
-/// `tls_zero_u32` in `std.tls`.
+/// The number 0. Write `0u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_zero_u32(), 0);
+/// ```
 fn tls_zero_u32() -> UInt32 {
     0u32
 }
 
-/// `tls_one_u32` in `std.tls`.
+/// The number 1. Write `1u32` instead.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_one_u32(), 1);
+/// ```
 fn tls_one_u32() -> UInt32 {
     1u32
 }
 
-/// `tls_int_to_u32` in `std.tls`.
+/// `value` as a `UInt32`. `ProtocolError` when it is negative or above 4,294,967,295.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_int_to_u32(80).unwrap_or(0), 80);
+/// assert(tls.tls_int_to_u32(-1).is_err());
+/// ```
 fn tls_int_to_u32(value: Int) -> Result[UInt32, TlsError] {
     match value.checked_to_u32() {
         Some(out) => Ok(out),
@@ -1483,12 +1448,24 @@ fn tls_int_to_u32(value: Int) -> Result[UInt32, TlsError] {
     }
 }
 
-/// `tls_u32_int_max` in `std.tls`.
+/// The largest number that the functions with `_u32` in their name accept: 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_u32_int_max(), 2_147_483_647);
+/// ```
 fn tls_u32_int_max() -> UInt32 {
     2147483647u32
 }
 
-/// `tls_u32_to_int` in `std.tls`.
+/// `value` as an `Int`. `ProtocolError` when it is above 2,147,483,647. `value as Int` has no such
+/// limit.
+///
+/// ## Example
+/// ```aic
+/// assert_eq(tls.tls_u32_to_int(80).unwrap_or(0), 80);
+/// assert(tls.tls_u32_to_int(4_000_000_000).is_err());
+/// ```
 fn tls_u32_to_int(value: UInt32) -> Result[Int, TlsError] {
     if value > tls_u32_int_max() {
         Err(ProtocolError())
@@ -1497,50 +1474,36 @@ fn tls_u32_to_int(value: UInt32) -> Result[Int, TlsError] {
     }
 }
 
-/// `tls_io_error` in `std.tls`.
+/// The error `Io`. Write `TlsError::Io` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_io_error` with module-specific arguments.
+/// match tls.tls_io_error() {
+///     Io => println_str("no connection"),
+///     _ => panic("another error"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_io_error() -> TlsError {
     Io()
 }
 
-/// `tls_timeout_error` in `std.tls`.
+/// The error `Timeout`. Write `TlsError::Timeout` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_timeout_error` with module-specific arguments.
+/// assert(tls.tls_is_timeout_error(tls.tls_timeout_error()));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_timeout_error() -> TlsError {
     Timeout()
 }
 
-/// `tls_is_timeout_error` in `std.tls`.
+/// Whether the error is `Timeout`, after which a receive can start again.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_is_timeout_error` with module-specific arguments.
+/// assert(tls.tls_is_timeout_error(TlsError::Timeout));
+/// assert(!tls.tls_is_timeout_error(TlsError::Io));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_is_timeout_error(err: TlsError) -> Bool {
     match err {
         Timeout => true,
@@ -1548,25 +1511,33 @@ fn tls_is_timeout_error(err: TlsError) -> Bool {
     }
 }
 
-/// `tls_connection_closed_error` in `std.tls`.
+/// The error `ConnectionClosed`. Write `TlsError::ConnectionClosed` instead.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_connection_closed_error` with module-specific arguments.
+/// match tls.tls_connection_closed_error() {
+///     ConnectionClosed => println_str("the end"),
+///     _ => panic("another error"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_connection_closed_error() -> TlsError {
     ConnectionClosed()
 }
 
-/// `tls_recv_exact` with a point in time in place of a duration. `time.deadline_after_ms` gives
-/// one, and several reads can share it. After that time, the call still takes what is there
-/// already, but it does not wait.
+/// The same as `tls_recv_exact`, with a point in time in place of a duration.
+/// `time.deadline_after_ms` gives one, and several reads can share it. After that time, the call
+/// still takes what is there already, but it does not wait.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.time;
+/// fn two_parts(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
+///     let deadline = time.deadline_after_ms(5000);
+///     tls.tls_recv_exact_deadline(server, 8, deadline)?;
+///     tls.tls_recv_exact_deadline(server, 100, deadline)
+/// }
+/// ```
 fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     match aic_tls_recv_exact_intrinsic(stream.handle, expected_bytes, own_time_left(deadline_ms)) {
         Ok(data) => Ok(Bytes { data: data }),
@@ -1574,7 +1545,19 @@ fn tls_recv_exact_deadline(stream: TlsStream, expected_bytes: Int, deadline_ms: 
     }
 }
 
-/// `tls_recv_exact_deadline_u32` in `std.tls`.
+/// The same as `tls_recv_exact_deadline`, with a `UInt32` as the number of bytes. `ProtocolError`
+/// for a number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.time;
+/// fn two_parts(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
+///     let deadline = time.deadline_after_ms(5000);
+///     tls.tls_recv_exact_deadline_u32(server, 8, deadline)?;
+///     tls.tls_recv_exact_deadline_u32(server, 100, deadline)
+/// }
+/// ```
 fn tls_recv_exact_deadline_u32(
     stream: TlsStream,
     expected_bytes: TlsByteCountU32,
@@ -1586,21 +1569,38 @@ fn tls_recv_exact_deadline_u32(
     }
 }
 
-/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` for all of them.
+/// Reads exactly `expected_bytes` bytes. It waits at most `timeout_ms` milliseconds for all of
+/// them.
 ///
-/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`,
-/// the same call can come again and gets the complete data, and `tls_recv_bytes` gets the part
-/// that came.
+/// It is all or nothing: a call that fails takes no byte from the stream. So after a `Timeout`, the
+/// same call can come again and gets the complete data, and `tls_recv_bytes` gets the part that
+/// came.
 ///
-/// ## Errors
 /// `Timeout` when the time is over, `ConnectionClosed` when the connection ends before all bytes
 /// came or the program closed the stream, and `ProtocolError` for a negative number.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn header(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
+///     tls.tls_recv_exact(server, 8, 5000)
+/// }
+/// ```
 fn tls_recv_exact(stream: TlsStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, TlsError] effects { net, time } {
     let deadline_ms = own_deadline(timeout_ms);
     tls_recv_exact_deadline(stream, expected_bytes, deadline_ms)
 }
 
-/// `tls_recv_exact_u32` in `std.tls`.
+/// The same as `tls_recv_exact`, with a `UInt32` as the number of bytes. `ProtocolError` for a
+/// number above 2,147,483,647.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// fn header(server: TlsStream) -> Result[Bytes, TlsError] effects { net, time } capabilities { net, time } {
+///     tls.tls_recv_exact_u32(server, 8, 5000)
+/// }
+/// ```
 fn tls_recv_exact_u32(
     stream: TlsStream,
     expected_bytes: TlsByteCountU32,
@@ -1610,82 +1610,74 @@ fn tls_recv_exact_u32(
     tls_recv_exact_deadline_u32(stream, expected_bytes, deadline_ms)
 }
 
-/// `tls_close` in `std.tls`.
+/// Tells the other side that nothing more comes, and closes the connection. It takes the stream
+/// over. Without this call, the connection closes at the end of the owner.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_close` with module-specific arguments.
+/// fn say_goodbye(peer: TlsStream) -> Result[Bool, TlsError] effects { net } capabilities { net } {
+///     tls.tls_send(peer, "bye")?;
+///     tls.tls_close(peer)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_close(stream: TlsStream) -> Result[Bool, TlsError] effects { net } {
     aic_tls_close_intrinsic(stream.handle)
 }
 
-/// `byte_stream_from_tcp` in `std.tls`.
+/// A TCP connection as a `ByteStream`. `Tcp(stream)` does the same.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_from_tcp` with module-specific arguments.
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let stream = tls.byte_stream_from_tcp(tcp);
+/// assert(tls.byte_stream_close(stream).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_from_tcp(stream: TcpStream) -> ByteStream {
     Tcp(stream)
 }
 
-/// `byte_stream_from_tcp_stream` in `std.tls`.
+/// The same as `byte_stream_from_tcp`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_from_tcp_stream` with module-specific arguments.
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let stream = tls.byte_stream_from_tcp_stream(tcp);
+/// assert(tls.byte_stream_close(stream).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_from_tcp_stream(stream: TcpStream) -> ByteStream {
     Tcp(stream)
 }
 
-/// `byte_stream_from_tls` in `std.tls`.
+/// A TLS connection as a `ByteStream`. `Tls(stream)` does the same.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_from_tls` with module-specific arguments.
+/// fn connect(address: String) -> Result[ByteStream, TlsError] effects { net } capabilities { net } {
+///     let stream = tls.tls_connect_addr(address, tls.default_tls_config(), 5000)?;
+///     Ok(tls.byte_stream_from_tls(stream))
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_from_tls(stream: TlsStream) -> ByteStream {
     Tls(stream)
 }
 
-/// `byte_stream_map_net` in `std.tls`.
+/// The result with a `NetError` as a `ByteStreamError`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_map_net` with module-specific arguments.
+/// import std.net;
+/// let lost: Result[Int, NetError] = Err(NetError::Timeout);
+/// match tls.byte_stream_map_net(lost) {
+///     Err(Net(_)) => println_str("an error of TCP"),
+///     _ => panic("another result"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_map_net[T](raw: Result[T, NetError]) -> Result[T, ByteStreamError] {
     match raw {
         Ok(value) => Ok(value),
@@ -1693,18 +1685,16 @@ fn byte_stream_map_net[T](raw: Result[T, NetError]) -> Result[T, ByteStreamError
     }
 }
 
-/// `byte_stream_map_tls` in `std.tls`.
+/// The result with a `TlsError` as a `ByteStreamError`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_map_tls` with module-specific arguments.
+/// let lost: Result[Int, TlsError] = Err(TlsError::Timeout);
+/// match tls.byte_stream_map_tls(lost) {
+///     Err(Tls(_)) => println_str("an error of TLS"),
+///     _ => panic("another result"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_map_tls[T](raw: Result[T, TlsError]) -> Result[T, ByteStreamError] {
     match raw {
         Ok(value) => Ok(value),
@@ -1712,18 +1702,21 @@ fn byte_stream_map_tls[T](raw: Result[T, TlsError]) -> Result[T, ByteStreamError
     }
 }
 
-/// `byte_stream_send` in `std.tls`.
+/// Sends all bytes of `payload` and returns their number, as `net.tcp_send` or `tls_send`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_send` with module-specific arguments.
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert_eq(tls.byte_stream_send(client, bytes.from_string("hello")).unwrap_or(0), 5);
+/// assert(tls.byte_stream_recv_exact(server, 5, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStreamError] effects { net } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_send(tcp, payload)),
@@ -1731,18 +1724,22 @@ fn byte_stream_send(stream: ByteStream, payload: Bytes) -> Result[Int, ByteStrea
     }
 }
 
-/// `byte_stream_send_timeout` in `std.tls`.
+/// Sends all bytes of `payload` in at most `timeout_ms` milliseconds and returns their number, as
+/// `net.tcp_send_timeout` or `tls_send_timeout`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_send_timeout` with module-specific arguments.
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert_eq(tls.byte_stream_send_timeout(client, bytes.from_string("hello"), 1000).unwrap_or(0), 5);
+/// assert(tls.byte_stream_recv_exact(server, 5, 1000).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int) -> Result[Int, ByteStreamError] effects { net } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_send_timeout(tcp, payload, timeout_ms)),
@@ -1750,18 +1747,23 @@ fn byte_stream_send_timeout(stream: ByteStream, payload: Bytes, timeout_ms: Int)
     }
 }
 
-/// `byte_stream_recv` in `std.tls`.
+/// The bytes that are there, at most `max_bytes`, as `net.tcp_recv` or `tls_recv_bytes`. Call it
+/// again until the message is complete, or call `byte_stream_recv_exact`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_recv` with module-specific arguments.
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = tls.byte_stream_recv(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv(tcp, max_bytes, timeout_ms)),
@@ -1769,7 +1771,23 @@ fn byte_stream_recv(stream: ByteStream, max_bytes: Int, timeout_ms: Int) -> Resu
     }
 }
 
-/// `byte_stream_recv_u32` in `std.tls`.
+/// The same as `byte_stream_recv`, with a `UInt32` as the number of bytes. A number above
+/// 2,147,483,647 is an error.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(data) = tls.byte_stream_recv_u32(server, 100, 1000) else { panic("no data") };
+/// assert(bytes.byte_len(data) > 0);
+/// ```
 fn byte_stream_recv_u32(
     stream: ByteStream,
     max_bytes: TlsByteCountU32,
@@ -1781,7 +1799,25 @@ fn byte_stream_recv_u32(
     }
 }
 
-/// `byte_stream_recv_exact` with a point in time in place of a duration.
+/// The same as `byte_stream_recv_exact`, with a point in time in place of a duration.
+/// `time.deadline_after_ms` gives one, and several reads can share it.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = tls.byte_stream_recv_exact_deadline(server, 5, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, deadline_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact_deadline(tcp, expected_bytes, deadline_ms)),
@@ -1789,7 +1825,25 @@ fn byte_stream_recv_exact_deadline(stream: ByteStream, expected_bytes: Int, dead
     }
 }
 
-/// `byte_stream_recv_exact_deadline_u32` in `std.tls`.
+/// The same as `byte_stream_recv_exact_deadline`, with a `UInt32` as the number of bytes. A number
+/// above 2,147,483,647 is an error.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// import std.time;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let deadline = time.deadline_after_ms(1000);
+/// let Ok(word) = tls.byte_stream_recv_exact_deadline_u32(server, 5, deadline) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn byte_stream_recv_exact_deadline_u32(
     stream: ByteStream,
     expected_bytes: TlsByteCountU32,
@@ -1801,8 +1855,23 @@ fn byte_stream_recv_exact_deadline_u32(
     }
 }
 
-/// Reads exactly `expected_bytes` bytes within `timeout_ms`, or takes nothing from the stream: see
-/// `tcp_stream_recv_exact` in `std.net` and `tls_recv_exact`, which also have the errors.
+/// Reads exactly `expected_bytes` bytes within `timeout_ms` milliseconds, or takes nothing from the
+/// stream. `net.tcp_stream_recv_exact` and `tls_recv_exact` name the errors.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(word) = tls.byte_stream_recv_exact(server, 5, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: Int) -> Result[Bytes, ByteStreamError] effects { net, time } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_recv_exact(tcp, expected_bytes, timeout_ms)),
@@ -1810,7 +1879,23 @@ fn byte_stream_recv_exact(stream: ByteStream, expected_bytes: Int, timeout_ms: I
     }
 }
 
-/// `byte_stream_recv_exact_u32` in `std.tls`.
+/// The same as `byte_stream_recv_exact`, with a `UInt32` as the number of bytes. A number above
+/// 2,147,483,647 is an error.
+///
+/// ## Example
+/// ```aic
+/// import std.bytes;
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let Ok(peer) = net.tcp_accept(listener, 1000) else { panic("no connection") };
+/// let client = tls.byte_stream_from_tcp(tcp);
+/// let server = tls.byte_stream_from_tcp(peer);
+/// assert(tls.byte_stream_send(client, bytes.from_string("hello")).is_ok());
+/// let Ok(word) = tls.byte_stream_recv_exact_u32(server, 5, 1000) else { panic("no data") };
+/// assert_eq(bytes.to_string_lossy(word), "hello");
+/// ```
 fn byte_stream_recv_exact_u32(
     stream: ByteStream,
     expected_bytes: TlsByteCountU32,
@@ -1822,18 +1907,17 @@ fn byte_stream_recv_exact_u32(
     }
 }
 
-/// `byte_stream_close` in `std.tls`.
+/// Closes the connection, as `net.tcp_close` or `tls_close`. It takes the stream over.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `byte_stream_close` with module-specific arguments.
+/// import std.net;
+/// let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { panic("no listener") };
+/// let Ok(address) = net.tcp_local_addr(listener) else { panic("no address") };
+/// let Ok(tcp) = net.tcp_connect(address, 1000) else { panic("no connection") };
+/// let stream = tls.byte_stream_from_tcp(tcp);
+/// assert(tls.byte_stream_close(stream).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effects { net } {
     match stream {
         Tcp(tcp) => byte_stream_map_net(tcp_stream_close(tcp)),
@@ -1841,82 +1925,72 @@ fn byte_stream_close(stream: ByteStream) -> Result[Bool, ByteStreamError] effect
     }
 }
 
-/// `tls_peer_subject` in `std.tls`.
+/// The owner of the certificate of the other side, in the form `/C=US/O=Example/CN=example.com`.
+/// Show it to people, and do not search in it: a part can contain any text. `tls_connect` checks
+/// the name of the server itself. `ConnectionClosed` when the other side showed no certificate, as
+/// most clients do, or when the connection is closed.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_peer_subject` with module-specific arguments.
+/// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     tls.tls_peer_subject(peer)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_peer_subject(stream: TlsStream) -> Result[String, TlsError] effects { net } {
     aic_tls_peer_subject_intrinsic(stream.handle)
 }
 
-/// `tls_peer_issuer` in `std.tls`.
+/// The issuer of the certificate of the other side, in the form `/C=US/O=Example/CN=example.com`.
+/// Show it to people, and do not search in it: a part can contain any text. `tls_connect` checks
+/// the name of the server itself. `ConnectionClosed` when the other side showed no certificate, as
+/// most clients do, or when the connection is closed.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_peer_issuer` with module-specific arguments.
+/// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     tls.tls_peer_issuer(peer)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_peer_issuer(stream: TlsStream) -> Result[String, TlsError] effects { net } {
     aic_tls_peer_issuer_intrinsic(stream.handle)
 }
 
-/// `tls_peer_fingerprint_sha256` in `std.tls`.
+/// The SHA-256 checksum of the certificate of the other side, as 32 bytes with `:` between them,
+/// such as `"4F:06:..."`, with large letters. A program can compare it with one that it knows.
+/// `ConnectionClosed` when the other side showed no certificate, as most clients do, or when the
+/// connection is closed.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_peer_fingerprint_sha256` with module-specific arguments.
+/// fn is_known(peer: TlsStream, known: String) -> Bool effects { net } capabilities { net } {
+///     tls.tls_peer_fingerprint_sha256(peer) == Ok(known)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_peer_fingerprint_sha256(stream: TlsStream) -> Result[String, TlsError] effects { net } {
     aic_tls_peer_fingerprint_sha256_intrinsic(stream.handle)
 }
 
-/// `tls_peer_san_entries` in `std.tls`.
+/// The host names and IP addresses that the certificate of the other side is for. A host name can
+/// begin with `*.`. The list is empty when the certificate has none. `ConnectionClosed` when the
+/// other side showed no certificate, as most clients do, or when the connection is closed.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_peer_san_entries` with module-specific arguments.
+/// import std.vec;
+/// fn shown(peer: TlsStream) -> Result[Vec[String], TlsError] effects { net } capabilities { net } {
+///     tls.tls_peer_san_entries(peer)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_peer_san_entries(stream: TlsStream) -> Result[Vec[String], TlsError] effects { net } {
     aic_tls_peer_san_entries_intrinsic(stream.handle)
 }
 
-/// `tls_version_to_code` in `std.tls`.
+/// The number of a version: 12 or 13.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_version_to_code` with module-specific arguments.
+/// assert_eq(tls.tls_version_to_code(Tls13), 13);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_version_to_code(version: TlsVersion) -> TlsVersionCode {
     match version {
         Tls12 => 12,
@@ -1924,18 +1998,13 @@ fn tls_version_to_code(version: TlsVersion) -> TlsVersionCode {
     }
 }
 
-/// `tls_version_from_code` in `std.tls`.
+/// The version with this number. `ProtocolError` for a number that is not 12 or 13.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_version_from_code` with module-specific arguments.
+/// assert(tls.tls_version_from_code(12).is_ok());
+/// assert(tls.tls_version_from_code(11).is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_version_from_code(code: TlsVersionCode) -> Result[TlsVersion, TlsError] {
     if code == tls_version_to_code(Tls13()) {
         Ok(Tls13())
@@ -1946,18 +2015,14 @@ fn tls_version_from_code(code: TlsVersionCode) -> Result[TlsVersion, TlsError] {
     }
 }
 
-/// `tls_version_code` in `std.tls`.
+/// The number of the version that the connection uses: 12 or 13.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_version_code` with module-specific arguments.
+/// fn is_newest(peer: TlsStream) -> Bool effects { net } capabilities { net } {
+///     tls.tls_version_code(peer) == Ok(13)
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effects { net } {
     let raw = aic_tls_version_intrinsic(stream.handle);
     match raw {
@@ -1974,18 +2039,17 @@ fn tls_version_code(stream: TlsStream) -> Result[TlsVersionCode, TlsError] effec
     }
 }
 
-/// `tls_version` in `std.tls`.
+/// The version that the connection uses.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.tls` and call `tls_version` with module-specific arguments.
+/// fn is_newest(peer: TlsStream) -> Bool effects { net } capabilities { net } {
+///     match tls.tls_version(peer) {
+///         Ok(Tls13) => true,
+///         _ => false,
+///     }
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net } {
     match tls_version_code(stream) {
         Ok(code) => tls_version_from_code(code),
@@ -1993,15 +2057,22 @@ fn tls_version(stream: TlsStream) -> Result[TlsVersion, TlsError] effects { net 
     }
 }
 
-/// The common name (CN) of the certificate of the other side. A certificate can have several,
-/// and the result is the last one, which is the most specific.
+/// The common name (CN) of the certificate of the other side. A certificate can have several, and
+/// the result is the last one, which is the most specific.
 ///
 /// It is no check of the other side: `tls_connect` compares the name of the host with the
 /// certificate. Use `tls_peer_san_entries` for the names of a server.
 ///
-/// ## Errors
-/// `ProtocolError` for a certificate without a common name, with an empty one, or with one
-/// that has a zero byte
+/// `ProtocolError` for a certificate without a common name, with an empty one, or with one that has
+/// a zero byte. `ConnectionClosed` when the other side showed no certificate, as most clients do,
+/// or when the connection is closed.
+///
+/// ## Example
+/// ```aic
+/// fn shown(peer: TlsStream) -> Result[String, TlsError] effects { net } capabilities { net } {
+///     tls.tls_peer_cn(peer)
+/// }
+/// ```
 fn tls_peer_cn(stream: TlsStream) -> Result[String, TlsError] effects { net } {
     aic_tls_peer_cn_intrinsic(stream.handle)
 }
