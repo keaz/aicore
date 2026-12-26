@@ -154,7 +154,11 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) {
         let arm_scope = fctx.drop_scopes.len().saturating_sub(1);
-        let scope = &fctx.drop_scopes[arm_scope];
+        let scope = &mut fctx.drop_scopes[arm_scope];
+        // The next arm finds what the guard assigned, whatever the body does.
+        if let Some(empty_before) = &mut scope.empty_before {
+            empty_before.retain(|slot| fctx.mem.empty_slots.contains(slot));
+        }
         if scope.bindings.is_empty() && scope.temps.is_empty() {
             fctx.lines.push(format!(
                 "  br i1 {guard}, label %{pass_label}, label %{fail_label}"

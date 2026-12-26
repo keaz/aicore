@@ -136,11 +136,12 @@ impl<'a> Generator<'a> {
         let saved_drop_scopes = fctx.drop_scopes.clone();
         let saved_terminated = fctx.terminated;
         let mut terminated_all = true;
-        let mut done = BTreeSet::new();
-        for idx in chains.iter().flatten().map(|(idx, _)| *idx) {
-            if !done.insert(idx) {
-                continue;
-            }
+        // In the order of the text: a false guard leads to a later arm, and the
+        // code of that arm depends on what the guard did to the locals.
+        let reached = (chains.iter().flatten())
+            .map(|(idx, _)| *idx)
+            .collect::<BTreeSet<_>>();
+        for idx in reached {
             let arm = &arms[idx];
             // The cases of the arm, each with its pattern and with the label of
             // the next arm.

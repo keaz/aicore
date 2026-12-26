@@ -3480,6 +3480,90 @@ fn main() -> Int effects { io } capabilities { io } {
     );
 }
 
+/// The variable is empty before each `match`, and the guard fills it. When the guard is
+/// false, the function still has to release that value, whatever the arms do.
+#[test]
+fn a_guard_that_fills_an_empty_variable_leaves_a_value_to_release() {
+    let source = format!(
+        r#"{NOISY}
+fn size(text: String) -> Int {{ string.len(text) }}
+
+fn of_fuzz(k: Int) -> Result[Int, String] {{
+    let mut v = f"a{{k}}";
+    let list = [v];
+    match Some(k) {{
+        Some(_) if if k > 0 {{ v = f"b{{k}}"; k > 1 }} else {{ true }} => {{
+            v = f"cc{{k}}";
+            if size(v) > 2 {{ return Err("left"); }} else {{ () }};
+        }},
+        Some(_) => {{ }},
+        None => {{ }}
+    }};
+    Ok(list.len())
+}}
+
+fn in_a_case(k: Int) -> Vec[Noisy] effects {{ io }} capabilities {{ io }} {{
+    let mut v = make(f"a{{k}}");
+    let old = [v];
+    match Some(k) {{
+        Some(n) if {{ v = make(f"b{{n}}"); n == 0 }} => [v],
+        _ => old,
+    }}
+}}
+
+fn in_a_tuple(k: Int) -> Vec[Noisy] effects {{ io }} capabilities {{ io }} {{
+    let mut v = make(f"a{{k}}");
+    let old = [v];
+    match (k, k > 1) {{
+        (n, _) if {{ v = make(f"b{{n}}"); n == 0 }} => [v],
+        (n, true) if {{ v = make(f"c{{n}}"); n == 5 || n == 2 }} => [v],
+        _ => old,
+    }}
+}}
+
+fn in_a_part(k: Int) -> Vec[Noisy] effects {{ io }} capabilities {{ io }} {{
+    let mut v = make(f"a{{k}}");
+    let old = [v];
+    match Some(Some(k)) {{
+        Some(Some(0)) if {{ v = make("b0"); false }} => [v],
+        Some(Some(n)) if {{ v = make(f"c{{n}}"); n == 1 }} => [v],
+        _ => old,
+    }}
+}}
+
+/// `None` is the first variant, so the code of `_` could come before the guard.
+fn before_a_return(k: Int) -> Vec[Noisy] effects {{ io }} capabilities {{ io }} {{
+    let mut v = make(f"a{{k}}");
+    let old = [v];
+    match Some(k) {{
+        Some(n) if {{ v = make(f"b{{n}}"); n == 0 }} => (),
+        _ => {{ return old; }},
+    }};
+    v = make(f"c{{k}}");
+    [v]
+}}
+
+fn main() -> Int effects {{ io }} capabilities {{ io }} {{
+    for k in 0..3 {{
+        println_str(match of_fuzz(k) {{ Ok(n) => f"{{n}}", Err(e) => e }});
+        for f in [in_a_case, in_a_tuple, in_a_part, before_a_return] {{
+            let kept = f(k);
+            println_str(f"has {{kept[0].name}}");
+        }};
+    }};
+    0
+}}
+"#
+    );
+    let expected = "left,drop a0,has b0,drop b0,drop a0,has b0,drop b0,\
+        drop b0,drop c0,has a0,drop a0,drop b0,drop a0,has c0,drop c0,\
+        1,drop b1,has a1,drop a1,drop b1,has a1,drop a1,\
+        drop a1,has c1,drop c1,drop b1,has a1,drop a1,\
+        left,drop b2,has a2,drop a2,drop b2,drop a2,has c2,drop c2,\
+        drop c2,has a2,drop a2,drop b2,has a2,drop a2";
+    assert_clean_output(&source, &expected.split(',').collect::<Vec<_>>());
+}
+
 /// The compiler looks at a loop until nothing changes any more. Here it has to
 /// notice that all fields are read, whatever the paths assign.
 #[test]
