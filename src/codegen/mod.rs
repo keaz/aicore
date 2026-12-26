@@ -299,6 +299,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
+        intrinsic: "aic_conc_clock_ms_intrinsic",
+        runtime_symbol: "aic_rt_conc_clock_ms",
+        signatures: &[IntrinsicSignatureShape {
+            params: &[],
+            ret: "Int",
+        }],
+    },
+    IntrinsicBindingExpectation {
         intrinsic: "aic_conc_close_channel_intrinsic",
         runtime_symbol: "aic_rt_conc_close_channel",
         signatures: &[IntrinsicSignatureShape {

@@ -4929,6 +4929,63 @@ fn main() -> Int effects { io, rand, panic } capabilities { io, rand } {
     assert_eq!(stdout, "even\neven\neven\neven\neven\n600 -5 38\n");
 }
 
+/// A closed receiver took a part of the time without waiting.
+#[test]
+fn select_any_waits_the_whole_time_when_some_channels_are_closed() {
+    let src = r#"
+import std.concurrent;
+import std.io;
+import std.time;
+import std.vec;
+
+fn main() -> Int effects { io, concurrency, env, time } capabilities { io, concurrency, env, time } {
+    let mut receivers: Vec[Receiver[Int]] = [];
+    for _ in 0..8 {
+        let pair: (Sender[Int], Receiver[Int]) = concurrent.channel();
+        let _ = concurrent.close_sender(pair.0);
+        receivers = vec.push(receivers, pair.1);
+    };
+    println_str(shown(concurrent.select_any(receivers, 1000)));
+    let (tx, rx): (Sender[Int], Receiver[Int]) = concurrent.channel();
+    receivers = vec.push(receivers, rx);
+    let started = time.monotonic_ms();
+    println_str(shown(concurrent.select_any(receivers, 400)));
+    let took = time.monotonic_ms() - started;
+    println_str(if took >= 400 && took < 5000 { "after the time" } else { f"after {took} ms" });
+    let later = concurrent.spawn_named("sender", || -> Bool { time.sleep_ms(300); concurrent.send(tx, 42).is_ok() });
+    println_str(shown(concurrent.select_any(receivers, 20000)));
+    let _ = concurrent.join_value(later);
+    println_str(shown(concurrent.select_any(receivers, 0)));
+    println_str(shown(concurrent.select_any(receivers, -1)));
+    0
+}
+
+fn shown(found: Result[(Int, Int), ChannelError]) -> String {
+    match found {
+        Ok(pair) => f"{pair.0} gave {pair.1}",
+        Err(Timeout) => "timeout",
+        Err(Closed) => "closed",
+        Err(_) => "another error",
+    }
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "closed",
+        "timeout",
+        "after the time",
+        "8 gave 42",
+        "closed",
+        "timeout",
+    ];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 #[test]
 fn exec_fs_roundtrip_and_metadata() {
     let src = r#"

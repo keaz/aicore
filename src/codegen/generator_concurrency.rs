@@ -67,6 +67,7 @@ impl<'a> Generator<'a> {
             "write_unlock_int" | "aic_conc_rwlock_write_unlock_intrinsic" => "write_unlock_int",
             "close_rwlock" | "aic_conc_rwlock_close_intrinsic" => "close_rwlock",
             "aic_conc_lock_clear_panic_intrinsic" => "lock_clear_panic",
+            "aic_conc_clock_ms_intrinsic" => "clock_ms",
             "aic_conc_payload_store_intrinsic" => "payload_store",
             "aic_conc_payload_store_value_intrinsic" => "payload_store_value",
             "aic_conc_payload_take_intrinsic" => "payload_take",
@@ -95,6 +96,9 @@ impl<'a> Generator<'a> {
         };
 
         match canonical {
+            "clock_ms" if self.sig_matches_shape(name, &[], "Int") => Some(Some(
+                self.gen_time_now_call("aic_rt_conc_clock_ms", span, fctx),
+            )),
             "spawn_task"
                 if self.sig_matches_shape(
                     name,

@@ -335,6 +335,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare void @aic_rt_panic(i8*, i64, i64, i64, i64, i8*)\n\n");
         text.push_str("declare i64 @aic_rt_time_now_ms()\n");
         text.push_str("declare i64 @aic_rt_time_monotonic_ms()\n");
+        text.push_str("declare i64 @aic_rt_conc_clock_ms()\n");
         text.push_str("declare void @aic_rt_time_sleep_ms(i64)\n\n");
         text.push_str(
             "declare i64 @aic_rt_time_parse_rfc3339(i8*, i64, i64, i64*, i64*, i64*, i64*, i64*, i64*, i64*, i64*)\n",

@@ -5336,6 +5336,12 @@ int64_t aic_rt_conc_try_recv_int(int64_t handle, int64_t* out_value) {
     return status;
 }
 
+/* The clock for a time limit in `std.concurrent`. A sandbox without the clock of `std.time`
+ * does not stop it, like the time limits of the other functions here. */
+int64_t aic_rt_conc_clock_ms(void) {
+    return aic_rt_clock_monotonic_ms();
+}
+
 int64_t aic_rt_conc_select_recv_int(
     int64_t first_handle,
     int64_t second_handle,

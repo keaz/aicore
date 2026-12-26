@@ -577,6 +577,10 @@ intrinsic fn aic_conc_recv_int_intrinsic(ch: IntChannel, timeout_ms: Int) -> Res
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_conc_try_recv_int_intrinsic(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency };
+/// The milliseconds of a clock that nobody sets. A function that waits needs it, and has no
+/// effect `time`, because the result does not depend on the time of day.
+intrinsic fn aic_conc_clock_ms_intrinsic() -> Int effects { concurrency };
+
 /// `aic_conc_select_recv_int_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -2884,99 +2888,53 @@ fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectR
     }
 }
 
-/// `select_any` in `std.concurrent`.
+/// Takes the next value from any of the receivers, and gives it with the index of its receiver.
+/// It waits up to `timeout_ms`, also when some of the channels are closed. With 0 it only looks.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.concurrent` and call `select_any` with module-specific arguments.
+/// import std.concurrent;
+///
+/// let (_left_tx, left): (Sender[Int], Receiver[Int]) = concurrent.channel();
+/// let (tx, right): (Sender[Int], Receiver[Int]) = concurrent.channel();
+/// let _ = concurrent.send(tx, 42);
+/// let Ok(found) = concurrent.select_any([left, right], 1000) else { return };
+/// assert_eq(found.0, 1);
+/// assert_eq(found.1, 42);
 /// ```
 ///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// - `Timeout` when no value came in time, or for a negative time
+/// - `Closed` when all channels are closed and empty, or there is no receiver
 fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T), ChannelError] effects { concurrency, env } {
     if timeout_ms < 0 {
-        Err(channel_timeout())
-    } else {
-            let count = receivers.len;
-        if count <= 0 {
-            Err(channel_closed())
-        } else {
-            let mut remaining = timeout_ms;
-            let mut turn = 0;
-            let mut done = false;
-            let mut found_index = 0;
-            let mut found_value: Option[T] = None();
-            let mut final_error = channel_timeout();
-            while !done {
-                let mut i = 0;
-                let mut saw_open = false;
-                while i < count && !done {
-                    let index = (turn + i) % count;
-                    let rx = match aic_vec_get_intrinsic(receivers, index) {
-                        Some(value) => value,
-                        None => Receiver { handle: 0 },
-                    };
-                    let outcome = match try_recv(rx) {
-                        Ok(value) => (true, index, Some(value), saw_open, final_error),
-                        Err(err) => match err {
-                            Empty => (false, found_index, found_value, true, final_error),
-                            Closed => (false, found_index, found_value, saw_open, final_error),
-                            Timeout => (false, found_index, found_value, true, final_error),
-                            Full => (false, found_index, found_value, true, final_error),
-                        },
-                    };
-                    done = if outcome.0 { true } else { done };
-                    found_index = if outcome.0 { outcome.1 } else { found_index };
-                    found_value = outcome.2;
-                    saw_open = outcome.3;
-                    final_error = outcome.4;
-                    i = i + 1;
-                };
-
-                if done {
-                    ()
-                } else {
-                    if saw_open {
-                        if remaining == 0 {
-                            final_error = channel_timeout();
-                            done = true;
-                        } else {
-                            let wait_index = turn % count;
-                            let wait_rx = match aic_vec_get_intrinsic(receivers, wait_index) {
-                                Some(value) => value,
-                                None => Receiver { handle: 0 },
-                            };
-                            let wait_outcome = match recv_timeout(wait_rx, 1) {
-                                Ok(value) => (true, wait_index, Some(value), final_error),
-                                Err(err) => match err {
-                                    Closed => (false, found_index, found_value, final_error),
-                                    Empty => (false, found_index, found_value, final_error),
-                                    Full => (false, found_index, found_value, final_error),
-                                    Timeout => (false, found_index, found_value, final_error),
-                                },
-                            };
-                            done = if wait_outcome.0 { true } else { done };
-                            found_index = if wait_outcome.0 { wait_outcome.1 } else { found_index };
-                            found_value = wait_outcome.2;
-                            final_error = wait_outcome.3;
-                            remaining = remaining - 1;
-                            turn = (turn + 1) % count;
-                        }
-                    } else {
-                        final_error = channel_closed();
-                        done = true;
-                    }
-                };
+        return Err(channel_timeout());
+    };
+    let count = receivers.len;
+    let deadline = aic_conc_clock_ms_intrinsic().saturating_add(timeout_ms);
+    // The first receiver of a round. It changes, so a full channel does not hide the others.
+    let mut turn = 0;
+    loop {
+        let mut open: Option[Int] = None();
+        for step in 0..count {
+            let index = (turn + step) % count;
+            let Some(rx) = aic_vec_get_intrinsic(receivers, index) else { return Err(channel_closed()) };
+            match try_recv(rx) {
+                Ok(value) => return Ok((index, value)),
+                Err(Closed) => (),
+                Err(_) => if open.is_none() { open = Some(index); },
             };
-
-            match found_value {
-                Some(value) => Ok((found_index, value)),
-                None => Err(final_error),
-            }
-        }
+        };
+        let Some(waiting) = open else { return Err(channel_closed()) };
+        if aic_conc_clock_ms_intrinsic() >= deadline {
+            return Err(channel_timeout());
+        };
+        let Some(rx) = aic_vec_get_intrinsic(receivers, waiting) else { return Err(channel_closed()) };
+        match recv_timeout(rx, 1) {
+            Ok(value) => return Ok((waiting, value)),
+            Err(_) => (),
+        };
+        turn = (waiting + 1) % count;
     }
 }
 

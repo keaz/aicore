@@ -7678,7 +7678,7 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains("fn select_any_u32[T]("));
     assert!(source.contains("struct IntChannelSelectionU32 {"));
     assert!(source.contains("struct IntTaskSelectionU32 {"));
-    assert!(source.contains("turn = (turn + 1) % count"));
+    assert!(source.contains("turn = (waiting + 1) % count"));
     assert!(source.contains("struct Scope {"));
     assert!(source.contains("struct Arc[T] {"));
     assert!(source.contains("struct AtomicInt {"));
