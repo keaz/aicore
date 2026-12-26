@@ -1502,7 +1502,7 @@ mod tests {
     #[test]
     fn a_module_of_std_calls_functions_of_another_one() {
         let project = tempdir().expect("tempdir");
-        let (callees, _) = calls(project.path(), "net.net_format_host_port");
+        let (callees, _) = calls(project.path(), "net.async_wait_any_accept");
         let intrinsic = "std.vec.aic_vec_push_intrinsic".to_string();
         assert!(callees.contains(&intrinsic), "{callees:?}");
     }
