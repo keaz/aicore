@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
+use sha2::{Digest, Sha256};
+
 use super::reach::exported;
 use super::{mangle, LinkOptions};
 
@@ -16,6 +18,16 @@ impl LinkOptions {
     fn files_with_c_code(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let libraries = libraries(self, &["a", "so", "dylib"]);
         self.objects.iter().cloned().chain(libraries)
+    }
+
+    /// Another text when a file with C code of the program has changed.
+    pub(crate) fn checksum_of_c_code(&self) -> String {
+        let mut hasher = Sha256::new();
+        for path in self.files_with_c_code() {
+            let content = fs::read(&path).map(Sha256::digest);
+            hasher.update(format!("{}={:?}\n", path.display(), content.ok()));
+        }
+        format!("{:x}", hasher.finalize())
     }
 }
 

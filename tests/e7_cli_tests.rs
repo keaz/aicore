@@ -7310,6 +7310,39 @@ fn workspace_build_is_incremental_for_unchanged_members() {
     );
 }
 
+/// The manifest names the C code, and no `.aic` file changes with it.
+#[test]
+fn daemon_builds_again_when_the_c_code_of_a_program_changes() {
+    let folder = tempdir().expect("tempdir");
+    let write = |name: &str, text: &str| fs::write(folder.path().join(name), text).expect(name);
+    write(
+        "aic.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"app.aic\"\n\n[native]\nobjects = [\"level.c\"]\n",
+    );
+    write(
+        "app.aic",
+        "extern \"C\" fn level() -> Int effects { };\nfn main() -> Int { unsafe { level() } }\n",
+    );
+    let mut daemon = DaemonHarness::spawn(folder.path());
+    for (id, level, is_hit) in [(1, 3, false), (2, 3, true), (3, 4, false)] {
+        write(
+            "level.c",
+            &format!("long level(void) {{ return {level}; }}\n"),
+        );
+        let answer = daemon.request(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "build",
+            "params": { "input": "app.aic", "output": "app" }
+        }));
+        assert_eq!(answer["result"]["has_errors"], false, "{answer:#}");
+        assert_eq!(answer["result"]["cache_hit"], is_hit, "{answer:#}");
+        let run = Command::new(folder.path().join("app")).output();
+        assert_eq!(run.expect("run the program").status.code(), Some(level));
+    }
+    daemon.shutdown();
+}
+
 #[test]
 fn daemon_cache_invalidation_tracks_dependency_content_hashes() {
     let demo = tempdir().expect("demo");

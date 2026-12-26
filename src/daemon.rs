@@ -385,10 +385,13 @@ impl DaemonState {
         };
 
         let output_fingerprint = compute_input_fingerprint(&input, offline)?;
+        let link = resolve_native_link_options(&find_project_root(&input));
+        let c_code = link.as_ref().map(LinkOptions::checksum_of_c_code);
         let fingerprint = format!(
-            "{output_fingerprint}\nartifact={}\ndebug_info={debug_info}\noutput={}",
+            "{output_fingerprint}\nartifact={}\ndebug_info={debug_info}\noutput={}\nc_code={}",
             artifact.as_str(),
-            normalize_path(&output)
+            normalize_path(&output),
+            c_code.unwrap_or_default()
         );
 
         let build_key = format!(
@@ -445,8 +448,7 @@ impl DaemonState {
             return Ok(failed(&diagnostics));
         }
 
-        let project_root = find_project_root(&input);
-        let link = resolve_native_link_options(&project_root)?;
+        let link = link?;
         let lowered = front.lowered_for(artifact.to_codegen(), &link);
         let llvm = match emit_llvm_with_resolution_and_options(
             &lowered,
