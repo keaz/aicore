@@ -54,7 +54,7 @@ impl Counted {
 
 fn write_program(folder: &Path, body: &str) -> PathBuf {
     let file = folder.join("program.aic");
-    let modules = "box concurrent io map panic proc string time vec".split(' ');
+    let modules = "box char concurrent io map panic proc string time vec".split(' ');
     let imports = modules.map(|module| format!("import std.{module};\n"));
     let source = format!("module program;\n{}{body}\n", imports.collect::<String>());
     fs::write(&file, source.replace("fn main() -> Int", MAIN)).expect("write the program");
@@ -457,7 +457,7 @@ copy.count=1 detach.count=1 release.local=1 | \n\
             let place = &at["place"];
             assert_eq!(place["file"], "program.aic");
             // The lines of the program, without those of the imports.
-            let line = place["line"].as_u64().expect("a line") - 10;
+            let line = place["line"].as_u64().expect("a line") - 11;
             let function = place["function"].as_str().expect("a function");
             let origin = place["origin"].as_str().expect("an origin");
             let counts = shown(&at["counts"]);
@@ -515,6 +515,24 @@ fn a_file_of_another_package_has_the_name_of_the_package() {
     assert!(files.contains(&Some("util/src/main.aic")), "{files:?}");
     let mut names = files.iter().map(|file| file.expect("a file"));
     assert!(names.all(|name| !name.starts_with('/')), "{files:?}");
+}
+
+/// A text of changed letters or of characters has a block of its own size, and is one
+/// copy.
+#[test]
+fn a_text_from_characters_has_the_size_of_its_bytes() {
+    let body = r#"
+fn main() -> Int {
+    let word = "Straße";
+    let upper = word.to_upper();
+    let lower = upper.to_lower();
+    let same = char.from_chars(char.chars(word));
+    if same == word && lower == "straße" && upper == "STRAßE" { 0 } else { 1 }
+}"#;
+    // Three texts of 7 bytes and an end, and 6 characters.
+    let expected = "allocate.bytes=48 allocate.count=4 copy.bytes=21 copy.count=3 free.count=4 \
+                    release.last=4 release.local=4";
+    check(body, expected);
 }
 
 #[test]

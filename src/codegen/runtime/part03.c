@@ -675,6 +675,81 @@ void aic_rt_string_trim_end(
     aic_rt_write_text_out(out_ptr, out_len, aic_rt_copy_bytes(s_ptr, end), end);
 }
 
+/* Writes the text with the other case to `out` and returns its length. Without `out` it
+ * only returns the length. A text that is not UTF-8 keeps all bytes that are not ASCII. */
+static size_t aic_rt_string_write_case(
+    const char* text,
+    size_t len,
+    int is_utf8,
+    int is_upper,
+    char* out
+) {
+    size_t written = 0;
+    size_t cursor = 0;
+    while (cursor < len) {
+        uint32_t codepoint = (unsigned char)text[cursor];
+        size_t width = 1;
+        if (codepoint >= 0x80 && is_utf8) {
+            width = aic_rt_char_decode_utf8(
+                (const unsigned char*)(text + cursor), len - cursor, &codepoint);
+        }
+        unsigned char encoded[4] = { (unsigned char)text[cursor], 0, 0, 0 };
+        size_t encoded_len = 1;
+        if (codepoint < 0x80 || is_utf8) {
+            uint32_t mapped = is_upper
+                ? aic_rt_unicode_simple_to_upper(codepoint)
+                : aic_rt_unicode_simple_to_lower(codepoint);
+            encoded_len = aic_rt_char_encode_utf8(mapped, encoded);
+        }
+        if (width == 0 || encoded_len == 0) {
+            width = 1;
+            encoded[0] = (unsigned char)text[cursor];
+            encoded_len = 1;
+        }
+        if (out != NULL) {
+            for (size_t i = 0; i < encoded_len; ++i) {
+                out[written + i] = (char)encoded[i];
+            }
+        }
+        written += encoded_len;
+        cursor += width;
+    }
+    return written;
+}
+
+static void aic_rt_string_change_case(
+    const char* s_ptr,
+    int64_t s_len,
+    int is_upper,
+    char** out_ptr,
+    int64_t* out_len
+) {
+    if (out_ptr != NULL) {
+        *out_ptr = NULL;
+    }
+    if (out_len != NULL) {
+        *out_len = 0;
+    }
+    const char* name = is_upper ? "to_upper" : "to_lower";
+    if (!aic_rt_string_slice_valid(s_ptr, s_len)) {
+        aic_rt_string_runtime_panic(name, "INVALID_INPUT", "invalid-string-slice");
+        return;
+    }
+    size_t len = (size_t)s_len;
+    if (len > (SIZE_MAX - 1) / 4) {
+        aic_rt_string_runtime_panic(name, "OVERFLOW", "output-buffer-overflow");
+        return;
+    }
+    int is_utf8 = aic_rt_string_utf8_is_valid(s_ptr, len);
+    /* The block has the size of the text, because it can live long. */
+    size_t new_len = aic_rt_string_write_case(s_ptr, len, is_utf8, is_upper, NULL);
+    char* out = (char*)malloc(new_len + 1);
+    aic_rt_string_write_case(s_ptr, len, is_utf8, is_upper, out);
+    out[new_len] = '\0';
+    aic_rt_count_copy(new_len);
+    aic_rt_write_text_out(out_ptr, out_len, out, new_len);
+}
+
 void aic_rt_string_to_upper(
     const char* s_ptr,
     int64_t s_len,
@@ -683,61 +758,7 @@ void aic_rt_string_to_upper(
     int64_t* out_len
 ) {
     (void)s_cap;
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (!aic_rt_string_slice_valid(s_ptr, s_len)) {
-        aic_rt_string_runtime_panic("to_upper", "INVALID_INPUT", "invalid-string-slice");
-        return;
-    }
-    size_t n = (size_t)s_len;
-    if (!aic_rt_string_utf8_is_valid(s_ptr, n)) {
-        char* out = (char*)malloc(n + 1);
-        for (size_t i = 0; i < n; ++i) {
-            char ch = s_ptr[i];
-            if (ch >= 'a' && ch <= 'z') {
-                out[i] = (char)(ch - ('a' - 'A'));
-            } else {
-                out[i] = ch;
-            }
-        }
-        out[n] = '\0';
-        aic_rt_write_text_out(out_ptr, out_len, out, n);
-        return;
-    }
-    if (n > (SIZE_MAX - 1) / 4) {
-        aic_rt_string_runtime_panic("to_upper", "OVERFLOW", "output-buffer-overflow");
-        return;
-    }
-    size_t max_out = n * 4 + 1;
-    char* out = (char*)malloc(max_out);
-    size_t cursor = 0;
-    size_t out_cursor = 0;
-    while (cursor < n) {
-        uint32_t codepoint = 0;
-        size_t width = aic_rt_char_decode_utf8((const unsigned char*)(s_ptr + cursor), n - cursor, &codepoint);
-        if (width == 0) {
-            free(out);
-            aic_rt_string_runtime_panic("to_upper", "INVALID_INPUT", "invalid-utf8-decode");
-            return;
-        }
-        uint32_t mapped = aic_rt_unicode_simple_to_upper(codepoint);
-        unsigned char encoded[4] = { 0, 0, 0, 0 };
-        size_t encoded_len = aic_rt_char_encode_utf8(mapped, encoded);
-        if (encoded_len == 0 || out_cursor > max_out - 1 - encoded_len) {
-            free(out);
-            aic_rt_string_runtime_panic("to_upper", "OVERFLOW", "utf8-encode-overflow");
-            return;
-        }
-        memcpy(out + out_cursor, encoded, encoded_len);
-        out_cursor += encoded_len;
-        cursor += width;
-    }
-    out[out_cursor] = '\0';
-    aic_rt_write_text_out(out_ptr, out_len, out, out_cursor);
+    aic_rt_string_change_case(s_ptr, s_len, 1, out_ptr, out_len);
 }
 
 void aic_rt_string_to_lower(
@@ -748,61 +769,7 @@ void aic_rt_string_to_lower(
     int64_t* out_len
 ) {
     (void)s_cap;
-    if (out_ptr != NULL) {
-        *out_ptr = NULL;
-    }
-    if (out_len != NULL) {
-        *out_len = 0;
-    }
-    if (!aic_rt_string_slice_valid(s_ptr, s_len)) {
-        aic_rt_string_runtime_panic("to_lower", "INVALID_INPUT", "invalid-string-slice");
-        return;
-    }
-    size_t n = (size_t)s_len;
-    if (!aic_rt_string_utf8_is_valid(s_ptr, n)) {
-        char* out = (char*)malloc(n + 1);
-        for (size_t i = 0; i < n; ++i) {
-            char ch = s_ptr[i];
-            if (ch >= 'A' && ch <= 'Z') {
-                out[i] = (char)(ch + ('a' - 'A'));
-            } else {
-                out[i] = ch;
-            }
-        }
-        out[n] = '\0';
-        aic_rt_write_text_out(out_ptr, out_len, out, n);
-        return;
-    }
-    if (n > (SIZE_MAX - 1) / 4) {
-        aic_rt_string_runtime_panic("to_lower", "OVERFLOW", "output-buffer-overflow");
-        return;
-    }
-    size_t max_out = n * 4 + 1;
-    char* out = (char*)malloc(max_out);
-    size_t cursor = 0;
-    size_t out_cursor = 0;
-    while (cursor < n) {
-        uint32_t codepoint = 0;
-        size_t width = aic_rt_char_decode_utf8((const unsigned char*)(s_ptr + cursor), n - cursor, &codepoint);
-        if (width == 0) {
-            free(out);
-            aic_rt_string_runtime_panic("to_lower", "INVALID_INPUT", "invalid-utf8-decode");
-            return;
-        }
-        uint32_t mapped = aic_rt_unicode_simple_to_lower(codepoint);
-        unsigned char encoded[4] = { 0, 0, 0, 0 };
-        size_t encoded_len = aic_rt_char_encode_utf8(mapped, encoded);
-        if (encoded_len == 0 || out_cursor > max_out - 1 - encoded_len) {
-            free(out);
-            aic_rt_string_runtime_panic("to_lower", "OVERFLOW", "utf8-encode-overflow");
-            return;
-        }
-        memcpy(out + out_cursor, encoded, encoded_len);
-        out_cursor += encoded_len;
-        cursor += width;
-    }
-    out[out_cursor] = '\0';
-    aic_rt_write_text_out(out_ptr, out_len, out, out_cursor);
+    aic_rt_string_change_case(s_ptr, s_len, 0, out_ptr, out_len);
 }
 
 void aic_rt_string_replace(
@@ -1549,6 +1516,27 @@ void aic_rt_char_chars(
     }
 }
 
+/* Writes the characters as UTF-8 to `out` and returns the length of the text. Without
+ * `out` it only returns the length. */
+static size_t aic_rt_char_write_all(const int32_t* codepoints, size_t count, char* out) {
+    size_t written = 0;
+    for (size_t i = 0; i < count; ++i) {
+        unsigned char encoded[4];
+        size_t width = aic_rt_char_encode_utf8((uint32_t)codepoints[i], encoded);
+        if (width == 0) {
+            /* No character, also a negative number. */
+            width = aic_rt_char_encode_utf8(0xFFFDu, encoded);
+        }
+        if (out != NULL) {
+            for (size_t j = 0; j < width; ++j) {
+                out[written + j] = (char)encoded[j];
+            }
+        }
+        written += width;
+    }
+    return written;
+}
+
 void aic_rt_char_from_chars(
     const char* chars_ptr,
     int64_t chars_len,
@@ -1578,44 +1566,14 @@ void aic_rt_char_from_chars(
         return;
     }
 
-    char* out = (char*)malloc(count * 4 + 1);
-
+    /* The block has the size of the text, because it can live long. */
     const int32_t* codepoints = (const int32_t*)chars_ptr;
-    size_t out_pos = 0;
-    for (size_t i = 0; i < count; ++i) {
-        int64_t raw = (int64_t)codepoints[i];
-        uint32_t cp = raw < 0 ? 0xFFFDu : (uint32_t)raw;
-        if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) {
-            cp = 0xFFFDu;
-        }
-        unsigned char encoded[4];
-        size_t width = aic_rt_char_encode_utf8(cp, encoded);
-        if (width == 0) {
-            width = aic_rt_char_encode_utf8(0xFFFDu, encoded);
-        }
-        if (out_pos > SIZE_MAX - width - 1) {
-            free(out);
-            aic_rt_string_runtime_panic("char_from_chars", "OVERFLOW", "output-size-overflow");
-            return;
-        }
-        memcpy(out + out_pos, encoded, width);
-        out_pos += width;
-    }
-
-    out[out_pos] = '\0';
-    if (out_len != NULL) {
-        if (out_pos > (size_t)INT64_MAX) {
-            free(out);
-            aic_rt_string_runtime_panic("char_from_chars", "OVERFLOW", "output-size-overflow");
-            return;
-        }
-        *out_len = (int64_t)out_pos;
-    }
-    if (out_ptr != NULL) {
-        *out_ptr = out;
-    } else {
-        free(out);
-    }
+    size_t len = aic_rt_char_write_all(codepoints, count, NULL);
+    char* out = (char*)malloc(len + 1);
+    aic_rt_char_write_all(codepoints, count, out);
+    out[len] = '\0';
+    aic_rt_count_copy(len);
+    aic_rt_write_text_out(out_ptr, out_len, out, len);
 }
 
 void aic_rt_string_join(

@@ -341,6 +341,9 @@ const OWN: &[(&str, &[Operation])] = &[
         "aic_rt_string_room",
         &[Operation::Reallocate, Operation::Detach],
     ),
+    // They write a changed text without `memcpy`.
+    ("aic_rt_string_change_case", &[Operation::Copy]),
+    ("aic_rt_char_from_chars", &[Operation::Copy]),
     // The walk leaves the block that it copied.
     ("aic_rt_string_hand_over", &[Operation::Release]),
     ("aic_rt_box_hand_over", &[Operation::Release]),
