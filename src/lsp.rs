@@ -227,6 +227,18 @@ const ATTRIBUTE_COMPLETIONS: &[AttributeCompletion] = &[
         documentation: "Reports `E1382` for each place in the function that can ask for heap memory, also in the functions that it calls, and `E1385` for each place that the compiler does not know. The way into a panic does not count. Use `#[no_alloc]` before a function or method with a body.",
     },
     AttributeCompletion {
+        name: "no_copy",
+        snippet: "no_copy]",
+        detail: "promise that a function never copies the contents of a value",
+        documentation: "Reports `E1383` for each place in the function that can copy a text, the elements of a `Vec` or the entries of a `Map`, also in the functions that it calls, and `E1385` for each place that the compiler does not know. Use `#[no_copy]` before a function or method with a body.",
+    },
+    AttributeCompletion {
+        name: "no_rc",
+        snippet: "no_rc]",
+        detail: "promise that a function never changes how many owners a value has",
+        documentation: "Reports `E1384` for each place in the function where a value can get or lose an owner, also at the end of a block and in the functions that it calls, and `E1385` for each place that the compiler does not know. Use `#[no_rc]` before a function or method with a body.",
+    },
+    AttributeCompletion {
         name: "must_end",
         snippet: "must_end(${1:close})]",
         detail: "attribute that names the methods that end a value of a struct or enum",

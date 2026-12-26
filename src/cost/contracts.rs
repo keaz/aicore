@@ -1,5 +1,5 @@
 //! The attributes that promise what a function never does, together with everything
-//! that it calls: `#[no_alloc]` (`E1382`).
+//! that it calls: `#[no_alloc]` (`E1382`), `#[no_copy]` (`E1383`) and `#[no_rc]` (`E1384`).
 //!
 //! A place that can do the work breaks the promise. A place whose work the compiler
 //! does not know breaks it too, as "not proven" (`E1385`). The rules are in
@@ -23,8 +23,6 @@ use super::Settings;
 
 /// A place for which the promise is not proven, and a generic function without code.
 const NOT_PROVEN: &str = "E1385";
-/// What a place does whose value can grow.
-const GROWS: &str = "this asks for memory when the value grows or has a second owner";
 /// The names of the functions of the runtime start like this.
 const RUNTIME: &str = "aic_rt_";
 /// The attribute is in a wrong place, has arguments, or is there twice.
@@ -39,16 +37,42 @@ pub struct Contract {
     forbidden: &'static [Operation],
     /// What the function never does, after "can".
     work: &'static str,
+    /// Why each call of an `async fn` breaks the promise: the code that makes the frame is
+    /// a part of the caller.
+    frame: Option<&'static str>,
     repair: &'static str,
 }
 
-pub const CONTRACTS: &[Contract] = &[Contract {
-    attribute: "no_alloc",
-    code: "E1382",
-    forbidden: &[Operation::Allocate, Operation::Reallocate],
-    work: "allocate memory",
-    repair: "let the caller make the value and hand it over, or take the attribute away",
-}];
+pub const CONTRACTS: &[Contract] = &[
+    Contract {
+        attribute: "no_alloc",
+        code: "E1382",
+        forbidden: &[Operation::Allocate, Operation::Reallocate],
+        work: "allocate memory",
+        frame: Some("each call of an `async fn` asks for memory for its frame"),
+        repair: "let the caller make the value and hand it over, or take the attribute away",
+    },
+    Contract {
+        attribute: "no_copy",
+        code: "E1383",
+        forbidden: &[Operation::Copy, Operation::Detach],
+        work: "copy the contents of a value",
+        frame: None,
+        repair: "read the value where it is, or hand it over, or take the attribute away",
+    },
+    Contract {
+        attribute: "no_rc",
+        code: "E1384",
+        forbidden: &[
+            Operation::Retain,
+            Operation::Release,
+            Operation::CrossThread,
+        ],
+        work: "change how many owners a value has",
+        frame: Some("each call of an `async fn` makes a frame, which goes away at the end"),
+        repair: "let the caller keep the value and only read it here, or take the attribute away",
+    },
+];
 
 /// The contracts of a function, with their attributes.
 fn contracts_of(attrs: &[Attribute]) -> impl Iterator<Item = (&'static Contract, &Attribute)> + '_ {
@@ -122,14 +146,14 @@ pub fn check(front: &FrontendOutput, settings: &Settings, sources: &Sources) -> 
                     name: written(&function.name).into_owned(),
                     file: front.file_of_item(at),
                 };
-                let has_frame =
-                    function.is_async && contract.forbidden.contains(&Operation::Allocate);
-                if has_frame {
-                    report.diagnostics.push(marked.frame(function.span));
+                let frame = contract.frame.filter(|_| function.is_async);
+                if let Some(frame) = frame {
+                    let diagnostic = marked.in_each_call(frame, function.span);
+                    report.diagnostics.push(diagnostic);
                 }
                 if summaries.code_of(function.symbol).next().is_some() {
                     report.judge(&marked, function.symbol);
-                } else if own.contains(&function.symbol) && !has_frame {
+                } else if own.contains(&function.symbol) && frame.is_none() {
                     report.diagnostics.push(marked.without_code());
                 }
             }
@@ -147,16 +171,28 @@ struct Marked<'a> {
 }
 
 impl Marked<'_> {
-    /// The code that makes the frame is a part of each call, and not of the function.
-    fn frame(&self, function: Span) -> Diagnostic {
+    /// Each call of an `async fn` breaks the promise, because of `frame`.
+    fn in_each_call(&self, frame: &str, function: Span) -> Diagnostic {
         let message = self.broken("");
         let head = Span::new(function.start, function.start);
-        Diagnostic::error(self.contract.code, message, self.file, head)
-            .with_label("each call of an `async fn` asks for memory for its frame")
-            .with_help(
-                "write the attribute before the functions that the `async fn` calls, and not \
+        let mut diagnostic =
+            Diagnostic::error(self.contract.code, message, self.file, head).with_label(frame);
+        diagnostic.spans.push(self.promise());
+        diagnostic.with_help(
+            "write the attribute before the functions that the `async fn` calls, and not \
                  before the `async fn`",
-            )
+        )
+    }
+
+    /// The last span of each error.
+    fn promise(&self) -> DiagnosticSpan {
+        DiagnosticSpan {
+            file: self.file.to_string(),
+            start: self.attr.start,
+            end: self.attr.end,
+            label: Some("this is the promise".to_string()),
+            ..DiagnosticSpan::default()
+        }
     }
 
     fn broken(&self, when: &str) -> String {
@@ -244,13 +280,7 @@ impl Report<'_> {
         let first = spans.next().expect("a way has a step");
         let mut diagnostic = Diagnostic::error(code, message, &first.file, Span::new(0, 0));
         diagnostic.spans = std::iter::once(first).chain(spans).collect();
-        diagnostic.spans.push(DiagnosticSpan {
-            file: marked.file.to_string(),
-            start: marked.attr.start,
-            end: marked.attr.end,
-            label: Some("this is the promise".to_string()),
-            ..DiagnosticSpan::default()
-        });
+        diagnostic.spans.push(marked.promise());
         diagnostic = diagnostic.with_help(match fact {
             Fact::Does(_) => contract.repair,
             Fact::Unknown(reason) => repair(reason),
@@ -366,19 +396,29 @@ fn when(instance: &Instance) -> String {
 /// What a place does that does `operation`, together with `all` of its operations.
 fn text_of(operation: Operation, all: &BTreeSet<Operation>, is_release: bool) -> String {
     let text = match operation {
-        _ if all.contains(&Operation::Bookkeeping) && !is_release => {
-            "the runtime can ask for memory for a list of its own here"
-        }
-        _ if all.contains(&Operation::Bookkeeping) => {
-            "a value goes away here, and nobody knows how many values are inside of each other: \
-             the list of those that wait can ask for memory"
-        }
-        Operation::Allocate if all.contains(&Operation::Reallocate) => GROWS,
-        Operation::Allocate if all.contains(&Operation::Detach) => {
-            "this asks for memory when the value has a second owner: it copies the value then"
-        }
-        Operation::Reallocate => GROWS,
-        _ => "this can ask for memory",
+        Operation::Allocate | Operation::Reallocate => match all.contains(&Operation::Bookkeeping) {
+            true if is_release => {
+                "a value goes away here, and nobody knows how many values are inside of each \
+                 other: the list of those that wait can ask for memory"
+            }
+            true => "the runtime can ask for memory for a list of its own here",
+            false if all.contains(&Operation::Reallocate) => {
+                "this asks for memory when the value grows or has a second owner"
+            }
+            false if all.contains(&Operation::Detach) => {
+                "this asks for memory when the value has a second owner: it copies the value then"
+            }
+            false => "this can ask for memory",
+        },
+        Operation::Copy | Operation::Detach => match all.contains(&Operation::Detach) {
+            true => "this copies the value when it has a second owner",
+            false => "this makes a copy",
+        },
+        Operation::Retain => "this can give a value one more owner",
+        Operation::Release => "a value loses an owner here",
+        Operation::CrossThread => "another thread gets a value here",
+        // No promise forbids the others.
+        Operation::Free | Operation::CheckUnique | Operation::Bookkeeping => operation.name(),
     };
     text.to_string()
 }

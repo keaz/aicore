@@ -951,7 +951,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `#[no_alloc]` is a promise about the code of a function and of all that it calls.
+    /// An attribute such as `#[no_alloc]` is a promise about the code of a function and of
+    /// all that it calls.
     fn validate_cost_contracts(&mut self, attrs: &[Attribute], target: AttributeTarget) {
         let names = CONTRACTS.iter().map(|contract| contract.attribute);
         for name in names {
@@ -9275,7 +9276,7 @@ async fn show_user(
             assert_eq!(found.code, "E1376", "{src}");
             assert_eq!(found.message, format!("unknown attribute `#[{name}]`"));
             let known = "the known attributes are `test`, `should_panic`, `property`, \
-                         `no_share`, `must_end`, `derive`, `no_alloc`";
+                         `no_share`, `must_end`, `derive`, `no_alloc`, `no_copy`, `no_rc`";
             assert_eq!(found.help, [known], "{src}");
         }
     }

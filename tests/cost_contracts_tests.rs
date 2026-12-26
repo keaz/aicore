@@ -1,5 +1,5 @@
-//! `#[no_alloc]`: a promise about a function and everything that it calls, see
-//! `docs/adr/0004-cost-model.md`.
+//! `#[no_alloc]`, `#[no_copy]` and `#[no_rc]`: promises about a function and everything
+//! that it calls, see `docs/adr/0004-cost-model.md`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -138,9 +138,9 @@ fn apply(change: Fn(Int) -> Int, n: Int) -> Int { change(n) }
 async fn later(n: Int) -> Int { n }
 "#;
 
-/// What the check says about a function with `#[no_alloc]`.
-fn found_in(function: &str) -> Vec<String> {
-    let text = format!("{DECLARATIONS}#[no_alloc]\n{function}\nfn main() -> Int {{ 0 }}\n");
+/// What the check says about a function with `attribute`.
+fn found_in(attribute: &str, function: &str) -> Vec<String> {
+    let text = format!("{DECLARATIONS}#[{attribute}]\n{function}\nfn main() -> Int {{ 0 }}\n");
     let without_promise = |spans: String| match spans.strip_suffix(" | 12:1 this is the promise") {
         Some(steps) => steps.to_string(),
         None => panic!("the promise is last: {spans}"),
@@ -219,8 +219,97 @@ fn each_place_that_can_ask_for_memory_breaks_the_promise() {
         ),
     ];
     for (function, expected) in cases {
-        assert_eq!(found_in(function), expected, "{function}");
+        assert_eq!(found_in("no_alloc", function), expected, "{function}");
     }
+}
+
+#[test]
+fn a_copy_breaks_no_copy_and_a_new_value_does_not() {
+    let changes = "this copies the value when it has a second owner";
+    let cases = [
+        ("fn f(t: Tree) -> Tree { Node(box.new_box(t)) }", vec![]),
+        ("fn f(s: String) -> (String, String) { (s, s) }", vec![]),
+        (
+            "fn f(l: RefMut[Loud], id: Int) -> () { l.id = id; }",
+            vec![],
+        ),
+        ("async fn f(n: Int) -> Int { n }", vec![]),
+        (
+            "fn f(s: String) -> String { string.substring(s, 0, 1) }",
+            vec!["E1383 13:29 this makes a copy".to_string()],
+        ),
+        (
+            "fn f(v: RefMut[Vec[Int]]) -> () { (*v)[0] = 1; }",
+            vec![format!("E1383 13:35 {changes}")],
+        ),
+        // The compiler does not prove that the new vector has one owner.
+        (
+            "fn f(n: Int) -> Vec[Int] { vec.push([n], n) }",
+            vec![format!("E1383 13:28 {changes}")],
+        ),
+        (
+            "fn f(n: Int) -> Int { 1 + label(n) }",
+            vec!["E1383 13:27 this can run `label` | 3:30 this makes a copy".to_string()],
+        ),
+    ];
+    for (function, expected) in cases {
+        assert_eq!(found_in("no_copy", function), expected, "{function}");
+    }
+}
+
+#[test]
+fn a_new_or_a_lost_owner_breaks_no_rc() {
+    let cases = [
+        ("fn f(s: String) -> (String, Int) { (s, s.len()) }", vec![]),
+        // The function owns both texts, and one of them ends here.
+        (
+            "fn f(s: String, t: String) -> String { if s < t { s } else { t } }",
+            vec!["E1384 13:66 a value loses an owner here"],
+        ),
+        (
+            "fn f(s: String) -> (String, String) { (s, s) }",
+            vec!["E1384 13:39 this can give a value one more owner"],
+        ),
+        // Nothing in the source shows this one.
+        (
+            "fn f(n: Int) -> Int { let one = [n]; one.len() }",
+            vec!["E1384 13:48 a value loses an owner here"],
+        ),
+        (
+            "fn f(s: RefMut[String]) -> () { *s = \"\"; }",
+            vec!["E1384 13:33 a value loses an owner here"],
+        ),
+        (
+            "async fn f(n: Int) -> Int { n }",
+            vec!["E1384 13:1 each call of an `async fn` makes a frame, which goes away at the end"],
+        ),
+    ];
+    for (function, expected) in cases {
+        assert_eq!(found_in("no_rc", function), expected, "{function}");
+    }
+}
+
+/// Each promise is checked alone, and one that holds is no excuse for another one.
+#[test]
+fn a_function_can_have_several_promises() {
+    let text = |body: &str| {
+        format!(
+            "import std.string;\nextern \"C\" fn hash(value: Int) -> Int effects {{ }};\n\
+             #[no_alloc]\n#[no_copy]\n#[no_rc]\n{body}\nfn main() -> Int {{ 0 }}\n"
+        )
+    };
+    let reader = text("fn f(s: String, n: Int) -> Int { s.len() + n }");
+    assert_eq!(found(&reader), Vec::<String>::new());
+    let second = text("fn f(s: String) -> (String, String) { (s, s) }");
+    assert_eq!(
+        found(&second),
+        ["E1384 6:39 this can give a value one more owner | 5:1 this is the promise"]
+    );
+    let unknown = text("fn f(n: Int) -> Int { unsafe { hash(n) } }");
+    let promise = |line: u32| {
+        format!("E1385 6:32 this calls the C function `hash` | {line}:1 this is the promise")
+    };
+    assert_eq!(found(&unknown), [promise(3), promise(4), promise(5)]);
 }
 
 #[test]
@@ -229,7 +318,10 @@ fn an_async_fn_cannot_promise_that_its_calls_ask_for_no_memory() {
     let found = check(text);
     assert_eq!(
         found.iter().map(shown).collect::<Vec<_>>(),
-        ["E1382 2:1 each call of an `async fn` asks for memory for its frame"]
+        [
+            "E1382 2:1 each call of an `async fn` asks for memory for its frame | \
+          1:1 this is the promise"
+        ]
     );
     assert_eq!(found[0].severity, Severity::Error);
 }
@@ -504,14 +596,15 @@ fn text_that_is_not_saved_has_the_right_lines() {
 
 #[test]
 fn the_tools_show_the_promise() {
-    let old = "/// Adds.\n#[no_alloc]\npub fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n";
+    let old =
+        "/// Adds.\n#[no_alloc]\n#[no_rc]\npub fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n";
     let old = Program::new(old);
     let front = run_frontend(&old.file()).expect("check");
     assert_eq!(front.diagnostics, Vec::<Diagnostic>::new());
 
     let formatted = format_program(&front.ir);
     assert!(
-        formatted.contains("#[no_alloc]\npub fn add("),
+        formatted.contains("#[no_alloc]\n#[no_rc]\npub fn add("),
         "{formatted}"
     );
     let json = serde_json::to_string(&front.ir).expect("write the IR");
@@ -522,12 +615,15 @@ fn the_tools_show_the_promise() {
     let docs = generate_docs(&front, &folder, &old.file(), DocFormat::Markdown);
     let docs = docs.expect("write the documents").primary_path;
     let docs = fs::read_to_string(docs).expect("read");
-    assert!(docs.contains("#[no_alloc] fn add("), "{docs}");
+    assert!(docs.contains("#[no_alloc] #[no_rc] fn add("), "{docs}");
 
     let filters = QueryFilters::default();
     let symbols = query_symbols(&old.file(), filters).expect("find the symbols");
     let symbols = serde_json::to_string(&symbols).expect("write the symbols");
-    assert!(symbols.contains("#[no_alloc] fn add("), "{symbols}");
+    assert!(
+        symbols.contains("#[no_alloc] #[no_rc] fn add("),
+        "{symbols}"
+    );
 
     let new = Program::new("/// Adds.\npub fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n");
     let kinds = |old: &Program, new: &Program| {

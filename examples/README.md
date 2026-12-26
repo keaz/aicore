@@ -32,6 +32,7 @@ This tree mixes onboarding examples, runnable subsystem demos, negative fixtures
 - `core/costs_of_calls/` - which functions ask for memory, counted together with the functions that they call: in another module, through a function value and in a recursion
 - `core/no_share.aic` - functions marked `#[no_share]`, which the compiler refuses when a value needs a second owner; `core/no_share_invalid.aic` shows the error
 - `core/no_alloc.aic` - functions marked `#[no_alloc]`, which never ask for heap memory, also not in the functions that they call; `core/no_alloc_invalid.aic` shows the errors, with the calls that lead to the memory
+- `core/cost_promises.aic` - functions marked `#[no_copy]` and `#[no_rc]`, alone and together with `#[no_alloc]`; `core/cost_promises_invalid.aic` shows the errors
 - `core/drop_target_invalid.aic` - types that cannot have a `drop` method, and the struct to use in place of them
 - `core/box_list.aic`, `core/box_tree.aic`, `core/box_expression_ast.aic` - recursive types through `Box` and `Vec`: a list with a million cells, a search tree, and an expression language with nested patterns and JSON
 - `core/references.aic` - functions that change a value of their caller through a `RefMut`, borrows that end at the last use, and closures with a reference; `core/references_invalid.aic` shows the errors

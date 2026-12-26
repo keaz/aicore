@@ -482,6 +482,50 @@ error[E1382]: `width` is marked `#[no_alloc]`, and it can allocate memory
 
 `#[no_share]` looks at the values of one body, and it says nothing about memory. [ADR 0004](../adr/0004-cost-model.md) has the operations that count and the limits of the analysis. Examples: [`no_alloc.aic`](../../examples/core/no_alloc.aic) and [`no_alloc_invalid.aic`](../../examples/core/no_alloc_invalid.aic).
 
+### `#[no_copy]`
+
+`#[no_copy]` promises that a call never copies the contents of a value: the letters of a text, the elements of a `Vec`, the entries of a `Map`. The rules of `#[no_alloc]` about panics, instances, traits and the kind of build are the same.
+
+| In a `#[no_copy]` function | |
+|---|---|
+| Reading a value, moving it on, a second owner: only the count changes | allowed |
+| A struct, a tuple or a `Box` with values in it, a field that gets another value | allowed |
+| `substring`, `+` on texts, an f-string, a slice such as `v[0..2]` | `E1383` |
+| `v[i] = 0`, `vec.push` and `vec.pop`: they copy the `Vec` first when it has a second owner | `E1383` |
+| A vector literal with more than one element: it is built like `vec.push` | `E1383` |
+| Code that the compiler does not see | `E1385`, not proven |
+
+The compiler does not prove that a `Vec` has one owner, so a change counts also when nobody else has the value. The bytes of a struct that moves from one variable to another do not count.
+
+### `#[no_rc]`
+
+`#[no_rc]` promises that a call changes no count of owners: no value gets a second owner, and none goes away. Use it for the readers inside of a loop where also the work for the counts is too much. The other rules are those of `#[no_alloc]`.
+
+| In a `#[no_rc]` function | |
+|---|---|
+| Reading a parameter and its parts, moving a parameter into the result | allowed |
+| A value that stays in use after something keeps it, such as `(row, row.name)` | `E1384` |
+| A `String`, `Vec`, `Box`, handle or closure of the function that ends at the closing `}` | `E1384` |
+| A place that gets a new value: the old one goes away | `E1384` |
+| A vector literal with more than one element, and `vec.push` | `E1384` |
+| A call of an `async fn`: the frame goes away at the end. So an `async fn` itself cannot keep the promise | `E1384` |
+| Code that the compiler does not see | `E1385`, not proven |
+
+```aic
+import std.string;
+
+struct Entry { name: String, weight: Int }
+
+#[no_alloc]
+#[no_copy]
+#[no_rc]
+fn is_heavy(entry: Entry, limit: Int) -> Bool {
+    entry.weight + string.len(entry.name) > limit
+}
+```
+
+A function can have all three attributes. Each one is checked alone, so a place can have several errors. Most functions that keep `#[no_alloc]` keep the other two as well. `#[no_copy]` alone is for a function that makes new values of a known size, `#[no_rc]` for one that hands data on without a count. Examples: [`cost_promises.aic`](../../examples/core/cost_promises.aic) and [`cost_promises_invalid.aic`](../../examples/core/cost_promises_invalid.aic).
+
 ### How to see the mode of a parameter
 
 The mode says whether a function borrows or takes a parameter. No signature has it, and these tools show it for every parameter that is not plain:
@@ -1183,6 +1227,8 @@ These limits belong to the model. No later version is planned to remove them.
 - `E1372`: a function marked `#[no_share]` needs a second owner of a value
 - `E1373`: `#[no_share]` on something that is not a function with a body
 - `E1382`: a function marked `#[no_alloc]` can ask for heap memory
+- `E1383`: a function marked `#[no_copy]` can copy the contents of a value
+- `E1384`: a value can get or lose an owner in a function marked `#[no_rc]`
 - `E1385`: the compiler cannot prove a promise such as `#[no_alloc]`
 - `E1386`: a promise such as `#[no_alloc]` in a wrong place, with arguments, or there twice
 - `E1374`: a call of the `drop` method of a `Drop` implementation

@@ -1,0 +1,69 @@
+// `#[no_copy]` and `#[no_rc]` (ADR 0004): the compiler refuses a function that can copy
+// the contents of a value, or that can change how many owners a value has. Both count
+// everything that the function calls, as `#[no_alloc]` does.
+
+import std.box;
+import std.io;
+import std.string;
+
+struct Entry {
+    name: String,
+    weight: Int,
+}
+
+enum Chain {
+    End,
+    Link(Int, Box[Chain]),
+}
+
+// A reader can keep all three promises.
+#[no_alloc]
+#[no_copy]
+#[no_rc]
+fn is_heavy(entry: Entry, limit: Int) -> Bool {
+    entry.weight + string.len(entry.name) > limit
+}
+
+// A box needs memory, and the rest of the chain moves into it.
+#[no_copy]
+fn longer(chain: Chain, value: Int) -> Chain {
+    Link(value, box.new_box(chain))
+}
+
+// The text has two owners now, and one block of memory.
+#[no_alloc]
+#[no_copy]
+fn with_name(entry: Entry) -> (Entry, String) {
+    (entry, entry.name)
+}
+
+// The entry moves through the function, so no count changes.
+#[no_alloc]
+#[no_copy]
+#[no_rc]
+fn with_total(entry: Entry, more: Int) -> (Entry, Int) {
+    (entry, entry.weight + more)
+}
+
+#[no_alloc]
+#[no_copy]
+#[no_rc]
+fn first_of(chain: Chain) -> Int {
+    match chain {
+        End => 0,
+        Link(value, _) => value,
+    }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let (entry, total) = with_total(Entry {name: "stone", weight: 20}, 10);
+    let (kept, name) = with_name(entry);
+    let chain = longer(longer(End(), 1), 7);
+    let bonus = if is_heavy(kept, 20) {
+        first_of(chain)
+    } else {
+        0
+    };
+    print_int(total + string.len(name) + bonus);
+    0
+}

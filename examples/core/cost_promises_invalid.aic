@@ -1,0 +1,42 @@
+// Functions that break `#[no_copy]` and `#[no_rc]`. `aic check` names each place.
+
+import std.string;
+import std.vec;
+
+struct Entry {
+    name: String,
+    weight: Int,
+}
+
+// The letters of the part exist twice afterwards.
+#[no_copy]
+fn initial(entry: Entry) -> String {
+    string.substring(entry.name, 0, 1)
+}
+
+// A second variable can have the same vector, so the change copies it first then.
+#[no_copy]
+fn clear_first(weights: RefMut[Vec[Int]]) -> () {
+    (*weights)[0] = 0;
+}
+
+// The entry and the text in the result own the same text.
+#[no_rc]
+fn with_name(entry: Entry) -> (Entry, String) {
+    (entry, entry.name)
+}
+
+// The old name goes away here.
+#[no_rc]
+fn rename(entry: RefMut[Entry], name: String) -> () {
+    entry.name = name;
+}
+
+fn main() -> Int {
+    let mut weights = vec.vec_of(1);
+    clear_first(&mut weights);
+    let mut entry = Entry {name: "stone", weight: weights[0]};
+    rename(&mut entry, "sand");
+    let (kept, name) = with_name(entry);
+    string.len(initial(kept)) + string.len(name)
+}

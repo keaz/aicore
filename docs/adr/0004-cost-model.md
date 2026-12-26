@@ -210,15 +210,20 @@ runs it only when a report or an attribute asks for it.
 
 `possible` breaks the rule, with the place. `unknown` breaks it too, as "not proven" (`E1385`), with the reason.
 
-- `#[no_alloc]` is there since [#579], with `E1382`. The [reference](../reference/memory.md#no_alloc) has the rules for users.
+- The three attributes are there since [#579], with `E1382`, `E1383` and `E1384`. The
+  [reference](../reference/memory.md#no_alloc) has the rules for users.
 - `no_instance` is only a warning, and only in `aic check`: no program can break the promise of code that does not exist,
   and a build without the tests must not fail when the check passes.
 
 - `cross_thread` makes the count of a block atomic and visits all parts of the value, so `#[no_rc]` forbids it.
 - `check_unique` only reads a count. It is allowed everywhere, and so is `free`.
 - `bookkeeping` breaks `#[no_alloc]`, because its place also has `allocate`.
-- In the study for [#575], 143 of the 144 functions without a request for memory also had no share and no release. So
-  `#[no_rc]` adds little to `#[no_alloc]`. The operations stay in the model, and [#579] decides about the attribute.
+- In the study for [#575], 143 of the 144 functions without a request for memory also had no share and no release. The
+  analysis finds more: of the 1,857 functions of the examples, 880 can have `#[no_alloc]`, 910 `#[no_copy]` and 877
+  `#[no_rc]`. 41 functions keep the first one and not the last one: they give data a second owner, or end a value. All three
+  are rows of one table (`CONTRACTS` in `src/cost/contracts.rs`), so the third one costs no code of its own.
+- A change of a `Vec` or a text counts as `copy`, because the analysis does not know that the value has one owner. This
+  includes a literal with more than one element, which is built with one call for each further element.
 
 `shares[]` of `aic check --report-shares --json` and `E1372` do not change.
 
