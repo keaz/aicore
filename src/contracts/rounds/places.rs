@@ -1,0 +1,694 @@
+//! The answers for a list of all places that can stop a program (`aic check --show-checks`).
+//!
+//! A normal check asks only about `total` functions, loops with clauses and types with a
+//! condition. Here the walk also asks about each index, each way out of a function with
+//! `ensures` clauses, each change of a struct with an invariant, and each `panic`. For a
+//! place that stays open it notes what is missing and what it knows about the operands.
+//!
+//! All of this happens only with [`Wanted`]. Without it the walk does the same work as
+//! before, so a program keeps the checks that it has.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{limits_of_shift, place, walked, within, Known, Question, Scope, Walk, Way, LEN};
+use super::{Answers, Atom, Effort, Local, Sum};
+use crate::ast::{BinOp, REFERENCE_FIELD};
+use crate::const_eval::IntKind;
+use crate::contracts::old::old_values;
+use crate::contracts::text;
+use crate::ir;
+use crate::totality::Operation;
+
+/// The work for what the walk says about the open places of one function.
+const MAX_TALK: usize = 400_000;
+/// More names than this in one clause are too many for a message.
+const MAX_FACTS_IN_NOTE: usize = 4;
+
+/// The places of a function to ask about.
+#[derive(Debug, Default)]
+pub(in crate::contracts) struct Wanted {
+    pub(in crate::contracts) operations: BTreeMap<Operation, Option<IntKind>>,
+    /// The indexes, by the node of the call that looks for the element.
+    pub(in crate::contracts) lookups: BTreeMap<ir::NodeId, Lookup>,
+    /// The ends of slices: `Some(b)` in `slice_vec(v, a, Some(b), false)`.
+    pub(in crate::contracts) ends: BTreeSet<ir::NodeId>,
+    /// The assignments and the calls that change a part of a struct with an invariant.
+    pub(in crate::contracts) changes: BTreeSet<Operation>,
+    /// The indexes in assigned places, by the names of the hidden locals with them.
+    pub(in crate::contracts) stored: BTreeMap<String, String>,
+    /// The calls that always panic.
+    pub(in crate::contracts) panics: BTreeSet<ir::NodeId>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(in crate::contracts) struct Lookup {
+    /// The node of `v[i]`.
+    pub(in crate::contracts) place: ir::NodeId,
+    pub(in crate::contracts) form: LookupForm,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::contracts) enum LookupForm {
+    Element,
+    Slice {
+        has_end: bool,
+        is_inclusive: bool,
+    },
+    /// The key of a map, a character of a text, or a slice with a value of the type `Range`.
+    Other,
+}
+
+/// Where a value comes from that has no limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::contracts) enum Source {
+    Parameter,
+    Field,
+    Length,
+    Call(ir::SymbolId),
+    Loop,
+    Change,
+    Pattern,
+    Element,
+    Calculation,
+    Other,
+}
+
+/// What the walk says about a place that it did not prove.
+#[derive(Debug, Clone, Default)]
+pub(in crate::contracts) struct Note {
+    /// The conditions that are not proved, each once.
+    pub(in crate::contracts) missing: Vec<String>,
+    pub(in crate::contracts) known: Vec<Fact>,
+}
+
+/// What is known about a value in a condition, on all ways to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::contracts) struct Fact {
+    /// The value as the program writes it.
+    pub(in crate::contracts) text: String,
+    pub(in crate::contracts) low: Option<i128>,
+    pub(in crate::contracts) high: Option<i128>,
+    pub(in crate::contracts) kind: Option<IntKind>,
+    pub(in crate::contracts) sources: BTreeSet<Source>,
+    /// The walk knows nothing about the value, not even that it is one number.
+    pub(in crate::contracts) is_unknown: bool,
+}
+
+impl Note {
+    fn miss(&mut self, condition: String) {
+        if !self.missing.contains(&condition) {
+            self.missing.push(condition);
+        }
+    }
+
+    /// Adds what is known on one more way.
+    fn add(&mut self, facts: Vec<Fact>) {
+        for fact in facts {
+            let known = self.known.iter_mut().find(|it| it.text == fact.text);
+            let Some(known) = known else {
+                self.known.push(fact);
+                continue;
+            };
+            known.low = known.low.zip(fact.low).map(|(a, b)| a.min(b));
+            known.high = known.high.zip(fact.high).map(|(a, b)| a.max(b));
+            known.sources.extend(fact.sources);
+            known.is_unknown |= fact.is_unknown;
+        }
+    }
+}
+
+/// What the walk found out about all places of a function.
+pub(in crate::contracts) struct Findings {
+    pub(in crate::contracts) answers: Answers,
+    pub(in crate::contracts) notes: BTreeMap<Question, Note>,
+    /// The work for one function was used up, so the rest of it has no proof.
+    pub(in crate::contracts) is_cut: bool,
+}
+
+/// What the walk needs to write notes.
+#[derive(Debug)]
+pub(super) struct Talk<'c> {
+    pub(super) wanted: &'c Wanted,
+    pub(super) notes: BTreeMap<Question, Note>,
+    sources: BTreeMap<Atom, Source>,
+    effort: Effort,
+}
+
+impl<'c> Talk<'c> {
+    pub(super) fn about(wanted: &'c Wanted) -> Self {
+        Self {
+            wanted,
+            notes: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            effort: Effort::new(MAX_TALK),
+        }
+    }
+
+    pub(super) fn note_source(&mut self, atom: Atom, source: Source) {
+        self.sources.insert(atom, source);
+    }
+}
+
+/// Answers all questions about the places of `func` in `wanted`.
+pub(in crate::contracts) fn examine_places<'p>(
+    scope: &Scope<'p>,
+    func: &'p ir::Function,
+    cycle: &BTreeSet<ir::SymbolId>,
+    wanted: &Wanted,
+) -> Findings {
+    let walk = walked(scope, func, cycle, &wanted.operations, Some(wanted));
+    let is_cut = walk.effort.is_used_up();
+    Findings {
+        is_cut,
+        notes: walk.talk.map(|talk| talk.notes).unwrap_or_default(),
+        answers: walk.answers,
+    }
+}
+
+/// An operand as the program writes it.
+#[derive(Clone, Copy)]
+pub(super) enum Operand<'e> {
+    Expr(&'e ir::Expr),
+    Place(&'e str, &'e [ir::PlaceProjection]),
+    /// The 0 of `-n`.
+    Zero,
+}
+
+impl Operand<'_> {
+    fn text(&self) -> String {
+        match self {
+            Operand::Expr(expr) => match expr.kind {
+                ir::ExprKind::Binary { .. } => format!("({})", text::expr(expr)),
+                _ => text::expr(expr),
+            },
+            Operand::Place(target, path) => ir::render_place(target, path),
+            Operand::Zero => "0".to_string(),
+        }
+    }
+}
+
+/// A condition of a place: the sum is at least 0, and the text for it.
+type Condition = (Option<Sum>, String);
+
+impl<'p> Walk<'p, '_> {
+    /// Whether the walk asks about all places, and is at one of the function itself.
+    fn is_asking(&self) -> bool {
+        self.talk.is_some() && self.silent == 0 && !self.is_strict
+    }
+
+    fn fact(&self, way: &Way, name: String, value: &Known) -> Option<Fact> {
+        let talk = self.talk.as_ref()?;
+        let Known::Int(sum, kind) = value else {
+            return Some(Fact {
+                text: name,
+                low: None,
+                high: None,
+                kind: None,
+                sources: BTreeSet::new(),
+                is_unknown: true,
+            });
+        };
+        // `3 is 3` says nothing.
+        if sum
+            .as_number()
+            .is_some_and(|number| number.to_string() == name)
+        {
+            return None;
+        }
+        let facts = match kind {
+            Some(kind) => self.facts_with_types(way, &[sum], *kind),
+            None => way.facts.clone(),
+        };
+        let (low, high) = facts.limits_of(sum, &talk.effort);
+        let sources = sum.atoms().filter_map(|atom| talk.sources.get(&atom));
+        Some(Fact {
+            text: name,
+            low,
+            high,
+            kind: *kind,
+            sources: sources.copied().collect(),
+            is_unknown: false,
+        })
+    }
+
+    fn note(&mut self, question: Question, missing: Vec<String>, facts: Vec<Fact>) {
+        if let Some(talk) = &mut self.talk {
+            let note = talk.notes.entry(question).or_default();
+            missing.into_iter().for_each(|it| note.miss(it));
+            note.add(facts);
+        }
+    }
+
+    /// Answers `question` with "all of `conditions` are true".
+    fn ask_conditions(
+        &mut self,
+        way: &Way,
+        question: Question,
+        conditions: Vec<Condition>,
+        values: Vec<(String, Known)>,
+    ) {
+        if way.facts.has_conflict(&self.effort) {
+            self.answers.0.entry(question).or_default();
+            return;
+        }
+        let is_true = |sum: &Option<Sum>| {
+            sum.as_ref()
+                .is_some_and(|sum| way.facts.prove(sum, &self.effort))
+        };
+        let missing = conditions.into_iter().filter(|(sum, _)| !is_true(sum));
+        let missing = missing.map(|(_, text)| text).collect::<Vec<_>>();
+        let ways = self.answers.0.entry(question).or_default();
+        if missing.is_empty() {
+            ways.yes = true;
+            return;
+        }
+        ways.unknown = true;
+        let facts = values
+            .into_iter()
+            .filter_map(|(name, value)| self.fact(way, name, &value))
+            .collect();
+        self.note(question, missing, facts);
+    }
+
+    /// Notes why `lhs op rhs` stays open on this way.
+    pub(super) fn explain_operation(
+        &mut self,
+        way: &Way,
+        (question, op, kind): (Question, BinOp, IntKind),
+        values: [&Known; 2],
+        operands: [Operand<'_>; 2],
+    ) {
+        let [a, b] = operands.map(|operand| operand.text());
+        let is_negation = matches!(operands[0], Operand::Zero);
+        let written = match is_negation {
+            true => format!("-{b}"),
+            false => format!("{a} {} {b}", crate::const_eval::binary_op_symbol(op)),
+        };
+        let Some(talk) = &self.talk else {
+            return;
+        };
+        let is_true = |sum: Option<Sum>| {
+            sum.is_some_and(|sum| {
+                let operands = values.iter().filter_map(|value| match value {
+                    Known::Int(sum, _) => Some(sum),
+                    _ => None,
+                });
+                let operands = operands.collect::<Vec<_>>();
+                let facts = self.facts_with_types(way, &operands, kind);
+                facts.prove(&sum, &talk.effort)
+            })
+        };
+        let mut missing = Vec::new();
+        let max = kind.limits().1;
+        match question {
+            Question::Divisor(_) => missing.push(format!("{b} != 0")),
+            _ if op.is_shift() => {
+                let limits = match values[1] {
+                    Known::Int(amount, _) => limits_of_shift(amount, kind),
+                    _ => [None, None],
+                };
+                let texts = [format!("{b} >= 0"), format!("{b} < {}", kind.bits)];
+                let open = limits.into_iter().zip(texts);
+                missing.extend(open.filter_map(|(sum, text)| (!is_true(sum)).then_some(text)));
+            }
+            _ if matches!(op, BinOp::Div | BinOp::Mod) => {
+                missing.push(format!("{a} > {} || {b} != -1", kind.min()));
+            }
+            _ if is_negation => missing.push(format!("{b} > {}", kind.min())),
+            _ => {
+                let result = match values {
+                    [Known::Int(a, _), Known::Int(b, _)] => super::exact(op, a, b),
+                    _ => None,
+                };
+                let limits = match result {
+                    Some(sum) if kind.bits <= 64 => within(&sum, kind),
+                    _ => [None, None],
+                };
+                // The sum and the product of two numbers from 0 on are never below 0.
+                let has_min = kind.signed || op == BinOp::Sub;
+                let [low, high] = limits.map(is_true);
+                if has_min && !low {
+                    missing.push(format!("{written} >= {}", kind.min()));
+                }
+                if !high && (kind.signed || op != BinOp::Sub) {
+                    missing.push(format!("{written} <= {max}"));
+                }
+            }
+        }
+        let facts = operands
+            .iter()
+            .zip(values)
+            .filter(|(operand, _)| !matches!(operand, Operand::Zero))
+            .filter_map(|(operand, value)| self.fact(way, operand.text(), value))
+            .collect();
+        self.note(question, missing, facts);
+    }
+
+    /// Notes which integers in `clause` have which limits.
+    pub(super) fn explain_clause(
+        &mut self,
+        way: &Way,
+        question: Question,
+        clause: &ir::Expr,
+        in_type: Option<&ir::StructDef>,
+        can_panic: bool,
+    ) {
+        if self.talk.is_none() || self.silent > 1 {
+            return;
+        }
+        let write = |expr: &ir::Expr| {
+            let text = text::expr(expr);
+            match in_type {
+                Some(def) => text::in_type(def, text),
+                None => text,
+            }
+        };
+        let mut places = Vec::new();
+        places_in(clause, &mut places);
+        let mut way = way.clone();
+        let mut facts: Vec<Fact> = Vec::new();
+        for expr in places {
+            let name = write(expr);
+            if facts.len() == MAX_FACTS_IN_NOTE || facts.iter().any(|it| it.text == name) {
+                continue;
+            }
+            let Some((root, path)) = place(expr) else {
+                continue;
+            };
+            let Some(index) = way.find(root) else {
+                continue;
+            };
+            let mut value = way.locals[index].value.clone();
+            for step in &path {
+                if let ir::PlaceProjection::Field { name, .. } = step {
+                    value = self.part(&mut way, &value, name);
+                }
+            }
+            if let Known::Int(..) = value {
+                facts.extend(self.fact(&way, name, &value));
+            }
+        }
+        let mut missing = vec![write(clause)];
+        if can_panic {
+            missing.push("the clause itself cannot panic".to_string());
+        }
+        self.note(question, missing, facts);
+    }
+
+    /// How many elements or bytes a list has. The indexes of a text count characters, so
+    /// it has no length here.
+    fn length(&mut self, way: &mut Way, list: &Known) -> Option<Sum> {
+        let Known::Data(atom) = list else {
+            return None;
+        };
+        let ty = self.atoms[*atom as usize].clone()?;
+        let list = match ty.as_str() {
+            "Bytes" => self.part(way, list, "data"),
+            _ if ty.starts_with("Vec[") => list.clone(),
+            _ if ty.starts_with("Ref[") => {
+                let inner = self.part(way, list, REFERENCE_FIELD);
+                return self.length(way, &inner);
+            }
+            _ => return None,
+        };
+        match self.part(way, &list, LEN) {
+            Known::Int(length, _) => Some(length),
+            _ => None,
+        }
+    }
+
+    /// Asks whether the call `node` finds what it looks for. `values` are its arguments, and
+    /// `args` the same in the program.
+    pub(super) fn ask_lookup(
+        &mut self,
+        way: &mut Way,
+        node: ir::NodeId,
+        values: &[Known],
+        args: &[&ir::Expr],
+    ) {
+        let lookup = self
+            .talk
+            .as_ref()
+            .and_then(|it| it.wanted.lookups.get(&node));
+        let Some(lookup) = lookup.copied().filter(|_| self.is_asking()) else {
+            return;
+        };
+        let question = Question::Inside(lookup.place);
+        let texts = args.iter().map(|it| Operand::Expr(it).text());
+        let texts = texts.collect::<Vec<_>>();
+        let (Some(list), Some(start)) = (texts.first(), texts.get(1)) else {
+            return;
+        };
+        let length = match lookup.form {
+            LookupForm::Other => None,
+            _ => values.first().and_then(|list| self.length(way, list)),
+        };
+        let number = |value: Option<&Known>| match value {
+            Some(Known::Int(sum, _)) => Some(sum.clone()),
+            _ => None,
+        };
+        let one = Sum::number(1);
+        let minus = |a: &Option<Sum>, b: &Option<Sum>| a.as_ref()?.plus(-1, b.as_ref()?);
+        let first = number(values.get(1));
+        let is_from_zero = (first.clone(), format!("{start} >= 0"));
+        let mut shown = Vec::new();
+        let conditions = match lookup.form {
+            LookupForm::Element => {
+                let after = first.as_ref().and_then(|first| first.plus(1, &one));
+                shown.push((start.clone(), 1));
+                vec![
+                    is_from_zero,
+                    (minus(&length, &after), format!("{start} < {list}.len()")),
+                ]
+            }
+            LookupForm::Slice {
+                has_end: true,
+                is_inclusive,
+            } => {
+                let end = number(values.get(2));
+                let end = match is_inclusive {
+                    true => end.and_then(|end| end.plus(1, &one)),
+                    false => end,
+                };
+                let written = match args.get(2).map(|it| &it.kind) {
+                    Some(ir::ExprKind::Call { args, .. }) if args.len() == 1 => {
+                        Operand::Expr(&args[0]).text()
+                    }
+                    _ => "the end".to_string(),
+                };
+                shown.extend([(start.clone(), 1), (written.clone(), 2)]);
+                let (is_ordered, is_inside) = match is_inclusive {
+                    true => (
+                        format!("{start} <= {written} + 1"),
+                        format!("{written} < {list}.len()"),
+                    ),
+                    false => (
+                        format!("{start} <= {written}"),
+                        format!("{written} <= {list}.len()"),
+                    ),
+                };
+                vec![
+                    is_from_zero,
+                    (minus(&end, &first), is_ordered),
+                    (minus(&length, &end), is_inside),
+                ]
+            }
+            LookupForm::Slice { has_end: false, .. } => {
+                shown.push((start.clone(), 1));
+                vec![
+                    is_from_zero,
+                    (minus(&length, &first), format!("{start} <= {list}.len()")),
+                ]
+            }
+            LookupForm::Other => vec![(None, String::new())],
+        };
+        let shown = shown
+            .into_iter()
+            .filter_map(|(text, index)| Some((text, values.get(index)?.clone())));
+        let mut shown = shown.collect::<Vec<_>>();
+        if let Some(length) = length {
+            let kind = IntKind::from_type_name("Int");
+            shown.push((format!("{list}.len()"), Known::Int(length, kind)));
+        }
+        self.ask_conditions(way, question, conditions, shown);
+    }
+
+    /// Asks about the indexes on the way to an assigned place: `v[i].x = 1`.
+    pub(super) fn ask_stores(
+        &mut self,
+        way: &mut Way,
+        root: &Known,
+        (target, path): (&str, &[ir::PlaceProjection]),
+        node: ir::NodeId,
+    ) {
+        if !self.is_asking() {
+            return;
+        }
+        let mut value = root.clone();
+        for (depth, step) in path.iter().enumerate() {
+            match step {
+                ir::PlaceProjection::Field { name, .. } => value = self.part(way, &value, name),
+                ir::PlaceProjection::Index { binding, .. } => {
+                    let index = way
+                        .find(binding)
+                        .map(|index| way.locals[index].value.clone());
+                    let length = self.length(way, &value);
+                    let number = match &index {
+                        Some(Known::Int(sum, _)) => Some(sum.clone()),
+                        _ => None,
+                    };
+                    let list = ir::render_place(target, &path[..depth]);
+                    let talk = self.talk.as_ref();
+                    let written = talk.and_then(|it| it.wanted.stored.get(binding));
+                    let written = written.map_or("the index", String::as_str).to_string();
+                    let after = number.as_ref().and_then(|it| it.plus(1, &Sum::number(1)));
+                    let inside = length.as_ref().zip(after);
+                    let inside = inside.and_then(|(length, after)| length.plus(-1, &after));
+                    let conditions = vec![
+                        (number, format!("{written} >= 0")),
+                        (inside, format!("{written} < {list}.len()")),
+                    ];
+                    let mut shown = vec![(written, index.unwrap_or(Known::Nothing))];
+                    if let Some(length) = length {
+                        let kind = IntKind::from_type_name("Int");
+                        shown.push((format!("{list}.len()"), Known::Int(length, kind)));
+                    }
+                    self.ask_conditions(way, Question::Stored(node, depth), conditions, shown);
+                    // The walk does not know the elements.
+                    value = Known::Nothing;
+                }
+            }
+        }
+    }
+
+    /// Asks whether the structs around a changed place still fulfill their invariants. The
+    /// place starts at the local with the number `index`, which has its new value.
+    pub(super) fn ask_changed(
+        &mut self,
+        way: &mut Way,
+        index: usize,
+        path: &[ir::PlaceProjection],
+        change: Operation,
+    ) {
+        let is_wanted = self
+            .talk
+            .as_ref()
+            .is_some_and(|it| it.wanted.changes.contains(&change));
+        if !is_wanted || !self.is_asking() {
+            return;
+        }
+        let question = Question::Kept(change);
+        if way.facts.has_conflict(&self.effort) {
+            self.answers.0.entry(question).or_default();
+            return;
+        }
+        let mut value = way.locals[index].value.clone();
+        let mut around = Vec::new();
+        for step in path {
+            value = match step {
+                ir::PlaceProjection::Field { name, .. } => {
+                    around.push(value.clone());
+                    self.part(way, &value, name)
+                }
+                ir::PlaceProjection::Index { .. } => Known::Nothing,
+            };
+        }
+        for owner in around.into_iter().rev() {
+            let Known::Data(atom) = owner else {
+                // Somebody else can change the struct, or the walk does not know it.
+                self.answers.0.entry(question).or_default().unknown = true;
+                self.note(question, Vec::new(), Vec::new());
+                continue;
+            };
+            let ty = self.atoms[atom as usize].clone().unwrap_or_default();
+            let name = ty.split('[').next().unwrap_or(&ty);
+            if let Some(def) = self.scope.with_invariant.get(name).copied() {
+                self.fulfills(way.clone(), question, def, Known::Data(atom), false);
+            }
+        }
+    }
+
+    /// The program leaves the function here with `value`.
+    pub(super) fn leave(&mut self, way: &Way, value: Known) {
+        let Some(func) = self.exits.filter(|_| self.is_asking()) else {
+            return;
+        };
+        let clauses = func.ensures_clauses();
+        if clauses.is_empty() || way.facts.has_conflict(&self.effort) {
+            return;
+        }
+        // The clauses name the parameters, and no local of the body.
+        let mut entry = Way {
+            locals: way.locals[..func.params.len()].to_vec(),
+            facts: way.facts.clone(),
+        };
+        let ty = self.scope.type_name(func.ret_type).map(str::to_string);
+        let value = match value {
+            Known::Nothing => self.any(&mut entry, ty.as_deref()),
+            value => value.with_kind(ty.as_deref().and_then(IntKind::from_type_name)),
+        };
+        entry.locals.push(Local {
+            name: Some("result".to_string()),
+            value,
+            can_change: false,
+        });
+        let mut ways = vec![entry];
+        for clause in clauses {
+            let question = Question::Ensured(clause.node);
+            if !old_values(clause).is_empty() {
+                // The walk does not keep the values from the start of the function.
+                self.answers.0.entry(question).or_default().unknown = true;
+                self.note(question, vec![text::expr(clause)], Vec::new());
+                continue;
+            }
+            for way in &ways {
+                self.answer_invariant(way, clause, question);
+            }
+            // The clauses have no questions of their own.
+            self.silent += 1;
+            ways = self.when(ways, clause, true);
+            self.silent -= 1;
+        }
+    }
+
+    /// Whether the call `node` of `name` always panics. Then no way goes on after it.
+    pub(super) fn panics(&mut self, way: &Way, node: ir::NodeId, name: &ir::Expr) -> bool {
+        let Some(talk) = &self.talk else {
+            return false;
+        };
+        let is_place = talk.wanted.panics.contains(&node);
+        if is_place && self.is_asking() {
+            let question = Question::Reached(node);
+            let is_reached = !way.facts.has_conflict(&self.effort);
+            let ways = self.answers.0.entry(question).or_default();
+            ways.unknown |= is_reached;
+        }
+        let is_index = matches!(
+            &name.kind,
+            ir::ExprKind::Var(name) if name == crate::ast::INDEX_PANIC_BUILTIN
+        );
+        // A clause that panics has no value, which the walk must not take for "true".
+        (is_place || is_index) && !self.is_strict
+    }
+
+    /// The function that a call of a method of a `dyn` value has the contract of.
+    pub(super) fn dyn_symbol(&self, node: ir::NodeId) -> Option<ir::SymbolId> {
+        self.talk.as_ref()?;
+        self.scope.program.dyn_calls.get(&node).copied()
+    }
+
+    /// Whether the call `node` is `Some(b)` around the end of a slice.
+    pub(super) fn is_end_of_slice(&self, node: ir::NodeId) -> bool {
+        let talk = self.talk.as_ref();
+        talk.is_some_and(|talk| talk.wanted.ends.contains(&node))
+    }
+}
+
+/// The names and the fields in `expr` that are no part of another one.
+fn places_in<'e>(expr: &'e ir::Expr, found: &mut Vec<&'e ir::Expr>) {
+    if place(expr).is_some() {
+        found.push(expr);
+        return;
+    }
+    super::each_expr(expr, &mut |expr| places_in(expr, found));
+}

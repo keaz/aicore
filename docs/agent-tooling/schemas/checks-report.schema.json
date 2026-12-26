@@ -1,0 +1,475 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/checks-report-1.0.schema.json",
+  "title": "AIC Checks Report v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "phase",
+    "ok",
+    "compiler_version",
+    "form",
+    "diagnostics",
+    "programs"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "Another first number is another form."
+    },
+    "phase": {
+      "const": "show-checks"
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "The program has no errors. An open place is no error."
+    },
+    "compiler_version": {
+      "type": "string"
+    },
+    "form": {
+      "type": "string",
+      "enum": [
+        "open",
+        "all"
+      ],
+      "description": "`open` leaves out the places with a proof and the counters."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    },
+    "programs": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/program"
+      },
+      "description": "`null` when the program has errors: then nothing is known."
+    }
+  },
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "spans",
+        "help",
+        "suggested_fixes"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warning",
+            "note"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "start",
+              "end",
+              "label"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "start": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "end": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based line of `start`; present when the source file is readable."
+              },
+              "start_column": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based column of `start`, counted in Unicode scalar values."
+              },
+              "end_line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based line of `end`."
+              },
+              "end_column": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based column of `end` (exclusive, like `end`)."
+              }
+            }
+          }
+        },
+        "help": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "suggested_fixes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "message",
+              "replacement",
+              "start",
+              "end",
+              "confidence"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "replacement": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "end": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "certain",
+                  "guess"
+                ],
+                "description": "`certain`: `aic diag apply-fixes` applies the fix. `guess`: one of several answers, such as a name with a similar spelling, for the reader to decide."
+              }
+            }
+          }
+        },
+        "reasoning": {
+          "$ref": "#/$defs/diagnostic_reasoning"
+        }
+      }
+    },
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "input",
+        "counts",
+        "tests_left_out",
+        "functions"
+      ],
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "Empty for a file outside of a package."
+        },
+        "input": {
+          "type": "string",
+          "description": "The entry file."
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "overflow": {
+              "$ref": "#/$defs/counts"
+            },
+            "index": {
+              "$ref": "#/$defs/counts"
+            },
+            "division": {
+              "$ref": "#/$defs/counts"
+            },
+            "shift": {
+              "$ref": "#/$defs/counts"
+            },
+            "requires": {
+              "$ref": "#/$defs/counts"
+            },
+            "ensures": {
+              "$ref": "#/$defs/counts"
+            },
+            "invariant": {
+              "$ref": "#/$defs/counts"
+            },
+            "panic": {
+              "$ref": "#/$defs/counts"
+            }
+          },
+          "description": "The number of places of each kind, also of those that the form leaves out."
+        },
+        "tests_left_out": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The functions for `aic test`, which are not in the report."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          },
+          "description": "Only functions with a place in this form."
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proved",
+        "not_reached",
+        "counter",
+        "open"
+      ],
+      "properties": {
+        "proved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_reached": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The program never gets there, so the place cannot stop it."
+        },
+        "counter": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Counters that need more than 100 years to overflow. This is no proof."
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "file",
+        "line",
+        "is_too_large",
+        "places"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The module and the name, such as `shop::Order::total`."
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "is_too_large": {
+          "type": "boolean",
+          "description": "The compiler did not look at all of the function. The places without an answer are open."
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/place"
+          }
+        }
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "number",
+        "answer",
+        "line",
+        "column",
+        "source"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "overflow",
+            "index",
+            "division",
+            "shift",
+            "requires",
+            "ensures",
+            "invariant",
+            "panic"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "description": "Which one of the kind, such as `map key`."
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of the place among those of its kind in the function."
+        },
+        "answer": {
+          "type": "string",
+          "enum": [
+            "proved",
+            "not_reached",
+            "counter",
+            "open"
+          ]
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "source": {
+          "type": "string",
+          "description": "The first line of the place in the source."
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The conditions that the compiler does not prove. Those of a `requires` clause have the names of the called function."
+        },
+        "known": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the compiler knows about the values in the conditions."
+        }
+      }
+    },
+    "diagnostic_reasoning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "strategy",
+        "summary",
+        "confidence",
+        "evidence",
+        "hypotheses",
+        "next_actions",
+        "spec_refs"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hypotheses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/diagnostic_hypothesis"
+          }
+        },
+        "next_actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spec_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "diagnostic_hypothesis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title",
+        "detail",
+        "confidence"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    }
+  }
+}

@@ -160,6 +160,10 @@ pub struct Program {
     /// contracts become checks at run time; not part of the serialized IR.
     #[serde(skip)]
     pub measured_calls: BTreeMap<NodeId, String>,
+    /// The proofs that the program checks when it runs. Only for the tests of the compiler;
+    /// not part of the serialized IR.
+    #[serde(skip)]
+    pub checked_proofs: Option<Box<crate::contracts::checked_proofs::CheckedProofs>>,
     /// The function with the contract of each trait method that has one (see
     /// `ir_builder::default_methods`). Not part of the serialized IR.
     #[serde(skip)]

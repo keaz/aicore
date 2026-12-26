@@ -151,6 +151,12 @@ fn bit(flags: UInt32, n: UInt32) -> Bool requires n < 32 {
 like the others: `x << 3`, `x << (n & 127)`, or a bound in `requires`. In optimized builds (`-O1` and
 above) LLVM removes further checks that its own range analysis proves.
 
+`aic check --show-checks` lists the operations that can still stop a program, and
+what the compiler does not know about their values. It proves more than the list
+above, for example from the conditions of `if` and `while`; the program keeps the
+checks of these operations. See
+[the places that can stop a program](./contracts.md#the-places-that-can-stop-a-program).
+
 ## Cost
 
 A check is one `llvm.{s,u}{add,sub,mul}.with.overflow` intrinsic, or one

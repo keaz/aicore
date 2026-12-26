@@ -87,6 +87,52 @@ jobs:
           path: target/e8/memory-fuzz
           if-no-files-found: ignore
 
+  # The execution tests and random programs with the checks that the compiler proves. When one
+  # of them fails, a proof is wrong.
+  proofs:
+    name: Proofs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            part: 0
+          - os: macos-latest
+            part: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install clang (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+
+      - name: Run programs with the proved checks
+        env:
+          RUN: ${{ github.run_number }}
+          PART: ${{ matrix.part }}
+        run: |
+          make proofs-check-nightly \
+            PROOF_FUZZ_FIRST_SEED="$((RUN * 10000 + PART * 5000))"
+
+      - name: Upload failing programs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-fuzz-${{ matrix.os }}
+          path: target/e8/proof-fuzz
+          if-no-files-found: ignore
+
   sanitizers:
     name: Memory Gates (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

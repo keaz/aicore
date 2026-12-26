@@ -1,0 +1,838 @@
+//! The places of a program that can stop it, and what the compiler proves about them.
+//!
+//! [`Finder`] looks for the places in a function: operations with integers, indexes, calls
+//! with `requires` clauses, `ensures` clauses, invariants, conditions of types, and `panic`.
+//! It proves nothing. The answers come from [`rounds`](super::rounds), and from the ranges
+//! with which the code generator leaves checks out.
+//!
+//! A clause that can panic itself is an open clause, so the operations in a clause are no
+//! places of their own.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::checked_proofs::Check;
+use super::counters::steps_of_counters;
+use super::inherit::TraitContracts;
+use super::operations::methods_with_clauses_of_traits;
+use super::rounds::{examine_places, Answer, Lookup, LookupForm, Question, Scope, Wanted};
+use super::rounds::{Fact, Note, Source};
+use super::{head_of, measures, prove_ensures, requires_checked_at_runtime, text};
+use crate::ast::{BinOp, UnaryOp, INDEX_VALUE_BINDING};
+use crate::codegen::overflow_facts::{self, Range};
+use crate::const_eval::IntKind;
+use crate::ir;
+use crate::ir_builder::PLACE_INDEX_BINDING_PREFIX;
+use crate::loop_clauses::{condition, is_measure, measure};
+use crate::span::Span;
+use crate::totality::{for_each_child, Child, Operation};
+
+/// What stops the program at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Kind {
+    Overflow,
+    Index,
+    Division,
+    Shift,
+    Requires,
+    Ensures,
+    Invariant,
+    Panic,
+}
+
+impl Kind {
+    pub(crate) const ALL: [Kind; 8] = [
+        Kind::Overflow,
+        Kind::Index,
+        Kind::Division,
+        Kind::Shift,
+        Kind::Requires,
+        Kind::Ensures,
+        Kind::Invariant,
+        Kind::Panic,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Overflow => "overflow",
+            Kind::Index => "index",
+            Kind::Division => "division",
+            Kind::Shift => "shift",
+            Kind::Requires => "requires",
+            Kind::Ensures => "ensures",
+            Kind::Invariant => "invariant",
+            Kind::Panic => "panic",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum State {
+    Proved,
+    /// No way of the function leads to the place.
+    NotReached,
+    /// A counter that needs more than 100 years to get there, see [`counters`](super::counters).
+    Counter,
+    Open,
+}
+
+impl State {
+    /// Nothing can stop the program here, not even after a long time.
+    pub(crate) fn is_proved(self) -> bool {
+        matches!(self, State::Proved | State::NotReached)
+    }
+}
+
+/// A place that can stop the program.
+#[derive(Debug, Clone)]
+pub(crate) struct Place {
+    pub(crate) kind: Kind,
+    /// Which one of this kind, such as `map key`.
+    pub(crate) detail: &'static str,
+    pub(crate) span: Span,
+    pub(crate) state: State,
+    /// The conditions that are not proved.
+    pub(crate) missing: Vec<String>,
+    /// What the compiler knows about the values in these conditions.
+    pub(crate) known: Vec<String>,
+    /// The check in the code and its place, for a build that checks the proofs.
+    pub(crate) check: Option<(Check, Span)>,
+}
+
+/// The places of one function, in the order of the source.
+#[derive(Debug, Clone)]
+pub(crate) struct PlacesOfFunction {
+    pub(crate) function: ir::SymbolId,
+    pub(crate) places: Vec<Place>,
+    /// The function is so large that the compiler stopped before its end.
+    pub(crate) is_cut: bool,
+}
+
+/// The places of `functions`, which are parts of `program`.
+pub(crate) fn places_of<'p>(
+    program: &'p ir::Program,
+    functions: impl IntoIterator<Item = &'p ir::Function>,
+) -> Vec<PlacesOfFunction> {
+    let contracts = TraitContracts::of(program).of_methods();
+    let of_traits = methods_with_clauses_of_traits(program, &contracts);
+    let scope = Scope::of_program(program).with(&of_traits);
+    let cycles = measures::cycles(program);
+    let mut requires = BTreeMap::new();
+    let mut has_requires = |symbol: ir::SymbolId| {
+        *requires.entry(symbol).or_insert_with(|| {
+            scope.function(symbol).is_some_and(|func| {
+                // Without a clause of its own, a method has those of its trait.
+                let of_trait = contracts.get(&symbol).copied();
+                let checked = of_trait.filter(|_| func.requires.is_none()).unwrap_or(func);
+                requires_checked_at_runtime(checked, program)
+            })
+        })
+    };
+    let no_cycle = BTreeSet::new();
+    let functions = functions.into_iter().filter(|func| {
+        let is_const = func.is_const || crate::ast::decode_internal_const(&func.name).is_some();
+        let has_code = !func.is_extern && !func.is_intrinsic;
+        has_code && !is_const && !crate::ir_builder::is_generated_try_new(func, program)
+    });
+    let found = functions.map(|func| {
+        // The way in knows the clauses that a method has from its trait.
+        let func = match scope.function(func.symbol) {
+            Some(known) if func.requires.is_none() => known,
+            _ => func,
+        };
+        let cycle = cycles.get(&func.symbol).unwrap_or(&no_cycle);
+        let mut finder = Finder {
+            program,
+            scope: &scope,
+            has_requires: &mut has_requires,
+            cycle,
+            names: Vec::new(),
+            ranges: match &func.requires {
+                Some(requires) => overflow_facts::range_facts_from_requires(func, requires),
+                None => BTreeMap::new(),
+            },
+            wanted: Wanted::default(),
+            found: Vec::new(),
+        };
+        finder.function(func);
+        let (mut found, wanted) = (finder.found, finder.wanted);
+        found.sort_by_key(|it| (it.span.start, it.span.end, it.kind));
+        let findings = match found.is_empty() {
+            true => None,
+            false => Some(examine_places(&scope, func, cycle, &wanted)),
+        };
+        // Most functions have no open place, or no counter.
+        let mut counters = None;
+        let is_cut = findings.as_ref().is_some_and(|it| it.is_cut);
+        let places = found.into_iter().map(|it| {
+            let (answers, notes) = match &findings {
+                Some(findings) => (&findings.answers, &findings.notes),
+                None => unreachable!("a place has an answer"),
+            };
+            let mut questions = it.questions.iter();
+            let is_proved = questions.clone().all(|it| answers.to(*it) == Answer::Yes);
+            let has_questions = !it.questions.is_empty();
+            let is_never_reached =
+                has_questions && questions.all(|it| answers.is_never_reached(*it));
+            let state = match it.is_without_check || has_questions && is_proved {
+                _ if is_never_reached => State::NotReached,
+                true => State::Proved,
+                false => {
+                    let steps = counters.get_or_insert_with(|| steps_of_counters(func, &scope));
+                    let is_step = it.kind == Kind::Overflow
+                        && it.questions.iter().any(|question| {
+                            matches!(question, Question::Fits(step) if steps.contains(step))
+                        });
+                    match is_step {
+                        true => State::Counter,
+                        false => State::Open,
+                    }
+                }
+            };
+            let mut place = Place {
+                kind: it.kind,
+                detail: it.detail,
+                span: it.span,
+                state,
+                missing: Vec::new(),
+                known: Vec::new(),
+                check: it.check.map(|check| (check, it.check_at)),
+            };
+            if state == State::Open {
+                let open = it.questions.iter();
+                let open = open.filter(|it| answers.to(**it) != Answer::Yes);
+                let notes = open.filter_map(|it| notes.get(it));
+                explain(&mut place, notes, it.condition, &scope);
+            }
+            place
+        });
+        PlacesOfFunction {
+            function: func.symbol,
+            places: places.collect(),
+            is_cut,
+        }
+    });
+    found.collect()
+}
+
+/// Writes what the notes say into `place`, or its general condition.
+fn explain<'n>(
+    place: &mut Place,
+    notes: impl Iterator<Item = &'n Note>,
+    condition: String,
+    scope: &Scope,
+) {
+    for note in notes {
+        for missing in note.missing.iter().filter(|it| !it.is_empty()) {
+            if !place.missing.contains(missing) {
+                place.missing.push(missing.clone());
+            }
+        }
+        for fact in &note.known {
+            let known = written(fact, scope);
+            if !place.known.contains(&known) {
+                place.known.push(known);
+            }
+        }
+    }
+    if place.missing.is_empty() {
+        place.missing.push(condition);
+    }
+}
+
+/// `n is any Int (a parameter)`.
+fn written(fact: &Fact, scope: &Scope) -> String {
+    let name = &fact.text;
+    if fact.is_unknown {
+        return format!("nothing about {name}");
+    }
+    let (min, max) = match fact.kind {
+        Some(kind) if kind.bits < 128 => (Some(kind.min()), Some(kind.max())),
+        Some(kind) => ((!kind.signed).then_some(0), None),
+        None => (None, None),
+    };
+    let low = fact.low.filter(|low| min.is_none_or(|min| *low > min));
+    let high = fact.high.filter(|high| max.is_none_or(|max| *high < max));
+    let limits = match (low, high) {
+        (Some(low), Some(high)) if low == high => return format!("{name} is {low}"),
+        (Some(low), Some(high)) => return format!("{name} is from {low} to {high}"),
+        (Some(low), None) => format!("{name} is {low} or more"),
+        (None, Some(high)) => format!("{name} is {high} or less"),
+        (None, None) => match fact.kind {
+            Some(kind) => format!("{name} is any {}", kind.type_name()),
+            None => format!("{name} is any number"),
+        },
+    };
+    let sources = fact.sources.iter().filter_map(|source| {
+        Some(match source {
+            Source::Parameter => "a parameter".to_string(),
+            Source::Field => "a field".to_string(),
+            Source::Length => "a length".to_string(),
+            Source::Call(symbol) => {
+                format!("the result of {}", scope.function(*symbol)?.name)
+            }
+            Source::Loop => "a value that the loop changes".to_string(),
+            Source::Change => "a value that a call changes".to_string(),
+            Source::Pattern => "a value from a pattern".to_string(),
+            Source::Element => "an element".to_string(),
+            Source::Calculation => "the result of a calculation".to_string(),
+            Source::Other => return None,
+        })
+    });
+    let sources = sources.collect::<Vec<_>>();
+    match sources.is_empty() {
+        true => limits,
+        false => format!("{limits} ({})", sources.join(", ")),
+    }
+}
+
+/// A place without its answer.
+struct Found {
+    kind: Kind,
+    detail: &'static str,
+    span: Span,
+    questions: Vec<Question>,
+    /// The condition when the walk says nothing more exact.
+    condition: String,
+    /// The ranges already prove it, so the program has no check there.
+    is_without_check: bool,
+    check: Option<Check>,
+    /// The place that the message of the check names.
+    check_at: Span,
+}
+
+struct Finder<'s, 'p> {
+    program: &'p ir::Program,
+    scope: &'s Scope<'p>,
+    has_requires: &'s mut dyn FnMut(ir::SymbolId) -> bool,
+    cycle: &'s BTreeSet<ir::SymbolId>,
+    /// The names of the body, with the range of an integer that never changes.
+    names: Vec<(String, Option<Range>)>,
+    /// What the `requires` clauses say about the parameters.
+    ranges: BTreeMap<String, Range>,
+    wanted: Wanted,
+    found: Vec<Found>,
+}
+
+impl<'p> Finder<'_, 'p> {
+    fn add(
+        &mut self,
+        (kind, check): (Kind, Check),
+        detail: &'static str,
+        span: Span,
+        question: Question,
+    ) {
+        self.found.push(Found {
+            kind,
+            detail,
+            span,
+            questions: vec![question],
+            condition: String::new(),
+            is_without_check: false,
+            check: Some(check),
+            check_at: span,
+        });
+    }
+
+    /// Adds a clause with two questions.
+    fn add_clause(&mut self, detail: &'static str, clause: &ir::Expr, questions: [Question; 2]) {
+        let condition = match detail {
+            "measure" => format!(
+                "{} is 0 or more and gets smaller in each pass",
+                text::expr(clause)
+            ),
+            _ => text::expr(clause),
+        };
+        self.found.push(Found {
+            kind: Kind::Invariant,
+            detail,
+            span: clause.span,
+            questions: questions.to_vec(),
+            condition,
+            is_without_check: false,
+            check: Some(Check::Clause),
+            check_at: clause.span,
+        });
+    }
+
+    fn function(&mut self, func: &'p ir::Function) {
+        let inherited = self.program.inherited_contracts.get(&func.symbol);
+        for (index, clause) in func.ensures_clauses().into_iter().enumerate() {
+            let is_from_other_file =
+                inherited.is_some_and(|it| it.is_from_other_file && index < it.ensures_count);
+            let span = match is_from_other_file {
+                true => head_of(func),
+                false => clause.span,
+            };
+            self.found.push(Found {
+                kind: Kind::Ensures,
+                detail: "",
+                span,
+                questions: vec![Question::Ensured(clause.node)],
+                condition: text::expr(clause),
+                is_without_check: prove_ensures(func, clause, self.program).is_proved(),
+                check: Some(Check::Clause),
+                check_at: span,
+            });
+        }
+        self.block(&func.body);
+    }
+
+    fn block(&mut self, block: &'p ir::Block) {
+        let depth = self.names.len();
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        block.tail.iter().for_each(|tail| self.expr(tail));
+        self.names.truncate(depth);
+    }
+
+    fn stmt(&mut self, stmt: &'p ir::Stmt) {
+        match stmt {
+            ir::Stmt::Let {
+                name,
+                expr,
+                mutable,
+                ..
+            } => {
+                if name.starts_with(PLACE_INDEX_BINDING_PREFIX) {
+                    self.wanted.stored.insert(name.clone(), text::expr(expr));
+                }
+                // The measure is a clause.
+                if !is_measure(name) {
+                    self.expr(expr);
+                }
+                let kind = self.scope.integer_type(expr).filter(|_| !*mutable);
+                let range = kind.and_then(|kind| self.range(expr, kind));
+                self.names.push((name.clone(), range));
+            }
+            ir::Stmt::Expr { expr, .. } | ir::Stmt::Assert { expr, .. } => self.expr(expr),
+            ir::Stmt::Return { expr, .. } => expr.iter().for_each(|expr| self.expr(expr)),
+            ir::Stmt::Assign {
+                target,
+                path,
+                op,
+                expr,
+                span,
+            } => {
+                if let (Some(op), Some(kind)) = (op, self.scope.integer_type(expr)) {
+                    let own = path.is_empty().then(|| self.name_range(target, kind));
+                    let own = own.flatten().or_else(|| type_range(kind));
+                    let place = ir::render_place(target, path);
+                    let operands = (own, place, expr);
+                    self.operation(*op, *span, Operation::Change(expr.node), kind, operands);
+                }
+                for (depth, step) in path.iter().enumerate() {
+                    if let ir::PlaceProjection::Index { span: index, .. } = step {
+                        let question = Question::Stored(expr.node, depth);
+                        self.add((Kind::Index, Check::Index), "assignment", *span, question);
+                        if let Some(found) = self.found.last_mut() {
+                            found.check_at = *index;
+                        }
+                    }
+                }
+                self.changed(path, Operation::Change(expr.node), *span);
+                self.expr(expr);
+            }
+        }
+    }
+
+    /// A change at `path` is a change of the structs around it. The program checks the
+    /// invariants of those that have one again.
+    fn changed(&mut self, path: &[ir::PlaceProjection], change: Operation, span: Span) {
+        let has_invariant = path.iter().any(|step| match step {
+            // The type of a struct is not always known here, but the name of its field is.
+            ir::PlaceProjection::Field { name, .. } => self.scope.has_invariant_with_field(name),
+            ir::PlaceProjection::Index { .. } => false,
+        });
+        if has_invariant {
+            self.wanted.changes.insert(change);
+            self.found.push(Found {
+                kind: Kind::Invariant,
+                detail: "changed field",
+                span,
+                questions: vec![Question::Kept(change)],
+                condition: "the invariant of the struct is true after the change".to_string(),
+                is_without_check: false,
+                check: Some(Check::Change),
+                check_at: span,
+            });
+        }
+    }
+
+    fn name_range(&self, name: &str, kind: IntKind) -> Option<Range> {
+        let own = self.names.iter().rev().find(|(it, _)| it == name);
+        let known = match own {
+            Some((_, range)) => *range,
+            None => self.ranges.get(name).copied(),
+        };
+        overflow_facts::name_range(kind.signed, u32::from(kind.bits), known.iter())
+    }
+
+    fn place_range(&self, place: &ir::Expr) -> Option<Range> {
+        match &place.kind {
+            ir::ExprKind::Var(name) => self.name_range(name, self.scope.integer_type(place)?),
+            _ => overflow_facts::allowed_range(self.program.allowed_at.get(&place.node)?),
+        }
+    }
+
+    /// The range of `expr` that the code generator knows too.
+    fn range(&self, expr: &ir::Expr, kind: IntKind) -> Option<Range> {
+        let place_range = |place: &ir::Expr| self.place_range(place);
+        Some(overflow_facts::expr_range(
+            expr,
+            type_range(kind)?,
+            &place_range,
+        ))
+    }
+
+    /// `lhs op rhs`, where `lhs` has a range and a text.
+    fn operation(
+        &mut self,
+        op: BinOp,
+        span: Span,
+        operation: Operation,
+        kind: IntKind,
+        (lhs, lhs_text, rhs): (Option<Range>, String, &ir::Expr),
+    ) {
+        let place_range = |place: &ir::Expr| self.place_range(place);
+        let rhs_text = text::expr(rhs);
+        let (what, condition, is_without_check) = match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let ranges = lhs.zip(self.range(rhs, kind)).zip(type_range(kind));
+                let fits = ranges.is_some_and(|((lhs, rhs), ty)| {
+                    overflow_facts::proves_binary(op, lhs, rhs, ty)
+                });
+                let symbol = crate::const_eval::binary_op_symbol(op);
+                let condition = format!(
+                    "{lhs_text} {symbol} {rhs_text} fits into {}",
+                    kind.type_name()
+                );
+                (Kind::Overflow, condition, fits)
+            }
+            BinOp::Div | BinOp::Mod => (Kind::Division, format!("{rhs_text} != 0"), false),
+            _ if op.is_shift() => {
+                let (signed, bits) = (kind.signed, u32::from(kind.bits));
+                let fits = overflow_facts::proves_shift_amount(rhs, signed, bits, &place_range);
+                (Kind::Shift, format!("{rhs_text} is in 0..{bits}"), fits)
+            }
+            _ => return,
+        };
+        self.wanted.operations.insert(operation, Some(kind));
+        self.found.push(Found {
+            kind: what,
+            detail: "",
+            span,
+            questions: vec![Question::Divisor(operation), Question::Fits(operation)],
+            condition,
+            is_without_check,
+            check: Some(Check::Operation),
+            check_at: span,
+        });
+    }
+
+    fn expr(&mut self, expr: &'p ir::Expr) {
+        if self.lookup(expr) {
+            return;
+        }
+        match &expr.kind {
+            ir::ExprKind::Binary { op, lhs, rhs } => {
+                if let Some(kind) = self.scope.integer_type(expr) {
+                    let operands = (self.range(lhs, kind), text::expr(lhs), rhs.as_ref());
+                    let operation = Operation::Value(expr.node);
+                    self.operation(*op, expr.span, operation, kind, operands);
+                }
+            }
+            ir::ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: positive,
+            } if !matches!(positive.kind, ir::ExprKind::Int(..)) => {
+                if let Some(kind) = self.scope.integer_type(expr) {
+                    let zero = Some(Range::new(0, 0));
+                    let operands = (zero, "0".to_string(), positive.as_ref());
+                    let operation = Operation::Value(expr.node);
+                    self.operation(BinOp::Sub, expr.span, operation, kind, operands);
+                }
+            }
+            ir::ExprKind::StructInit { name, .. } => {
+                if let Some(def) = self.scope.struct_with_invariant(name) {
+                    let detail = match def.shape.is_one_value() {
+                        true => "condition of a type",
+                        false => "new value",
+                    };
+                    let question = Question::Made(expr.node);
+                    self.add((Kind::Invariant, Check::Call), detail, expr.span, question);
+                    let clause = def.invariant.as_ref().map(text::expr);
+                    if let (Some(found), Some(clause)) = (self.found.last_mut(), clause) {
+                        found.condition = text::in_type(def, clause);
+                    }
+                }
+            }
+            ir::ExprKind::While { cond, body, .. } => {
+                let (invariants, cond) = condition(cond);
+                for clause in invariants {
+                    let questions = [Question::Start(clause.node), Question::Again(clause.node)];
+                    self.add_clause("loop", clause, questions);
+                }
+                if let Some(measure) = measure(body) {
+                    let node = measure.value.node;
+                    let questions = [Question::Bounded(node), Question::Smaller(node)];
+                    self.add_clause("measure", measure.value, questions);
+                }
+                self.expr(cond);
+                self.block(body);
+                return;
+            }
+            ir::ExprKind::Closure { params, body, .. } => {
+                let depth = self.names.len();
+                let params = params.iter().map(|param| (param.name.clone(), None));
+                self.names.extend(params);
+                self.block(body);
+                self.names.truncate(depth);
+                return;
+            }
+            ir::ExprKind::Match { expr, arms } => {
+                self.expr(expr);
+                for arm in arms {
+                    let depth = self.names.len();
+                    names_of_pattern(&arm.pattern, &mut self.names);
+                    arm.guard.iter().for_each(|guard| self.expr(guard));
+                    self.expr(&arm.body);
+                    self.names.truncate(depth);
+                }
+                return;
+            }
+            ir::ExprKind::Call {
+                callee,
+                symbol,
+                args,
+                ..
+            } => self.call(expr, callee, *symbol, args),
+            ir::ExprKind::Var(_) => {
+                let symbol = self.program.value_symbols.get(&expr.node).copied();
+                if let Some(symbol) = symbol.filter(|symbol| (self.has_requires)(*symbol)) {
+                    // Whoever calls the value does not know its clauses.
+                    self.found.push(Found {
+                        kind: Kind::Requires,
+                        detail: "function value",
+                        span: expr.span,
+                        questions: Vec::new(),
+                        condition: self.clauses_of(symbol),
+                        is_without_check: false,
+                        check: None,
+                        check_at: expr.span,
+                    });
+                }
+            }
+            _ => {}
+        }
+        for_each_child(expr, &mut |child| match child {
+            Child::Expr(expr) => self.expr(expr),
+            Child::Block(block) => self.block(block),
+        });
+    }
+
+    fn clauses_of(&self, symbol: ir::SymbolId) -> String {
+        let func = self.scope.function(symbol);
+        let clauses = func.map(ir::Function::requires_clauses).unwrap_or_default();
+        let clauses = clauses.into_iter().map(text::expr).collect::<Vec<_>>();
+        clauses.join(" && ")
+    }
+
+    fn call(
+        &mut self,
+        expr: &'p ir::Expr,
+        name: &'p ir::Expr,
+        symbol: Option<ir::SymbolId>,
+        args: &'p [ir::Expr],
+    ) {
+        if self.always_panics(name, symbol) {
+            self.wanted.panics.insert(expr.node);
+            // The program names the place of the message.
+            let span = args.first().map_or(expr.span, |arg| arg.span);
+            self.add(
+                (Kind::Panic, Check::Panic),
+                "",
+                span,
+                Question::Reached(expr.node),
+            );
+            if let Some(found) = self.found.last_mut() {
+                found.condition = "the program never gets here".to_string();
+            }
+            return;
+        }
+        let symbol = symbol.or_else(|| self.program.dyn_calls.get(&expr.node).copied());
+        if let Some(symbol) = symbol {
+            if (self.has_requires)(symbol) {
+                let operation = Operation::Checked(expr.node);
+                self.wanted.operations.insert(operation, None);
+                let question = Question::Met(expr.node);
+                self.add((Kind::Requires, Check::Call), "", expr.span, question);
+                let condition = self.clauses_of(symbol);
+                let callee = self.scope.function(symbol);
+                if let Some(found) = self.found.last_mut() {
+                    found.condition = condition;
+                    // An `async` function runs its checks when somebody awaits it.
+                    if callee.is_some_and(|callee| callee.is_async) {
+                        found.check = None;
+                    }
+                }
+            }
+            if self.cycle.contains(&symbol) {
+                self.found.push(Found {
+                    kind: Kind::Invariant,
+                    detail: "measure of a call",
+                    span: expr.span,
+                    questions: vec![Question::Call(expr.node)],
+                    condition: "the measure is 0 or more, and smaller in this call".to_string(),
+                    is_without_check: false,
+                    check: Some(Check::Measure(symbol)),
+                    check_at: expr.span,
+                });
+            }
+        }
+        // A method that changes its receiver changes the structs around it.
+        if let ir::ExprKind::FieldAccess { base, .. } = &name.kind {
+            let callee = symbol.and_then(|symbol| self.scope.function(symbol));
+            let changes = callee.is_some_and(|callee| {
+                let receiver = callee.params.first();
+                receiver.is_some_and(|it| it.mutable_receiver)
+            });
+            if changes {
+                let around = ir::fields_around(base).map(|(_, field)| ir::PlaceProjection::Field {
+                    name: field.to_string(),
+                    span: expr.span,
+                });
+                let around = around.collect::<Vec<_>>();
+                self.changed(&around, Operation::Value(expr.node), expr.span);
+            }
+        }
+    }
+
+    /// Whether `name` is `panic`, `unreachable` or `io.panic`.
+    fn always_panics(&self, name: &ir::Expr, symbol: Option<ir::SymbolId>) -> bool {
+        const OF_STD: &str = "aic_io_panic_intrinsic";
+        match (&name.kind, symbol.and_then(|it| self.scope.function(it))) {
+            (ir::ExprKind::Var(name), None) => {
+                name == "panic" || name == crate::typecheck::UNREACHABLE_BUILTIN || name == OF_STD
+            }
+            (_, Some(callee)) => {
+                let is_panic = |expr: &ir::Expr| {
+                    matches!(&expr.kind, ir::ExprKind::Call { callee, .. }
+                        if matches!(&callee.kind, ir::ExprKind::Var(name) if name == OF_STD))
+                };
+                let body = &callee.body;
+                let first = match body.stmts.first() {
+                    Some(ir::Stmt::Expr { expr, .. }) => Some(expr),
+                    None => body.tail.as_deref(),
+                    _ => None,
+                };
+                callee.name == OF_STD || callee.name == "panic" && first.is_some_and(is_panic)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `expr` is an index or a slice. Then its parts are done too.
+    fn lookup(&mut self, expr: &'p ir::Expr) -> bool {
+        if let Some((list, index)) = ir::element_access(expr) {
+            let form = LookupForm::Element;
+            self.index(expr, expr.node, form, "element", &[list, index]);
+            return true;
+        }
+        let ir::ExprKind::Match { expr: call, arms } = &expr.kind else {
+            return false;
+        };
+        let is_lookup = arms.first().is_some_and(
+            |arm| matches!(&arm.body.kind, ir::ExprKind::Var(name) if name == INDEX_VALUE_BINDING),
+        );
+        let ir::ExprKind::Call { args, symbol, .. } = &call.kind else {
+            return false;
+        };
+        if !is_lookup {
+            return false;
+        }
+        let callee = symbol.and_then(|symbol| self.scope.function(symbol));
+        let ty = callee.and_then(|callee| self.scope.type_name(callee.params.first()?.ty));
+        let ty = ty.unwrap_or_default().trim_start_matches("Ref[");
+        let is_text = ty.starts_with("String");
+        let is_list = ty.starts_with("Vec[") || ty.starts_with("Bytes");
+        match args.as_slice() {
+            [list, start, end, inclusive] => {
+                let end = match &end.kind {
+                    ir::ExprKind::Call { args, .. } => args.first().map(|value| (end.node, value)),
+                    _ => None,
+                };
+                let form = match is_list {
+                    true => LookupForm::Slice {
+                        has_end: end.is_some(),
+                        is_inclusive: matches!(inclusive.kind, ir::ExprKind::Bool(true)),
+                    },
+                    false => LookupForm::Other,
+                };
+                self.wanted.ends.extend(end.map(|(node, _)| node));
+                let parts = [list, start].into_iter();
+                let parts = parts.chain(end.map(|(_, value)| value)).collect::<Vec<_>>();
+                let detail = if is_text { "slice of a text" } else { "slice" };
+                self.index(expr, call.node, form, detail, &parts);
+            }
+            [list, index] => {
+                let is_range = callee.is_some_and(|callee| callee.name.starts_with("slice_"));
+                let (form, detail) = match (is_range, is_list) {
+                    (true, _) => (LookupForm::Other, "slice with a range value"),
+                    (false, true) => (LookupForm::Element, "element"),
+                    (false, false) if is_text => (LookupForm::Other, "character of a text"),
+                    (false, false) => (LookupForm::Other, "map key"),
+                };
+                self.index(expr, call.node, form, detail, &[list, index]);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn index(
+        &mut self,
+        expr: &'p ir::Expr,
+        call: ir::NodeId,
+        form: LookupForm,
+        detail: &'static str,
+        parts: &[&'p ir::Expr],
+    ) {
+        let place = expr.node;
+        self.wanted.lookups.insert(call, Lookup { place, form });
+        let what = (Kind::Index, Check::Index);
+        self.add(what, detail, expr.span, Question::Inside(place));
+        let texts = parts.iter().map(|it| text::expr(it)).collect::<Vec<_>>();
+        if let (Some(found), Some(list)) = (self.found.last_mut(), texts.first()) {
+            found.condition = match (detail, texts.get(1)) {
+                ("map key", Some(key)) => format!("{list} has the key {key}"),
+                (_, Some(index)) => format!("{index} is inside of {list}"),
+                _ => String::new(),
+            };
+        }
+        parts.iter().for_each(|part| self.expr(part));
+    }
+}
+
+fn type_range(kind: IntKind) -> Option<Range> {
+    overflow_facts::type_range(kind.signed, u32::from(kind.bits))
+}
+
+/// Adds the names that `pattern` binds.
+pub(super) fn names_of_pattern(pattern: &ir::Pattern, names: &mut Vec<(String, Option<Range>)>) {
+    match &pattern.kind {
+        ir::PatternKind::Var(name) => names.push((name.clone(), None)),
+        ir::PatternKind::Binding { name, pattern } => {
+            names.push((name.clone(), None));
+            names_of_pattern(pattern, names);
+        }
+        ir::PatternKind::Variant { args, .. } | ir::PatternKind::Or { patterns: args } => {
+            args.iter().for_each(|it| names_of_pattern(it, names));
+        }
+        ir::PatternKind::Struct { fields, .. } => {
+            let patterns = fields.iter().map(|field| &field.pattern);
+            patterns.for_each(|it| names_of_pattern(it, names));
+        }
+        _ => {}
+    }
+}

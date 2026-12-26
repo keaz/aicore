@@ -393,7 +393,11 @@ impl<'a> Generator<'a> {
         fctx.terminated = saved_terminated;
         // Exhaustiveness is checked before codegen; reaching this block means
         // that invariant was broken, so fail loudly instead of continuing.
-        self.emit_static_panic("match_failure: no match arm matched the value", span, fctx);
+        self.emit_static_panic(
+            "match_failure: no match arm matched the value",
+            (span, CheckOf::Other),
+            fctx,
+        );
 
         self.finish_match(cont_label, terminated_all, result_slot, result_ty, fctx)
     }

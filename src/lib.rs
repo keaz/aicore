@@ -7,6 +7,7 @@ pub mod ast;
 mod ast_types;
 pub mod attr_test_runner;
 pub mod checkpoint;
+pub mod checks;
 pub mod cli_contract;
 pub mod codegen;
 mod condition_ranges;

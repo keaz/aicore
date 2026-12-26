@@ -217,6 +217,15 @@ impl Facts {
         negated.is_some_and(|negated| self.excludes([sum.clone(), negated], effort))
     }
 
+    /// The smallest and the largest value that `sum` can have, if there are such limits.
+    pub(super) fn limits_of(&self, sum: &Sum, effort: &Effort) -> (Option<i128>, Option<i128>) {
+        let facts = self.at_least_zero.iter().cloned().collect::<Vec<_>>();
+        match limits(&facts, Some(sum), effort) {
+            Limits::Between(lowest, highest) => (lowest, highest),
+            Limits::Impossible | Limits::Unknown => (None, None),
+        }
+    }
+
     /// Whether the facts are not possible together with `more`, sums that are at least 0.
     fn excludes<const N: usize>(&self, more: [Sum; N], effort: &Effort) -> bool {
         if effort.is_used_up() {

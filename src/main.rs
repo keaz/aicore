@@ -16,6 +16,7 @@ mod profile;
 use aicore::api_conformance;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::checkpoint;
+use aicore::checks;
 use aicore::cli_contract::{
     contract_json, parse_protocol_flag, CLI_JSON_PROTOCOL_DEFAULT_VERSION, EXIT_DIAGNOSTIC_ERROR,
     EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
@@ -152,6 +153,19 @@ enum Command {
         /// library for C code
         #[arg(long, value_enum, requires = "report_ownership")]
         profile: Option<ReportProfile>,
+        /// List the places that can stop the program and that the compiler does not prove;
+        /// `all` also has the proved ones. This option lists what is not proved, and
+        /// `--show-panics` lists what a run has shown
+        #[arg(
+            long,
+            value_name = "FORM",
+            value_enum,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "open",
+            conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership"]
+        )]
+        show_checks: Option<ChecksForm>,
         /// Prove contracts with the program z3, and show arguments that break them
         #[arg(long)]
         solver: bool,
@@ -652,6 +666,12 @@ enum EmitKind {
 enum ReportForm {
     Short,
     Full,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ChecksForm {
+    Open,
+    All,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1579,6 +1599,7 @@ fn run_cli() -> anyhow::Result<i32> {
             report_ownership,
             function,
             profile,
+            show_checks,
             solver,
             offline,
             warn_unused,
@@ -1608,6 +1629,7 @@ fn run_cli() -> anyhow::Result<i32> {
                 warn_unused,
                 report_shares,
                 report_ownership: request.as_ref(),
+                show_checks: show_checks.map(|_| root.as_path()),
                 solver,
             };
             let CheckData {
@@ -1615,8 +1637,31 @@ fn run_cli() -> anyhow::Result<i32> {
                 holes,
                 shares,
                 costs,
+                checks,
             } = collect_check_data(&input, options)?;
             let has_any_errors = has_errors(&diagnostics);
+            if let Some(form) = show_checks {
+                let form = match form {
+                    ChecksForm::Open => checks::Form::Open,
+                    ChecksForm::All => checks::Form::All,
+                };
+                let programs = (!has_any_errors).then_some(checks);
+                let diagnostics = diagnostics_to_show(diagnostics, max_errors);
+                if !json {
+                    print!("{}", diagnostics_pretty(&diagnostics));
+                }
+                let report = checks::Report::new(form, programs, diagnostics);
+                if json {
+                    println!("{}", report.to_json()?);
+                } else {
+                    print!("{}", checks::render(&report));
+                }
+                return Ok(if report.ok {
+                    EXIT_OK
+                } else {
+                    EXIT_DIAGNOSTIC_ERROR
+                });
+            }
             if let Some(request) = &request {
                 let costs = (!has_any_errors).then_some(costs);
                 let diagnostics = diagnostics_to_show(diagnostics, max_errors);
@@ -3641,6 +3686,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
             || (!options.tsan && !options.count_memory && env_flag_enabled("AIC_RUN_ASAN")),
         tsan: options.tsan,
         count_memory: options.count_memory,
+        check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
     };
     let counts = std::path::absolute(&options.count_memory_output)?;
     let work = WorkDir::new("run")?;
@@ -5356,6 +5402,8 @@ struct CheckOptions<'a> {
     warn_unused: bool,
     report_shares: bool,
     report_ownership: Option<&'a ownership_report::Request<'a>>,
+    /// The folder of the program, for the names of the files.
+    show_checks: Option<&'a Path>,
     solver: bool,
 }
 
@@ -5367,6 +5415,8 @@ struct CheckData {
     shares: Option<Vec<ShareEntry>>,
     /// Only on request, for each program without errors.
     costs: Vec<ownership_report::ProgramCosts>,
+    /// Only on request, for each program without errors.
+    checks: Vec<checks::ProgramChecks>,
 }
 
 impl CheckData {
@@ -5380,6 +5430,7 @@ impl CheckData {
             .extend(new.filter(|it| !(has_std_warning && is_about_std(it))));
         self.holes.extend(other.holes);
         self.costs.extend(other.costs);
+        self.checks.extend(other.checks);
         if let Some(new) = other.shares {
             let shares = self.shares.get_or_insert_default();
             for share in new {
@@ -5458,6 +5509,10 @@ fn finalize_frontend_output(
     }
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
+    let checks = options
+        .show_checks
+        .filter(|_| !has_errors(&front.diagnostics))
+        .map(|root| checks::program_checks(&front, root));
     let mut costs = Vec::new();
     if let Some(request) = options.report_ownership {
         if !has_errors(&front.diagnostics) {
@@ -5473,6 +5528,7 @@ fn finalize_frontend_output(
         holes: front.typecheck.holes,
         shares,
         costs,
+        checks: checks.into_iter().collect(),
     })
 }
 

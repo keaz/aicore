@@ -326,7 +326,12 @@ const FOLLOWED: &[&str] = &[
 
 /// The parts for Windows, for `--check-leaks` and for `--count-memory` are left out.
 /// The checks and the counters do the same operations at the same places.
-const LEFT_OUT: &[&str] = &["_WIN32", "AIC_RT_CHECK_LEAKS", "AIC_RT_COUNT_MEMORY"];
+const LEFT_OUT: &[&str] = &[
+    "_WIN32",
+    "AIC_RT_CHECK_LEAKS",
+    "AIC_RT_COUNT_MEMORY",
+    "AIC_RT_CHECK_PROOFS",
+];
 
 /// What a function does itself and its calls do not tell.
 const OWN: &[(&str, &[Operation])] = &[

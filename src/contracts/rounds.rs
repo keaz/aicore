@@ -12,6 +12,8 @@
 //! - that an operation of a `total` function does not panic;
 //! - that a constructor gets a value that fulfills the condition of its type.
 //!
+//! [`examine_places`] asks about all other places that can stop a program too ([`places`]).
+//!
 //! A value of a type with a condition fulfills it, so each read of the value inside adds
 //! what the condition says ([`conditions`]).
 //!
@@ -19,6 +21,7 @@
 //! example because `n - i` does not fit into its type, is not proved.
 
 mod conditions;
+mod places;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +36,8 @@ use crate::const_eval::{ConstValue, IntKind};
 use crate::ir;
 use crate::loop_clauses::{condition, measure, Measure};
 use crate::totality::{for_each_child, Child, Operation};
+pub(super) use places::{examine_places, Fact, Lookup, LookupForm, Note, Source, Wanted};
+use places::{Operand, Talk};
 
 /// More ways than this at one place become one, which knows what they have in common.
 const MAX_WAYS: usize = 24;
@@ -72,6 +77,16 @@ pub(super) enum Question {
     /// The literal of a struct fulfills its `invariant`, or the constructor of a type gets
     /// a value that fulfills its condition.
     Made(ir::NodeId),
+    /// The index or the slice at this node is inside of the list.
+    Inside(ir::NodeId),
+    /// The index at this step of an assigned place is inside, by the node of the value.
+    Stored(ir::NodeId, usize),
+    /// The `ensures` clause is true on each way out of the function.
+    Ensured(ir::NodeId),
+    /// The structs around a changed place still fulfill their invariants.
+    Kept(Operation),
+    /// The program never gets to this `panic`.
+    Reached(ir::NodeId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +118,12 @@ impl Answers {
             Some(Ways { yes: false, .. }) => Answer::No,
             Some(_) => Answer::Unknown,
         }
+    }
+
+    /// Whether the walk saw the place of `question`, and no way gets there.
+    pub(super) fn is_never_reached(&self, question: Question) -> bool {
+        let ways = self.0.get(&question);
+        ways.is_some_and(|ways| !ways.yes && !ways.no && !ways.unknown)
     }
 }
 
@@ -182,12 +203,31 @@ impl<'p> Scope<'p> {
         self.functions.get(&symbol).copied()
     }
 
-    fn type_name(&self, id: ir::TypeId) -> Option<&str> {
+    /// The struct `name`, when it has an invariant or is a type with a condition.
+    pub(super) fn struct_with_invariant(&self, name: &str) -> Option<&'p ir::StructDef> {
+        self.with_invariant.get(name).copied()
+    }
+
+    /// Whether a struct with an invariant has a field with this name.
+    pub(super) fn has_invariant_with_field(&self, field: &str) -> bool {
+        let mut fields = self.with_invariant.values().flat_map(|def| &def.fields);
+        fields.any(|it| it.name == field)
+    }
+
+    /// The value of the constant that `expr` names.
+    pub(super) fn constant(&self, expr: &ir::Expr) -> Option<i128> {
+        match &expr.kind {
+            ir::ExprKind::Var(name) => *self.constants.get(name)?,
+            _ => None,
+        }
+    }
+
+    pub(super) fn type_name(&self, id: ir::TypeId) -> Option<&str> {
         self.types.type_name(id)
     }
 
     /// The type of `expr`, if it is an integer.
-    fn integer_type(&self, expr: &ir::Expr) -> Option<IntKind> {
+    pub(super) fn integer_type(&self, expr: &ir::Expr) -> Option<IntKind> {
         // A later use can give a literal another type.
         let is_literal = matches!(expr.kind, ir::ExprKind::Int(..));
         let hint = self.program.expr_type_hints.get(&expr.node);
@@ -199,7 +239,7 @@ impl<'p> Scope<'p> {
 }
 
 /// The value of a literal, also with a `-`.
-fn whole_number(expr: &ir::Expr) -> Option<i128> {
+pub(super) fn whole_number(expr: &ir::Expr) -> Option<i128> {
     match &expr.kind {
         ir::ExprKind::Int(value, _) => i128::try_from(*value).ok(),
         ir::ExprKind::Unary {
@@ -218,7 +258,7 @@ pub(super) fn examine<'p>(
     cycle: &BTreeSet<ir::SymbolId>,
     operations: &BTreeMap<Operation, Option<IntKind>>,
 ) -> Answers {
-    walked(scope, func, cycle, operations).answers
+    walked(scope, func, cycle, operations, None).answers
 }
 
 fn walked<'p, 'c>(
@@ -226,6 +266,7 @@ fn walked<'p, 'c>(
     func: &'p ir::Function,
     cycle: &'c BTreeSet<ir::SymbolId>,
     operations: &'c BTreeMap<Operation, Option<IntKind>>,
+    wanted: Option<&'c Wanted>,
 ) -> Walk<'p, 'c> {
     let mut changed = BTreeSet::new();
     changes_in_closures(&func.body, scope, &mut changed);
@@ -247,18 +288,31 @@ fn walked<'p, 'c>(
         inlined: 0,
         effort: Effort::new(MAX_EFFORT),
         answers: Answers::default(),
+        source: Source::Parameter,
+        exits: wanted.map(|_| func),
+        talk: wanted.map(Talk::about),
     };
     let mut way = Way::default();
     for param in &func.params {
         let value = walk.any(&mut way, scope.type_name(param.ty));
         walk.bind(&mut way, &param.name, value, param.mutable_receiver);
     }
+    walk.source = Source::Other;
+    if wanted.is_some() {
+        // A function that no way leaves breaks no clause.
+        for clause in func.ensures_clauses() {
+            let question = Question::Ensured(clause.node);
+            walk.answers.0.entry(question).or_default();
+        }
+    }
     let mut ways = vec![way];
     for clause in func.requires_clauses() {
         ways = walk.when(ways, clause, true);
     }
     for way in ways {
-        walk.block(way, &func.body);
+        for (way, value) in walk.block(way, &func.body) {
+            walk.leave(&way, value);
+        }
     }
     if walk.effort.is_over() {
         // The walk did not see all ways to the questions.
@@ -388,12 +442,34 @@ struct Walk<'p, 'c> {
     inlined: usize,
     effort: Effort,
     answers: Answers,
+    /// Where the new values come from.
+    source: Source,
+    /// The function whose ends count, outside of its closures.
+    exits: Option<&'p ir::Function>,
+    /// What the walk says about open places, when it asks about all of them.
+    talk: Option<Talk<'c>>,
 }
 
 impl<'p> Walk<'p, '_> {
     fn atom(&mut self, ty: Option<&str>) -> Atom {
         self.atoms.push(ty.map(str::to_string));
-        (self.atoms.len() - 1) as Atom
+        let atom = (self.atoms.len() - 1) as Atom;
+        if let Some(talk) = &mut self.talk {
+            talk.note_source(atom, self.source);
+        }
+        atom
+    }
+
+    /// What `make` gives, with values that come from `source`. The values in a function that
+    /// the walk looks into come from the outer call, and so for the read of an element.
+    fn from<T>(&mut self, source: Source, make: impl FnOnce(&mut Self) -> T) -> T {
+        if matches!(self.source, Source::Call(_) | Source::Element) {
+            return make(self);
+        }
+        let before = std::mem::replace(&mut self.source, source);
+        let made = make(self);
+        self.source = before;
+        made
     }
 
     /// Any integer of the type `kind`.
@@ -477,7 +553,13 @@ impl<'p> Walk<'p, '_> {
             _ => {
                 let ty = self.atoms[*atom as usize].clone().unwrap_or_default();
                 let ty = self.field_type(&ty, field);
-                self.any(way, ty.as_deref())
+                let is_length = field == LEN && self.has_length(*atom);
+                let source = if is_length {
+                    Source::Length
+                } else {
+                    Source::Field
+                };
+                self.from(source, |walk| walk.any(way, ty.as_deref()))
             }
         };
         self.parts.insert(key, known.clone());
@@ -673,7 +755,7 @@ impl<'p> Walk<'p, '_> {
             } => {
                 let values = self.expr(way, expr);
                 let changed = values.into_iter().map(|(mut way, value)| {
-                    self.assign(&mut way, target, path, *op, expr.node, value);
+                    self.assign(&mut way, target, path, *op, expr, value);
                     way
                 });
                 changed.collect()
@@ -683,9 +765,7 @@ impl<'p> Walk<'p, '_> {
                 ends.into_iter().map(|(way, _)| way).collect()
             }
             ir::Stmt::Return { expr, .. } => {
-                if let Some(expr) = expr {
-                    self.expr(way, expr);
-                }
+                self.leave_with(way, expr.as_ref());
                 Vec::new()
             }
             ir::Stmt::Assert { expr, .. } => self.when(vec![way], expr, true),
@@ -698,13 +778,14 @@ impl<'p> Walk<'p, '_> {
         target: &str,
         path: &[ir::PlaceProjection],
         op: Option<BinOp>,
-        node: ir::NodeId,
+        expr: &ir::Expr,
         value: Known,
     ) {
         let Some(index) = way.find(target) else {
             return;
         };
         let root = way.locals[index].value.clone();
+        self.ask_stores(way, &root, (target, path), expr.node);
         let value = match op {
             None => value,
             Some(op) => {
@@ -715,7 +796,9 @@ impl<'p> Walk<'p, '_> {
                         ir::PlaceProjection::Index { .. } => Known::Nothing,
                     };
                 }
-                self.ask_operation(way, Operation::Change(node), op, &before, &value);
+                let operands = [Operand::Place(target, path), Operand::Expr(expr)];
+                let operation = Operation::Change(expr.node);
+                self.ask_operation(way, operation, op, [&before, &value], operands);
                 let kind = before.kind();
                 self.calculate(way, op, kind, before, value)
             }
@@ -730,6 +813,19 @@ impl<'p> Walk<'p, '_> {
             true => Known::Nothing,
             false => changed,
         };
+        self.ask_changed(way, index, path, Operation::Change(expr.node));
+    }
+
+    /// The program leaves the function with the value of `expr`.
+    fn leave_with(&mut self, way: Way, expr: Option<&'p ir::Expr>) {
+        match expr {
+            Some(expr) => {
+                for (way, value) in self.expr(way, expr) {
+                    self.leave(&way, value);
+                }
+            }
+            None => self.leave(&way, Known::Nothing),
+        }
     }
 
     /// The ways of `ways` on which `cond` has the value `truth`.
@@ -882,9 +978,10 @@ impl<'p> Walk<'p, '_> {
             }
             ir::ExprKind::Binary { op, lhs, rhs } => {
                 let mut ends = Vec::new();
+                let operands = [lhs, rhs].map(|expr| Operand::Expr(expr));
                 for (mut way, [lhs, rhs]) in self.pairs(way, lhs, rhs) {
                     let operation = Operation::Value(expr.node);
-                    self.ask_operation(&way, operation, *op, &lhs, &rhs);
+                    self.ask_operation(&way, operation, *op, [&lhs, &rhs], operands);
                     let value = self.calculate(&mut way, *op, kind, lhs, rhs);
                     ends.push((way, value));
                 }
@@ -898,7 +995,8 @@ impl<'p> Walk<'p, '_> {
                 let values = self.expr(way, positive).into_iter();
                 let values = values.map(|(mut way, value)| {
                     let operation = Operation::Value(expr.node);
-                    self.ask_operation(&way, operation, BinOp::Sub, &zero, &value);
+                    let operands = [Operand::Zero, Operand::Expr(positive)];
+                    self.ask_operation(&way, operation, BinOp::Sub, [&zero, &value], operands);
                     let value = self.calculate(&mut way, BinOp::Sub, kind, zero.clone(), value);
                     (way, value)
                 });
@@ -961,7 +1059,12 @@ impl<'p> Walk<'p, '_> {
                 }
                 return self.joined(ends);
             }
-            ir::ExprKind::Match { expr, arms } => return self.matched(way, expr, arms),
+            ir::ExprKind::Match { expr: value, arms } => {
+                return match ir::element_read(expr) {
+                    Some(_) => self.from(Source::Element, |walk| walk.matched(way, value, arms)),
+                    None => self.matched(way, value, arms),
+                };
+            }
             ir::ExprKind::While { cond, body, label } => {
                 self.trap(&way);
                 return self.repeat(way, Some(cond), body, label.as_ref());
@@ -987,10 +1090,18 @@ impl<'p> Walk<'p, '_> {
                 return Vec::new();
             }
             ir::ExprKind::Return { expr } => {
-                if let Some(expr) = expr {
-                    self.expr(way, expr);
-                }
+                self.leave_with(way, expr.as_deref());
                 return Vec::new();
+            }
+            ir::ExprKind::Try { expr } if self.talk.is_some() => {
+                self.trap(&way);
+                let ends = self.expr(way, expr).into_iter();
+                let ends = ends.map(|(way, _)| {
+                    // The `None` or the error leaves the function.
+                    self.leave(&way, Known::Nothing);
+                    (way, Known::Nothing)
+                });
+                return ends.collect();
             }
             ir::ExprKind::Closure { params, body, .. } => {
                 self.closure(way.clone(), params, body);
@@ -1038,7 +1149,9 @@ impl<'p> Walk<'p, '_> {
             self.bind(&mut way, &param.name, value, false);
         }
         let loops = std::mem::take(&mut self.loops);
+        let exits = self.exits.take();
         self.block(way, body);
+        self.exits = exits;
         self.loops = loops;
     }
 
@@ -1166,7 +1279,9 @@ impl<'p> Walk<'p, '_> {
     fn named(&mut self, way: &mut Way, pattern: &ir::Pattern, value: &Known) -> Known {
         let kind = self.scope.program.integer_types.get(&pattern.node);
         match (value, kind) {
-            (Known::Nothing, Some(kind)) => self.any_int(way, Some(*kind)),
+            (Known::Nothing, Some(kind)) => {
+                self.from(Source::Pattern, |walk| walk.any_int(way, Some(*kind)))
+            }
             _ => value.clone(),
         }
     }
@@ -1185,13 +1300,20 @@ impl<'p> Walk<'p, '_> {
             ir::ExprKind::Var(name) => name.strip_prefix(CAST_BUILTIN_PREFIX),
             _ => None,
         };
+        let symbol = symbol.or_else(|| self.dyn_symbol(node));
         let callee = symbol.and_then(|symbol| self.scope.function(symbol));
         let all = callee.and_then(|callee| all_args(callee, name, args));
         let (Some(callee), Some(all)) = (callee, all) else {
             let mut ends = Vec::new();
             for (way, _) in self.expr(way, name) {
                 for (mut way, values) in self.exprs(way, args) {
+                    if self.panics(&way, node, name) {
+                        continue;
+                    }
+                    let args = args.iter().collect::<Vec<_>>();
+                    self.ask_lookup(&mut way, node, &values, &args);
                     let value = match values.first() {
+                        Some(value) if self.is_end_of_slice(node) => value.clone(),
                         Some(value) if is_step => {
                             let one = Known::Int(Sum::number(1), None);
                             let kind = value.kind();
@@ -1213,7 +1335,17 @@ impl<'p> Walk<'p, '_> {
             return ends;
         };
         let mut ends = Vec::new();
-        for (mut way, values) in self.exprs(way, all) {
+        for (mut way, mut values) in self.exprs(way, all.iter().copied()) {
+            if self.panics(&way, node, name) {
+                continue;
+            }
+            self.ask_lookup(&mut way, node, &values, &all);
+            for (value, arg) in values.iter_mut().zip(&all) {
+                // `Some(b)` is no number for the function that gets it.
+                if self.is_end_of_slice(arg.node) {
+                    *value = Known::Nothing;
+                }
+            }
             if self.cycle.contains(&callee.symbol) {
                 self.answer_call(&way, node, callee, &values);
             }
@@ -1224,7 +1356,10 @@ impl<'p> Walk<'p, '_> {
             if changes_receiver(callee) {
                 self.trap(&way);
                 self.change_receiver(&mut way, name);
-                let value = self.any(&mut way, self.scope.type_name(callee.ret_type));
+                self.ask_changed_receiver(&mut way, node, name);
+                let ty = self.scope.type_name(callee.ret_type);
+                let source = Source::Call(callee.symbol);
+                let value = self.from(source, |walk| walk.any(&mut way, ty));
                 ends.push((way, value));
                 continue;
             }
@@ -1249,7 +1384,7 @@ impl<'p> Walk<'p, '_> {
                     part = self.part(way, &part, name);
                 }
             }
-            let part = self.any_like(way, &part);
+            let part = self.from(Source::Change, |walk| walk.any_like(way, &part));
             way.locals[index].value = self.with_part(way, &root, &path, part);
             return;
         }
@@ -1259,6 +1394,18 @@ impl<'p> Walk<'p, '_> {
             if let Some(index) = way.find(&name) {
                 let value = way.locals[index].value.clone();
                 way.locals[index].value = self.any_like(way, &value);
+            }
+        }
+    }
+
+    /// Asks about the structs around the receiver of the call `node`, which can change it.
+    fn ask_changed_receiver(&mut self, way: &mut Way, node: ir::NodeId, callee: &ir::Expr) {
+        let ir::ExprKind::FieldAccess { base, .. } = &callee.kind else {
+            return;
+        };
+        if let Some((name, path)) = place(base) {
+            if let Some(index) = way.find(name) {
+                self.ask_changed(way, index, &path, Operation::Value(node));
             }
         }
     }
@@ -1288,6 +1435,16 @@ impl<'p> Walk<'p, '_> {
 
     /// What is known about the result of a call.
     fn result(&mut self, way: Way, callee: &'p ir::Function, values: Vec<Known>) -> Values<Known> {
+        let source = Source::Call(callee.symbol);
+        self.from(source, |walk| walk.result_of(way, callee, values))
+    }
+
+    fn result_of(
+        &mut self,
+        way: Way,
+        callee: &'p ir::Function,
+        values: Vec<Known>,
+    ) -> Values<Known> {
         if callee.name == "aic_string_len_intrinsic" && callee.is_intrinsic {
             let mut way = way;
             let length = values.first().cloned().unwrap_or(Known::Nothing);
@@ -1511,11 +1668,15 @@ impl<'p> Walk<'p, '_> {
         let (can_be_true, can_be_false) = (is_possible(&yes), is_possible(&no));
         let ways = self.answers.0.entry(question).or_default();
         match (can_be_true, can_be_false) {
-            (_, false) if !can_panic => ways.yes = true,
+            (_, false) if !can_panic => {
+                ways.yes = true;
+                return;
+            }
             // Without more work, a way that is not possible looks like one that is.
             (false, true) if !self.effort.is_used_up() => ways.no = true,
             _ => ways.unknown = true,
         }
+        self.explain_clause(way, question, invariant, None, can_panic);
     }
 
     fn repeat(
@@ -1568,7 +1729,7 @@ impl<'p> Walk<'p, '_> {
                 continue;
             }
             let before = way.locals[index].value.clone();
-            let value = self.any_like(&mut way, &before);
+            let value = self.from(Source::Loop, |walk| walk.any_like(&mut way, &before));
             way.locals[index].value = value.clone();
             if let (Known::Int(before, _), Known::Int(value, _)) = (before, value) {
                 limits.extend([1, -1].map(|sign| Limit {
@@ -1713,8 +1874,8 @@ impl<'p> Walk<'p, '_> {
         way: &Way,
         operation: Operation,
         op: BinOp,
-        lhs: &Known,
-        rhs: &Known,
+        [lhs, rhs]: [&Known; 2],
+        operands: [Operand<'_>; 2],
     ) {
         if self.silent > 0 || self.is_strict {
             return;
@@ -1737,7 +1898,10 @@ impl<'p> Walk<'p, '_> {
             let ways = self.answers.0.entry(question).or_default();
             match is_proved {
                 true => ways.yes = true,
-                false => ways.unknown = true,
+                false => {
+                    ways.unknown = true;
+                    self.explain_operation(way, (question, op, kind), [lhs, rhs], operands);
+                }
             }
         }
     }
@@ -1763,13 +1927,7 @@ impl<'p> Walk<'p, '_> {
         }
         let facts = self.facts_with_types(way, &[a, b], kind);
         let holds = |sum: Option<Sum>| sum.is_some_and(|sum| facts.prove(&sum, &self.effort));
-        let result = match (op, a.as_number(), b.as_number()) {
-            (BinOp::Add, _, _) => a.plus(1, b),
-            (BinOp::Sub, _, _) => a.plus(-1, b),
-            (BinOp::Mul, Some(factor), _) => b.times(factor),
-            (BinOp::Mul, _, Some(factor)) => a.times(factor),
-            _ => None,
-        };
+        let result = exact(op, a, b);
         let fits = match is_division {
             // Only `MIN / -1` has no result.
             true => {
@@ -1820,7 +1978,9 @@ impl<'p> Walk<'p, '_> {
     ) -> Known {
         if self.is_strict {
             let is_safe = kind.map(|kind| self.is_safe(way, op, kind, &lhs, &rhs));
-            if is_safe != Some([true, true]) {
+            // An operation without an integer type calculates with floats and cannot panic.
+            let is_float = kind.is_none() && self.talk.is_some();
+            if !is_float && is_safe != Some([true, true]) {
                 self.trap(way);
             }
         }
@@ -1830,13 +1990,7 @@ impl<'p> Walk<'p, '_> {
                 None => Known::Nothing,
             };
         };
-        let exact = match (op, a.as_number(), b.as_number()) {
-            (BinOp::Add, _, _) => a.plus(1, &b),
-            (BinOp::Sub, _, _) => a.plus(-1, &b),
-            (BinOp::Mul, Some(factor), _) => b.times(factor),
-            (BinOp::Mul, _, Some(factor)) => a.times(factor),
-            _ => None,
-        };
+        let exact = exact(op, &a, &b);
         let is_unsigned = kind.is_some_and(|kind| !kind.signed);
         if let Some(sum) = exact {
             // A result below 0 has no place in an unsigned type, and panics.
@@ -1858,7 +2012,7 @@ impl<'p> Walk<'p, '_> {
         let result = match self.results.get(&key).copied() {
             Some(atom) => self.number(way, atom, kind),
             None => {
-                let result = self.any_int(way, kind);
+                let result = self.from(Source::Calculation, |walk| walk.any_int(way, kind));
                 self.results.insert(key, (self.atoms.len() - 1) as Atom);
                 result
             }
@@ -1910,6 +2064,17 @@ impl Limit {
                 .is_some_and(|fact| end.facts.prove(&fact, effort)),
             _ => false,
         }
+    }
+}
+
+/// `a op b`, when that is a sum.
+fn exact(op: BinOp, a: &Sum, b: &Sum) -> Option<Sum> {
+    match (op, a.as_number(), b.as_number()) {
+        (BinOp::Add, _, _) => a.plus(1, b),
+        (BinOp::Sub, _, _) => a.plus(-1, b),
+        (BinOp::Mul, Some(factor), _) => b.times(factor),
+        (BinOp::Mul, _, Some(factor)) => a.times(factor),
+        _ => None,
     }
 }
 
@@ -2118,6 +2283,15 @@ fn changes_of_block(block: &ir::Block, scope: &Scope, changed: &mut BTreeSet<Str
 }
 
 fn changes_of_expr(expr: &ir::Expr, scope: &Scope, changed: &mut BTreeSet<String>) {
+    change_of_expr(expr, scope, changed);
+    for_each_child(expr, &mut |child| match child {
+        Child::Expr(expr) => changes_of_expr(expr, scope, changed),
+        Child::Block(block) => changes_of_block(block, scope, changed),
+    });
+}
+
+/// The names that `expr` itself can change, without the expressions in it.
+pub(super) fn change_of_expr(expr: &ir::Expr, scope: &Scope, changed: &mut BTreeSet<String>) {
     match &expr.kind {
         ir::ExprKind::Call { callee, symbol, .. } => {
             let called = symbol.and_then(|symbol| scope.function(symbol));
@@ -2133,10 +2307,6 @@ fn changes_of_expr(expr: &ir::Expr, scope: &Scope, changed: &mut BTreeSet<String
         } => names_in(expr, changed),
         _ => {}
     }
-    for_each_child(expr, &mut |child| match child {
-        Child::Expr(expr) => changes_of_expr(expr, scope, changed),
-        Child::Block(block) => changes_of_block(block, scope, changed),
-    });
 }
 
 /// Adds the names of the locals that a closure in `block` or a `RefMut` can change.
@@ -2181,7 +2351,7 @@ mod tests {
         let scope = Scope::of_program(&front.ir);
         let func = functions(&front.ir).find(|func| func.name == "f").unwrap();
         let (none, no_operations) = (BTreeSet::new(), BTreeMap::new());
-        let walk = walked(&scope, func, &none, &no_operations);
+        let walk = walked(&scope, func, &none, &no_operations, None);
         let Some(ir::Stmt::Expr { expr, .. }) = func.body.stmts.last() else {
             panic!("the last loop");
         };

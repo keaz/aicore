@@ -3384,11 +3384,22 @@ impl<'a> Generator<'a> {
         ptr: &str,
         len: &str,
         cap: &str,
-        span: crate::span::Span,
+        (span, of): (crate::span::Span, CheckOf),
         fctx: &mut FnCtx,
     ) {
-        let place = self.panic_place(span, fctx);
         let outer = self.note_place(span.start, fctx);
+        if let Some(proof) = self.proof_of(span, of, fctx) {
+            let place = self.check_place(span, fctx);
+            self.declare_runtime(
+                "declare void @aic_rt_checked_panic(i8*, i64, i64, i64, i64, i8*, i8*, i64, i64)",
+            );
+            fctx.lines.push(format!(
+                "  call void @aic_rt_checked_panic(i8* {ptr}, i64 {len}, i64 {cap}, {place}, i64 {proof})"
+            ));
+            fctx.set_place(outer);
+            return;
+        }
+        let place = self.panic_place(span, fctx);
         fctx.lines.push(format!(
             "  call void @aic_rt_panic(i8* {ptr}, i64 {len}, i64 {cap}, {place})"
         ));

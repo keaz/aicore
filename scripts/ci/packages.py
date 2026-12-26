@@ -4,11 +4,16 @@
     packages.py                      the list next to this script
     packages.py --list FILE          another list
     packages.py --aic PATH           a compiler that is built already
+    packages.py --update             write the list of the proved places
 
 A change of the language can break a package that lives in another repository.
 So this script gets the newest version of each package and runs what its author
 runs: `aic check` and `aic test`, and `aic build` for its examples. It goes on
 after a broken package, and its last line names all of them.
+
+It also builds the tests and the examples with the checks that the compiler proves, which
+finds a wrong proof. And it compares the proved places of the package with
+`benchmarks/checks/packages.json`: a package that loses a proof is broken.
 
 It does not run the `ci.sh` of a package. That script also checks the format, and
 after a change of `aic fmt` no package can pass with the old and the new compiler.
@@ -32,10 +37,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
+from proved_places import Functions, compared, read_programs, report_of, written
 
 LIST = Path(__file__).with_name("packages.txt")
 SETTING = re.compile(r"(AIC_[A-Z0-9_]+)=(\S*)")
 VERSION = re.compile(r"refs/tags/(v?(\d+)\.(\d+)\.(\d+))$")
+PROVED = examples.ROOT / "benchmarks/checks/packages.json"
 TIME_LIMIT = 600  # seconds for one command
 
 
@@ -126,6 +133,8 @@ def check(aic: str, address: str, version: str, folder: Path, env: dict[str, str
         run(f"aic check {shown}", [aic, "check", str(project)], env)
         if project == package:
             run("aic test", [aic, "test", str(project)], env)
+            checked = env | {"AIC_CHECK_PROOFS": "1"}
+            run("aic test with AIC_CHECK_PROOFS=1", [aic, "test", str(project)], checked)
         else:
             program = project / "src/main.aic" if project.is_dir() else project
             build = [aic, "build", str(program), "-o", str(folder / "example")]
@@ -145,10 +154,19 @@ def environment(aic: str | None) -> Iterator[tuple[str, dict[str, str], Path]]:
         yield aic or examples.copy_compiler(Path(scratch) / "aic"), env, Path(scratch)
 
 
+def proved_places(aic: str, package: Path, env: dict[str, str]) -> Functions:
+    command = [aic, "check", str(package), "--show-checks=all", "--json"]
+    functions = report_of(run("aic check --show-checks", command, env), 0)
+    if isinstance(functions, str):
+        raise Broken(functions)
+    return functions
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Builds packages with this compiler.")
     parser.add_argument("--list", type=Path, default=LIST, help="the packages")
     parser.add_argument("--aic", help="the compiler; without it, the script builds one")
+    parser.add_argument("--update", action="store_true", help=f"write {PROVED.name}")
     arguments = parser.parse_args()
     packages = read_list(arguments.list)
     if not packages:
@@ -157,6 +175,7 @@ def main() -> int:
 
     with environment(arguments.aic) as (aic, env, scratch):
         broken = []
+        before, now = read_programs(PROVED), {}
         for number, (name, address, settings) in enumerate(packages):
             folder = scratch / str(number)
             folder.mkdir()
@@ -164,10 +183,19 @@ def main() -> int:
             try:
                 version = newest_version(address, env)
                 check(aic, address, version, folder, env | settings)
+                now[name] = proved_places(aic, folder / "package", env | settings)
+                lost, notes = compared(name, before.get(name, {}), now[name])
+                for text in notes:
+                    print(f"note    {text}")
+                if lost and not arguments.update:
+                    reason = "lost proofs, `make packages-update` accepts it"
+                    raise Broken("\n".join([reason, *lost]))
                 print(f"ok      {name} {version}", flush=True)
             except Broken as error:
                 broken.append(name)
                 print(f"BROKEN  {name} {version}: {error}", flush=True)
+    if arguments.update:
+        PROVED.write_text(written(before | now), encoding="utf-8")
     if broken:
         print(f"packages: {len(broken)} of {len(packages)} are broken: {', '.join(broken)}")
         return 1

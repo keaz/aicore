@@ -46,13 +46,13 @@ pub fn offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
 }
 
 /// A source text with the starts of its lines, for many lookups.
-struct Lines<'a> {
+pub(crate) struct Lines<'a> {
     source: &'a str,
     starts: Vec<usize>,
 }
 
 impl<'a> Lines<'a> {
-    fn new(source: &'a str) -> Self {
+    pub(crate) fn new(source: &'a str) -> Self {
         let breaks = source.match_indices('\n').map(|(index, _)| index + 1);
         Lines {
             source,
@@ -61,7 +61,7 @@ impl<'a> Lines<'a> {
     }
 
     /// See [`offset_to_line_col`].
-    fn position(&self, offset: usize) -> (usize, usize) {
+    pub(crate) fn position(&self, offset: usize) -> (usize, usize) {
         let mut offset = offset.min(self.source.len());
         while !self.source.is_char_boundary(offset) {
             offset -= 1;

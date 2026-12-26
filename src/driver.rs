@@ -13,7 +13,8 @@ use crate::codegen::{
     compile_with_clang_artifact_with_options, emit_llvm_with_resolution_and_options, ArtifactKind,
     CCode, CodegenOptions, CompileOptions, LinkOptions, OptimizationLevel,
 };
-use crate::contracts::{self, lower_runtime_asserts, verify_static_with_context};
+use crate::contracts::checked_proofs::CheckedProofs;
+use crate::contracts::{self, lower_with_proofs, verify_static_with_context};
 use crate::cost;
 use crate::diagnostics::{
     attach_line_columns, attach_positions, Diagnostic, DiagnosticError, Severity, SuggestedFix,
@@ -200,7 +201,10 @@ impl FrontendOutput {
     /// hands its arguments over: all of them in an object file or a library, and those
     /// that the C code in `link` names in an executable.
     pub fn lowered_for(&self, artifact: ArtifactKind, link: &LinkOptions) -> ir::Program {
-        self.lowered_with_code(artifact, link, BTreeSet::new())
+        // Only a program that runs can check the proofs.
+        let is_program = artifact == ArtifactKind::Exe;
+        let proofs = is_program.then(|| CheckedProofs::from_env(self)).flatten();
+        self.lowered_with(artifact, link, BTreeSet::new(), proofs)
     }
 
     /// Like `lowered_for`. The functions in `with_code` get code also when nothing calls
@@ -210,6 +214,16 @@ impl FrontendOutput {
         artifact: ArtifactKind,
         link: &LinkOptions,
         with_code: BTreeSet<ir::SymbolId>,
+    ) -> ir::Program {
+        self.lowered_with(artifact, link, with_code, None)
+    }
+
+    fn lowered_with(
+        &self,
+        artifact: ArtifactKind,
+        link: &LinkOptions,
+        with_code: BTreeSet<ir::SymbolId>,
+        proofs: Option<CheckedProofs>,
     ) -> ir::Program {
         let c_code = (artifact == ArtifactKind::Exe).then(|| CCode::of(link));
         let mut exported = BTreeSet::new();
@@ -227,7 +241,7 @@ impl FrontendOutput {
                 _ => {}
             }
         }
-        let mut lowered = lower_runtime_asserts(&self.ir);
+        let mut lowered = lower_with_proofs(&self.ir, proofs);
         (lowered.ownership.calls, lowered.ownership.borrows) =
             ownership::call_plan(&self.ir, &self.typecheck, &exported, &with_code);
         lowered.ownership.exported = exported;
@@ -438,6 +452,7 @@ fn run_frontend_passes(
                 trait_method_impls: Default::default(),
                 dyn_supertraits: Default::default(),
                 measured_calls: Default::default(),
+                checked_proofs: None,
                 projections: Default::default(),
                 trait_contracts: Default::default(),
                 inherited_contracts: Default::default(),

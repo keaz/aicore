@@ -105,6 +105,10 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_ownership.json",
         ),
         (
+            "docs/agent-tooling/schemas/checks-report.schema.json",
+            "examples/agent/protocol_checks.json",
+        ),
+        (
             "docs/agent-tooling/schemas/ownership-diff.schema.json",
             "examples/agent/protocol_ownership_diff.json",
         ),

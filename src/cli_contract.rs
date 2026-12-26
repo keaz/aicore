@@ -64,6 +64,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
             "--warn-unused",
             "--report-shares",
             "--report-ownership",
+            "--show-checks",
             "--function",
             "--profile",
             "--solver",
@@ -451,6 +452,12 @@ pub static PHASE_SCHEMA_CONTRACTS: &[PhaseSchemaContract] = &[
         description: "What each function can cost: memory, copies and owners, with the reasons for what the compiler does not know.",
     },
     PhaseSchemaContract {
+        phase: "show-checks",
+        schema_path: "docs/agent-tooling/schemas/checks-report.schema.json",
+        example_path: "examples/agent/protocol_checks.json",
+        description: "The places that can stop a program, with the condition that the compiler does not prove and what it knows.",
+    },
+    PhaseSchemaContract {
         phase: "ownership_diff",
         schema_path: "docs/agent-tooling/schemas/ownership-diff.schema.json",
         example_path: "examples/agent/protocol_ownership_diff.json",
@@ -545,6 +552,11 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
         surface: "cli.check --report-ownership --json",
         schema_path: "docs/agent-tooling/schemas/ownership-report.schema.json",
         description: "What each function can cost, in a form that is equal for the same program in another folder.",
+    },
+    SurfaceSchemaContract {
+        surface: "cli.check --show-checks --json",
+        schema_path: "docs/agent-tooling/schemas/checks-report.schema.json",
+        description: "The places that can stop a program, and what the compiler proves about them.",
     },
     SurfaceSchemaContract {
         surface: "cli.diff --ownership --json",

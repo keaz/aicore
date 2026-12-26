@@ -105,6 +105,7 @@ impl<'a> Generator<'a> {
             generic_fn_instances_by_symbol: BTreeMap::new(),
             call_type_args: Vec::new(),
             call_measures: Vec::new(),
+            proved_calls: ProvedCalls::default(),
             shared_fn_names: BTreeSet::new(),
             active_type_bindings: None,
             closure_counter: 0,
@@ -1344,6 +1345,7 @@ impl<'a> Generator<'a> {
         fctx.lines.push("entry:".to_string());
         fctx.mem.param_modes = self.modes_of_symbol(func.symbol).to_vec();
         self.take_call_place(func.symbol, &mut fctx);
+        self.take_proved_call(&mut fctx);
 
         for (idx, param) in func.params.iter().enumerate() {
             let Some(ty) = sig.params.get(idx).cloned() else {
@@ -2924,7 +2926,8 @@ impl<'a> Generator<'a> {
                     fctx.lines.push(format!("{}:", fail_label));
                     let msg = self.string_literal(message, fctx);
                     if let Some((ptr, len, cap)) = self.string_parts(&msg, expr.span, fctx) {
-                        self.emit_panic_call(&ptr, &len, &cap, expr.span, fctx);
+                        let check = (expr.span, CheckOf::clause(message));
+                        self.emit_panic_call(&ptr, &len, &cap, check, fctx);
                     }
                     fctx.lines.push("  unreachable".to_string());
                     fctx.lines.push(format!("{}:", ok_label));
@@ -4339,7 +4342,9 @@ impl<'a> Generator<'a> {
             return false;
         };
         self.enter_measured_call(expr);
+        self.enter_proved_call(expr);
         let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.leave_proved_call();
         self.call_measures.pop();
         is_emitted
     }
@@ -4363,7 +4368,9 @@ impl<'a> Generator<'a> {
             return false;
         };
         self.enter_measured_call(expr);
+        self.enter_proved_call(expr);
         let is_emitted = self.try_emit_musttail_call(callee, args, *symbol, fctx);
+        self.leave_proved_call();
         self.call_measures.pop();
         is_emitted
     }
@@ -4649,6 +4656,7 @@ impl<'a> Generator<'a> {
             let type_args = self.type_args_of_call(expr.node);
             self.call_type_args.push(type_args);
             self.enter_measured_call(expr);
+            self.enter_proved_call(expr);
         }
         let value = match refilled {
             Some(refilled) => self.gen_refilled(refilled, fctx),
@@ -4657,6 +4665,7 @@ impl<'a> Generator<'a> {
         if is_call {
             self.call_type_args.pop();
             self.call_measures.pop();
+            self.leave_proved_call();
         }
         fctx.set_place(outer);
         fctx.tail_return_mode = is_tail;
@@ -5056,7 +5065,8 @@ impl<'a> Generator<'a> {
             BinOp::Div => ("div", "division"),
             _ => ("rem", "remainder"),
         };
-        if !divisor.excludes_zero() {
+        let is_left_out = divisor.excludes_zero();
+        if !is_left_out || self.checks_proofs() {
             let is_zero = self.new_temp();
             fctx.lines
                 .push(format!("  {is_zero} = icmp eq {llvm_ty} {rhs_repr}, 0"));
@@ -5070,14 +5080,15 @@ impl<'a> Generator<'a> {
                 &format!(
                     "division_by_zero{{op:{op_name},type:{type_name}}}: integer {verb} by zero"
                 ),
-                span,
+                (span, CheckOf::place(Check::Operation, is_left_out)),
                 fctx,
             );
             fctx.lines.push(format!("{ok_label}:"));
             fctx.current_label = ok_label;
         }
         let signed = !is_unsigned_integer_type(ty);
-        if !signed || divisor.excludes_minus_one() {
+        let is_left_out = divisor.excludes_minus_one();
+        if !signed || (is_left_out && !self.checks_proofs()) {
             return rhs_repr.to_string();
         }
         let bits = integer_width_bits(ty).unwrap_or(64);
@@ -5115,7 +5126,7 @@ impl<'a> Generator<'a> {
             &format!(
                 "integer_overflow{{op:div,type:{type_name}}}: {type_name} division overflows ({min} / -1)"
             ),
-            span,
+            (span, CheckOf::place(Check::Operation, is_left_out)),
             fctx,
         );
         fctx.lines.push(format!("{ok_label}:"));
@@ -5127,12 +5138,12 @@ impl<'a> Generator<'a> {
     pub(super) fn emit_static_panic(
         &mut self,
         message: &str,
-        span: crate::span::Span,
+        (span, of): (crate::span::Span, CheckOf),
         fctx: &mut FnCtx,
     ) {
         let msg = self.string_literal(message, fctx);
         if let Some((ptr, len, cap)) = self.string_parts(&msg, span, fctx) {
-            self.emit_panic_call(&ptr, &len, &cap, span, fctx);
+            self.emit_panic_call(&ptr, &len, &cap, (span, of), fctx);
         }
         fctx.lines.push("  unreachable".to_string());
     }
@@ -5554,8 +5565,9 @@ impl<'a> Generator<'a> {
                 };
                 let lhs_repr = lhs.repr.unwrap_or_else(|| "0".to_string());
                 let rhs_repr = rhs.repr.unwrap_or_else(|| "0".to_string());
-                if op.is_shift() && !is_proven {
-                    self.emit_shift_guard(op, &lhs.ty, &rhs_repr, span, fctx);
+                if op.is_shift() && (!is_proven || self.checks_proofs()) {
+                    let check = (span, CheckOf::place(Check::Operation, is_proven));
+                    self.emit_shift_guard(op, &lhs.ty, &rhs_repr, check, fctx);
                 }
                 let reg = self.new_temp();
                 fctx.lines.push(format!(
@@ -6110,7 +6122,8 @@ impl<'a> Generator<'a> {
             return self.gen_arith_method_call(spec, args, span, fctx);
         }
         if name == crate::ast::INDEX_PANIC_BUILTIN {
-            self.emit_static_panic(super::generator_place::INDEX_OUT_OF_BOUNDS, span, fctx);
+            let check = (span, CheckOf::Place(Check::Index));
+            self.emit_static_panic(super::generator_place::INDEX_OUT_OF_BOUNDS, check, fctx);
             fctx.terminated = true;
             return Some(Value {
                 ty: LType::Unit,
@@ -6144,7 +6157,8 @@ impl<'a> Generator<'a> {
                 return None;
             }
             let (ptr, len, cap) = self.string_parts(&arg, args[0].span, fctx)?;
-            self.emit_panic_call(&ptr, &len, &cap, args[0].span, fctx);
+            let check = (args[0].span, CheckOf::Place(Check::Panic));
+            self.emit_panic_call(&ptr, &len, &cap, check, fctx);
             fctx.lines.push("  unreachable".to_string());
             fctx.terminated = true;
             return Some(Value {
@@ -7435,6 +7449,7 @@ impl<'a> Generator<'a> {
         let mut rendered_args = vec![format!("i8* {}", data_ptr)];
         rendered_args.extend(call_args.into_iter().skip(1));
 
+        self.mark_proved_dyn_call(fctx);
         if method.ret == LType::Unit {
             fctx.lines.push(format!(
                 "  call {} {}({})",

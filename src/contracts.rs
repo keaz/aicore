@@ -10,7 +10,9 @@ use crate::span::Span;
 use crate::typecheck::TypecheckOutput;
 
 pub(crate) mod calls;
+pub mod checked_proofs;
 mod constructors;
+mod counters;
 mod failed_elements;
 mod inherit;
 mod intervals;
@@ -20,6 +22,7 @@ mod names;
 mod of_trait;
 pub(crate) mod old;
 pub(crate) mod operations;
+pub(crate) mod places;
 mod rounds;
 pub(crate) mod solver;
 pub(crate) mod text;
@@ -27,6 +30,7 @@ mod values;
 mod weak_tests;
 
 use calls::Callee;
+use checked_proofs::CheckedProofs;
 use constructors::Constructors;
 pub(crate) use inherit::{inherit, requires_for_ranges, TraitContracts};
 pub(crate) use intervals::TypeNames;
@@ -922,14 +926,31 @@ pub(crate) fn ensures_checked_at_runtime(func: &ir::Function, types: &dyn TypeNa
 }
 
 pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
+    lower_with_proofs(program, None)
+}
+
+/// Like [`lower_runtime_asserts`]. With `proofs`, the program keeps the checks that are
+/// proved, and says so when one of them fails.
+pub(crate) fn lower_with_proofs(
+    program: &ir::Program,
+    proofs: Option<CheckedProofs>,
+) -> ir::Program {
+    let keeps_all = proofs.is_some();
     let mut lowered = program.clone();
+    lowered.checked_proofs = proofs.map(Box::new);
     inherit::use_places_of_methods(&mut lowered);
     let mut alloc = IdAlloc::from_program(&lowered);
-    let checks = measures::Checks::of_program(program);
+    let checks = match keeps_all {
+        true => measures::Checks::all_of_program(program),
+        false => measures::Checks::of_program(program),
+    };
     let int = measures::measure_type(&mut lowered, &mut alloc);
 
     let invariant_specs = collect_invariant_specs(&lowered);
-    let constructors = Constructors::of(&invariant_specs, operations::proved_values(program));
+    let constructors = match keeps_all {
+        true => Constructors::of(&invariant_specs, BTreeSet::new()),
+        false => Constructors::of(&invariant_specs, operations::proved_values(program)),
+    };
 
     for item in &mut lowered.items {
         match item {
@@ -937,7 +958,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                 checks.lower(func, int, &mut alloc);
                 lower_function_contracts(
                     func,
-                    program,
+                    (program, keeps_all),
                     &constructors,
                     &mut lowered.ownership.moves,
                     &mut alloc,
@@ -949,7 +970,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
                     checks.lower(method, int, &mut alloc);
                     lower_function_contracts(
                         method,
-                        program,
+                        (program, keeps_all),
                         &constructors,
                         &mut lowered.ownership.moves,
                         &mut alloc,
@@ -994,7 +1015,7 @@ pub fn lower_runtime_asserts(program: &ir::Program) -> ir::Program {
 /// runtime asserts and routes struct literals through invariant constructors.
 fn lower_function_contracts(
     func: &mut ir::Function,
-    types: &dyn TypeNames,
+    (types, keeps_all): (&dyn TypeNames, bool),
     constructors: &Constructors,
     moves: &mut BTreeMap<ir::NodeId, MovedParts>,
     alloc: &mut IdAlloc,
@@ -1008,13 +1029,13 @@ fn lower_function_contracts(
     let mut residual_requires = func
         .requires_clauses()
         .into_iter()
-        .filter(|req| prove_requires(func, req, types) != ProofState::True)
+        .filter(|req| keeps_all || prove_requires(func, req, types) != ProofState::True)
         .cloned()
         .collect::<Vec<_>>();
     let mut residual_ensures = func
         .ensures_clauses()
         .into_iter()
-        .filter(|ens| !prove_ensures(func, ens, types).is_proved())
+        .filter(|ens| keeps_all || !prove_ensures(func, ens, types).is_proved())
         .cloned()
         .collect::<Vec<_>>();
 
@@ -1182,8 +1203,8 @@ fn build_invariant_helpers(
         };
         let ret_type = intern_type(program, &ret_repr, alloc);
 
-        let invariant_discharged =
-            prove_invariant(&spec.fields, &spec.invariant, &*program) == ProofState::True;
+        let invariant_discharged = program.checked_proofs.is_none()
+            && prove_invariant(&spec.fields, &spec.invariant, &*program) == ProofState::True;
 
         let mut invariant = spec.invariant.clone();
         constructors.check_in(&mut invariant, alloc);

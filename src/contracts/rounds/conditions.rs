@@ -133,10 +133,23 @@ impl<'p> Walk<'p, '_> {
     /// the invariant. The program checks it there.
     pub(super) fn checked(
         &mut self,
-        mut way: Way,
+        way: Way,
         node: ir::NodeId,
         def: &'p ir::StructDef,
         made: Known,
+    ) -> Values<Known> {
+        self.fulfills(way, Question::Made(node), def, made, true)
+    }
+
+    /// The same for each value. `is_new` says that the fields without a value have their
+    /// defaults.
+    pub(super) fn fulfills(
+        &mut self,
+        mut way: Way,
+        question: Question,
+        def: &'p ir::StructDef,
+        made: Known,
+        is_new: bool,
     ) -> Values<Known> {
         let Some(invariant) = &def.invariant else {
             return vec![(way, made)];
@@ -145,7 +158,7 @@ impl<'p> Walk<'p, '_> {
         let is_asked = self.silent == 0 && !self.is_strict;
         if is_asked {
             // No way gets here, or one of those below has an answer.
-            self.answers.0.entry(Question::Made(node)).or_default();
+            self.answers.0.entry(question).or_default();
         }
         if way.facts.has_conflict(&self.effort) {
             return vec![(way, made)];
@@ -154,11 +167,13 @@ impl<'p> Walk<'p, '_> {
         if self.inlined >= MAX_INLINED || self.is_brief() {
             self.trap(&way);
             if is_asked {
-                self.note_answer(Question::Made(node), false, false);
+                self.note_answer(question, false, false);
             }
             return vec![(way, made)];
         }
-        self.add_defaults(def, &made);
+        if is_new {
+            self.add_defaults(def, &made);
+        }
         let locals = def.fields.iter().map(|field| Local {
             name: Some(field.name.clone()),
             value: self.part(&mut way, &made, &field.name),
@@ -169,6 +184,7 @@ impl<'p> Walk<'p, '_> {
             locals,
             facts: way.facts.clone(),
         };
+        let before = (is_asked && self.talk.is_some()).then(|| entry.clone());
         self.silent += 1;
         self.inlined += 1;
         let loops = std::mem::take(&mut self.loops);
@@ -186,7 +202,10 @@ impl<'p> Walk<'p, '_> {
             self.trap(&way);
         }
         if is_asked {
-            self.note_answer(Question::Made(node), !can_fail, always_fails);
+            self.note_answer(question, !can_fail, always_fails);
+        }
+        if let Some(entry) = before.filter(|_| can_fail) {
+            self.explain_clause(&entry, question, invariant, Some(def), can_panic);
         }
         let ends = yes.into_iter().map(|end| {
             let way = Way {

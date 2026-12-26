@@ -155,6 +155,7 @@ fn build_items(
         trait_method_impls: Default::default(),
         dyn_supertraits: Default::default(),
         measured_calls: Default::default(),
+        checked_proofs: None,
         projections: Default::default(),
         trait_contracts: builder.trait_contracts,
         inherited_contracts: Default::default(),

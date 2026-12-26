@@ -21,6 +21,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/parse-response.schema.json`
 - `docs/agent-tooling/schemas/check-response.schema.json`
 - `docs/agent-tooling/schemas/ownership-report.schema.json`
+- `docs/agent-tooling/schemas/checks-report.schema.json`
 - `docs/agent-tooling/schemas/ownership-diff.schema.json`
 - `docs/agent-tooling/schemas/build-response.schema.json`
 - `docs/agent-tooling/schemas/fix-response.schema.json`
@@ -48,6 +49,7 @@ Published patch authoring schema:
 - `aic check --json` and `aic diag --json` emit raw diagnostics arrays conforming to `docs/diagnostics.schema.json`.
 - `aic check --report-shares --json` emits an object conforming to `docs/agent-tooling/schemas/check-response.schema.json`, with `shares`.
 - `aic check --report-ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-report.schema.json`.
+- `aic check --show-checks --json` emits an object conforming to `docs/agent-tooling/schemas/checks-report.schema.json`.
 - `aic diff --ownership --json` emits an object conforming to `docs/agent-tooling/schemas/ownership-diff.schema.json`, also when the two reports cannot be compared.
 - `aic build` is text-only in the CLI contract (no JSON payload surface).
 - `aic daemon` JSON-RPC `result` payload mappings:
@@ -1220,6 +1222,14 @@ The input is a file, or a directory with `aic.toml`. A directory has the diagnos
 - `--json`: one object with `schema_version`, `ok`, `complete`, `compiler_version`, `model_version`, `target`, `profile`, `form`, `function`, `diagnostics`, `error` and `programs`. Each program has `package`, `input`, `digest` and `functions`, sorted by `key`. The paths are from the folder of the check, and nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
 - The exit code is `1` when the program has errors (`programs` is `null`) or when nothing has the name of `--function` (`error.code` is `function_not_found`).
 - With `--report-shares`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
+
+`aic check --show-checks` lists the places that can stop the program: integer operations, indexes, broken clauses and `panic`, each with the condition that the compiler does not prove. [The places that can stop a program](reference/contracts.md#the-places-that-can-stop-a-program) explains the kinds and the answers. It is an answer of its own and not the array of `aic check --json`.
+
+- `--show-checks=all` also lists the places with a proof.
+- Text: some lines for each place, and at the end the numbers for each kind.
+- `--json`: one object with `schema_version`, `phase`, `ok`, `compiler_version`, `form`, `diagnostics` and `programs`. Each program has `package`, `input`, `counts`, `tests_left_out` and `functions`, and each function has its `places`. A place has `kind`, `detail`, `number`, `answer`, `line`, `column`, `source`, `missing` and `known`. The `answer` is `proved`, `not_reached`, `counter` or `open`. Nothing depends on the time or the computer. A new field raises the second number of `schema_version`, and a change that breaks a reader the first one.
+- The exit code is `1` when the program has errors (`programs` is `null`). An open place is no error.
+- With `--report-shares`, `--report-ownership`, `--sarif` or `--show-holes` it is a usage error (exit code `2`).
 
 Diagnostic JSON versioning notes:
 

@@ -83,7 +83,7 @@ pub(crate) fn drop_proved(
 }
 
 /// The methods that have no `requires` clause of their own, with those of their trait.
-fn methods_with_clauses_of_traits(
+pub(super) fn methods_with_clauses_of_traits(
     program: &ir::Program,
     contracts: &BTreeMap<ir::SymbolId, &ir::Function>,
 ) -> BTreeMap<ir::SymbolId, ir::Function> {

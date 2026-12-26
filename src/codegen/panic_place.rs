@@ -230,10 +230,22 @@ impl Generator<'_> {
 
     /// The place of `span` in the file of the function that is generated now.
     fn source_place(&mut self, span: Span) -> PanicPlace {
-        let unknown = PanicPlace::unknown();
-        if self.current_type_module().is_some_and(is_std) {
-            return unknown;
+        match self.current_type_module().is_some_and(is_std) {
+            true => PanicPlace::unknown(),
+            false => self.place_in_file(span),
         }
+    }
+
+    /// The operands for `aic_rt_checked_panic`: the place that a panic names, and the file
+    /// with the line of the check itself, also in `std`.
+    pub(super) fn check_place(&mut self, span: Span, fctx: &FnCtx) -> String {
+        let PanicPlace([line, _, file]) = self.place_in_file(span);
+        let named = self.panic_place(span, fctx);
+        format!("{named}, i8* {file}, i64 {line}")
+    }
+
+    fn place_in_file(&mut self, span: Span) -> PanicPlace {
+        let unknown = PanicPlace::unknown();
         let path = self.file;
         if !self.source_files.files.contains_key(path) {
             let source = fs::read_to_string(path).ok();

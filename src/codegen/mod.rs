@@ -13,6 +13,7 @@ use crate::ast::{
     decode_internal_const, decode_internal_type_alias, is_dereference, BinOp, UnaryOp, DEREF_FIELD,
     DISCARD_BINDING, REFERENCE_FIELD,
 };
+use crate::contracts::checked_proofs::Check;
 use crate::diagnostics::{Diagnostic, DiagnosticError};
 use crate::ir;
 use crate::ownership::ParamMode;
@@ -25,6 +26,7 @@ pub use self::memory_counts::{code_fingerprint, CountedCode, CountedFile};
 use self::runtime::runtime_c_source;
 
 pub(crate) mod divisor_facts;
+use self::checked_proofs::{CheckOf, ProvedCalls};
 use self::divisor_facts::DivisorFact;
 pub(crate) mod overflow_facts;
 pub(crate) use self::c_callers::CCode;
@@ -36,6 +38,7 @@ use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles}
 
 mod async_keep;
 mod c_callers;
+mod checked_proofs;
 mod debug_info;
 mod debug_printers;
 mod debug_types;
@@ -2463,6 +2466,9 @@ pub struct RuntimeInstrumentationOptions {
     pub tsan: bool,
     /// For the code of a [`CountedCode`].
     pub count_memory: bool,
+    /// For a program that keeps the checks that are proved (see
+    /// `contracts::checked_proofs`).
+    pub check_proofs: bool,
 }
 
 impl RuntimeInstrumentationOptions {
@@ -2473,6 +2479,7 @@ impl RuntimeInstrumentationOptions {
             asan: env_flag_enabled("AIC_ASAN"),
             tsan: env_flag_enabled("AIC_TSAN"),
             count_memory: false,
+            check_proofs: env_flag_enabled("AIC_CHECK_PROOFS"),
         }
     }
 
@@ -2948,7 +2955,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     Ok(output_path.to_path_buf())
 }
 
-fn env_flag_enabled(name: &str) -> bool {
+pub(crate) fn env_flag_enabled(name: &str) -> bool {
     let Ok(value) = std::env::var(name) else {
         return false;
     };
@@ -2976,6 +2983,9 @@ fn runtime_compile_flags(
     }
     if runtime.count_memory {
         flags.push("-DAIC_RT_COUNT_MEMORY=1");
+    }
+    if runtime.check_proofs {
+        flags.push("-DAIC_RT_CHECK_PROOFS=1");
     }
     if runtime.asan {
         flags.push("-fsanitize=address");
@@ -4606,6 +4616,8 @@ struct Generator<'a> {
     call_type_args: Vec<Option<ir::CallTypeArgs>>,
     /// For the same calls: the measure that the call hands over.
     call_measures: Vec<Option<generator_measures::HandedMeasure>>,
+    /// The calls whose clauses are proved, in a build that checks the proofs.
+    proved_calls: ProvedCalls,
     /// Bare function names that more than one function declares (a user
     /// `first` next to std `first`).
     shared_fn_names: BTreeSet<String>,

@@ -204,6 +204,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 - `make examples-leak-check`, `make examples-asan-check`, `make examples-tsan-check`
 - `make memory-fuzz`, `make memory-soak`, `make memory-speed`
 - `make memory-counts` (after a change that is right: `make memory-counts-update`)
+- `make checks-gate` (after a change that is right: `make checks-update`), `make proofs-check`
 - `make agent-tasks-check`
 - `make solver-check`
 - `make debugger-check`
@@ -263,6 +264,24 @@ those that use threads with ThreadSanitizer. `make memory-fuzz` runs random
 programs that move, share, borrow and change values, some of them with panics. See
 [Memory gates](verification-quality/memory-gates.md) for what each gate finds
 and how to work with a failure.
+
+`make proofs-check` looks for a wrong proof. It builds each example, and some random
+programs (`scripts/ci/proof-fuzz.py`), with `AIC_CHECK_PROOFS=1`. Then a program keeps
+all checks, also those that a normal build leaves out, and it knows which of them the
+compiler proves. When a proved one fails, the program ends with `AICore compiler error:
+a proof is wrong at FILE:LINE`, and `catch` does not stop this. This is a defect of the
+compiler, never of the program. `make proofs-check-nightly` does the same with
+the execution tests and more random programs. The variable works for `aic build`, `aic
+run` and `aic test`, and only for programs, not for libraries. It has one limit: when a
+call of an `async` function breaks a `requires` clause, the message does not say whether
+the call was proved. `AIC_CHECK_PROOFS=wrong` says that each place is proved. Use it to
+test the gate itself: then each check that fails is reported.
+
+`make checks-gate` compares the places that the compiler proves in the examples and in
+`std` with `benchmarks/checks/examples.json`. A place that lost its proof is an error. A
+new proof is a note; write it to the list with `make checks-update`, and look at the
+change before you commit it. `make packages-check` does the same for the packages, with
+`benchmarks/checks/packages.json` and `make packages-update`.
 
 These gates are safe to run at the same time from several checkouts or
 worktrees. `scripts/ci/examples.sh` and the Makefile targets keep every

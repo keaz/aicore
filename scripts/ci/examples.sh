@@ -375,6 +375,7 @@ check_pass=(
   "examples/verify/net_proc_protocol_ok.aic"
   "examples/verify/says_nothing.aic"
   "examples/verify/range_proofs.aic"
+  "examples/verify/show_checks.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/method_contract_violation.aic"
@@ -952,6 +953,7 @@ run_pass=(
   "examples/verify/must_end.aic"
   "examples/verify/conn_states.aic"
   "examples/verify/range_proofs.aic"
+  "examples/verify/show_checks.aic"
   "examples/verify/qv_contract_proof_fixed.aic"
   "examples/verify/method_contracts.aic"
   "examples/verify/checked_calls.aic"
@@ -1993,6 +1995,7 @@ fi
       expect_run_value "examples/io/ffi_string_view_return_demo" "8"
     fi
     expect_run_value "examples/verify/range_proofs.aic" "5"
+    expect_run_value "examples/verify/show_checks.aic" "2"
     expect_run_value "examples/verify/qv_contract_proof_fixed.aic" "7"
     expect_run_value "examples/verify/method_contracts.aic" "44"
     expect_run_value "examples/verify/generated_tests" "6"

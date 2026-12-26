@@ -2734,6 +2734,34 @@ void aic_rt_panic(
     exit(1);
 }
 
+#ifdef AIC_RT_CHECK_PROOFS
+/* A panic of a build with AIC_CHECK_PROOFS. `source` and `source_line` say where the check
+ * is, also in `std`. When the compiler has proved the place, `proved` is not 0. Then the
+ * fault is in the compiler, and no `catch` can hide it. */
+void aic_rt_checked_panic(
+    const char* ptr, int64_t len, int64_t cap, int64_t line, int64_t column, const char* file,
+    const char* source, int64_t source_line, int64_t proved
+) {
+    if (proved == 0) {
+        aic_rt_panic(ptr, len, cap, line, column, file);
+        return;
+    }
+    if (ptr == NULL || len <= 0) {
+        ptr = "panic without a message";
+        len = (int64_t)strlen(ptr);
+    }
+    aic_rt_file_lock(stderr);
+    fprintf(
+        stderr,
+        "AICore compiler error: a proof is wrong at %s:%" PRId64 ": %.*s\n",
+        source == NULL ? "an unknown place" : source, source_line, (int)len, ptr
+    );
+    aic_rt_file_unlock(stderr);
+    fflush(stderr);
+    abort();
+}
+#endif
+
 /* `catch` of std.panic: runs `body(record)`. Returns 1 when it panicked, else 0.
  * `info` is a `PanicInfo`, which is empty without a panic. */
 int64_t aic_rt_panic_catch(void (*body)(void*), void* record, void* info) {

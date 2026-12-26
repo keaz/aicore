@@ -253,7 +253,7 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> String {
         let llvm_ty = llvm_type(ty);
-        if proven {
+        if proven && !self.checks_proofs() {
             let reg = self.new_temp();
             let flags = if is_unsigned_integer_type(ty) {
                 "nuw"
@@ -280,7 +280,7 @@ impl<'a> Generator<'a> {
                 op.name(),
                 op.noun()
             ),
-            span,
+            (span, CheckOf::place(Check::Operation, proven)),
             fctx,
         );
         fctx.lines.push(format!("{ok_label}:"));
@@ -295,7 +295,7 @@ impl<'a> Generator<'a> {
         op: BinOp,
         ty: &LType,
         amount: &str,
-        span: crate::span::Span,
+        check: (crate::span::Span, CheckOf),
         fctx: &mut FnCtx,
     ) {
         let bits = integer_width_bits(ty).unwrap_or(64);
@@ -328,7 +328,7 @@ impl<'a> Generator<'a> {
             &format!(
                 "shift_out_of_range{{op:{op_name},type:{type_name}}}: {type_name} shift amount is not in 0..{bits}"
             ),
-            span,
+            check,
             fctx,
         );
         fctx.lines.push(format!("{ok_label}:"));

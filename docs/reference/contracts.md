@@ -451,6 +451,55 @@ Only the interval verifier and the proofs about loops, recursion and values with
 
 So a clause of a `total` function needs a proof without the solver: a check that stays can panic (`E2015`), and a measure that is not proved is `E2014`. A `total` function can also call a function with a `requires` clause, or make a struct with an `invariant` or a value of a type with a condition, when the compiler proves the clause at this place. The called function still checks its clause, and the check cannot fail there.
 
+## The places that can stop a program
+
+A program stops when an operation overflows, an index is out of its list, a clause is broken or the code calls `panic`. `aic check --show-checks` lists the places in the functions of a package where this can happen, and what the compiler does not know there:
+
+```text
+$ aic check examples/verify/show_checks.aic --show-checks
+show_checks.aic:17:5: index (element): `values[index]` in verify.show_checks::pick
+    not proved: index >= 0
+           and: index < values.len()
+    known: index is any Int (a parameter); values.len() is 0 or more (an element)
+show_checks.aic:51:15: requires: `first(values)` in verify.show_checks::main
+    not proved: vec.vec_len(values) > 0
+checks: 7 places, 4 proved, 1 needs more than 100 years, 2 open
+  overflow  2 places, 1 proved, 1 needs more than 100 years, 0 open
+  index     3 places, 2 proved, 1 open
+  requires  2 places, 1 proved, 1 open
+```
+
+To close an open place, make the missing condition true on each way to it: with an `if`, a `requires` clause, a type with a condition, or another operation such as `get` and `checked_add`. The condition of a `requires` clause has the names of the called function.
+
+| Kind | A place |
+|---|---|
+| `overflow` | `+`, `-`, `*` and a negation with integers |
+| `index` | an element, a slice, a character of a text, the key of a `Map`, and an assignment to an element |
+| `division` | `/` and `%` with integers |
+| `shift` | `<<`, `>>` and `>>>` |
+| `requires` | a call of a function with `requires` clauses |
+| `ensures` | an `ensures` clause |
+| `invariant` | an `invariant` or `decreases` clause of a loop, a new or changed value with an `invariant`, and the condition of a type |
+| `panic` | a call of `panic` |
+
+There are four answers:
+
+- **proved**: this place cannot stop the program. `--show-checks=all` lists these places too.
+- **never reached**: no way through the function leads to the place. It counts as proved.
+- **needs more than 100 years**: a counter such as `found += 1`. It can overflow, but not in the life of the program. The compiler says this for a local name with 64 bits or more that starts with a constant and that each pass of a loop changes by 1. A pass cannot be faster than a nanosecond, except when the optimizer replaces a loop without other work by its result. So this is no proof. It does not hold for a field, or for a name that a closure or a `&mut` can change, because the compiler does not see all changes of it.
+- **open**: the compiler has no proof. The place can be right.
+
+What the list does not have:
+
+- The functions of `std` and of dependencies, and the functions for `aic test`. The last lines say how many test functions there are.
+- What stops a program without a check of the compiler: no more memory, a stack that is too small, or C code.
+
+The proofs are those of the section [above](#proofs-about-loops-and-recursion). They need no `z3` and have no time limit, so the list is the same on each computer. An open place is no error, and the exit code is 0. The list changes nothing in the program: a check stays there also when its place is proved, except for the checks that each build leaves out ([contracts](#what-is-proved-and-what-stays-a-check), [integers](./integer-arithmetic.md#checks-the-compiler-removes)).
+
+`--json` gives the same as an object, see [the CLI contract](../cli-contract.md#diagnostics-output-modes).
+
+Example: `examples/verify/show_checks.aic`.
+
 ## Clauses that say nothing
 
 A clause is a promise only when some value would break it. `aic check` warns about one that is true for each value (`E4018`):

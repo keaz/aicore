@@ -24,6 +24,7 @@ The first release. The language and the standard library can still change, and a
 - A standard library that `aic` writes to a folder of the user: `aic setup`
 - An example in the documentation of each function of the standard library, which a test compiles and runs
 - A language server with "find all references" for all files of a project and help for arguments ([editors](docs/ide-integration.md))
+- A list of the places that can stop a program, with the condition that is missing at each one: [`aic check --show-checks`](docs/reference/contracts.md#the-places-that-can-stop-a-program)
 - Packages in folders and in git repositories, with a lock file
 - Exact counts of what a program does with its memory: [`aic run --count-memory`](docs/reference/memory-counts.md)
 - Downloads that everybody can check with public information: [check and install a download](docs/release/verify-download.md)

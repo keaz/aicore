@@ -155,6 +155,13 @@ fn functions_with_clauses(program: &ir::Program) -> Vec<Clauses<'_>> {
     with_clauses.collect()
 }
 
+/// The functions with a measure, each with those that lead back to it.
+pub(super) fn cycles(program: &ir::Program) -> BTreeMap<ir::SymbolId, BTreeSet<ir::SymbolId>> {
+    let clauses = functions_with_clauses(program).into_iter();
+    let clauses = clauses.filter(|it| !it.cycle.is_empty());
+    clauses.map(|it| (it.func.symbol, it.cycle)).collect()
+}
+
 fn examined<'p>(scope: &Scope<'p>, clauses: Vec<Clauses<'p>>) -> Vec<Examined<'p>> {
     let examined = clauses.into_iter().map(|clauses| {
         let answers = examine(scope, clauses.func, &clauses.cycle, &BTreeMap::new());
@@ -422,6 +429,22 @@ impl Checks {
             };
             let open = known.clauses.calls_back().filter(|it| known.is_open(it));
             for call in open {
+                checks.calls.insert(call.node, own.name.to_string());
+                checks.compared.insert(call.callee);
+            }
+        }
+        checks
+    }
+
+    /// All checks, also of the clauses that are proved.
+    pub(super) fn all_of_program(program: &ir::Program) -> Self {
+        let mut checks = Self::default();
+        for clauses in functions_with_clauses(program) {
+            checks.has_clauses.insert(clauses.func.symbol);
+            let Some(own) = measure(&clauses.func.body) else {
+                continue;
+            };
+            for call in clauses.calls_back() {
                 checks.calls.insert(call.node, own.name.to_string());
                 checks.compared.insert(call.callee);
             }
