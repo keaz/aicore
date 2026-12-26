@@ -12,7 +12,7 @@ E9 covers:
 4. Security audit checks and threat-model enforcement
 5. Sandboxed runtime execution profiles
 6. Compatibility and migration policy checks
-7. LTS branch support windows and compatibility matrix enforcement
+7. The support policy and its machine-readable matrix
 
 ## CLI Commands
 
@@ -111,15 +111,15 @@ Check required compatibility assets:
 aic release policy --check
 ```
 
-### LTS policy and compatibility matrix
+### Support policy
 
-Show LTS policy JSON:
+The [support policy](release/lts-policy.md) says which versions get corrections. Show it as JSON:
 
 ```bash
 aic release lts --json
 ```
 
-Check required LTS docs, matrix entries, and CI gates:
+Check that the matrix has the same branches and promises as the policy, and that the workflows run this check:
 
 ```bash
 aic release lts --check
@@ -226,6 +226,6 @@ aic release lts --check
 - `.github/workflows/ci.yml` runs `make test-e9`, `make security-audit`, and `make repro-check`.
 - `.github/workflows/ci.yml` also runs `Self-Host Bootstrap (${{ matrix.os }})` on Linux and macOS, runs `make selfhost-release-provenance`, and uploads `target/selfhost-bootstrap/report.json`, `performance-report.json`, `performance-trend.json`, parity, stage-matrix artifacts, and `target/selfhost-release/**`.
 - `.github/workflows/release.yml` builds release artifacts and publishes checksums + metadata, with `release policy`, `release lts`, `Release Self-Host Bootstrap (${{ matrix.os }})`, self-host release provenance, and self-host mode Linux/macOS gates.
-- `.github/workflows/security.yml` runs scheduled and on-demand security audit checks, and the LTS policy gate.
+- `.github/workflows/security.yml` runs scheduled and on-demand security audit checks, and the check of the support policy.
 - `docs/release/matrix.md` documents the cross-platform release matrix and verification workflow.
-- `docs/release/lts-policy.md` and `docs/release/compatibility-matrix.json` define branch support windows and SLA compatibility expectations.
+- `docs/release/lts-policy.md` and `docs/release/compatibility-matrix.json` say which versions and systems are supported.

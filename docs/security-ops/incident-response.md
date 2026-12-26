@@ -1,18 +1,15 @@
-# LTS and Incident Response Playbook
+# Support and Incident Response Playbook
 
-This runbook defines LTS lifecycle, patching expectations, and operational incident handling.
+This runbook says what the project supports, how it corrects security problems, and how it handles an incident.
 
-## LTS Lifecycle
+## Supported Versions
 
 Source of truth:
 
 - `docs/release/lts-policy.md`
 - `docs/release/compatibility-matrix.json`
 
-Current channels:
-
-- `main` (`active`, 12 months support window)
-- `release/0.1` (`lts`, 18 months support window)
+Only the newest version on `main` gets corrections. There is no branch with long support before version 1.0.
 
 Policy gate:
 
@@ -20,16 +17,17 @@ Policy gate:
 aic release lts --check
 ```
 
-## Security Patching SLA
+## Security Problems
 
-- critical: patch within 2 days
-- high: patch within 7 days
-- medium: patch within 30 days
+- Reports come as private vulnerability reports of GitHub, as [SECURITY.md](../../SECURITY.md) says. A maintainer finds them in the tab **Security** of the repository, under **Advisories**.
+- A confirmed problem goes before other work. The project promises no number of days.
+- Work on the correction in the private fork of the advisory, so that the problem stays private until the correction is in `main` and in a release.
+- Then publish the advisory, and add the correction to [CHANGELOG.md](../../CHANGELOG.md).
 
 ## Incident Classes
 
 - release integrity incident (checksum/provenance mismatch)
-- policy drift incident (missing compatibility/LTS assets)
+- policy drift incident (missing documents for compatibility or support)
 - sandbox escape or policy bypass incident
 - migration regression incident
 
@@ -37,7 +35,7 @@ aic release lts --check
 
 1. Detect and classify severity.
 2. Capture telemetry and trace ids (`AIC_TRACE_ID`, `AIC_TELEMETRY_PATH`).
-3. Freeze affected release channel and stop artifact promotion.
+3. Publish no release until the problem is clear.
 4. Reproduce with deterministic commands:
    - `aic release security-audit --json`
    - `aic release policy --check --json`

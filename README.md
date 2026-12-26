@@ -66,6 +66,8 @@ Project note: AICore was written mainly using **ChatGPT Codex**, with human revi
 - [Test Suite](#test-suite)
 - [Determinism Guarantees](#determinism-guarantees)
 - [Diagnostics](#diagnostics)
+- [Security, Support and Changes](#security-support-and-changes)
+- [License](#license)
 
 ---
 
@@ -694,7 +696,7 @@ aic diff --semantic <old> <new> # Semantic API/change diff in JSON
 aic contract --json         # Emit CLI contract for tool negotiation
 aic release manifest        # Reproducibility manifest
 aic release sbom            # Generate SBOM
-aic release policy --check  # Enforce release/LTS policy gates
+aic release policy --check  # Check the documents and workflows of a release
 aic run <file> --sandbox <none|ci|strict>  # Sandboxed execution
 aic check <file> --sarif    # SARIF diagnostics export
 ```
@@ -765,7 +767,7 @@ This installs:
 |----------|---------|-------------|
 | **CI** | Push/PR | Quality checks, unit/golden/execution/E7/E8 tests, cross-platform matrix (Linux/macOS/Windows) |
 | **Nightly Fuzz** | Schedule | Lexer/parser/typechecker fuzz stress suite |
-| **Release** | Tags `v*` | Builds release binaries, enforces release + LTS gates, publishes GitHub Release |
+| **Release** | Tags `v*` | Builds release binaries, checks the release and support policies, publishes GitHub Release |
 | **Security** | Push/PR/Schedule | Security audit, threat-model, workflow hardening checks |
 
 ---
@@ -883,6 +885,18 @@ Each diagnostic includes a stable code, severity, message, exact source spans, h
 
 ---
 
+## Security, Support and Changes
+
+- [SECURITY.md](SECURITY.md): how to report a security problem in private
+- [Support policy](docs/release/lts-policy.md): which version gets corrections, and on which systems
+- [CHANGELOG.md](CHANGELOG.md): what is in a release, and which changes break older programs
+
+---
+
 ## License
 
-See [LICENSE](LICENSE) for details.
+AICore has two licenses, and you can choose one of them: the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE) (`MIT OR Apache-2.0`).
+
+**Your programs are yours.** `aic build` puts parts of the C runtime and of the standard library into each program. These parts put no conditions on the program: you can give it away or sell it under each license, without a notice about AICore. [COPYRIGHT.md](COPYRIGHT.md) has the exact text.
+
+A contribution to this repository has the same two licenses.

@@ -471,7 +471,7 @@ fn release_policy_and_security_audit_commands_work() {
     let lts = run_aic(&["release", "lts", "--check", "--json"]);
     assert_eq!(lts.status.code(), Some(0));
     let lts_json: serde_json::Value = serde_json::from_slice(&lts.stdout).expect("lts json");
-    assert_eq!(lts_json["policy"]["version"], "1.0");
+    assert_eq!(lts_json["policy"]["version"], "2.0");
     assert!(lts_json["policy"]["branches"].is_array());
     assert!(lts_json["problems"].is_array());
 
@@ -564,13 +564,26 @@ fn lts_policy_docs_and_workflow_gates_are_wired() {
     let matrix_path = repo_root().join("docs/release/compatibility-matrix.json");
     let matrix_raw = fs::read_to_string(&matrix_path).expect("read compatibility matrix");
     let matrix: serde_json::Value = serde_json::from_str(&matrix_raw).expect("matrix json");
-    assert_eq!(matrix["schema_version"], 1);
-    assert!(matrix["branches"].is_array());
+    assert_eq!(matrix["schema_version"], 2);
+    let names = matrix["branches"].as_array().expect("branches");
+    let names: Vec<_> = names.iter().map(|branch| &branch["name"]).collect();
+    assert_eq!(names, ["main"], "a branch in the matrix has to exist");
 
     let lts_doc = fs::read_to_string(repo_root().join("docs/release/lts-policy.md"))
         .expect("read lts policy doc");
-    assert!(lts_doc.contains("## LTS Support Windows"));
-    assert!(lts_doc.contains("## Security Patch SLA"));
+    assert!(lts_doc.contains("## Supported Versions"));
+    assert!(lts_doc.contains("## Corrections for Security Problems"));
+    // The promises of the first policy, which nobody could keep.
+    for file in [
+        "docs/release/lts-policy.md",
+        "docs/security-ops/incident-response.md",
+        "SECURITY.md",
+    ] {
+        let raw = fs::read_to_string(repo_root().join(file)).expect("read support document");
+        for promise in ["release/0.1", "18 months", "2 days"] {
+            assert!(!raw.contains(promise), "{file} promises `{promise}`");
+        }
+    }
 
     for workflow in [
         ".github/workflows/ci.yml",

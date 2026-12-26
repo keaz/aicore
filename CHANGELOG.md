@@ -1,0 +1,61 @@
+# Change Log
+
+This file has a section for each release. The newest is at the top. Each section names the changes that break older programs, because a version before 1.0 can have them. The [support policy](docs/release/lts-policy.md) says which version gets corrections.
+
+## 0.1.0 (not released yet)
+
+The first release. The version, the date and the list of downloads are added when it is published.
+
+### What it has
+
+- The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
+- A language with types without `null`, traits, pattern matching, contracts, effects and capabilities, and memory that is freed without a garbage collector. The [status matrix](README.md#status) says what works and what is missing.
+- A standard library that `aic` writes to a folder of the user: `aic setup`
+- Packages in folders, with a lock file
+
+### Known limits
+
+- The Windows build is not supported.
+- A program that opens TLS connections needs OpenSSL on the computer that builds it.
+- The compiler needs `clang`.
+- The [list of limits of the memory model](docs/reference/memory.md#limits-that-stay)
+
+### Changes that break older programs
+
+There is no release before this one. "Older" means a program for a compiler that somebody built from `main` before October 2026. `aic check` reports each change of the language with the code in the table. `aic diag apply-fixes` and `aic migrate` correct a part of them.
+
+**Language**
+
+| Change | What to do |
+|---|---|
+| Integer `+`, `-`, `*` and unary `-` panic when the result does not fit. Before, the result was wrong without a message. | Use `wrapping_add`, `checked_add` or `saturating_add` where this is wanted ([integers](docs/reference/integer-arithmetic.md)). |
+| A value with a resource handle or a `drop` method has one owner. A use after a move is `E1277`, also for files, sockets, channels, tasks and locks after the call that ends them. | [Memory](docs/reference/memory.md#ownership-of-resource-handles) |
+| A reference is a parameter or a local name only. It cannot be stored, returned or kept over an `await` (`E1332`). | Return the value, or put it into a `Box`. |
+| A function that changes a `Map` or `Set` of its caller says so with a `RefMut` or `&mut self`, or it is `E1378`. | `aic migrate` |
+| A lost result is an error: `E6008` for a call without another purpose, and `E6009` for a `Result`. | `aic diag apply-fixes` corrects `E6008`. For `E6009` use `?`, `match` or `let _ = ..;`. |
+| `?` needs the same error type, or an `impl IntoError` for the two types. | [Error conversion](docs/reference/core-traits.md#error-conversion) |
+| A type of a function names its effects: `Fn(Int) -> Int` takes no function with effects (`E2016`). | `Fn(Int) -> Int effects { io }`, or an [effect variable](docs/reference/effects.md#effect-variables) |
+| An `extern` function names its effects, also when it has none (`E2010`). | Add `effects { }` or the effects. |
+| The `drop` method of a value counts as a call where the value ends, so its effects belong to that function. | [Effects of `drop` methods](docs/reference/effects.md#effects-of-drop-methods) |
+| An attribute that does nothing is an error (`E1376`). This includes the attributes of the former web framework, such as `get` and `validate`. | [Attributes of a web framework](docs/security-ops/migration.md#attributes-of-a-web-framework) |
+| Private functions, types and fields of another module are out of reach (`E2102`). Only `std` can make handles. | Make them `pub`, or use a function of the module. |
+
+**Standard library**
+
+The [table of the standard library](docs/std-compatibility.md#migration-notes) has all changes, and what to do. These touch most programs:
+
+| Change | What to do |
+|---|---|
+| A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
+| `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
+| A float prints as the shortest text that reads back. | Update files that a test compares. |
+| Arguments of the network, bytes and buffer functions have types with a fixed width, such as `UInt16`. | [Fixed-width migration](docs/fixed-width-primitives-migration.md) |
+
+**Tools**
+
+| Change | What to do |
+|---|---|
+| `aic web-gen` is gone. | See the attributes above. |
+| An installed `aic` uses its own copy of the standard library, and not a `std` folder of the project. | `aic setup` after each update |
+| `aic build` and `aic test` write their files into `.aic/` and `.aic-cache/`, and not next to the source. | Remove old `build.json` and `test_results.json` files. |
+| A line of `aic.toml` that `aic` cannot use is an error (`E2128`), and a name that `aic` does not know is a warning (`E2129`). | The message names the line. |

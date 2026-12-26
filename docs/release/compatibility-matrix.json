@@ -1,35 +1,14 @@
 {
-  "schema_version": 1,
-  "description": "AICore release branch compatibility and support matrix",
+  "schema_version": 2,
+  "description": "What the AICore project supports. docs/release/lts-policy.md explains it, and `aic release lts --check` compares it with the policy in the compiler.",
   "branches": [
     {
       "name": "main",
       "channel": "active",
-      "support_window_months": 12,
-      "security_sla_days": {
-        "critical": 2,
-        "high": 7,
-        "medium": 30
-      },
+      "supported_versions": "newest",
       "targets": [
         "linux-x64",
-        "macos-x64",
-        "windows-x64"
-      ]
-    },
-    {
-      "name": "release/0.1",
-      "channel": "lts",
-      "support_window_months": 18,
-      "security_sla_days": {
-        "critical": 2,
-        "high": 7,
-        "medium": 30
-      },
-      "targets": [
-        "linux-x64",
-        "macos-x64",
-        "windows-x64"
+        "macos-arm64"
       ]
     }
   ],

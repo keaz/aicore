@@ -205,7 +205,8 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 
 ## Docs and Static Validation
 
-- `make docs-check` validates required docs presence and schema JSON shape, compiles every `aic` code block in the repository's Markdown files (`cargo test --locked --test doc_code_blocks_tests`), and checks `docs/grammar.ebnf` against the parser (`cargo test --locked --test grammar_conformance_tests`). Update the grammar in the same change as any parser change.
+- `make docs-check` validates required docs presence and schema JSON shape, compiles every `aic` code block in the repository's Markdown files (`cargo test --locked --test doc_code_blocks_tests`), and checks `docs/grammar.ebnf` against the parser (`cargo test --locked --test grammar_conformance_tests`). Update the grammar in the same change as any parser change. It also checks the links of the first pages, such as `README.md` (`cargo test --locked --test doc_links_tests`): a link to a file needs a file that git tracks, and the part after `#` needs a heading.
+- A change that breaks older programs gets a line in [CHANGELOG.md](../CHANGELOG.md), and one in the table of [std compatibility](std-compatibility.md#migration-notes) when it is a change of `std`.
 - For touched docs, run a marker scan to ensure no unfinished notes remain.
 
 ### Code blocks in docs

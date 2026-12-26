@@ -1102,7 +1102,7 @@ Verifier-focused examples:
   - `docs/compatibility-migration-policy.md`
 - Migration runbook:
   - `docs/security-ops/migration.md`
-- LTS docs:
+- Support policy:
   - `docs/release/lts-policy.md`
   - `docs/release/compatibility-matrix.json`
 - OPS runbooks:
@@ -1122,6 +1122,7 @@ Verifier-focused examples:
 - Policy model:
   - `CompatibilityPolicy` in `src/release_ops.rs`
   - `LtsPolicy` in `src/release_ops.rs`
+  - `check_lts_policy` compares `docs/release/compatibility-matrix.json` with `lts_policy` field by field. A branch or a promise in only one of them fails, so a promise such as a number of days needs a change of the code.
 
 ## Impl Methods as Function Values (#445 parity)
 
@@ -2572,6 +2573,7 @@ uses `if` and `exit 1`.
 
 - Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
 - When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
+- Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
 - Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.
 - Memory: `docs/reference/memory.md` "What is freed today" is the source for what is and is not freed (heap data is not freed until MEM-T2, #470). Update it in the same change as any MEM item.
 - README status: the `## Status` matrix in `README.md` lists each area as Works, Partial, Not yet or Frozen with the open roadmap items. Update the row when a roadmap item lands.

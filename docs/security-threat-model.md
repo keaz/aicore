@@ -56,5 +56,5 @@ Primary assets:
 - Linux-only enforcement for hard runtime limits (`prlimit`) leaves non-Linux profiles non-enforcing.
 - Manual release operations can still bypass policy checks if workflows are not used.
 
-Residual risks are accepted for current stage and should be revisited before a 1.0 public security SLA.
+Residual risks are accepted for the current stage. Look at them again before version 1.0. [SECURITY.md](../SECURITY.md) says how to report a security problem in private.
 

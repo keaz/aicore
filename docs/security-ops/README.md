@@ -10,7 +10,7 @@ This directory is the agent-grade operations manual for release, security, migra
 | OPS-T2 | sandbox policy design and enforcement semantics | `sandbox-operations.md` |
 | OPS-T3 | observability logs/metrics/traces and correlation | `telemetry.md` |
 | OPS-T4 | compatibility migration workflows and rollback planning | `migration.md` |
-| OPS-T5 | LTS support windows, patching SLA, incident response | `incident-response.md` |
+| OPS-T5 | supported versions, private security reports, incident response | `incident-response.md` |
 
 ## Canonical Examples
 

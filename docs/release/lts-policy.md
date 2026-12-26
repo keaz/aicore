@@ -1,54 +1,43 @@
-# LTS Policy and Compatibility Matrix
+# Support Policy
 
-This document defines long-term support expectations for release branches and how they are enforced in CI.
+This page says which versions of AICore get corrections, and on which systems the project tests it. It has only promises that the project keeps today. The rules for changes that break programs are in the [compatibility policy](../compatibility-migration-policy.md).
 
-## Branch Channels
+## Supported Versions
 
-- `main`: active development channel
-- `release/0.1`: LTS maintenance channel
-
-## LTS Support Windows
-
-| Branch | Channel | Support Window |
+| Branch | Channel | Versions that get corrections |
 |---|---|---|
-| `main` | `active` | 12 months rolling |
-| `release/0.1` | `lts` | 18 months from branch cut |
+| `main` | `active` | Only the newest one |
 
-Support windows are encoded in `docs/release/compatibility-matrix.json` and validated by `aic release lts --check`.
+There is no branch with long support, and an older version gets no corrections. A correction is a part of the next version, so an update is the way to get it. A version `0.x` can have changes that break programs. The [change log](../../CHANGELOG.md) names them.
 
-## Security Patch SLA
+Longer support is a decision for version 1.0.
 
-All supported channels follow the same maximum patch response windows:
+## Corrections for Security Problems
 
-- `critical`: 2 days
-- `high`: 7 days
-- `medium`: 30 days
+A security problem is corrected as soon as possible, before other work. The project promises no number of days. [SECURITY.md](../../SECURITY.md) says how to report a problem in private.
 
-The policy gate rejects configurations where:
+## Supported Systems
 
-- `critical` exceeds 7 days
-- `high` exceeds 14 days
+| Target | State |
+|---|---|
+| `linux-x64` | Supported: CI runs all tests on it |
+| `macos-arm64` | Supported: CI runs the tests of programs and the self-host build on it, and the maintainers run all tests before a push |
+| Linux on ARM, macOS on Intel | `aic` can be built from source. The project makes no download for it, and CI does not test it |
+| Windows | Not supported at the moment. The tests do not pass, and a panic runs no `drop` methods there |
 
-## CI Enforcement
+## How CI Checks This Page
 
-Use these commands to validate policy and matrix consistency:
+The policy is also in `src/release_ops.rs` and, for scripts, in `docs/release/compatibility-matrix.json`. This command compares the two files, and it fails when one of them has a branch or a promise that the other does not have:
 
 ```bash
 aic release lts --check
 aic release lts --check --json
 ```
 
-Mandatory workflow gates:
+The workflows `ci.yml`, `release.yml` and `security.yml` in `.github/workflows/` run it.
 
-- `.github/workflows/ci.yml`
-- `.github/workflows/release.yml`
-- `.github/workflows/security.yml`
+## Change This Page
 
-Each workflow must include `release lts --check`.
-
-## Update Process
-
-1. Update branch support/SLA values in this document.
-2. Apply matching updates to `docs/release/compatibility-matrix.json`.
-3. Run `aic release lts --check`.
-4. Run `make ci` before merge.
+1. Change this page and `docs/release/compatibility-matrix.json`.
+2. Change `lts_policy` in `src/release_ops.rs`.
+3. Run `aic release lts --check` and `make test-e9`.

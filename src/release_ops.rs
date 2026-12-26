@@ -13,7 +13,7 @@ pub const REPRO_MANIFEST_VERSION: u32 = 1;
 pub const SBOM_FORMAT: &str = "aicore-sbom-v1";
 pub const PROVENANCE_FORMAT: &str = "aicore-provenance-v1";
 pub const COMPATIBILITY_POLICY_VERSION: &str = "1.0";
-pub const LTS_POLICY_VERSION: &str = "1.0";
+pub const LTS_POLICY_VERSION: &str = "2.0";
 pub const SELFHOST_MODE_FORMAT: &str = "aicore-selfhost-compiler-mode-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,11 +87,14 @@ pub struct LtsPolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LtsBranchPolicy {
     pub name: String,
     pub channel: String,
-    pub support_window_months: u32,
-    pub security_sla_days: BTreeMap<String, u32>,
+    /// The versions that get corrections. Before version 1.0 this is only `newest`.
+    pub supported_versions: String,
+    /// The systems on which the tests of the project pass, as in the names of the archives.
+    pub targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,6 +512,11 @@ pub fn compatibility_policy() -> CompatibilityPolicy {
             "aic release lts --check".to_string(),
         ],
         required_docs: vec![
+            "LICENSE-MIT".to_string(),
+            "LICENSE-APACHE".to_string(),
+            "COPYRIGHT.md".to_string(),
+            "SECURITY.md".to_string(),
+            "CHANGELOG.md".to_string(),
             "docs/spec.md".to_string(),
             "docs/compatibility-migration-policy.md".to_string(),
             "docs/security-ops/migration.md".to_string(),
@@ -555,33 +563,14 @@ pub fn check_compatibility_policy(root: &Path, policy: &CompatibilityPolicy) -> 
 }
 
 pub fn lts_policy() -> LtsPolicy {
-    let main_sla = BTreeMap::from([
-        ("critical".to_string(), 2),
-        ("high".to_string(), 7),
-        ("medium".to_string(), 30),
-    ]);
-    let stable_sla = BTreeMap::from([
-        ("critical".to_string(), 2),
-        ("high".to_string(), 7),
-        ("medium".to_string(), 30),
-    ]);
-
     LtsPolicy {
         version: LTS_POLICY_VERSION.to_string(),
-        branches: vec![
-            LtsBranchPolicy {
-                name: "main".to_string(),
-                channel: "active".to_string(),
-                support_window_months: 12,
-                security_sla_days: main_sla,
-            },
-            LtsBranchPolicy {
-                name: "release/0.1".to_string(),
-                channel: "lts".to_string(),
-                support_window_months: 18,
-                security_sla_days: stable_sla,
-            },
-        ],
+        branches: vec![LtsBranchPolicy {
+            name: "main".to_string(),
+            channel: "active".to_string(),
+            supported_versions: "newest".to_string(),
+            targets: vec!["linux-x64".to_string(), "macos-arm64".to_string()],
+        }],
         compatibility_gates: vec![
             "cargo run --quiet --bin aic -- release policy --check".to_string(),
             "cargo run --quiet --bin aic -- release lts --check".to_string(),
@@ -618,42 +607,14 @@ pub fn check_lts_policy(root: &Path, policy: &LtsPolicy) -> Vec<String> {
         if branch.channel.trim().is_empty() {
             problems.push(format!("lts branch `{}` has empty channel", branch.name));
         }
-        if branch.support_window_months == 0 {
+        if branch.supported_versions.trim().is_empty() {
             problems.push(format!(
-                "lts branch `{}` has zero support_window_months",
+                "lts branch `{}` names no supported versions",
                 branch.name
             ));
         }
-
-        let critical = branch
-            .security_sla_days
-            .get("critical")
-            .copied()
-            .unwrap_or(0);
-        let high = branch.security_sla_days.get("high").copied().unwrap_or(0);
-        if critical == 0 {
-            problems.push(format!(
-                "lts branch `{}` missing critical security SLA days",
-                branch.name
-            ));
-        }
-        if high == 0 {
-            problems.push(format!(
-                "lts branch `{}` missing high security SLA days",
-                branch.name
-            ));
-        }
-        if critical > 7 {
-            problems.push(format!(
-                "lts branch `{}` critical security SLA exceeds 7 days ({})",
-                branch.name, critical
-            ));
-        }
-        if high > 14 {
-            problems.push(format!(
-                "lts branch `{}` high security SLA exceeds 14 days ({})",
-                branch.name, high
-            ));
+        if branch.targets.is_empty() {
+            problems.push(format!("lts branch `{}` names no targets", branch.name));
         }
     }
 
@@ -673,38 +634,7 @@ pub fn check_lts_policy(root: &Path, policy: &LtsPolicy) -> Vec<String> {
     if matrix_path.is_file() {
         match fs::read_to_string(&matrix_path) {
             Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
-                Ok(parsed) => {
-                    if parsed
-                        .get("schema_version")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0)
-                        != 1
-                    {
-                        problems.push("compatibility matrix schema_version must be 1".to_string());
-                    }
-                    let names = parsed
-                        .get("branches")
-                        .and_then(|v| v.as_array())
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| {
-                                    item.get("name")
-                                        .and_then(|value| value.as_str())
-                                        .map(|value| value.to_string())
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
-                    for expected in &policy.branches {
-                        if !names.contains(&expected.name) {
-                            problems.push(format!(
-                                "compatibility matrix missing lts branch `{}`",
-                                expected.name
-                            ));
-                        }
-                    }
-                }
+                Ok(matrix) => check_lts_matrix(&matrix, policy, &mut problems),
                 Err(err) => problems.push(format!(
                     "compatibility matrix is invalid JSON ({}): {}",
                     matrix_path.display(),
@@ -737,10 +667,7 @@ pub fn check_lts_policy(root: &Path, policy: &LtsPolicy) -> Vec<String> {
                     ));
                 }
                 if workflow.ends_with("security.yml") && !raw.contains("cron:") {
-                    problems.push(
-                        "security workflow missing scheduled cadence for SLA enforcement"
-                            .to_string(),
-                    );
+                    problems.push("security workflow has no schedule for its checks".to_string());
                 }
             }
             Err(err) => {
@@ -752,6 +679,49 @@ pub fn check_lts_policy(root: &Path, policy: &LtsPolicy) -> Vec<String> {
     problems.sort();
     problems.dedup();
     problems
+}
+
+/// The matrix that people and scripts read has the same branches and promises as the policy.
+fn check_lts_matrix(matrix: &Value, policy: &LtsPolicy, problems: &mut Vec<String>) {
+    if matrix.get("schema_version").and_then(Value::as_u64) != Some(2) {
+        problems.push("compatibility matrix schema_version must be 2".to_string());
+    }
+    let branches = matrix.get("branches").cloned().unwrap_or(Value::Null);
+    let branches = match serde_json::from_value::<Vec<LtsBranchPolicy>>(branches) {
+        Ok(branches) => branches,
+        Err(err) => {
+            problems.push(format!(
+                "compatibility matrix has invalid branches: {}",
+                err
+            ));
+            return;
+        }
+    };
+    for expected in &policy.branches {
+        match branches.iter().find(|branch| branch.name == expected.name) {
+            None => problems.push(format!(
+                "compatibility matrix missing lts branch `{}`",
+                expected.name
+            )),
+            Some(branch) if branch != expected => problems.push(format!(
+                "compatibility matrix has another promise for lts branch `{}` than the policy",
+                expected.name
+            )),
+            Some(_) => {}
+        }
+    }
+    for branch in &branches {
+        if !policy
+            .branches
+            .iter()
+            .any(|expected| expected.name == branch.name)
+        {
+            problems.push(format!(
+                "compatibility matrix names lts branch `{}`, which the policy does not have",
+                branch.name
+            ));
+        }
+    }
 }
 
 pub fn evaluate_selfhost_compiler_mode(
@@ -1817,6 +1787,15 @@ version = "1.0.0"
         fs::create_dir_all(root.join("docs")).expect("docs");
         fs::create_dir_all(root.join("docs/security-ops")).expect("security ops docs");
         fs::create_dir_all(root.join(".github/workflows")).expect("workflows");
+        for file in [
+            "LICENSE-MIT",
+            "LICENSE-APACHE",
+            "COPYRIGHT.md",
+            "SECURITY.md",
+            "CHANGELOG.md",
+        ] {
+            fs::write(root.join(file), "text\n").expect(file);
+        }
         fs::write(root.join("docs/spec.md"), "# spec\n").expect("spec");
         fs::write(
             root.join("docs/compatibility-migration-policy.md"),
@@ -1831,7 +1810,8 @@ version = "1.0.0"
         fs::write(root.join("docs/release/lts-policy.md"), "# lts\n").expect("lts");
         fs::write(
             root.join("docs/release/compatibility-matrix.json"),
-            r#"{"schema_version":1,"branches":[{"name":"main"},{"name":"release/0.1"}]}"#,
+            serde_json::json!({ "schema_version": 2, "branches": lts_policy().branches })
+                .to_string(),
         )
         .expect("compat matrix");
         fs::write(root.join(".github/workflows/ci.yml"), "name: CI\n").expect("ci");
@@ -1849,6 +1829,12 @@ version = "1.0.0"
         let policy = compatibility_policy();
         let problems = check_compatibility_policy(root, &policy);
         assert!(problems.is_empty(), "problems={problems:#?}");
+
+        fs::remove_file(root.join("SECURITY.md")).expect("remove");
+        assert_eq!(
+            check_compatibility_policy(root, &policy),
+            ["missing required doc: SECURITY.md"]
+        );
     }
 
     #[test]
@@ -1859,17 +1845,15 @@ version = "1.0.0"
         fs::create_dir_all(root.join("docs/release")).expect("release docs");
         fs::create_dir_all(root.join(".github/workflows")).expect("workflows");
         fs::write(root.join("docs/release/lts-policy.md"), "# lts\n").expect("lts");
-        fs::write(
-            root.join("docs/release/compatibility-matrix.json"),
-            r#"{
-  "schema_version": 1,
-  "branches": [
-    { "name": "main", "channel": "active" },
-    { "name": "release/0.1", "channel": "lts" }
-  ]
-}"#,
-        )
-        .expect("compat matrix");
+        let matrix = |branches: serde_json::Value| {
+            fs::write(
+                root.join("docs/release/compatibility-matrix.json"),
+                serde_json::json!({ "schema_version": 2, "branches": branches }).to_string(),
+            )
+            .expect("compat matrix");
+        };
+        let branches = serde_json::json!(lts_policy().branches);
+        matrix(branches.clone());
 
         let gate = "cargo run --quiet --bin aic -- release lts --check";
         fs::write(
@@ -1891,6 +1875,43 @@ version = "1.0.0"
         let policy = lts_policy();
         let problems = check_lts_policy(root, &policy);
         assert!(problems.is_empty(), "problems={problems:#?}");
+
+        // A branch that the policy does not have.
+        let mut more = branches.clone();
+        let mut old = branches[0].clone();
+        old["name"] = "release/0.1".into();
+        more.as_array_mut().expect("branches").push(old);
+        matrix(more);
+        assert_eq!(
+            check_lts_policy(root, &policy),
+            ["compatibility matrix names lts branch `release/0.1`, which the policy does not have"]
+        );
+
+        // Another promise for the same branch.
+        let mut other = branches.clone();
+        other[0]["supported_versions"] = "all".into();
+        matrix(other);
+        assert_eq!(
+            check_lts_policy(root, &policy),
+            ["compatibility matrix has another promise for lts branch `main` than the policy"]
+        );
+
+        // A promise that the policy does not know, such as a number of days.
+        let mut days = branches.clone();
+        days[0]["security_sla_days"] = serde_json::json!({ "critical": 2 });
+        matrix(days);
+        let problems = check_lts_policy(root, &policy);
+        assert_eq!(problems.len(), 1, "problems={problems:#?}");
+        assert!(
+            problems[0].contains("unknown field `security_sla_days`"),
+            "problems={problems:#?}"
+        );
+
+        matrix(serde_json::json!([]));
+        assert_eq!(
+            check_lts_policy(root, &policy),
+            ["compatibility matrix missing lts branch `main`"]
+        );
     }
 
     #[test]
