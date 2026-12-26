@@ -91,6 +91,7 @@ mod generator_traits;
 mod memory_counts;
 mod objects;
 mod panic_place;
+mod parts;
 mod reach;
 mod type_names;
 mod unwind;
@@ -2733,7 +2734,6 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     fs::create_dir_all(work_dir)?;
     ensure_parent_dir(output_path)?;
 
-    let ll_path = work_dir.join("main.ll");
     let runtime_path = work_dir.join("runtime.c");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
     let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
@@ -2796,7 +2796,27 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
         Some(user) => openssl_flags(user)?,
         None => RuntimeTlsCompileFlags::without_openssl(),
     };
-    fs::write(&ll_path, &llvm_to_compile)?;
+    // `can_unwind` is false for the systems that have no hidden symbols. A part loses what
+    // an optimizer finds between functions, and has no debug information of its own.
+    let can_be_divided = artifact == ArtifactKind::Exe
+        && can_unwind
+        && options.opt_level == OptimizationLevel::O0
+        && !options.debug_info;
+    let parts = match can_be_divided {
+        true => parts::divide(&llvm_to_compile),
+        false => None,
+    };
+    let modules: Vec<(String, &str)> = match &parts {
+        Some(parts) => {
+            let name = |(number, text): (usize, _)| (format!("part-{number:03}.ll"), text);
+            let texts = parts.iter().map(String::as_str);
+            texts.enumerate().map(name).collect()
+        }
+        None => vec![("main.ll".to_string(), &llvm_to_compile)],
+    };
+    for (file, text) in &modules {
+        fs::write(work_dir.join(file), text)?;
+    }
     if !wasm_target {
         fs::write(&runtime_path, runtime_c_source())?;
     }
@@ -2816,11 +2836,14 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let level_flags = level_flags.chain(options.section_flags().iter().copied());
     general_flags.extend(level_flags.map(str::to_string));
 
-    let mut sources = vec![Source {
-        file: "main.ll",
-        flags: general_flags.clone(),
-        action: "building the object of the program",
-    }];
+    let mut sources: Vec<Source> = modules
+        .iter()
+        .map(|(file, _)| Source {
+            file,
+            flags: general_flags.clone(),
+            action: "building the object of the program",
+        })
+        .collect();
     if has_runtime {
         let mut flags = general_flags.clone();
         flags.extend(tls_flags.cflags.iter().cloned());

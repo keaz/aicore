@@ -309,3 +309,135 @@ fn a_full_cache_loses_its_oldest_entries() {
     let bytes: u64 = project.entries().iter().flat_map(size).sum();
     assert!(bytes <= 1024 * 1024, "{bytes}");
 }
+
+const LARGE_PROGRAM: &str = r#"import std.io;
+import std.vec;
+
+struct Shape {
+    name: String,
+    width: Int,
+    height: Int,
+}
+
+fn area(shape: Shape) -> Int { shape.width * shape.height }
+
+fn last[T](items: Vec[T], other: T) -> T {
+    let found = vec.get(items, vec.vec_len(items) - 1);
+    match found { Some(item) => item, None => other }
+}
+
+fn half(n: Int) -> Int requires n >= 0 { n / 2 }
+
+fn sum(shapes: Vec[Shape], add: Fn(Shape) -> Int) -> Int {
+    let mut total = 0;
+    for shape in shapes { total += add(shape); };
+    total
+}
+
+fn stop(total: Int) -> () effects { io, panic } capabilities { io } {
+    if total > 0 { panic(f"stopped at {total}") } else { () }
+}
+
+fn main() -> Int effects { io, panic } capabilities { io } {
+    let small = Shape { name: "small", width: 2, height: 3 };
+    let large = Shape { name: "large", width: 6, height: 6 };
+    let shapes = [small, large];
+    print_int(sum(shapes, |shape: Shape| -> Int { area(shape) + half(shape.width) - 2 }));
+    println_str(last(shapes, small).name);
+    println_str(last(["a", "b"], "c"));
+    stop(half(20));
+    0
+}
+"#;
+
+/// A program in many parts. Each row changes one thing: the program is the one of a build
+/// without the cache, it does the right thing, and only some parts are new.
+#[test]
+fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
+    let project = Project::new();
+    type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize);
+    let rows: [Row; 9] = [
+        ("the first build", &[], "42\nlarge\nb\n", 100),
+        ("nothing", &[], "42\nlarge\nb\n", 0),
+        (
+            "a comment",
+            &[("struct", "// A comment.\nstruct")],
+            "42\nlarge\nb\n",
+            1,
+        ),
+        (
+            "a function",
+            &[("shape.width * shape.height", "shape.width * 2")],
+            "16\nlarge\nb\n",
+            1,
+        ),
+        ("a text", &[("\"b\"", "\"d\"")], "42\nlarge\nd\n", 1),
+        // It cannot stop the program any more, so the code of its caller changes too.
+        (
+            "a generic function",
+            &[("vec.vec_len(items) - 1", "0")],
+            "42\nsmall\na\n",
+            6,
+        ),
+        (
+            "a contract",
+            &[("requires n >= 0", "requires n >= 3")],
+            "",
+            2,
+        ),
+        // The closure that calls it has a new name, and so another part.
+        (
+            "a new function",
+            &[
+                ("fn half(", "fn third(n: Int) -> Int { n / 3 }\n\nfn half("),
+                ("half(shape.width)", "third(shape.width)"),
+            ],
+            "40\nlarge\nb\n",
+            5,
+        ),
+        (
+            "a new field",
+            &[
+                ("    width: Int,", "    depth: Int,\n    width: Int,"),
+                ("\", width", "\", depth: 7, width"),
+                ("shape.width * shape.height", "shape.width * shape.depth"),
+            ],
+            "56\nlarge\nb\n",
+            20,
+        ),
+    ];
+    for (name, changes, wanted, most) in rows {
+        let mut text = LARGE_PROGRAM.to_string();
+        for (old, new) in changes {
+            assert!(text.contains(old), "{name}: {old}");
+            text = text.replace(old, new);
+        }
+        project.write("main.aic", &text);
+        let before = project.entries();
+        project.build(&[], &[("AIC_BUILD_PARTS", "64")]);
+        let new = project.entries().difference(&before).count();
+        assert!(new <= most, "{name}: {new} new objects");
+        let program = fs::read(project.path("program")).expect("read the program");
+        let run = || {
+            let output = Command::new(project.path("program")).output().expect("run");
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            (
+                text(&output.stdout),
+                text(&output.stderr),
+                output.status.code(),
+            )
+        };
+        let result = run();
+        assert_eq!(result.0, wanted, "{name}: {result:?}");
+
+        project.build(
+            &[],
+            &[("AIC_BUILD_PARTS", "64"), ("AIC_BUILD_CACHE", "off")],
+        );
+        let clean = fs::read(project.path("program")).expect("read the program");
+        assert!(program == clean, "{name}");
+        // The panic names the right line, although no part has it.
+        project.build(&[], &[("AIC_BUILD_PARTS", "1")]);
+        assert_eq!(run(), result, "{name}");
+    }
+}

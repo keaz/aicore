@@ -4,13 +4,13 @@
 //! computer adds to it. There is no list of what a program depends on: the text is made
 //! anew in each build, so a changed source, interface or option is in it.
 
-use std::collections::BTreeSet;
-use std::ffi::OsStr;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
@@ -37,6 +37,9 @@ const VARIABLES_OF_CLANG: [&str; 14] = [
     "ZERO_AR_DATE",
 ];
 
+/// The most calls of `clang` at a time.
+const ENV_BUILD_JOBS: &str = "AIC_BUILD_JOBS";
+
 /// Stands for the folder of the build, which has another name each time.
 pub(super) const FOLDER_OF_BUILD: &str = "aic-build";
 
@@ -50,6 +53,9 @@ pub(super) struct Objects<'a> {
     /// Off after a link failed: the objects of the cache can be the reason.
     reads_cache: bool,
     from_cache: AtomicUsize,
+    /// What the key has for each kind of file and its flags. Asking `clang` takes time, and
+    /// the parts of a program have one answer.
+    surroundings: Mutex<HashMap<(bool, Vec<String>), Arc<OnceLock<Option<Key>>>>>,
 }
 
 /// One call of `clang`.
@@ -74,6 +80,7 @@ impl<'a> Objects<'a> {
             cache: cache.filter(|_| is_known),
             reads_cache: true,
             from_cache: AtomicUsize::new(0),
+            surroundings: Mutex::default(),
         }
     }
 
@@ -97,8 +104,10 @@ impl<'a> Objects<'a> {
             }
             made
         };
+        let limit = std::env::var(ENV_BUILD_JOBS).ok();
+        let limit = limit.and_then(|limit| limit.trim().parse().ok());
         let processors = std::thread::available_parallelism().map_or(1, usize::from);
-        let threads = processors.min(sources.len());
+        let threads = limit.unwrap_or(processors).min(sources.len());
         let made: anyhow::Result<Vec<PathBuf>> = std::thread::scope(|scope| {
             let threads: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
             let mut made = work();
@@ -131,7 +140,7 @@ impl<'a> Objects<'a> {
     fn object(&self, source: &Source) -> anyhow::Result<PathBuf> {
         let object = self.path_of(source);
         let cached = self.cache.and_then(|cache| {
-            let key = self.key(source, &object)?;
+            let key = self.key(source)?;
             Some((cache, key))
         });
         if let Some((cache, key)) = cached.as_ref().filter(|_| self.reads_cache) {
@@ -161,15 +170,18 @@ impl<'a> Objects<'a> {
     }
 
     /// Nothing when some part of it is not known.
-    fn key(&self, source: &Source, object: &Path) -> Option<String> {
-        let input = self.folder.join(source.file);
-        let mut plan = self.command(source);
-        plan.arg("-###").arg("-c").arg(&input).arg("-o").arg(object);
-        let plan = plan.output().ok().filter(|run| run.status.success())?;
-        let compiler = program_in(&plan.stderr)?;
+    fn key(&self, source: &Source) -> Option<String> {
+        let is_c = source.file.ends_with(".c");
+        let surroundings = {
+            let mut known = self.surroundings.lock().ok()?;
+            let of_flags = known.entry((is_c, source.flags.clone())).or_default();
+            Arc::clone(of_flags)
+        };
+        let surroundings = surroundings.get_or_init(|| self.surroundings_of(source));
+        let mut key = surroundings.clone()?;
 
-        let is_c = input.extension() == Some(OsStr::new("c"));
-        let text = match is_c {
+        let input = self.folder.join(source.file);
+        key.add(match is_c {
             false => fs::read(&input).ok()?,
             true => {
                 // The headers are in this text.
@@ -177,18 +189,31 @@ impl<'a> Objects<'a> {
                 let run = run.arg("-E").arg(&input).output().ok()?;
                 self.without_folder(&run.status.success().then_some(run.stdout)?)
             }
-        };
+        });
+        Some(key.finish())
+    }
+
+    /// The start of the key: everything but the text.
+    fn surroundings_of(&self, source: &Source) -> Option<Key> {
+        let input = self.folder.join(source.file);
+        let mut plan = self.command(source);
+        plan.arg("-###").arg("-c").arg(&input);
+        plan.arg("-o").arg(self.path_of(source));
+        let plan = plan.output().ok().filter(|run| run.status.success())?;
+        let compiler = program_in(&plan.stderr)?;
+        // The name of the file is the only thing in which the parts of a program differ here.
+        let name = input.file_stem()?.as_encoded_bytes();
+        let plan = replace(&self.without_folder(&plan.stderr), name, b"input");
 
         let mut key = Key::default();
         key.add(env!("CARGO_PKG_VERSION"));
-        key.add(self.without_folder(&plan.stderr));
+        key.add(plan);
         key.add(identity_of(&compiler)?);
         for name in VARIABLES_OF_CLANG {
             let value = std::env::var_os(name);
             key.add(format!("{name}={value:?}"));
         }
-        key.add(text);
-        Some(key.finish())
+        Some(key)
     }
 
     fn without_folder(&self, text: &[u8]) -> Vec<u8> {
@@ -200,7 +225,7 @@ impl<'a> Objects<'a> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Key(Sha256);
 
 impl Key {

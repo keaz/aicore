@@ -10,6 +10,25 @@ This document describes the current native backend contract implemented by the R
 4. `clang` compiles the LLVM IR and the C runtime to objects, or [the build cache](cli-contract.md#the-build-cache) has them.
 5. `clang` links the objects, or `ar` makes the library.
 
+### Names of types
+
+The text of an LLVM type with more than 64 characters is there once, with a name such as `%type.95f8427f98116f16`. The name is a checksum of the text, so equal types have one name in each build. `src/codegen/type_names.rs` makes these names. `llvm_type` gives the name, and `type_names::text_of` gives the type behind it.
+
+### Large programs in parts
+
+A debug program with more than 1 MB of LLVM IR is divided into parts, and `clang` compiles each one by itself. So a change of one function needs the work for one part, and [the build cache](cli-contract.md#the-build-cache) has the others. `src/codegen/parts.rs` does this with the finished text, as the last step before `clang`. The code of a smaller program never gets there.
+
+- A function goes to a part by a checksum of its name. The number of parts is a power of two, about one for each 500 KB, and one more.
+- The numbers of values and labels start again in each function.
+- A helper function or a constant with a number in its name gets a checksum of its content instead: `aic_mem_release_17` becomes `aic_mem_release_c92478b0bc3518e4`. The number of a symbol, as in `aic_find__s3024`, becomes a checksum of the types of the function. A stack trace of such a program shows these names. All other names stay as they are.
+- The lines that a panic names are not in the parts. The code has the distance to the first line of its function, and the last part has all first lines. So a comment at the top of a file changes only this small part.
+- A function that another part calls has hidden visibility. The linker makes it local, so the program shows no more names than a program in one part.
+- Texts, and functions with `alwaysinline`, are in each part that uses them.
+
+A text with something that `parts.rs` does not know, such as metadata, stays in one part. The program is right then, and its build is slower. These programs always have one part: `--release` and `-O1` to `-O3`, `--debug-info`, objects, libraries and WebAssembly.
+
+`AIC_BUILD_PARTS=<number>` gives every debug program this number of parts, and `1` turns the division off. It is for tests: `make cached-builds` compares small programs in parts with whole ones.
+
 ## Toolchain Strategy (E5-T1)
 
 - Backend uses the system `clang` executable.
