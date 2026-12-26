@@ -1414,9 +1414,9 @@ fn verdicts_of_the_solver_about_loops_agree_with_real_runs() {
 }
 
 /// The walk reads a function with one expression inside of its caller. A `return` in it is
-/// a way back to the caller too.
+/// a way back to the caller too, and a `RefMut` in it can change a name of it.
 #[test]
-fn a_return_in_a_small_function_is_a_way_out_of_it() {
+fn a_small_function_in_its_caller_does_what_it_does_alone() {
     let cases = [
         ("if n > 0 { return 5 } else { 0 }", "n <= 0"),
         ("if n > 0 { return 5; }; 0", "n <= 0"),
@@ -1428,8 +1428,17 @@ fn a_return_in_a_small_function_is_a_way_out_of_it() {
         ),
         ("if n > 0 { return small0(n) } else { 0 }", "x == 0"),
         ("loop { if n > 0 { return 5; }; break 0; }", "x == 0"),
+        ("let mut a = n; set(&mut a); a", "x == n"),
+        ("let mut a = One { v: n }; set(&mut a.v); a.v", "x == n"),
+        (
+            "let mut a = n; set(&mut a); a = 5; set(&mut a); a",
+            "x == 5",
+        ),
+        ("let mut a = n; if n > 0 { set(&mut a); }; a", "x == n"),
     ];
-    let mut source = "import std.io;\nimport std.panic;\n".to_string();
+    let mut source = "import std.io;\nimport std.panic;\nstruct One { v: Int }\n\
+                      fn set(place: RefMut[Int]) -> () { *place = 100; }\n"
+        .to_string();
     let mut calls = String::new();
     for (index, (body, invariant)) in cases.iter().enumerate() {
         writeln!(
