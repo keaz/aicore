@@ -6248,10 +6248,6 @@ fn unit_concurrency_docs_include_fixed_width_capacity_and_index_wrappers() {
         "concurrency runtime docs must include fixed-width generic channel wrapper"
     );
     assert!(
-        runtime_doc.contains("fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"),
-        "concurrency runtime docs must include fixed-width int-channel wrapper"
-    );
-    assert!(
         runtime_doc.contains("fn select_any_u32[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(ConcurrencyIndexU32, T), ChannelError] effects { concurrency, env }"),
         "concurrency runtime docs must include fixed-width select-any wrapper"
     );
@@ -7219,8 +7215,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert!(source.contains("fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectResult[A, B]"));
     assert!(source.contains("fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T), ChannelError] effects { concurrency, env }"));
     assert!(source.contains("fn select_any_u32[T]("));
-    assert!(source.contains("struct IntChannelSelectionU32 {"));
-    assert!(source.contains("struct IntTaskSelectionU32 {"));
     assert!(source.contains("turn = (waiting + 1) % count"));
     assert!(source.contains("struct Scope {"));
     assert!(source.contains("struct Arc[T] {"));
@@ -7338,13 +7332,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     assert_delegate_call(
         &source,
         "std/concurrent.aic",
-        "spawn_task",
-        "aic_conc_spawn_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
         "join_task",
         "aic_conc_join_intrinsic",
         1,
@@ -7377,53 +7364,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         "std/concurrent.aic",
         "cancel_value_task",
         "aic_conc_cancel_value_intrinsic",
-        1,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "spawn_group",
-        "aic_conc_spawn_group_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "select_first",
-        "aic_conc_select_first_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "channel_int",
-        "aic_conc_channel_int_intrinsic",
-        1,
-    );
-    assert!(source.contains("fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"));
-    assert!(source.contains("fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"));
-    assert!(source.contains("fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"));
-    assert!(source.contains("fn select_recv_int_u32("));
-    assert!(source.contains("fn select_first_u32("));
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "send_int",
-        "aic_conc_send_int_intrinsic",
-        3,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "recv_int",
-        "aic_conc_recv_int_intrinsic",
-        2,
-    );
-    assert_delegate_call(
-        &source,
-        "std/concurrent.aic",
-        "close_channel",
-        "aic_conc_close_channel_intrinsic",
         1,
     );
     assert!(source.contains("aic_conc_atomic_int_intrinsic"));
@@ -7483,7 +7423,6 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
     );
 
     for (name, arity) in [
-        ("aic_conc_spawn_intrinsic", 2usize),
         ("aic_conc_join_intrinsic", 1usize),
         ("aic_conc_join_timeout_intrinsic", 2usize),
         ("aic_conc_cancel_intrinsic", 1usize),
@@ -7495,10 +7434,7 @@ fn unit_std_concurrency_public_apis_delegate_to_runtime_intrinsics() {
         ("aic_conc_scope_join_all_intrinsic", 1usize),
         ("aic_conc_scope_cancel_intrinsic", 1usize),
         ("aic_conc_scope_close_intrinsic", 1usize),
-        ("aic_conc_spawn_group_intrinsic", 2usize),
-        ("aic_conc_select_first_intrinsic", 2usize),
         ("aic_conc_channel_int_intrinsic", 1usize),
-        ("aic_conc_channel_int_buffered_intrinsic", 1usize),
         ("aic_conc_send_int_intrinsic", 3usize),
         ("aic_conc_try_send_int_intrinsic", 2usize),
         ("aic_conc_recv_int_intrinsic", 2usize),
@@ -7880,15 +7816,14 @@ fn tasks(first: Task[Int], second: Task[Int], third: Task[Int]) -> () effects { 
     let _timeout_task = timeout_task(first, 1);
     let _cancel_task = cancel_task(second);
     let _cancel_value_task = cancel_value_task::[Int](third);
-    let _first = select_first(vec.vec_of(first), 1);
     let _join_task = join_task(first);
 }
 
 fn channels() -> Result[Int, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    let ch = channel_int(2)?;
-    let _send = send_int(ch, 1, 1);
-    let _recv = recv_int(ch, 1);
-    let _close_chan = close_channel(ch);
+    let ch = try_buffered_channel::[Int](2)?;
+    let _send = send(ch.0, 1);
+    let _recv = recv_timeout(ch.1, 1);
+    let _close_chan = close_sender(ch.0);
     let m = mutex_int(0)?;
     let _lock = lock_int(m, 1);
     let _unlock = unlock_int(m, 1);
@@ -7966,8 +7901,7 @@ fn main() -> Int effects { io, fs, net, time, rand, env, proc, concurrency } cap
     let _r = random_int();
     let _rr = random_range(1, 5);
     let _rb = random_bool();
-    let _spawn_task = spawn_task(21, 1);
-    let _group = spawn_group(vec.vec_of(21), 1);
+    let _spawn_task = try_spawn(|| -> Int { 21 });
     let _gm = new_mutex(vec.vec_of(1));
     let _glock = lock(_gm);
     let _grw = new_rwlock(vec.vec_of(1));
@@ -8247,7 +8181,7 @@ fn unit_std_concurrency_effect_is_enforced() {
 import std.concurrent;
 
 fn main() -> Int {
-    let _task = spawn_task(1, 1);
+    let _task = try_spawn(|| -> Int { 1 });
     0
 }
 "#,
@@ -8507,9 +8441,7 @@ fn unit_deprecated_std_concurrency_apis_emit_migration_hints() {
 import std.concurrent;
 
 fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let Ok(ch) = channel_int(1) else { return 1; };
-    let _sent = send_int(ch, 7, 1000);
-    let _recv = recv_int(ch, 1000);
+    let ch: (Sender[Int], Receiver[Int]) = channel();
     let Ok(m) = mutex_int(1) else { return 1; };
     let v = lock_int(m, 1000);
     let _released = match v {
@@ -8535,21 +8467,13 @@ fn main() -> Int effects { concurrency } capabilities { concurrency } {
         .filter(|d| d.code == "E6001" && matches!(d.severity, Severity::Warning))
         .collect::<Vec<_>>();
     assert!(
-        warnings.len() >= 6,
-        "expected deprecation warnings for channel_int/send_int/recv_int/mutex_int/lock_int/unlock_int, got {warnings:#?}"
+        warnings.len() >= 4,
+        "expected deprecation warnings for channel/mutex_int/lock_int/unlock_int, got {warnings:#?}"
     );
     assert!(warnings.iter().any(|d| d
         .help
         .iter()
-        .any(|h| h.contains("std.concurrent.try_channel[Int]"))));
-    assert!(warnings.iter().any(|d| d
-        .help
-        .iter()
-        .any(|h| h.contains("std.concurrent.send[Int]"))));
-    assert!(warnings.iter().any(|d| d
-        .help
-        .iter()
-        .any(|h| h.contains("std.concurrent.recv[Int]"))));
+        .any(|h| h.contains("std.concurrent.try_channel"))));
     assert!(warnings.iter().any(|d| d
         .help
         .iter()

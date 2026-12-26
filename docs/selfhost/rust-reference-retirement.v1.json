@@ -231,6 +231,7 @@
         "src/typecheck/quantifiers.rs",
         "src/typecheck/references.rs",
         "src/typecheck/refinements.rs",
+        "src/typecheck/removed_items.rs",
         "src/typecheck/states.rs",
         "src/typecheck/std_fields.rs",
         "src/typecheck/struct_values.rs",

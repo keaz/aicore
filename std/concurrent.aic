@@ -119,33 +119,6 @@ struct Receiver[T] {
     pub(crate) handle: Int,
 }
 
-/// `IntChannel` is a `struct` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Use `IntChannel` through `std.concurrent` APIs.
-/// ```
-struct IntChannel {
-    pub(crate) handle: Int,
-}
-
-/// `IntChannelSelection` is a `struct` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Use `IntChannelSelection` through `std.concurrent` APIs.
-/// ```
-struct IntChannelSelection {
-    channel_index: Int,
-    value: Int,
-}
-
-/// `IntChannelSelectionU32` is a `struct` in `std.concurrent`.
-struct IntChannelSelectionU32 {
-    channel_index: ConcurrencyIndexU32,
-    value: Int,
-}
-
 /// `IntMutex` is a `struct` in `std.concurrent`.
 ///
 /// ## Example
@@ -257,20 +230,10 @@ struct IntRwLock {
     pub(crate) handle: Int,
 }
 
-/// `IntTaskSelection` is a `struct` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Use `IntTaskSelection` through `std.concurrent` APIs.
-/// ```
-struct IntTaskSelection {
-    task_index: Int,
-    value: Int,
-}
-
-/// `IntTaskSelectionU32` is a `struct` in `std.concurrent`.
-struct IntTaskSelectionU32 {
-    task_index: ConcurrencyIndexU32,
+/// The message that `aic_conc_select_recv_int_intrinsic` took, and its channel: 0 is the
+/// first one and 1 the second one.
+pub(crate) struct ChannelSelection {
+    channel_index: Int,
     value: Int,
 }
 
@@ -291,19 +254,6 @@ enum SelectResult[A, B] {
     Closed,
 }
 
-/// `aic_conc_spawn_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_spawn_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_spawn_intrinsic(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency };
 /// `aic_conc_join_intrinsic` in `std.concurrent`.
 ///
 /// ## Example
@@ -473,140 +423,48 @@ intrinsic fn aic_conc_scope_cancel_intrinsic(scope: Scope) -> Result[Bool, Concu
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 intrinsic fn aic_conc_scope_close_intrinsic(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency };
-/// `aic_conc_spawn_group_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_spawn_group_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// Makes a channel for `capacity` messages and returns its id. It has one `Sender` and one
+/// `Receiver`, which the caller makes with `aic_conc_own_handle_intrinsic`. A message is
+/// the id of a value in the table of `aic_conc_payload_store_value_intrinsic`.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_spawn_group_intrinsic(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency };
-/// `aic_conc_select_first_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_select_first_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `InvalidInput` for a capacity that is not from 1 to 1,048,576, and `Io` when there are
+/// too many channels.
+intrinsic fn aic_conc_channel_int_intrinsic(capacity: Int) -> Result[Int, ConcurrencyError] effects { concurrency };
+/// Puts a message into the channel with the id `channel`, and waits for room.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_select_first_intrinsic(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency };
-/// `aic_conc_channel_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_channel_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `Closed`, or `Timeout` when there was no room in time.
+intrinsic fn aic_conc_send_int_intrinsic(channel: Int, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
+/// Puts a message into the channel with the id `channel` and does not wait.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_channel_int_intrinsic(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency };
-/// `aic_conc_channel_int_buffered_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_channel_int_buffered_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `Closed`, or `Full`.
+intrinsic fn aic_conc_try_send_int_intrinsic(channel: Int, value: Int) -> Result[Bool, ChannelError] effects { concurrency };
+/// Takes the next message out of the channel with the id `channel`, and waits for one.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_channel_int_buffered_intrinsic(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency };
-/// `aic_conc_send_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_send_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `Closed` when the channel is closed and empty, or `Timeout` when none came in time.
+intrinsic fn aic_conc_recv_int_intrinsic(channel: Int, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency };
+/// Takes the next message out of the channel with the id `channel` and does not wait.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_send_int_intrinsic(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
-/// `aic_conc_try_send_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_try_send_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `Closed` when the channel is closed and empty, or `Empty`.
+intrinsic fn aic_conc_try_recv_int_intrinsic(channel: Int) -> Result[Int, ChannelError] effects { concurrency };
+/// Takes the next message out of one of two channels, and waits for one.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_try_send_int_intrinsic(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency };
-/// `aic_conc_recv_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_recv_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
+/// `Closed` when both channels are closed and empty, or `Timeout` when none came in time.
+intrinsic fn aic_conc_select_recv_int_intrinsic(first: Int, second: Int, timeout_ms: Int) -> Result[ChannelSelection, ChannelError] effects { concurrency };
+/// Closes the channel with the id `channel` for each of its senders and receivers. The
+/// receivers still get the messages that are in it.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_recv_int_intrinsic(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency };
-/// `aic_conc_try_recv_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_try_recv_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_try_recv_int_intrinsic(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency };
+/// `NotFound` for an id that no channel has.
+intrinsic fn aic_conc_close_channel_intrinsic(channel: Int) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// The milliseconds of a clock that nobody sets. A function that waits needs it, and has no
 /// effect `time`, because the result does not depend on the time of day.
 intrinsic fn aic_conc_clock_ms_intrinsic() -> Int effects { concurrency };
-
-/// `aic_conc_select_recv_int_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_select_recv_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_select_recv_int_intrinsic(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency };
-/// `aic_conc_close_channel_intrinsic` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `aic_conc_close_channel_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency };
 /// `aic_conc_own_handle_intrinsic` in `std.concurrent`.
 ///
 /// Returns `handle` as the owner of the resource it names: the value closes the
@@ -626,10 +484,10 @@ intrinsic fn aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, Co
 intrinsic fn aic_conc_own_handle_intrinsic[T](handle: T) -> T;
 /// `aic_conc_detach_intrinsic` in `std.concurrent`.
 ///
-/// Takes a channel, a task, a mutex or a reader-writer lock, also that of a `Pool`, from
-/// its owner and returns its id. From now on the resource counts its owners and closes with the last one.
-/// It starts with one owner, for a channel with one sender and one receiver. The
-/// caller makes them from the id with `aic_conc_own_handle_intrinsic`.
+/// Takes a task, a mutex or a reader-writer lock, also that of a `Pool`, from its owner and
+/// returns its id. From now on the resource counts its owners and closes with the last one.
+/// It starts with one owner, which the caller makes from the id with
+/// `aic_conc_own_handle_intrinsic`.
 ///
 /// ## Example
 /// ```aic
@@ -1868,14 +1726,11 @@ fn buffered_channel[T](capacity: Int) -> (Sender[T], Receiver[T]) effects { conc
 /// ## Errors
 /// Returns `InvalidInput` or `Io` as described above.
 fn try_buffered_channel[T](capacity: Int) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    match aic_conc_channel_int_buffered_intrinsic(capacity) {
-        Ok(ch) => {
-            let id = aic_conc_detach_intrinsic(ch);
-            Ok((
-                aic_conc_own_handle_intrinsic(Sender { handle: id }),
-                aic_conc_own_handle_intrinsic(Receiver { handle: id }),
-            ))
-        },
+    match aic_conc_channel_int_intrinsic(capacity) {
+        Ok(id) => Ok((
+            aic_conc_own_handle_intrinsic(Sender { handle: id }),
+            aic_conc_own_handle_intrinsic(Receiver { handle: id }),
+        )),
         Err(err) => Err(err),
     }
 }
@@ -1918,7 +1773,7 @@ fn buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> (Sender[T], Rece
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    aic_conc_close_channel_intrinsic(IntChannel { handle: tx.handle })
+    aic_conc_close_channel_intrinsic(tx.handle)
 }
 
 /// `close_receiver` in `std.concurrent`.
@@ -1940,13 +1795,13 @@ fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { co
 /// Returns module-defined error variants when the operation fails.
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency } {
     let handle = rx.handle;
-    let closed = aic_conc_close_channel_intrinsic(IntChannel { handle: rx.handle });
+    let closed = aic_conc_close_channel_intrinsic(rx.handle);
     match closed {
         Ok(_) => if true {
             // Drop the payloads still buffered.
             let mut draining = true;
             while draining {
-                match aic_conc_try_recv_int_intrinsic(IntChannel { handle: handle }) {
+                match aic_conc_try_recv_int_intrinsic(handle) {
                     Ok(payload_id) => if true {
                         let _dropped = aic_conc_payload_drop_intrinsic(payload_id);
                         ()
@@ -2043,7 +1898,7 @@ pub(crate) fn send_cleanup_error(payload_id: Int, err: ConcurrencyError) -> Chan
 /// Returns module-defined error variants when the operation fails.
 fn send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency } {
     match store_payload_for_channel(value) {
-        Ok(payload_id) => match aic_conc_send_int_intrinsic(IntChannel { handle: tx.handle }, payload_id, default_blocking_timeout_ms()) {
+        Ok(payload_id) => match aic_conc_send_int_intrinsic(tx.handle, payload_id, default_blocking_timeout_ms()) {
             Ok(_) => Ok(true),
             Err(err) => Err(send_cleanup_error(payload_id, err)),
         },
@@ -2098,7 +1953,7 @@ pub(crate) fn try_send_cleanup_error(payload_id: Int, err: ChannelError) -> Chan
 /// Returns module-defined error variants when the operation fails.
 fn try_send[T](tx: Sender[T], value: T) -> Result[Bool, ChannelError] effects { concurrency } {
     match store_payload_for_channel(value) {
-        Ok(payload_id) => match aic_conc_try_send_int_intrinsic(IntChannel { handle: tx.handle }, payload_id) {
+        Ok(payload_id) => match aic_conc_try_send_int_intrinsic(tx.handle, payload_id) {
             Ok(_) => Ok(true),
             Err(err) => Err(try_send_cleanup_error(payload_id, err)),
         },
@@ -2135,7 +1990,7 @@ fn try_send_bytes(tx: Sender[Bytes], value: Bytes) -> Result[Bool, ChannelError]
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(IntChannel { handle: rx.handle }, default_blocking_timeout_ms()) {
+    match aic_conc_recv_int_intrinsic(rx.handle, default_blocking_timeout_ms()) {
         Ok(payload_id) => take_payload_for_channel(payload_id, rx),
         Err(err) => Err(map_concurrency_to_channel_error(err)),
     }
@@ -2170,7 +2025,7 @@ fn recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { conc
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_try_recv_int_intrinsic(IntChannel { handle: rx.handle }) {
+    match aic_conc_try_recv_int_intrinsic(rx.handle) {
         Ok(payload_id) => take_payload_for_channel(payload_id, rx),
         Err(err) => Err(err),
     }
@@ -2189,7 +2044,7 @@ fn try_recv[T](rx: Receiver[T]) -> Result[T, ChannelError] effects { concurrency
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn try_recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match aic_conc_try_recv_int_intrinsic(IntChannel { handle: rx.handle }) {
+    match aic_conc_try_recv_int_intrinsic(rx.handle) {
         Ok(payload_id) => take_payload_bytes(payload_id),
         Err(err) => Err(err),
     }
@@ -2208,7 +2063,7 @@ fn try_recv_bytes(rx: Receiver[Bytes]) -> Result[Bytes, ChannelError] effects { 
 /// ## Errors
 /// Returns module-defined error variants when the operation fails.
 fn recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(IntChannel { handle: rx.handle }, timeout_ms) {
+    match aic_conc_recv_int_intrinsic(rx.handle, timeout_ms) {
         Ok(payload_id) => take_payload_for_channel(payload_id, rx),
         Err(err) => Err(map_concurrency_to_channel_error(err)),
     }
@@ -2230,7 +2085,7 @@ fn recv_bytes_timeout(
     rx: Receiver[Bytes],
     timeout_ms: Int,
 ) -> Result[Bytes, ChannelError] effects { concurrency } {
-    match aic_conc_recv_int_intrinsic(IntChannel { handle: rx.handle }, timeout_ms) {
+    match aic_conc_recv_int_intrinsic(rx.handle, timeout_ms) {
         Ok(payload_id) => take_payload_bytes(payload_id),
         Err(err) => Err(map_concurrency_to_channel_error(err)),
     }
@@ -2526,22 +2381,6 @@ fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { conc
     aic_conc_scope_join_all_intrinsic(scope)
 }
 
-/// `spawn_task` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `spawn_task` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    aic_conc_spawn_intrinsic(value, delay_ms)
-}
-
 /// `join_task` in `std.concurrent`.
 ///
 /// Waits for the end of the task and returns its result. One join gets it. The call
@@ -2616,225 +2455,6 @@ fn cancel_value_task[T](task: Task[T]) -> Result[Bool, ConcurrencyError] effects
     aic_conc_cancel_value_intrinsic(task)
 }
 
-/// `spawn_group` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `spawn_group` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    aic_conc_spawn_group_intrinsic(values, delay_ms)
-}
-
-/// `select_first` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `select_first` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn select_first(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency } {
-    aic_conc_select_first_intrinsic(tasks, timeout_ms)
-}
-
-/// `select_first_u32` in `std.concurrent`.
-fn select_first_u32(
-    tasks: Vec[Task[Int]],
-    timeout_ms: Int,
-) -> Result[IntTaskSelectionU32, ConcurrencyError] effects { concurrency } {
-    match select_first(tasks, timeout_ms) {
-        Err(err) => Err(err),
-        Ok(selection) => match conc_int_to_u32_result(selection.task_index) {
-            Ok(index) => Ok(IntTaskSelectionU32 {
-                task_index: index,
-                value: selection.value,
-            }),
-            Err(err) => Err(err),
-        },
-    }
-}
-
-/// `channel_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `channel_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    aic_conc_channel_int_intrinsic(capacity)
-}
-
-/// `channel_int_u32` in `std.concurrent`.
-fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    match conc_u32_to_int_result(capacity) {
-        Ok(capacity_int) => aic_conc_channel_int_intrinsic(capacity_int),
-        Err(err) => Err(err),
-    }
-}
-
-/// `buffered_channel_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `buffered_channel_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    aic_conc_channel_int_buffered_intrinsic(capacity)
-}
-
-/// `buffered_channel_int_u32` in `std.concurrent`.
-fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    match conc_u32_to_int_result(capacity) {
-        Ok(capacity_int) => aic_conc_channel_int_buffered_intrinsic(capacity_int),
-        Err(err) => Err(err),
-    }
-}
-
-/// `channel_int_buffered` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `channel_int_buffered` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    aic_conc_channel_int_buffered_intrinsic(capacity)
-}
-
-/// `channel_int_buffered_u32` in `std.concurrent`.
-fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    match conc_u32_to_int_result(capacity) {
-        Ok(capacity_int) => aic_conc_channel_int_buffered_intrinsic(capacity_int),
-        Err(err) => Err(err),
-    }
-}
-
-/// `send_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `send_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    aic_conc_send_int_intrinsic(ch, value, timeout_ms)
-}
-
-/// `try_send_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `try_send_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency } {
-    aic_conc_try_send_int_intrinsic(ch, value)
-}
-
-/// `recv_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `recv_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency } {
-    aic_conc_recv_int_intrinsic(ch, timeout_ms)
-}
-
-/// `try_recv_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `try_recv_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn try_recv_int(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency } {
-    aic_conc_try_recv_int_intrinsic(ch)
-}
-
-/// `select_recv_int` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `select_recv_int` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency } {
-    aic_conc_select_recv_int_intrinsic(ch1, ch2, timeout_ms)
-}
-
-/// `select_recv_int_u32` in `std.concurrent`.
-fn select_recv_int_u32(
-    ch1: IntChannel,
-    ch2: IntChannel,
-    timeout_ms: Int,
-) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency } {
-    match aic_conc_select_recv_int_intrinsic(ch1, ch2, timeout_ms) {
-        Err(err) => Err(err),
-        Ok(selection) => match conc_int_to_u32_result(selection.channel_index) {
-            Ok(index) => Ok(IntChannelSelectionU32 {
-                channel_index: index,
-                value: selection.value,
-            }),
-            Err(err) => Err(map_concurrency_to_channel_error(err)),
-        },
-    }
-}
-
 /// `select2` in `std.concurrent`.
 ///
 /// ## Example
@@ -2849,8 +2469,8 @@ fn select_recv_int_u32(
 /// Returns module-defined error variants when the operation fails.
 fn select2[A, B](rx1: Receiver[A], rx2: Receiver[B], timeout_ms: Int) -> SelectResult[A, B] effects { concurrency } {
     match aic_conc_select_recv_int_intrinsic(
-        IntChannel { handle: rx1.handle },
-        IntChannel { handle: rx2.handle },
+        rx1.handle,
+        rx2.handle,
         timeout_ms,
     ) {
         Ok(selection) => if selection.channel_index == 0 {
@@ -2934,22 +2554,6 @@ fn select_any_u32[T](
             Err(err) => Err(map_concurrency_to_channel_error(err)),
         },
     }
-}
-
-/// `close_channel` in `std.concurrent`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.concurrent` and call `close_channel` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency } {
-    aic_conc_close_channel_intrinsic(ch)
 }
 
 /// `try_arc_new` in `std.concurrent`.

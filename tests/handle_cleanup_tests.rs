@@ -2412,12 +2412,16 @@ fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrenc
         match try_scope_spawn(scope, || -> Int { 1 }) { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) };
         0
     });
-    match spawn_group([3, 4], 1) { Ok(v) => println_str(f"{v[0]} {v[1]}"), Err(e) => println_str(code(e)) };
-    match spawn_group([1, -1, 2], 1) { Ok(_) => println_str("ok"), Err(e) => println_str(code(e)) };
+    // The other tasks of a scope still run when one of them stops with a panic.
+    scoped(|scope: Scope| -> Int {
+        { let one = scope_spawn(scope, || -> Int { 3 }); let _ = scope_spawn(scope, || -> Int { panic("stop") }); println_str(f"{join_value(one).unwrap_or(0)}"); };
+        report(scope_join_all(scope));
+        0
+    });
     0
 }
 "#,
-        "body ends; run a; close a; scope 5; over; cancelled; ok; cancelled; 6 8; panic",
+        "body ends; run a; close a; scope 5; over; cancelled; ok; cancelled; 3; panic",
     );
 }
 

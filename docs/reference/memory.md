@@ -42,7 +42,6 @@ String literals and other constants are static data. They are not counted and ne
 - `TlsStream`: `aic_rt_tls_close`
 - `ProcHandle`: `aic_rt_proc_close`, which lets the process run on
 - `ByteBuffer`: `aic_rt_buffer_close`
-- `IntChannel`: `aic_rt_conc_close_channel`
 - `IntMutex`: `aic_rt_conc_mutex_close`
 - `IntRwLock`: `aic_rt_conc_rwlock_close`
 - `Arc[T]`: `aic_rt_conc_arc_release`

@@ -11,6 +11,7 @@ use super::*;
 use crate::lexer::{Token, TokenKind};
 use crate::span::Span;
 use crate::std_names::{self, Answer, StdFunction};
+use crate::std_policy;
 
 /// The call of a function that is not known.
 pub(super) struct UnknownCall<'c> {
@@ -305,6 +306,9 @@ impl Checker<'_> {
             self.diagnostics.push(error.with_help(reason));
             return;
         }
+        let Err(error) = self.report_removed_item(error, rendered_path) else {
+            return;
+        };
         let error = match self.with_loop_range(error, rendered_path, call.args, call.span) {
             Ok(error) => {
                 self.diagnostics.push(error);
@@ -473,6 +477,10 @@ impl Checker<'_> {
         place: Option<(usize, usize)>,
         call: Option<&UnknownCall<'_>>,
     ) -> Diagnostic {
+        let mut removed = std_policy::removed_items(name).filter(|(of, _)| *of == module);
+        if let Some((_, help)) = removed.next() {
+            return error.with_help(help);
+        }
         let arg = call.and_then(|call| self.known_type(call.args.first(), call));
         let answers = std_names::answers(Some(module), name, arg.as_deref());
         let (chosen, takes) = match call {
@@ -488,7 +496,7 @@ impl Checker<'_> {
         let names = names.into_iter().flatten().map(String::as_str);
         let names = names.filter(|name| !name.starts_with("aic_") && !name.contains("::"));
         let is_usable = |name: &&str| {
-            crate::std_policy::find_deprecated_api(module, name).is_none()
+            std_policy::find_deprecated_api(module, name).is_none()
                 && self
                     .resolution
                     .module_function_infos
@@ -650,6 +658,9 @@ impl Checker<'_> {
                 return;
             }
         }
+        let Err(error) = self.report_removed_item(error, name) else {
+            return;
+        };
         // A value is more often a variable than a function.
         let variables = locals.keys().chain(self.const_types.keys());
         let variables = variables.map(String::as_str).collect::<BTreeSet<_>>();

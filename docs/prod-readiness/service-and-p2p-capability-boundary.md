@@ -25,7 +25,7 @@ Some parts are older than the rule. These issues remove them:
 | `std.url` and its C code (removed; the package [`http`](https://github.com/keaz/aicore-http) reads URLs) | [#559](https://github.com/keaz/aicore/issues/559) |
 | `std.pool`, `std.retry`, `std.secure_errors` (removed; the packages are [`pool`](https://github.com/keaz/aicore-pool) and [`retry`](https://github.com/keaz/aicore-retry)) | [#555](https://github.com/keaz/aicore/issues/555) |
 | `std.config`, `std.log` and their C code (removed; the packages are [`config`](https://github.com/keaz/aicore-config) and [`log`](https://github.com/keaz/aicore-log)) | [#556](https://github.com/keaz/aicore/issues/556) |
-| `std.args`, `std.error_context` (removed), the framed reads of `std.net` and `std.tls`, the old functions for tests in `std.concurrent`, `aic release` | [#559](https://github.com/keaz/aicore/issues/559) |
+| `std.args`, `std.error_context` (removed), the framed reads of `std.net` and `std.tls`, the old functions for tests in `std.concurrent` (removed), `aic release` | [#559](https://github.com/keaz/aicore/issues/559) |
 
 ## Summary
 

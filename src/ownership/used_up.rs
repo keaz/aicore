@@ -26,16 +26,10 @@ fn uses_argument_up(intrinsic: &str) -> bool {
     )
 }
 
-/// The value that an argument stands for: `close_channel(IntChannel { handle: tx.handle })`
+/// The value that an argument stands for: `aic_conc_close_channel_intrinsic(tx.handle)`
 /// is about `tx`.
 fn owner_of_handle(argument: &ir::Expr) -> &ir::Expr {
-    match &argument.kind {
-        ir::ExprKind::StructInit { fields, .. } => match fields.as_slice() {
-            [(_, value, _)] => handle_owner(value).unwrap_or(argument),
-            _ => argument,
-        },
-        _ => argument,
-    }
+    handle_owner(argument).unwrap_or(argument)
 }
 
 impl Analysis<'_> {

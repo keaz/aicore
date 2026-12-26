@@ -3597,8 +3597,7 @@ typedef struct AicConcScopeSlot AicConcScopeSlot;
  * Tasks.
  *
  * Every `Task` value is an owner. A task without owners runs to its end, and then
- * nobody can ask for its result, so its thread releases it. Some code of std keeps
- * only the id of a task (`owned` is 0): then a join ends the task.
+ * nobody can ask for its result, so its thread releases it.
  *
  * Whoever sets `taken` releases the result and joins or detaches the thread: the
  * first thread that waits for the task and sees it finished, the last owner of a
@@ -3608,8 +3607,7 @@ typedef struct AicConcScopeSlot AicConcScopeSlot;
  */
 typedef struct AicConcTaskSlot {
     AicOwnedSlot owned_slot;
-    int owned;
-    int dropped;
+    int dropped;  /* there is no owner any more */
     int finished; /* there is a result */
     int exited;   /* the thread does not run code of the program any more */
     int taken;
@@ -3617,14 +3615,11 @@ typedef struct AicConcTaskSlot {
     int64_t waiting; /* threads that wait for the end of the task */
     atomic_int cancelled;
     int panic;
-    int mode;
     int is_fs_operation;
     AicConcScopeSlot* scope;
     struct AicConcTaskSlot* previous_in_scope;
     struct AicConcTaskSlot* next_in_scope;
-    int64_t input_value;
-    int64_t delay_ms;
-    int64_t result;
+    int64_t result; /* a box */
     AicConcEntryFn entry_fn;
     void* entry_env;
     char thread_name[64];
@@ -3649,13 +3644,12 @@ struct AicConcScopeSlot {
 /*
  * Channels and locks.
  *
- * `IntChannel`, `IntMutex` and `IntRwLock` have one owner, as a file has. The
- * generic types of `std` are made of them (see aic_rt_handle_detach), and any
- * number of values can own one object: `senders` and `receivers` count the
+ * Any number of values can own one object: `senders` and `receivers` count the
  * `Sender` and `Receiver` values of a channel, `owners` the `Mutex` or `RwLock`
  * values of a lock. Generated code calls a `retain` function for each copy
  * and an `end` function when one goes away. The last one to go closes the object
- * and releases what is in it.
+ * and releases what is in it. `IntMutex` and `IntRwLock` have one owner, as a file
+ * has, and the generic locks of `std` are made of them (see aic_rt_handle_detach).
  *
  * A thread that works with an object has entered its slot. The slot is free
  * again when the object is closed, has no owner left, and the last thread has
@@ -3665,7 +3659,6 @@ typedef struct {
     AicSlotHeader header;
     int ready;
     int closed;
-    int counted;
     _Atomic int64_t senders;
     _Atomic int64_t receivers;
     int64_t* values;
@@ -3937,7 +3930,7 @@ static AicConcChannelSlot* aic_rt_conc_channel_enter(int64_t id, int64_t* out_st
 
 int64_t aic_rt_conc_payload_drop(int64_t payload_id, int64_t* out_dropped);
 
-/* The messages in a channel. The numbers in an `IntChannel` need no release. */
+/* The messages in a channel: the ids of values in the table of payloads. */
 typedef struct {
     int64_t* values;
     int64_t cap;
@@ -3947,9 +3940,7 @@ typedef struct {
 
 /* The caller has locked the slot, or no other thread can reach it. */
 static AicConcMessages aic_rt_conc_channel_empty(AicConcChannelSlot* slot) {
-    AicConcMessages messages = {
-        slot->values, slot->cap, slot->head, slot->counted ? slot->len : 0
-    };
+    AicConcMessages messages = {slot->values, slot->cap, slot->head, slot->len};
     slot->values = NULL;
     slot->cap = 0;
     slot->len = 0;
@@ -3979,13 +3970,12 @@ static void aic_rt_conc_messages_drop(AicConcMessages messages) {
 }
 
 /* Unlocks and leaves the slot, and ends the channel once it is closed and nobody
- * can use it: no value owns it, or an `IntChannel` has no number left. The last
- * sender can end it when the last receiver has counted down and has not entered
- * the slot yet, so there can be messages left. */
+ * can use it, because no value owns it. The last sender can end it when the last
+ * receiver has counted down and has not entered the slot yet, so there can be
+ * messages left. */
 static void aic_rt_conc_channel_leave(AicConcChannelSlot* slot) {
-    int is_over = slot->closed &&
-        (slot->counted ? atomic_load(&slot->senders) == 0 && atomic_load(&slot->receivers) == 0
-                       : slot->len == 0);
+    int is_over = slot->closed && atomic_load(&slot->senders) == 0 &&
+        atomic_load(&slot->receivers) == 0;
     pthread_mutex_unlock(&slot->mutex);
     if (is_over) {
         (void)aic_rt_slot_end(slot);
@@ -4330,7 +4320,7 @@ static void aic_rt_conc_task_set_over(AicConcTaskSlot* slot, int64_t error) {
     (void)atomic_fetch_sub(&aic_rt_fs_async_count, slot->is_fs_operation);
     pthread_mutex_lock(&slot->mutex);
     slot->over = 1;
-    int has_owner = slot->owned;
+    int has_owner = !slot->dropped;
     pthread_cond_broadcast(&slot->cond);
     pthread_mutex_unlock(&slot->mutex);
     if (!has_owner) {
@@ -4341,20 +4331,19 @@ static void aic_rt_conc_task_set_over(AicConcTaskSlot* slot, int64_t error) {
 /* Nobody takes the result of the task. This can run a `drop` method, so the task is
  * not locked. A panic there counts as a panic of the task. */
 static void aic_rt_conc_task_release_result(AicConcTaskSlot* slot) {
-    if (slot->mode == 1 &&
-        aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)slot->result)) {
+    if (aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)slot->result)) {
         slot->panic = 1;
     }
     slot->result = 0;
 }
 
-/* `result` is a box for a task that runs a closure. */
+/* `result` is a box. */
 static void aic_rt_conc_task_finish(AicConcTaskSlot* slot, int64_t result, int panic) {
     void* unused = NULL;
     pthread_mutex_lock(&slot->mutex);
     if (aic_rt_conc_task_is_cancelled(slot)) {
         atomic_store(&slot->cancelled, 1);
-        unused = slot->mode == 1 ? (void*)(intptr_t)result : NULL;
+        unused = (void*)(intptr_t)result;
     } else {
         slot->result = result;
         slot->panic = panic;
@@ -4398,33 +4387,21 @@ static void aic_rt_conc_entry_run(void* raw) {
 
 /* A panic ends the task and not the program. */
 static void aic_rt_conc_task_run(AicConcTaskSlot* slot) {
-    if (slot->mode == 1) {
-        AicConcEntry entry = {slot->entry_fn, slot->entry_env, 0};
-        int has_panic = 0;
-        slot->entry_env = NULL;
-        if (aic_rt_conc_task_is_cancelled(slot)) {
-            atomic_store(&slot->cancelled, 1);
-        } else {
-            has_panic = aic_rt_catch(aic_rt_conc_entry_run, &entry);
-        }
-        /* What the closure captured is gone when a join returns. */
-        has_panic |= aic_rt_catch(aic_rt_box_release, entry.entry_env);
-        if (has_panic) {
-            (void)aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)entry.result);
-            entry.result = 0;
-        }
-        aic_rt_conc_task_finish(slot, entry.result, has_panic);
-        return;
+    AicConcEntry entry = {slot->entry_fn, slot->entry_env, 0};
+    int has_panic = 0;
+    slot->entry_env = NULL;
+    if (aic_rt_conc_task_is_cancelled(slot)) {
+        atomic_store(&slot->cancelled, 1);
+    } else {
+        has_panic = aic_rt_catch(aic_rt_conc_entry_run, &entry);
     }
-    int64_t remaining = slot->delay_ms;
-    while (remaining > 0 && !aic_rt_conc_task_is_cancelled(slot)) {
-        int64_t step = remaining > 10 ? 10 : remaining;
-        aic_rt_time_sleep_ms(step);
-        remaining -= step;
+    /* What the closure captured is gone when a join returns. */
+    has_panic |= aic_rt_catch(aic_rt_box_release, entry.entry_env);
+    if (has_panic) {
+        (void)aic_rt_catch(aic_rt_box_release, (void*)(intptr_t)entry.result);
+        entry.result = 0;
     }
-    int64_t doubled = 0;
-    int fails = slot->input_value < 0 || __builtin_mul_overflow(slot->input_value, 2, &doubled);
-    aic_rt_conc_task_finish(slot, fails ? 0 : doubled, fails);
+    aic_rt_conc_task_finish(slot, entry.result, has_panic);
 }
 
 /* The thread has entered the slot of its task. */
@@ -4440,7 +4417,7 @@ static void* aic_rt_conc_task_main(void* raw_slot) {
 }
 
 /* Takes a slot for a task that is not started yet. */
-static AicConcTaskSlot* aic_rt_conc_task_take(int mode) {
+static AicConcTaskSlot* aic_rt_conc_task_take(void) {
     aic_rt_conc_limits_ensure();
     AicConcTaskSlot* slot = NULL;
     if (atomic_fetch_add(&aic_rt_conc_task_count, 1) < aic_rt_conc_task_limit) {
@@ -4458,7 +4435,6 @@ static AicConcTaskSlot* aic_rt_conc_task_take(int mode) {
         return NULL;
     }
     atomic_store(&slot->owned_slot.owners, 1);
-    slot->owned = 1;
     slot->dropped = 0;
     slot->finished = 0;
     slot->exited = 0;
@@ -4467,13 +4443,10 @@ static AicConcTaskSlot* aic_rt_conc_task_take(int mode) {
     slot->waiting = 0;
     atomic_store(&slot->cancelled, 0);
     slot->panic = 0;
-    slot->mode = mode;
     slot->is_fs_operation = 0;
     slot->scope = NULL;
     slot->previous_in_scope = NULL;
     slot->next_in_scope = NULL;
-    slot->input_value = 0;
-    slot->delay_ms = 0;
     slot->result = 0;
     slot->entry_fn = NULL;
     slot->entry_env = NULL;
@@ -4551,33 +4524,6 @@ static int64_t aic_rt_conc_task_start_in(
 }
 
 /* A task that a `Task` owns, or one of which the caller only keeps the id. */
-static int64_t aic_rt_conc_spawn_with_scope(
-    int64_t value,
-    int64_t delay_ms,
-    int64_t scope_id,
-    int owned,
-    int64_t* out_handle
-) {
-    if (out_handle != NULL) {
-        *out_handle = 0;
-    }
-    if (delay_ms < 0) {
-        return 4;
-    }
-    AicConcTaskSlot* slot = aic_rt_conc_task_take(0);
-    if (slot == NULL) {
-        return 7;
-    }
-    slot->owned = owned;
-    slot->input_value = value;
-    slot->delay_ms = delay_ms;
-    return aic_rt_conc_task_start_in(slot, scope_id, out_handle);
-}
-
-int64_t aic_rt_conc_spawn(int64_t value, int64_t delay_ms, int64_t* out_handle) {
-    return aic_rt_conc_spawn_with_scope(value, delay_ms, 0, 1, out_handle);
-}
-
 static int64_t aic_rt_conc_start_thread(
     int64_t entry_fn,
     int64_t entry_env,
@@ -4595,7 +4541,7 @@ static int64_t aic_rt_conc_start_thread(
     if (name_len < 0) {
         return 4;
     }
-    AicConcTaskSlot* slot = aic_rt_conc_task_take(1);
+    AicConcTaskSlot* slot = aic_rt_conc_task_take();
     if (slot == NULL) {
         return 7;
     }
@@ -4679,8 +4625,7 @@ int64_t aic_rt_conc_scope_spawn_fn(int64_t scope_id, int64_t entry_fn, int64_t e
     return aic_rt_conc_spawn_fn_with_scope(entry_fn, entry_env, scope_id, NULL, 0, out_handle);
 }
 
-/* What a join does with the result of the task. A task that runs a closure
- * leaves it in a box; the other tasks leave an `Int`. */
+/* What a join does with the result of the task, which is in a box. */
 typedef enum {
     AIC_CONC_RESULT_INT,
     AIC_CONC_RESULT_BOX,
@@ -4697,15 +4642,9 @@ static void aic_rt_conc_deliver_result(
         return;
     }
     if (use == AIC_CONC_RESULT_INT) {
-        *out_value =
-            slot->mode == 1 ? *(const int64_t*)(intptr_t)slot->result : slot->result;
+        *out_value = *(const int64_t*)(intptr_t)slot->result;
         aic_rt_conc_task_release_result(slot);
         return;
-    }
-    if (slot->mode != 1) {
-        int64_t* boxed = (int64_t*)aic_rt_box_alloc((int64_t)sizeof(int64_t), NULL);
-        *boxed = slot->result;
-        slot->result = (int64_t)(intptr_t)boxed;
     }
     *out_value = slot->result;
 }
@@ -4782,7 +4721,6 @@ int64_t aic_rt_conc_task_end(int64_t handle) {
         return 0;
     }
     pthread_mutex_lock(&slot->mutex);
-    slot->owned = 0;
     slot->dropped = 1;
     int is_over = slot->over;
     int is_unwanted = slot->dropped && slot->exited && !slot->taken && slot->waiting == 0;
@@ -5023,176 +4961,7 @@ int64_t aic_rt_conc_scope_close(int64_t scope_id) {
     return aic_rt_slot_end(scope) ? 0 : 4;
 }
 
-int64_t aic_rt_conc_spawn_group(
-    const unsigned char* values_ptr,
-    int64_t values_len,
-    int64_t values_cap,
-    int64_t delay_ms,
-    int64_t** out_values_ptr,
-    int64_t* out_count
-) {
-    (void)values_cap;
-    if (out_values_ptr != NULL) {
-        *out_values_ptr = NULL;
-    }
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    if (out_values_ptr == NULL || out_count == NULL || values_len < 0 || delay_ms < 0) {
-        return 4;
-    }
-    if (values_len == 0) {
-        return 0;
-    }
-    if (values_ptr == NULL) {
-        return 4;
-    }
-
-    size_t count = (size_t)values_len;
-    if (count > SIZE_MAX / sizeof(int64_t)) {
-        return 4;
-    }
-    const int64_t* values = (const int64_t*)(const void*)values_ptr;
-    int64_t scope_id = 0;
-    int64_t status = aic_rt_conc_scope_new(&scope_id);
-    if (status != 0) {
-        return status;
-    }
-    int64_t* handles = (int64_t*)malloc(count * sizeof(int64_t));
-    int64_t* results = (int64_t*)malloc(count * sizeof(int64_t));
-    size_t started = 0;
-    while (status == 0 && started < count) {
-        status = aic_rt_conc_spawn_with_scope(
-            values[started],
-            delay_ms,
-            scope_id,
-            0,
-            &handles[started]
-        );
-        started += status == 0;
-    }
-    /* The first error cancels the others, and each task that started is joined. */
-    for (size_t i = 0; i < started; ++i) {
-        if (status != 0) {
-            (void)aic_rt_conc_scope_cancel(scope_id);
-        }
-        int64_t joined = aic_rt_conc_join(handles[i], &results[i]);
-        status = status == 0 ? joined : status;
-    }
-    (void)aic_rt_conc_scope_close(scope_id);
-    free(handles);
-    if (status != 0) {
-        free(results);
-        return status;
-    }
-    *out_values_ptr = results;
-    *out_count = (int64_t)count;
-    return 0;
-}
-
-int64_t aic_rt_conc_select_first(
-    const unsigned char* tasks_ptr,
-    int64_t tasks_len,
-    int64_t tasks_cap,
-    int64_t timeout_ms,
-    int64_t* out_selected_index,
-    int64_t* out_value
-) {
-    (void)tasks_cap;
-    if (out_selected_index != NULL) {
-        *out_selected_index = 0;
-    }
-    if (out_value != NULL) {
-        *out_value = 0;
-    }
-    if (tasks_len <= 0 || tasks_ptr == NULL || timeout_ms < 0) {
-        return 4;
-    }
-
-    size_t count = (size_t)tasks_len;
-    if (count > SIZE_MAX / sizeof(int64_t)) {
-        return 4;
-    }
-    const int64_t* task_handles = (const int64_t*)(const void*)tasks_ptr;
-    int64_t* pending = (int64_t*)malloc(count * sizeof(int64_t));
-    for (size_t i = 0; i < count; ++i) {
-        /* A second name of a task has a bit that is not in the id. */
-        pending[i] = task_handles[i] & ~AIC_RT_HANDLE_ALIAS;
-    }
-
-    int64_t started_ms = aic_rt_time_monotonic_ms();
-    if (started_ms < 0) {
-        started_ms = 0;
-    }
-    int64_t winner_rc = 2;
-    int64_t winner_index = 0;
-    int64_t winner_value = 0;
-    int done = 0;
-
-    while (!done) {
-        int any_pending = 0;
-        for (size_t i = 0; i < count; ++i) {
-            int64_t handle = pending[i];
-            if (handle <= 0) {
-                continue;
-            }
-            any_pending = 1;
-            int64_t value = 0;
-            int64_t rc = aic_rt_conc_join_internal(handle, 0, 1, AIC_CONC_RESULT_INT, &value);
-            if (rc == 2) {
-                continue;
-            }
-            pending[i] = 0;
-            winner_rc = rc;
-            winner_index = (int64_t)i;
-            winner_value = value;
-            done = 1;
-            break;
-        }
-        if (done) {
-            break;
-        }
-        if (!any_pending) {
-            winner_rc = 1;
-            break;
-        }
-        if (timeout_ms == 0) {
-            winner_rc = 2;
-            break;
-        }
-        int64_t now_ms = aic_rt_time_monotonic_ms();
-        if (now_ms < 0) {
-            now_ms = started_ms;
-        }
-        if (now_ms - started_ms >= timeout_ms) {
-            winner_rc = 2;
-            break;
-        }
-        aic_rt_time_sleep_ms(1);
-    }
-
-    for (size_t i = 0; i < count; ++i) {
-        if (pending[i] <= 0) {
-            continue;
-        }
-        int64_t cancelled = 0;
-        (void)aic_rt_conc_cancel(pending[i], &cancelled);
-        (void)aic_rt_conc_join_discard(pending[i]);
-    }
-    free(pending);
-
-    if (winner_rc == 0) {
-        if (out_selected_index != NULL) {
-            *out_selected_index = winner_index;
-        }
-        if (out_value != NULL) {
-            *out_value = winner_value;
-        }
-        return 0;
-    }
-    return winner_rc;
-}
-
+/* A channel with one `Sender` and one `Receiver`, which get its id. */
 int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
     aic_rt_conc_limits_ensure();
     if (out_handle != NULL) {
@@ -5215,7 +4984,8 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
         return 7;
     }
     slot->closed = 0;
-    slot->counted = 0;
+    atomic_store(&slot->senders, 1);
+    atomic_store(&slot->receivers, 1);
     slot->values = values;
     slot->cap = capacity;
     slot->len = 0;
@@ -5226,10 +4996,6 @@ int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle) {
         *out_handle = handle;
     }
     return 0;
-}
-
-int64_t aic_rt_conc_channel_int_buffered(int64_t capacity, int64_t* out_handle) {
-    return aic_rt_conc_channel_int(capacity, out_handle);
 }
 
 /* Both need the lock of the slot. */
@@ -5440,18 +5206,6 @@ int64_t aic_rt_conc_close_channel(int64_t handle) {
     }
     aic_rt_conc_channel_set_closed(slot);
     aic_rt_conc_channel_leave(slot);
-    return 0;
-}
-
-/* The owner of an `IntChannel` goes. Nobody reads the numbers in it any more. */
-int64_t aic_rt_conc_channel_end(int64_t handle) {
-    int64_t status = 0;
-    AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
-    if (slot != NULL) {
-        aic_rt_conc_channel_set_closed(slot);
-        slot->len = 0;
-        aic_rt_conc_channel_leave(slot);
-    }
     return 0;
 }
 

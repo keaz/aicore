@@ -73,7 +73,7 @@ AICore uses option (b).
 2. **In `std`, a function has the clause when it takes a path, an address or a command, or makes something from
    nothing.** `fs.read_text(path)`, `net.tcp_connect(addr)`, `proc.run(command)`, `time.now_ms()`, `rand.random_int()`
    and `print_int(x)` have it. A function that works on a value has not: `fs.file_read_line(file)`,
-   `net.tcp_stream_send(stream, data)`, `concurrent.send_int(tx, 1)`.
+   `net.tcp_stream_send(stream, data)`, `concurrent.send(tx, 1)`.
 3. **Methods follow the same rule as functions**, also `drop` and the default bodies of traits.
 4. **An `impl` cannot have a capability that the method of its trait does not have** (`E1108`). A call through a bound or
    a `dyn` value sees only the trait.

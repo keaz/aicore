@@ -5361,29 +5361,19 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
     );
 }
 
-/// The folder of an empty path was the root. A doubled value had an overflow in C. Linux refuses
-/// a thread name of more than 15 bytes, so a long one was lost.
+/// The folder of an empty path was the root. Linux refuses a thread name of more than 15 bytes, so
+/// a long one was lost.
 #[test]
-fn an_empty_path_a_large_task_value_and_a_long_thread_name_work() {
+fn an_empty_path_and_a_long_thread_name_work() {
     let src = r#"
 import std.concurrent;
 import std.fs;
 import std.io;
 import std.path;
 import std.string;
-import std.time;
-
-fn shown(result: Result[Int, ConcurrencyError]) -> String {
-    match result { Ok(value) => f"{value}", Err(Panic) => "panic", Err(_) => "another error" }
-}
-
-fn double(value: Int) -> String effects { concurrency } capabilities { concurrency } {
-    match concurrent.spawn_task(value, 0) { Ok(task) => shown(concurrent.join_task(task)), Err(_) => "no task" }
-}
 
 fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurrency } {
     println_str(f"{path.dirname("")} {path.dirname("/")} {path.dirname("a")} {path.dirname("a/b")}");
-    println_str(f"{double(21)} {double(4611686018427387904)} {double(4611686018427387903)}");
     // Linux shows the name of a thread in a file.
     let name = concurrent.spawn_named("a-name-with-é-and-more", || -> String {
         match fs.read_text("/proc/thread-self/comm") { Ok(text) => string.trim(text), Err(_) => "no file" }
@@ -5399,7 +5389,7 @@ fn main() -> Int effects { io, fs, concurrency } capabilities { io, fs, concurre
     } else {
         "no file"
     };
-    let expected = [". / . a", "42 panic 9223372036854775806", thread];
+    let expected = [". / . a", thread];
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
         expected,
@@ -8083,32 +8073,32 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let Ok(t1) = spawn_task(10, 20) else { return 1; };
-    let Ok(t2) = spawn_task(11, 5) else { return 1; };
-    let Ok(ch) = channel_int(4) else { return 1; };
+    let Ok(t1) = try_spawn(|| -> Int { 10 * 2 }) else { return 1; };
+    let Ok(t2) = try_spawn(|| -> Int { 11 * 2 }) else { return 1; };
+    let Ok(ch) = try_buffered_channel::[Int](4) else { return 1; };
     let Ok(m) = mutex_int(0) else { return 1; };
 
     let r1 = unwrap_int(join_task(t1));
     let r2 = unwrap_int(join_task(t2));
 
-    let sent1 = match send_int(ch, r1, 1000) {
+    let sent1 = match send(ch.0, r1) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let sent2 = match send_int(ch, r2, 1000) {
+    let sent2 = match send(ch.0, r2) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
 
-    let a = unwrap_int(recv_int(ch, 1000));
-    let b = unwrap_int(recv_int(ch, 1000));
+    let a = match recv_timeout(ch.1, 1000) { Ok(value) => value, Err(_) => 0 };
+    let b = match recv_timeout(ch.1, 1000) { Ok(value) => value, Err(_) => 0 };
 
     let base = unwrap_int(lock_int(m, 1000));
     let _release = unlock_int(m, base + a + b);
     let total = unwrap_int(lock_int(m, 1000));
     let _release_final = unlock_int(m, total);
 
-    let closed_ch = match close_channel(ch) {
+    let closed_ch = match close_sender(ch.0) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
@@ -9099,6 +9089,7 @@ fn exec_concurrency_cancellation_timeout_and_panic_are_stable() {
     let src = r#"
 import std.io;
 import std.concurrent;
+import std.time;
 
 fn bool_to_int(v: Bool) -> Int {
     if v { 1 } else { 0 }
@@ -9116,6 +9107,15 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
+fn channel_err_code(err: ChannelError) -> Int {
+    match err {
+        Closed => 6,
+        Full => 8,
+        Empty => 9,
+        Timeout => 2,
+    }
+}
+
 fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
     match v {
         Ok(value) => value,
@@ -9123,8 +9123,8 @@ fn unwrap_int(v: Result[Int, ConcurrencyError]) -> Int {
     }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let Ok(to_cancel) = spawn_task(9, 60000) else { return 1; };
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let Ok(to_cancel) = try_spawn(|| -> Int { sleep_ms(60000); 18 }) else { return 1; };
     let ends = to_cancel;
     let cancelled = match cancel_task(to_cancel) {
         Ok(v) => bool_to_int(v),
@@ -9135,25 +9135,24 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(err) => err_code(err),
     };
 
-    let Ok(panic_task) = spawn_task(-1, 1) else { return 1; };
+    let Ok(panic_task) = try_spawn(|| -> Int { panic("stop") }) else { return 1; };
     let panic_code = match join_task(panic_task) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
-    let Ok(ch) = channel_int(1) else { return 1; };
-    let recv_timeout = match recv_int(ch, 20) {
+    let Ok(ch) = try_buffered_channel::[Int](1) else { return 1; };
+    let late_receive = match recv_timeout(ch.1, 20) {
         Ok(_) => 0,
-        Err(err) => err_code(err),
+        Err(err) => channel_err_code(err),
     };
-    let closed = IntChannel { handle: ch.handle };
-    let close_ch = match close_channel(ch) {
+    let close_ch = match close_sender(ch.0) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let recv_closed = match recv_int(closed, 20) {
+    let recv_closed = match recv_timeout(ch.1, 20) {
         Ok(_) => 0,
-        Err(err) => err_code(err),
+        Err(err) => channel_err_code(err),
     };
 
     let Ok(m) = mutex_int(7) else { return 1; };
@@ -9169,7 +9168,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
     };
 
     if cancelled == 1 && join_cancel == 3 && panic_code == 5 &&
-        recv_timeout == 2 && recv_closed == 6 &&
+        late_receive == 2 && recv_closed == 6 &&
         first == 7 && lock_timeout == 2 &&
         close_ch == 1 && close_m == 1 {
         print_int(42);
@@ -9205,59 +9204,51 @@ fn channel_err_code(err: ChannelError) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let Ok(ch1) = buffered_channel_int(1) else { return 1; };
-    let Ok(ch2) = channel_int_buffered(1) else { return 1; };
+    let Ok(ch1) = try_buffered_channel::[Int](1) else { return 1; };
+    let Ok(ch2) = try_buffered_channel::[Int](1) else { return 1; };
 
-    let sent = match send_int(ch1, 10, 1000) {
+    let sent = match send(ch1.0, 10) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let backpressure = match send_int(ch1, 11, 20) {
-        Ok(_) => 0,
-        Err(err) => match err {
-            Timeout => 1,
-            _ => 0,
-        },
-    };
-    let try_full = match try_send_int(ch1, 12) {
+    let try_full = match try_send(ch1.0, 12) {
         Ok(_) => 0,
         Err(err) => if channel_err_code(err) == 2 { 1 } else { 0 },
     };
 
-    let first_recv = match try_recv_int(ch1) {
+    let first_recv = match try_recv(ch1.1) {
         Ok(value) => if value == 10 { 1 } else { 0 },
         Err(_) => 0,
     };
-    let empty_recv = match try_recv_int(ch1) {
+    let empty_recv = match try_recv(ch1.1) {
         Ok(_) => 0,
         Err(err) => if channel_err_code(err) == 3 { 1 } else { 0 },
     };
 
-    let sent_second = match try_send_int(ch2, 32) {
+    let sent_second = match try_send(ch2.0, 32) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let selected = match select_recv_int(ch1, ch2, 100) {
-        Ok(selection) => if selection.channel_index == 1 && selection.value == 32 { 1 } else { 0 },
-        Err(_) => 0,
+    let selected = match select2(ch1.1, ch2.1, 100) {
+        Second(value) => if value == 32 { 1 } else { 0 },
+        _ => 0,
     };
 
-    let closed1 = IntChannel { handle: ch1.handle };
-    let close1 = match close_channel(ch1) {
+    let close1 = match close_sender(ch1.0) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let close2 = match close_channel(ch2) {
+    let close2 = match close_sender(ch2.0) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let closed_recv = match try_recv_int(closed1) {
+    let closed_recv = match try_recv(ch1.1) {
         Ok(_) => 0,
         Err(err) => if channel_err_code(err) == 1 { 1 } else { 0 },
     };
 
-    if sent + backpressure + try_full + first_recv + empty_recv + sent_second +
-        selected + close1 + close2 + closed_recv == 10 {
+    if sent + try_full + first_recv + empty_recv + sent_second +
+        selected + close1 + close2 + closed_recv == 9 {
         print_int(42);
     } else {
         print_int(0);
@@ -9451,33 +9442,15 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         k = k + 1;
     };
 
-    // 4. IntChannel with close_channel.
-    let mut int_ok = 0;
-    let mut m = 0;
-    while m < 300 {
-        match channel_int(1) {
-            Ok(ch) => if true {
-                let _c = close_channel(ch);
-                int_ok = int_ok + 1;
-                ()
-            } else {
-                ()
-            },
-            Err(_) => (),
-        };
-        m = m + 1;
-    };
-
     print_int(empty_ok);
     print_int(buffered_ok);
     print_int(drained_ok);
-    print_int(int_ok);
     0
 }
 "#;
     let (code, stdout, stderr) = compile_and_run(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "1000\n5000\n300\n300\n", "stderr={stderr}");
+    assert_eq!(stdout, "1000\n5000\n300\n", "stderr={stderr}");
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -9712,10 +9685,6 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         Ok(_) => 0,
         Err(err) => chan_code(err),
     };
-    let stale_int_send = match send_int(IntChannel { handle: old.0.handle }, 7, 5) {
-        Ok(_) => 0,
-        Err(err) => conc_code(err),
-    };
     let stale_close = match close_sender(old.0) {
         Ok(_) => 1,
         Err(err) => 100 + conc_code(err),
@@ -9728,7 +9697,8 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     let fresh_value = match recv(fresh.1) { Ok(v) => v, Err(_) => -1 };
     let _cf = close_receiver(fresh.1);
 
-    let missing = match close_channel(IntChannel { handle: 4096 * 5000 + 9 }) {
+    let unknown: Sender[Int] = Sender { handle: 4096 * 5000 + 9 };
+    let missing = match close_sender(unknown) {
         Ok(_) => 0,
         Err(err) => conc_code(err),
     };
@@ -9737,7 +9707,6 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     print_int(stale_send);
     print_int(stale_try_send);
     print_int(stale_recv);
-    print_int(stale_int_send);
     print_int(stale_close);
     print_int(fresh_empty);
     print_int(fresh_send);
@@ -9748,7 +9717,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 "#;
     let (code, stdout, stderr) = compile_and_run_in_std(src);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(stdout, "1\n6\n6\n6\n6\n1\n9\n1\n5\n1\n", "stderr={stderr}");
+    assert_eq!(stdout, "1\n6\n6\n6\n1\n9\n1\n5\n1\n", "stderr={stderr}");
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -9844,16 +9813,10 @@ fn exec_channel_blocked_receiver_releases_slot_after_close() {
 import std.concurrent;
 import std.io;
 
+// The effect of the callers has no `time`: a channel that nobody sends to waits as well.
 fn wait_ms(ms: Int) -> () effects { concurrency } capabilities { concurrency } {
-    match spawn_task(1, ms) {
-        Ok(task) => if true {
-            let _joined = join_task(task);
-            ()
-        } else {
-            ()
-        },
-        Err(_) => (),
-    }
+    let never: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let _late = recv_timeout(never.1, ms);
 }
 
 fn blocking_recv_code(rx: Receiver[Int]) -> Int effects { concurrency } capabilities { concurrency } {
@@ -9898,10 +9861,11 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
 
 #[cfg(not(target_os = "windows"))]
 #[test]
-fn exec_concurrency_structured_group_timeout_and_select_first_are_stable() {
+fn exec_concurrency_scope_timeout_and_first_result_are_stable() {
     let src = r#"
 import std.io;
 import std.concurrent;
+import std.time;
 import std.vec;
 
 fn err_code(err: ConcurrencyError) -> Int {
@@ -9916,60 +9880,46 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn group_values_ok(values: Vec[Int]) -> Int effects { env } capabilities { env  } {
-    let a = match vec.get(values, 0) {
-        Some(v) => if v == 2 { 1 } else { 0 },
-        None => 0,
-    };
-    let b = match vec.get(values, 1) {
-        Some(v) => if v == 4 { 1 } else { 0 },
-        None => 0,
-    };
-    let c = match vec.get(values, 2) {
-        Some(v) => if v == 6 { 1 } else { 0 },
-        None => 0,
-    };
-    if a + b + c == 3 { 1 } else { 0 }
+fn or_zero(result: Result[Int, ConcurrencyError]) -> Int {
+    match result { Ok(value) => value, Err(_) => 0 }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
-    let grouped = spawn_group(vec.range(1, 4), 10);
-    let group_ok = match grouped {
-        Ok(values) => group_values_ok(values),
-        Err(_) => 0,
-    };
+fn main() -> Int effects { io, concurrency, time, env } capabilities { io, concurrency, time, env } {
+    let sum = scoped(|scope: Scope| -> Int {
+        let mut tasks: Vec[Task[Int]] = [];
+        for value in vec.range(1, 4) {
+            tasks = vec.push(tasks, scope_spawn(scope, || -> Int { value * 2 }));
+        };
+        let mut sum = 0;
+        for task in tasks { sum = sum * 10 + or_zero(join(task)); };
+        sum
+    });
 
-    let Ok(slow) = spawn_task(21, 120) else { return 1; };
+    let Ok(slow) = try_spawn(|| -> Int { sleep_ms(60000); 21 }) else { return 1; };
     let timeout_code = match timeout_task(slow, 5) {
         Ok(_) => 0,
         Err(err) => err_code(err),
     };
 
-    let Ok(t0) = spawn_task(1, 80) else { return 1; };
-    let Ok(t1) = spawn_task(9, 5) else { return 1; };
-    let Ok(t2) = spawn_task(3, 90) else { return 1; };
-    let mut race: Vec[Task[Int]] = vec.new_vec();
-    race = vec.push(race, t0);
-    race = vec.push(race, t1);
-    race = vec.push(race, t2);
+    // The first message wins. The other tasks wait until the race is over.
+    let results: (Sender[Int], Receiver[Int]) = buffered_channel(3);
+    let is_over: (Sender[Int], Receiver[Int]) = buffered_channel(1);
+    let send_result = results.0;
+    let wait_for_end = is_over.1;
+    let winner = scoped(|scope: Scope| -> Int {
+        for number in [0, 1, 2] {
+            let _task = scope_spawn(scope, || -> Int {
+                if number != 1 { let _ = recv(wait_for_end); };
+                let _ = send(send_result, number);
+                number
+            });
+        };
+        let first = match recv_timeout(results.1, 60000) { Ok(number) => number, Err(_) => -1 };
+        let _closed = close_sender(is_over.0);
+        first
+    });
 
-    let first_ok = match select_first(race, 200) {
-        Ok(selection) => if selection.task_index == 1 && selection.value == 18 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-    let drained_after_select =
-        (match join_task(t0) { Ok(_) => 0, Err(err) => if err_code(err) == 1 { 1 } else { 0 } }) +
-        (match join_task(t1) { Ok(_) => 0, Err(err) => if err_code(err) == 1 { 1 } else { 0 } }) +
-        (match join_task(t2) { Ok(_) => 0, Err(err) => if err_code(err) == 1 { 1 } else { 0 } });
-
-    let empty_tasks: Vec[Task[Int]] = vec.new_vec();
-    let invalid_empty = match select_first(empty_tasks, 20) {
-        Ok(_) => 0,
-        Err(err) => if err_code(err) == 4 { 1 } else { 0 },
-    };
-
-    if group_ok == 1 && timeout_code == 2 && first_ok == 1 &&
-        drained_after_select == 3 && invalid_empty == 1 {
+    if sum == 246 && timeout_code == 2 && winner == 1 {
         print_int(42);
     } else {
         print_int(0);
@@ -9988,6 +9938,7 @@ fn exec_concurrency_spawn_ten_cancel_three_collect_seven() {
     let src = r#"
 import std.io;
 import std.concurrent;
+import std.time;
 import std.vec;
 
 fn bool_to_int(v: Bool) -> Int {
@@ -10006,13 +9957,14 @@ fn err_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env  } {
+fn main() -> Int effects { io, concurrency, time, env } capabilities { io, concurrency, time, env } {
     let mut tasks: Vec[Task[Int]] = vec.new_vec();
     let mut i = 0;
     while i < 10 {
         // The first three run until they are cancelled.
         let delay_ms = if i < 3 { 60000 } else { 40 + i };
-        tasks = match spawn_task(i + 1, delay_ms) {
+        let value = 2 * i + 2;
+        tasks = match try_spawn(|| -> Int { sleep_ms(delay_ms); value }) {
             Ok(task) => vec.push(tasks, task),
             Err(_) => tasks,
         };
@@ -11252,21 +11204,13 @@ fn bool_to_int(v: Bool) -> Int {
 }
 
 fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency, env } {
-    let Ok(ch0) = channel_int_u32(1u32) else { return 1; };
-    let sent = match send_int(ch0, 255, 100) {
+    let Ok(ch0) = try_buffered_channel_u32::[Int](1u32) else { return 1; };
+    let sent = match send(ch0.0, 255) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
-    let received = match recv_int(ch0, 100) {
+    let received = match recv_timeout(ch0.1, 100) {
         Ok(v) => if v == 255 { 1 } else { 0 },
-        Err(_) => 0,
-    };
-
-    let Ok(ch1) = buffered_channel_int_u32(1u32) else { return 1; };
-    let Ok(ch2) = channel_int_buffered_u32(1u32) else { return 1; };
-    let _seed = send_int(ch2, 32, 100);
-    let select_ok = match select_recv_int_u32(ch1, ch2, 100) {
-        Ok(selection) => if selection.channel_index == 1u32 && selection.value == 32 { 1 } else { 0 },
         Err(_) => 0,
     };
 
@@ -11290,15 +11234,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
-    let close_1 = match close_channel(ch1) {
-        Ok(v) => bool_to_int(v),
-        Err(_) => 0,
-    };
-    let close_2 = match close_channel(ch2) {
-        Ok(v) => bool_to_int(v),
-        Err(_) => 0,
-    };
-    let close_0 = match close_channel(ch0) {
+    let close_0 = match close_sender(ch0.0) {
         Ok(v) => bool_to_int(v),
         Err(_) => 0,
     };
@@ -11311,7 +11247,7 @@ fn main() -> Int effects { io, concurrency, env } capabilities { io, concurrency
         Err(_) => 0,
     };
 
-    if sent + received + select_ok + any0 + any1 + close_0 + close_1 + close_2 + close_tx + close_rx == 10 {
+    if sent + received + any0 + any1 + close_0 + close_tx + close_rx == 7 {
         print_int(42);
     } else {
         print_int(0);
@@ -20117,6 +20053,7 @@ fn exec_runtime_concurrency_limits_override_is_enforced() {
     let src = r#"
 import std.io;
 import std.concurrent;
+import std.time;
 
 fn conc_code(err: ConcurrencyError) -> Int {
     match err {
@@ -20130,9 +20067,9 @@ fn conc_code(err: ConcurrencyError) -> Int {
     }
 }
 
-fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
-    let first_task = spawn_task(7, 2000);
-    let second_task_code = match spawn_task(9, 2000) {
+fn main() -> Int effects { io, concurrency, time } capabilities { io, concurrency, time } {
+    let first_task = try_spawn(|| -> Int { sleep_ms(2000); 14 });
+    let second_task_code = match try_spawn(|| -> Int { sleep_ms(2000); 18 }) {
         Ok(task) => if true {
             let ignored_cancel = cancel_task(task);
             0
@@ -20142,10 +20079,10 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
         Err(err) => conc_code(err),
     };
 
-    let first_channel = channel_int(1);
-    let second_channel_code = match channel_int(1) {
+    let first_channel = try_buffered_channel::[Int](1);
+    let second_channel_code = match try_buffered_channel::[Int](1) {
         Ok(ch) => if true {
-            let ignored_close_channel = close_channel(ch);
+            let ignored_close_channel = close_sender(ch.0);
             0
         } else {
             0
@@ -20175,7 +20112,7 @@ fn main() -> Int effects { io, concurrency } capabilities { io, concurrency } {
     };
     let cleanup_channel = match first_channel {
         Ok(ch) => if true {
-            let ignored_cleanup_channel = close_channel(ch);
+            let ignored_cleanup_channel = close_sender(ch.0);
             1
         } else {
             0

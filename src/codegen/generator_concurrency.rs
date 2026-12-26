@@ -31,7 +31,6 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Option<Value>> {
         let canonical = match name {
-            "spawn_task" | "aic_conc_spawn_intrinsic" => "spawn_task",
             "join_task" | "aic_conc_join_intrinsic" => "join_task",
             "timeout_task" | "aic_conc_join_timeout_intrinsic" => "timeout_task",
             "cancel_task" | "aic_conc_cancel_intrinsic" => "cancel_task",
@@ -45,18 +44,13 @@ impl<'a> Generator<'a> {
             "aic_conc_scope_join_all_intrinsic" => "scope_join_all",
             "aic_conc_scope_cancel_intrinsic" => "scope_cancel",
             "aic_conc_scope_close_intrinsic" => "scope_close",
-            "spawn_group" | "aic_conc_spawn_group_intrinsic" => "spawn_group",
-            "select_first" | "aic_conc_select_first_intrinsic" => "select_first",
-            "channel_int" | "aic_conc_channel_int_intrinsic" => "channel_int",
-            "buffered_channel_int"
-            | "channel_int_buffered"
-            | "aic_conc_channel_int_buffered_intrinsic" => "channel_int_buffered",
-            "send_int" | "aic_conc_send_int_intrinsic" => "send_int",
-            "try_send_int" | "aic_conc_try_send_int_intrinsic" => "try_send_int",
-            "recv_int" | "aic_conc_recv_int_intrinsic" => "recv_int",
-            "try_recv_int" | "aic_conc_try_recv_int_intrinsic" => "try_recv_int",
-            "select_recv_int" | "aic_conc_select_recv_int_intrinsic" => "select_recv_int",
-            "close_channel" | "aic_conc_close_channel_intrinsic" => "close_channel",
+            "aic_conc_channel_int_intrinsic" => "channel_int",
+            "aic_conc_send_int_intrinsic" => "send_int",
+            "aic_conc_try_send_int_intrinsic" => "try_send_int",
+            "aic_conc_recv_int_intrinsic" => "recv_int",
+            "aic_conc_try_recv_int_intrinsic" => "try_recv_int",
+            "aic_conc_select_recv_int_intrinsic" => "select_recv_int",
+            "aic_conc_close_channel_intrinsic" => "close_channel",
             "mutex_int" | "aic_conc_mutex_int_intrinsic" => "mutex_int",
             "lock_int" | "aic_conc_mutex_lock_intrinsic" => "lock_int",
             "unlock_int" | "aic_conc_mutex_unlock_intrinsic" => "unlock_int",
@@ -99,15 +93,6 @@ impl<'a> Generator<'a> {
             "clock_ms" if self.sig_matches_shape(name, &[], "Int") => Some(Some(
                 self.gen_time_now_call("aic_rt_conc_clock_ms", span, fctx),
             )),
-            "spawn_task"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int", "Int"],
-                    "Result[Task[Int], ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_spawn_task_call(name, args, span, fctx))
-            }
             "join_task"
                 if self.sig_matches_shape(
                     name,
@@ -167,89 +152,50 @@ impl<'a> Generator<'a> {
             {
                 Some(self.gen_concurrency_scope_close_call(name, args, span, fctx))
             }
-            "spawn_group"
-                if self.sig_matches_shape(
-                    name,
-                    &["Vec[Int]", "Int"],
-                    "Result[Vec[Int], ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_spawn_group_call(name, args, span, fctx))
-            }
-            "select_first"
-                if self.sig_matches_shape(
-                    name,
-                    &["Vec[Task[Int]]", "Int"],
-                    "Result[IntTaskSelection, ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_select_first_call(name, args, span, fctx))
-            }
             "channel_int"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int"],
-                    "Result[IntChannel, ConcurrencyError]",
-                ) =>
+                if self.sig_matches_shape(name, &["Int"], "Result[Int, ConcurrencyError]") =>
             {
                 Some(self.gen_concurrency_channel_int_call(name, args, span, fctx))
-            }
-            "channel_int_buffered"
-                if self.sig_matches_shape(
-                    name,
-                    &["Int"],
-                    "Result[IntChannel, ConcurrencyError]",
-                ) =>
-            {
-                Some(self.gen_concurrency_channel_int_buffered_call(name, args, span, fctx))
             }
             "send_int"
                 if self.sig_matches_shape(
                     name,
-                    &["IntChannel", "Int", "Int"],
+                    &["Int", "Int", "Int"],
                     "Result[Bool, ConcurrencyError]",
                 ) =>
             {
                 Some(self.gen_concurrency_send_int_call(name, args, span, fctx))
             }
             "try_send_int"
-                if self.sig_matches_shape(
-                    name,
-                    &["IntChannel", "Int"],
-                    "Result[Bool, ChannelError]",
-                ) =>
+                if self.sig_matches_shape(name, &["Int", "Int"], "Result[Bool, ChannelError]") =>
             {
                 Some(self.gen_concurrency_try_send_int_call(name, args, span, fctx))
             }
             "recv_int"
                 if self.sig_matches_shape(
                     name,
-                    &["IntChannel", "Int"],
+                    &["Int", "Int"],
                     "Result[Int, ConcurrencyError]",
                 ) =>
             {
                 Some(self.gen_concurrency_recv_int_call(name, args, span, fctx))
             }
             "try_recv_int"
-                if self.sig_matches_shape(name, &["IntChannel"], "Result[Int, ChannelError]") =>
+                if self.sig_matches_shape(name, &["Int"], "Result[Int, ChannelError]") =>
             {
                 Some(self.gen_concurrency_try_recv_int_call(name, args, span, fctx))
             }
             "select_recv_int"
                 if self.sig_matches_shape(
                     name,
-                    &["IntChannel", "IntChannel", "Int"],
-                    "Result[IntChannelSelection, ChannelError]",
+                    &["Int", "Int", "Int"],
+                    "Result[ChannelSelection, ChannelError]",
                 ) =>
             {
                 Some(self.gen_concurrency_select_recv_int_call(name, args, span, fctx))
             }
             "close_channel"
-                if self.sig_matches_shape(
-                    name,
-                    &["IntChannel"],
-                    "Result[Bool, ConcurrencyError]",
-                ) =>
+                if self.sig_matches_shape(name, &["Int"], "Result[Bool, ConcurrencyError]") =>
             {
                 Some(self.gen_concurrency_close_channel_call(name, args, span, fctx))
             }
@@ -685,52 +631,6 @@ impl<'a> Generator<'a> {
             span,
             fctx,
         )
-    }
-
-    pub(super) fn gen_concurrency_spawn_task_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "spawn_task expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let value = self.gen_expr(&args[0], fctx)?;
-        let delay_ms = self.gen_expr(&args[1], fctx)?;
-        if value.ty != LType::Int || delay_ms.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "spawn_task expects (Int, Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let handle_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", handle_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_spawn(i64 {}, i64 {}, i64* {})",
-            err,
-            value.repr.clone().unwrap_or_else(|| "0".to_string()),
-            delay_ms.repr.clone().unwrap_or_else(|| "0".to_string()),
-            handle_slot
-        ));
-        let handle = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", handle, handle_slot));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload =
-            self.build_concurrency_ok_handle_payload(&result_ty, "Task", &handle, span, fctx)?;
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
     /// The entry point of a thread that runs the closure `fn_value`, and its
@@ -1644,195 +1544,6 @@ impl<'a> Generator<'a> {
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_spawn_group_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "spawn_group expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let values = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _) = self.vec_element_info(&values.ty, "spawn_group", args[0].span)?;
-        if elem_ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "spawn_group expects (Vec[Int], Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let delay_ms = self.gen_expr(&args[1], fctx)?;
-        if delay_ms.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "spawn_group expects (Vec[Int], Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let (values_ptr, values_len, values_cap) =
-            self.vec_ptr_len_cap_i8(&values, args[0].span, fctx)?;
-        let out_values_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64*", out_values_slot));
-        let out_count_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", out_count_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_spawn_group(i8* {}, i64 {}, i64 {}, i64 {}, i64** {}, i64* {})",
-            err,
-            values_ptr,
-            values_len,
-            values_cap,
-            delay_ms.repr.clone().unwrap_or_else(|| "0".to_string()),
-            out_values_slot,
-            out_count_slot
-        ));
-        let out_values_i64 = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64*, i64** {}",
-            out_values_i64, out_values_slot
-        ));
-        let out_values = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast i64* {} to i8*",
-            out_values, out_values_i64
-        ));
-        let out_count = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            out_count, out_count_slot
-        ));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
-        let ok_payload =
-            self.build_vec_value_from_raw_i8_ptr(&ok_ty, &out_values, &out_count, span, fctx)?;
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
-    pub(super) fn gen_concurrency_select_first_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 2 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "select_first expects two arguments",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let tasks = self.gen_expr(&args[0], fctx)?;
-        let (elem_ty, _) = self.vec_element_info(&tasks.ty, "select_first", args[0].span)?;
-        let is_task_element = matches!(elem_ty, LType::Struct(layout) if base_type_name(&layout.repr) == "Task"
-                    && layout.fields.len() == 1
-                    && layout.fields[0].ty == LType::Int);
-        if !is_task_element {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_first expects (Vec[Task[Int]], Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let timeout_ms = self.gen_expr(&args[1], fctx)?;
-        if timeout_ms.ty != LType::Int {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_first expects (Vec[Task[Int]], Int)",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let (tasks_ptr, tasks_len, tasks_cap) =
-            self.vec_ptr_len_cap_i8(&tasks, args[0].span, fctx)?;
-        let selected_index_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", selected_index_slot));
-        let selected_value_slot = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = alloca i64", selected_value_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_select_first(i8* {}, i64 {}, i64 {}, i64 {}, i64* {}, i64* {})",
-            err,
-            tasks_ptr,
-            tasks_len,
-            tasks_cap,
-            timeout_ms.repr.clone().unwrap_or_else(|| "0".to_string()),
-            selected_index_slot,
-            selected_value_slot
-        ));
-        let selected_index = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            selected_index, selected_index_slot
-        ));
-        let selected_value = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = load i64, i64* {}",
-            selected_value, selected_value_slot
-        ));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
-        let LType::Struct(layout) = ok_ty else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_first expects Result[IntTaskSelection, ConcurrencyError] return type",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        if base_type_name(&layout.repr) != "IntTaskSelection"
-            || layout.fields.len() != 2
-            || layout.fields[0].ty != LType::Int
-            || layout.fields[1].ty != LType::Int
-        {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "select_first expects Result[IntTaskSelection, ConcurrencyError] return type",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let ok_payload = self.build_struct_value(
-            &layout,
-            &[
-                Value {
-                    ty: LType::Int,
-                    repr: Some(selected_index),
-                },
-                Value {
-                    ty: LType::Int,
-                    repr: Some(selected_value),
-                },
-            ],
-            span,
-            fctx,
-        )?;
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
     pub(super) fn gen_concurrency_channel_int_call(
         &mut self,
         name: &str,
@@ -1872,63 +1583,31 @@ impl<'a> Generator<'a> {
         fctx.lines
             .push(format!("  {} = load i64, i64* {}", handle, handle_slot));
         let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload = self.build_concurrency_ok_handle_payload(
-            &result_ty,
-            "IntChannel",
-            &handle,
-            span,
-            fctx,
-        )?;
+        let ok_payload = Value {
+            ty: LType::Int,
+            repr: Some(handle),
+        };
         self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_concurrency_channel_int_buffered_call(
+    /// The id of a channel, which a `Sender` or a `Receiver` has.
+    fn gen_channel_id(
         &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
+        arg: &ir::Expr,
+        context: &str,
         fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "channel_int_buffered expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let capacity = self.gen_expr(&args[0], fctx)?;
-        if capacity.ty != LType::Int {
+    ) -> Option<String> {
+        let id = self.gen_expr(arg, fctx)?;
+        if id.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "channel_int_buffered expects Int",
+                format!("{context} expects the id of a channel"),
                 self.file,
-                args[0].span,
+                arg.span,
             ));
             return None;
         }
-        let handle_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", handle_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_conc_channel_int_buffered(i64 {}, i64* {})",
-            err,
-            capacity.repr.clone().unwrap_or_else(|| "0".to_string()),
-            handle_slot
-        ));
-        let handle = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", handle, handle_slot));
-        let result_ty = self.concurrency_result_ty(name, span)?;
-        let ok_payload = self.build_concurrency_ok_handle_payload(
-            &result_ty,
-            "IntChannel",
-            &handle,
-            span,
-            fctx,
-        )?;
-        self.wrap_concurrency_result(&result_ty, ok_payload, &err, span, fctx)
+        Some(id.repr.unwrap_or_else(|| "0".to_string()))
     }
 
     pub(super) fn gen_concurrency_send_int_call(
@@ -1947,20 +1626,13 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let channel = self.gen_expr(&args[0], fctx)?;
-        let handle = self.extract_named_handle_from_value(
-            &channel,
-            "IntChannel",
-            "send_int",
-            args[0].span,
-            fctx,
-        )?;
+        let handle = self.gen_channel_id(&args[0], "send_int", fctx)?;
         let value = self.gen_expr(&args[1], fctx)?;
         let timeout_ms = self.gen_expr(&args[2], fctx)?;
         if value.ty != LType::Int || timeout_ms.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "send_int expects (IntChannel, Int, Int)",
+                "send_int expects (Int, Int, Int)",
                 self.file,
                 span,
             ));
@@ -1998,19 +1670,12 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let channel = self.gen_expr(&args[0], fctx)?;
-        let handle = self.extract_named_handle_from_value(
-            &channel,
-            "IntChannel",
-            "try_send_int",
-            args[0].span,
-            fctx,
-        )?;
+        let handle = self.gen_channel_id(&args[0], "try_send_int", fctx)?;
         let value = self.gen_expr(&args[1], fctx)?;
         if value.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "try_send_int expects (IntChannel, Int)",
+                "try_send_int expects (Int, Int)",
                 self.file,
                 span,
             ));
@@ -2047,19 +1712,12 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let channel = self.gen_expr(&args[0], fctx)?;
-        let handle = self.extract_named_handle_from_value(
-            &channel,
-            "IntChannel",
-            "recv_int",
-            args[0].span,
-            fctx,
-        )?;
+        let handle = self.gen_channel_id(&args[0], "recv_int", fctx)?;
         let timeout_ms = self.gen_expr(&args[1], fctx)?;
         if timeout_ms.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "recv_int expects (IntChannel, Int)",
+                "recv_int expects (Int, Int)",
                 self.file,
                 span,
             ));
@@ -2102,14 +1760,7 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let channel = self.gen_expr(&args[0], fctx)?;
-        let handle = self.extract_named_handle_from_value(
-            &channel,
-            "IntChannel",
-            "try_recv_int",
-            args[0].span,
-            fctx,
-        )?;
+        let handle = self.gen_channel_id(&args[0], "try_recv_int", fctx)?;
         let value_slot = self.new_temp();
         fctx.lines.push(format!("  {} = alloca i64", value_slot));
         let err = self.new_temp();
@@ -2144,27 +1795,13 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let first = self.gen_expr(&args[0], fctx)?;
-        let first_handle = self.extract_named_handle_from_value(
-            &first,
-            "IntChannel",
-            "select_recv_int",
-            args[0].span,
-            fctx,
-        )?;
-        let second = self.gen_expr(&args[1], fctx)?;
-        let second_handle = self.extract_named_handle_from_value(
-            &second,
-            "IntChannel",
-            "select_recv_int",
-            args[1].span,
-            fctx,
-        )?;
+        let first_handle = self.gen_channel_id(&args[0], "select_recv_int", fctx)?;
+        let second_handle = self.gen_channel_id(&args[1], "select_recv_int", fctx)?;
         let timeout_ms = self.gen_expr(&args[2], fctx)?;
         if timeout_ms.ty != LType::Int {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "select_recv_int expects (IntChannel, IntChannel, Int)",
+                "select_recv_int expects (Int, Int, Int)",
                 self.file,
                 span,
             ));
@@ -2200,20 +1837,20 @@ impl<'a> Generator<'a> {
         let LType::Struct(layout) = ok_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "select_recv_int expects Result[IntChannelSelection, ChannelError] return type",
+                "select_recv_int expects Result[ChannelSelection, ChannelError] return type",
                 self.file,
                 span,
             ));
             return None;
         };
-        if base_type_name(&layout.repr) != "IntChannelSelection"
+        if base_type_name(&layout.repr) != "ChannelSelection"
             || layout.fields.len() != 2
             || layout.fields[0].ty != LType::Int
             || layout.fields[1].ty != LType::Int
         {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "select_recv_int expects Result[IntChannelSelection, ChannelError] return type",
+                "select_recv_int expects Result[ChannelSelection, ChannelError] return type",
                 self.file,
                 span,
             ));
@@ -2253,15 +1890,11 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let channel = self.gen_expr(&args[0], fctx)?;
-        let handle = self.extract_named_handle_from_value(
-            &channel,
-            "IntChannel",
-            "close_channel",
-            args[0].span,
-            fctx,
-        )?;
-        let err = self.emit_handle_close("aic_rt_conc_close_channel", &channel, &handle, fctx);
+        let handle = self.gen_channel_id(&args[0], "close_channel", fctx)?;
+        let err = self.new_temp();
+        fctx.lines.push(format!(
+            "  {err} = call i64 @aic_rt_conc_close_channel(i64 {handle})"
+        ));
         let result_ty = self.concurrency_result_ty(name, span)?;
         let ok_payload = Value {
             ty: LType::Bool,

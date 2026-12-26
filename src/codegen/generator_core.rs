@@ -354,7 +354,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_rand_secure_bytes(i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_rand_secure_int(i64*)\n");
         text.push_str("declare i64 @aic_rt_rand_secure_range(i64, i64, i64*)\n\n");
-        text.push_str("declare i64 @aic_rt_conc_spawn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_spawn_fn_named(i64, i64, i8*, i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_join(i64, i64*)\n");
@@ -367,17 +366,13 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_conc_scope_close(i64)\n");
         text.push_str("declare i64 @aic_rt_conc_join_timeout(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_cancel(i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_spawn_group(i8*, i64, i64, i64, i64**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_select_first(i8*, i64, i64, i64, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_channel_int(i64, i64*)\n");
-        text.push_str("declare i64 @aic_rt_conc_channel_int_buffered(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_send_int(i64, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_conc_try_send_int(i64, i64)\n");
         text.push_str("declare i64 @aic_rt_conc_recv_int(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_try_recv_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_select_recv_int(i64, i64, i64, i64*, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_close_channel(i64)\n");
-        text.push_str("declare i64 @aic_rt_conc_channel_end(i64)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_int(i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_lock(i64, i64, i64*)\n");
         text.push_str("declare i64 @aic_rt_conc_mutex_unlock(i64, i64)\n");

@@ -7,9 +7,9 @@ import std.proc;
 fn main() -> Int effects { concurrency, net, proc, env } capabilities { concurrency, net, proc, env  } {
     let _pid = proc.current_pid();
     let _dns = net.dns_lookup("localhost");
-    match concurrent.channel_int(1) {
+    match concurrent.try_buffered_channel::[Int](1) {
         Ok(channel) => {
-            let _closed = concurrent.close_channel(channel);
+            let _closed = concurrent.close_sender(channel.0);
         },
         Err(_) => (),
     };

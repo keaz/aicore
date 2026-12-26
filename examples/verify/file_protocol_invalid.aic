@@ -1,10 +1,12 @@
 module verify.file_protocol_invalid;
 
-import std.concurrent;
+import std.fs;
 
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let Ok(ch) = channel_int(1) else { return 1; };
-    let _closed = close_channel(ch);
-    let _sent = send_int(ch, 1, 50);
+fn main() -> Int effects { fs } capabilities { fs } {
+    let Ok(file) = open_write("target/file_protocol.txt") else {
+        return 1;
+    };
+    let _closed = file_close(file);
+    let _written = file_write_str(file, "7");
     0
 }

@@ -83,7 +83,6 @@ pub const HANDLE_TYPES: &[&str] = &[
     "Async",
     "ByteBuffer",
     "FileHandle",
-    "IntChannel",
     "IntMutex",
     "IntRwLock",
     "Map",

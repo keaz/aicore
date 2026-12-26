@@ -1,11 +1,12 @@
 //! The `std` of an installed compiler: a copy of `aic` outside of its build folder.
 //! `src/toolchain.rs` has the tests for the order of the places.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use aicore::std_policy::{Successor, REMOVED_MODULES};
+use aicore::std_policy::{Successor, REMOVED_ITEMS, REMOVED_MODULES};
 use serde_json::Value;
 use tempfile::{tempdir, TempDir};
 
@@ -185,6 +186,82 @@ fn an_import_of_a_module_that_left_std_names_its_successor() {
     let own = "module std.pool;\npub fn start() -> Int { 42 }\n";
     installed.write("std/pool.aic", own);
     assert_eq!(check("std.pool"), [] as [Value; 0]);
+}
+
+/// The same for a function or a type that left a module that is still in `std`.
+#[test]
+fn a_name_that_left_a_module_of_std_names_its_successor() {
+    let installed = Installed::new();
+    let mut lines = vec!["module app.main;".to_string()];
+    let modules: BTreeSet<_> = REMOVED_ITEMS.iter().map(|(module, _, _)| *module).collect();
+    lines.extend(modules.iter().map(|module| format!("import {module};")));
+    let mut expected = Vec::new();
+    for (module, names, help) in REMOVED_ITEMS {
+        let qualifier = module.rsplit('.').next().expect("name");
+        for name in *names {
+            let uses = if name.starts_with(char::is_uppercase) {
+                vec![
+                    ("E1228", format!("fn f(value: {name}) -> () {{}}")),
+                    (
+                        "E1228",
+                        format!("fn f(value: {qualifier}.{name}) -> () {{}}"),
+                    ),
+                    (
+                        "E1224",
+                        format!("fn f() -> () {{ let _ = {name} {{ handle: 1 }}; }}"),
+                    ),
+                ]
+            } else {
+                vec![
+                    ("E1218", format!("fn f() -> () {{ let _ = {name}(1); }}")),
+                    (
+                        "E1218",
+                        format!("fn f() -> () {{ let _ = {qualifier}.{name}(1); }}"),
+                    ),
+                    ("E1208", format!("fn f() -> () {{ let _ = {name}; }}")),
+                ]
+            };
+            for (code, text) in uses {
+                lines.push(text.replacen("fn f", &format!("fn f{}", lines.len()), 1));
+                expected.push((code, lines.len(), *help));
+            }
+        }
+    }
+    lines.push("fn main() -> Int { 0 }".to_string());
+    installed.write("main.aic", &lines.join("\n"));
+    let output = Command::new(support::aic())
+        .args(["check", "main.aic", "--json", "--max-errors", "1000"])
+        .current_dir(installed.folder.path())
+        .env_remove("AIC_STD_ROOT")
+        .output()
+        .expect("run aic");
+    let found: Vec<Value> = serde_json::from_slice(&output.stdout).expect("diagnostics");
+    for (code, line, help) in expected {
+        let on_line = |it: &&Value| it["spans"][0]["start_line"] == line;
+        let on_line: Vec<_> = found.iter().filter(on_line).collect();
+        let text = &lines[line - 1];
+        let [error] = &on_line[..] else {
+            panic!("{text}: {on_line:#?}");
+        };
+        assert_eq!(error["code"], code, "{text}: {error:#?}");
+        assert_eq!(error["help"][0], help, "{text}: {error:#?}");
+    }
+
+    // A program can have the old name for a function and a type of its own.
+    let own = "module app.main;
+import std.concurrent;
+struct IntChannel { handle: Int }
+fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Int { ch.handle + value + timeout_ms }
+fn main() -> Int { send_int(IntChannel { handle: 1 }, 2, 3) }
+";
+    installed.write("own.aic", own);
+    let output = Command::new(support::aic())
+        .args(["run", "own.aic", "--propagate-exit-code"])
+        .current_dir(installed.folder.path())
+        .env_remove("AIC_STD_ROOT")
+        .output()
+        .expect("run aic");
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
 }
 
 /// A compiler that runs from its build folder does not depend on the home folder.

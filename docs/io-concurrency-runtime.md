@@ -10,11 +10,9 @@ This document defines `std.concurrent` behavior, runtime ABI, and operational gu
 
 - Generic task lifecycle: `spawn`, `join`, `join_value`, `spawn_named`
 - Scoped concurrency: `scoped`, `scope_spawn`, `scope_join_all`, `scope_cancel`
-- Legacy task compatibility: `spawn_task`, `join_task`, `timeout_task`, `cancel_task`
-- Structured task orchestration: `spawn_group`, `timeout_task`, `select_first`
+- Tasks with an `Int` result: `join_task`, `timeout_task`, `cancel_task`
 - Generic channels: `Sender[T]` / `Receiver[T]` with buffered creation, blocking/non-blocking send/recv
 - Typed channel selection: `select2` and `select_any`
-- Legacy compatibility: `IntChannel` and `*_int` channel APIs remain available during migration
 - Generic synchronization: `Mutex[T]`, `MutexGuard[T]`, `RwLock[T]`
 - Shared ownership: `Arc[T]` with atomic reference counting
 - Lock-free primitives: `AtomicInt`, `AtomicBool` with sequentially-consistent operations
@@ -75,11 +73,6 @@ struct Scope { pub(crate) handle: Int }
 struct Sender[T] { pub(crate) handle: Int }
 struct Receiver[T] { pub(crate) handle: Int }
 enum SelectResult[A, B] { First(A), Second(B), Timeout, Closed }
-struct IntTaskSelection { task_index: Int, value: Int }
-struct IntTaskSelectionU32 { task_index: ConcurrencyIndexU32, value: Int }
-struct IntChannel { pub(crate) handle: Int }
-struct IntChannelSelection { channel_index: Int, value: Int }
-struct IntChannelSelectionU32 { channel_index: ConcurrencyIndexU32, value: Int }
 struct IntMutex { pub(crate) handle: Int }
 struct Arc[T] { pub(crate) handle: Int }
 struct AtomicInt { pub(crate) handle: Int }
@@ -113,13 +106,9 @@ fn try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E })
 fn scope_join_all(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn scope_cancel(scope: Scope) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
-fn spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn join_task(task: Task[Int]) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn timeout_task(task: Task[Int], timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
 fn cancel_task(task: Task[Int]) -> Result[Bool, ConcurrencyError] effects { concurrency }
-fn spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn select_first(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency }
-fn select_first_u32(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelectionU32, ConcurrencyError] effects { concurrency }
 
 fn try_channel[T]() -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn try_buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Result[(Sender[T], Receiver[T]), ConcurrencyError] effects { concurrency } capabilities { concurrency }
@@ -139,20 +128,6 @@ fn select_any[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(Int, T
 fn select_any_u32[T](receivers: Vec[Receiver[T]], timeout_ms: Int) -> Result[(ConcurrencyIndexU32, T), ChannelError] effects { concurrency, env }
 fn close_sender[T](tx: Sender[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
 fn close_receiver[T](rx: Receiver[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }
-
-fn channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }
-fn send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }
-fn recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
-fn try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }
-fn try_recv_int(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }
-fn select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }
-fn select_recv_int_u32(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency }
-fn close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }
 
 fn mutex_int(initial: Int) -> Result[IntMutex, ConcurrencyError] effects { concurrency } capabilities { concurrency }
 fn lock_int(mutex: IntMutex, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }
@@ -253,7 +228,7 @@ shows this.
   place, keep a copy of the `Sender`, `Receiver` or lock itself. A copy that was made
   before the close is refused, also when another object uses the slot: the channel
   operations return `Closed`.
-- `IntChannel`, `IntMutex` and `IntRwLock` have one owner, which closes them.
+- `IntMutex` and `IntRwLock` have one owner, which closes them.
 
 ## Tasks, Atomics and Thread-Locals End by Themselves
 
@@ -450,37 +425,27 @@ Key guarantees:
 
 ## Migration Strategy (Legacy -> Generic)
 
-Preferred APIs are `Sender[T]` / `Receiver[T]` + generic `send/recv` operations.
-Legacy `IntChannel` APIs remain available for compatibility during migration and emit deterministic `E6001` warnings with replacement hints.
+`IntMutex` and the constructors that return a zero handle still exist and give an `E6001` warning that names the replacement:
 
-Legacy-to-preferred mapping:
-
-- `channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
-- `buffered_channel_int(cap)` -> `try_buffered_channel::[Int](cap)`
-- `channel_int_buffered(cap)` -> `try_buffered_channel::[Int](cap)`
-- `send_int(ch, value, timeout)` -> `send(tx, value)`, with the `Sender[Int]` of the new channel
-- `recv_int(ch, timeout)` -> `recv_timeout(rx, timeout)`, with its `Receiver[Int]`
-- `try_send_int(ch, value)` -> `try_send(tx, value)`
-- `try_recv_int(ch)` -> `try_recv(rx)`
-- `select_recv_int(ch1, ch2, timeout)` -> `select2(rx1, rx2, timeout)`
-- `close_channel(ch)` -> nothing: the channel [closes itself](#channels-and-locks-close-themselves). To close it early, `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 - `mutex_int` / `lock_int` / `unlock_int` -> `try_new_mutex(value)` / `lock(m)` / `unlock_guard(g)`
 - `close_mutex(m)` -> nothing, or `close_lock(m)` to close it early
 - the constructors without `try_` -> the ones with it, see [Constructors](#constructors)
 
-More changes for old code:
+These parts are not in `std` any more. A program that uses one gets an error with the replacement:
 
-- `Task` + `spawn_task(value, delay_ms)` -> `Task[T]` + closure-based `try_spawn(fn() -> T)`
-- Named/structured threads:
-  - `try_spawn_named("worker-a", || -> T { ... })` for debuggable thread labels
-  - `try_scoped(|scope| -> T { let _t = try_scope_spawn(scope, || -> U { ... }); ... })` for join-on-scope-exit guarantees
-- During transition, legacy forms remain supported and should be migrated incrementally with deterministic diagnostics.
+- `spawn_task(value, delay_ms)` -> `try_spawn(|| -> Int { .. })`. A task that waits calls `sleep_ms` of `std.time`
+- `spawn_group(values, delay_ms)` -> `try_scoped` with one `try_scope_spawn` for each value, then `join` for each task
+- `select_first(tasks, timeout)` -> one channel: each task sends its result, and `recv_timeout(rx, timeout)` takes the first one. `timeout_task` still cancels a task that is too late
+- `channel_int(cap)`, `buffered_channel_int(cap)` and `channel_int_buffered(cap)` -> `try_buffered_channel::[Int](cap)`, and the forms with `_u32` -> `try_buffered_channel_u32::[Int](cap)`
+- `IntChannel` -> a `Sender[Int]` and a `Receiver[Int]`
+- `send_int(ch, value, timeout)` -> `send(tx, value)`. It waits for a free place without a limit; `try_send` does not wait
+- `recv_int(ch, timeout)` -> `recv_timeout(rx, timeout)`
+- `try_send_int(ch, value)` -> `try_send(tx, value)`
+- `try_recv_int(ch)` -> `try_recv(rx)`
+- `select_recv_int(ch1, ch2, timeout)` -> `select2(rx1, rx2, timeout)`
+- `close_channel(ch)` -> nothing: the channel [closes itself](#channels-and-locks-close-themselves). To close it early, `close_sender(tx)`, or `close_receiver(rx)` to discard what waits in the channel
 
-Sunset policy:
-
-- Legacy `IntChannel` and `IntMutex` APIs, and the constructors that return a zero handle, are compatibility wrappers in the 0.2.x line.
-- New code should use generic APIs by default.
-- Agent migrations should treat `E6001` warnings as actionable and rewrite callsites incrementally.
+`examples/io/structured_concurrency.aic` shows a group of tasks, a race and a task that is too late.
 
 ## Runtime Semantics
 
@@ -494,18 +459,15 @@ Sunset policy:
   - `try_scope_spawn(scope, f)` ties child task lifecycle to the owning scope.
   - `scope_cancel(scope)` requests cooperative cancellation for all tasks currently tracked by that scope.
 - Structured fork-join:
-  - `spawn_group(values, delay_ms)` spawns one task per input value, executes them in parallel, and joins in input order.
-  - Success path returns ordered outputs where each element follows task semantics (`value * 2`).
-  - If any child fails (`Cancelled`, `Panic`, etc.), remaining children are cooperatively cancelled and joined before returning the error.
+  - `try_scope_spawn` in a loop starts one task per value, and `join` for each task gives the results in that order.
+  - `scope_join_all(scope)` waits for all tasks and returns the first error (`Cancelled`, `Panic`, etc.).
 - Deadline wrapper:
   - `timeout_task(task, timeout_ms)` waits up to the deadline for completion.
   - On deadline expiry it returns `Err(Timeout)`, and runtime performs `cancel + join` cleanup to avoid leaked/zombie worker threads.
 - First-completion race:
-  - `select_first(tasks, timeout_ms)` returns the first completed task as `{ task_index, value }`.
-  - Remaining tasks in the input vector are cooperatively cancelled and joined before the function returns.
-  - Empty task vectors or negative timeout values return `Err(InvalidInput)`.
+  - Each task sends its result to one channel, and `recv_timeout(rx, timeout_ms)` returns the first one.
 - Buffered channel creation:
-  - `channel_int`, `buffered_channel_int`, and `channel_int_buffered` create bounded buffered channels.
+  - `try_buffered_channel`, `try_buffered_channel_u32` and `try_channel` (one place) create bounded buffered channels.
   - Capacity must be positive and within runtime limits.
 - Generic channel payload transport:
   - `send[T]` moves the value into a payload slot. Storage that the sender keeps using is copied, see [Values that cross threads](reference/memory.md#values-that-cross-threads). Values that are never received are released when the last receiver goes away.
@@ -515,27 +477,23 @@ Sunset policy:
   - `send_bytes`/`try_send_bytes` and `recv_bytes`/`try_recv_bytes`/`recv_bytes_timeout` do the same as the generic functions with `Bytes`.
   - No value goes through JSON. A program that needs JSON text sends a `String` that it made with `std.json`.
 - Backpressure when full:
-  - `send_int` blocks while channel is full, up to `timeout_ms`.
-  - If no space is available before deadline, `send_int` returns `Err(Timeout)`.
+  - `send` blocks while the channel is full.
 - Non-blocking channel operations:
-  - `try_send_int` returns `Err(Full)` when buffer is full and `Err(Closed)` when closed.
-  - `try_recv_int` returns `Err(Empty)` when buffer is empty but open, and `Err(Closed)` when closed and drained.
-- Select over int channels:
-  - `select_recv_int(ch1, ch2, timeout_ms)` waits for the first available receive across two channels.
-  - Return payload includes selected channel index (`0` or `1`) and received value.
-  - Selection alternates polling order between channels to reduce starvation.
+  - `try_send` returns `Err(Full)` when buffer is full and `Err(Closed)` when closed.
+  - `try_recv` returns `Err(Empty)` when buffer is empty but open, and `Err(Closed)` when closed and drained.
 - Typed select helpers:
   - `select2(rx1, rx2, timeout_ms)` returns `SelectResult[A, B]`:
     - `First(a)`: first receiver won.
     - `Second(b)`: second receiver won.
     - `Timeout`: timeout.
     - `Closed`: channel closed/invalid payload path.
+  - `select2` alternates the order in which it looks at the two channels, to reduce starvation.
   - `select_any(receivers, timeout_ms)` supports fan-in for `N` same-typed receivers and returns `(receiver_index, value)` (`effects { concurrency, env }`).
   - `select_any_u32(receivers, timeout_ms)` is the phase-1 fixed-width wrapper that returns `ConcurrencyIndexU32` indices.
   - `select_any` tries the receivers in turn, so a full channel does not hide the others. It waits for the whole time limit as long as one channel is open, and returns `Closed` when all are closed and empty.
 - Fixed-width phase-1 wrappers:
   - `*_u32` capacity wrappers migrate non-negative queue/capacity arguments to `ConcurrencyCapacityU32`.
-  - `select_first_u32` / `select_recv_int_u32` / `select_any_u32` migrate selection indices to `ConcurrencyIndexU32`.
+  - `select_any_u32` migrates the selection index to `ConcurrencyIndexU32`.
   - `ConcurrencyCountU32` is the type of counters.
   - `arc_strong_count_u32` provides the fixed-width Arc strong-count surface.
   - Legacy `Int` signatures remain available for compatibility/runtime parity.
@@ -543,15 +501,13 @@ Sunset policy:
 - Cancellation:
   - `cancel_task` is cooperative and returns `Ok(true)` when cancellation was requested before completion.
   - `join_task` on a cancelled task returns `Err(Cancelled)`.
-  - Structured helpers (`spawn_group`, `select_first`, `timeout_task`) use runtime cancellation scopes/tokens for child-task propagation and enforce join-on-exit cleanup.
+  - `scope_cancel` and `timeout_task` cancel through the scope or the task, and the end of a scope waits for all its tasks.
 - Panic propagation:
   - A panic in a task writes its message, releases everything that the task owns ([Panics](reference/memory.md#panics)) and ends the task. Joining it returns `Err(Panic)`, and the other tasks go on.
-  - Negative task input (`value < 0`) is treated as runtime task panic.
-  - `join_task` returns `Err(Panic)` for that task.
   - `panic.catch` of `std.panic` stops a panic without a task.
   - A lock whose guard a panic ended returns `Err(Panic)` until `clear_panic` or `clear_rwlock_panic`. `IntMutex` and `IntRwLock` have no guard, so nothing marks them.
 - Channel shutdown:
-  - The last `Sender`, the last `Receiver` and `close_channel` close the channel and wake blocked producers/consumers.
+  - The last `Sender`, the last `Receiver`, `close_sender` and `close_receiver` close the channel and wake blocked producers/consumers.
   - Blocking receives on empty closed channel return `Err(Closed)`.
 - Locking and liveness:
   - `lock_int` uses bounded wait via `timeout_ms` and returns `Err(Timeout)` if lock cannot be acquired.
@@ -600,7 +556,6 @@ Runtime codegen maps channel status codes to `ChannelError`:
 
 Codegen lowers to these runtime symbols:
 
-- `aic_rt_conc_spawn`
 - `aic_rt_conc_spawn_fn`
 - `aic_rt_conc_spawn_fn_named`
 - `aic_rt_conc_join`
@@ -612,10 +567,7 @@ Codegen lowers to these runtime symbols:
 - `aic_rt_conc_scope_join_all`
 - `aic_rt_conc_scope_cancel`
 - `aic_rt_conc_scope_close`
-- `aic_rt_conc_spawn_group`
-- `aic_rt_conc_select_first`
 - `aic_rt_conc_channel_int`
-- `aic_rt_conc_channel_int_buffered`
 - `aic_rt_conc_send_int`
 - `aic_rt_conc_try_send_int`
 - `aic_rt_conc_recv_int`
@@ -687,8 +639,6 @@ Use these curated examples as the migration and implementation baseline for agen
 - Cancellation and select:
   - `examples/io/structured_concurrency.aic`
   - `examples/io/select_multi_channel.aic`
-- Migration from legacy Int-only channel APIs:
-  - `examples/io/channel_migration_compat.aic`
 - Misuse diagnostics (expected to fail under `aic check`):
   - `examples/verify/generic_channel_protocol_invalid.aic` (use after close; `E1277`)
 
@@ -724,7 +674,6 @@ Common agent-facing failures and fixes:
 - `examples/io/arc_mutex_shared_ownership.aic`
 - `examples/io/atomic_counter_vs_mutex.aic`
 - `examples/io/thread_local_isolation.aic`
-- `examples/io/channel_migration_compat.aic`
 - `examples/io/generic_channel_types.aic`
 - `examples/io/structured_concurrency.aic`
 - `examples/io/select_multi_channel.aic`

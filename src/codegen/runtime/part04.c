@@ -26,21 +26,10 @@ int64_t aic_rt_conc_rwlock_end(int64_t handle) {
     return aic_rt_conc_lock_owner_ends(&aic_rt_conc_rwlocks, handle);
 }
 
-/* std makes a `Mutex[T]`, an `RwLock[T]` or the two ends of a channel out of the
- * object that `handle` owns. From now on its owners are counted, and there is one
- * of each kind. */
+/* std makes a `Mutex[T]` or an `RwLock[T]` out of the lock that `handle` owns. From
+ * now on its owners are counted, and there is one. */
 void aic_rt_handle_detach(int64_t handle, AicRtCloseFn close_fn) {
     int64_t status = 0;
-    if (close_fn == aic_rt_conc_channel_end) {
-        AicConcChannelSlot* slot = aic_rt_conc_channel_enter(handle, &status);
-        if (slot != NULL) {
-            atomic_store(&slot->senders, 1);
-            atomic_store(&slot->receivers, 1);
-            slot->counted = 1;
-            aic_rt_conc_channel_leave(slot);
-        }
-        return;
-    }
     AicSlotTable* table =
         close_fn == aic_rt_conc_rwlock_close ? &aic_rt_conc_rwlocks : &aic_rt_conc_mutexes;
     AicConcLockSlot* slot = aic_rt_conc_lock_enter(table, handle, &status);

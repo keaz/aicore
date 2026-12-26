@@ -32,55 +32,6 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     },
     DeprecatedApi {
         module: "std.concurrent",
-        symbol: "channel_int",
-        replacement: "std.concurrent.try_channel[Int]",
-        since: "0.1.0",
-        note: "prefer generic sender/receiver channel API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "buffered_channel_int",
-        replacement: "std.concurrent.try_buffered_channel[Int]",
-        since: "0.1.0",
-        note: "prefer generic sender/receiver channel API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "channel_int_buffered",
-        replacement: "std.concurrent.try_buffered_channel[Int]",
-        since: "0.1.0",
-        note: "prefer generic sender/receiver channel API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "send_int",
-        replacement: "std.concurrent.send[Int]",
-        since: "0.1.0",
-        note: "prefer generic sender API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "recv_int",
-        replacement: "std.concurrent.recv[Int]",
-        since: "0.1.0",
-        note: "prefer generic receiver API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "try_send_int",
-        replacement: "std.concurrent.try_send[Int]",
-        since: "0.1.0",
-        note: "prefer generic sender API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "try_recv_int",
-        replacement: "std.concurrent.try_recv[Int]",
-        since: "0.1.0",
-        note: "prefer generic receiver API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
         symbol: "mutex_int",
         replacement: "std.concurrent.try_new_mutex[Int]",
         since: "0.1.0",
@@ -221,48 +172,6 @@ pub static DEPRECATED_APIS: &[DeprecatedApi] = &[
     },
     DeprecatedApi {
         module: "std.concurrent",
-        symbol: "channel_int_u32",
-        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "buffered_channel_int_u32",
-        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "channel_int_buffered_u32",
-        replacement: "std.concurrent.try_buffered_channel_u32[Int]",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "select_recv_int",
-        replacement: "std.concurrent.select2",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "select_recv_int_u32",
-        replacement: "std.concurrent.select2",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
-        symbol: "close_channel",
-        replacement: "std.concurrent.close_sender",
-        since: "0.1.0",
-        note: "prefer the generic API",
-    },
-    DeprecatedApi {
-        module: "std.concurrent",
         symbol: "close_mutex",
         replacement: "std.concurrent.close_lock",
         since: "0.1.0",
@@ -383,6 +292,66 @@ pub fn help_for_removed_module(module: &str) -> Option<String> {
         ),
         Successor::Advice(text) => text.to_string(),
     })
+}
+
+/// The functions and types that left a module of `std` that stays, with the help for a use
+/// of one.
+pub static REMOVED_ITEMS: &[(&str, &[&str], &str)] = &[
+    (
+        "std.concurrent",
+        &["spawn_task"],
+        "`try_spawn` runs a closure in a task: `try_spawn(|| -> Int { .. })`",
+    ),
+    (
+        "std.concurrent",
+        &["spawn_group"],
+        "`try_scoped` waits for all tasks that `try_scope_spawn` starts in it",
+    ),
+    (
+        "std.concurrent",
+        &[
+            "select_first",
+            "select_first_u32",
+            "IntTaskSelection",
+            "IntTaskSelectionU32",
+        ],
+        "give each task the `Sender` of one channel, and take the first message with `recv_timeout`; `select2` and `select_any` wait for several channels",
+    ),
+    (
+        "std.concurrent",
+        &[
+            "channel_int",
+            "channel_int_u32",
+            "buffered_channel_int",
+            "buffered_channel_int_u32",
+            "channel_int_buffered",
+            "channel_int_buffered_u32",
+            "IntChannel",
+        ],
+        "`try_buffered_channel::[Int](capacity)` makes a `Sender[Int]` and a `Receiver[Int]`",
+    ),
+    ("std.concurrent", &["send_int"], "use `send`"),
+    ("std.concurrent", &["try_send_int"], "use `try_send`"),
+    ("std.concurrent", &["recv_int"], "use `recv_timeout`"),
+    ("std.concurrent", &["try_recv_int"], "use `try_recv`"),
+    (
+        "std.concurrent",
+        &[
+            "select_recv_int",
+            "select_recv_int_u32",
+            "IntChannelSelection",
+            "IntChannelSelectionU32",
+        ],
+        "use `select2`, which returns a `SelectResult`",
+    ),
+    ("std.concurrent", &["close_channel"], "use `close_sender`"),
+];
+
+/// The modules of `std` that had `name`, each with the help for a use of it.
+pub fn removed_items(name: &str) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    let rows = REMOVED_ITEMS.iter();
+    let rows = rows.filter(move |(_, names, _)| names.contains(&name));
+    rows.map(|(module, _, help)| (*module, *help))
 }
 
 /// The first version of the snapshot that has the parameter modes.
@@ -1092,15 +1061,6 @@ mod tests {
 
     #[test]
     fn finds_deprecated_concurrency_migration_entries() {
-        let channel = find_deprecated_api("std.concurrent", "channel_int")
-            .expect("channel_int deprecation entry");
-        assert_eq!(channel.replacement, "std.concurrent.try_channel[Int]");
-        let send =
-            find_deprecated_api("std.concurrent", "send_int").expect("send_int deprecation entry");
-        assert_eq!(send.replacement, "std.concurrent.send[Int]");
-        let recv =
-            find_deprecated_api("std.concurrent", "recv_int").expect("recv_int deprecation entry");
-        assert_eq!(recv.replacement, "std.concurrent.recv[Int]");
         let mutex = find_deprecated_api("std.concurrent", "mutex_int")
             .expect("mutex_int deprecation entry");
         assert_eq!(mutex.replacement, "std.concurrent.try_new_mutex[Int]");

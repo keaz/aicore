@@ -41,7 +41,7 @@ Rules:
 
 A call that closes, joins or consumes a handle is the last use of it. The ownership check enforces this for every function, not for a list of names:
 
-- `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner. `close_channel`, `file_close`, `wait` and the other closing functions take them over.
+- `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner. `close_mutex`, `file_close`, `wait` and the other closing functions take them over.
 - `Sender`, `Receiver` and `Task` are shared. `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get. A copy made before stays valid and gets an `Err` at run time.
 - `timeout_task`, `async_wait_int` and `async_wait_string` use nothing up, because they can run again after `Timeout`.
 

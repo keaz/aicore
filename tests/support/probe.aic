@@ -175,19 +175,6 @@ impl Named[AtomicInt] {
     }
 }
 
-fn int_channel_of(id: Int) -> IntChannel {
-    IntChannel {handle: id}
-}
-
-impl Named[IntChannel] {
-    fn id(self: IntChannel) -> Int {
-        self.handle
-    }
-    fn second(self: IntChannel) -> IntChannel {
-        IntChannel {handle: self.handle}
-    }
-}
-
 fn int_mutex_of(id: Int) -> IntMutex {
     IntMutex {handle: id}
 }

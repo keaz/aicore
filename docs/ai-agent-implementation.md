@@ -319,11 +319,10 @@ Notes:
 - Concurrency runtime contract and examples:
   - `docs/io-concurrency-runtime.md`
   - `examples/io/worker_pool.aic`
-  - `examples/io/channel_migration_compat.aic`
   - `examples/io/generic_channel_types.aic`
   - `examples/io/structured_concurrency.aic`
   - `examples/io/channel_slot_reuse.aic` (closed channels release their runtime slot; stale handles fail with `Closed`; see `docs/io-runtime/channel-slot-reclamation.md`)
-  - structured APIs: `spawn_group(Vec[Int], Int)`, `timeout_task(Task, Int)`, `select_first(Vec[Task], Int)`
+  - structured APIs: `try_scoped`, `try_scope_spawn`, `scope_join_all`, `timeout_task(Task, Int)`, `select2`, `select_any`
 - Complete IO agent playbooks:
   - `docs/io-runtime/README.md`
   - `docs/io-runtime/net-time-rand.md`
@@ -607,6 +606,8 @@ Diagnostics:
 - Typecheck emits warning diagnostics for deprecated API usage.
   - `E6001` warning with replacement guidance.
 - Modules that left `std`: `REMOVED_MODULES` has the package or a sentence for each. `resolve_import` in `src/package_loader.rs` takes the text and the help of `E2100` from it when no file has the module, so a project can still have a module with the old name. This table is the only place of the compiler that names a package.
+- Functions and types that left a module that is still in `std`: `REMOVED_ITEMS` in `src/std_policy.rs` has a sentence for each. `src/typecheck/removed_items.rs` adds it as the help of `E1208`, `E1218`, `E1224` and `E1228`, for `name` with an import of the module and for `module.name`. `tests/installed_std_tests.rs` checks every row.
+- The channel intrinsics (`aic_conc_channel_int_intrinsic`, `aic_conc_send_int_intrinsic`, `aic_conc_recv_int_intrinsic`, ...) take the id of a channel as an `Int`, so they own nothing. `Sender` and `Receiver` of `std.concurrent` own the channel, and the messages of a channel are the ids of payload slots.
 - Compatibility baseline:
   - `docs/std-api-baseline.json`
 - Policy lint command:
@@ -1346,7 +1347,7 @@ User-facing rules: [Tasks, Atomics and Thread-Locals End by Themselves](io-concu
 - **The life of a task.** The comment of `AicConcTaskSlot` in `part03.c` has the rules. A task is *finished* when it has a result, *exited* when its thread runs no code of the program any more, *taken* when one thread has the duty to release the result and to end the thread, and *over* when that is done. The one that takes it is the first join, the last owner after the exit, or the thread itself. Nobody holds a lock while a result is released, because that can run a `drop` method.
 - **Scopes.** A scope has a list of its tasks that are not over, and each of them has entered the slot of the scope. A join of the scope joins the first task in the list until the list is empty. A task without owners leaves its error in the scope. `scope_cancel` sets one flag, which the tasks read.
 - **Thread-locals.** One key of the system holds an array for each thread, with the value at the index of the slot of its thread-local. Another thread cannot release these values, because the counts of heap blocks belong to one thread. So `aic_rt_conc_tl_end` releases only the value of the calling thread. A task releases its values in `aic_rt_conc_thread_values_end`, before a join returns.
-- **Second names.** `extract_named_handle_from_value` removes the alias bit of a `Task` before its handle goes to the runtime. An intrinsic that takes the handles in a `Vec` has to remove `AIC_RT_HANDLE_ALIAS` itself, as `aic_rt_conc_select_first` does. `aic_rt_conc_join_internal` refuses a join that starts after the last owner went away (`dropped`), whether the task is finished or not. A test for `finished` would make the answer depend on the speed of the computer. Only the join of a scope is an exception.
+- **Second names.** `extract_named_handle_from_value` removes the alias bit of a `Task` before its handle goes to the runtime. An intrinsic that takes the handles in a `Vec` has to remove `AIC_RT_HANDLE_ALIAS` itself. `aic_rt_conc_join_internal` refuses a join that starts after the last owner went away (`dropped`), whether the task is finished or not. A test for `finished` would make the answer depend on the speed of the computer. Only the join of a scope is an exception.
 - **A cancelled TLS read.** The worker reads from the stream and stores the text while it holds the lock of the operation. So a cancel comes before the read, or it comes too late. The read does not block.
 
 Verification: `a_task_without_an_owner_runs_to_its_end_and_releases_its_result`, `a_scope_waits_for_tasks_without_an_owner`, `atomics_and_thread_locals_close_with_their_last_owner`, `tl_get_without_a_thread_local_ends_the_program`, `there_is_no_fixed_number_of_tasks_scopes_atomics_and_locks`, `an_operation_of_std_fs_keeps_its_result_until_the_wait`, `the_leak_report_names_every_kind_of_object` and `a_cancelled_tls_read_leaves_the_data_in_the_stream` in `tests/handle_cleanup_tests.rs`. Example: `examples/io/tasks_end_by_themselves.aic`.

@@ -47,7 +47,7 @@ To intentionally break compatibility, update:
 
 and document rationale in the related issue/PR.
 
-A module that leaves `std` also gets a row in `REMOVED_MODULES` in `src/std_policy.rs`. The row has the address of the package that has the module now, or a sentence that says what a program does without it. `E2100` shows it for an `import` of the module.
+A module that leaves `std` also gets a row in `REMOVED_MODULES` in `src/std_policy.rs`. The row has the address of the package that has the module now, or a sentence that says what a program does without it. `E2100` shows it for an `import` of the module. A function or a type that leaves a module that stays gets a row in `REMOVED_ITEMS` in the same file, and each error for its name shows the text of the row.
 
 ### Migration notes
 
@@ -85,3 +85,4 @@ A module that leaves `std` also gets a row in `REMOVED_MODULES` in `src/std_poli
 | `net_format_host_port` writes an IPv6 address with brackets, `[::1]:80`, and `net_parse_host_port` reads it. The host of `tcp_local_endpoint` and the like has no brackets. Before, these functions refused IPv6. | Join a host and a port with `net_format_host_port`, and not with `:`. |
 | `path.dirname("")` is `"."`, as for every name without a folder. Before, it was `"/"`. | Nothing |
 | `std.error_context` is gone (#559). No part of `std` used it. | Keep the error and a text in a struct of the program. For an `IoError`, `std.io` has `io_error_context`, `with_context` and `error_chain`. |
+| `spawn_task`, `spawn_group`, `select_first`, `IntChannel` and all functions with an `IntChannel` are gone from `std.concurrent` (#559). `spawn_task` waited and gave back `value * 2`, so only tests had a use for it. Each use is an error whose help names the replacement. | Use `try_spawn`, `try_scoped` with `try_scope_spawn`, and the channels with a type: `try_buffered_channel::[Int](n)` gives a `Sender[Int]` and a `Receiver[Int]`. See [Migration Strategy](io-concurrency-runtime.md#migration-strategy-legacy---generic). |

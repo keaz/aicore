@@ -1,11 +1,17 @@
 module verify.file_protocol;
 
-import std.concurrent;
+import std.fs;
 
-fn main() -> Int effects { concurrency } capabilities { concurrency } {
-    let Ok(ch) = channel_int(4) else { return 1; };
-    let _sent = send_int(ch, 7, 100);
-    let _recv = recv_int(ch, 100);
-    let _closed = close_channel(ch);
+fn main() -> Int effects { env, fs } capabilities { env, fs } {
+    let Ok(path) = temp_file("file_protocol_") else {
+        return 1;
+    };
+    let Ok(file) = open_write(path) else {
+        return 1;
+    };
+    let _written = file_write_str(file, "7");
+    // The last use: `file_close` takes the file over.
+    let _closed = file_close(file);
+    let _deleted = delete(path);
     0
 }

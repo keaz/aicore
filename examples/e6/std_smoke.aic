@@ -42,12 +42,12 @@ fn udp_round() -> Result[Bool, NetError] effects { net } capabilities { net } {
 }
 
 fn concurrent_round() -> Result[Bool, ConcurrencyError] effects { concurrency } capabilities { concurrency } {
-    let _join = join_task(spawn_task(1, 1)?)?;
-    let _cancel = cancel_task(spawn_task(1, 1000)?)?;
-    let numbers = channel_int(2)?;
-    let _send = send_int(numbers, 7, 1000);
-    let _recv = recv_int(numbers, 1000);
-    let _close = close_channel(numbers);
+    let _join = join_task(try_spawn(|| -> Int { 1 })?)?;
+    let _cancel = cancel_task(try_spawn(|| -> Int { 1 })?)?;
+    let numbers = try_buffered_channel::[Int](2)?;
+    let _send = send(numbers.0, 7);
+    let _recv = recv_timeout(numbers.1, 1000);
+    let _close = close_sender(numbers.0);
     let mutex = mutex_int(0)?;
     let value = lock_int(mutex, 1000)?;
     let _unlock = unlock_int(mutex, value + 1)?;

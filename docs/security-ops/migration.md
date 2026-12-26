@@ -78,7 +78,7 @@ fn routes() -> Vec[Route] {
 
 ## Concurrency Migration (AGX3)
 
-For legacy `std.concurrent` int-only APIs (`channel_int`, `send_int`, `recv_int`, etc.)
+For the `std.concurrent` functions of `IntMutex` (`mutex_int`, `lock_int`, `unlock_int`)
 and for the constructors that return a zero handle on failure (`channel`, `spawn`, `arc_new`, etc.),
 use deterministic deprecation diagnostics as the migration driver:
 
@@ -86,7 +86,9 @@ use deterministic deprecation diagnostics as the migration driver:
 aic check <path> --json
 ```
 
-Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to generic `Sender[T]` / `Receiver[T]` APIs and to the `try_` constructors.
+Every deprecated call emits `E6001` with a machine-readable replacement hint, which can be scripted by agents to stage incremental rewrites to `Mutex[T]` and to the `try_` constructors.
+
+`IntChannel` and its functions, `spawn_task`, `spawn_group` and `select_first` are not in `std` any more. Each use is an error whose help names the replacement, for example `E1218` for a call of `channel_int`.
 
 ## Compatibility strategy
 

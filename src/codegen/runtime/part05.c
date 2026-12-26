@@ -2798,7 +2798,6 @@ static int aic_rt_report_open_handles(void) {
         {"TlsStream", 0},
         {"ProcHandle", 0},
         {"Channel", 0},
-        {"IntChannel", 0},
         {"Mutex", 0},
         {"IntMutex", 0},
         {"RwLock", 0},
@@ -2832,20 +2831,19 @@ static int aic_rt_report_open_handles(void) {
             &status
         );
         if (slot != NULL) {
-            open[8].count += slot->counted;
-            open[9].count += !slot->counted && !slot->closed;
+            open[8].count += 1;
             aic_rt_conc_channel_leave(slot);
         }
     }
-    aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[10].count, &open[11].count);
-    aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[12].count, &open[13].count);
-    open[14].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
-    open[15].count = aic_rt_slot_open_count(&aic_rt_conc_tasks);
-    open[16].count = aic_rt_slot_open_count(&aic_rt_conc_scopes);
-    open[17].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_ints);
-    open[18].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_bools);
-    open[19].count = aic_rt_slot_open_count(&aic_rt_conc_tls);
-    open[20].count = aic_rt_slot_open_count(&aic_rt_net_async_ops) +
+    aic_rt_count_open_locks(&aic_rt_conc_mutexes, &open[9].count, &open[10].count);
+    aic_rt_count_open_locks(&aic_rt_conc_rwlocks, &open[11].count, &open[12].count);
+    open[13].count = aic_rt_slot_open_count(&aic_rt_conc_arcs);
+    open[14].count = aic_rt_slot_open_count(&aic_rt_conc_tasks);
+    open[15].count = aic_rt_slot_open_count(&aic_rt_conc_scopes);
+    open[16].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_ints);
+    open[17].count = aic_rt_slot_open_count(&aic_rt_conc_atomic_bools);
+    open[18].count = aic_rt_slot_open_count(&aic_rt_conc_tls);
+    open[19].count = aic_rt_slot_open_count(&aic_rt_net_async_ops) +
         aic_rt_slot_open_count(&aic_rt_tls_async_ops);
 #endif
     size_t total = 0;

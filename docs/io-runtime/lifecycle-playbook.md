@@ -27,9 +27,9 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 - Join every task whose work must be done before the program ends. Other tasks need no join: they release everything at their end.
 - Channels and locks close with their last copy.
 - The tables of files, sockets, processes, channels and locks grow as needed. The limits of the system still count, for example the number of open files.
-- Use `send_int` for backpressure-aware writes (blocks until capacity or timeout).
-- Use `try_send_int` / `try_recv_int` when the caller must stay non-blocking.
-- `select_recv_int` currently selects across two `IntChannel` handles; use it instead of ad-hoc busy loops.
+- `send` waits while the channel is full, so a fast sender waits for the receiver.
+- Use `try_send` / `try_recv` when the caller must stay non-blocking, and `recv_timeout` for a wait with a limit.
+- `select2` waits for two channels and `select_any` for any number; use them instead of ad-hoc busy loops.
 
 ## Capability Boundaries For Agents
 
@@ -115,7 +115,7 @@ fn stop_and_wait(task: Task[Int]) -> () effects { concurrency } capabilities { c
   - task handles: 128
   - channel handles: 128
   - mutex handles: 128
-- `IntChannel` capacity is bounded and validated.
+- The capacity of a channel is bounded and validated.
 - Runtime uses blocking host primitives; avoid creating unbounded numbers of threads or open descriptors.
 - Channel select uses short timed polling under the hood; prefer bounded `timeout_ms` and avoid unbounded service loops without cancellation.
 

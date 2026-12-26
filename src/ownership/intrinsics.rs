@@ -77,19 +77,12 @@ const BORROWING: &[&str] = &[
     "aic_conc_payload_store_intrinsic",
     "aic_conc_payload_take_value_intrinsic",
     "aic_conc_poll_value_intrinsic",
-    "aic_conc_recv_int_intrinsic",
     "aic_conc_rwlock_read_intrinsic",
     "aic_conc_rwlock_write_lock_intrinsic",
     "aic_conc_rwlock_write_unlock_intrinsic",
     "aic_conc_scope_cancel_intrinsic",
     "aic_conc_scope_close_intrinsic",
     "aic_conc_scope_join_all_intrinsic",
-    "aic_conc_select_first_intrinsic",
-    "aic_conc_select_recv_int_intrinsic",
-    "aic_conc_send_int_intrinsic",
-    "aic_conc_spawn_group_intrinsic",
-    "aic_conc_try_recv_int_intrinsic",
-    "aic_conc_try_send_int_intrinsic",
     "aic_crypto_base64_decode_intrinsic",
     "aic_crypto_base64_encode_intrinsic",
     "aic_crypto_hex_decode_intrinsic",
@@ -294,7 +287,6 @@ pub fn known_summary(name: &str) -> Option<FnOwnership> {
         | "aic_tls_connect_intrinsic"
         | "aic_tls_connect_timeout_intrinsic"
         | "aic_tls_accept_stream_intrinsic"
-        | "aic_conc_close_channel_intrinsic"
         | "aic_conc_mutex_close_intrinsic"
         | "aic_conc_rwlock_close_intrinsic"
         | "aic_conc_detach_intrinsic"

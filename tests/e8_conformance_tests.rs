@@ -99,7 +99,7 @@ fn verification_quality_docs_cover_qv_gates() {
         .expect("read effects runbook");
     assert!(effects.contains("E1277"));
     assert!(effects.contains("E2009"));
-    assert!(effects.contains("IntChannel"));
+    assert!(effects.contains("IntMutex"));
     assert!(effects.contains("FileHandle"));
 
     let fuzz =

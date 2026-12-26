@@ -57,6 +57,7 @@ mod projections;
 mod quantifiers;
 mod references;
 mod refinements;
+mod removed_items;
 mod states;
 mod std_fields;
 mod struct_values;
@@ -2305,7 +2306,11 @@ impl<'a> Checker<'a> {
         let parts: Vec<_> = module.split('.').map(str::to_string).collect();
         if let Some(module) = self.resolve_qualifier_module(&parts) {
             let message = format!("module '{module}' has no type '{name}'");
-            return Diagnostic::error(code, message, self.file, span);
+            let error = Diagnostic::error(code, message, self.file, span);
+            return match self.help_for_removed_item(path) {
+                Some(help) => error.with_help(help),
+                None => error,
+            };
         }
         let modules = self.ambiguous_alias_modules(module);
         if !modules.is_empty() {
@@ -2356,8 +2361,10 @@ impl<'a> Checker<'a> {
         if known || self.report_crate_hidden_type(base, span) {
             return;
         }
-        let mut diag =
-            Diagnostic::error("E1228", format!("unknown type '{}'", base), self.file, span);
+        let diag = Diagnostic::error("E1228", format!("unknown type '{}'", base), self.file, span);
+        let Err(mut diag) = self.report_removed_item(diag, unqualified) else {
+            return;
+        };
         let written = &*crate::type_names::written(unqualified);
         match self.closest_type_name(written) {
             Some(suggested) if suggested == written => {
@@ -10715,12 +10722,11 @@ impl<'a> Checker<'a> {
                         let diagnostic = self.unknown_in_module("E1224", name, expr.span);
                         self.diagnostics.push(diagnostic);
                     } else {
-                        self.diagnostics.push(Diagnostic::error(
-                            "E1224",
-                            format!("unknown struct '{}'", name),
-                            self.file,
-                            expr.span,
-                        ));
+                        let message = format!("unknown struct '{name}'");
+                        let error = Diagnostic::error("E1224", message, self.file, expr.span);
+                        if let Err(error) = self.report_removed_item(error, name) {
+                            self.diagnostics.push(error);
+                        }
                     }
                     return "<?>".to_string();
                 };
@@ -16724,7 +16730,6 @@ impl<'a> Checker<'a> {
                     | "Receiver"
                     | "Task"
                     | "Scope"
-                    | "IntChannel"
                     | "IntMutex"
                     | "IntRwLock"
             ) {

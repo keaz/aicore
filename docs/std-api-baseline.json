@@ -1446,25 +1446,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_channel_int_buffered_intrinsic(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_channel_int_intrinsic(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "aic_conc_clock_ms_intrinsic() -> Int effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_close_channel_intrinsic(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "takes"
-      }
     },
     {
       "module": "std.concurrent",
@@ -1578,14 +1560,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_recv_int_intrinsic(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "aic_conc_rwlock_close_intrinsic(rwlock: IntRwLock) -> Result[Bool, ConcurrencyError] effects { concurrency }",
       "modes": {
         "rwlock": "takes"
@@ -1648,44 +1622,12 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "aic_conc_select_first_intrinsic(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_select_recv_int_intrinsic(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch1": "borrows",
-        "ch2": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_send_int_intrinsic(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "aic_conc_spawn_fn_intrinsic[T, effect E](f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "aic_conc_spawn_fn_named_intrinsic[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_spawn_group_intrinsic(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_spawn_intrinsic(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -1703,22 +1645,6 @@
       "signature": "aic_conc_tl_set_intrinsic[T](handle: Int, value: T) -> Result[Bool, ConcurrencyError] effects { concurrency }",
       "modes": {
         "value": "takes"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_try_recv_int_intrinsic(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "aic_conc_try_send_int_intrinsic(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
       }
     },
     {
@@ -1837,16 +1763,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "buffered_channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "buffered_channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "buffered_channel_u32[T](capacity: ConcurrencyCapacityU32) -> Tuple[Sender[T], Receiver[T]] effects { concurrency } capabilities { concurrency }"
     },
     {
@@ -1877,26 +1793,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "channel_int(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "channel_int_buffered(capacity: Int) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "channel_int_buffered_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "channel_int_u32(capacity: ConcurrencyCapacityU32) -> Result[IntChannel, ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "channel_timeout() -> ChannelError"
     },
     {
@@ -1908,14 +1804,6 @@
       "module": "std.concurrent",
       "kind": "fn",
       "signature": "clear_rwlock_panic[T](rw: RwLock[T]) -> Result[Bool, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "close_channel(ch: IntChannel) -> Result[Bool, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "takes"
-      }
     },
     {
       "module": "std.concurrent",
@@ -2193,14 +2081,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "recv_int(ch: IntChannel, timeout_ms: Int) -> Result[Int, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "recv_timeout[T](rx: Receiver[T], timeout_ms: Int) -> Result[T, ChannelError] effects { concurrency }"
     },
     {
@@ -2262,34 +2142,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "select_first(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelection, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "select_first_u32(tasks: Vec[Task[Int]], timeout_ms: Int) -> Result[IntTaskSelectionU32, ConcurrencyError] effects { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "select_recv_int(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelection, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch1": "borrows",
-        "ch2": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "select_recv_int_u32(ch1: IntChannel, ch2: IntChannel, timeout_ms: Int) -> Result[IntChannelSelectionU32, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch1": "borrows",
-        "ch2": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "select_timeout[A, B]() -> SelectResult[A, B]"
     },
     {
@@ -2314,14 +2166,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "send_int(ch: IntChannel, value: Int, timeout_ms: Int) -> Result[Bool, ConcurrencyError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "sender_handle_u32[T](tx: Sender[T]) -> Result[ConcurrencyHandleU32, ConcurrencyError]"
     },
     {
@@ -2332,17 +2176,7 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "spawn_group(values: Vec[Int], delay_ms: Int) -> Result[Vec[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "spawn_named[T, effect E](name: String, f: Fn() -> T effects { panic, E }) -> Task[T] effects { concurrency, E } capabilities { concurrency }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "spawn_task(value: Int, delay_ms: Int) -> Result[Task[Int], ConcurrencyError] effects { concurrency } capabilities { concurrency }"
     },
     {
       "module": "std.concurrent",
@@ -2522,14 +2356,6 @@
     {
       "module": "std.concurrent",
       "kind": "fn",
-      "signature": "try_recv_int(ch: IntChannel) -> Result[Int, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
       "signature": "try_scope_spawn[T, effect E](scope: Scope, f: Fn() -> T effects { panic, E }) -> Result[Task[T], ConcurrencyError] effects { concurrency, E }"
     },
     {
@@ -2555,14 +2381,6 @@
       "kind": "fn",
       "signature": "try_send_cleanup_error(payload_id: Int, err: ChannelError) -> ChannelError effects { concurrency }",
       "visibility": "pub(crate)"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "fn",
-      "signature": "try_send_int(ch: IntChannel, value: Int) -> Result[Bool, ChannelError] effects { concurrency }",
-      "modes": {
-        "ch": "borrows"
-      }
     },
     {
       "module": "std.concurrent",
@@ -2627,24 +2445,6 @@
     {
       "module": "std.concurrent",
       "kind": "struct",
-      "signature": "IntChannel { handle: Int }",
-      "crate_fields": [
-        "handle"
-      ]
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "struct",
-      "signature": "IntChannelSelection { channel_index: Int, value: Int }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "struct",
-      "signature": "IntChannelSelectionU32 { channel_index: ConcurrencyIndexU32, value: Int }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "struct",
       "signature": "IntMutex { handle: Int }",
       "crate_fields": [
         "handle"
@@ -2657,16 +2457,6 @@
       "crate_fields": [
         "handle"
       ]
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "struct",
-      "signature": "IntTaskSelection { task_index: Int, value: Int }"
-    },
-    {
-      "module": "std.concurrent",
-      "kind": "struct",
-      "signature": "IntTaskSelectionU32 { task_index: ConcurrencyIndexU32, value: Int }"
     },
     {
       "module": "std.concurrent",

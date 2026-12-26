@@ -91,14 +91,6 @@ pub struct IntrinsicBindingExpectation {
 
 const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
     IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_spawn_intrinsic",
-        runtime_symbol: "aic_rt_conc_spawn",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int", "Int"],
-            ret: "Result[Task[Int], ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
         intrinsic: "aic_conc_join_intrinsic",
         runtime_symbol: "aic_rt_conc_join",
         signatures: &[IntrinsicSignatureShape {
@@ -203,22 +195,6 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         }],
     },
     IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_spawn_group_intrinsic",
-        runtime_symbol: "aic_rt_conc_spawn_group",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Vec[Int]", "Int"],
-            ret: "Result[Vec[Int], ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_select_first_intrinsic",
-        runtime_symbol: "aic_rt_conc_select_first",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Vec[Task[Int]]", "Int"],
-            ret: "Result[IntTaskSelection, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
         intrinsic: "aic_fs_async_submit_allowed_intrinsic",
         runtime_symbol: "aic_rt_fs_async_submit_allowed",
         signatures: &[IntrinsicSignatureShape {
@@ -247,22 +223,14 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         runtime_symbol: "aic_rt_conc_channel_int",
         signatures: &[IntrinsicSignatureShape {
             params: &["Int"],
-            ret: "Result[IntChannel, ConcurrencyError]",
-        }],
-    },
-    IntrinsicBindingExpectation {
-        intrinsic: "aic_conc_channel_int_buffered_intrinsic",
-        runtime_symbol: "aic_rt_conc_channel_int_buffered",
-        signatures: &[IntrinsicSignatureShape {
-            params: &["Int"],
-            ret: "Result[IntChannel, ConcurrencyError]",
+            ret: "Result[Int, ConcurrencyError]",
         }],
     },
     IntrinsicBindingExpectation {
         intrinsic: "aic_conc_send_int_intrinsic",
         runtime_symbol: "aic_rt_conc_send_int",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel", "Int", "Int"],
+            params: &["Int", "Int", "Int"],
             ret: "Result[Bool, ConcurrencyError]",
         }],
     },
@@ -270,7 +238,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         intrinsic: "aic_conc_try_send_int_intrinsic",
         runtime_symbol: "aic_rt_conc_try_send_int",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel", "Int"],
+            params: &["Int", "Int"],
             ret: "Result[Bool, ChannelError]",
         }],
     },
@@ -278,7 +246,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         intrinsic: "aic_conc_recv_int_intrinsic",
         runtime_symbol: "aic_rt_conc_recv_int",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel", "Int"],
+            params: &["Int", "Int"],
             ret: "Result[Int, ConcurrencyError]",
         }],
     },
@@ -286,7 +254,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         intrinsic: "aic_conc_try_recv_int_intrinsic",
         runtime_symbol: "aic_rt_conc_try_recv_int",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel"],
+            params: &["Int"],
             ret: "Result[Int, ChannelError]",
         }],
     },
@@ -294,8 +262,8 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         intrinsic: "aic_conc_select_recv_int_intrinsic",
         runtime_symbol: "aic_rt_conc_select_recv_int",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel", "IntChannel", "Int"],
-            ret: "Result[IntChannelSelection, ChannelError]",
+            params: &["Int", "Int", "Int"],
+            ret: "Result[ChannelSelection, ChannelError]",
         }],
     },
     IntrinsicBindingExpectation {
@@ -310,7 +278,7 @@ const INTRINSIC_BINDING_EXPECTATIONS: &[IntrinsicBindingExpectation] = &[
         intrinsic: "aic_conc_close_channel_intrinsic",
         runtime_symbol: "aic_rt_conc_close_channel",
         signatures: &[IntrinsicSignatureShape {
-            params: &["IntChannel"],
+            params: &["Int"],
             ret: "Result[Bool, ConcurrencyError]",
         }],
     },
@@ -4716,7 +4684,6 @@ enum ResourceDropAction {
     NetTlsClose,
     ProcClose,
     BufferClose,
-    ConcurrencyCloseChannel,
     ConcurrencyCloseMutex,
     ConcurrencyCloseRwLock,
     ConcurrencyArcRelease,
@@ -4963,7 +4930,6 @@ fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
         ("rand", "seed") => Some("aic_rand_seed_intrinsic"),
         ("rand", "random_int") => Some("aic_rand_int_intrinsic"),
         ("rand", "random_range") => Some("aic_rand_range_intrinsic"),
-        ("conc", "spawn_task") => Some("aic_conc_spawn_intrinsic"),
         ("conc", "join_task") => Some("aic_conc_join_intrinsic"),
         ("conc", "timeout_task") => Some("aic_conc_join_timeout_intrinsic"),
         ("conc", "cancel_task") => Some("aic_conc_cancel_intrinsic"),
@@ -4971,17 +4937,6 @@ fn qualified_builtin_intrinsic(call_path: &[String]) -> Option<&'static str> {
         ("conc", "join_value") => Some("aic_conc_join_value_intrinsic"),
         ("conc", "poll_value_task") => Some("aic_conc_poll_value_intrinsic"),
         ("conc", "cancel_value_task") => Some("aic_conc_cancel_value_intrinsic"),
-        ("conc", "spawn_group") => Some("aic_conc_spawn_group_intrinsic"),
-        ("conc", "select_first") => Some("aic_conc_select_first_intrinsic"),
-        ("conc", "channel_int") => Some("aic_conc_channel_int_intrinsic"),
-        ("conc", "buffered_channel_int") => Some("aic_conc_channel_int_buffered_intrinsic"),
-        ("conc", "channel_int_buffered") => Some("aic_conc_channel_int_buffered_intrinsic"),
-        ("conc", "send_int") => Some("aic_conc_send_int_intrinsic"),
-        ("conc", "try_send_int") => Some("aic_conc_try_send_int_intrinsic"),
-        ("conc", "recv_int") => Some("aic_conc_recv_int_intrinsic"),
-        ("conc", "try_recv_int") => Some("aic_conc_try_recv_int_intrinsic"),
-        ("conc", "select_recv_int") => Some("aic_conc_select_recv_int_intrinsic"),
-        ("conc", "close_channel") => Some("aic_conc_close_channel_intrinsic"),
         ("conc", "mutex_int") => Some("aic_conc_mutex_int_intrinsic"),
         ("conc", "lock_int") => Some("aic_conc_mutex_lock_intrinsic"),
         ("conc", "unlock_int") => Some("aic_conc_mutex_unlock_intrinsic"),
@@ -5655,7 +5610,6 @@ fn resource_drop_action_for_type(ty: &LType) -> Option<ResourceDropAction> {
         "ProcHandle" => Some(ResourceDropAction::ProcClose),
         "TlsStream" => Some(ResourceDropAction::NetTlsClose),
         "ByteBuffer" => Some(ResourceDropAction::BufferClose),
-        "IntChannel" => Some(ResourceDropAction::ConcurrencyCloseChannel),
         "IntMutex" => Some(ResourceDropAction::ConcurrencyCloseMutex),
         "IntRwLock" => Some(ResourceDropAction::ConcurrencyCloseRwLock),
         "Arc" => Some(ResourceDropAction::ConcurrencyArcRelease),
@@ -5672,7 +5626,6 @@ fn resource_drop_runtime_fn(action: ResourceDropAction) -> &'static str {
         ResourceDropAction::NetTlsClose => "aic_rt_tls_close",
         ResourceDropAction::ProcClose => "aic_rt_proc_close",
         ResourceDropAction::BufferClose => "aic_rt_buffer_close",
-        ResourceDropAction::ConcurrencyCloseChannel => "aic_rt_conc_channel_end",
         ResourceDropAction::ConcurrencyCloseMutex => "aic_rt_conc_mutex_close",
         ResourceDropAction::ConcurrencyCloseRwLock => "aic_rt_conc_rwlock_close",
         ResourceDropAction::ConcurrencyArcRelease => "aic_rt_conc_arc_release",

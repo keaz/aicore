@@ -51,16 +51,16 @@ fn append_rwlock_value(rw: RwLock[Vec[Int]], value: Int) -> Int effects { concur
 }
 
 fn run() -> Result[Bool, ConcurrencyError] effects { concurrency, env } capabilities { concurrency, env } {
-    let t1 = spawn_task(10, 20)?;
-    let t2 = spawn_task(11, 5)?;
+    let t1 = try_spawn(|| -> Int { 10 * 2 })?;
+    let t2 = try_spawn(|| -> Int { 11 * 2 })?;
     let pair = try_buffered_channel::[Int](4)?;
     let tx = pair.0;
     let rx = pair.1;
     let m: Mutex[Int] = try_new_mutex(0)?;
     let rw: RwLock[Vec[Int]] = try_new_rwlock(vec.vec_of(40))?;
 
-    let r1 = unwrap_int(join_task(t1));
-    let r2 = unwrap_int(join_task(t2));
+    let r1 = unwrap_int(join(t1));
+    let r2 = unwrap_int(join(t2));
 
     let sent1 = match send(tx, r1) {
         Ok(_) => 1,

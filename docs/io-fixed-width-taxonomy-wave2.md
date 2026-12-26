@@ -34,9 +34,6 @@ This artifact records phase-1 scalar migration choices for issues #311 and #315.
 | `std.concurrent.ConcurrencyCountU32` | `UInt32` | Refcount/counter surfaces are non-negative quantities. |
 | `std.concurrent.buffered_channel_u32` / `buffered_bytes_channel_u32` | `capacity: ConcurrencyCapacityU32` | Generic/channel wrappers expose typed unsigned capacity while keeping legacy APIs. Deprecated: use `try_buffered_channel_u32`. |
 | `std.concurrent.try_buffered_channel_u32` | `capacity: ConcurrencyCapacityU32` | Returns the error when no channel is free. |
-| `std.concurrent.channel_int_u32` / `buffered_channel_int_u32` / `channel_int_buffered_u32` | `capacity: ConcurrencyCapacityU32` | Phase-1 migration of explicit channel-capacity APIs. |
-| `std.concurrent.IntChannelSelectionU32.channel_index` | `ConcurrencyIndexU32` | Channel index in select results is non-negative. |
-| `std.concurrent.IntTaskSelectionU32.task_index` | `ConcurrencyIndexU32` | Task selection index is non-negative. |
 | `std.concurrent.select_any_u32` return index | `ConcurrencyIndexU32` | Fan-in receiver index is non-negative. |
 | `std.concurrent.arc_strong_count_u32` | `Result[ConcurrencyCountU32, ConcurrencyError]` | Additive fixed-width Arc strong-count view over legacy `arc_strong_count` ABI surface with explicit conversion/error signaling. |
 

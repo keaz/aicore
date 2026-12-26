@@ -15,7 +15,6 @@ This runbook documents the effect rules and the check that no handle is used aft
 
 | Type | Kind | Calls that end it |
 |---|---|---|
-| `IntChannel` | one owner | `close_channel` |
 | `IntMutex` | one owner | `close_mutex` |
 | `FileHandle` | one owner | `file_close` |
 | `TcpStream`, `UdpSocket`, `TlsStream` | one owner | `tcp_close`, `udp_close`, `tls_close` |

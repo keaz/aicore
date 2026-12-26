@@ -1125,9 +1125,9 @@ let file = file_of(1);
 file
 }
 
-fn make_channel() -> IntChannel {
-let channel = int_channel_of(2);
-channel
+fn make_flag() -> AtomicInt {
+let flag = atomic_of(2);
+flag
 }
 
 fn make_mutex() -> IntMutex {
@@ -1137,13 +1137,13 @@ mutex
 
 fn main() -> Int {
 let file = make_file();
-let channel = make_channel();
+let flag = make_flag();
 let mutex = make_mutex();
-if file.id() + channel.id() + mutex.id() == 6 { 0 } else { 1 }
+if file.id() + flag.id() + mutex.id() == 6 { 0 } else { 1 }
 }
 "#,
     );
-    for maker in ["aic_make_file", "aic_make_channel", "aic_make_mutex"] {
+    for maker in ["aic_make_file", "aic_make_flag", "aic_make_mutex"] {
         let body = function_body(&llvm, maker);
         assert!(closed_handles(&llvm, body).is_empty(), "{maker}:\n{body}");
     }
@@ -1151,7 +1151,7 @@ if file.id() + channel.id() + mutex.id() == 6 { 0 } else { 1 }
         closed_handles(&llvm, function_body(&llvm, "aic_main")),
         [
             "aic_rt_conc_mutex_close",
-            "aic_rt_conc_channel_end",
+            "aic_rt_conc_atomic_int_end",
             "aic_rt_fs_file_close"
         ]
     );
@@ -1555,7 +1555,7 @@ fn main() -> Int {
         output.llvm_ir
     );
     assert!(
-        !output.llvm_ir.contains("call i64 @aic_rt_conc_spawn("),
+        !output.llvm_ir.contains("call i64 @aic_rt_conc_spawn_fn("),
         "await submit bridge must not lower to thread-per-task spawn\nllvm={}",
         output.llvm_ir
     );
@@ -1640,7 +1640,7 @@ fn main() -> Int {
         output.llvm_ir
     );
     assert!(
-        !output.llvm_ir.contains("call i64 @aic_rt_conc_spawn("),
+        !output.llvm_ir.contains("call i64 @aic_rt_conc_spawn_fn("),
         "tls await submit bridge must not lower to thread-per-task spawn\nllvm={}",
         output.llvm_ir
     );
@@ -2179,9 +2179,6 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_mock_io_take_stderr(i8**, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_conc_spawn(i64, i64, i64*)"));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_conc_join(i64, i64*)"));
     assert!(output
         .llvm_ir
@@ -2191,16 +2188,7 @@ fn panic_runtime_and_ir_abi_match() {
         .contains("declare i64 @aic_rt_conc_join_poll(i64, i64*)"));
     assert!(output
         .llvm_ir
-        .contains("declare i64 @aic_rt_conc_spawn_group(i8*, i64, i64, i64, i64**, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_conc_select_first(i8*, i64, i64, i64, i64*, i64*)"));
-    assert!(output
-        .llvm_ir
         .contains("declare i64 @aic_rt_conc_channel_int(i64, i64*)"));
-    assert!(output
-        .llvm_ir
-        .contains("declare i64 @aic_rt_conc_channel_int_buffered(i64, i64*)"));
     assert!(output
         .llvm_ir
         .contains("declare i64 @aic_rt_conc_try_send_int(i64, i64)"));
@@ -2579,9 +2567,6 @@ fn panic_runtime_and_ir_abi_match() {
     assert!(runtime_c_source().contains("AIC_TEST_NO_REAL_IO"));
     assert!(runtime_c_source().contains("AIC_TEST_IO_CAPTURE"));
     assert!(
-        runtime_c_source().contains("int64_t aic_rt_conc_spawn(int64_t value, int64_t delay_ms")
-    );
-    assert!(
         runtime_c_source().contains("int64_t aic_rt_conc_join(int64_t handle, int64_t* out_value)")
     );
     assert!(runtime_c_source().contains(
@@ -2589,13 +2574,8 @@ fn panic_runtime_and_ir_abi_match() {
     ));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_join_poll(int64_t handle, int64_t* out_value)"));
-    assert!(runtime_c_source().contains("int64_t aic_rt_conc_spawn_group("));
-    assert!(runtime_c_source().contains("int64_t aic_rt_conc_select_first("));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_channel_int(int64_t capacity, int64_t* out_handle)"));
-    assert!(runtime_c_source().contains(
-        "int64_t aic_rt_conc_channel_int_buffered(int64_t capacity, int64_t* out_handle)"
-    ));
     assert!(runtime_c_source()
         .contains("int64_t aic_rt_conc_try_send_int(int64_t handle, int64_t value)"));
     assert!(runtime_c_source()

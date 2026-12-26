@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-use aicore::ast::{Item, TypeKind};
+use aicore::ast::{Item, TypeKind, Visibility};
 use aicore::driver::{run_frontend, run_on_compiler_stack};
 use aicore::ownership::{COUNTED_TYPES, HANDLE_TYPES};
 use tempfile::tempdir;
@@ -65,7 +65,6 @@ const HANDLES: &[&str] = &[
     "std.concurrent.Arc",
     "std.concurrent.AtomicBool",
     "std.concurrent.AtomicInt",
-    "std.concurrent.IntChannel",
     "std.concurrent.IntMutex",
     "std.concurrent.IntRwLock",
     "std.concurrent.Mutex",
@@ -99,10 +98,6 @@ const LISTS: &[&str] = &["std.deque.Deque", "std.set.Set"];
 /// The types of `std` with a number that is only a number: a count, an index, a
 /// limit, a time or a position.
 const NUMBERS: &[&str] = &[
-    "std.concurrent.IntChannelSelection",
-    "std.concurrent.IntChannelSelectionU32",
-    "std.concurrent.IntTaskSelection",
-    "std.concurrent.IntTaskSelectionU32",
     "std.fs.FsAsyncBoolSelection",
     "std.fs.FsAsyncBytesSelection",
     "std.fs.FsAsyncRuntimePressure",
@@ -141,7 +136,7 @@ struct StdStruct {
     has_number: bool,
 }
 
-/// The structs that the modules of `std` declare. Without `Vec` and `Box`,
+/// The structs that the modules of `std` declare for programs. Without `Vec` and `Box`,
 /// which the compiler knows by name.
 fn std_structs() -> Vec<StdStruct> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
@@ -157,7 +152,7 @@ fn std_structs() -> Vec<StdStruct> {
         let module = program.module.expect("name of a module of std").path;
         for item in program.items {
             let Item::Struct(it) = item else { continue };
-            if matches!(it.name.as_str(), "Vec" | "Box") {
+            if matches!(it.name.as_str(), "Vec" | "Box") || it.visibility == Visibility::Crate {
                 continue;
             }
             let has_number = it.fields.iter().any(|field| match &field.ty.kind {

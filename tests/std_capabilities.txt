@@ -17,7 +17,6 @@ std.concurrent [-]
   cancel_value_task
   clear_panic
   clear_rwlock_panic
-  close_channel
   close_lock
   close_mutex
   close_receiver
@@ -42,7 +41,6 @@ std.concurrent [-]
   recv
   recv_bytes
   recv_bytes_timeout
-  recv_int
   recv_timeout
   rwlock_decode_error
   scope_cancel
@@ -52,14 +50,9 @@ std.concurrent [-]
   select2
   select_any
   select_any_u32
-  select_first
-  select_first_u32
-  select_recv_int
-  select_recv_int_u32
   send
   send_bytes
   send_cleanup_error
-  send_int
   store_payload_for_channel
   store_payload_for_channel_int
   store_payload_for_channel_u32
@@ -78,12 +71,10 @@ std.concurrent [-]
   try_lock
   try_recv
   try_recv_bytes
-  try_recv_int
   try_scope_spawn
   try_send
   try_send_bytes
   try_send_cleanup_error
-  try_send_int
   unlock_guard
   unlock_int
   write_lock
@@ -94,23 +85,15 @@ std.concurrent [concurrency]
   buffered_bytes_channel
   buffered_bytes_channel_u32
   buffered_channel
-  buffered_channel_int
-  buffered_channel_int_u32
   buffered_channel_u32
   bytes_channel
   channel
-  channel_int
-  channel_int_buffered
-  channel_int_buffered_u32
-  channel_int_u32
   mutex_int
   new_mutex
   new_rwlock
   scoped
   spawn
-  spawn_group
   spawn_named
-  spawn_task
   thread_local
   try_arc_new
   try_atomic_bool

@@ -121,7 +121,7 @@ A constructor without `try_` returns an object with handle `0` when the runtime 
 | `thread_local(f)` | `try_thread_local(f)` |
 | `new_mutex(v)`, `new_rwlock(v)` | `try_new_mutex(v)`, `try_new_rwlock(v)` |
 
-The types that only hold `Int` are deprecated too. `IntChannel` becomes `Sender[Int]` and `Receiver[Int]`, and `IntMutex` becomes `Mutex[Int]`. The mapping of their functions is in [Concurrency runtime](io-concurrency-runtime.md#migration-strategy-legacy---generic).
+`IntMutex`, which only holds an `Int`, is deprecated too: use `Mutex[Int]`. `IntChannel`, `spawn_task`, `spawn_group` and `select_first` are not in `std` any more: use `Sender[Int]` and `Receiver[Int]`, `try_spawn` and `try_scoped`. The mapping of all these functions is in [Concurrency runtime](io-concurrency-runtime.md#migration-strategy-legacy---generic).
 
 Migration action:
 

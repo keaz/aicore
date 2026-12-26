@@ -59,9 +59,9 @@ generation 0, so the first 128 handles are `1..128` as before.
 | generation older than the slot (or the slot's generation has wrapped) | released: behaves like a closed, empty channel |
 | `handle <= 0`, out of range, generation not issued yet, or slot inactive at that generation | not found (unchanged codes) |
 
-On a released handle `send_int`, `try_send_int`, `recv_int` and `try_recv_int`
-return `Closed` (6) and `close_channel` returns success, so `close_sender` and
-`close_receiver` on the same channel stay safe in either order.
+On a released handle sending and receiving return `Closed` (6) and closing
+returns success, so `close_sender` and `close_receiver` on the same channel stay
+safe in either order.
 
 Generations wrap at `2^23` (`AIC_RT_CONC_CHANNEL_GEN_LIMIT`), so every handle is
 at most `2^30`. That keeps handles inside the `*_u32` helpers. A stale handle could only alias a new channel if the same slot were
@@ -73,14 +73,14 @@ Generic channels carry payload ids into `aic_rt_conc_payloads`. The runtime
 cannot tell payload ids from plain `Int` values, so it never drops values itself:
 it only releases a slot whose buffer is empty. `close_receiver` (std) closes the
 channel and then receives and drops every buffered payload, which empties the
-buffer and releases the slot. `close_sender` and `close_channel` keep buffered
+buffer and releases the slot. `close_sender` keeps buffered
 values receivable; the slot is released when the last one is taken. A channel
 closed that way and never drained keeps its slot.
 
 ### Exhaustion
 
-When all slots are open, channel creation returns `Io` (7). `channel_int(...)`
-and the new `try_buffered_channel(...)` surface it as `Err(Io)`.
+When all slots are open, channel creation returns `Io` (7), and
+`try_buffered_channel(...)` surfaces it as `Err(Io)`.
 `channel()`/`buffered_channel(...)` keep their tuple signature and return handle
 `0`; they are deprecated.
 
@@ -96,10 +96,10 @@ Execution tests in `tests/execution_tests.rs`:
 
 - `exec_channel_slots_are_reclaimed_after_close`: 1,000 empty channels closed by
   `close_receiver`, 5,000 channels closed with a buffered `String` payload (more
-  than the 4,096-slot payload table), 300 channels drained to `Closed` after
-  `close_sender`, and 300 `IntChannel`s closed with `close_channel`.
+  than the 4,096-slot payload table), and 300 channels drained to `Closed` after
+  `close_sender`.
 - `exec_channel_stale_handle_after_slot_reuse_fails_closed`: after a new channel
-  reuses a released slot, `send`, `try_send`, `recv_timeout` and `send_int` on the
+  reuses a released slot, `send`, `try_send` and `recv_timeout` on the
   old handle fail with `Closed`, closing it again returns `Ok`, the new channel
   stays empty and still works, and a never-issued handle returns `NotFound`.
 - `exec_channel_exhaustion_reports_error_and_recovers`: 128 open channels reach the

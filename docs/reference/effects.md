@@ -46,7 +46,7 @@ extern_effects  = "effects" "{" ( effect_name ("," effect_name)* ","? )? "}" ;
   - calling `async fn` still contributes the callee effect set
   - `await` does not erase effect obligations
 - A call that closes, joins or consumes a handle is the last use of it. A use afterwards is `E1277`:
-  - `IntChannel`, `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_channel`, `file_close`, `wait` and the other closing functions take them over
+  - `IntMutex`, `FileHandle`, `TcpStream`, `UdpSocket`, `TlsStream` and `ProcHandle` have one owner, and `close_mutex`, `file_close`, `wait` and the other closing functions take them over
   - `Sender[T]`, `Receiver[T]` and `Task[T]` are shared, and `close_sender`, `close_receiver`, `join`, `join_value`, `join_task` and `cancel_task` use up the variable that they get; see [Ownership of resource handles](./memory.md#ownership-of-resource-handles)
 - Diagnostics are stable and machine-readable: `E2001`..`E2010` for effect, capability and `extern` checks, `E2012`..`E2015` for [total functions](#total-functions), `E2016`..`E2020` for [effects in function types](#effects-in-function-types), `E1379` for [`change`](#the-effect-change), and [of `drop` methods](#effects-of-drop-methods), `E2021`..`E2024` for [declared effects](#declared-effects), and `E2009`, `E1108` and `E2030` for [capabilities](#capabilities).
 
@@ -88,7 +88,7 @@ fn main() -> Int effects { fs, io } capabilities { fs, io } {
 
 The other rules:
 
-- **In `std` a function has the clause when it takes a path, an address or a command, or makes something from nothing**: `fs.read_text(path)`, `net.tcp_connect(addr, 100)`, `proc.run(command)`, `env.get(key)`, `time.now_ms()`, `rand.random_bool()`, `print_int(x)`, `concurrent.channel_int()`. The functions on a file, a socket, a process, a channel or a lock have none. A receive with a timeout reads the clock for itself, so it has the effect `time` and no `capabilities { time }`.
+- **In `std` a function has the clause when it takes a path, an address or a command, or makes something from nothing**: `fs.read_text(path)`, `net.tcp_connect(addr, 100)`, `proc.run(command)`, `env.get(key)`, `time.now_ms()`, `rand.random_bool()`, `print_int(x)`, `concurrent.try_channel()`. The functions on a file, a socket, a process, a channel or a lock have none. A receive with a timeout reads the clock for itself, so it has the effect `time` and no `capabilities { time }`.
 - The functions of `std.io` on a `Reader` or a `Writer` have `capabilities { io }`. Everybody can write `Reader::ReadStdin`, so the value is no proof of a right.
 - **Methods follow the same rule**, also `drop` methods and default bodies. The clause of a default body is the one of the method in the trait.
 - **A method of an `impl` cannot have a capability that the method of the trait does not have** (`E1108`). So a trait without the clause says: each `impl` works with what it has inside.
