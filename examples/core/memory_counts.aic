@@ -9,7 +9,8 @@ module examples.core.memory_counts;
 // Run: cargo run --quiet --bin aic -- run --count-memory examples/core/memory_counts.aic
 //
 // `memory-counts.json` then has these operations, among others:
-//   "allocate": {"count": 2, "bytes": 160}    `values` and the block that `next` got
+//   "allocate": {"count": 3, "bytes": 165}    `values`, the block that `next` got, and
+//   "bookkeeping": {"count": 1, "bytes": 5}   what the runtime needs for itself
 //   "copy": {"count": 1, "bytes": 64}         the 8 numbers in it
 //   "detach": {"count": 1}
 //   "retain": {"local": 1, ...}               `let mut next = values;`

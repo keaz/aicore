@@ -142,7 +142,7 @@ impl<'l> Nodes<'l> {
         // the line of the function.
         let is_start = column == 1 && field(scope, "scopeLine: ")?.parse() == Ok(line);
         let origin = match is_start {
-            true => "parameters",
+            true => "entry",
             false if self.byte_at(&path, line, column) == Some(b'}') => "scope_end",
             false => "source",
         };
@@ -396,7 +396,7 @@ shared:
 }
 "#;
         assert_eq!(functions, expected);
-        for origin in ["parameters", "source", "scope_end"] {
+        for origin in ["entry", "source", "scope_end"] {
             let origin = format!(r#"\22origin\22:\22{origin}\22"#);
             assert_eq!(counted.matches(&origin).count(), 1, "{counted}");
         }

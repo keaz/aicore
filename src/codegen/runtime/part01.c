@@ -762,7 +762,10 @@ static void aic_rt_count_allocate(size_t bytes) {
     aic_rt_count(AIC_RT_OP_ALLOCATE_BYTES, bytes);
 }
 
+/* Memory for the runtime itself. It is an `allocate` like any other, and this says
+ * why there is one. */
 static void aic_rt_count_bookkeeping(size_t bytes) {
+    aic_rt_count_allocate(bytes);
     aic_rt_count(AIC_RT_OP_BOOKKEEPING, 1);
     aic_rt_count(AIC_RT_OP_BOOKKEEPING_BYTES, bytes);
 }

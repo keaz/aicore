@@ -41,9 +41,14 @@ impl Counted {
         number.as_u64().unwrap_or_else(|| panic!("no {name}"))
     }
 
+    /// How many blocks the program got. The runtime also asks for memory for itself.
+    fn blocks(&self) -> u64 {
+        self.number("allocate.count") - self.number("bookkeeping.count")
+    }
+
     /// Each block that the program got went back.
     fn is_balanced(&self) -> bool {
-        self.number("allocate.count") + self.number("reallocate.count") == self.number("free.count")
+        self.blocks() + self.number("reallocate.count") == self.number("free.count")
     }
 }
 
@@ -131,11 +136,18 @@ fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Count
     }
 }
 
-/// The numbers that are not 0, without the memory of the runtime for itself.
+/// The numbers that are not 0, without the memory of the runtime for itself. That is a
+/// part of `allocate`.
 fn shown(counts: &Value) -> String {
-    let numbers = numbers(counts).into_iter();
-    let numbers = numbers.filter(|(name, _)| !name.starts_with("bookkeeping."));
-    let shown = numbers.map(|(name, number)| format!("{name}={number}"));
+    let mut numbers = numbers(counts);
+    for field in ["count", "bytes"] {
+        let own = numbers.remove(&format!("bookkeeping.{field}"));
+        let all = numbers.entry(format!("allocate.{field}")).or_default();
+        let blocks = all.checked_sub(own.unwrap_or_default());
+        *all = blocks.expect("`allocate` has the `bookkeeping`");
+    }
+    let shown = numbers.iter().filter(|(_, number)| **number != 0);
+    let shown = shown.map(|(name, number)| format!("{name}={number}"));
     shown.collect::<Vec<_>>().join(" ")
 }
 
@@ -319,6 +331,34 @@ fn threads_count_together_and_atomic_operations_apart() {
 }
 
 #[test]
+fn a_handle_counts_each_of_its_owners_once() {
+    let counted = count_with(
+        "fn keep[T](value: T) -> Int { let kept = vec.vec_of(value); kept.len() }
+        fn keep_three[T](value: T) -> Int { keep(value) + keep(value) + keep(value) }
+        fn main() -> Int {
+            let ends: (Sender[Int], Receiver[Int]) = channel();
+            keep_three(new_mutex(1)) + keep_three(new_rwlock(1)) +
+                keep_three(atomic_int(1)) + keep_three(atomic_bool(true)) +
+                keep_three(thread_local(|| -> Int { 1 })) +
+                keep_three(concurrent.spawn(|| -> Int { 1 })) +
+                keep_three(ends.0) + keep_three(ends.1) - 24
+        }",
+        &[],
+        &[],
+    );
+    assert_eq!(
+        counted.output.status.code(),
+        Some(0),
+        "{}",
+        counted.stderr()
+    );
+    // Each of the 8 handles gets two more owners. A new handle has one without a `retain`.
+    assert_eq!(counted.number("retain.owner"), 16);
+    assert_eq!(counted.number("release.owner"), 24);
+    assert!(counted.is_balanced());
+}
+
+#[test]
 fn a_panic_has_counts_of_its_own() {
     let body = "fn main() -> Int {
         let v = vec.vec_of(1);
@@ -344,7 +384,7 @@ fn a_panic_has_counts_of_its_own() {
     }";
     let caught = count_with(body, &[], &[]);
     assert_eq!(caught.output.status.code(), Some(0));
-    assert_eq!(caught.number("allocate.count"), 3);
+    assert_eq!(caught.blocks(), 3);
     assert_eq!(caught.number("free.count"), 2);
     let mut places = caught.report["places"].as_array().expect("places").iter();
     let catch = places.find(|at| at["place"]["module"] == "std.panic");

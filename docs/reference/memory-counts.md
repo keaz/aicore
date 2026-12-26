@@ -35,23 +35,24 @@ A *block* is one piece of heap memory: the buffer of a `Vec`, the bytes of a `St
 
 | Operation | What it counts |
 |---|---|
-| `allocate` | New blocks (`count`) and the bytes for their contents (`bytes`). |
+| `allocate` | Requests for memory (`count`) and their `bytes`: new blocks, and what the runtime needs for itself. |
 | `reallocate` | A block that had one owner got another size. Its contents moved, and nothing else has to be done for them. A `Vec` or a `Map` that grows does this. |
 | `copy` | The contents of a block were written a second time, when their number is known only at run time: the elements of a vector or the bytes of a text. Each source is one copy, so `a + b` has two. |
 | `detach` | A write found another owner, so it made a block of its own first. |
 | `retain` | A value got one more owner: `local` for a block of one thread, `atomic` for a block that several threads can use, `owner` for a value with a handle or a `drop` method, an `Arc`, a channel and the like. |
 | `release` | An owner ended, with the same three kinds. `last` is how many of the `local` and `atomic` ones ended their block. |
-| `free` | A block went back to the allocator, after its last `release` or because of a `reallocate`. |
+| `free` | A block went back to the allocator, after its last `release` or because of a `reallocate`. Memory of the runtime for itself is not in this number. |
 | `check_unique` | A write asked whether its block has one owner (`count`), and how often the answer was yes (`unique`). |
 | `cross_thread` | A value went to another thread: `marked` blocks that count with atomic operations from then on, and `copied` blocks. |
-| `bookkeeping` | Memory that the runtime uses for itself, for example its tables of tasks and channels. It is in none of the other numbers. |
+| `bookkeeping` | How much of `allocate` is memory of the runtime for itself: for example its tables of tasks and channels, or the list that it needs to release a very deep value. |
 | `static_data` | A `retain` or `release` of a value in the program file, like the text `"abc"`. It changes no count. |
 
 Some rules follow from this:
 
-- `bytes` are the bytes of the contents. A block has 16 more in front of them, and the allocator can round the size up.
+- `bytes` of a block are the bytes of its contents. A block has 16 more in front of them, and the allocator can round the size up.
+- `bookkeeping` is a part of `allocate`, so do not add the two. The blocks of the program are `allocate` without `bookkeeping`. Each program has some `bookkeeping` before `main` starts.
 - The first owner of a new block is part of `allocate`. It is no `retain`.
-- `allocate.count + reallocate.count - free.count` is the number of blocks that are still there at the end. A program that ends normally has 0, apart from values that live until the end of the process.
+- `allocate.count - bookkeeping.count + reallocate.count - free.count` is the number of blocks that are still there at the end. A program that ends normally has 0, apart from values that live until the end of the process.
 - An element of a vector or the contents of a `Box` have a size that the type gives. Writing one is no `copy`. So a write to a shared `Box` has a `detach` and an `allocate`, and no `copy`.
 - A write to a vector can ask twice: whether to detach, and whether the elements can move to the new block. So `check_unique.count` can be larger than the number of writes.
 - The counts are what the program asks for. In an optimized build LLVM removes some pairs of `retain` and `release` from a normal program. They are still counted here, so the counts do not depend on the optimization level.
@@ -78,7 +79,7 @@ The function `sum` in this program only reads its vector. It borrows it, so the 
 `places` has the operations of each place in the source. This is a part of the report for the example:
 
 ```json
-{"place": {"module": "examples.core.memory_counts", "file": "memory_counts.aic", "line": 35, "column": 16, "function": "main", "origin": "source"},
+{"place": {"module": "examples.core.memory_counts", "file": "memory_counts.aic", "line": 36, "column": 16, "function": "main", "origin": "source"},
  "counts": {"allocate": {"count": 1, "bytes": 80}, "copy": {"count": 1, "bytes": 64}, "detach": {"count": 1}, "release": {"local": 1, "atomic": 0, "owner": 0, "last": 0}, "check_unique": {"count": 9, "unique": 7}},
  "counts_while_unwinding": {}}
 ```
@@ -86,7 +87,7 @@ The function `sum` in this program only reads its vector. It borrows it, so the 
 - A place has only the operations that happened there. It has the sum of all its runs, so a place in a loop can have large numbers.
 - The place of an operation is the innermost expression or statement that needs it. Work of the runtime and of functions that the compiler writes for a type, for example to release all parts of a struct, belongs to the place that causes it.
 - A function has places of its own, also a function of `std` or of a package. The place that calls it does not have their operations too.
-- `origin` says what kind of place it is: `source` for an expression or a statement, `scope_end` for the end of a block, where the locals end, and `parameters` for the start of a function.
+- `origin` says what kind of place it is: `source` for an expression or a statement, `scope_end` for the end of a block, where the locals end, and `entry` for the start of a function.
 - `file` starts at the folder of the project, so it is the same on each computer. A file of `std` starts with `std/`.
 - A generic function has the same places for all types that it is used with.
 - What a task does outside of its closure belongs to the place that starts the task.
@@ -115,7 +116,7 @@ The schema is [`memory-counts.schema.json`](../agent-tooling/schemas/memory-coun
   "complete": true,
   "incomplete_reasons": [],
   "counts": {
-    "allocate": {"count": 2, "bytes": 160},
+    "allocate": {"count": 3, "bytes": 165},
     "…": {}
   },
   "counts_while_unwinding": {"…": {}},

@@ -146,8 +146,8 @@
           "type": "string"
         },
         "origin": {
-          "description": "`source`: an expression or a statement. `scope_end`: what a block releases at its end. `parameters`: the start of a function.",
-          "enum": ["source", "scope_end", "parameters"]
+          "description": "`source`: an expression or a statement. `scope_end`: what a block releases at its end. `entry`: the start of a function.",
+          "enum": ["source", "scope_end", "entry"]
         }
       }
     },
@@ -241,7 +241,10 @@
             "copied": { "$ref": "#/definitions/number" }
           }
         },
-        "bookkeeping": { "$ref": "#/definitions/requests" },
+        "bookkeeping": {
+          "description": "The part of `allocate` that is memory of the runtime for itself.",
+          "allOf": [{ "$ref": "#/definitions/requests" }]
+        },
         "static_data": {
           "type": "object",
           "additionalProperties": false,
