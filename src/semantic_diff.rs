@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::ast::{self, BinOp, Expr, ExprKind, Pattern, PatternKind, Stmt, TypeExpr, TypeKind};
 use crate::loop_clauses::{self, written_condition, written_measure};
 use crate::machine_paths;
+use crate::ownership::{ParameterMode, ShareEntry};
 use crate::parameter_modes::{changes_without_lending, ModeIndex};
 use crate::parser;
 use crate::quantifiers::written_quantifier;
@@ -16,6 +17,7 @@ use crate::resolver::effective_visibility;
 
 mod conditions;
 mod members;
+mod ownership;
 mod types;
 
 use members::{Item, ItemKey, Place};
@@ -79,6 +81,10 @@ struct FunctionSemantic {
     /// The parameters with a `Map` or `Set` that changes for the caller, although the
     /// signature does not have `RefMut`. `None` when the program does not compile.
     changes: Option<Vec<String>>,
+    /// What the function does with its parameters, and the values that get a second
+    /// owner in it. `None` when the program does not compile.
+    modes: Option<Vec<ParameterMode>>,
+    shares: Option<Vec<ShareEntry>>,
     place: Place,
 }
 
@@ -92,6 +98,8 @@ struct Declarations {
     /// The structs, enums and type aliases: module and name.
     types: BTreeMap<(String, String), TypeItem>,
     modes: ModeIndex,
+    /// The values with a second owner, by file. `None` when the program does not compile.
+    shares: Option<BTreeMap<String, Vec<ShareEntry>>>,
     /// The file whose items are added now.
     file: String,
 }
@@ -106,7 +114,7 @@ pub fn diff_files(old_file: &Path, new_file: &Path) -> anyhow::Result<SemanticDi
 fn collect_declarations(entry_file: &Path) -> anyhow::Result<Declarations> {
     let mut visited = BTreeSet::new();
     let mut declarations = Declarations::default();
-    declarations.modes.add_program(entry_file);
+    declarations.add_ownership(entry_file);
     collect_declarations_recursive(entry_file, &mut visited, &mut declarations)?;
     declarations.join_struct_variants();
     Ok(declarations)
@@ -236,6 +244,8 @@ impl Declarations {
         let modes = (self.modes).get(&self.file, function.span.start, &function.name);
         FunctionSemantic {
             changes: modes.map(|modes| changes_without_lending(function, modes)),
+            modes: modes.cloned(),
+            shares: self.shares_of(function),
             ..build_function_semantic(module, function)
         }
     }
@@ -265,6 +275,8 @@ fn build_function_semantic(module: &str, function: &ast::Function) -> FunctionSe
         requires: function.requires.as_ref().map(render_expr),
         ensures: function.ensures.as_ref().map(render_expr),
         changes: None,
+        modes: None,
+        shares: None,
         place: Place::Own,
     }
 }
@@ -455,6 +467,30 @@ fn compare(old: &Declarations, new: &Declarations) -> SemanticDiffReport {
                             Some(json!({ "added": added, "removed": removed })),
                         );
                     }
+                }
+
+                for change in ownership::mode_changes(old_function, new_function) {
+                    let [before, after] = change.values();
+                    push_change(
+                        &mut changes,
+                        "parameter_mode_changed",
+                        &key,
+                        change.is_breaking(),
+                        before,
+                        after,
+                        None,
+                    );
+                }
+                for share in ownership::new_shares(old_function, new_function) {
+                    push_change(
+                        &mut changes,
+                        "share_added",
+                        &key,
+                        false,
+                        None,
+                        Some(ownership::share_value(share)),
+                        None,
+                    );
                 }
 
                 if old_function.requires != new_function.requires {

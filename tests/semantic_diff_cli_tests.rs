@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tempfile::tempdir;
 
 mod support;
@@ -95,6 +95,8 @@ fn semantic_diff_cli_compares_the_two_versions_of_the_example() {
             ("capabilities_changed", "normalize", true),
             ("requires_changed", "normalize", true),
             ("function_added", "parse_number", false),
+            ("parameter_mode_changed", "size", false),
+            ("share_added", "sum_and_raise", false),
         ]
     );
 }
@@ -223,4 +225,217 @@ fn a_function_method_or_trait_that_fewer_modules_can_use_is_breaking() {
     assert_eq!(found, of_each("private to pub", false));
     // The items of `std` without a modifier are public.
     assert_eq!(changes("std.main", "", "pub "), []);
+}
+
+/// The changes between two versions of the module `demo.main`.
+fn changes_between(old: &str, new: &str) -> Vec<Value> {
+    let dir = tempdir().expect("tempdir");
+    let [old, new] = [("old.aic", old), ("new.aic", new)].map(|(name, body)| {
+        let file = dir.path().join(name);
+        let source = format!(
+            "module demo.main;\nimport std.concurrent;\nimport std.io;\nimport std.map;\nimport std.vec;\n{body}"
+        );
+        fs::write(&file, source).expect("write a version");
+        file.to_string_lossy().to_string()
+    });
+    let output = run_aic(&["diff", "--semantic", &old, &new]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("parse JSON");
+    report["changes"].as_array().expect("changes").clone()
+}
+
+#[test]
+fn a_parameter_that_is_taken_now_is_a_change() {
+    let changes = changes_between(
+        "pub fn size(v: Vec[Int]) -> Int { v.len() }",
+        "pub fn size(v: Vec[Int]) -> Int { let w = vec.push(v, 1); w.len() }",
+    );
+    assert_eq!(
+        Value::from(changes),
+        json!([{
+            "kind": "parameter_mode_changed",
+            "module": "demo.main",
+            "function": "size",
+            "breaking": false,
+            "old": { "name": "v", "mode": "borrows", "value": "data" },
+            "new": { "name": "v", "mode": "takes", "value": "data" },
+        }])
+    );
+
+    // The caller loses a value with one owner, so a use of it after the call is an error
+    // now. This has every kind of parameter, and a method.
+    let types = "struct Keep { stock: Map[String, Int] }\nstruct Shop { n: Int }\n";
+    let old = format!(
+        "{types}fn ends(m: Map[String, Int]) -> Int {{ map.size(m) }}
+fn returns(m: Map[String, Int]) -> Map[String, Int] {{ map.new_map() }}
+fn any[T](v: T) -> Int {{ 1 }}
+fn closes(tx: Sender[Int]) -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{ 1 }}
+impl Shop {{ fn keep(self, m: Map[String, Int]) -> Int {{ map.size(m) }} }}
+"
+    );
+    let new = format!(
+        "{types}fn ends(m: Map[String, Int]) -> Int {{ map.close_map(m); 1 }}
+fn returns(m: Map[String, Int]) -> Map[String, Int] {{ m }}
+fn any[T](v: T) -> Int {{ let w = [v]; w.len() }}
+fn closes(tx: Sender[Int]) -> Int effects {{ concurrency }} capabilities {{ concurrency }} {{ let _ = close_sender(tx); 1 }}
+impl Shop {{ fn keep(self, m: Map[String, Int]) -> Int {{ map.close_map(m); 1 }} }}
+"
+    );
+    let changes = changes_between(&old, &new);
+    let found: Vec<_> = (changes.iter())
+        .map(|change| {
+            assert_eq!(change["kind"], "parameter_mode_changed", "{change:#}");
+            assert_eq!(change["old"]["mode"], "borrows", "{change:#}");
+            assert_eq!(change["breaking"], true, "{change:#}");
+            let new = &change["new"];
+            let text = |value: &Value| value.as_str().expect("text").to_string();
+            let flag = |name: &str| new[name] == true;
+            (
+                text(&change["function"]),
+                text(&new["value"]),
+                flag("only_if_result_kept"),
+                flag("uses_up"),
+            )
+        })
+        .collect();
+    let found: Vec<_> = (found.iter())
+        .map(|(function, value, kept, up)| (function.as_str(), value.as_str(), *kept, *up))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Shop::keep", "unique", false, false),
+            ("any", "generic", false, false),
+            ("closes", "data", false, true),
+            ("ends", "unique", false, false),
+            ("returns", "unique", true, false),
+        ]
+    );
+    // The other way around, no caller loses more than before.
+    assert_eq!(changes_between(&new, &old), Vec::<Value>::new());
+}
+
+#[test]
+fn a_parameter_with_one_owner_now_is_a_breaking_change() {
+    let body = "fn keep(b: Bag) -> Int { let all = vec.push([b], b); all.len() }";
+    let body = body.replace("vec.push([b], b)", "[b]");
+    let changes = changes_between(
+        &format!("pub struct Bag {{ a: Vec[Int] }}\n{body}"),
+        &format!("pub struct Bag {{ a: Vec[Int], m: Map[String, Int] }}\n{body}"),
+    );
+    let kinds: Vec<_> = changes.iter().map(|it| it["kind"].clone()).collect();
+    assert_eq!(
+        kinds,
+        ["field_added", "parameter_mode_changed"],
+        "{changes:#?}"
+    );
+    assert_eq!(changes[1]["breaking"], true);
+    assert_eq!(changes[1]["old"]["value"], "data");
+    assert_eq!(changes[1]["new"]["value"], "unique");
+
+    // With another type, `params_changed` says all.
+    let changes = changes_between(
+        "fn f(v: Vec[Int]) -> Int { v.len() }",
+        "fn f(v: Map[String, Int]) -> Int { map.close_map(v); 1 }",
+    );
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(changes[0]["kind"], "params_changed");
+}
+
+/// A loop over a vector that `update` changes, with `turn` as the body of the loop.
+fn loop_with(turn: &str) -> String {
+    format!(
+        "fn update(v: Vec[Int], i: Int) -> Vec[Int] {{ let mut w = v; w[i] = w[i] + 1; w }}
+fn total(numbers: Vec[Int]) -> Int {{
+    let mut v = numbers;
+    let mut seen = 0;
+    for i in 0..numbers.len() {{
+        {turn}
+    }}
+    seen
+}}
+"
+    )
+}
+
+#[test]
+fn a_share_that_is_new_in_a_function_is_a_change() {
+    let fast =
+        loop_with("let before = v[i]; let next = update(v, i); seen = seen + before; v = next;");
+    let slow = loop_with("let next = update(v, i); seen = seen + v[i]; v = next;");
+    assert_eq!(
+        Value::from(changes_between(&fast, &slow)),
+        json!([{
+            "kind": "share_added",
+            "module": "demo.main",
+            "function": "total",
+            "breaking": false,
+            "new": {
+                "value": "'v'",
+                "type": "Vec[Int]",
+                "kept_by": { "kind": "call", "name": "update" },
+                "reason": "read_again",
+                "in_loop": true,
+                "at": { "line": 11, "column": 27 },
+                "later_use": { "line": 11, "column": 48 },
+            },
+        }])
+    );
+    assert_eq!(changes_between(&slow, &fast), Vec::<Value>::new());
+
+    // The same share costs more in a loop, and less outside of it.
+    let outside = "fn f(v: Vec[Int]) -> Int { let a = vec.push(v, 1); for i in 0..3 { let _ = i; }; a.len() + v.len() }";
+    let inside = "fn f(v: Vec[Int]) -> Int { let mut n = 0; for i in 0..3 { let a = vec.push(v, 1); n = n + a.len() + v.len(); }; n }";
+    let changes = changes_between(outside, inside);
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(changes[0]["new"]["in_loop"], true);
+    assert_eq!(changes_between(inside, outside), Vec::<Value>::new());
+
+    // Each one more counts, also in a closure and in a method.
+    let twice = "struct S { n: Int }
+impl S { fn g(self, v: Vec[Int]) -> Int { let a = vec.push(v, 1); let b = vec.push(v, 1); a.len() + b.len() + v.len() } }
+fn f(v: Vec[Int]) -> Int { let h = |n: Int| -> Int { let a = vec.push(v, n); a.len() + v.len() }; h(1) }";
+    let once = twice
+        .replace("let b = vec.push(v, 1)", "let b = [1]")
+        .replace("let a = vec.push(v, n)", "let a = [n]");
+    let changes = changes_between(&once, twice);
+    let functions: Vec<_> = changes.iter().map(|it| it["function"].clone()).collect();
+    assert_eq!(functions, ["S::g", "f"], "{changes:#?}");
+}
+
+#[test]
+fn comments_names_and_layout_are_no_change_of_the_ownership() {
+    let turn = "let next = update(v, i); seen = seen + v[i]; v = next;";
+    let old = loop_with(turn);
+    let commented = old
+        .replace("fn total", "// Adds the numbers.\n\nfn   total")
+        .replace(
+            "let next",
+            "// The vector is read again.\n\n        let  next",
+        );
+    assert_eq!(changes_between(&old, &commented), Vec::<Value>::new());
+    // Another name of a local, and another order of the functions.
+    let renamed = loop_with(
+        &turn
+            .replace("next", "changed")
+            .replace("seen + v[i]", "v[i] + seen"),
+    )
+    .replace("let mut v = numbers", "let mut w = numbers")
+    .replace("update(v, i)", "update(w, i)")
+    .replace("v[i] + seen", "w[i] + seen")
+    .replace("v = changed", "w = changed");
+    let (update, total) = renamed.split_at(renamed.find("fn total").expect("total"));
+    let renamed = format!("{total}{update}");
+    assert_eq!(changes_between(&old, &renamed), Vec::<Value>::new());
+}
+
+#[test]
+fn a_version_with_errors_has_no_changes_of_the_ownership() {
+    // The other changes are there: they need no types.
+    let changes = changes_between(
+        "fn size(v: Vec[Int]) -> Int { v.len() }",
+        "fn size(v: Vec[Int]) -> Int effects { io } { let w = vec.push(v, 1); w.len() + \"a\" }",
+    );
+    let kinds: Vec<_> = changes.iter().map(|it| it["kind"].clone()).collect();
+    assert_eq!(kinds, ["effects_changed"], "{changes:#?}");
 }

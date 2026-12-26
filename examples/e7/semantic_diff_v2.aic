@@ -1,6 +1,13 @@
 module examples.e7.semantic_diff;
 
-fn normalize[T](_x: T, default_value: Int) -> Int effects { fs, io } capabilities { fs, io } requires true ensures result >= 0 {
+import std.vec;
+
+fn normalize[T](_x: T, default_value: Int) -> Int
+    effects { fs, io }
+    capabilities { fs, io }
+    requires true
+    ensures result >= 0
+{
     if default_value >= 0 {
         default_value
     } else {
@@ -60,4 +67,29 @@ impl Shape[Square] {
     fn area(self: Square) -> Int {
         self.side * self.side
     }
+}
+
+// Borrows `numbers` in the first version, and keeps it in the second one.
+pub fn size(numbers: Vec[Int]) -> Int {
+    let more = vec.push(numbers, 0);
+    more.len() - 1
+}
+
+fn raise(numbers: Vec[Int], at: Int) -> Vec[Int] {
+    let mut raised = numbers;
+    raised[at] += 1;
+    raised
+}
+
+// Both versions return the same number. The second one reads the vector after the
+// call, so each turn of the loop copies it.
+fn sum_and_raise(start: Vec[Int]) -> Int {
+    let mut numbers = start;
+    let mut sum = 0;
+    for at in 0..start.len() {
+        let raised = raise(numbers, at);
+        sum += numbers[at];
+        numbers = raised;
+    };
+    sum
 }

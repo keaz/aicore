@@ -46,6 +46,8 @@ Common `changes[].kind` values:
 - `params_changed`
 - `return_changed`
 - `changes_changed`: the function changes a `Map` or `Set` in other parameters than before
+- `parameter_mode_changed`: the function takes a parameter that it borrowed before
+- `share_added`: a value gets a second owner in the function, and did not before
 - `effects_changed`, `capabilities_changed`
 - `requires_changed`
 - `ensures_changed`
@@ -75,6 +77,40 @@ A change of a function or a method has its name in `changes[].function`, one of 
 
 An `impl` that is new or gone is one change, without its methods, and so is a struct or an enum, without its fields or variants. The order of the fields changes nothing. `self`, `self: Self` and `self: Circle` are equal.
 
+### Ownership
+
+No signature shows what a function does with its parameters, and which values it copies when they change. Two kinds of changes do:
+
+- `parameter_mode_changed` has the parameter in `old` and `new`, in the form of `aic symbols --json`: `name`, `mode` (`borrows` or `takes`), `value` (`unique` for a value with one owner, `data`, or `generic` for a type parameter) and the flags `only_if_result_kept` and `uses_up`. See [the mode of a parameter](../../reference/memory.md#how-to-see-the-mode-of-a-parameter).
+- `share_added` has the value in `new`, in the form of `aic check --report-shares --json`: `value`, `type`, `kept_by`, `reason` and `in_loop`, with the line and the column of the value (`at`) and of the next read (`later_use`) in the new file. With `in_loop: true` each turn of a loop makes the second owner, and a change of the value then copies it each time. See [ownership of data](../../reference/memory.md#ownership-of-data).
+
+```json
+{
+  "kind": "share_added",
+  "module": "examples.e7.semantic_diff",
+  "function": "sum_and_raise",
+  "breaking": false,
+  "new": {
+    "value": "'numbers'",
+    "type": "Vec[Int]",
+    "kept_by": { "kind": "call", "name": "raise" },
+    "reason": "read_again",
+    "in_loop": true,
+    "at": { "line": 90, "column": 28 },
+    "later_use": { "line": 91, "column": 16 }
+  }
+}
+```
+
+What gives no entry:
+
+- a change of comments, of the layout, of the order of the functions, or of the name of a variable
+- a share that is gone or has left a loop
+- a parameter that the function borrows now and took before. This breaks the callers in one case: a value with [`#[must_end(..)]`](../../reference/memory.md#values-that-must-be-ended) that the function ended before. The callers have to end it now, and `aic check` tells them (`E2025`)
+- a parameter with another type: `params_changed` says that the callers have to change
+- the shares of a function that is new. `aic check --report-shares` lists them
+- a version that does not compile. Its other changes are there
+
 Contract-classification detail values:
 
 - `new_precondition`, `removed_precondition`, `precondition_changed`
@@ -85,6 +121,8 @@ Contract-classification detail values:
 - `function_removed`: breaking
 - `params_changed` / `return_changed` / `generics_changed`: breaking
 - `changes_changed`: breaking when `detail.added` has a parameter, because the signature is the same and the caller finds its map changed; non-breaking when there are only parameters in `detail.removed`
+- `parameter_mode_changed`: breaking when the caller loses the value now and kept it before, because a use after the call is an error then. That is so for a value with one owner, for a type parameter, which can stand for such a value, and for a shared value that the function uses up, such as the `Sender` in `close_sender(tx)`. It is also breaking when only a call that keeps the result loses the value. Non-breaking for data: each caller compiles and gets the same result, but it can need a copy that it did not need before
+- `share_added`: non-breaking, only the cost is new
 - `effects_changed`, `capabilities_changed`:
   - an added effect or capability is breaking, because the callers need it too
   - a removed one is non-breaking

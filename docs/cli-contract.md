@@ -1018,7 +1018,7 @@ aic diff --semantic <old-file> <new-file> --fail-on-breaking
 Output shape:
 
 - `changes[]`
-  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
+  - `kind` (for example `function_added`, `function_removed`, `params_changed`, `changes_changed`, `parameter_mode_changed`, `share_added`, `effects_changed`, `capabilities_changed`, `requires_changed`, `constant_type_changed`, `field_type_changed`, `variant_added`, `impl_removed`)
   - `module`
   - `function`, for a function or a method: `area`, `Circle::area`, `Shape::area` for the method of the trait and `Shape[Circle]::area` for the one of an `impl`
   - `effect` instead, for a declared effect
@@ -1036,6 +1036,8 @@ Semantic comparisons include:
 - function signature components: generics, params, return type
 - effect-set changes
 - parameters whose `Map` or `Set` the function changes and hands back (`changes_changed`, with `detail.added` and `detail.removed`): breaking when one is added, because the signature stays the same
+- parameters that the function takes now and borrowed before (`parameter_mode_changed`, with the parameter in `old` and `new`): breaking when the caller loses the value, and non-breaking for data, where only the cost changes
+- values that get a second owner in the new version only (`share_added`, with the entry of `aic check --report-shares --json` in `new`, and `in_loop`): non-breaking. See [ownership](agent-tooling/commands/aic-diff.md#ownership)
 - contract changes (`requires`, `ensures`)
 - structs with their fields and invariants, newtypes and refinement types with the values that their conditions allow, enums with their variants, and type aliases
 - methods as functions, and the traits, `impl` blocks, constants and associated types; see [the kinds of changes](agent-tooling/commands/aic-diff.md#output-model)
