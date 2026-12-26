@@ -100,7 +100,7 @@ python3 scripts/ci/agent-pairs.py report OLD NEW
 
 ## Limits
 
-- The projects have 4 to 6 files. They ask for the kinds of change that happen in larger projects, but an agent can read all of the code.
+- The projects have 4 to 7 files with code. They ask for the kinds of change that happen in larger projects, but an agent can read all of the code.
 - The judge compares the text of tests without comments and spaces. A test that says the same in other words counts as changed when the task does not name it.
 - An agent that can read `DIR/log`, `DIR/state` or this repository can find more than its task. When you do not trust an agent, give it only its own folder, for example in a container.
 - The size and the start of a program are a large part of the counted instructions of these small programs.
