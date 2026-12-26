@@ -1,0 +1,430 @@
+{
+  "schema_version": "1.0",
+  "phase": "ownership",
+  "ok": true,
+  "complete": false,
+  "compiler_version": "0.1.0",
+  "model_version": "1.0",
+  "target": "native",
+  "profile": "program",
+  "form": "full",
+  "function": null,
+  "diagnostics": [],
+  "error": null,
+  "programs": [
+    {
+      "package": "",
+      "input": "shared_vector.aic",
+      "digest": "a3e30b295dc87951603e8c57bc85bfab97135aecca8d3a34d4750f9b66782fb0",
+      "functions": [
+        {
+          "key": "main",
+          "file": "shared_vector.aic",
+          "line": 31,
+          "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique", "bookkeeping"],
+          "unknown": ["library"],
+          "share_count": 1,
+          "witnesses": {
+            "allocate": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "bookkeeping": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "call:print_int#1",
+                  "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
+                  "in_loop": false
+                }
+              ]
+            },
+            "check_unique": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "copy": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "detach": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "free": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "reallocate": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "release": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            },
+            "retain": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "name:vec#1",
+                  "at": {"file": "shared_vector.aic", "line": 36, "column": 19},
+                  "in_loop": true
+                }
+              ]
+            }
+          },
+          "reasons": [
+            {
+              "reason": "library",
+              "name": "fwrite",
+              "witness": {
+                "steps": [
+                  {
+                    "function": "main",
+                    "site": "call:print_int#1",
+                    "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
+                    "in_loop": false
+                  }
+                ]
+              }
+            },
+            {
+              "reason": "library",
+              "name": "snprintf",
+              "witness": {
+                "steps": [
+                  {
+                    "function": "main",
+                    "site": "call:print_int#1",
+                    "at": {"file": "shared_vector.aic", "line": 48, "column": 5},
+                    "in_loop": false
+                  }
+                ]
+              }
+            }
+          ],
+          "sites": [
+            {
+              "key": "assign:row#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 36, "column": 13, "end_line": 36, "end_column": 35},
+              "in_loop": true,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            },
+            {
+              "key": "name:vec#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 36, "column": 19, "end_line": 36, "end_column": 34},
+              "in_loop": true,
+              "operations": {
+                "allocate": "sometimes",
+                "check_unique": "sometimes",
+                "copy": "sometimes",
+                "detach": "sometimes",
+                "free": "sometimes",
+                "reallocate": "sometimes",
+                "release": "sometimes",
+                "retain": "sometimes"
+              }
+            },
+            {
+              "key": "assign:rows#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 38, "column": 9, "end_line": 38, "end_column": 31},
+              "in_loop": true,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            },
+            {
+              "key": "name:vec#2",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 38, "column": 16, "end_line": 38, "end_column": 30},
+              "in_loop": true,
+              "operations": {
+                "allocate": "sometimes",
+                "check_unique": "sometimes",
+                "copy": "sometimes",
+                "detach": "sometimes",
+                "free": "sometimes",
+                "reallocate": "sometimes",
+                "release": "sometimes",
+                "retain": "sometimes"
+              }
+            },
+            {
+              "key": "call:play#1",
+              "kind": "call",
+              "origin": "source",
+              "span": {"line": 44, "column": 20, "end_line": 44, "end_column": 38},
+              "in_loop": true,
+              "operations": {"retain": "sometimes"},
+              "calls": ["play"],
+              "reaches": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique"]
+            },
+            {
+              "key": "assign:best#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 45, "column": 9, "end_line": 45, "end_column": 47},
+              "in_loop": true,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            },
+            {
+              "key": "call:sum#1",
+              "kind": "call",
+              "origin": "source",
+              "span": {"line": 45, "column": 23, "end_line": 45, "end_column": 32},
+              "in_loop": true,
+              "operations": {},
+              "calls": ["sum"],
+              "reaches": []
+            },
+            {
+              "key": "call:sum#2",
+              "kind": "call",
+              "origin": "source",
+              "span": {"line": 45, "column": 35, "end_line": 45, "end_column": 46},
+              "in_loop": true,
+              "operations": {},
+              "calls": ["sum"],
+              "reaches": []
+            },
+            {
+              "key": "assign:board#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 46, "column": 9, "end_line": 46, "end_column": 22},
+              "in_loop": true,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            },
+            {
+              "key": "call:print_int#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 48, "column": 5, "end_line": 48, "end_column": 34},
+              "in_loop": false,
+              "operations": {
+                "allocate": "sometimes",
+                "bookkeeping": "sometimes",
+                "copy": "sometimes",
+                "free": "sometimes",
+                "release": "sometimes"
+              },
+              "unknown": ["library"]
+            },
+            {
+              "key": "call:sum#3",
+              "kind": "call",
+              "origin": "source",
+              "span": {"line": 48, "column": 22, "end_line": 48, "end_column": 32},
+              "in_loop": false,
+              "operations": {},
+              "calls": ["sum"],
+              "reaches": []
+            },
+            {
+              "key": "scope_end#1",
+              "kind": "operation",
+              "origin": "scope_end",
+              "span": {"line": 50, "column": 1, "end_line": 50, "end_column": 2},
+              "in_loop": false,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            }
+          ],
+          "shares": [
+            {
+              "value": "'before'",
+              "type": "Board",
+              "kept_by": {"kind": "call", "name": "play"},
+              "reason": "read_again",
+              "in_loop": true,
+              "at": {"line": 44, "column": 25},
+              "later_use": {"line": 45, "column": 39},
+              "site": "call:play#1",
+              "hints": ["move_later_use", "build_new"]
+            }
+          ]
+        },
+        {
+          "key": "play",
+          "file": "shared_vector.aic",
+          "line": 12,
+          "parameters": [{"name": "board", "mode": "takes", "value": "data"}],
+          "possible": ["allocate", "reallocate", "copy", "detach", "retain", "release", "free", "check_unique"],
+          "unknown": [],
+          "share_count": 0,
+          "witnesses": {
+            "allocate": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "check_unique": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "copy": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "detach": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "free": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "reallocate": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "release": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            },
+            "retain": {
+              "steps": [
+                {
+                  "function": "play",
+                  "site": "assign:next#1",
+                  "at": {"file": "shared_vector.aic", "line": 15, "column": 9},
+                  "in_loop": true
+                }
+              ]
+            }
+          },
+          "reasons": [],
+          "sites": [
+            {
+              "key": "assign:next#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 15, "column": 9, "end_line": 15, "end_column": 64},
+              "in_loop": true,
+              "operations": {
+                "allocate": "sometimes",
+                "check_unique": "sometimes",
+                "copy": "sometimes",
+                "detach": "sometimes",
+                "free": "sometimes",
+                "reallocate": "sometimes",
+                "release": "sometimes",
+                "retain": "sometimes"
+              }
+            },
+            {
+              "key": "scope_end#1",
+              "kind": "operation",
+              "origin": "scope_end",
+              "span": {"line": 19, "column": 1, "end_line": 19, "end_column": 2},
+              "in_loop": false,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            }
+          ],
+          "shares": []
+        },
+        {
+          "key": "sum",
+          "file": "shared_vector.aic",
+          "line": 21,
+          "parameters": [{"name": "board", "mode": "borrows", "value": "data"}],
+          "possible": [],
+          "unknown": [],
+          "share_count": 0,
+          "witnesses": {},
+          "reasons": [],
+          "sites": [],
+          "shares": []
+        }
+      ]
+    }
+  ]
+}

@@ -13,11 +13,12 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
 | `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
 | `make memory-counts` | 13 programs with a fixed input, `--release` | each block, byte, copy and reference more than in the reviewed counts, with its place in the source; it only warns | work that is no memory operation; programs that no part of `benchmarks/memory/` is like |
+| `make ownership-check` | the same 13 programs, and with `AGAINST` all modules of `std`; it only reads their source | a new second owner in a loop, an answer that nobody knows any more, and each other operation that a function can do now, with its place; it only warns | how often a place runs; work that is no memory operation |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first seven are part of `make ci`.
+The first eight are part of `make ci`.
 
 ## Where the gates run
 
@@ -29,6 +30,7 @@ The first seven are part of `make ci`.
 | soak test | 100,000 requests | 1,000,000 requests | 100,000 in `make ci`, 1,000,000 each night |
 | `make memory-speed` | instructions; fails without a result | instructions; fails without a result | instructions and cycles, on a processor with a baseline. The machines of GitHub do not count, so the result there is "unmeasured" |
 | `make memory-counts` | yes, also compared with the commit before | no | `make ci` |
+| `make ownership-check` | yes, also compared with the commit before | no | `make ci` |
 | `make agent-tasks-check` | yes | no | `make ci` |
 
 - `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
@@ -307,6 +309,57 @@ A change that needs more operations and updates `counts.json` in the same commit
 
 CI never writes `counts.json`: `--update` refuses to run there. The job has no secrets, so it also runs for pull requests from forks.
 
+## Ownership gate
+
+`make ownership-check` makes the [ownership report](../agent-tooling/ownership-report.md) of the 13 programs of the counts gate, and compares it with the reviewed ones in `benchmarks/memory/ownership/`. The comparison is [`aic diff --ownership`](../agent-tooling/commands/aic-diff.md#compare-two-ownership-reports). It runs no program, so it needs two seconds and gives the same result on each machine.
+
+The two gates answer different questions. The counts gate says what a program really did with one input. This gate says what each function can do, also on a path that the program does not take. So it finds a loss in a function before a program pays for it, and it names the value and the later read that cause a second owner.
+
+### Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| same | No function has a difference. Its lines can be others. |
+| changed | Functions are new or gone, and no other one costs more or less. |
+| better | A function does less, and none does more. |
+| review | `aic diff` cannot say it, for example because a function has another name and other costs. |
+| worse | A function can do something that it did not do before, or does it at one more place. |
+| not compared | There is no verdict, and the gate says why: the program does not compile, it has no reviewed report, it is gone, or the two reports do not fit, such as `model_differs` for another version of the cost model. |
+
+A function that got worse makes its callers worse. The gate has one line for all of them, at the function whose code changed. `target/e8/ownership.json` has each function with all its changes, and the commands that show the same comparison.
+
+### When it stops a build
+
+Two kinds of findings can stop a build. All others only warn.
+
+| Finding | `kind` in `aic diff --ownership` |
+|---|---|
+| A value gets a second owner in a loop, and did not before. The next change of the value then copies it. | `share_added` with `new.in_loop` |
+| An operation was absent, and nobody knows now. Or there is one more reason for unknown answers. | `answer_lost`, `reason_added` |
+
+The last line is the result: `PASSED`, `FAILED` (there is such a finding), `UNMEASURED` (a program has no verdict) or `SKIPPED` (not Linux or macOS). All results but `PASSED` are warnings. With `AIC_REQUIRE_OWNERSHIP=1` they are errors. Without the variable the gate still ends with an error when there are no reviewed reports, and when the gate itself stops.
+
+**When to turn it on.** Set `AIC_REQUIRE_OWNERSHIP=1` at the step `Ownership` of `memory-linux` after 14 days in a row without a false finding in the runs for `main`. A finding is false when the function costs no more than before. When there is one, fix the gate or the compiler, add a test, and count the 14 days again. A finding that is right, but that the reviewer accepts, is not false.
+
+### Compared with an older commit
+
+A change can make a program worse and update its report in the same commit. So CI also compares with the commit before it, as the [counts gate](#who-accepts-higher-counts) does. On a developer machine, `make ownership-check AGAINST=main` does the same for the commit where the branch left `main`. This makes two more comparisons:
+
+- **The modules of `std` in both versions, both read by this compiler.** So each difference comes from the change of `std`, and it is found in the function where it starts, also when no program calls it. These reports are not in the repository. A finding that can stop a build counts here too.
+- **The programs and the reviewed reports of the older commit, with this compiler and this `std`.** A loss gives a warning, and the reviewer decides. The gate names the cause: the compiler, `std`, or both. To find it, it reads the program once more with this compiler and the older `std`. A change of a program itself is not part of this comparison. The reviewer sees it in the change, next to its new report.
+
+### When a report changes
+
+1. Look at the functions that the gate names. `aic check FILE --report-ownership --function NAME` says all about one function.
+2. When the new report is right, or better, run `make ownership-update`. It prints each difference and writes the reports that have one. Reports in which only lines moved stay as they are.
+3. Commit the reports together with the change, and give the reason for each loss in the message of the commit.
+
+`make ownership-update` writes nothing when a program does not compile, and it refuses to run in CI. The reports belong to the source of one commit, and nothing is kept outside of the repository: there is no cache with a key that can be wrong. When a change is reverted, its reports are reverted with it.
+
+After a change of `model_version`, all programs are `not compared`. Then review the change of the cost model, and write all reports again.
+
+**In a package of your own** the same comparison needs three commands: see [compare two reports](../agent-tooling/ownership-report.md#compare-two-reports). With `--fail-on-regression`, `aic diff` ends with 1 when a function is worse.
+
 ## Test with AI agents
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
@@ -322,6 +375,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, and `make memory-counts` about 15. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, `make memory-counts` about 15, and `make ownership-check` about 8, most of it for its own tests. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

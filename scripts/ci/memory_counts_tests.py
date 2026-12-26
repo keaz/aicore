@@ -335,7 +335,7 @@ class Counts(unittest.TestCase):
 
     def test_variables_for_programs_are_not_passed_on(self):
         with mock.patch.dict(os.environ, {"AIC_TEST_MODE": "1", "AIC_CLANG": "clang"}):
-            gate.set_environment()
+            gate_report.set_environment()
             self.assertNotIn("AIC_TEST_MODE", os.environ)
             self.assertEqual(os.environ["AIC_CLANG"], "clang")
 

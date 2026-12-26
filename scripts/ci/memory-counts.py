@@ -38,19 +38,25 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import subprocess
 import sys
 import tempfile
-import time
-import traceback
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
 import example_programs as examples
-from gate_report import Result, about_this_run
+from gate_report import (
+    OlderCommit,
+    Result,
+    ReviewGate,
+    Unusable,
+    first_error,
+    is_on_github,
+    markdown_cell,
+    write_summary,
+)
 
 ROOT = examples.ROOT
 FOLDERS = ("benchmarks/memory/counts", "benchmarks/memory/speed")
@@ -103,13 +109,6 @@ PlaceKey = tuple[str, str, str]
 
 class NotMeasured(Exception):
     """Why a program has no counts."""
-
-
-class Unusable(Result):
-    """There is nothing to compare with. This is more than a warning."""
-
-    def __init__(self, reason: str):
-        super().__init__("failed", reason)
 
 
 class Place(NamedTuple):
@@ -167,12 +166,6 @@ def differences(before: Counts, now: Counts) -> dict[str, tuple[int, int]]:
 
 # ---------------------------------------------------------------------------------------
 # Measuring
-
-
-def first_error(result: subprocess.CompletedProcess[bytes]) -> str:
-    lines = (result.stdout + result.stderr).decode("utf-8", "replace").splitlines()
-    errors = [line for line in lines if "error" in line.lower()]
-    return (errors or lines or ["no message"])[0].strip()
 
 
 def run(what: str, *arguments: str, scratch: Path, env: dict[str, str] | None = None) -> bytes:
@@ -404,10 +397,6 @@ def as_json(program: str, verdict: Verdict) -> dict:
 def summary(title: str, verdicts: dict[str, Verdict]) -> list[str]:
     """The result as Markdown, for the page of a run on GitHub."""
     command = COMMAND if title == REVIEWED else f"{COMMAND} --against {title.split()[-1]}"
-
-    def cell(text: str) -> str:
-        return text.replace("|", "\\|").replace("\n", " ")
-
     lines = [f"### Memory operations, compared with {title}", ""]
     words = [verdict.word for verdict in verdicts.values()]
     lines.append(", ".join(f"{words.count(word)} {word}" for word in sorted(set(words))))
@@ -422,7 +411,8 @@ def summary(title: str, verdicts: dict[str, Verdict]) -> list[str]:
             key, now, _ = it.places[0]
             place = f"`{location(name, key, now)}` in `{key[1]}`"
         verdict = f"**{it.word}**" if it.word == "worse" else it.word
-        lines.append(f"| {cell(name)} | {verdict} | {cell(counts)} | {cell(place)} |")
+        cells = (name, verdict, counts, place)
+        lines.append(f"| {' | '.join(markdown_cell(cell) for cell in cells)} |")
     return [*lines, ""]
 
 
@@ -430,21 +420,11 @@ def print_comparison(title: str, verdicts: dict[str, Verdict]) -> None:
     print(f"memory-counts: compared with {title}:")
     for name, verdict in verdicts.items():
         print_verdict(name, verdict)
-    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(path, "a", encoding="utf-8") as file:
-            file.write("\n".join(summary(title, verdicts)) + "\n")
+    write_summary(summary(title, verdicts))
 
 
 # ---------------------------------------------------------------------------------------
 # The commands
-
-
-def git(*arguments: str) -> bytes:
-    result = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True)
-    if result.returncode != 0:
-        message = result.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise Unusable(f"git {arguments[0]}: {message[-1] if message else 'failed'}")
-    return result.stdout
 
 
 def measure_all(
@@ -467,9 +447,9 @@ def compare_with_commit(
 ) -> tuple[str, dict[str, Verdict]]:
     """Runs the programs of the older commit with this compiler, and compares with the
     counts that were reviewed there."""
-    commit = git("merge-base", ref, "HEAD").decode().strip()
-    title = f"commit {commit[:10]}"
-    reviewed = parse_reviewed(git("show", f"{commit}:{REVIEWED}").decode(), f"{REVIEWED} of {title}")
+    commit = OlderCommit(ROOT, ref)
+    title = commit.title
+    reviewed = parse_reviewed(commit.read(REVIEWED).decode(), f"{REVIEWED} of {title}")
     with tempfile.TemporaryDirectory(prefix="aic-counts-base.") as folder:
         files = {}
         now: dict[str, Measured | NotMeasured] = {}
@@ -480,7 +460,7 @@ def compare_with_commit(
                 continue
             files[name] = Path(folder) / name
             files[name].parent.mkdir(parents=True, exist_ok=True)
-            files[name].write_bytes(git("show", f"{commit}:{name}"))
+            files[name].write_bytes(commit.read(name))
         measured = measure_all(aic, files.values(), jobs)
         now.update({name: measured[path] for name, path in files.items()})
     return title, {name: verdict_of(reviewed[name], now[name]) for name in reviewed}
@@ -522,24 +502,11 @@ def result_of(verdicts: dict[str, Verdict]) -> tuple[str, str]:
     return "passed", f"{len(words)} programs: {', '.join(counts)}"
 
 
-def set_environment() -> None:
-    """Variables for AICore programs can change what they do, and also the counts."""
-    for name in list(os.environ):
-        if name.startswith("AIC_") and name not in ("AIC_CLANG", "AIC_REQUIRE_MEMORY_COUNTS"):
-            del os.environ[name]
-    os.environ["AIC_STD_ROOT"] = str(ROOT / "std")
-
-
-def warn(text: str) -> None:
-    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
-    print(f"::warning title=Memory operations::{text}" if on_github else f"memory-counts: {text}")
-
-
-def judge(options: argparse.Namespace, report: dict) -> tuple[str, str]:
+def judge(gate: ReviewGate, options: argparse.Namespace, report: dict) -> tuple[str, str]:
     """Measures the programs, and compares or writes their counts."""
     if platform.system() not in ("Darwin", "Linux"):
         raise Result("skipped", f"no counts for {platform.system()}, only for Linux and macOS")
-    if options.update and os.environ.get("GITHUB_ACTIONS") == "true":
+    if options.update and is_on_github():
         raise Unusable("a person reviews the counts, so CI does not write them")
     reviewed = None if options.update else read_reviewed(ROOT / REVIEWED)
     sources = {
@@ -563,13 +530,13 @@ def judge(options: argparse.Namespace, report: dict) -> tuple[str, str]:
         try:
             comparisons.append(compare_with_commit(aic, options.against, here, options.jobs))
         except Unusable as problem:
-            warn(f"not compared with {options.against}: {problem}")
+            gate.warn(f"not compared with {options.against}: {problem}")
             report["not_compared"] = {"ref": options.against, "reason": str(problem)}
     for title, of_title in comparisons:
         print_comparison(title, of_title)
         of_commit, why = result_of(of_title)
         if title != REVIEWED and of_commit != "passed":
-            warn(f"compared with {title}: {why}. A reviewer must agree")
+            gate.warn(f"compared with {title}: {why}. A reviewer must agree")
         programs = {name: as_json(name, verdict) for name, verdict in of_title.items()}
         report["comparisons"].append({"with": title, "programs": programs})
     return status, reason
@@ -582,35 +549,11 @@ def main() -> int:
     mode.add_argument("--against", metavar="REF", help="also compare with an older commit")
     mode.add_argument("--update", action="store_true", help="write the counts of this build")
     options = parser.parse_args()
-    set_environment()
-    started = time.monotonic()
-
-    # The report of an older run must not pass for one of this run.
-    RESULTS.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS.unlink(missing_ok=True)
-    report = about_this_run() | {"comparisons": []}
-    required = os.environ.get("AIC_REQUIRE_MEMORY_COUNTS") == "1"
-    is_error = False
-    try:
-        status, reason = judge(options, report)
-    except Result as result:
-        status, reason = result.status, str(result)
-        is_error = isinstance(result, Unusable)
-    except (Exception, SystemExit) as error:
-        # Such as a compiler that does not build.
-        traceback.print_exc()
-        status, reason, is_error = "failed", f"the gate stopped: {error!r}", True
-    print(f"memory-counts: {time.monotonic() - started:.0f} s", flush=True)
-
+    gate = ReviewGate(
+        "memory-counts", "Memory operations", "AIC_REQUIRE_MEMORY_COUNTS", RESULTS
+    )
     limits = {"growth": ALLOWED_GROWTH, "operations": FEWEST_OPERATIONS, "bytes": FEWEST_BYTES}
-    report |= {"status": status, "reason": reason, "required": required, "limits": limits}
-    RESULTS.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    is_error |= required and status != "passed"
-    if status != "passed" and not is_error:
-        warn(f"{status}, only a warning because AIC_REQUIRE_MEMORY_COUNTS is not 1")
-    stream = sys.stderr if is_error else sys.stdout
-    print(f"memory-counts: {status.upper()}: {reason}", file=stream)
-    return int(is_error)
+    return gate.run(lambda report: judge(gate, options, report), limits=limits)
 
 
 if __name__ == "__main__":

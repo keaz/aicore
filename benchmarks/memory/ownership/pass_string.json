@@ -1,0 +1,180 @@
+{
+  "schema_version": "1.0",
+  "phase": "ownership",
+  "ok": true,
+  "complete": false,
+  "compiler_version": "0.1.0",
+  "model_version": "1.0",
+  "target": "native",
+  "profile": "program",
+  "form": "full",
+  "function": null,
+  "diagnostics": [],
+  "error": null,
+  "programs": [
+    {
+      "package": "",
+      "input": "pass_string.aic",
+      "digest": "235051ce840b301d25fa633261ae8dd674183784740b233ae79bfced4a28beb5",
+      "functions": [
+        {
+          "key": "main",
+          "file": "pass_string.aic",
+          "line": 10,
+          "possible": ["allocate", "copy", "release", "free", "bookkeeping"],
+          "unknown": ["library"],
+          "share_count": 0,
+          "witnesses": {
+            "allocate": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "literal#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "in_loop": false
+                }
+              ]
+            },
+            "bookkeeping": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "call:print_int#1",
+                  "at": {"file": "pass_string.aic", "line": 18, "column": 5},
+                  "in_loop": false
+                }
+              ]
+            },
+            "copy": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "literal#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "in_loop": false
+                }
+              ]
+            },
+            "free": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "literal#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 24},
+                  "in_loop": false
+                }
+              ]
+            },
+            "release": {
+              "steps": [
+                {
+                  "function": "main",
+                  "site": "let:text#1",
+                  "at": {"file": "pass_string.aic", "line": 11, "column": 5},
+                  "in_loop": false
+                }
+              ]
+            }
+          },
+          "reasons": [
+            {
+              "reason": "library",
+              "name": "fwrite",
+              "witness": {
+                "steps": [
+                  {
+                    "function": "main",
+                    "site": "call:print_int#1",
+                    "at": {"file": "pass_string.aic", "line": 18, "column": 5},
+                    "in_loop": false
+                  }
+                ]
+              }
+            },
+            {
+              "reason": "library",
+              "name": "snprintf",
+              "witness": {
+                "steps": [
+                  {
+                    "function": "main",
+                    "site": "call:print_int#1",
+                    "at": {"file": "pass_string.aic", "line": 18, "column": 5},
+                    "in_loop": false
+                  }
+                ]
+              }
+            }
+          ],
+          "sites": [
+            {
+              "key": "let:text#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 11, "column": 5, "end_line": 11, "end_column": 28},
+              "in_loop": false,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            },
+            {
+              "key": "template#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 11, "column": 16, "end_line": 11, "end_column": 27},
+              "in_loop": false,
+              "operations": {"allocate": "sometimes", "copy": "sometimes", "free": "sometimes"}
+            },
+            {
+              "key": "literal#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 11, "column": 24, "end_line": 11, "end_column": 25},
+              "in_loop": false,
+              "operations": {"allocate": "always", "copy": "sometimes", "free": "sometimes"}
+            },
+            {
+              "key": "call:small#1",
+              "kind": "call",
+              "origin": "source",
+              "span": {"line": 15, "column": 25, "end_line": 15, "end_column": 39},
+              "in_loop": true,
+              "operations": {},
+              "calls": ["small"],
+              "reaches": []
+            },
+            {
+              "key": "call:print_int#1",
+              "kind": "operation",
+              "origin": "source",
+              "span": {"line": 18, "column": 5, "end_line": 18, "end_column": 22},
+              "in_loop": false,
+              "operations": {"allocate": "sometimes", "bookkeeping": "sometimes", "copy": "sometimes"},
+              "unknown": ["library"]
+            },
+            {
+              "key": "scope_end#1",
+              "kind": "operation",
+              "origin": "scope_end",
+              "span": {"line": 20, "column": 1, "end_line": 20, "end_column": 2},
+              "in_loop": false,
+              "operations": {"free": "sometimes", "release": "sometimes"}
+            }
+          ],
+          "shares": []
+        },
+        {
+          "key": "small",
+          "file": "pass_string.aic",
+          "line": 6,
+          "parameters": [{"name": "text", "mode": "borrows", "value": "data"}],
+          "possible": [],
+          "unknown": [],
+          "share_count": 0,
+          "witnesses": {},
+          "reasons": [],
+          "sites": [],
+          "shares": []
+        }
+      ]
+    }
+  ]
+}

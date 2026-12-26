@@ -270,6 +270,14 @@ jobs:
           AGAINST: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: make memory-counts
 
+      # The same for what the source says, also for the modules of `std`. It runs no program.
+      # With AIC_REQUIRE_OWNERSHIP=1 the step fails.
+      - name: Ownership
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        env:
+          AGAINST: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: make ownership-check
+
       - name: Agent task checks
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make agent-tasks-check
@@ -280,6 +288,14 @@ jobs:
         with:
           name: memory-counts-linux
           path: target/e8/memory-counts.json
+          if-no-files-found: ignore
+
+      - name: Upload ownership
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ownership-linux
+          path: target/e8/ownership.json
           if-no-files-found: ignore
 
       # The result and the numbers. `memory-speed.py --accept` makes a baseline of
