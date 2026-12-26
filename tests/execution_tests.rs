@@ -4986,6 +4986,87 @@ fn shown(found: Result[(Int, Int), ChannelError]) -> String {
     );
 }
 
+/// `send` waits in blocking mode until the socket has taken all bytes, so nothing ended it. And
+/// a read of 0 bytes looked like the end of the connection.
+#[test]
+fn sending_ends_at_its_time_limit_and_an_empty_read_is_no_end() {
+    let src = r#"
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.string;
+import std.time;
+
+fn shown(sent: Result[Int, NetError]) -> String {
+    match sent { Ok(n) => f"{n}", Err(Timeout) => "timeout", Err(_) => "another error" }
+}
+
+fn text(read: Result[Bytes, NetError]) -> String {
+    match read {
+        Ok(data) => f"[{bytes.to_string_lossy(data)}]",
+        Err(ConnectionClosed) => "closed",
+        Err(_) => "another error",
+    }
+}
+
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let Ok(listener) = net.tcp_listen("127.0.0.1:0") else { return 1 };
+    let Ok(addr) = net.tcp_local_addr(listener) else { return 1 };
+    let much = bytes.from_string(string.repeat("x", 40000000));
+
+    // Nobody reads, so the connection is full soon.
+    let Ok(first) = net.tcp_connect(addr, 5000) else { return 1 };
+    let Ok(silent) = net.tcp_accept(listener, 5000) else { return 1 };
+    let started = time.monotonic_ms();
+    println_str(shown(net.tcp_send_timeout(first, much, 300)));
+    let took = time.monotonic_ms() - started;
+    println_str(if took >= 300 && took < 5000 { "after the time" } else { f"after {took} ms" });
+
+    // The receive sets the socket to non-blocking mode.
+    let Ok(second) = net.tcp_connect(addr, 5000) else { return 1 };
+    let Ok(peer) = net.tcp_accept(listener, 5000) else { return 1 };
+    let Ok(waiting) = net.async_tcp_recv_submit(second, 100, 20000) else { return 1 };
+    let reader = concurrent.spawn_named("reader", || -> Int {
+        time.sleep_ms(300);
+        let mut total = 0;
+        while total < 40000000 {
+            match net.tcp_recv(peer, 1000000, 10000) {
+                Ok(part) => { total = total + bytes.byte_len(part); },
+                Err(_) => break,
+            };
+        };
+        let _ = net.tcp_send(peer, bytes.from_string("done"));
+        total
+    });
+    println_str(shown(net.tcp_send(second, much)));
+    println_str(text(net.async_wait_string(waiting, 20000)));
+    println_str(match concurrent.join_value(reader) { Ok(total) => f"{total}", Err(_) => "no result" });
+
+    println_str(text(net.tcp_recv(second, 0, 10)));
+    println_str(text(net.async_tcp_recv(second, 0, 1000)));
+    let _ = net.tcp_close(silent);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let expected = [
+        "timeout",
+        "after the time",
+        "40000000",
+        "[done]",
+        "40000000",
+        "[]",
+        "[]",
+    ];
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        expected,
+        "stderr={stderr}"
+    );
+}
+
 /// The size of a pipe is not known, and the one of a file in `/proc` is 0.
 #[cfg(unix)]
 #[test]

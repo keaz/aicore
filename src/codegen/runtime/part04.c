@@ -2176,6 +2176,11 @@ static int aic_rt_net_async_progress_locked(
     }
 
     size_t cap = (size_t)op->arg1;
+    if (cap == 0) {
+        /* A read of 0 bytes looks like the end of the stream. */
+        *out_ptr = aic_rt_copy_bytes("", 0);
+        return 1;
+    }
     char* buffer = (char*)malloc(cap + 1);
     int err = 0;
     ssize_t n = aic_rt_net_read_now(op->socket, buffer, cap, out_int, &err);
@@ -2961,14 +2966,7 @@ int64_t aic_rt_net_tcp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
     if (text == NULL) {
         return 7;
     }
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)strlen(text);
-    }
+    aic_rt_write_text_out(out_ptr, out_len, text, strlen(text));
     return 0;
 }
 
@@ -3247,6 +3245,14 @@ int64_t aic_rt_net_tcp_send(
             if (err == EINTR) {
                 continue;
             }
+            /* Another call can have the socket in non-blocking mode. */
+            if (aic_rt_net_is_would_block(err)) {
+                int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 0, INT64_MAX);
+                if (waited == 0) {
+                    continue;
+                }
+                return waited;
+            }
             return aic_rt_net_call_error(slot, err);
         }
         if (n == 0) {
@@ -3282,85 +3288,42 @@ int64_t aic_rt_net_tcp_send_timeout(
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return aic_rt_net_handle_error(slot, handle);
     }
-
-    int64_t deadline_ms = -1;
-    int64_t start_ms = aic_rt_time_monotonic_ms();
-    if (start_ms >= 0) {
-        if (timeout_ms > INT64_MAX - start_ms) {
-            deadline_ms = INT64_MAX;
-        } else {
-            deadline_ms = start_ms + timeout_ms;
-        }
+    /* A socket that can take one byte is ready. In blocking mode `send` then waits until it
+     * has taken all of them, and no time limit ends this. */
+    int64_t result = aic_rt_net_nonblocking_begin(slot);
+    if (result != 0) {
+        return result;
     }
-
-    size_t remaining = (size_t)payload_len;
-    const char* cursor = payload_ptr;
-    size_t total = 0;
-    while (remaining > 0) {
-        int64_t wait_timeout = timeout_ms;
-        if (deadline_ms >= 0) {
-            int64_t now_ms = aic_rt_time_monotonic_ms();
-            if (now_ms >= 0) {
-                if (now_ms >= deadline_ms) {
-                    if (out_sent != NULL) {
-                        *out_sent = (int64_t)total;
-                    }
-                    return 4;
-                }
-                wait_timeout = deadline_ms - now_ms;
-            }
-        }
-
-        int64_t waited = aic_rt_net_wait_open(slot, slot->fd, 0, wait_timeout);
-        if (waited != 0) {
-            if (out_sent != NULL) {
-                *out_sent = (int64_t)total;
-            }
-            return waited;
-        }
-
 #ifdef MSG_NOSIGNAL
-        int flags = MSG_NOSIGNAL;
+    int flags = MSG_NOSIGNAL;
 #else
-        int flags = 0;
+    int flags = 0;
 #endif
-        ssize_t n = send(slot->fd, cursor, remaining, flags);
-        if (n < 0) {
-            int err = aic_rt_net_last_socket_error();
-            if (err == EINTR) {
-                continue;
-            }
-#ifdef EAGAIN
-            if (err == EAGAIN) {
-                continue;
-            }
-#endif
-#ifdef EWOULDBLOCK
-#if !defined(EAGAIN) || EWOULDBLOCK != EAGAIN
-            if (err == EWOULDBLOCK) {
-                continue;
-            }
-#endif
-#endif
-            if (out_sent != NULL) {
-                *out_sent = (int64_t)total;
-            }
-            return aic_rt_net_call_error(slot, err);
+    int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
+    size_t len = (size_t)payload_len;
+    size_t total = 0;
+    while (total < len) {
+        int64_t left = aic_rt_net_time_left(deadline_ms);
+        result = left == 0 ? 4 : aic_rt_net_wait_open(slot, slot->fd, 0, left);
+        if (result != 0) {
+            break;
         }
-        if (n == 0) {
-            if (out_sent != NULL) {
-                *out_sent = (int64_t)total;
-            }
-            return 8;
+        ssize_t n = send(slot->fd, payload_ptr + total, len - total, flags);
+        if (n > 0) {
+            total += (size_t)n;
+            continue;
         }
-        cursor += (size_t)n;
-        remaining -= (size_t)n;
-        total += (size_t)n;
+        int err = n == 0 ? 0 : aic_rt_net_last_socket_error();
+        if (n == 0 || (err != EINTR && !aic_rt_net_is_would_block(err))) {
+            result = n == 0 ? 8 : aic_rt_net_call_error(slot, err);
+            break;
+        }
     }
+    aic_rt_net_nonblocking_end(slot);
     if (out_sent != NULL) {
         *out_sent = (int64_t)total;
     }
-    return 0;
+    return result;
 }
 
 /* Like aic_rt_net_tcp_recv. `*out_pos` is the position of the first byte. */
@@ -3382,6 +3345,11 @@ static int64_t aic_rt_net_tcp_recv_at(
     AIC_RT_USE_SOCKET(slot, handle);
     if (slot == NULL || slot->kind != AIC_RT_NET_KIND_TCP_STREAM) {
         return aic_rt_net_handle_error(slot, handle);
+    }
+    if (max_bytes == 0) {
+        /* A read of 0 bytes looks like the end of the stream. */
+        *out_ptr = aic_rt_copy_bytes("", 0);
+        return 0;
     }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = NULL;
@@ -3829,14 +3797,7 @@ int64_t aic_rt_net_tcp_peer_addr(int64_t handle, char** out_ptr, int64_t* out_le
     if (text == NULL) {
         return 7;
     }
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)strlen(text);
-    }
+    aic_rt_write_text_out(out_ptr, out_len, text, strlen(text));
     return 0;
 }
 
@@ -4047,14 +4008,7 @@ int64_t aic_rt_net_udp_local_addr(int64_t handle, char** out_ptr, int64_t* out_l
     if (text == NULL) {
         return 7;
     }
-    if (out_ptr != NULL) {
-        *out_ptr = text;
-    } else {
-        free(text);
-    }
-    if (out_len != NULL) {
-        *out_len = (int64_t)strlen(text);
-    }
+    aic_rt_write_text_out(out_ptr, out_len, text, strlen(text));
     return 0;
 }
 
@@ -4204,14 +4158,7 @@ int64_t aic_rt_net_udp_recv_from(
         return 7;
     }
 
-    if (out_from_ptr != NULL) {
-        *out_from_ptr = from_text;
-    } else {
-        free(from_text);
-    }
-    if (out_from_len != NULL) {
-        *out_from_len = (int64_t)strlen(from_text);
-    }
+    aic_rt_write_text_out(out_from_ptr, out_from_len, from_text, strlen(from_text));
 
     if (out_payload_ptr != NULL) {
         *out_payload_ptr = payload;
@@ -4997,6 +4944,11 @@ static int64_t aic_rt_tls_recv_some(
     (void)timeout_ms;
     return 5;
 #else
+    if (max_bytes == 0) {
+        /* A read of 0 bytes looks like the end of the stream. */
+        *out_ptr = aic_rt_copy_bytes("", 0);
+        return 0;
+    }
     int64_t deadline_ms = aic_rt_net_deadline(timeout_ms);
     char* buffer = (char*)malloc((size_t)max_bytes + 1);
     size_t nothing = 0;
