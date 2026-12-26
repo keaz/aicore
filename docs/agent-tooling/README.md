@@ -13,14 +13,14 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [fix-response.schema.json](schemas/fix-response.schema.json)
 - [testgen-response.schema.json](schemas/testgen-response.schema.json)
 - [session-response.schema.json](schemas/session-response.schema.json)
-- [patch-response.schema.json](schemas/patch-response.schema.json)
+- [patch-response.schema.json](schemas/patch-response.schema.json), [patch-response-1.1.schema.json](schemas/patch-response-1.1.schema.json)
 - [validate-call-response.schema.json](schemas/validate-call-response.schema.json)
 - [validate-type-response.schema.json](schemas/validate-type-response.schema.json)
 - [suggest-response.schema.json](schemas/suggest-response.schema.json)
 - [context-response.schema.json](schemas/context-response.schema.json)
 - [query-response.schema.json](schemas/query-response.schema.json)
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
-- Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json)
+- Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
 - [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
 
 Canonical surface note:

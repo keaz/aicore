@@ -963,6 +963,14 @@ pub fn native_link_config(project_root: &Path) -> anyhow::Result<NativeLinkConfi
     Ok(manifest.native)
 }
 
+/// The files that say which packages the program of a project has. They can be missing.
+pub fn package_files(project_root: &Path) -> Vec<PathBuf> {
+    let mut files = vec![project_root.join("aic.toml"), lockfile_path(project_root)];
+    let workspace = find_workspace_root(project_root);
+    files.extend(workspace.map(|root| workspace_manifest_path(&root)));
+    files
+}
+
 pub fn lockfile_path(project_root: &Path) -> PathBuf {
     effective_lock_root(project_root).join(LOCKFILE_NAME)
 }

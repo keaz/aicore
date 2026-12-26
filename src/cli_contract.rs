@@ -4,8 +4,14 @@ use std::collections::BTreeMap;
 
 pub const CLI_CONTRACT_VERSION: &str = "1.0";
 pub const CLI_JSON_PROTOCOL_NAME: &str = "aic-compiler-json";
-pub const CLI_JSON_PROTOCOL_CURRENT_VERSION: &str = "1.0";
-pub const CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS: &[&str] = &[CLI_JSON_PROTOCOL_CURRENT_VERSION];
+/// The version of an answer when the call names none.
+pub const CLI_JSON_PROTOCOL_DEFAULT_VERSION: &str = "1.0";
+/// The newest version. A command with `--protocol` gives it on demand.
+pub const CLI_JSON_PROTOCOL_CURRENT_VERSION: &str = "1.1";
+pub const CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS: &[&str] = &[
+    CLI_JSON_PROTOCOL_DEFAULT_VERSION,
+    CLI_JSON_PROTOCOL_CURRENT_VERSION,
+];
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_DIAGNOSTIC_ERROR: i32 = 1;
 pub const EXIT_USAGE_ERROR: i32 = 2;
@@ -166,7 +172,7 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "patch",
         description: "Apply or preview structured symbol-aware source edits from patch JSON",
-        stable_flags: &["--preview", "--apply", "--project", "--json"],
+        stable_flags: &["--preview", "--apply", "--project", "--protocol", "--json"],
         output_modes: &["text", "json"],
     },
     CommandContract {
@@ -573,6 +579,20 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
     },
 ];
 
+/// The schemas of the versions after 1.0, by phase.
+pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[(
+    "patch",
+    CLI_JSON_PROTOCOL_CURRENT_VERSION,
+    "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
+)];
+
+/// The version of a `--protocol` flag: the newest one that the caller can read.
+pub fn parse_protocol_flag(raw: &str) -> Result<&'static str, String> {
+    let supported = CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS.join(", ");
+    let (version, _) = negotiate_protocol_version(&[raw.trim().to_string()]);
+    version.ok_or_else(|| format!("this `aic` has the versions {supported}"))
+}
+
 pub fn contract_json(requested_versions: &[String]) -> Value {
     let requested_versions = requested_versions
         .iter()
@@ -585,13 +605,16 @@ pub fn contract_json(requested_versions: &[String]) -> Value {
     let mut schemas = BTreeMap::new();
     let mut examples = BTreeMap::new();
     for schema in PHASE_SCHEMA_CONTRACTS {
-        schemas.insert(
-            schema.phase,
-            serde_json::json!({
-                "path": schema.schema_path,
-                "description": schema.description
-            }),
-        );
+        let mut entry = serde_json::json!({
+            "path": schema.schema_path,
+            "description": schema.description
+        });
+        let newer = NEWER_SCHEMAS.iter().filter(|it| it.0 == schema.phase);
+        let newer: BTreeMap<_, _> = newer.map(|(_, version, path)| (version, path)).collect();
+        if !newer.is_empty() {
+            entry["newer_versions"] = serde_json::json!(newer);
+        }
+        schemas.insert(schema.phase, entry);
         examples.insert(schema.phase, schema.example_path);
     }
     let surface_schemas = SURFACE_SCHEMA_CONTRACTS
@@ -662,7 +685,7 @@ fn parse_protocol_version(raw: &str) -> Option<ProtocolVersion> {
 
 pub fn negotiate_protocol_version(requested: &[String]) -> (Option<&'static str>, Vec<String>) {
     if requested.is_empty() {
-        return (Some(CLI_JSON_PROTOCOL_CURRENT_VERSION), Vec::new());
+        return (Some(CLI_JSON_PROTOCOL_DEFAULT_VERSION), Vec::new());
     }
 
     let supported = CLI_JSON_PROTOCOL_SUPPORTED_VERSIONS
@@ -698,8 +721,8 @@ pub fn negotiate_protocol_version(requested: &[String]) -> (Option<&'static str>
 #[cfg(test)]
 mod tests {
     use super::{
-        contract_json, negotiate_protocol_version, COMMAND_CONTRACTS, PHASE_SCHEMA_CONTRACTS,
-        SURFACE_SCHEMA_CONTRACTS,
+        contract_json, negotiate_protocol_version, parse_protocol_flag, COMMAND_CONTRACTS,
+        PHASE_SCHEMA_CONTRACTS, SURFACE_SCHEMA_CONTRACTS,
     };
 
     #[test]
@@ -747,7 +770,7 @@ mod tests {
     fn negotiation_accepts_compatible_minor() {
         let requested = vec!["1.4".to_string(), "1.2.3".to_string()];
         let (selected, invalid) = negotiate_protocol_version(&requested);
-        assert_eq!(selected, Some("1.0"));
+        assert_eq!(selected, Some("1.1"));
         assert!(invalid.is_empty());
     }
 
@@ -757,6 +780,16 @@ mod tests {
         let (selected, invalid) = negotiate_protocol_version(&requested);
         assert_eq!(selected, None);
         assert!(invalid.is_empty());
+    }
+
+    #[test]
+    fn a_protocol_flag_gives_the_newest_version_that_the_caller_can_read() {
+        assert_eq!(parse_protocol_flag("1.0"), Ok("1.0"));
+        assert_eq!(parse_protocol_flag("1.1"), Ok("1.1"));
+        assert_eq!(parse_protocol_flag("1.7"), Ok("1.1"));
+        for wrong in ["2.0", "0.9", "new", ""] {
+            assert!(parse_protocol_flag(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

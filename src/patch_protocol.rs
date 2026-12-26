@@ -14,11 +14,16 @@ use crate::package_workflow::read_manifest;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 
 mod edits;
+mod receipt;
 mod write;
 
 use edits::{item_name, normalize_ws, NewArm, Plan, SourceFile, Tails, TextEdit};
+use receipt::MalformedReceipt;
+pub use receipt::{PatchReceipt, Recovery, StalePreview, StaleReason};
 
 const PATCH_PROTOCOL_VERSION: &str = "1.0";
+/// The version with receipts. A preview gives one, and an apply needs it.
+const GUARDED_PROTOCOL_VERSION: &str = "1.1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchMode {
@@ -39,6 +44,9 @@ impl PatchMode {
 #[serde(deny_unknown_fields)]
 pub struct PatchDocument {
     pub operations: Vec<PatchOperation>,
+    /// The receipt of the preview that an apply has to agree with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<PatchReceipt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -306,6 +314,9 @@ pub struct PatchConflict {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// For a conflict of the kind `receipt`.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<StalePreview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -318,6 +329,9 @@ pub struct PatchResponse {
     pub applied_edits: Vec<PatchEdit>,
     pub conflicts: Vec<PatchConflict>,
     pub previews: Vec<PatchPreview>,
+    /// For the apply of this preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<PatchReceipt>,
 }
 
 /// A project with the changes of patch documents that are not on the disk.
@@ -327,6 +341,8 @@ pub struct PatchedProject {
     files: BTreeMap<PathBuf, FileState>,
     /// The symbols of the files on the disk, once an operation needs them.
     symbols: Option<Vec<SymbolRecord>>,
+    /// The files that the type checks read.
+    checked: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -357,7 +373,7 @@ struct Check {
 pub fn read_patch_document(path: &Path) -> anyhow::Result<PatchDocument> {
     let raw = fs::read_to_string(path)
         .with_context(|| format!("failed to read patch document {}", path.display()))?;
-    let parsed = serde_json::from_str::<PatchDocument>(&raw)
+    let parsed = parse_document(&raw)
         .with_context(|| format!("failed to parse patch document {}", path.display()))?;
 
     if parsed.operations.is_empty() {
@@ -367,34 +383,96 @@ pub fn read_patch_document(path: &Path) -> anyhow::Result<PatchDocument> {
     Ok(parsed)
 }
 
+/// The document in `raw`. An error in the receipt alone is a [`MalformedReceipt`].
+fn parse_document(raw: &str) -> anyhow::Result<PatchDocument> {
+    let error = match serde_json::from_str(raw) {
+        Ok(document) => return Ok(document),
+        Err(error) => error,
+    };
+    let is_right_without_receipt = || {
+        let mut value: serde_json::Value = serde_json::from_str(raw).ok()?;
+        value.as_object_mut()?.remove("receipt")?;
+        serde_json::from_value::<PatchDocument>(value).ok()
+    };
+    Err(match is_right_without_receipt() {
+        Some(_) => MalformedReceipt(error.to_string()).into(),
+        None => error.into(),
+    })
+}
+
+/// `is_guarded` asks for the version with receipts: the preview gives one, and the apply
+/// refuses a document without one. A document with a receipt always has this version.
 pub fn run_patch(
     project_root: &Path,
     patch_path: &Path,
     mode: PatchMode,
+    is_guarded: bool,
 ) -> anyhow::Result<PatchResponse> {
-    match read_patch_document(patch_path) {
-        Ok(document) => apply_patch_document(project_root, &document, mode),
-        Err(err) => Ok(document_error_response(patch_path, mode, err.to_string())),
-    }
+    let error = match read_patch_document(patch_path) {
+        Ok(document) => return apply_patch_document(project_root, &document, mode, is_guarded),
+        Err(error) => error,
+    };
+    let malformed = error.downcast_ref::<MalformedReceipt>();
+    let conflict = match malformed {
+        Some(error) => receipt::stale(StaleReason::Malformed, error.to_string(), Vec::new()),
+        None => conflict(0, "document", format!("{error:#}"), Some(patch_path)),
+    };
+    Ok(PatchResponse {
+        conflicts: vec![conflict],
+        ..empty_response(mode, is_guarded || malformed.is_some())
+    })
 }
 
 pub fn apply_patch_document(
     project_root: &Path,
     document: &PatchDocument,
     mode: PatchMode,
+    is_guarded: bool,
 ) -> anyhow::Result<PatchResponse> {
+    let is_guarded = is_guarded || document.receipt.is_some();
     let mut project = PatchedProject::new(project_root);
-    let mut response = project.apply(document);
-    response.mode = mode.as_str().to_string();
-    if matches!(mode, PatchMode::Apply) && response.ok {
-        let writes = project.writes(&response.applied_edits);
-        if let Err(conflict) = write::write_files(&writes) {
-            response.ok = false;
-            response.files_changed.clear();
-            response.conflicts.push(conflict);
+    let empty = empty_response(mode, is_guarded);
+    if mode == PatchMode::Apply && is_guarded {
+        if let Err(conflicts) = receipt::check_document(&project.root, document) {
+            return Ok(PatchResponse { conflicts, ..empty });
         }
     }
+    let mut response = PatchResponse {
+        protocol_version: empty.protocol_version,
+        mode: empty.mode,
+        ..project.apply(document)
+    };
+    if !response.ok {
+        return Ok(response);
+    }
+    let now = is_guarded.then(|| receipt::receipt_of(&project, document));
+    if mode == PatchMode::Preview {
+        response.receipt = now;
+        return Ok(response);
+    }
+    let writes = project.writes(&response.applied_edits);
+    let result = match (&document.receipt, now) {
+        (Some(receipt), Some(now)) => receipt.check_same(&now).and_then(|()| {
+            write::write_files(&writes, || receipt.check_files(&project.root, document))
+        }),
+        _ => write::write_files(&writes, || Ok(())),
+    };
+    if let Err(conflicts) = result {
+        response.ok = false;
+        response.files_changed.clear();
+        response.conflicts = conflicts;
+    }
     Ok(response)
+}
+
+/// Says why the receipt of `document`, if it has one, does not allow to apply it.
+pub fn check_receipt(project_root: &Path, document: &PatchDocument) -> Vec<PatchConflict> {
+    if document.receipt.is_none() {
+        return Vec::new();
+    }
+    let project_root = machine_paths::canonical_machine_path_buf(project_root);
+    let result = receipt::check_document(&project_root, document);
+    result.err().unwrap_or_default()
 }
 
 impl PatchedProject {
@@ -403,6 +481,7 @@ impl PatchedProject {
             root: machine_paths::canonical_machine_path_buf(project_root),
             files: BTreeMap::new(),
             symbols: None,
+            checked: BTreeSet::new(),
         }
     }
 
@@ -420,7 +499,7 @@ impl PatchedProject {
         let files_before = self.files.clone();
         let before = self.sources();
         let mut progress = Progress::default();
-        let mut response = empty_response(PatchMode::Preview);
+        let mut response = empty_response(PatchMode::Preview, false);
         for (operation_index, operation) in document.operations.iter().enumerate() {
             match self.apply_operation(operation_index, operation, &mut progress) {
                 Ok((edits, previews)) => {
@@ -440,16 +519,15 @@ impl PatchedProject {
         let changed: Vec<PathBuf> = changed.map(|(path, _)| path.clone()).collect();
         // Without one of the operations, an error says little about the others.
         if response.conflicts.is_empty() {
-            let result = self.check(&changed, &before, &progress.steps);
-            if let Err((operation_index, message)) = result {
-                let edits = &mut response.applied_edits.iter();
-                let file = edits.find(|edit| edit.operation_index == operation_index);
-                response.conflicts.push(PatchConflict {
-                    operation_index,
-                    kind: "validate_semantics".to_string(),
-                    message,
-                    file: file.map(|edit| edit.file.clone()),
-                });
+            match self.check(&changed, &before, &progress.steps) {
+                Ok(files) => self.checked.extend(files),
+                Err((operation_index, message)) => {
+                    let edits = &mut response.applied_edits.iter();
+                    let file = edits.find(|edit| edit.operation_index == operation_index);
+                    let file = file.map(|edit| Path::new(&edit.file));
+                    let conflict = conflict(operation_index, "validate_semantics", message, file);
+                    response.conflicts.push(conflict);
+                }
             }
         }
         response.ok = response.conflicts.is_empty();
@@ -640,26 +718,28 @@ impl PatchedProject {
     }
 
     /// Checks the program with the texts after the last operation, and each changed file
-    /// that the program does not use. The error has the operation that brought it.
+    /// that the program does not use. Gives the files that this read. The error has the
+    /// operation that brought it.
     fn check(
         &self,
         changed: &[PathBuf],
         before: &Sources,
         steps: &[Sources],
-    ) -> Result<(), (usize, String)> {
+    ) -> Result<BTreeSet<String>, (usize, String)> {
         let (Some(after), false) = (steps.last(), changed.is_empty()) else {
-            return Ok(());
+            return Ok(BTreeSet::new());
         };
         let main = self
             .main_file()
             .map_err(|error| (0, format!("semantic validation failed: {error:#}")))?;
         let inputs: Vec<&PathBuf> = main.iter().chain(changed).collect();
-        let Some((input, errors)) = find_errors(&inputs, after, |errors| !errors.is_empty()) else {
-            return Ok(());
+        let (input, errors) = match find_errors(&inputs, after, |errors| !errors.is_empty()) {
+            Ok(files) => return Ok(files),
+            Err(found) => found,
         };
         let has_error = |sources| {
             let is_there = |found: &[String]| found.contains(&errors[0]);
-            find_errors(&inputs, sources, is_there).is_some()
+            find_errors(&inputs, sources, is_there).is_err()
         };
         let mut since = steps.len() - 1;
         while since > 0 && has_error(&steps[since - 1]) {
@@ -828,13 +908,14 @@ fn plan_operation(
     }
 }
 
-/// The first of `inputs` with the errors that `is_wanted` looks for, and its errors. A
-/// file that an earlier input uses is a part of that check.
+/// Stops at the first of `inputs` with the errors that `is_wanted` looks for, and gives it
+/// with its errors. Otherwise gives the files that the checks read. A file that an earlier
+/// input uses is a part of that check.
 fn find_errors<'a>(
     inputs: &[&'a PathBuf],
     sources: &Sources,
     is_wanted: impl Fn(&[String]) -> bool,
-) -> Option<(&'a PathBuf, Vec<String>)> {
+) -> Result<BTreeSet<String>, (&'a PathBuf, Vec<String>)> {
     let mut checked = BTreeSet::new();
     for input in inputs {
         if checked.contains(&display_path(input)) {
@@ -842,17 +923,26 @@ fn find_errors<'a>(
         }
         let check = check_program(input, sources);
         if is_wanted(&check.errors) {
-            return Some((input, check.errors));
+            return Err((input, check.errors));
         }
         checked.extend(check.files);
     }
-    None
+    Ok(checked)
 }
 
 fn check_program(input: &Path, sources: &Sources) -> Check {
     match run_frontend_with_sources(input, FrontendOptions::default(), sources) {
         Ok(output) => {
-            let mut files: BTreeSet<String> = output.module_files.into_values().collect();
+            let packages = output.module_files.iter().filter_map(|(module, file)| {
+                let folders = Path::new(file).ancestors().skip(1);
+                let mut manifests = folders.map(|folder| folder.join("aic.toml"));
+                match module.split('.').next() {
+                    Some("std") => None,
+                    _ => manifests.find(|path| path.is_file()),
+                }
+            });
+            let mut files: BTreeSet<String> = packages.map(|path| display_path(&path)).collect();
+            files.extend(output.module_files.into_values());
             files.insert(output.file);
             let errors = output.diagnostics.iter().filter(|diag| diag.is_error());
             Check {
@@ -930,12 +1020,17 @@ fn conflict(
         kind: kind.to_string(),
         message,
         file: file.map(display_path),
+        stale: None,
     }
 }
 
-fn empty_response(mode: PatchMode) -> PatchResponse {
+fn empty_response(mode: PatchMode, is_guarded: bool) -> PatchResponse {
+    let version = match is_guarded {
+        true => GUARDED_PROTOCOL_VERSION,
+        false => PATCH_PROTOCOL_VERSION,
+    };
     PatchResponse {
-        protocol_version: PATCH_PROTOCOL_VERSION.to_string(),
+        protocol_version: version.to_string(),
         phase: "patch".to_string(),
         mode: mode.as_str().to_string(),
         ok: false,
@@ -943,13 +1038,7 @@ fn empty_response(mode: PatchMode) -> PatchResponse {
         applied_edits: Vec::new(),
         conflicts: Vec::new(),
         previews: Vec::new(),
-    }
-}
-
-fn document_error_response(path: &Path, mode: PatchMode, message: String) -> PatchResponse {
-    PatchResponse {
-        conflicts: vec![conflict(0, "document", message, Some(path))],
-        ..empty_response(mode)
+        receipt: None,
     }
 }
 
@@ -977,6 +1066,11 @@ pub fn format_patch_response_text(response: &PatchResponse) -> String {
             lines.push(format!("    - {}", preview.before.replace('\n', "\\n")));
         }
         lines.push(format!("    + {}", preview.after.replace('\n', "\\n")));
+    }
+
+    if let Some(receipt) = &response.receipt {
+        let count = receipt.files.len();
+        lines.push(format!("  receipt for {count} files, see `--json`"));
     }
 
     for conflict in &response.conflicts {

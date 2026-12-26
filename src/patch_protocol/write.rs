@@ -22,11 +22,28 @@ struct StagedWrite<'a> {
     backup: PathBuf,
 }
 
-pub(super) fn write_files(files: &[FileWrite]) -> Result<(), PatchConflict> {
+/// `precondition` says whether the patch is still right. It runs before the first file is
+/// staged, and again when only the renames are left.
+pub(super) fn write_files(
+    files: &[FileWrite],
+    precondition: impl Fn() -> Result<(), Vec<PatchConflict>>,
+) -> Result<(), Vec<PatchConflict>> {
     let mut staged = Vec::new();
     let mut new_folders = Vec::new();
-    let result =
-        stage_all(files, &mut staged, &mut new_folders).and_then(|()| replace_all(&staged));
+    let one = |conflict| vec![conflict];
+    let result = precondition()
+        .and_then(|()| stage_all(files, &mut staged, &mut new_folders).map_err(one))
+        .and_then(|()| {
+            meanwhile(Step::Commit);
+            precondition()
+        })
+        .and_then(|()| {
+            files
+                .iter()
+                .try_for_each(FileWrite::check_unchanged)
+                .map_err(one)
+        })
+        .and_then(|()| replace_all(&staged).map_err(one));
     for write in &staged {
         let _ = fs::remove_file(&write.staged);
     }
@@ -57,11 +74,6 @@ fn stage_all<'a>(
             .map_err(|error| {
                 file.conflict("write_prepare", format!("cannot write next to it: {error}"))
             })?;
-    }
-    for file in files {
-        test_fault(Step::Commit)
-            .map_err(|error| file.conflict("precondition", error.to_string()))?;
-        file.check_unchanged()?;
     }
     Ok(())
 }
@@ -131,8 +143,13 @@ impl StagedWrite<'_> {
             }
             return test_fault(Step::Replace(index)).and_then(|()| fs::rename(&self.staged, path));
         }
+        meanwhile(Step::TakeAway(index));
         fs::rename(path, &self.backup)?;
-        let result = test_fault(Step::Replace(index)).and_then(|()| fs::rename(&self.staged, path));
+        // Nobody finds the file at its path now, so this look at it is the last one.
+        let result = self
+            .check_backup()
+            .and_then(|()| test_fault(Step::Replace(index)))
+            .and_then(|()| fs::rename(&self.staged, path));
         let Err(error) = result else {
             return Ok(());
         };
@@ -141,6 +158,15 @@ impl StagedWrite<'_> {
             io::Error::other(format!("{error}; its text is in {backup} now: {second}"))
         })?;
         Err(error)
+    }
+
+    fn check_backup(&self) -> io::Result<()> {
+        match &self.file.original {
+            Some(text) if fs::read(&self.backup)? != text.as_bytes() => {
+                Err(io::Error::other("the file changed a moment ago"))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Takes back [`Self::replace`].
@@ -182,8 +208,10 @@ fn peer_path(target: &Path, role: &str) -> io::Result<PathBuf> {
 #[cfg_attr(not(test), allow(dead_code))]
 enum Step<'a> {
     Stage(&'a Path),
-    /// Before the last look at each file.
+    /// Before the last look at all files.
     Commit,
+    /// Before a file gets its other name.
+    TakeAway(usize),
     Replace(usize),
 }
 
@@ -192,11 +220,16 @@ fn test_fault(_: Step) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(test))]
+fn meanwhile(_: Step) {}
+
 #[cfg(test)]
 pub(super) enum Fault {
     Stage(PathBuf),
-    /// Something else that happens in the meantime.
+    /// Something else that happens before the last look at all files.
     Meanwhile(Box<dyn Fn()>),
+    /// Something else that happens before the file with this index gets its other name.
+    AtTheLastMoment(usize, Box<dyn Fn()>),
     Replace(usize),
 }
 
@@ -218,14 +251,19 @@ fn test_fault(step: Step) -> io::Result<()> {
     let is_fault = FAULT.with_borrow(|fault| match (fault, step) {
         (Some(Fault::Stage(path)), Step::Stage(at)) => path == at,
         (Some(Fault::Replace(index)), Step::Replace(at)) => *index == at,
-        (Some(Fault::Meanwhile(run)), Step::Commit) => {
-            run();
-            false
-        }
         _ => false,
     });
     match is_fault {
         true => Err(io::Error::other("a fault of the test")),
         false => Ok(()),
     }
+}
+
+#[cfg(test)]
+fn meanwhile(step: Step) {
+    FAULT.with_borrow(|fault| match (fault, step) {
+        (Some(Fault::Meanwhile(run)), Step::Commit) => run(),
+        (Some(Fault::AtTheLastMoment(index, run)), Step::TakeAway(at)) if *index == at => run(),
+        _ => (),
+    });
 }

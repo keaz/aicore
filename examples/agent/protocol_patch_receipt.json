@@ -1,0 +1,91 @@
+{
+  "protocol_version": "1.1",
+  "phase": "patch",
+  "mode": "preview",
+  "ok": true,
+  "files_changed": [
+    "examples/e7/patch_protocol/src/main.aic"
+  ],
+  "applied_edits": [
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 74,
+      "end": 74,
+      "replacement": ",\n    timeout: Int,",
+      "message": "add field `timeout` to struct `Config`",
+      "operation_index": 0
+    },
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 196,
+      "end": 197,
+      "replacement": "0 - e",
+      "message": "modify match arm `Err(e)` in function `handle_result` (match #0)",
+      "operation_index": 1
+    },
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 210,
+      "end": 210,
+      "replacement": "\n\nfn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}",
+      "message": "add function `validate_port`",
+      "operation_index": 2
+    }
+  ],
+  "conflicts": [],
+  "previews": [
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 74,
+      "end": 74,
+      "before": "",
+      "after": ",\n    timeout: Int,",
+      "message": "add field `timeout` to struct `Config`",
+      "operation_index": 0
+    },
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 196,
+      "end": 197,
+      "before": "e",
+      "after": "0 - e",
+      "message": "modify match arm `Err(e)` in function `handle_result` (match #0)",
+      "operation_index": 1
+    },
+    {
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "start": 210,
+      "end": 210,
+      "before": "",
+      "after": "\n\nfn validate_port(c: Config) -> Bool {\n    c.port >= 0\n}",
+      "message": "add function `validate_port`",
+      "operation_index": 2
+    }
+  ],
+  "receipt": {
+    "protocol_version": "1.1",
+    "compiler": "0.1.0",
+    "project_root": "examples/e7/patch_protocol",
+    "operations": "1cf26ae64d872aa164536b68a71dc37abb2332b0826860fc48b5be1e60fbb9f2",
+    "edits": "7706d848a9128bf13108d1ba201c98222c9ece626e5083ae1efa6957fdb65149",
+    "files": {
+      "std/bytes.aic": "e451a7fecdb3e9edd4e2ab0b5317717a3a9d6dbfa81ef72628d4f673ddc068d6",
+      "std/char.aic": "31b31d6641da2516b9dac08da74ba73da1ca46cbfdc26cf5cf01099c8c3a6a97",
+      "std/concurrent.aic": "be68a8cb50f1c2b12ee26f29c6a71e4b0f41cb217c44faaf4db660dcb981aba2",
+      "std/env.aic": "002686b0f21ac60f16fd0355320d9b10ad06867020f5f52b4f1d26421a52673e",
+      "std/fs.aic": "603f32b39c7c7f626d021ae3e3f9a5cabbe6c0fe91314bf6c08d0a46f7b7a8df",
+      "std/io.aic": "aa4fd04a679b76b8c3b0487bb4b5cd5eade52b6c8aa5c57ea0ee81e89219934a",
+      "std/json.aic": "c9ee685557f71f15f772945ac0f59f56ade551d1fdaca4ca3b702edd3634e034",
+      "std/net.aic": "12090b37850336762570455107e191aee97a159e0d74a98ffe77c49fe13f84dd",
+      "std/option.aic": "6c8116dd5fca3a6f260e6ae8fd579e1f066ac4db66c97739607a154287ef4997",
+      "std/proc.aic": "265dc063748571a557adef3eaee878eb065305a8ea6339bad948cb466b67b9d8",
+      "std/result.aic": "c95525aa2d5cee6da095c7023093a0570b26b638a00b8cd477643fa9a69e54e0",
+      "std/string.aic": "e54709fea8744a890b43c4cfc531015e912f265a3b4553b8acd0910a6c943cde",
+      "std/time.aic": "7497a188977708ba4de77ab33a3b4722773b9280ee7e920689cc40fe2bb96b14",
+      "std/vec.aic": "dffdf49c30c2536b239a563c8ce658f9a8249474ddab2f83d94296bf42bb623d",
+      "examples/e7/patch_protocol/aic.lock": null,
+      "examples/e7/patch_protocol/aic.toml": "d145e495157dfea4d6fe4dbad0f4fffa606873708bb8131b21abe91468d839df",
+      "examples/e7/patch_protocol/src/main.aic": "cf4da5b92d7d8f2b068179269fc0eef7afd6e91229f2350962477f03bb1a31dc"
+    }
+  }
+}

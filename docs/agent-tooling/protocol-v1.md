@@ -16,6 +16,14 @@ Negotiation rules:
 - compatible selection requires matching major version
 - server version must be less than or equal to requested version
 - no compatible match => `protocol.compatible=false` and exit status `1`
+- no requested version => version `1.0`
+
+An answer has the negotiated version only when the call asks for it with `--protocol <version>`. Without this flag, each command answers in version `1.0`, so older clients see no change. `schemas.<phase>.newer_versions` in the contract has the schemas of the later versions.
+
+| Version | What it adds |
+| --- | --- |
+| `1.0` | All commands |
+| `1.1` | `aic patch`: the preview gives a `receipt`, and the apply needs it ([guide](patch-authoring.md#apply-only-what-you-previewed)) |
 
 ## Published schemas
 
@@ -26,7 +34,7 @@ Negotiation rules:
 - Fix response: `docs/agent-tooling/schemas/fix-response.schema.json`
 - Testgen response: `docs/agent-tooling/schemas/testgen-response.schema.json`
 - Session response: `docs/agent-tooling/schemas/session-response.schema.json`
-- Patch response: `docs/agent-tooling/schemas/patch-response.schema.json`
+- Patch response: `docs/agent-tooling/schemas/patch-response.schema.json`, version 1.1: `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
 - Validate-call response: `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - Validate-type response: `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - Suggest response: `docs/agent-tooling/schemas/suggest-response.schema.json`
@@ -34,7 +42,7 @@ Negotiation rules:
 - Query response: `docs/agent-tooling/schemas/query-response.schema.json`
 - Symbols response: `docs/agent-tooling/schemas/symbols-response.schema.json`
 - Shared raw diagnostics array: `docs/diagnostics.schema.json`
-- Patch request schema: `docs/agent-tooling/schemas/patch-request.schema.json`
+- Patch request schema: `docs/agent-tooling/schemas/patch-request.schema.json`, version 1.1: `docs/agent-tooling/schemas/patch-request-1.1.schema.json`
 
 ## Canonical schema-to-surface mapping
 
@@ -57,6 +65,8 @@ Negotiation rules:
   - `aic session ... --json`
 - `docs/agent-tooling/schemas/patch-response.schema.json`
   - `aic patch --json`
+- `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
+  - `aic patch --protocol 1.1 --json`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
   - `aic validate-call`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
@@ -80,6 +90,7 @@ Positive fixtures:
 - `examples/agent/protocol_testgen.json`
 - `examples/agent/protocol_session.json`
 - `examples/agent/protocol_patch.json`
+- `examples/agent/protocol_patch_receipt.json`
 - `examples/agent/protocol_validate_call.json`
 - `examples/agent/protocol_validate_type.json`
 - `examples/agent/protocol_suggest.json`
@@ -95,6 +106,7 @@ Negative/error fixtures:
 - `examples/agent/protocol_parse_error.json`
 - `examples/agent/protocol_build_error.json`
 - `examples/agent/protocol_fix_conflict.json`
+- `examples/agent/protocol_patch_stale.json`
 
 ## Diagnostic reasoning metadata
 
@@ -125,7 +137,7 @@ Covered protocol fields include:
 - daemon `parse/check/build` `input` and `build.output`
 - all `diagnostics[*].spans[*].file` fields emitted by parser/frontend/build surfaces
 - `query` / `symbols` `project_root`, `symbols[*].location.file`, and `skipped_files[*].file`
-- patch protocol `files_changed[*]`, `applied_edits[*].file`, `previews[*].file`, and `conflicts[*].file`
+- patch protocol `files_changed[*]`, `applied_edits[*].file`, `previews[*].file`, `conflicts[*].file`, `conflicts[*].paths[*]`, `receipt.project_root`, and the keys of `receipt.files`
 
 Session lock symbol `file` and lock-key path segments remain project-relative by design, but still normalize separators to `/`.
 
@@ -217,6 +229,7 @@ Behavior:
 - `apply` stages temporary outputs and uses atomic rename commit per touched file
 - apply precondition/prepare failures (`precondition`, `write_prepare`) abort before commit, and commit failures (`commit`) trigger rollback
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write
+- with `--protocol 1.1`, an apply needs the receipt of a preview and writes nothing when the project changed after it (`conflicts[].kind = "receipt"`, with `reason`, `paths[]` and `recovery`)
 - parse-invalid or type/effect-invalid candidate states are rejected with stable `conflicts[]` entries that include `operation_index`, `message`, and optional `file`
 
 ## API conformance fast-path workflow

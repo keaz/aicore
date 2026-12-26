@@ -1,0 +1,202 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/patch-request-1.1.schema.json",
+  "title": "AIC Agent Patch Request v1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations"],
+  "properties": {
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/create_file_operation" },
+          { "$ref": "#/$defs/add_import_operation" },
+          { "$ref": "#/$defs/add_function_operation" },
+          { "$ref": "#/$defs/add_item_operation" },
+          { "$ref": "#/$defs/add_doc_comment_operation" },
+          { "$ref": "#/$defs/replace_function_body_operation" },
+          { "$ref": "#/$defs/add_match_arm_operation" },
+          { "$ref": "#/$defs/modify_match_arm_operation" },
+          { "$ref": "#/$defs/add_field_operation" }
+        ]
+      }
+    },
+    "receipt": {
+      "description": "The `receipt` of the preview, for an apply.",
+      "$ref": "#/$defs/receipt"
+    }
+  },
+  "$defs": {
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_version", "compiler", "project_root", "operations", "edits", "files"],
+      "properties": {
+        "protocol_version": { "type": "string" },
+        "compiler": { "type": "string", "description": "The version of the `aic` that made the preview." },
+        "project_root": { "type": "string" },
+        "operations": { "type": "string", "description": "The SHA-256 of the operations in their order." },
+        "edits": { "type": "string", "description": "The SHA-256 of the texts that the patch gives its files." },
+        "files": {
+          "description": "The SHA-256 of each file that the patch depends on, or null for a path without a file.",
+          "type": "object",
+          "additionalProperties": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "create_file_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_file", "content"],
+      "properties": {
+        "kind": { "const": "create_file" },
+        "target_file": { "type": "string", "pattern": "\\.aic$" },
+        "content": { "type": "string" }
+      }
+    },
+    "add_import_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "module"],
+      "properties": {
+        "kind": { "const": "add_import" },
+        "target_file": { "type": "string" },
+        "module": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_function_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "function"],
+      "properties": {
+        "kind": { "const": "add_function" },
+        "target_file": { "type": "string" },
+        "after_symbol": { "type": "string" },
+        "function": { "$ref": "#/$defs/function_spec" }
+      }
+    },
+    "add_item_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source"],
+      "properties": {
+        "kind": { "const": "add_item" },
+        "target_file": { "type": "string" },
+        "after_symbol": { "type": "string" },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_doc_comment_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "symbol", "text"],
+      "properties": {
+        "kind": { "const": "add_doc_comment" },
+        "target_file": { "type": "string" },
+        "symbol": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 }
+      }
+    },
+    "replace_function_body_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function", "new_body"],
+      "properties": {
+        "kind": { "const": "replace_function_body" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "new_body": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_match_arm_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function", "match_index", "arm_pattern", "body"],
+      "not": { "required": ["after_pattern", "before_pattern"] },
+      "properties": {
+        "kind": { "const": "add_match_arm" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "match_index": { "type": "integer", "minimum": 0 },
+        "arm_pattern": { "type": "string", "minLength": 1 },
+        "body": { "type": "string", "minLength": 1 },
+        "after_pattern": { "type": "string", "minLength": 1 },
+        "before_pattern": { "type": "string", "minLength": 1 }
+      }
+    },
+    "modify_match_arm_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_function", "match_index", "arm_pattern"],
+      "anyOf": [
+        { "required": ["new_pattern"] },
+        { "required": ["new_body"] }
+      ],
+      "properties": {
+        "kind": { "const": "modify_match_arm" },
+        "target_file": { "type": "string" },
+        "target_function": { "type": "string", "minLength": 1 },
+        "match_index": { "type": "integer", "minimum": 0 },
+        "arm_pattern": { "type": "string", "minLength": 1 },
+        "new_pattern": { "type": "string", "minLength": 1 },
+        "new_body": { "type": "string", "minLength": 1 }
+      }
+    },
+    "add_field_operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "target_struct", "field"],
+      "properties": {
+        "kind": { "const": "add_field" },
+        "target_file": { "type": "string" },
+        "target_struct": { "type": "string", "minLength": 1 },
+        "field": { "$ref": "#/$defs/field_spec" }
+      }
+    },
+    "function_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "return_type", "body"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "visibility": { "enum": ["priv", "pub", "pub(crate)"] },
+        "params": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/param_spec" }
+        },
+        "return_type": { "type": "string", "minLength": 1 },
+        "body": { "type": "string", "minLength": 1 },
+        "effects": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "requires": { "type": "string" },
+        "ensures": { "type": "string" }
+      }
+    },
+    "param_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "ty"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ty": { "type": "string", "minLength": 1 }
+      }
+    },
+    "field_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "ty"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "ty": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

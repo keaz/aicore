@@ -16,7 +16,8 @@ use aicore::api_conformance;
 use aicore::attr_test_runner::run_attribute_tests_with_settings;
 use aicore::checkpoint;
 use aicore::cli_contract::{
-    contract_json, EXIT_DIAGNOSTIC_ERROR, EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
+    contract_json, parse_protocol_flag, CLI_JSON_PROTOCOL_DEFAULT_VERSION, EXIT_DIAGNOSTIC_ERROR,
+    EXIT_INTERNAL_ERROR, EXIT_OK, EXIT_USAGE_ERROR,
 };
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
@@ -274,6 +275,10 @@ enum Command {
         #[arg(long, default_value = ".")]
         project: PathBuf,
         patch: PathBuf,
+        /// The version of the answer. From 1.1 on, a preview gives a receipt, and an apply
+        /// needs it and writes nothing when the project changed after the preview.
+        #[arg(long, value_name = "VERSION", default_value = "1.0", value_parser = parse_protocol_flag)]
+        protocol: &'static str,
         #[arg(long)]
         json: bool,
     },
@@ -1914,6 +1919,7 @@ fn run_cli() -> anyhow::Result<i32> {
             apply,
             project,
             patch,
+            protocol,
             json,
         } => {
             let project_root = resolve_project_root(&project);
@@ -1922,7 +1928,8 @@ fn run_cli() -> anyhow::Result<i32> {
             } else {
                 PatchMode::Preview
             };
-            let response = patch_protocol::run_patch(&project_root, &patch, mode)?;
+            let is_guarded = protocol != CLI_JSON_PROTOCOL_DEFAULT_VERSION;
+            let response = patch_protocol::run_patch(&project_root, &patch, mode, is_guarded)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&response)?);
             } else {

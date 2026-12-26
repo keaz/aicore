@@ -1,0 +1,22 @@
+{
+  "protocol_version": "1.1",
+  "phase": "patch",
+  "mode": "apply",
+  "ok": false,
+  "files_changed": [],
+  "applied_edits": [],
+  "conflicts": [
+    {
+      "operation_index": 0,
+      "kind": "receipt",
+      "message": "files changed after the preview: examples/e7/patch_protocol/src/main.aic. No file is changed: make a new preview with `aic patch --preview --protocol 1.1 --json`",
+      "file": "examples/e7/patch_protocol/src/main.aic",
+      "reason": "files_changed",
+      "paths": [
+        "examples/e7/patch_protocol/src/main.aic"
+      ],
+      "recovery": "preview_again"
+    }
+  ],
+  "previews": []
+}

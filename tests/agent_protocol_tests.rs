@@ -113,6 +113,14 @@ fn protocol_examples_validate_against_published_schemas() {
             "examples/agent/protocol_patch.json",
         ),
         (
+            "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
+            "examples/agent/protocol_patch_receipt.json",
+        ),
+        (
+            "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
+            "examples/agent/protocol_patch_stale.json",
+        ),
+        (
             "docs/agent-tooling/schemas/validate-call-response.schema.json",
             "examples/agent/protocol_validate_call.json",
         ),
@@ -282,7 +290,9 @@ fn contract_negotiation_selects_compatible_version() {
 
     let contract: Value = serde_json::from_slice(&out.stdout).expect("contract json");
     assert_eq!(contract["protocol"]["compatible"], true);
-    assert_eq!(contract["protocol"]["selected_version"], "1.0");
+    assert_eq!(contract["protocol"]["selected_version"], "1.1");
+    let newer = &contract["schemas"]["patch"]["newer_versions"]["1.1"];
+    assert!(repo_root().join(newer.as_str().expect("a path")).exists());
 }
 
 #[test]
@@ -482,6 +492,53 @@ fn patch_preview_json_validates_against_published_schema() {
         "patch response does not satisfy schema: {:?}",
         result.err().map(|errs| errs.collect::<Vec<_>>())
     );
+}
+
+/// A call without `--protocol` has the schema 1.0 also for a conflict, and a guarded one
+/// has the schema 1.1. The schema of a request agrees with the receipt that a preview gives.
+#[test]
+fn guarded_patches_validate_against_their_schemas() {
+    let compile = |name: &str| {
+        let schema = read_json(&format!("docs/agent-tooling/schemas/{name}.schema.json"));
+        JSONSchema::compile(&schema).expect("compile schema")
+    };
+    let old = compile("patch-response");
+    let new = compile("patch-response-1.1");
+    let request = compile("patch-request-1.1");
+    let patches = "examples/e7/patch_protocol/patches";
+    let run = |mode: &str, name: &str, protocol: &[&str]| -> Value {
+        let path = format!("{patches}/{name}.json");
+        let project = "examples/e7/patch_protocol";
+        let mut args = vec!["patch", mode, &path, "--project", project, "--json"];
+        args.extend(protocol);
+        serde_json::from_slice(&run_aic(&args).stdout).expect("patch response")
+    };
+    for name in ["valid_patch", "overlap_patch", "missing"] {
+        let response = run("--preview", name, &[]);
+        assert!(
+            old.is_valid(&response) && !new.is_valid(&response),
+            "{name}"
+        );
+        let response = run("--preview", name, &["--protocol", "1.1"]);
+        assert!(
+            new.is_valid(&response) && !old.is_valid(&response),
+            "{name}"
+        );
+    }
+    let refused = run("--apply", "valid_patch", &["--protocol", "1.1"]);
+    assert!(new.is_valid(&refused), "{refused}");
+    assert_eq!(refused["conflicts"][0]["reason"], "missing");
+
+    let mut document = read_json(&format!("{patches}/valid_patch.json"));
+    assert!(request.is_valid(&document));
+    let preview = run("--preview", "valid_patch", &["--protocol", "1.1"]);
+    document["receipt"] = preview["receipt"].clone();
+    let read = |document: &Value| {
+        serde_json::from_value::<aicore::patch_protocol::PatchDocument>(document.clone()).is_ok()
+    };
+    assert!(request.is_valid(&document) && read(&document));
+    document["receipt"]["more"] = json!(1);
+    assert!(!request.is_valid(&document) && !read(&document));
 }
 
 #[test]

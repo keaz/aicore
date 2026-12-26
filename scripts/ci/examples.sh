@@ -1935,6 +1935,34 @@ PY
     python3 -m json.tool "$ARTIFACT_DIR/patch_apply.json" >/dev/null
     grep -q '"ok": true' "$ARTIFACT_DIR/patch_apply.json"
     "${AIC[@]}" check "$patch_project" >/dev/null
+    # An edit after the preview stops the apply, and a new preview allows it.
+    receipt_project="$ARTIFACT_DIR/patch_protocol_receipt_project"
+    cp -R "examples/e7/patch_protocol" "$receipt_project"
+    preview_with_receipt() {
+      "${AIC[@]}" patch --preview "$receipt_project/patches/new_file_patch.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_receipt.json"
+      python3 - "$ARTIFACT_DIR/patch_receipt.json" "$receipt_project/patches/new_file_patch.json" "$ARTIFACT_DIR/patch_guarded.json" <<'PY'
+import json
+import sys
+
+preview, patch, guarded = sys.argv[1:]
+document = json.load(open(patch, encoding="utf-8"))
+document["receipt"] = json.load(open(preview, encoding="utf-8"))["receipt"]
+json.dump(document, open(guarded, "w", encoding="utf-8"))
+PY
+    }
+    preview_with_receipt
+    printf '\n// A newer line.\n' >>"$receipt_project/src/main.aic"
+    cp -R "$receipt_project" "$receipt_project.newer"
+    if "${AIC[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >"$ARTIFACT_DIR/patch_stale.json"; then
+      echo "expected an old preview to stop the apply" >&2
+      exit 1
+    fi
+    grep -q '"reason": "files_changed"' "$ARTIFACT_DIR/patch_stale.json"
+    diff -r "$receipt_project.newer" "$receipt_project"
+    preview_with_receipt
+    "${AIC[@]}" patch --apply "$ARTIFACT_DIR/patch_guarded.json" --project "$receipt_project" --protocol 1.1 --json >/dev/null
+    grep -q 'A newer line' "$receipt_project/src/main.aic"
+    test "$("${AIC[@]}" run "$receipt_project")" = "$(printf '100\n-7\n2')"
     # A `pub fn` in a new file, its import, and the arm that calls it.
     new_file_project="$ARTIFACT_DIR/patch_protocol_new_file_project"
     cp -R "examples/e7/patch_protocol" "$new_file_project"

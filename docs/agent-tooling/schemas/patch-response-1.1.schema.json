@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/patch-response-1.1.schema.json",
+  "title": "AIC Agent Patch Response v1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "phase",
+    "mode",
+    "ok",
+    "files_changed",
+    "applied_edits",
+    "conflicts",
+    "previews"
+  ],
+  "properties": {
+    "protocol_version": { "const": "1.1" },
+    "phase": { "const": "patch" },
+    "mode": {
+      "type": "string",
+      "enum": ["preview", "apply"]
+    },
+    "ok": { "type": "boolean" },
+    "files_changed": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "applied_edits": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/edit" }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/conflict" }
+    },
+    "previews": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/preview" }
+    },
+    "receipt": {
+      "description": "In a preview with `ok: true`. The document of the apply has it as `receipt`, without a change.",
+      "$ref": "#/$defs/receipt"
+    }
+  },
+  "$defs": {
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_version", "compiler", "project_root", "operations", "edits", "files"],
+      "properties": {
+        "protocol_version": { "type": "string" },
+        "compiler": { "type": "string", "description": "The version of the `aic` that made the preview." },
+        "project_root": { "type": "string" },
+        "operations": { "type": "string", "description": "The SHA-256 of the operations in their order." },
+        "edits": { "type": "string", "description": "The SHA-256 of the texts that the patch gives its files." },
+        "files": {
+          "description": "The SHA-256 of each file that the patch depends on, or null for a path without a file.",
+          "type": "object",
+          "additionalProperties": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "edit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "start", "end", "replacement", "message", "operation_index"],
+      "properties": {
+        "file": { "type": "string" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "replacement": { "type": "string" },
+        "message": { "type": "string" },
+        "operation_index": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "start", "end", "before", "after", "message", "operation_index"],
+      "properties": {
+        "file": { "type": "string" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "before": { "type": "string" },
+        "after": { "type": "string" },
+        "message": { "type": "string" },
+        "operation_index": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation_index", "kind", "message"],
+      "properties": {
+        "operation_index": { "type": "integer", "minimum": 0 },
+        "kind": { "type": "string" },
+        "message": { "type": "string" },
+        "file": { "type": ["string", "null"] },
+        "reason": {
+          "description": "Only with the kind `receipt`: why the apply is refused.",
+          "type": "string",
+          "enum": [
+            "missing",
+            "malformed",
+            "other_compiler",
+            "other_project",
+            "other_operations",
+            "files_changed",
+            "files_added",
+            "files_removed",
+            "other_edits"
+          ]
+        },
+        "paths": {
+          "description": "Only with the kind `receipt`: the files that are different now.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "recovery": {
+          "description": "Only with the kind `receipt`: make a new preview and look at it.",
+          "const": "preview_again"
+        }
+      },
+      "if": { "properties": { "kind": { "const": "receipt" } } },
+      "then": { "required": ["reason", "paths", "recovery"] }
+    }
+  }
+}

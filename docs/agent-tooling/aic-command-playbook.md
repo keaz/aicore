@@ -14,7 +14,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 6. Need deterministic harness fixtures from contracts/types/effects: use `aic testgen --strategy <strategy> --for <selector> --project . --json`.
 7. Need a reversible workspace snapshot before or after edits: use `aic checkpoint create --project . --json`, then `aic checkpoint diff`/`restore`.
 8. Need multi-agent lock ownership or merge validation before applying queued patches: use `aic session lock ...`, `aic session conflicts <plan.json> --project . --json`, or `aic session merge <plan.json> --project . --json`.
-9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`.
+9. Need structured symbol-aware edits: use `aic patch --preview <patch.json> --json` and author documents against `docs/agent-tooling/patch-authoring.md`. When others work in the same project, use `--protocol 1.1` and give the `receipt` of the preview to the apply.
 10. Need IR/source normalization: use `aic fmt` and `aic ir --emit json`.
 11. Need executable artifact: use `aic build` (or `aic run` for compile+execute).
 12. Need semantic compatibility gate: use `aic diff --semantic --fail-on-breaking`.
@@ -58,7 +58,7 @@ These are the command outputs automation should parse directly:
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
 | `aic checkpoint --json` | Checkpoint JSON (`checkpoint`, `checkpoints[]`, `summary`, `files[]`, `restored_paths[]`) |
 | `aic session --json` | Session JSON (`session`, `sessions[]`, `locks[]`, `operations[]`, `conflicts[]`, `diagnostics[]`) |
-| `aic patch --json` | Structured patch JSON (`ok`, `applied_edits`, `previews`, `conflicts`) |
+| `aic patch --json` | Structured patch JSON (`ok`, `applied_edits`, `previews`, `conflicts`; with `--protocol 1.1` also `receipt`) |
 | `aic ast --json` | AST+IR response including type/effect/import metadata |
 | `aic ir --emit json` | Canonical IR JSON |
 | `aic impact` | Impact report JSON (`direct_callers`, `transitive_callers`, `affected_tests`, ...); check `callers_complete` before you call a change safe |

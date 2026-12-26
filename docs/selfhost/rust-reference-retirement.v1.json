@@ -366,6 +366,7 @@
         "src/parameter_modes.rs",
         "src/patch_protocol.rs",
         "src/patch_protocol/edits.rs",
+        "src/patch_protocol/receipt.rs",
         "src/patch_protocol/tests.rs",
         "src/patch_protocol/write.rs",
         "src/perf_gate.rs",

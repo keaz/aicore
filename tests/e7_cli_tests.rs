@@ -3493,6 +3493,59 @@ fn patch_command_example_fixture_preview_and_apply_are_deterministic() {
     );
 }
 
+/// The apply refuses the preview of an older text of one file, and changes neither this file
+/// nor the other one of the patch.
+#[test]
+fn patch_command_refuses_the_receipt_of_an_old_preview() {
+    let project = copy_patch_protocol_fixture();
+    let root = project.path();
+    let main = root.join("src/main.aic");
+    let new_file = root.join("src/demo/limits.aic");
+    let patch = |mode: &str, name: &str| {
+        let args = ["patch", mode, name, "--protocol", "1.1", "--json"];
+        let output = run_aic_in_dir(root, &args);
+        let response: Value = serde_json::from_slice(&output.stdout).expect("patch json");
+        assert_eq!(response["protocol_version"], "1.1");
+        assert_eq!(output.status.success(), response["ok"] == true);
+        response
+    };
+    let operations = fs::read_to_string(root.join("patches/new_file_patch.json"));
+    let mut document: Value =
+        serde_json::from_str(&operations.expect("read patch")).expect("a document");
+    let mut write_with_new_receipt = || {
+        let preview = patch("--preview", "patches/new_file_patch.json");
+        document["receipt"] = preview["receipt"].clone();
+        fs::write(root.join("guarded.json"), document.to_string()).expect("write patch");
+    };
+
+    let response = patch("--apply", "patches/new_file_patch.json");
+    assert_eq!(response["conflicts"][0]["reason"], "missing");
+
+    write_with_new_receipt();
+    let newer = fs::read_to_string(&main).expect("read main");
+    let newer = newer.replace("Err(e) => e", "Err(e) => e + 11");
+    fs::write(&main, &newer).expect("write main");
+    let response = patch("--apply", "guarded.json");
+    let conflict = &response["conflicts"][0];
+    assert_eq!(conflict["kind"], "receipt");
+    assert_eq!(conflict["reason"], "files_changed");
+    assert_eq!(conflict["paths"], json!([canonical_slash(&main)]));
+    assert_eq!(conflict["recovery"], "preview_again");
+    assert_eq!(fs::read_to_string(&main).expect("read main"), newer);
+    assert!(!new_file.exists());
+
+    write_with_new_receipt();
+    assert_eq!(patch("--apply", "guarded.json")["ok"], true);
+    assert!(new_file.exists());
+
+    let output = run_aic_in_dir(
+        root,
+        &["patch", "--preview", "guarded.json", "--protocol", "2.0"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1.0, 1.1"));
+}
+
 #[test]
 fn patch_command_adds_a_function_in_a_new_file_with_its_import_and_arm() {
     let project = copy_patch_protocol_fixture();

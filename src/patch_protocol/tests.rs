@@ -33,7 +33,39 @@ impl Project {
     fn patch(&self, mode: PatchMode, operations: Value) -> PatchResponse {
         let document = json!({ "operations": operations });
         let document = serde_json::from_value(document).expect("a patch document");
-        apply_patch_document(self.0.path(), &document, mode).expect("a response")
+        apply_patch_document(self.0.path(), &document, mode, false).expect("a response")
+    }
+
+    /// The operations with the receipt of a preview.
+    fn previewed(&self, operations: Value) -> PatchDocument {
+        let document = json!({ "operations": operations });
+        let mut document = serde_json::from_value(document).expect("a patch document");
+        let preview = apply_patch_document(self.0.path(), &document, PatchMode::Preview, true);
+        let preview = preview.expect("a response");
+        assert!(preview.ok, "conflicts: {:#?}", preview.conflicts);
+        assert_eq!(preview.protocol_version, "1.1");
+        document.receipt = preview.receipt;
+        document
+    }
+
+    fn guarded(&self, document: &PatchDocument) -> PatchResponse {
+        let response = apply_patch_document(self.0.path(), document, PatchMode::Apply, true);
+        response.expect("a response")
+    }
+
+    /// Refuses to apply the document because of its receipt, and changes nothing.
+    fn stale(&self, document: &PatchDocument) -> StalePreview {
+        let before = self.state();
+        let mut response = self.guarded(document);
+        assert_eq!(self.state(), before);
+        assert!(!response.ok && response.files_changed.is_empty());
+        assert_eq!(response.conflicts.len(), 1, "{:#?}", response.conflicts);
+        let conflict = response.conflicts.remove(0);
+        assert_eq!(conflict.kind, "receipt");
+        assert!(conflict.message.contains("make a new preview"));
+        let stale = conflict.stale.expect("a reason");
+        assert_eq!(conflict.file, stale.paths.first().cloned());
+        stale
     }
 
     /// Every file and folder with the text of the files.
@@ -603,7 +635,8 @@ fn a_file_that_the_program_does_not_use_is_checked_too() {
         });
         let document = json!({ "operations": [operation] });
         let document = serde_json::from_value(document).expect("a patch document");
-        apply_patch_document(&project.path("app"), &document, PatchMode::Apply).expect("a response")
+        apply_patch_document(&project.path("app"), &document, PatchMode::Apply, false)
+            .expect("a response")
     };
     let response = patch("missing()");
     assert_eq!(response.conflicts[0].kind, "validate_semantics");
@@ -733,4 +766,277 @@ fn a_patched_file_keeps_its_mode() {
     assert!(response.ok, "conflicts: {:#?}", response.conflicts);
     let mode = fs::metadata(&path).expect("metadata").permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
+}
+
+const APP: &str = "module app.main;
+import app.lib;
+fn main() -> Int {
+    one()
+}
+";
+
+/// A program of two files, and a file that no program uses.
+fn app() -> Project {
+    Project::new(&[
+        (MAIN, APP),
+        (
+            "src/app/lib.aic",
+            "module app.lib;\npub fn one() -> Int {\n    1\n}\n",
+        ),
+        (
+            "notes/other.aic",
+            "module app.other;\nfn other() -> Int {\n    0\n}\n",
+        ),
+    ])
+}
+
+/// Changes the main file and creates one.
+fn app_operations() -> Value {
+    json!([
+        {
+            "kind": "replace_function_body",
+            "target_file": MAIN,
+            "target_function": "main",
+            "new_body": "one() + 1"
+        },
+        {
+            "kind": "create_file",
+            "target_file": "src/app/new.aic",
+            "content": "module app.new;\nfn new() -> Int {\n    0\n}\n"
+        }
+    ])
+}
+
+#[test]
+fn a_fresh_receipt_allows_the_apply() {
+    let project = app();
+    let document = project.previewed(app_operations());
+    let receipt = document.receipt.as_ref().expect("a receipt");
+    let file = |name: &str| display_path(&project.path(name));
+    for name in [MAIN, "src/app/lib.aic"] {
+        assert!(receipt.files[&file(name)].is_some(), "{name}");
+    }
+    for name in ["src/app/new.aic", "aic.toml", "aic.lock"] {
+        assert_eq!(receipt.files[&file(name)], None, "{name}");
+    }
+    assert!(!receipt.files.contains_key(&file("notes/other.aic")));
+
+    // Files that the patch does not depend on.
+    fs::write(project.path("notes/other.aic"), "fn").expect("write");
+    fs::write(project.path("notes/more.aic"), "module app.more;\n").expect("write");
+    fs::write(project.path("README.md"), "text").expect("write");
+    let response = project.guarded(&document);
+    assert!(response.ok, "conflicts: {:#?}", response.conflicts);
+    assert_eq!(response.protocol_version, "1.1");
+    assert_eq!(response.receipt, None);
+    assert_eq!(response.files_changed.len(), 2);
+    assert!(project.text(MAIN).contains("one() + 1"));
+
+    // The project is the one after the patch now.
+    let stale = project.guarded(&document).conflicts;
+    let reasons: Vec<_> = stale.iter().filter_map(|it| it.stale.as_ref()).collect();
+    assert_eq!(reasons[0].reason, StaleReason::FilesChanged);
+    assert_eq!(reasons[1].reason, StaleReason::FilesAdded);
+}
+
+#[test]
+fn a_changed_project_refuses_the_receipt() {
+    type Change = fn(&Project);
+    let cases: [(Change, StaleReason, &str); 6] = [
+        (
+            |it| fs::write(it.path(MAIN), APP.replace("one()", "one() + 11")).expect("write"),
+            StaleReason::FilesChanged,
+            MAIN,
+        ),
+        (
+            |it| {
+                let text = it.text("src/app/lib.aic").replace('1', "2");
+                fs::write(it.path("src/app/lib.aic"), text).expect("write");
+            },
+            StaleReason::FilesChanged,
+            "src/app/lib.aic",
+        ),
+        (
+            |it| fs::write(it.path("src/app/new.aic"), "module app.new;\n").expect("write"),
+            StaleReason::FilesAdded,
+            "src/app/new.aic",
+        ),
+        (
+            |it| fs::remove_file(it.path("src/app/lib.aic")).expect("remove"),
+            StaleReason::FilesRemoved,
+            "src/app/lib.aic",
+        ),
+        (
+            |it| fs::remove_file(it.path(MAIN)).expect("remove"),
+            StaleReason::FilesRemoved,
+            MAIN,
+        ),
+        (
+            |it| {
+                let manifest = "[package]\nname = \"app\"\nmain = \"src/main.aic\"\n";
+                fs::write(it.path("aic.toml"), manifest).expect("write");
+            },
+            StaleReason::FilesAdded,
+            "aic.toml",
+        ),
+    ];
+    for (change, reason, path) in cases {
+        let project = app();
+        let document = project.previewed(app_operations());
+        change(&project);
+        let stale = project.stale(&document);
+        assert_eq!(stale.reason, reason, "{path}");
+        assert_eq!(stale.paths, [display_path(&project.path(path))]);
+    }
+}
+
+#[test]
+fn an_operation_that_searches_its_symbol_depends_on_all_sources() {
+    let operations = json!([{ "kind": "add_doc_comment", "symbol": "one", "text": "One." }]);
+    let document = |project: &Project| project.previewed(operations.clone());
+
+    let project = app();
+    let previewed = document(&project);
+    fs::write(project.path("notes/other.aic"), "fn").expect("write");
+    let stale = project.stale(&previewed);
+    assert_eq!(stale.reason, StaleReason::FilesChanged);
+    assert_eq!(
+        stale.paths,
+        [display_path(&project.path("notes/other.aic"))]
+    );
+
+    // A second function with the name would make the operation ambiguous.
+    let project = app();
+    let previewed = document(&project);
+    let second = "module app.second;\nfn one() -> Int {\n    0\n}\n";
+    fs::write(project.path("notes/second.aic"), second).expect("write");
+    let stale = project.stale(&previewed);
+    assert_eq!(stale.reason, StaleReason::FilesAdded);
+    assert_eq!(
+        stale.paths,
+        [display_path(&project.path("notes/second.aic"))]
+    );
+}
+
+#[test]
+fn a_receipt_belongs_to_its_operations_project_and_compiler() {
+    let project = app();
+    let document = project.previewed(app_operations());
+    let with = |change: &dyn Fn(&mut PatchDocument)| {
+        let mut document = document.clone();
+        change(&mut document);
+        document
+    };
+    let receipt = |change: fn(&mut PatchReceipt)| {
+        with(&|document| change(document.receipt.as_mut().expect("a receipt")))
+    };
+    for (document, reason) in [
+        (with(&|it| it.receipt = None), StaleReason::Missing),
+        (
+            with(&|it| it.operations.reverse()),
+            StaleReason::OtherOperations,
+        ),
+        (
+            with(&|it| drop(it.operations.pop())),
+            StaleReason::OtherOperations,
+        ),
+        (
+            receipt(|it| it.compiler = "0.0.1".to_string()),
+            StaleReason::OtherCompiler,
+        ),
+        (
+            receipt(|it| it.protocol_version = "1.9".to_string()),
+            StaleReason::OtherCompiler,
+        ),
+        (
+            receipt(|it| it.edits.insert(0, '0')),
+            StaleReason::OtherEdits,
+        ),
+        // The file of the type check is not in the receipt.
+        (
+            receipt(|it| it.files.retain(|path, _| !path.ends_with("lib.aic"))),
+            StaleReason::FilesAdded,
+        ),
+    ] {
+        assert_eq!(project.stale(&document).reason, reason);
+    }
+    let copy = app();
+    assert_eq!(copy.stale(&document).reason, StaleReason::OtherProject);
+    assert!(project.guarded(&document).ok);
+}
+
+#[test]
+fn a_receipt_is_checked_without_the_version_too() {
+    let project = app();
+    let document = project.previewed(app_operations());
+    let path = project.path("patch.json");
+    let run = |text: &str| {
+        fs::write(&path, text).expect("write the document");
+        run_patch(project.0.path(), &path, PatchMode::Apply, false).expect("a response")
+    };
+    fs::write(project.path(MAIN), APP.replace("one()", "2")).expect("write");
+    let text = serde_json::to_string(&document).expect("a document");
+    let response = run(&text);
+    assert_eq!(response.protocol_version, "1.1");
+    assert_eq!(response.conflicts[0].kind, "receipt");
+
+    let response = run(&text.replace("\"compiler\"", "\"compilers\""));
+    assert_eq!(response.protocol_version, "1.1");
+    let stale = response.conflicts[0].stale.as_ref().expect("a reason");
+    assert_eq!(stale.reason, StaleReason::Malformed);
+    assert!(response.conflicts[0].message.contains("compilers"));
+
+    // An error in an operation is no error of the receipt.
+    let response = run(&text.replace("\"new_body\"", "\"body\""));
+    assert_eq!(response.protocol_version, "1.0");
+    assert_eq!(response.conflicts[0].kind, "document");
+    assert!(response.conflicts[0]
+        .message
+        .contains("unknown field `body`"));
+
+    // A new preview of the same document does not look at the old receipt.
+    let preview = run_patch(project.0.path(), &path, PatchMode::Preview, false);
+    assert!(!preview.expect("a response").ok);
+    fs::write(&path, &text).expect("write the document");
+    let preview = run_patch(project.0.path(), &path, PatchMode::Preview, false);
+    let preview = preview.expect("a response");
+    assert!(preview.ok && preview.receipt.is_some());
+    assert_ne!(preview.receipt, document.receipt);
+}
+
+#[test]
+fn a_dependency_that_changes_during_the_apply_stops_it() {
+    let project = app();
+    let document = project.previewed(app_operations());
+    let path = project.path("src/app/lib.aic");
+    let newer = "module app.lib;\npub fn one() -> Int {\n    3\n}\n";
+    let write = move || fs::write(&path, newer).expect("write in the meantime");
+    let response = with_fault(Fault::Meanwhile(Box::new(write)), || {
+        project.guarded(&document)
+    });
+    let stale = response.conflicts[0].stale.as_ref().expect("a reason");
+    assert_eq!(stale.reason, StaleReason::FilesChanged);
+    assert_eq!(project.text("src/app/lib.aic"), newer);
+    assert_eq!(project.text(MAIN), APP);
+    // The three sources in four folders, without a new or a temporary file.
+    assert_eq!(project.state().len(), 6);
+}
+
+#[test]
+fn a_file_that_changes_at_the_last_moment_keeps_its_new_text() {
+    let project = write_project();
+    let path = project.path("z/two.aic");
+    let newer = "fn two() -> Int {\n    222\n}\n";
+    let write = move || fs::write(&path, newer).expect("write in the meantime");
+    // The two files before this one have their new text already.
+    let response = with_fault(Fault::AtTheLastMoment(2, Box::new(write)), || {
+        project.patch(PatchMode::Apply, write_operations())
+    });
+    assert_eq!(response.conflicts[0].kind, "commit");
+    assert!(response.conflicts[0]
+        .message
+        .contains("changed a moment ago"));
+    assert_eq!(project.text("z/two.aic"), newer);
+    assert!(!project.text("a/one.aic").contains("11"));
+    assert_eq!(project.state().len(), 4);
 }

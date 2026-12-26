@@ -14,6 +14,8 @@ Agent JSON protocol negotiation:
 aic contract --json --accept-version 1.2,1.0
 ```
 
+The answer has the newest version that both sides know in `protocol.selected_version`. A command with the flag `--protocol <version>` gives its answer in this version. Without the flag, each command has version `1.0`. `schemas.<phase>.newer_versions` has the schemas of the later versions; a phase without this field has version `1.0` only. A version that this `aic` does not have is a usage error (exit status `2`).
+
 Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/query/symbols schemas:
 
 - `docs/agent-tooling/schemas/parse-response.schema.json`
@@ -22,7 +24,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
 - `docs/agent-tooling/schemas/session-response.schema.json`
-- `docs/agent-tooling/schemas/patch-response.schema.json`
+- `docs/agent-tooling/schemas/patch-response.schema.json`, and `docs/agent-tooling/schemas/patch-response-1.1.schema.json` with `--protocol 1.1`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
@@ -33,6 +35,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 Published patch authoring schema:
 
 - `docs/agent-tooling/schemas/patch-request.schema.json`
+- `docs/agent-tooling/schemas/patch-request-1.1.schema.json` (with the `receipt` of a preview)
 
 ## Canonical schema mapping by live surface
 
@@ -134,6 +137,7 @@ Stable `patch` flags include:
 - `--preview` (compute deterministic edit plan without filesystem writes)
 - `--apply` (write patched files only when no conflicts are present)
 - `--project <path>` (symbol/index resolution root)
+- `--protocol <version>` (version of the answer, `1.0` by default; from `1.1` on, a preview gives a receipt, and an apply needs it)
 - `--json` (machine-readable patch response)
 
 Stable `context` flags include:
@@ -808,6 +812,8 @@ JSON payload:
   - `kind`
   - `message`
   - optional `file`
+  - with `kind = "receipt"`: `reason`, `paths[]`, `recovery`
+- `receipt` (only from protocol `1.1` on, in a preview with `ok: true`)
 
 Patch behavior:
 
@@ -819,6 +825,7 @@ Patch behavior:
 - overlapping semantic targets are rejected as `conflicts[].kind = "overlap"` before any write is attempted
 - apply uses staged temp outputs plus atomic rename commit per touched file
 - `files_changed[]` is empty when there is a conflict
+- an apply with the receipt of a preview writes nothing when the operations, the project or a file that the patch depends on is different now: `conflicts[].kind = "receipt"` names the files. The guide has [the reasons and the limits](agent-tooling/patch-authoring.md#apply-only-what-you-previewed)
 - apply is all-or-nothing across touched and new files:
   - `write_prepare` / `precondition` conflicts abort before commit
   - `commit` conflicts trigger rollback to original file contents

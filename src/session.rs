@@ -762,11 +762,23 @@ fn analyze_plan(
                     sessions: vec![session_id.clone()],
                     operation_ids: vec![operation_id.clone()],
                     patches: vec![patch_display],
-                    message: err.to_string(),
+                    message: format!("{err:#}"),
                 });
                 continue;
             }
         };
+        let stale = patch_protocol::check_receipt(project_root, &document);
+        if !stale.is_empty() {
+            conflicts.extend(stale.into_iter().map(|conflict| SessionConflictEntry {
+                kind: "patch_receipt".to_string(),
+                symbol: None,
+                sessions: vec![session_id.clone()],
+                operation_ids: vec![operation_id.clone()],
+                patches: vec![patch_display.clone()],
+                message: conflict.message,
+            }));
+            continue;
+        }
 
         let symbols_for_operation =
             match touched_symbols_for_document(project_root, &symbols, &document) {
@@ -1539,6 +1551,7 @@ fn display_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch_protocol::PatchMode;
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -1777,7 +1790,10 @@ mod tests {
         for (index, operations) in documents.iter().enumerate() {
             let session = create_session(root, None, Some(10)).expect("create session");
             let patch = format!("patch_{index}.json");
-            let document = json!({ "operations": operations });
+            let document = match operations.is_array() {
+                true => json!({ "operations": operations }),
+                false => operations.clone(),
+            };
             fs::write(root.join(&patch), document.to_string()).expect("write patch");
             entries.push(json!({
                 "session_id": session.session.id,
@@ -1788,6 +1804,34 @@ mod tests {
         let plan = root.join("plan.json");
         fs::write(&plan, json!({ "operations": entries }).to_string()).expect("write plan");
         plan
+    }
+
+    #[test]
+    fn a_plan_with_the_receipt_of_an_old_preview_is_a_conflict() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        write_session_fixture(root);
+        let mut document = json!({ "operations": [
+            { "kind": "add_item", "target_file": "src/main.aic", "source": "const LIMIT: Int = 1;" }
+        ] });
+        let patch = root.join("patch.json");
+        fs::write(&patch, document.to_string()).expect("write patch");
+        let preview = patch_protocol::run_patch(root, &patch, PatchMode::Preview, true);
+        document["receipt"] = json!(preview.expect("a preview").receipt.expect("a receipt"));
+
+        let plan = write_plan(root, &[document]);
+        let merge = || validate_merge(root, &plan, false, Some(100)).expect("merge validation");
+        assert!(merge().valid);
+        let main = root.join("src/main.aic");
+        let text = fs::read_to_string(&main).expect("read main") + "\n// newer\n";
+        fs::write(&main, text).expect("write main");
+        let conflicts = detect_conflicts(root, &plan).expect("conflicts").conflicts;
+        assert_eq!(merge().conflicts, conflicts);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].kind, "patch_receipt");
+        assert!(conflicts[0]
+            .message
+            .contains("files changed after the preview"));
     }
 
     #[test]

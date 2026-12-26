@@ -6,6 +6,7 @@ Use `aic patch` for deterministic symbol-aware edits that can be previewed befor
 
 - Request schema: `docs/agent-tooling/schemas/patch-request.schema.json`
 - Response schema: `docs/agent-tooling/schemas/patch-response.schema.json`
+- With `--protocol 1.1`: `docs/agent-tooling/schemas/patch-request-1.1.schema.json` and `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
 - Example project: `examples/e7/patch_protocol`
 
 ## Workflow
@@ -24,6 +25,72 @@ aic patch --apply examples/e7/patch_protocol/patches/valid_patch.json --project 
 ```
 
 4. Re-run `aic check <project>` after apply if the patch is part of a larger edit batch.
+
+These two calls know nothing of each other: when somebody changes the file between them, the apply plans its edits for the new text and can replace a change that you have not seen. Use a [receipt](#apply-only-what-you-previewed) when other people or agents work in the project.
+
+## Apply only what you previewed
+
+With `--protocol 1.1`, a preview gives a `receipt`, and an apply needs it. The apply writes nothing when the project is not the one of the preview any more.
+
+```bash
+aic patch --preview patch.json --project . --protocol 1.1 --json > preview.json
+jq --slurpfile preview preview.json '.receipt = $preview[0].receipt' patch.json > guarded.json
+aic patch --apply guarded.json --project . --protocol 1.1 --json
+```
+
+The document of the apply is the document of the preview with the `receipt` of the answer, without a change. A preview does not look at a receipt, so the same document can get a new one. Without `--protocol`, a document with a receipt is checked in the same way, and one without it works as before.
+
+The receipt has:
+
+- `protocol_version` and `compiler`: another version of `aic` can plan other edits
+- `project_root`: the folder of the project
+- `operations`: a digest of the operations in their order. The layout of the JSON does not matter
+- `edits`: a digest of the texts that the patch gives its files
+- `files`: a digest of each file that the patch depends on, or `null` for a path that must have no file. These are the files that the patch changes or creates, the files of the program that the type check read (also those of packages and of `std`), and `aic.toml`, `aic.lock` and `aic.workspace.toml`. When an operation has no `target_file` and names a symbol, all `.aic` files of the project belong to it, and a new one makes the receipt old
+
+A change of any other file does not matter. All of this is checked before the first write, and the files once more when the new texts are ready and only the renames are left.
+
+A refused apply has conflicts of the kind `receipt`:
+
+```json
+{
+  "operation_index": 0,
+  "kind": "receipt",
+  "message": "files changed after the preview: /work/app/src/main.aic. No file is changed: make a new preview with `aic patch --preview --protocol 1.1 --json`",
+  "file": "/work/app/src/main.aic",
+  "reason": "files_changed",
+  "paths": ["/work/app/src/main.aic"],
+  "recovery": "preview_again"
+}
+```
+
+| `reason` | What is different |
+| --- | --- |
+| `missing` | The document has no receipt |
+| `malformed` | The receipt has another form |
+| `other_compiler` | The preview is from another version of `aic` or of the protocol |
+| `other_project` | The preview is for another folder |
+| `other_operations` | The operations or their order changed |
+| `files_changed` | The files in `paths` have another text |
+| `files_added` | The files in `paths` are there now, or the type check reads them now |
+| `files_removed` | The files in `paths` are gone, or the type check does not read them any more |
+| `other_edits` | The same operations and files give other edits |
+
+The recovery is always the same: read the files in `paths`, make a new preview, and look at its edits. `aic patch` never tries again by itself, because the operations can be wrong for the new text.
+
+`aic session conflicts` and `aic session merge` check the receipt of a document in a plan too, and report a conflict of the kind `patch_receipt`.
+
+### What the receipt cannot promise
+
+A file system has no lock that all programs respect. Between the last check and the last rename, which are a few system calls, another program can still do this:
+
+- It can change a file that the patch only depends on, such as an imported module. The patch is written, and `aic check` shows an error if the two do not fit.
+- It can create the file that a `create_file` is about to create. The new file of the patch replaces it.
+- It can write to a file of the patch that it has open since before the rename. The text goes to the old file, which is removed.
+
+A program that writes a file of the patch in the usual way, by its path, loses nothing: the apply moves the old file away, looks at its text again, and puts it and all files before it back when the text is not the one of the preview. While the files get their new texts one after the other, a reader can see some of them with the old text. After a crash of the machine in this moment, the old texts are in files with the name `.<name>.aic-patch-backup-*.tmp`.
+
+A preview reads the files one after the other. When a program writes during the preview, the receipt can have the text from before for one file and from after for another. The apply plans and checks everything again, so this gives a refusal and no wrong edit.
 
 ## Supported operations
 
@@ -336,6 +403,7 @@ Conflict responses contain:
 
 Common conflict kinds:
 
+- `receipt`: the preview is not for the project as it is now, see [the reasons](#apply-only-what-you-previewed)
 - `document`: patch JSON could not be read or parsed
 - `resolve_target`: target file or symbol could not be resolved, or a new file exists already or is not in the project
 - `plan`: requested symbol/arm/field could not be planned

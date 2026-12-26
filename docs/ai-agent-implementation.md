@@ -658,8 +658,8 @@ Diagnostics:
 - `docs/agent-tooling/schemas/fix-response.schema.json`
 - `docs/agent-tooling/schemas/testgen-response.schema.json`
 - `docs/agent-tooling/schemas/session-response.schema.json`
-- `docs/agent-tooling/schemas/patch-response.schema.json`
-- `docs/agent-tooling/schemas/patch-request.schema.json`
+- `docs/agent-tooling/schemas/patch-response.schema.json`, `docs/agent-tooling/schemas/patch-response-1.1.schema.json`
+- `docs/agent-tooling/schemas/patch-request.schema.json`, `docs/agent-tooling/schemas/patch-request-1.1.schema.json`
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
@@ -676,7 +676,7 @@ Diagnostics:
 - `examples/agent/protocol_fix.json`
 - `examples/agent/protocol_testgen.json`
 - `examples/agent/protocol_session.json`
-- `examples/agent/protocol_patch.json`
+- `examples/agent/protocol_patch.json`, `protocol_patch_receipt.json`, `protocol_patch_stale.json`
 - `examples/agent/protocol_validate_call.json`
 - `examples/agent/protocol_query.json`
 - `examples/agent/protocol_symbols.json`
@@ -2617,8 +2617,10 @@ uses `if` and `exit 1`.
 - `Tails` in `edits.rs` keeps the order of the document. It has the end of what earlier operations put after each anchor, and it follows the edits of every operation.
 - `parser::parse_with_item_ranges` gives the range of each item with its attributes, its `pub` and its `;`. `Item::span` leaves these out. Use it when text goes before or after an item.
 - To add an operation: a variant of `PatchOperation` with its `target`, a function in `edits.rs`, an arm in `plan_operation` and in `Progress::claim`, its symbols in `touched_symbols_for_document` (`src/session.rs`), the schema `patch-request.schema.json`, and `patch-authoring.md`.
+- Versions of the protocol (#588): `CLI_JSON_PROTOCOL_DEFAULT_VERSION` in `src/cli_contract.rs` is the version of an answer without `--protocol`, and it stays `1.0` for older clients. `parse_protocol_flag` reads the flag, and `NEWER_SCHEMAS` has the schema file of each later version. A new field of an answer needs a new version with a schema file of its own when the schema of the old one has `additionalProperties: false`.
+- Receipts (#588, `src/patch_protocol/receipt.rs`): `receipt_of` collects what the last document depended on: the texts in `PatchedProject::files`, the files that the type checks read (`PatchedProject::checked`), `package_files`, and all sources when an operation searches its symbol. An apply compares three times: `check_document` before the planning, so that the answer names the changed files and not an operation that does not fit any more; `check_same` after it, which finds a file that the receipt does not have; and `check_files` in `write_files`, when only the renames are left. A new thing that decides an edit has to go into the receipt. `StagedWrite::replace` looks at the text of a file once more after it moved the file away.
 - Text that goes into a file gets its indentation from `indent_lines`, which leaves the lines inside a string as they are.
-- Tests: `src/patch_protocol/tests.rs` (`with_fault` makes a write fail at a chosen step), `patch_command_*` in `tests/e7_cli_tests.rs`, and `a_merge_sees_the_files_and_items_that_documents_add` in `src/session.rs`. Example: `examples/e7/patch_protocol/patches/new_file_patch.json`.
+- Tests: `src/patch_protocol/tests.rs` (`with_fault` makes a write fail at a chosen step, or changes a file at this moment), `patch_command_*` in `tests/e7_cli_tests.rs`, and `a_merge_sees_the_files_and_items_that_documents_add` in `src/session.rs`. Example: `examples/e7/patch_protocol/patches/new_file_patch.json`.
 
 ## Comments and Examples of Std (#534)
 
