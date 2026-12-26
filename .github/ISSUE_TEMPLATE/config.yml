@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question
+    url: https://github.com/keaz/aicore/discussions/categories/q-a
+    about: Ask how something works, or if it should work this way.
+  - name: Security problem
+    url: https://github.com/keaz/aicore/security/advisories/new
+    about: Please report it in private. SECURITY.md says what counts as a security problem.

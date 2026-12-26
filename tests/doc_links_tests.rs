@@ -16,8 +16,9 @@ use std::process::Command;
 /// The pages with checked links, from the root of the repository.
 const PAGES: &[&str] = &[
     "README.md",
-    "CONTRIBUTING.md",
     "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
     "COPYRIGHT.md",
     "SECURITY.md",
     "docs/architecture.md",

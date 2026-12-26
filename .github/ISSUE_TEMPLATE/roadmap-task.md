@@ -1,6 +1,6 @@
 ---
 name: Language roadmap task
-about: A child issue of the language production-readiness roadmap (#420)
+about: For maintainers. A child issue of the language production-readiness roadmap (#420)
 title: "[EPIC-Tn] "
 labels: []
 ---

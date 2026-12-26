@@ -6,6 +6,7 @@ AICore is a compiled programming language for programs that AI agents write and 
 - **Systems:** Linux on x64 and macOS on Apple silicon. Windows is [not supported](docs/release/lts-policy.md#supported-systems) at the moment.
 - **Get it:** [build it from the source](docs/local-machine-setup.md). From version 0.1.0 on, the [releases](https://github.com/keaz/aicore/releases) have finished programs ([check and install one](docs/release/verify-download.md)).
 - **Take part:** read [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and packages are the most useful help before version 1.0.
+- **Ask:** in the [discussions](https://github.com/keaz/aicore/discussions/categories/q-a). For a bug, [fill in the form](https://github.com/keaz/aicore/issues/new/choose).
 
 ## Start Here
 
@@ -897,6 +898,7 @@ Each diagnostic includes a stable code, severity, message, exact source spans, h
 ## Security, Support and Changes
 
 - [SECURITY.md](SECURITY.md): how to report a security problem in private
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): how we treat each other, and how to report a problem
 - [Check and install a download](docs/release/verify-download.md): how you prove that a file of a release comes from this repository
 - [Support policy](docs/release/lts-policy.md): which version gets corrections, and on which systems
 - [CHANGELOG.md](CHANGELOG.md): what is in a release, and which changes break older programs

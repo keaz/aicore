@@ -17,7 +17,7 @@ A library belongs in a package, and not in the compiler or `std`. [The rule](doc
 
 ## Report a bug
 
-[Open an issue](https://github.com/keaz/aicore/issues/new) with:
+[Fill in the form](https://github.com/keaz/aicore/issues/new/choose) with:
 
 - a small program, and the command that you ran
 - what happened, and what you expected
@@ -83,4 +83,4 @@ Your contribution gets the two licenses of the project, MIT and Apache 2.0. [COP
 
 ## Questions
 
-[Open an issue](https://github.com/keaz/aicore/issues/new). A question is a good reason for one.
+Ask in the [discussions](https://github.com/keaz/aicore/discussions/categories/q-a). The [code of conduct](CODE_OF_CONDUCT.md) counts there, and everywhere else in the project.
