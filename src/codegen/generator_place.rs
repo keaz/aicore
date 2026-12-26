@@ -849,9 +849,6 @@ impl<'a> Generator<'a> {
         span: crate::span::Span,
         fctx: &mut FnCtx,
     ) -> String {
-        self.extern_decls.insert(
-            "declare i8* @aic_rt_vec_element_mut(i8**, i64*, i64*, i64, i64, i8*)".to_string(),
-        );
         let mut words = Vec::with_capacity(3);
         for field in 0..3 {
             let word = self.new_temp();
@@ -863,23 +860,14 @@ impl<'a> Generator<'a> {
         let data = self.new_temp();
         fctx.lines
             .push(format!("  {data} = bitcast i64* {} to i8**", words[0]));
-        let elem_size = self.vec_elem_size(elem_ty, fctx);
-        let ops = self.elem_ops_operand(elem_ty);
-        let element = self.new_temp();
-        fctx.lines.push(format!(
-            "  {element} = call i8* @aic_rt_vec_element_mut(i8** {data}, i64* {}, i64* {}, i64 {index}, i64 {elem_size}, i8* {ops})",
-            words[1], words[2]
-        ));
+        let element = self.own_vec_element([&data, &words[1], &words[2]], index, elem_ty, fctx);
         let address = self.new_temp();
-        fctx.lines
-            .push(format!("  {address} = ptrtoint i8* {element} to i64"));
-        self.panic_unless_in_bounds(&address, panic, span, fctx);
-        let typed = self.new_temp();
         fctx.lines.push(format!(
-            "  {typed} = bitcast i8* {element} to {}*",
+            "  {address} = ptrtoint {}* {element} to i64",
             llvm_slot_type(elem_ty)
         ));
-        typed
+        self.panic_unless_in_bounds(&address, panic, span, fctx);
+        element
     }
 
     /// Address of `vec[index]` for a read, where `ptr` points to the `Vec`,
@@ -924,19 +912,8 @@ impl<'a> Generator<'a> {
         fctx: &mut FnCtx,
     ) -> Option<Value> {
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(vec_value, span, fctx)?;
-        let elem_size = self.vec_elem_size(elem_ty, fctx);
         let out_slot = self.alloc_entry_slot(elem_ty, fctx);
-        let out_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast {}* {} to i8*",
-            out_ptr,
-            llvm_slot_type(elem_ty),
-            out_slot
-        ));
-        let found = self.new_temp();
-        fctx.lines.push(format!(
-            "  {found} = call i64 @aic_rt_vec_get(i8* {ptr}, i64 {len}, i64 {cap}, i64 {index}, i64 {elem_size}, i8* {out_ptr})"
-        ));
+        let found = self.read_vec_element([&ptr, &len, &cap], index, elem_ty, &out_slot, fctx);
         self.panic_unless_in_bounds(&found, ASSIGN_OUT_OF_BOUNDS, span, fctx);
         let loaded = self.new_temp();
         fctx.lines.push(format!(

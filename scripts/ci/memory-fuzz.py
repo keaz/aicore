@@ -6,10 +6,17 @@ Each program runs three times:
 - `--count-every-copy --check-leaks`: the reference. It borrows nothing and
   hands nothing over at a last use, except values that hold a channel or a
   lock, so no mistake of the analysis can reach it.
-- `--check-leaks`: the program as users get it. Its output, with the order of
+- `--check-leaks`: the program with the analysis. Its output, with the order of
   the `drop` methods, must be the same.
 - `--asan`: the same program with AddressSanitizer, which sees each use of a
   released block, also when the output is right.
+
+In these builds the runtime does each read, write and count of a value, so that
+it can check them. In a normal build, generated code does most of them itself. So
+the first cases of some programs also run in normal builds, with and without
+`--release`, and must print the same again. The system overwrites released memory
+there, so a late read changes the output. These are few cases, because clang needs
+about a second for each of them with `--release`.
 
 `memory_programs.py` makes the programs. Every case in them depends only on its
 seed. For a failure the gate prints the seed, the command that repeats it, and
@@ -18,7 +25,7 @@ a reduced program that still fails.
     memory-fuzz.py                               the cases of `make ci`
     memory-fuzz.py --panics calls                the same cases, which can panic
     memory-fuzz.py --first-seed 7 --count 1      one case
-    memory-fuzz.py --count 100000 --batch 100    the nightly run
+    memory-fuzz.py --count 100000 --batch 100 --normal-every 5    the nightly run
 """
 
 from __future__ import annotations
@@ -59,6 +66,11 @@ MOST_SEARCHES = 10
 REFERENCE = ("--check-leaks", "--count-every-copy")
 CHECKED = ("--check-leaks",)
 ADDRESS = ("--asan",)
+NORMAL = [(), ("--release",)]
+NORMAL_CASES = 10
+
+# Released memory gets a pattern, on macOS and with the C library of GNU.
+OVERWRITE_RELEASED = {"MallocScribble": "1", "MALLOC_PERTURB_": "165"}
 
 # Clang itself stops at some large functions with AddressSanitizer and without
 # optimization ("Incomplete scavenging after 2nd pass"). Such a program is built
@@ -121,6 +133,8 @@ class Runner:
             file = scratch / "case.aic"
             file.write_text(source, encoding="utf-8")
             env = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0"}
+            if flags in NORMAL:
+                env |= OVERWRITE_RELEASED
             timeout = TIMEOUT_SECONDS
             try:
                 result = self.run_file(file, flags, env, timeout)
@@ -148,16 +162,19 @@ class Runner:
             scratch=file.parent, timeout=timeout, env=env,
         )
 
-    def judge(self, cases: list[Case], prelude: str = PRELUDE) -> Problem | None:
+    def judge(self, cases: list[Case], runs: list[tuple[str, ...]]) -> Problem | None:
         """The first problem with a program of these cases."""
-        return next(self.problems(cases, prelude, ""), None)
+        return next(self.problems(cases, PRELUDE, "", runs), None)
 
     def has(self, problem: Problem, cases: list[Case], prelude: str = PRELUDE) -> bool:
         """Whether a program of these cases has the same kind of problem."""
-        found = self.problems(cases, prelude, problem.kind)
+        runs = self.runs + NORMAL if len(cases) <= NORMAL_CASES else self.runs
+        found = self.problems(cases, prelude, problem.kind, runs)
         return any(other.signature() == problem.signature() for other in found)
 
-    def problems(self, cases: list[Case], prelude: str, kind: str) -> Iterator[Problem]:
+    def problems(
+        self, cases: list[Case], prelude: str, kind: str, runs: list[tuple[str, ...]]
+    ) -> Iterator[Problem]:
         """With a `kind`, leaves out the runs that cannot show such a problem."""
         source = self.source(cases, prelude)
         reference = None
@@ -166,8 +183,8 @@ class Runner:
             if reference.error:
                 yield Problem("reference", reference.error)
                 return
-        for flags in self.runs:
-            name = " ".join(flags)
+        for flags in runs:
+            name = " ".join(flags) or "a normal build"
             if kind not in ("", "output", name):
                 continue
             run = self.run(source, flags)
@@ -306,7 +323,10 @@ def main() -> int:
     parser.add_argument("--batch", type=int, default=25, help="cases in one program")
     parser.add_argument("--panics", choices=PANICS, help="let the cases panic there")
     parser.add_argument("--minutes", type=float, help="start no new program after this time")
-    parser.add_argument("--no-asan", action="store_true", help="leave the third run out")
+    parser.add_argument("--no-asan", action="store_true", help="leave the run with --asan out")
+    parser.add_argument(
+        "--normal-every", type=int, default=2, help="one of so many programs has normal builds"
+    )
     parser.add_argument("--reduce", type=int, default=2, help="number of failures to reduce")
     parser.add_argument("--reduce-seconds", type=float, default=180)
     parser.add_argument("--output", type=Path, help="save the failing programs here")
@@ -325,7 +345,12 @@ def main() -> int:
         if time.monotonic() > end:
             return 0, [], None
         cases = [make_case(seed) for seed in range(first, min(first + options.batch, last))]
-        return len(cases), cases, runner.judge(cases)
+        count = len(cases)
+        problem = runner.judge(cases, runner.runs)
+        if not problem and (first - options.first_seed) // options.batch % options.normal_every == 0:
+            cases = cases[:NORMAL_CASES]
+            problem = runner.judge(cases, NORMAL)
+        return count, cases, problem
 
     firsts = range(options.first_seed, last, options.batch)
     for count, cases, problem in examples.map_parallel(run_batch, firsts, options.jobs):

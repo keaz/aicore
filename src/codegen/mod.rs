@@ -51,6 +51,7 @@ mod generator_core;
 mod generator_crypto;
 mod generator_derives;
 mod generator_dyn;
+mod generator_element_access;
 mod generator_fs_dir;
 mod generator_fs_env;
 mod generator_functions;

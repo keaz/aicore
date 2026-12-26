@@ -9,7 +9,7 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make examples-leak-check` | every example, three builds | leaks, open handles, double releases; output that differs between the builds | a wrong read that does not change the output |
 | `make examples-asan-check` | every example, `--asan` | each read and write of a released block, also when the output is right; accesses outside of a block | leaks; a wrong value in memory that is still valid |
 | `make examples-tsan-check` | every example that can start a thread, `--tsan` | two threads that use the same memory without a lock | atomic steps in a wrong order |
-| `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
+| `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds, and some of them in two normal builds | all of the first two rows, in combinations that nobody wrote by hand; a wrong result of a normal build | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
 | `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
 | `make memory-counts` | 13 programs with a fixed input, `--release` | each block, byte, copy and reference more than in the reviewed counts, with its place in the source; it only warns | work that is no memory operation; programs that no part of `benchmarks/memory/` is like |
@@ -92,11 +92,12 @@ Values that hold a channel or a lock are the exception. The last copy closes the
 - `examples-leak-check` and `memory-fuzz` compare the output of a program with that of its reference build. The output has the order in which `drop` methods run.
 - This comparison is the most important check. A borrow that ends too late can read memory that is valid but has another value. Then `--check-leaks` and `--asan` report nothing.
 - Two differences are allowed. A `dyn` value can hide a type with a `drop` method. Its names can borrow or share it, so `drop` can run earlier or later. The random programs mark these lines with `~`, and the gate compares them without their order. The other one is the capacity of a vector: `vec.take_at` and `vec.pop` give room back only when the vector has one owner. A program that prints a capacity is in `SHOWS_COUNTS` in `scripts/ci/leak-gate.py`.
+- **Normal builds.** With `--check-leaks` and `--asan` the runtime does each count, read, write and `push`, so that it can check them. In a normal build, generated code does most of them itself. So `memory-fuzz` also builds the first ten cases of some programs without these options, once with `--release` and once without it, and compares the output: of every second program in `make ci` and of every fifth one at night (`--normal-every`). With `--release`, clang needs about a second for each case, so a program with 100 cases would not end within the limit of 120 seconds on a slow machine. The system overwrites released memory there (`MallocScribble`, `MALLOC_PERTURB_`). A compiler that writes elements without a look at the other owners passes the other builds and fails here.
 - `Ownership::count_every_copy` (`src/ownership.rs`) is the switch. When you add a result of the analysis that saves a count, turn it off for this build too.
 
 ## Random programs
 
-`scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. One more function (`Lender`) has reference parameters, lends variables and their parts with `&` and `&mut`, and changes them behind the references. It lends elements of vectors too, and calls methods that change them in their place. In every second case it does so with values in boxes that share their content (`Boxer`). A change of an element that reaches another owner of the vector can be the same in all three builds, so the programs compare the other owner before and after the change, and stop when it differs. It has random numbers of its own, so the other functions of a seed do not depend on it. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
+`scripts/ci/memory_programs.py` writes the programs, and `scripts/ci/memory-fuzz.py` runs them. One case depends only on its seed. It has one or two helper functions and a main function with strings, vectors, structs, enums, `Option`, tuples, closures, `dyn` values, types with a `drop` method and maps. It moves, shares, borrows, changes and captures them in branches, loops, `match` with guards, `?` and early exits. One more function (`Lender`) has reference parameters, lends variables and their parts with `&` and `&mut`, and changes them behind the references. It lends elements of vectors too, and calls methods that change them in their place. In every second case it does so with values in boxes that share their content (`Boxer`). A change of an element that reaches another owner of the vector can be the same in all builds, so the programs compare the other owner before and after the change, and stop when it differs. It has random numbers of its own, so the other functions of a seed do not depend on it. Many cases go into one program, because the compile time of one program is mostly that of `std` and the runtime.
 
 A failure prints the seed, the command that repeats it, and a reduced program:
 
@@ -180,13 +181,13 @@ The last line always has one of four results and the reason:
 
 | Program | Step | What it repeats | Allowed by the step, in million cycles | Now |
 |---|---|---|---|---|
-| `pass_string` | 3.8 | a call of a function that only reads a string | 175 (1.5 times the time before MEM-T2) | 163 |
-| `for_in` | 3.9 | `for item in items` that only reads | 1,280 (1.25 times the time before MEM-T2) | 135 |
-| `push` | 3.2 | `vec.push` on a vector with one owner | 369 (the time before 3.1) | 179 |
-| `change_element` | 3.2 | `items[i] = items[i] + 1` | 373 (the time after 3.1) | 175 |
-| `structs` | 3.2 | a struct with a string and a vector is made, passed and released | 237 (the time before 3.1) | 211 |
-| `read_fields` | 3.9 | names for fields, and a loop in a loop | no number in the plan; 3,230 before 3.8 and 3.9 | 160 |
-| `closure` | 3.9 | a closure that captures a string and is called | no number in the plan; 856 before 3.8 and 3.9 | 83 |
+| `pass_string` | 3.8 | a call of a function that only reads a string | 175 (1.5 times the time before MEM-T2) | 98 |
+| `for_in` | 3.9 | `for item in items` that only reads | 1,280 (1.25 times the time before MEM-T2) | 128 |
+| `push` | 3.2 | `vec.push` on a vector with one owner | 369 (the time before 3.1) | 41 |
+| `change_element` | 3.2 | `items[i] = items[i] + 1` | 373 (the time after 3.1) | 19 |
+| `structs` | 3.2 | a struct with a string and a vector is made, passed and released | 237 (the time before 3.1) | 206 |
+| `read_fields` | 3.9 | names for fields, and a loop in a loop | no number in the plan; 3,230 before 3.8 and 3.9 | 97 |
+| `closure` | 3.9 | a closure that captures a string and is called | no number in the plan; 856 before 3.8 and 3.9 | 27 |
 
 The steps gave their limits in seconds on one day. The compiler of that day (`3bae8c6`, after 3.7) still exists, so its cycles give the same limits in cycles.
 
@@ -321,6 +322,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, and `make memory-counts` about 15. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. The normal builds add about 4%. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, and `make memory-counts` about 15. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

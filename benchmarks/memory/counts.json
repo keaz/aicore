@@ -131,7 +131,7 @@
         "detach.count": 1000,
         "retain.local": 4500,
         "release.local": 5509,
-        "check_unique.count": 10072,
+        "check_unique.count": 9072,
         "bookkeeping.count": 1
       },
       "places": [
@@ -140,7 +140,7 @@
         {"file": "shared_vector.aic", "function": "main", "code": "print_int(best + sum(board));", "counts": {"release.local": 9}},
         {"file": "shared_vector.aic", "function": "main", "code": "row.push(i * j);", "counts": {"blocks.count": 8, "blocks.bytes": 256, "reallocate.count": 8, "reallocate.bytes": 512, "check_unique.count": 64}},
         {"file": "shared_vector.aic", "function": "main", "code": "rows.push(row);", "counts": {"blocks.count": 1, "blocks.bytes": 96, "reallocate.count": 1, "reallocate.bytes": 192, "check_unique.count": 8}},
-        {"file": "shared_vector.aic", "function": "play", "code": "next.rows[turn % 8][i] = next.rows[turn % 8][i] + turn;", "counts": {"blocks.count": 1000, "blocks.bytes": 128000, "copy.count": 1000, "copy.bytes": 128000, "detach.count": 1000, "retain.local": 4000, "release.local": 1000, "check_unique.count": 10000}}
+        {"file": "shared_vector.aic", "function": "play", "code": "next.rows[turn % 8][i] = next.rows[turn % 8][i] + turn;", "counts": {"blocks.count": 1000, "blocks.bytes": 128000, "copy.count": 1000, "copy.bytes": 128000, "detach.count": 1000, "retain.local": 4000, "release.local": 1000, "check_unique.count": 9000}}
       ]
     },
     "benchmarks/memory/counts/tasks.aic": {
@@ -195,10 +195,10 @@
       "output": "31395\n",
       "counts": {
         "blocks.count": 21809,
-        "blocks.bytes": 339444,
+        "blocks.bytes": 309204,
         "reallocate.count": 593,
         "reallocate.bytes": 263424,
-        "copy.count": 42379,
+        "copy.count": 36244,
         "copy.bytes": 112354,
         "release.local": 21809,
         "check_unique.count": 12338,
@@ -216,7 +216,7 @@
         {"file": "text.aic", "function": "main", "code": "let parts = split(line(n), \",\");", "counts": {"release.local": 200}},
         {"file": "text.aic", "function": "main", "code": "replace(joined, \";\", \"\"));", "counts": {"blocks.count": 200, "blocks.bytes": 14025, "copy.count": 3945, "copy.bytes": 13825}},
         {"file": "text.aic", "function": "main", "code": "split(line(n), \",\");", "counts": {"blocks.count": 4400, "blocks.bytes": 115135, "copy.count": 4000, "copy.bytes": 10135}},
-        {"file": "text.aic", "function": "main", "code": "to_upper(trim(part)));", "counts": {"blocks.count": 3945, "blocks.bytes": 44265, "copy.count": 10080, "copy.bytes": 10080}},
+        {"file": "text.aic", "function": "main", "code": "to_upper(trim(part)));", "counts": {"blocks.count": 3945, "blocks.bytes": 14025, "copy.count": 3945, "copy.bytes": 10080}},
         {"file": "text.aic", "function": "main", "code": "total = total + len(joined) + len(replace(joined, \";\", \"\"));", "counts": {"release.local": 200}},
         {"file": "text.aic", "function": "main", "code": "trim(part)));", "counts": {"blocks.count": 3945, "blocks.bytes": 14025, "copy.count": 3945, "copy.bytes": 10080}},
         {"file": "text.aic", "function": "main", "code": "};", "counts": {"release.local": 8745}}

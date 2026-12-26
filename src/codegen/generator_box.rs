@@ -427,7 +427,7 @@ impl<'a> Generator<'a> {
 
     /// `define i1 @aic_mem_own(i8* %ptr)`: the same, before a change of the block.
     /// Nobody else may have a block around it.
-    fn define_own(&mut self) {
+    pub(super) fn define_own(&mut self) {
         self.define_owner_check("aic_mem_own", "aic_rt_own");
     }
 

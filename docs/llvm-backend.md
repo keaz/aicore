@@ -122,7 +122,8 @@ Wave numeric contract (`#317`, `#318`, `#319`, `#320`):
 Runtime helpers:
 
 - `aic_rt_print_str(i8*, i64, i64)`
-- `aic_rt_strlen(i8*, i64, i64)`
+
+The length of a `String` or `Bytes` is the second part of the value, so reading it calls nothing. The function `@aic_mem_text_byte` in the module reads one byte, in the same way as the functions for `Vec` below.
 
 ### Vec ABI helpers
 
@@ -130,6 +131,8 @@ Runtime helper declarations are present for ptr-len-cap vectors:
 
 - `aic_rt_vec_len(i8*, i64, i64)`
 - `aic_rt_vec_cap(i8*, i64, i64)`
+
+Reads, writes and `push` have a function in the module for each type of element: `@aic_mem_vec_read_N`, `@aic_mem_vec_own_N` (the address of an element for a write, after a check that the value is the only owner) and `@aic_mem_vec_push_N`. LLVM puts them in the place of their calls. They call `aic_rt_vec_get`, `aic_rt_vec_element_mut` and `aic_rt_vec_push_counted` for the rest: more room, a copy because of a second owner, the end of an element with a `drop` method behind the value, and all of the work in a build that checks or counts memory use (`--check-leaks`, `--asan`, `--count-memory`) and on wasm. See `src/codegen/generator_element_access.rs`.
 
 ### Struct layout
 

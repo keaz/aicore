@@ -848,15 +848,8 @@ impl<'a> Generator<'a> {
             return None;
         }
         let (data_ptr, data_len, data_cap) = self.string_parts(&data, args[0].span, fctx)?;
-        let out = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_bytes_byte_at(i8* {}, i64 {}, i64 {}, i64 {})",
-            out,
-            data_ptr,
-            data_len,
-            data_cap,
-            index.repr.clone().unwrap_or_else(|| "0".to_string())
-        ));
+        let index = index.repr.as_deref().unwrap_or("0");
+        let out = self.read_text_byte([&data_ptr, &data_len, &data_cap], index, fctx);
 
         let repr = if result_ty == LType::Int {
             out
@@ -1128,15 +1121,10 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let (ptr, len, cap) = self.string_parts(&value, args[0].span, fctx)?;
-        let reg = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_strlen(i8* {}, i64 {}, i64 {})",
-            reg, ptr, len, cap
-        ));
+        let (_, len, _) = self.string_parts(&value, args[0].span, fctx)?;
         Some(Value {
             ty: LType::Int,
-            repr: Some(reg),
+            repr: Some(len),
         })
     }
 

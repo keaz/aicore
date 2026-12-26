@@ -4622,14 +4622,6 @@ void aic_rt_flush_stderr(void) {
     }
 }
 
-int64_t aic_rt_strlen(const char* ptr, int64_t len, int64_t cap) {
-    (void)cap;
-    if (ptr == NULL || len < 0) {
-        return 0;
-    }
-    return len;
-}
-
 int64_t aic_rt_vec_len(unsigned char* ptr, int64_t len, int64_t cap) {
     (void)ptr;
     (void)cap;
@@ -5535,15 +5527,19 @@ unsigned char* aic_rt_vec_element_mut(
         return NULL;
     }
     AicRtBlock* block = aic_rt_block_of(value.base);
-    if (aic_rt_own(value.base) &&
-        aic_rt_vec_committed(block) == (int64_t)(value.offset + value.len)) {
+    int unique = aic_rt_own(value.base);
+    if (unique && aic_rt_vec_committed(block) == (int64_t)(value.offset + value.len)) {
         aic_rt_vec_slot_changes(block, (int64_t)value.offset + index);
         return value.ptr + (size_t)index * value.elem;
     }
     /* The Vec itself can be a part of an element of another one. */
     int64_t held = block->meta.committed & AIC_RT_VEC_HELD;
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
-    aic_rt_vec_take(&value, value.cap, ops);
+    if (unique) {
+        aic_rt_vec_trim_tail(&value, ops);
+    } else {
+        aic_rt_vec_move_to(&value, value.cap, ops);
+    }
     block = aic_rt_block_of(value.base);
     block->meta.committed |= held;
     aic_rt_vec_slot_changes(block, (int64_t)value.offset + index);

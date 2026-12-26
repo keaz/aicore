@@ -8,16 +8,18 @@
 |---|---|---|---|
 | `collatz` | the longest Collatz chain: integers with overflow checks | 1.28 | 1.42 |
 | `mandelbrot` | floating point numbers in loops | 0.99 | 0.98 |
-| `maps` | inserts, reads and changes of a `Map`, next to a `HashMap` | 1.10 | 1.19 |
-| `trees` | makes, reads and releases trees of `Box` | 1.45 | 1.44 |
-| `strings` | splits, joins and formats text | 1.94 | 2.32 |
-| `json` | reads and writes JSON, next to `serde_json` | 3.39 | 3.20 |
-| `enums` | a small machine whose instructions are enums and structs in a `Vec` | 4.51 | 3.64 |
-| `sieve` | a sieve in a `Vec[Bool]` | 18.0 | 6.97 |
-| `sort` | sorts one million numbers | 33.7 | 23.2 |
-| `updates` | changes each element of a `Vec` in its place many times, and adds them | 14.2 | 9.61 |
+| `maps` | inserts, reads and changes of a `Map`, next to a `HashMap` | 1.10 | 1.20 |
+| `trees` | makes, reads and releases trees of `Box` | 1.45 | 1.45 |
+| `strings` | splits, joins and formats text | 1.86 | 2.32 |
+| `json` | reads and writes JSON, next to `serde_json` | 3.42 | 3.24 |
+| `enums` | a small machine whose instructions are enums and structs in a `Vec` | 1.10 | 1.00 |
+| `sieve` | a sieve in a `Vec[Bool]` | 3.03 | 1.36 |
+| `sort` | sorts one million numbers | 11.5 | 9.20 |
+| `updates` | changes each element of a `Vec` in its place many times, and adds them | 2.50 | 1.68 |
 
 The numbers are from an Apple M4 Max with clang 23.1.7 and Rust 1.100.1 with `-C opt-level=2`, on 2026-12-26.
+
+Before generated code read and wrote the elements of a `Vec` itself (#565), `enums` needed 3.68 times the cycles of Rust, `sieve` 7.09, `sort` 23.0 and `updates` 9.76. A profile of what is left: `vec.sort` is a merge sort that makes new vectors at each step, and 27% of the time goes to the allocator of the system. In `strings` it is 29%, and another 29% goes to `memcmp`, which the search for a separator calls at each byte. In `json` it is 25%, and 39% goes to the JSON functions of the runtime.
 
 ## Results
 

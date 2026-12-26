@@ -595,14 +595,10 @@ impl<'a> Generator<'a> {
             index
         };
         let elem_llvm = llvm_slot_type(&elem_ty);
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let slot = self.alloc_entry_slot(&elem_ty, fctx);
-        let [out, found, has_value, element] = [(); 4].map(|()| self.new_temp());
+        let found = self.read_vec_element([&ptr, &len, &cap], &index, &elem_ty, &slot, fctx);
+        let [has_value, element] = [(); 2].map(|()| self.new_temp());
         fctx.lines.extend([
-            format!("  {out} = bitcast {elem_llvm}* {slot} to i8*"),
-            format!(
-                "  {found} = call i64 @aic_rt_vec_get(i8* {ptr}, i64 {len}, i64 {cap}, i64 {index}, i64 {elem_size}, i8* {out})"
-            ),
             format!("  {has_value} = icmp ne i64 {found}, 0"),
             format!("  {element} = load {elem_llvm}, {elem_llvm}* {slot}"),
         ]);

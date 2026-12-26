@@ -167,7 +167,6 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_mock_io_set_stdin(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_mock_io_take_stdout(i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_mock_io_take_stderr(i8**, i64*)\n");
-        text.push_str("declare i64 @aic_rt_strlen(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_contains(i8*, i64, i64, i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_starts_with(i8*, i64, i64, i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_string_ends_with(i8*, i64, i64, i8*, i64, i64)\n");
@@ -6054,15 +6053,10 @@ impl<'a> Generator<'a> {
                 ));
                 return None;
             }
-            let (ptr, len, cap) = self.string_parts(&arg, args[0].span, fctx)?;
-            let reg = self.new_temp();
-            fctx.lines.push(format!(
-                "  {} = call i64 @aic_rt_strlen(i8* {}, i64 {}, i64 {})",
-                reg, ptr, len, cap
-            ));
+            let (_, len, _) = self.string_parts(&arg, args[0].span, fctx)?;
             return Some(Value {
                 ty: LType::Int,
-                repr: Some(reg),
+                repr: Some(len),
             });
         }
 

@@ -17,44 +17,44 @@
       "clang": "Homebrew clang version 23.1.7",
       "programs": {
         "collatz": {
-          "instructions": 3898001982,
-          "cycles": 1893116705
+          "instructions": 3898912332,
+          "cycles": 1896886886
         },
         "enums": {
-          "instructions": 2735465893,
-          "cycles": 356900802
+          "instructions": 665310467,
+          "cycles": 97681324
         },
         "json": {
-          "instructions": 1999917026,
-          "cycles": 333857362
+          "instructions": 2017142294,
+          "cycles": 338721400
         },
         "mandelbrot": {
-          "instructions": 1157483881,
-          "cycles": 620284599
+          "instructions": 1157520380,
+          "cycles": 621409134
         },
         "maps": {
-          "instructions": 752072134,
-          "cycles": 149654049
+          "instructions": 752105909,
+          "cycles": 150199489
         },
         "sieve": {
-          "instructions": 1805564671,
-          "cycles": 288575892
+          "instructions": 304080780,
+          "cycles": 55061718
         },
         "sort": {
-          "instructions": 7179704508,
-          "cycles": 1453880459
+          "instructions": 2443273527,
+          "cycles": 567873855
         },
         "strings": {
-          "instructions": 2313450355,
-          "cycles": 432831998
+          "instructions": 2219013800,
+          "cycles": 435937332
         },
         "trees": {
-          "instructions": 2972102911,
-          "cycles": 473074865
+          "instructions": 2972220828,
+          "cycles": 475620210
         },
         "updates": {
-          "instructions": 2915253125,
-          "cycles": 377889939
+          "instructions": 514278896,
+          "cycles": 65882710
         }
       }
     }

@@ -633,26 +633,15 @@ impl<'a> Generator<'a> {
         let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "get", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_slot = self.alloc_entry_slot(&elem_ty, fctx);
-        let out_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast {}* {} to i8*",
-            out_ptr,
-            llvm_slot_type(&elem_ty),
-            out_slot
-        ));
-        let found = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_get(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i8* {})",
-            found,
-            ptr,
-            len,
-            cap,
-            index_value.repr.clone().unwrap_or_else(|| "0".to_string()),
-            elem_size,
-            out_ptr
-        ));
+        let parts = [&ptr, &len, &cap].map(String::as_str);
+        let found = self.read_vec_element(
+            parts,
+            index_value.repr.as_deref().unwrap_or("0"),
+            &elem_ty,
+            &out_slot,
+            fctx,
+        );
         let has_value = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp ne i64 {}, 0", has_value, found));
@@ -853,20 +842,9 @@ impl<'a> Generator<'a> {
         let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "first", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let out_slot = self.alloc_entry_slot(&elem_ty, fctx);
-        let out_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast {}* {} to i8*",
-            out_ptr,
-            llvm_slot_type(&elem_ty),
-            out_slot
-        ));
-        let found = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_get(i8* {}, i64 {}, i64 {}, i64 0, i64 {}, i8* {})",
-            found, ptr, len, cap, elem_size, out_ptr
-        ));
+        let parts = [&ptr, &len, &cap].map(String::as_str);
+        let found = self.read_vec_element(parts, "0", &elem_ty, &out_slot, fctx);
         let has_value = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp ne i64 {}, 0", has_value, found));
@@ -909,22 +887,11 @@ impl<'a> Generator<'a> {
         let (elem_ty, elem_repr) = self.vec_element_info(&vec_value.ty, "last", args[0].span)?;
         let option_ty = self.parse_type_repr(&format!("Option[{}]", elem_repr), span)?;
         let (ptr, len, cap) = self.vec_ptr_len_cap_i8(&vec_value, args[0].span, fctx)?;
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
-        let out_slot = self.alloc_entry_slot(&elem_ty, fctx);
-        let out_ptr = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = bitcast {}* {} to i8*",
-            out_ptr,
-            llvm_slot_type(&elem_ty),
-            out_slot
-        ));
         let index = self.new_temp();
         fctx.lines.push(format!("  {} = sub i64 {}, 1", index, len));
-        let found = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_vec_get(i8* {}, i64 {}, i64 {}, i64 {}, i64 {}, i8* {})",
-            found, ptr, len, cap, index, elem_size, out_ptr
-        ));
+        let out_slot = self.alloc_entry_slot(&elem_ty, fctx);
+        let parts = [&ptr, &len, &cap].map(String::as_str);
+        let found = self.read_vec_element(parts, &index, &elem_ty, &out_slot, fctx);
         let has_value = self.new_temp();
         fctx.lines
             .push(format!("  {} = icmp ne i64 {}, 0", has_value, found));
@@ -988,15 +955,11 @@ impl<'a> Generator<'a> {
         }
         let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let value = self.own_operand(value, fctx);
-        let value_ptr = self.value_to_i8_ptr(&value, fctx);
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let call = format!(
-            "  call void @aic_rt_vec_push_counted(i8** {}, i64* {}, i64* {}, i64 {}, i8* {}, i8* {})",
-            ptr_slot, len_slot, cap_slot, elem_size, value_ptr, elem_ops
-        );
+        let call = self.vec_push_call([&ptr_slot, &len_slot, &cap_slot], &elem_ty, &value);
         let slots = [&ptr_slot, &cap_slot];
         self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
@@ -1077,29 +1040,44 @@ impl<'a> Generator<'a> {
             ));
             return None;
         }
-        let elem_size = self.vec_elem_size(&elem_ty, fctx);
         let value = self.own_operand(value, fctx);
-        let value_ptr = self.value_to_i8_ptr(&value, fctx);
         // `set` returns a new Vec; the runtime copies a buffer that other
         // values share, so they keep their contents.
         let elem_ops = self.elem_ops_operand(&elem_ty);
         let vec_value = self.own_operand(vec_value, fctx);
         let (ptr_slot, len_slot, cap_slot) =
             self.vec_slots_from_value(&vec_value, args[0].span, fctx)?;
-        let _updated = self.new_temp();
-        let call = format!(
-            "  {} = call i64 @aic_rt_vec_set(i8** {}, i64* {}, i64* {}, i64 {}, i64 {}, i8* {}, i8* {})",
-            _updated,
-            ptr_slot,
-            len_slot,
-            cap_slot,
-            index.repr.clone().unwrap_or_else(|| "0".to_string()),
-            elem_size,
-            value_ptr,
-            elem_ops
-        );
-        let slots = [&ptr_slot, &cap_slot];
-        self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
+        let index = index.repr.as_deref().unwrap_or("0");
+        if elem_ops == "null" {
+            // Nothing ends with the old element, so a store is enough.
+            let slots = [&ptr_slot, &len_slot, &cap_slot].map(String::as_str);
+            let element = self.own_vec_element(slots, index, &elem_ty, fctx);
+            let elem_llvm = llvm_slot_type(&elem_ty);
+            let found = self.new_temp();
+            let store_label = self.new_label("set_store");
+            let done_label = self.new_label("set_done");
+            fctx.lines.extend([
+                format!("  {found} = icmp ne {elem_llvm}* {element}, null"),
+                format!("  br i1 {found}, label %{store_label}, label %{done_label}"),
+                format!("{store_label}:"),
+                format!(
+                    "  store {}, {elem_llvm}* {element}",
+                    slot_operand(&value, &elem_ty)
+                ),
+                format!("  br label %{done_label}"),
+                format!("{done_label}:"),
+            ]);
+            fctx.current_label = done_label;
+        } else {
+            let elem_size = self.vec_elem_size(&elem_ty, fctx);
+            let value_ptr = self.value_to_i8_ptr(&value, fctx);
+            let updated = self.new_temp();
+            let call = format!(
+                "  {updated} = call i64 @aic_rt_vec_set(i8** {ptr_slot}, i64* {len_slot}, i64* {cap_slot}, i64 {index}, i64 {elem_size}, i8* {value_ptr}, i8* {elem_ops})"
+            );
+            let slots = [&ptr_slot, &cap_slot];
+            self.push_vec_change(call, slots, &elem_size, &elem_ops, fctx);
+        }
         self.load_vec_from_slots(&vec_value.ty, &ptr_slot, &len_slot, &cap_slot, span, fctx)
     }
 
