@@ -479,15 +479,15 @@ impl[T] Iterator[Stack[T]] { type Item = T; // from the end
     ),
     (
         r#"
-impl[K, V] Iterable[Pairs[K, V], MapEntry[K, V], Map[K, V]] {
-    fn iter[Unused, Other](self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
+impl[K, V] Iterable[Pairs[K, V], MapEntry[K, V], Vec[MapEntry[K, V]]] {
+    fn iter[Unused, Other](self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Vec[MapEntry[K, V]]] {
 "#,
         r#"
 impl[K, V] Iterable[Pairs[K, V]] {
     type Item = MapEntry[K, V];
-    type State = Map[K, V];
+    type State = Vec[MapEntry[K, V]];
 
-    fn iter(self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
+    fn iter(self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Vec[MapEntry[K, V]]] {
 "#,
     ),
     (
@@ -522,8 +522,8 @@ impl[T] Iterator[Stack[T], T] { // from the end
 
 struct Pairs[K, V] { m: Map[K, V] }
 
-impl[K, V] Iterable[Pairs[K, V], MapEntry[K, V], Map[K, V]] {
-    fn iter[Unused, Other](self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
+impl[K, V] Iterable[Pairs[K, V], MapEntry[K, V], Vec[MapEntry[K, V]]] {
+    fn iter[Unused, Other](self: Pairs[K, V]) -> LazyIter[MapEntry[K, V], Vec[MapEntry[K, V]]] {
         self.m.iter()
     }
 }
@@ -597,7 +597,7 @@ fn apply_fixes_gives_a_former_impl_the_new_form() {
             (
                 "E1345",
                 "Iterable[Pairs[K, V]",
-                "`Iterable` takes only the type of the collection: the `impl` says with `type Item = MapEntry[K, V];` and `type State = Map[K, V];` what the other types are",
+                "`Iterable` takes only the type of the collection: the `impl` says with `type Item = MapEntry[K, V];` and `type State = Vec[MapEntry[K, V]];` what the other types are",
             ),
             ("E1345", "Iterator[Once", "`next` has no type parameters"),
         ],
