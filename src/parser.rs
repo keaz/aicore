@@ -812,6 +812,9 @@ impl<'a> Parser<'a> {
         } else if self.at_newtype_declaration() {
             self.validate_attributes(&attrs, AttributeTarget::Struct);
             self.parse_newtype(attrs, visibility).map(Item::Struct)
+        } else if self.at_function_spec() {
+            self.report_function_spec();
+            None
         } else {
             let span = self.current_span();
             self.diagnostics.push(
@@ -6994,6 +6997,43 @@ impl<'a> Parser<'a> {
         Some((path, Span::new(first_span.start, end)))
     }
 
+    fn at_function_spec(&self) -> bool {
+        let is_spec = self.at_kind(|k| matches!(k, TokenKind::Ident(name) if name == "spec"));
+        let next = self.peek(1).map(|token| &token.kind);
+        is_spec && matches!(next, Some(TokenKind::KwFn))
+    }
+
+    /// Reports a `spec fn`, which only `aic synthesize` reads, and skips all of it.
+    fn report_function_spec(&mut self) {
+        let start = self.current_span();
+        let name = match self.peek(2).map(|token| &token.kind) {
+            Some(TokenKind::Ident(name)) => name.clone(),
+            _ => "<name>".to_string(),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "E1003",
+                format!("`spec fn {name}` describes a function, and is no part of a program"),
+                self.file,
+                start,
+            )
+            .with_help(format!(
+                "`aic synthesize --from spec {name}` writes the function and its tests from it"
+            )),
+        );
+        let mut depth = 0usize;
+        while !self.at_kind(|k| matches!(k, TokenKind::Eof)) {
+            let kind = self.current().kind.clone();
+            self.bump();
+            match kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace if depth <= 1 => break,
+                TokenKind::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+    }
+
     fn recover_item(&mut self) {
         while !self.at_kind(|k| matches!(k, TokenKind::Eof)) {
             if self.at_kind(|k| {
@@ -7013,6 +7053,7 @@ impl<'a> Parser<'a> {
                         | TokenKind::Hash
                 )
             }) || self.at_newtype_declaration()
+                || self.at_function_spec()
             {
                 break;
             }

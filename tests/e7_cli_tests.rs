@@ -3789,6 +3789,42 @@ fn check_shows_the_cause_and_says_what_it_leaves_out() {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
+/// A `spec fn` is input for `aic synthesize`. One error says so, and the rest of the file
+/// still counts.
+#[test]
+fn check_says_what_a_spec_is_for() {
+    let folder = tempdir().expect("tempdir");
+    let source = "spec fn half(x: Int) -> Int {
+    requires x > 0
+    ensures match result { 0 => x < 2, _ => { result < x } }
+}
+spec fn open(x: Int) -> Int {
+fn never_reached() {}
+";
+    let specs = [
+        (source, 2),
+        (
+            "fn main() -> Int { 0 }\nspec fn f() -> Int {\n}\nfn g() -> Int { 0 }\n",
+            1,
+        ),
+        ("let spec = 1;\nspec fn", 2),
+    ];
+    for (source, count) in specs {
+        fs::write(folder.path().join("m.aic"), source).expect("write the file");
+        let output = run_aic_in_dir(folder.path(), &["check", "m.aic", "--json"]);
+        assert_eq!(output.status.code(), Some(1));
+        let found: Value = serde_json::from_slice(&output.stdout).expect("diagnostics");
+        let found = found.as_array().expect("a list");
+        assert_eq!(found.len(), count, "{found:#?}");
+        let last = &found[count - 1];
+        assert_eq!(last["code"], "E1003");
+        let message = last["message"].as_str().expect("a message");
+        assert!(message.ends_with("describes a function, and is no part of a program"));
+        let help = last["help"][0].as_str().expect("a help");
+        assert!(help.starts_with("`aic synthesize --from spec "), "{help}");
+    }
+}
+
 #[test]
 fn cli_exit_codes_are_deterministic() {
     let ok = run_aic(&["check", "examples/e7/cli_smoke.aic"]);

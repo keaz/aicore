@@ -116,9 +116,9 @@ examples/vscode/error_lens_diagnostics.aic E1202 # VS Code error lens fixture
 examples/e7/harness/compile-fail/missing_effect.aic E1202,E1228,E1300,E2001,E2009 # `aic test` compile-fail case (expect-error)
 
 # Tool inputs that are not programs.
-examples/e7/spec_first/specs/price_after.aic E1003,E1041 # `spec fn` file for `aic synthesize`
-examples/e7/spec_first/specs/validate_user.aic E1003,E1041 # `spec fn` file for `aic synthesize`
-examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003,E1041 # `spec fn` file for `aic spec`
+examples/e7/spec_first/specs/price_after.aic E1003 # `spec fn` file for `aic synthesize`
+examples/e7/spec_first/specs/validate_user.aic E1003 # `spec fn` file for `aic synthesize`
+examples/e7/task_cli_tooling/specs/validate_task_index.aic E1003 # `spec fn` file for `aic synthesize`
 examples/ops/migration_v1_to_v2/src/main.aic E1051 # pre-migration source for `aic migrate` (uses null)
 examples/verify/intrinsics/invalid_bindings.aic E1228,E1315 # `aic verify-intrinsics` negative fixture
 examples/verify/intrinsics/valid_bindings.aic E1228 # `aic verify-intrinsics` fixture; declarations only, std error types not imported
