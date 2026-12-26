@@ -69,7 +69,8 @@ fi
 if [[ "$TARGET" == macos-* ]]; then
   xattr -dr com.apple.quarantine "$NAME"
 fi
-for file in LICENSE-MIT LICENSE-APACHE COPYRIGHT.md; do
+for file in LICENSE-MIT LICENSE-APACHE COPYRIGHT.md \
+  THIRD-PARTY-LICENSES.txt RUST-LIBRARY-LICENSES.html; do
   test -s "$NAME/$file"
 done
 # A computer that never had `aic`: an empty home folder, and no `aic` in PATH.

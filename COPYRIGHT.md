@@ -19,6 +19,15 @@ The permission does not cover AICore itself. When you distribute the compiler, o
 
 The disclaimers of warranty and the limits of liability of the two licenses also apply to the parts in the output.
 
+## Other software in the compiler
+
+The program `aic` contains Rust packages of other authors, and the Rust standard library. Each archive of a release has their licenses in two files:
+
+- `THIRD-PARTY-LICENSES.txt`: the name, the version, the license and the text for each package
+- `RUST-LIBRARY-LICENSES.html`: the text that the Rust project gives for its standard library
+
+These packages are not a part of the programs that you build with `aic`.
+
 ## Other software in a built program
 
 A program can use libraries that are not a part of AICore, and these have their own licenses. Examples are the C library of the system, OpenSSL in a program that opens TLS connections, C libraries that a package names, and AICore packages of other authors.

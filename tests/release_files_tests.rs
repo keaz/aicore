@@ -214,7 +214,7 @@ fn a_program_of_another_version_fails() {
 }
 
 #[test]
-fn the_archive_has_the_licenses_and_depends_only_on_the_program() {
+fn the_archive_has_the_licenses_and_depends_only_on_its_input() {
     let dir = tempdir().expect("tempdir");
     let program = dir.path().join("aic");
     write_program(&program, "#!/bin/sh\n");
@@ -231,12 +231,180 @@ fn the_archive_has_the_licenses_and_depends_only_on_the_program() {
         .output()
         .expect("run tar");
     let folder = format!("aicore-{}-{}", version(), target());
-    let expected: Vec<String> = ["aic", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT.md"]
-        .iter()
-        .map(|name| format!("{folder}/{name}"))
-        .collect();
+    let expected: Vec<String> = [
+        "aic",
+        "LICENSE-MIT",
+        "LICENSE-APACHE",
+        "COPYRIGHT.md",
+        "THIRD-PARTY-LICENSES.txt",
+        "RUST-LIBRARY-LICENSES.html",
+    ]
+    .iter()
+    .map(|name| format!("{folder}/{name}"))
+    .collect();
     let names = String::from_utf8_lossy(&listed.stdout);
     assert_eq!(names.lines().collect::<Vec<_>>(), expected);
+}
+
+fn licenses(args: &[&str]) -> Output {
+    Command::new("python3")
+        .arg("scripts/release/third_party_licenses.py")
+        .args(args)
+        .current_dir(repo_root())
+        .output()
+        .expect("run third_party_licenses.py")
+}
+
+/// A new dependency with an unknown license or without a text fails here, and
+/// not only in a release.
+#[test]
+fn each_package_in_the_compiler_has_an_accepted_license_and_its_text() {
+    let output = licenses(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let list = String::from_utf8(output.stdout).expect("UTF-8");
+    let tree = Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "--prefix", "none"])
+        .args(["-e", "normal,no-proc-macro", "-f", "{p}"])
+        .current_dir(repo_root())
+        .output()
+        .expect("run cargo tree");
+    assert!(tree.status.success(), "{}", text(&tree));
+    let tree = String::from_utf8(tree.stdout).expect("UTF-8");
+    let mut linked: Vec<String> = tree
+        .lines()
+        .skip(1)
+        .map(|line| line.trim_end_matches(" (*)").replacen(" v", " ", 1))
+        .collect();
+    linked.sort();
+    linked.dedup();
+    assert!(linked.len() > 10, "{tree}");
+    let mut listed: Vec<&str> = list
+        .lines()
+        .filter_map(|line| line.strip_prefix("- ")?.split(": ").next())
+        .collect();
+    listed.sort();
+    assert_eq!(listed, linked);
+    assert_eq!(
+        list.matches("Permission is hereby granted, free of charge")
+            .count(),
+        listed.len(),
+        "all packages have the MIT license at the moment"
+    );
+}
+
+/// A program with packages in folders, so that `cargo` needs no network.
+fn program_with(packages: &[(&str, &str, &str, &[(&str, &str)])]) -> TempDir {
+    let dir = tempdir().expect("tempdir");
+    let mut sections = [String::new(), String::new(), String::new()];
+    for (name, section, manifest, files) in packages {
+        let folder = dir.path().join(name);
+        fs::create_dir_all(folder.join("src")).expect("create package");
+        fs::write(folder.join("src/lib.rs"), "").expect("write lib.rs");
+        fs::write(
+            folder.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{manifest}\n"),
+        )
+        .expect("write manifest");
+        for (file, content) in *files {
+            fs::write(folder.join(file), content).expect("write license");
+        }
+        let index = ["dependencies", "dev-dependencies", "build-dependencies"]
+            .iter()
+            .position(|known| known == section)
+            .expect("section");
+        sections[index] += &format!("{name} = {{ path = \"{name}\" }}\n");
+    }
+    fs::create_dir(dir.path().join("src")).expect("create src");
+    fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").expect("write main.rs");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"app\"\nversion = \"1.0.0\"\n[dependencies]\n{}\
+             [dev-dependencies]\n{}[build-dependencies]\n{}",
+            sections[0], sections[1], sections[2]
+        ),
+    )
+    .expect("write manifest");
+    let lock = Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run cargo");
+    assert!(lock.status.success(), "{}", text(&lock));
+    dir
+}
+
+const MIT: &str = "Copyright (c) Somebody\n\nPermission is hereby granted, free of charge, to\n";
+const APACHE: &str = "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n";
+const UNICODE: &str = "UNICODE LICENSE V3\n";
+
+#[test]
+fn the_licenses_are_those_of_the_linked_packages_only() {
+    let program = program_with(&[
+        (
+            "choice",
+            "dependencies",
+            "license = \"Apache-2.0/MIT\"",
+            &[("LICENSE-APACHE", APACHE), ("license-mit", MIT)],
+        ),
+        (
+            "both",
+            "dependencies",
+            "license = \"(MIT OR Apache-2.0) AND Unicode-3.0\"",
+            &[
+                ("LICENSE-MIT", MIT),
+                ("LICENSE-UNICODE", UNICODE),
+                ("NOTICE", "Thanks to somebody.\n"),
+            ],
+        ),
+        (
+            "macro",
+            "dependencies",
+            "license = \"GPL-3.0-only\"\n[lib]\nproc-macro = true",
+            &[],
+        ),
+        ("tester", "dev-dependencies", "", &[]),
+        ("builder", "build-dependencies", "", &[]),
+    ]);
+    let manifest = program.path().join("Cargo.toml");
+    let output = licenses(&["--manifest-path", manifest.to_str().expect("path")]);
+    assert!(output.status.success(), "{}", text(&output));
+    let list = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(
+        list.contains("\n- both 1.0.0: MIT AND Unicode-3.0\n- choice 1.0.0: MIT\n\n"),
+        "{list}"
+    );
+    assert!(list.contains("Thanks to somebody."), "{list}");
+    assert!(list.contains(UNICODE), "{list}");
+    assert!(!list.contains(APACHE), "{list}");
+}
+
+#[test]
+fn a_package_with_an_unknown_license_or_without_a_text_is_an_error() {
+    for (manifest, files, reason) in [
+        (
+            "license = \"GPL-3.0-only AND MIT\"",
+            &[("LICENSE", MIT)][..],
+            "wrong 1.0.0 has the license `GPL-3.0-only AND MIT`",
+        ),
+        (
+            "license = \"MIT\"",
+            &[("LICENSE", APACHE)][..],
+            "wrong 1.0.0 has no file with the text of its license MIT",
+        ),
+        (
+            "license-file = \"LICENSE\"",
+            &[("LICENSE", MIT)][..],
+            "wrong 1.0.0 does not name its license",
+        ),
+    ] {
+        let program = program_with(&[("wrong", "dependencies", manifest, files)]);
+        let path = program.path().join("Cargo.toml");
+        let output = licenses(&["--manifest-path", path.to_str().expect("path")]);
+        let text = text(&output);
+        assert!(!output.status.success(), "{text}");
+        assert!(text.contains(reason), "{text}");
+    }
 }
 
 #[test]

@@ -1076,6 +1076,7 @@ Verifier-focused examples:
 
 - Command: `aic release sbom`, with `SbomDocument` in `src/release_ops.rs`
 - Files of a release: `scripts/release/release_files.py` (`pack`, `sums`, `notes`)
+- Licenses of the linked Rust packages: `scripts/release/third_party_licenses.py`. An unknown license or a missing text is an error, see `docs/release/matrix.md`.
 - Check like a user: `scripts/release/check_download.sh`. The release workflow runs it before it publishes, and `tests/release_files_tests.rs` runs it with changed files.
 - The commands of `docs/release/verify-download.md` and of the script are the same. A test compares them, so change both.
 

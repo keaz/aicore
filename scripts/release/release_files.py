@@ -5,7 +5,8 @@
     sums   write SHA256SUMS for all files of a release
     notes  write the text that shows a user how to check a download
 
-The files depend only on the input: the same program gives the same archive.
+The files depend only on the input: the same program, `Cargo.lock` and Rust
+toolchain give the same archive.
 `docs/release/verify-download.md` is the page for the user, and
 `scripts/release/check_download.sh` does what that page says.
 """
@@ -15,10 +16,14 @@ import gzip
 import hashlib
 import io
 import re
+import subprocess
 import sys
 import tarfile
 import zipfile
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+from third_party_licenses import licenses_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SUMS = "SHA256SUMS"
@@ -43,6 +48,16 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def rust_library_licenses() -> bytes:
+    """The licenses of the Rust standard library, which is a part of `aic` too."""
+    command = ["rustc", "--print", "sysroot"]
+    sysroot = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
+    path = Path(sysroot.stdout.strip()) / "share/doc/rust/COPYRIGHT-library.html"
+    if not path.is_file():
+        fail(f"the Rust toolchain has no {path}; a toolchain of `rustup` has it")
+    return path.read_bytes()
+
+
 def pack(program: Path, version: str, target: str, output: Path) -> Path:
     if not VERSION.fullmatch(version):
         fail(f"`{version}` is no version such as `v0.1.0`")
@@ -54,6 +69,8 @@ def pack(program: Path, version: str, target: str, output: Path) -> Path:
     windows = target.startswith("windows")
     entries = [("aic.exe" if windows else "aic", program.read_bytes(), 0o755)]
     entries += [(name, (ROOT / name).read_bytes(), 0o644) for name in TEXTS]
+    entries.append(("THIRD-PARTY-LICENSES.txt", licenses_text(target).encode(), 0o644))
+    entries.append(("RUST-LIBRARY-LICENSES.html", rust_library_licenses(), 0o644))
 
     output.mkdir(parents=True, exist_ok=True)
     if windows:

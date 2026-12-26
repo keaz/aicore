@@ -16,13 +16,22 @@ The workflow takes the name from the runner. There is no file for a Mac with an 
 
 | File | Content |
 |---|---|
-| `aicore-<tag>-<system>.tar.gz`, or `.zip` for Windows | One folder with `aic`, the two licenses and `COPYRIGHT.md` |
+| `aicore-<tag>-<system>.tar.gz`, or `.zip` for Windows | One folder with `aic`, the two licenses, `COPYRIGHT.md`, `THIRD-PARTY-LICENSES.txt` and `RUST-LIBRARY-LICENSES.html` |
 | `repro-manifest-<system>.json` | The checksums of the source files |
 | `sbom-<system>.json` | The packages of `Cargo.lock` |
 | `SHA256SUMS` | The checksums of all files above, for all systems |
 | `attestations.jsonl` | One attestation for each system, made by GitHub |
 
 The attestation is the only signature. It needs no secret of this repository, and everybody can check it.
+
+## Licenses Of Other Software
+
+`scripts/release/third_party_licenses.py` writes `THIRD-PARTY-LICENSES.txt` from `Cargo.lock` and the sources that `cargo` already has. It takes the packages that are linked into `aic` on that system, and not the ones that only build or test it. It stops with the name of the package in these cases:
+
+- The license is not in the list `ACCEPTED` of the script. Read the license before you add it: it must allow that `aic` is under `MIT OR Apache-2.0`.
+- The source has no file with the text of the license. Look for the text in the repository of the package.
+
+`make test-e9`, and so `make ci`, runs it without the network. So a new dependency with a problem shows up before a release. `RUST-LIBRARY-LICENSES.html` is a copy of the file that the Rust toolchain has for its standard library.
 
 ## Workflow
 
