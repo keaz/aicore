@@ -24,7 +24,7 @@ THREAD_TESTS := exec_async exec_channel exec_closure_spawn exec_concurrency exec
 
 .DEFAULT_GOAL := help
 
-.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update cost-summary program-speed agent-tasks-check packages-check last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check release-preflight
+.PHONY: help init hooks-install hooks-uninstall ci ci-fast check fmt-check lint build test test-unit test-golden test-exec test-exec-levels test-e7 test-e8 test-e8-rest-runtime-soak test-e8-concurrency-stress test-e8-nightly-fuzz test-tsan test-e9 test-selfhost selfhost-frozen-check selfhost-parity selfhost-parity-candidate selfhost-stage-matrix selfhost-bootstrap selfhost-bootstrap-report selfhost-release-provenance selfhost-default-build-check selfhost-retirement-audit selfhost-retirement-reference-scan selfhost-retirement-bake-in-evidence selfhost-retirement-rollback-evidence intrinsic-placeholder-guard test-command-style-guard verify-intrinsics std-doc-check examples-check examples-run examples-leak-check examples-asan-check examples-tsan-check memory-fuzz memory-fuzz-nightly memory-soak memory-soak-nightly memory-speed memory-counts memory-counts-update ownership-check ownership-update cost-summary program-speed agent-tasks-check packages-check last-release-check integration-harness-offline integration-harness-live cli-smoke docs-check no-null-lint repro-check security-audit solver-check debugger-check release-preflight
 
 help:
 	@echo "AICore developer commands"
@@ -106,8 +106,8 @@ hooks-uninstall:
 	@rm -f .git/hooks/pre-commit .git/hooks/pre-push
 	@echo "removed local git hooks"
 
-# `solver-check` is last: without `z3`, its last line says what did not run.
-ci: fmt-check lint check solver-check
+# These two are last: without a debugger or `z3`, the last lines say what did not run.
+ci: fmt-check lint check debugger-check solver-check
 
 ci-fast: fmt-check build test-unit test-golden
 
@@ -158,7 +158,7 @@ test-exec:
 	$(CARGO) test --locked --test handle_cleanup_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test panic_cleanup_tests --test panic_catch_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 	$(CARGO) test --locked --test out_of_memory_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
-	$(CARGO) test --locked --test reference_tests --test type_name_tests --test equal_names_tests --test debug_info_tests --test number_literal_tests --test unused_result_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
+	$(CARGO) test --locked --test reference_tests --test type_name_tests --test equal_names_tests --test debug_info_tests --test trace_lines_tests --test number_literal_tests --test unused_result_tests$(if $(EXEC_TEST_THREADS), -- --test-threads="$(EXEC_TEST_THREADS)",)
 
 # A file in tests/ that no target of `check` runs fails repo_hygiene_tests.
 STD_AND_CLI_TESTS := \
@@ -174,6 +174,7 @@ STD_AND_CLI_TESTS := \
 	contract_proof_tests \
 	contract_call_tests \
 	contract_solver_tests \
+	debugger_tests \
 	contract_language_tests \
 	contract_loop_proof_tests \
 	contract_condition_proof_tests \
@@ -256,6 +257,9 @@ test-e8-concurrency-stress:
 
 solver-check:
 	CARGO="$(CARGO)" ./scripts/ci/solver-check.sh
+
+debugger-check:
+	CARGO="$(CARGO)" ./scripts/ci/debugger-check.sh
 
 test-e8-nightly-fuzz:
 	$(CARGO) test --locked --test e8_fuzz_tests -- --ignored

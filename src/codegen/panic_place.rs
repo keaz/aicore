@@ -9,6 +9,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::debug_info::folder_and_name;
 use super::{escape_c_string_bytes, EditedSource, FnCtx, Generator, SourceMap};
 use crate::contracts::{INVARIANT_HELPER_PREFIX, INVARIANT_HOLDS_PREFIX};
 use crate::ir;
@@ -154,7 +155,50 @@ fn root_of(entry_file: &Path) -> PathBuf {
     real(project_dir(&find_project_root(entry_file)))
 }
 
+/// The paths of the source files as a trace shows them, for the runtime. The debug
+/// information has whole paths, because a debugger needs them. A hash of the whole path
+/// finds the short one, so the program itself does not have the folders of this computer.
+pub(super) const TRACE_FILES: &str = "@aic_rt_trace_files";
+
+/// The 64-bit FNV-1a hash, as `aic_rt_trace_hash` of the runtime has it.
+fn trace_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
 impl Generator<'_> {
+    /// Adds [`TRACE_FILES`] to a program with variables in its debug information.
+    pub(super) fn add_trace_files(&mut self) {
+        let Some(debug) = self.debug.as_ref().filter(|debug| debug.has_variables) else {
+            return;
+        };
+        let paths: Vec<String> = debug.paths().cloned().collect();
+        let mut entries = Vec::with_capacity(paths.len() + 1);
+        for (index, path) in paths.iter().enumerate() {
+            let (folder, name) = folder_and_name(path);
+            let hash = trace_hash(&format!("{folder}/{name}"));
+            let shown = shown_path(Path::new(path), &self.source_files.root);
+            let (bytes, len) = escape_c_string_bytes(&shown);
+            let global = format!("@aic_trace_file.{index}");
+            self.globals.push(format!(
+                "{global} = private unnamed_addr constant [{len} x i8] c\"{bytes}\""
+            ));
+            entries.push(format!(
+                "{{ i64, i8* }} {{ i64 {}, i8* getelementptr inbounds ([{len} x i8], [{len} x i8]* {global}, i64 0, i64 0) }}",
+                hash as i64
+            ));
+        }
+        entries.push("{ i64, i8* } zeroinitializer".to_string());
+        self.globals.push(super::reach::EXPORTED.to_string());
+        // Weak, because a program can have several object files with one.
+        self.globals.push(format!(
+            "{TRACE_FILES} = weak constant [{} x {{ i64, i8* }}] [{}]",
+            entries.len(),
+            entries.join(", ")
+        ));
+    }
+
     /// The entry file has the text of `source`, which comes from the file `path`.
     pub(super) fn use_edited_source(&mut self, path: &Path, source: &EditedSource) {
         let entry = self.resolution.and_then(|it| it.entry_module.as_deref());

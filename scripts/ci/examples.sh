@@ -60,6 +60,7 @@ check_pass=(
   "examples/e5/object_link_main.aic"
   "examples/e5/library_from_c.aic"
   "examples/e5/panic_line_map.aic"
+  "examples/ops/stack_trace/src/main.aic"
   "examples/e6/std_smoke.aic"
   "examples/e6/std_docs_walkthrough.aic"
   "examples/e2/explicit_imports.aic"
@@ -1422,6 +1423,24 @@ check_build_artifact() {
   fi
 }
 
+# A program with `--debug-info` that panics. Its trace has the lines in `want`.
+expect_trace() {
+  in_parallel check_trace "$@"
+}
+
+check_trace() {
+  local file="$1"
+  local want="$2"
+  local program out
+  program="$ARTIFACT_DIR/trace_$(basename "$(dirname "$(dirname "$file")")")"
+  "${AIC[@]}" build "$file" --debug-info -o "$program" >/dev/null
+  out="$(AIC_BACKTRACE=1 "$program" 2>&1 >/dev/null | sed -n 's/^ *at //p' | tr '\n' ' ')"
+  if [[ "$out" != "$want " ]]; then
+    echo "unexpected trace of $file: $out" >&2
+    exit 1
+  fi
+}
+
 # A C program `<path>.c` that calls the library `<path>.aic`.
 expect_c_program() {
   in_parallel check_c_program "$@"
@@ -2239,6 +2258,8 @@ PY
     expect_build_artifact "examples/e5/object_link_main.aic" "obj" "$ARTIFACT_DIR/object_link_main.o"
     expect_build_artifact "examples/e5/object_link_main.aic" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
     expect_c_program "examples/e5/library_from_c" "price 42 total 126"
+    expect_trace "examples/ops/stack_trace/src/main.aic" \
+      "src/shop/stock.aic:16:5 src/main.aic:11:17 src/main.aic:21:17"
     validate_wasm_example
     for entry in "${run_fail[@]}"; do
       file="${entry%%:*}"

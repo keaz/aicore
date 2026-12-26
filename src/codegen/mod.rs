@@ -37,6 +37,7 @@ use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles}
 mod async_keep;
 mod c_callers;
 mod debug_info;
+mod debug_types;
 mod edited_source;
 mod generator_arbitrary;
 mod generator_arguments;
@@ -2328,7 +2329,11 @@ pub struct Instance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodegenOptions {
+    /// The files and the lines of the code.
     pub debug_info: bool,
+    /// With `debug_info`: the variables for a debugger, and what a trace needs to find
+    /// the lines when the program runs.
+    pub debug_variables: bool,
     pub functions: FunctionSet,
 }
 
@@ -2694,9 +2699,18 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let module_obj_path = work_dir.join("module.o");
     let runtime_obj_path = work_dir.join("runtime.o");
     let can_unwind = !wasm_target && !target_is_windows(options.target_triple.as_deref());
-    let runtime_flags = runtime_compile_flags(runtime, can_unwind);
+    let mut runtime_flags = runtime_compile_flags(runtime, can_unwind);
+    if options.debug_info && llvm_ir.contains(panic_place::TRACE_FILES) {
+        runtime_flags.push("-DAIC_RT_TRACE_LINES=1");
+    }
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
+    if options.debug_info && debug_types::has_old_layout(target_triple, &toolchain) {
+        llvm_to_compile = debug_types::with_old_layout(&llvm_to_compile);
+    }
+    if options.debug_info && options.opt_level != OptimizationLevel::O0 {
+        llvm_to_compile = debug_info::without_partial_values(&llvm_to_compile);
+    }
     if wasm_target || runtime.check_leaks || runtime.asan || runtime.count_memory {
         llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
     }

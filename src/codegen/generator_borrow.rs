@@ -297,6 +297,7 @@ impl<'a> Generator<'a> {
         let slot = self.alloc_binding_slot(&value.ty, fctx);
         self.store_in_slot(&value, &slot, fctx);
         self.bind_owned_slot(name, value.ty, slot, fctx);
+        self.note_variable(name, None, fctx);
     }
 
     /// Puts `value` into a block in the frame, for a closure that ends before

@@ -2034,6 +2034,7 @@ pub fn build_with_artifact_options(
         &path.to_string_lossy(),
         CodegenOptions {
             debug_info,
+            debug_variables: debug_info,
             ..CodegenOptions::default()
         },
     )

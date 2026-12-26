@@ -2592,6 +2592,9 @@ fn run_cli() -> anyhow::Result<i32> {
             let codegen_options = CodegenOptions {
                 // The counts of a place need the files and lines of the code.
                 debug_info: debug_info || count_memory,
+                // The reader of the counts knows functions and no blocks in them. The
+                // addresses of WebAssembly have 32 bits.
+                debug_variables: debug_info && !count_memory && !wasm_target,
                 functions: match all_functions {
                     true => FunctionSet::All,
                     false => FunctionSet::Reached,

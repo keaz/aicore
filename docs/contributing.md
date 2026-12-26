@@ -206,6 +206,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 - `make memory-counts` (after a change that is right: `make memory-counts-update`)
 - `make agent-tasks-check`
 - `make solver-check`
+- `make debugger-check`
 
 Before a release or a change of the compiler goes to `main`: `make ci` passes, the tests of the changed part pass, the pages are up to date, and no unfinished note is left in the changed files.
 
@@ -227,6 +228,11 @@ another example uses.
 `z3` in the version that `src/contracts/solver/z3.rs` names. Without it, the last
 line of the output (and of `make ci`) says `NOT RUN`. The Linux workflow installs
 `z3` and sets `AIC_REQUIRE_Z3=1`, which makes a missing `z3` an error.
+
+`make debugger-check` runs the tests that need lldb (macOS) or gdb or lldb (Linux). When
+there is none, or when it cannot start a program, the last line says `NOT RUN`. The Linux
+workflow installs gdb and sets `AIC_REQUIRE_DEBUGGER=1`, which makes this an error. On
+macOS, `DevToolsSecurity -enable` allows lldb to start programs without a question.
 
 `make memory-speed` ends with `PASSED`, `FAILED`, `SKIPPED` or `UNMEASURED` and
 the reason. The last two mean that your machine has no baseline or cannot count,

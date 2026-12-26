@@ -4,6 +4,7 @@ pub(super) fn runtime_c_source() -> &'static str {
         include_str!("runtime/part02.c"),
         include_str!("runtime/part03.c"),
         include_str!("runtime/part04.c"),
+        include_str!("runtime/trace_lines.c"),
         include_str!("runtime/part05.c")
     )
 }

@@ -20,6 +20,7 @@ use aicore::driver::{has_errors, run_frontend};
 /// The code generator also looks at the functions that nothing calls, as `aic check` does.
 const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
     debug_info: false,
+    debug_variables: false,
     functions: FunctionSet::All,
 };
 

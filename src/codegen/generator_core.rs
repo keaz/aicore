@@ -58,7 +58,11 @@ impl<'a> Generator<'a> {
         let entry_file = entry_file.unwrap_or(file);
         let debug = options.debug_info.then(|| {
             let files = resolution.map(|resolution| resolution.module_files.clone());
-            DebugInfo::new(entry_file, files.unwrap_or_default())
+            DebugInfo::new(
+                entry_file,
+                files.unwrap_or_default(),
+                options.debug_variables,
+            )
         });
         Self {
             program,
@@ -134,6 +138,7 @@ impl<'a> Generator<'a> {
     pub(super) fn finish(mut self) -> String {
         super::generator_arguments::store_arguments_by_field(&mut self.out);
         super::generator_tail_call::return_tail_calls_through_memory(&mut self.out);
+        self.add_trace_files();
         if let Some(debug) = &mut self.debug {
             debug.attach(&mut self.out);
         }
@@ -146,6 +151,9 @@ impl<'a> Generator<'a> {
         for decl in &self.llvm_intrinsic_decls {
             text.push_str(decl);
             text.push('\n');
+        }
+        if (self.debug.as_ref()).is_some_and(|debug| debug.has_variables) {
+            text.push_str(super::debug_info::DECLARATIONS);
         }
         text.push_str("declare void @aic_rt_print_int(i64)\n");
         text.push_str("declare void @aic_rt_print_float(double)\n");
@@ -1352,6 +1360,7 @@ impl<'a> Generator<'a> {
                         indirect: false,
                     },
                 );
+                self.note_variable(&param.name, Some(1), &mut fctx);
                 continue;
             }
             let ptr = self.new_temp();
@@ -1369,6 +1378,7 @@ impl<'a> Generator<'a> {
             } else {
                 self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
             }
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         let expected_tail = async_inner_ret.as_ref().unwrap_or(&sig.ret);
@@ -1707,6 +1717,7 @@ impl<'a> Generator<'a> {
                 },
             );
             fctx.drop_scopes[0].lexical_order.push(param.symbol);
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         let spill_ptr = self.emit_async_frame_field_ptr(
@@ -2612,9 +2623,7 @@ impl<'a> Generator<'a> {
     /// place before, for `FnCtx::set_place` when this code ends.
     pub(super) fn note_place(&self, offset: usize, fctx: &mut FnCtx) -> Option<debug_info::Place> {
         let outer = fctx.debug_place;
-        if let (Some(scope), Some(debug)) = (fctx.debug_scope, &self.debug) {
-            fctx.set_place(debug.place(scope, offset));
-        }
+        fctx.set_place(self.debug_place(offset, fctx));
         outer
     }
 
@@ -2967,7 +2976,8 @@ impl<'a> Generator<'a> {
         fctx.vars
             .last_mut()
             .expect("scope")
-            .insert(binding.name, binding.local);
+            .insert(binding.name.clone(), binding.local);
+        self.note_variable(&binding.name, None, fctx);
         if let (Some(scope), Some(slot)) = (fctx.drop_scopes.last_mut(), binding.slot) {
             scope.locals.insert(binding.symbol, slot);
         }
@@ -8942,6 +8952,7 @@ impl<'a> Generator<'a> {
                     // The closure keeps it during the call, and its body cannot
                     // assign to it.
                     self.bind_borrowed_slot(name, local.ty.clone(), field_ptr, &mut fctx);
+                    self.note_variable(name, None, &mut fctx);
                     continue;
                 }
                 let captured = self.new_temp();
@@ -8967,6 +8978,7 @@ impl<'a> Generator<'a> {
                     slot
                 ));
                 self.bind_owned_slot(name, local.ty.clone(), slot, &mut fctx);
+                self.note_variable(name, None, &mut fctx);
             }
         }
 
@@ -8985,6 +8997,7 @@ impl<'a> Generator<'a> {
                 ptr
             ));
             self.bind_owned_slot(&param.name, ty, ptr, &mut fctx);
+            self.note_variable(&param.name, Some(idx + 1), &mut fctx);
         }
 
         fctx.tail_return_mode = true;

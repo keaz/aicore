@@ -140,6 +140,15 @@ jobs:
           AIC_REQUIRE_Z3: "1"
         run: make solver-check
 
+      # The runner has no lldb; the package of gdb is small.
+      - name: Debugger checks
+        env:
+          AIC_REQUIRE_DEBUGGER: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdb
+          make debugger-check
+
       - name: Integration harness offline replay gate
         run: make integration-harness-offline
 

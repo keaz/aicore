@@ -253,7 +253,11 @@ In `src/codegen/`:
   - The file of a function comes from `Resolution::module_files`. The spans of a function are offsets in the file of its module.
   - So a diagnostic of code generation needs the file of the function too. `Generator::with_file_of` sets `Generator::file` for the time that a function is generated. Generic instances are generated inside of the function that calls them, which can be in another file.
   - On macOS the build gives the program a UUID of its content after the link. `set_uuid_of_debug_symbols` writes the same one into the `.dSYM`.
-  - Tests: `tests/debug_info_tests.rs` reads the line table of a finished program.
+  - Variables: `Generator::note_variable` writes a comment line after a name has its value, and `DebugInfo::attach` makes the call of `llvm.dbg.declare` from it. Code that gives a new kind of name a place needs this call. Only `--debug-info` sets `CodegenOptions::debug_variables`; the reports of costs and `--count-memory` use the lines alone.
+  - `src/codegen/debug_types.rs` has the layout of each type as numbers. A change of `llvm_type` for a struct, an enum, `String` or `Vec` needs one there. The test `debug_information_has_the_layout_of_clang` compares both. 128-bit integers have two layouts on x86-64, the second for clang before LLVM 18.
+  - A debugger must never show a wrong value: `debug_info::without_partial_values` removes the places that the optimizer can make wrong.
+  - `src/codegen/runtime/trace_lines.c` reads the lines for a stack trace (DWARF 5, Mach-O and ELF). It is code only with `AIC_RT_TRACE_LINES`. Everything that it reads can be wrong, so each read goes through `aic_rt_trace_number` and its kind. The hash of a path is the same as in `panic_place.rs`.
+  - Tests: `tests/debug_info_tests.rs` reads the line table of a finished program. `tests/trace_lines_tests.rs` has the trace, also with cut and changed files. `tests/debugger_tests.rs` starts lldb or gdb, and `make debugger-check` runs it.
 - `aic build --opt-level <LEVEL>` accepts `0..3` (`O0..O3`)
 - `aic build --release` defaults optimization to `O2` unless overridden with `--opt-level`/`-O`
 - `aic run` and `aic test` have the same two options (`LevelArgs` in `src/main.rs`, #543)

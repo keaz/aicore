@@ -96,6 +96,7 @@ impl<'a> Generator<'a> {
             if let Some(local) = self.borrow_as_local(&value, scope, fctx) {
                 let names = fctx.vars.last_mut().expect("scope");
                 names.insert(name.to_string(), local.clone());
+                self.note_variable(name, None, fctx);
                 let name = name.to_string();
                 return (!borrows).then_some(GuardedName { node, name, local });
             }
@@ -108,6 +109,7 @@ impl<'a> Generator<'a> {
             slot_repr(&value, &value.ty)
         ));
         self.bind_owned_slot(name, value.ty, ptr, fctx);
+        self.note_variable(name, None, fctx);
         None
     }
 

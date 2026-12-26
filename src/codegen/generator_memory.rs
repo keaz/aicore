@@ -3005,6 +3005,7 @@ impl<'a> Generator<'a> {
                 indirect: true,
             },
         );
+        self.note_variable(name, None, fctx);
     }
 
     /// Opens a scope for code that runs conditionally or repeatedly.

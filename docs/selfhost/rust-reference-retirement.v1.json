@@ -79,6 +79,7 @@
     "src/codegen/runtime/part03.c",
     "src/codegen/runtime/part04.c",
     "src/codegen/runtime/part05.c",
+    "src/codegen/runtime/trace_lines.c",
     "compiler/aic/aic.workspace.toml",
     "compiler/aic/tools/aic_selfhost/src/main.aic",
     "scripts/selfhost/bootstrap.py",

@@ -358,10 +358,24 @@ When enabled, emitted IR includes:
   an `async` function belongs to its poll function.
 - `!DILocation` on each instruction of these functions
 
-Functions that the compiler writes itself (releases, copies, thunks) have no
-`!DISubprogram`. There is no information about local variables and types.
+- `!DILocalVariable` for each parameter and local variable that the source names, with a
+  call of `llvm.dbg.declare` for its place, and `!DILexicalBlock` for the lines in which
+  the source can name it
+- nodes for the types of these variables
+- `@aic_rt_trace_files`, which has the path to show for each source file. The runtime
+  uses it for the lines in a [stack trace](debugging.md).
 
-Default (without `--debug-info`) remains unchanged and omits debug metadata.
+Functions that the compiler writes itself (releases, copies, thunks) have no
+`!DISubprogram`. Only when such a function calls one that has one, and nothing calls it by
+name, it gets one with the line 0: LLVM loses the lines of a function that becomes a part
+of a function without one.
+
+With an optimization level from 1 on, only variables that are one number or one address
+keep a place. LLVM can remove a part of a larger value, and a debugger can then show 0 for
+it. The others are declared without a value.
+
+Default (without `--debug-info`) omits all of this. The program has the same bytes as
+before these parts existed.
 
 ## Examples
 

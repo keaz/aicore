@@ -2651,9 +2651,25 @@ static void aic_rt_print_backtrace(void) {
         return;
     }
     fprintf(stderr, "stack backtrace:\n");
+#ifdef AIC_RT_TRACE_READER
+    AicRtTraceFrame* traced = aic_rt_trace_of(frames, frame_count);
+#endif
     for (int i = 0; i < frame_count; ++i) {
+#ifdef AIC_RT_TRACE_READER
+        if (traced != NULL) {
+            const char* symbol = symbols[i] == NULL ? "<unknown>" : symbols[i];
+            fprintf(stderr, "  %d: %s%s\n", i, symbol, traced[i].name);
+            if (traced[i].path[0] != '\0') {
+                fprintf(stderr, "      at %s\n", traced[i].path);
+            }
+            continue;
+        }
+#endif
         fprintf(stderr, "  %d: %s\n", i, symbols[i] == NULL ? "<unknown>" : symbols[i]);
     }
+#ifdef AIC_RT_TRACE_READER
+    aic_rt_sys_free(traced);
+#endif
     aic_rt_sys_free(symbols);
 #endif
 }

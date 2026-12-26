@@ -598,7 +598,7 @@ impl MutableReceiverCall {
 
 /// Name prefix of the hidden iterator binding of `for x in items` (see
 /// `Parser::desugar_for_iter`).
-const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
+pub(crate) const FOR_ITER_BINDING_PREFIX: &str = "aic_for_iter_";
 const FOR_STEP_BINDING_PREFIX: &str = "aic_for_step_";
 
 /// How `for x in r` steps through a `Range` value `r`.

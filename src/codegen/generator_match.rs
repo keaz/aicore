@@ -300,6 +300,7 @@ impl<'a> Generator<'a> {
                 let name = binding.name;
                 let names = fctx.vars.last_mut().expect("scope");
                 names.insert(name.clone(), local.clone());
+                self.note_variable(&name, None, fctx);
                 let can_borrow = self.last_uses.borrows().patterns.contains(&node);
                 if !self.borrows_value(can_borrow, &local.ty) {
                     guarded.push(GuardedName { node, name, local });
@@ -308,6 +309,7 @@ impl<'a> Generator<'a> {
             }
             self.retain_slot(&binding.ptr, &binding.ty, fctx);
             self.bind_owned_slot(&binding.name, binding.ty, binding.ptr, fctx);
+            self.note_variable(&binding.name, None, fctx);
         }
         guarded
     }

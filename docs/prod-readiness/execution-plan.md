@@ -826,6 +826,14 @@ Goal: programs are fast, faults are easy to find, and a new version does not bre
   - *Decisions:* the first letter decides, as before: a name alone with a small letter is a new variable, and a name with a capital letter never is one. So a misspelled constant is an error with the right name, and not a warning. The type of the matched value decides between a constant and a variant of the same name. `T::SIZE` is no pattern, because its value is another one for each type.
   - Codes `E1393` and `E1394`. Examples `examples/core/constant_patterns.aic` (prints 42 last) and `examples/core/constant_patterns_invalid.aic`.
 
+- **6.4** Done. `aic build --debug-info` gives a debugger the parameters and local variables with their types, and a stack trace has the file, the line and the column of each call. [Debugging](../debugging.md) has the details.
+  - *Traces:* the program reads its own line table (`src/codegen/runtime/trace_lines.c`), so nothing has to be installed. A missing, cut or changed table gives a trace without lines and changes nothing else.
+  - *Variables:* structs, enums, `String`, `Vec`, tuples, closures and boxes have named parts. The layouts are in one file, `src/codegen/debug_types.rs`, and a test compares them with those of clang.
+  - *Decisions:* with an optimization level from 1 on, only a variable that is one number or one address has a value, because a debugger can show 0 for a part of a larger value that LLVM removed. The names in a trace are those of the program and not of the source.
+  - *Defect fixed on the way:* a release build lost all lines of the functions that LLVM made a part of `main`.
+  - *Limits:* a value that moved can still show under its old name. `print` in a debugger knows the rules of C only. WebAssembly has no trace.
+  - *Cost:* none without `--debug-info`; the programs have the same bytes. No diagnostic codes. Example `examples/ops/stack_trace/`. `make debugger-check` runs the tests with lldb or gdb.
+
 ## Wave 7: Programs that cannot stop
 
 Goal: a package can say that no overflow, no bad index and no broken contract stops it, and the compiler proves this in each build. It starts after the first release (2.8). It only adds something, so it does not block version 1.0 and can run next to Wave 6. The measurements and the design are in [the proposal](compile-time-proofs-proposal.md). The numbers there come from a trial compiler.
