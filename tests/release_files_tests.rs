@@ -264,7 +264,8 @@ fn each_package_in_the_compiler_has_an_accepted_license_and_its_text() {
     assert!(output.status.success(), "{}", text(&output));
     let list = String::from_utf8(output.stdout).expect("UTF-8");
     let tree = Command::new(env!("CARGO"))
-        .args(["tree", "--locked", "--offline", "--prefix", "none"])
+        .args(["tree", "--locked", "--offline", "--color", "never"])
+        .args(["--prefix", "none"])
         .args(["-e", "normal,no-proc-macro", "-f", "{p}"])
         .current_dir(repo_root())
         .output()
