@@ -128,7 +128,13 @@ pub fn run_profiled(options: RunProfileOptions<'_>) -> anyhow::Result<RunEnd> {
 
     let trace_id = telemetry::current_trace_id();
     let execute_started = Instant::now();
-    let status = run_with_policy(&executable, options.args, options.policy, Some(&trace_id))?;
+    let status = run_with_policy(
+        &executable,
+        options.args,
+        options.policy,
+        Some(&trace_id),
+        &[],
+    )?;
     let execute_elapsed = execute_started.elapsed();
     let execute_ms = duration_ms(execute_elapsed);
     samples.push(phase_timing("run.execute", execute_ms));

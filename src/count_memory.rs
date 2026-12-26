@@ -1,0 +1,97 @@
+//! `--count-memory`: a program that counts its memory operations and writes a report.
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use aicore::codegen::{code_fingerprint, count_memory, ArtifactKind, OptimizationLevel};
+use aicore::driver::FrontendOutput;
+use aicore::project_root::find_project_root;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+/// The variable that tells a program where its report goes.
+pub const OUTPUT_VARIABLE: &str = "AIC_COUNT_MEMORY_OUTPUT";
+
+/// Where the report of a built program goes when the variable is not set.
+pub const DEFAULT_OUTPUT: &str = "memory-counts.json";
+
+/// The settings of a build that counts.
+pub struct CountedBuild<'a> {
+    pub front: &'a FrontendOutput,
+    pub input: &'a Path,
+    pub artifact: ArtifactKind,
+    pub target: &'a str,
+    pub opt_level: OptimizationLevel,
+    pub count_every_copy: bool,
+    pub default_output: Option<&'a str>,
+}
+
+impl CountedBuild<'_> {
+    /// The generated code of a program that counts.
+    pub fn instrument(&self, llvm_ir: &str) -> anyhow::Result<String> {
+        let profile = match self.artifact {
+            ArtifactKind::Exe => "program",
+            ArtifactKind::Obj | ArtifactKind::Lib => "library",
+        };
+        let build = json!({
+            "input": self.input.to_string_lossy(),
+            "input_fingerprint": input_fingerprint(self.front)?,
+            "code_fingerprint": code_fingerprint(llvm_ir),
+            "compiler_version": env!("CARGO_PKG_VERSION"),
+            "revision": revision(&find_project_root(self.input)),
+            "target": self.target,
+            "profile": profile,
+            "opt_level": self.opt_level.as_str(),
+            "count_every_copy": self.count_every_copy,
+        });
+        Ok(count_memory(llvm_ir, &build, self.default_output))
+    }
+}
+
+/// Identifies the source of the program with all of its packages and `std`. It does not
+/// depend on the folder that the source is in.
+fn input_fingerprint(front: &FrontendOutput) -> anyhow::Result<String> {
+    let entry = ("", &front.file);
+    let modules = front.module_files.iter();
+    let modules = modules.map(|(module, file)| (module.as_str(), file));
+    let mut hasher = Sha256::new();
+    for (module, file) in modules.chain([entry]) {
+        let source = fs::read(file)?;
+        hasher.update(format!("{module}\n{}\n", source.len()));
+        hasher.update(source);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// The commit that is checked out in `folder`, if git knows one.
+fn revision(folder: &Path) -> Option<String> {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(["rev-parse", "HEAD"]);
+    let output = git.output().ok()?;
+    let commit = String::from_utf8(output.stdout).ok()?.trim().to_string();
+    let is_commit = commit.len() >= 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+    (output.status.success() && is_commit).then_some(commit)
+}
+
+/// Says why the report of a program that has ended cannot be trusted, if it cannot.
+pub fn problem_of_report(path: &Path) -> Option<String> {
+    let shown = path.display();
+    let report = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes),
+        Err(error) => return Some(format!("there are no memory counts in {shown}: {error}")),
+    };
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => return Some(format!("the memory counts in {shown} are damaged: {error}")),
+    };
+    if report["complete"] == true {
+        return None;
+    }
+    let reasons = report["incomplete_reasons"].as_array();
+    let reasons = reasons.into_iter().flatten().filter_map(Value::as_str);
+    let reasons = reasons.collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "the memory counts in {shown} are not complete: {reasons}"
+    ))
+}

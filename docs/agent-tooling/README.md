@@ -21,6 +21,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [query-response.schema.json](schemas/query-response.schema.json)
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)
+- Report of `aic run --count-memory`: [memory-counts.schema.json](schemas/memory-counts.schema.json), see [Counts of Memory Operations](../reference/memory-counts.md)
 - [`docs/diagnostics.schema.json`](../diagnostics.schema.json) (shared raw `aic check --json` / `aic diag --json` diagnostics array)
 
 Canonical surface note:

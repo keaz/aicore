@@ -4339,6 +4339,7 @@ static void aic_rt_conc_limits_ensure(void) {
 static void aic_rt_owner_added(AicSlotTable* table, int64_t handle) {
     AicOwnedSlot* slot = (AicOwnedSlot*)aic_rt_slot_get(table, handle);
     if (slot != NULL) {
+        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&slot->owners, 1, memory_order_relaxed);
     }
 }
@@ -4683,7 +4684,7 @@ static void aic_rt_conc_value_take(
     aic_rt_conc_value_alloc(out, size, ops);
     if (size > 0) {
         void* value = aic_rt_conc_value_ptr(out);
-        memcpy(value, src, (size_t)size);
+        aic_rt_copy_value(value, src, (size_t)size);
         aic_rt_contents_hand_over(value, ops, mode);
     }
 }
@@ -4695,7 +4696,7 @@ static void aic_rt_conc_value_share(AicConcValue* value, void* out) {
     if (value->ops != NULL && value->ops->share != NULL) {
         value->ops->share(out, aic_rt_conc_value_ptr(value));
     } else if (value->size > 0) {
-        memcpy(out, aic_rt_conc_value_ptr(value), (size_t)value->size);
+        aic_rt_copy_value(out, aic_rt_conc_value_ptr(value), (size_t)value->size);
     }
 }
 
@@ -4706,7 +4707,7 @@ static int64_t aic_rt_conc_value_move(AicConcValue* value, void* out, int64_t si
         return 4;
     }
     if (size > 0) {
-        memcpy(out, aic_rt_conc_value_ptr(value), (size_t)size);
+        aic_rt_copy_value(out, aic_rt_conc_value_ptr(value), (size_t)size);
     }
     if (value->box != NULL) {
         aic_rt_heap_free(value->box);
@@ -5740,6 +5741,7 @@ static AicConcChannelSlot* aic_rt_conc_owned_channel(int64_t id) {
 void aic_rt_conc_sender_retain(int64_t handle) {
     AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
     if (slot != NULL) {
+        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&slot->senders, 1, memory_order_relaxed);
     }
 }
@@ -5747,6 +5749,7 @@ void aic_rt_conc_sender_retain(int64_t handle) {
 void aic_rt_conc_receiver_retain(int64_t handle) {
     AicConcChannelSlot* slot = aic_rt_conc_owned_channel(handle);
     if (slot != NULL) {
+        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&slot->receivers, 1, memory_order_relaxed);
     }
 }

@@ -889,6 +889,7 @@ fn main() -> Int effects { io } capabilities { io } {
   - `aic run --asan <input>` or `AIC_RUN_ASAN=1 aic run <input>`
   - `AIC_ASAN=1` for direct build/codegen compile paths.
   - AddressSanitizer checks each read and write of the program and of the runtime. It finds a plain read of a released block, which `--check-leaks` cannot see.
+- Counts of the work, not of errors: `aic run --count-memory <input>` writes how many blocks and bytes the program asks for, how much it copies and how often it counts a reference, see [Counts of Memory Operations](memory-counts.md).
 - ThreadSanitizer path:
   - `aic run --tsan <input>`, and `AIC_TSAN=1` for direct build/codegen compile paths. Not together with `--asan`.
   - It reports two threads that use the same memory at the same time without a lock. AICore code alone cannot do that, so a report is a bug in the compiler, the runtime or your own C code.

@@ -1,0 +1,485 @@
+//! `aic run --count-memory` and `aic build --count-memory` (#581): the exact numbers of
+//! memory operations, and what the report says when it cannot have them.
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use jsonschema::JSONSchema;
+use serde_json::Value;
+use tempfile::{tempdir, TempDir};
+
+mod support;
+
+const SCHEMA: &str = "docs/agent-tooling/schemas/memory-counts.schema.json";
+
+const MAIN: &str = "fn main() -> Int effects { concurrency, env, io, proc, time } \
+    capabilities { concurrency, env, io, proc, time }";
+
+/// The end of a run with its report, which fits the schema.
+struct Counted {
+    folder: TempDir,
+    output: Output,
+    report: Value,
+}
+
+impl Counted {
+    fn stdout(&self) -> String {
+        String::from_utf8_lossy(&self.output.stdout).into_owned()
+    }
+
+    fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.output.stderr).into_owned()
+    }
+
+    /// `allocate.count` of the counts, for example.
+    fn number(&self, name: &str) -> u64 {
+        let (operation, field) = name.split_once('.').expect("operation.field");
+        let number = &self.report["counts"][operation][field];
+        number.as_u64().unwrap_or_else(|| panic!("no {name}"))
+    }
+
+    /// Each block that the program got went back.
+    fn is_balanced(&self) -> bool {
+        self.number("allocate.count") + self.number("reallocate.count") == self.number("free.count")
+    }
+}
+
+fn write_program(folder: &Path, body: &str) -> PathBuf {
+    let file = folder.join("program.aic");
+    let modules = "box concurrent io map panic proc string time vec".split(' ');
+    let imports = modules.map(|module| format!("import std.{module};\n"));
+    let source = format!("module program;\n{}{body}\n", imports.collect::<String>());
+    fs::write(&file, source.replace("fn main() -> Int", MAIN)).expect("write the program");
+    file
+}
+
+fn read_report(path: &Path) -> Value {
+    let report = fs::read_to_string(path).expect("read the report");
+    let report: Value = serde_json::from_str(&report).expect("a report in JSON");
+    let schema = fs::read_to_string(SCHEMA).expect("read the schema");
+    let schema: Value = serde_json::from_str(&schema).expect("a schema in JSON");
+    let schema = JSONSchema::compile(&schema).expect("a schema");
+    let problems = schema
+        .validate(&report)
+        .err()
+        .into_iter()
+        .flatten()
+        .map(|problem| problem.to_string())
+        .collect::<Vec<_>>();
+    assert!(problems.is_empty(), "{problems:#?}\n{report:#}");
+    report
+}
+
+fn count_with(body: &str, options: &[&str], variables: &[(&str, &str)]) -> Counted {
+    let folder = tempdir().expect("a folder");
+    let program = write_program(folder.path(), body);
+    let path = folder.path().join("counts.json");
+    let output = Command::new(support::aic())
+        .args(["run", "--propagate-exit-code", "--count-memory"])
+        .arg("--count-memory-output")
+        .arg(&path)
+        .args(options)
+        .arg(&program)
+        .env("RUST_BACKTRACE", "0")
+        .envs(variables.iter().copied())
+        .output()
+        .expect("run aic");
+    assert!(
+        path.exists(),
+        "no report: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = read_report(&path);
+    Counted {
+        folder,
+        output,
+        report,
+    }
+}
+
+/// The numbers that are not 0, without the memory of the runtime for itself.
+fn shown(counts: &Value) -> String {
+    let mut shown = Vec::new();
+    let operations = counts.as_object().expect("counts");
+    for (operation, fields) in operations {
+        for (field, number) in fields.as_object().expect("fields") {
+            if number != 0 && operation != "bookkeeping" {
+                shown.push(format!("{operation}.{field}={number}"));
+            }
+        }
+    }
+    shown.join(" ")
+}
+
+/// Runs `body` with and without the optimizer. The program ends with 0 and has these
+/// operations.
+fn check(body: &str, expected: &str) {
+    for options in [&[][..], &["--release"]] {
+        let counted = count_with(body, options, &[]);
+        assert_eq!(
+            counted.output.status.code(),
+            Some(0),
+            "{}{}",
+            counted.stdout(),
+            counted.stderr()
+        );
+        assert_eq!(
+            shown(&counted.report["counts"]),
+            expected,
+            "{options:?}\n{body}"
+        );
+        assert_eq!(shown(&counted.report["counts_while_unwinding"]), "");
+        assert_eq!(counted.report["complete"], true);
+        assert!(counted.is_balanced());
+        assert_eq!(counted.stderr(), "");
+    }
+}
+
+#[test]
+fn borrowed_and_moved_values_count_no_reference() {
+    check(
+        "fn size(v: Vec[Int]) -> Int { v.len() }
+         fn main() -> Int { let v = vec.vec_of(1); size(v) + size(v) - 2 }",
+        "allocate.bytes=8 allocate.count=1 free.count=1 release.last=1 release.local=1",
+    );
+    check(
+        "fn pass(v: Vec[Int]) -> Vec[Int] { v }
+         fn main() -> Int { let v = vec.vec_of(1); pass(pass(v)).len() - 1 }",
+        "allocate.bytes=8 allocate.count=1 free.count=1 release.last=1 release.local=1",
+    );
+}
+
+#[test]
+fn a_write_copies_a_shared_block_once() {
+    let unique = "fn main() -> Int {
+        let mut v = vec.new_vec_with_capacity(4);
+        v = v.push(1).push(2);
+        v = v.set(0, 5);
+        v[0] - 5
+    }";
+    check(
+        unique,
+        "allocate.bytes=32 allocate.count=1 check_unique.count=3 check_unique.unique=3 \
+         free.count=1 release.last=1 release.local=1",
+    );
+    // The first `set` finds `before` as the other owner. The next two find none. Two of the
+    // six reads belong to it: one asks whether to copy, one whether the elements can move.
+    let shared = "fn main() -> Int {
+        let mut v = vec.new_vec_with_capacity(4);
+        v = v.push(1).push(2);
+        let before = v;
+        v = v.set(0, 5);
+        v = v.set(1, 6);
+        v = v.set(0, 7);
+        v[0] + before[0] - 8
+    }";
+    check(
+        shared,
+        "allocate.bytes=64 allocate.count=2 check_unique.count=6 check_unique.unique=4 \
+         copy.bytes=16 copy.count=1 detach.count=1 free.count=2 release.last=2 release.local=3 \
+         retain.local=1",
+    );
+    // The contents of a `Box` have a known size, so they are no `copy`.
+    let boxed = "struct Cell { value: Int }
+    fn main() -> Int {
+        let mut cell = box.new_box(Cell { value: 1 });
+        let before = cell;
+        (*cell).value = 5;
+        (*cell).value = 6;
+        (*cell).value + (*before).value - 7
+    }";
+    check(
+        boxed,
+        "allocate.bytes=16 allocate.count=2 check_unique.count=2 check_unique.unique=1 \
+         detach.count=1 free.count=2 release.last=2 release.local=3 retain.local=1",
+    );
+}
+
+#[test]
+fn texts_and_growing_vectors_count_their_bytes() {
+    // The two literals are static data.
+    check(
+        "fn main() -> Int { let mut t = \"ab\"; t = t + \"cde\"; t.len() - 5 }",
+        "allocate.bytes=6 allocate.count=1 copy.bytes=5 copy.count=2 free.count=1 \
+         release.last=1 release.local=1 static_data.release=1",
+    );
+    // From 1 element to 4 and to 8: the elements move, so nothing is copied. A `push`
+    // that needs a larger block asks a second time whether they can.
+    check(
+        "fn main() -> Int {
+            let mut v = vec.vec_of(0);
+            for i in 1..5 { v = v.push(i); };
+            v.len() - 5
+        }",
+        "allocate.bytes=8 allocate.count=1 check_unique.count=6 check_unique.unique=6 \
+         free.count=3 reallocate.bytes=96 reallocate.count=2 release.last=1 release.local=1",
+    );
+}
+
+#[test]
+fn a_long_list_ends_with_one_release_for_each_cell() {
+    let body = "enum List { Nil, Cons(Int, Box[List]) }
+    fn main() -> Int {
+        let mut list = Nil();
+        for i in 0..1000 { list = Cons(i, box.new_box(list)); };
+        match list { Cons(value, _) => value - 999, Nil => 1 }
+    }";
+    check(
+        body,
+        "allocate.bytes=24000 allocate.count=1000 free.count=1000 release.last=1000 \
+         release.local=1000",
+    );
+    // More than 128 releases inside each other wait in a list of the runtime.
+    let counted = count_with(body, &[], &[]);
+    assert!(counted.number("bookkeeping.bytes") > 1000);
+}
+
+#[test]
+fn threads_count_together_and_atomic_operations_apart() {
+    // What a thread did is there after its end.
+    let workers = count_with(
+        "fn main() -> Int {
+            let mut sum = 0;
+            for _ in 0..4 {
+                let task = concurrent.spawn(|| -> Int {
+                    let mut v = vec.new_vec_with_capacity(8);
+                    for k in 0..8 { v = v.push(k); };
+                    v.len()
+                });
+                sum = sum + join_value(task).unwrap_or(0);
+            };
+            sum - 32
+        }",
+        &[],
+        &[],
+    );
+    assert_eq!(workers.report["complete"], true, "{:#}", workers.report);
+    assert_eq!(workers.number("check_unique.unique"), 32);
+    assert_eq!(workers.number("release.owner"), 4, "one for each `Task`");
+    assert!(workers.is_balanced());
+
+    // An `Arc` marks its value for all threads: from then on its count is atomic.
+    let marked = "fn main() -> Int {
+        let Ok(shared) = try_arc_new(vec.vec_of(1)) else { return 1; };
+        let Ok(one) = arc_get(shared) else { return 1; };
+        let two = one;
+        one.len() + two.len() - 2
+    }";
+    check(
+        marked,
+        "allocate.bytes=8 allocate.count=1 cross_thread.marked=1 free.count=1 \
+         release.atomic=3 release.last=1 release.owner=1 retain.atomic=2",
+    );
+    // A task gets a copy of a vector that this thread keeps.
+    let sent = count_with(
+        "fn main() -> Int {
+            let v = vec.vec_of(1);
+            let task = concurrent.spawn(|| -> Int { v.len() });
+            let kept = v.len();
+            join_value(task).unwrap_or(0) - kept
+        }",
+        &[],
+        &[],
+    );
+    assert_eq!(sent.output.status.code(), Some(0), "{}", sent.stderr());
+    assert!(sent.number("cross_thread.copied") > 0);
+    assert_eq!(sent.number("copy.bytes"), 8);
+    assert_eq!(sent.number("retain.atomic"), 0);
+    assert!(sent.is_balanced());
+}
+
+#[test]
+fn a_panic_has_counts_of_its_own() {
+    let body = "fn main() -> Int {
+        let v = vec.vec_of(1);
+        let w = vec.vec_of(v);
+        w[3].len()
+    }";
+    let panicked = count_with(body, &[], &[]);
+    assert_eq!(panicked.output.status.code(), Some(1));
+    assert_eq!(panicked.report["complete"], true);
+    assert_eq!(
+        shown(&panicked.report["counts"]),
+        "allocate.bytes=32 allocate.count=2"
+    );
+    assert_eq!(
+        shown(&panicked.report["counts_while_unwinding"]),
+        "free.count=2 release.last=2 release.local=2"
+    );
+
+    // `catch` returns the text of the panic and the name of the file: they count.
+    let body = "fn main() -> Int {
+        match panic.catch(|| -> Int { let v = vec.vec_of(1); v[3] }) { Ok(_) => 1, Err(_) => 0 }
+    }";
+    let caught = count_with(body, &[], &[]);
+    assert_eq!(caught.output.status.code(), Some(0));
+    assert_eq!(caught.number("allocate.count"), 3);
+    assert_eq!(caught.number("free.count"), 2);
+    assert_eq!(
+        shown(&caught.report["counts_while_unwinding"]),
+        "free.count=1 release.last=1 release.local=1"
+    );
+}
+
+#[test]
+fn a_report_says_when_it_is_not_complete() {
+    let vector = "fn main() -> Int { let v = vec.vec_of(1).push(2); println_int(v.len()); 0 }";
+    let problem = |counted: &Counted, reason: &str| {
+        let path = counted.folder.path().join("counts.json");
+        let path = path.display();
+        assert_eq!(counted.report["complete"], false);
+        assert_eq!(
+            counted.report["incomplete_reasons"],
+            serde_json::json!([reason])
+        );
+        assert!(
+            counted.stderr().ends_with(&format!(
+                "aic run: the memory counts in {path} are not complete: {reason}\n"
+            )),
+            "{}",
+            counted.stderr()
+        );
+    };
+
+    let large = count_with(vector, &[], &[("AIC_TEST_COUNT_OVERFLOW", "1")]);
+    assert_eq!(large.stdout(), "2\n");
+    problem(&large, "overflow");
+    assert_eq!(large.number("allocate.bytes"), i64::MAX as u64);
+    let names = large.report["overflowed"].to_string();
+    assert!(names.contains("\"counts.allocate.bytes\""), "{names}");
+    assert!(!names.contains("copy"), "{names}");
+
+    let interrupted = count_with(
+        "fn deep(n: Int) -> Int { 1 + deep(n + 1) }
+         fn main() -> Int { deep(0) }",
+        &[],
+        &[],
+    );
+    problem(&interrupted, "interrupted");
+    assert_eq!(interrupted.report["counts"], Value::Null);
+
+    let running = count_with(
+        "fn main() -> Int { let _task = concurrent.spawn(|| -> Int { sleep_ms(100000); 1 }); 0 }",
+        &[],
+        &[],
+    );
+    problem(&running, "threads_running");
+
+    // The program runs also when the report cannot be written.
+    let folder = tempdir().expect("a folder");
+    let program = write_program(folder.path(), vector);
+    let output = Command::new(support::aic())
+        .args(["run", "--count-memory", "--count-memory-output"])
+        .arg(folder.path().join("missing/counts.json"))
+        .arg(&program)
+        .output()
+        .expect("run aic");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n", "{stderr}");
+    assert!(output.status.success());
+    assert!(
+        stderr.contains("AICore runtime: cannot write `"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("aic run: there are no memory counts in "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_built_program_writes_its_report_and_a_normal_one_has_no_counters() {
+    let folder = tempdir().expect("a folder");
+    // The programs that it starts do not get the name of the report.
+    let body = r#"fn main() -> Int {
+        let v = vec.vec_of(1);
+        match run_program("/usr/bin/env", vec.new_vec()) {
+            Ok(result) => if result.stdout.contains("AIC_COUNT_MEMORY_OUTPUT") {
+                println_str("inherited");
+            } else {
+                println_str("removed");
+            },
+            Err(_) => println_str("not started"),
+        };
+        v.len() - 1
+    }"#;
+    let program = write_program(folder.path(), body);
+    let build = |name: &str, options: &[&str]| {
+        let output = Command::new(support::aic())
+            .args(["build", "--release", "--output"])
+            .arg(folder.path().join(name))
+            .args(options)
+            .arg(&program)
+            .output()
+            .expect("run aic build");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        fs::read(folder.path().join(name)).expect("read the program")
+    };
+    let has = |program: &[u8], text: &str| {
+        let text = text.as_bytes();
+        program.windows(text.len()).any(|window| window == text)
+    };
+    let names = ["aicore_memory_counts", "aic_rt_count", "aic_count_build"];
+    let normal = build("normal", &[]);
+    let counting = build("counting", &["--count-memory"]);
+    for name in names {
+        assert!(!has(&normal, name), "{name} is in a normal program");
+    }
+    assert!(has(&counting, names[0]));
+
+    let run = |variable: Option<&str>| {
+        let mut command = Command::new(folder.path().join("counting"));
+        command.current_dir(folder.path());
+        if let Some(path) = variable {
+            command.env("AIC_COUNT_MEMORY_OUTPUT", path);
+        }
+        let output = command.output().expect("run the program");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "removed\n");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    };
+    run(None);
+    run(Some("named.json"));
+    let report = read_report(&folder.path().join("memory-counts.json"));
+    assert_eq!(report, read_report(&folder.path().join("named.json")));
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["build"]["opt_level"], "O2");
+    assert_eq!(report["build"]["revision"], Value::Null);
+    let text = report["build"].to_string();
+    assert!(!text.contains("removed"), "{text}");
+}
+
+#[test]
+fn counting_needs_a_program_with_its_runtime() {
+    let folder = tempdir().expect("a folder");
+    let program = write_program(folder.path(), "fn main() -> Int { 0 }");
+    let refused = [
+        (
+            ["build", "--artifact", "obj"],
+            "--count-memory needs the runtime",
+        ),
+        (
+            ["build", "--target", "wasm32"],
+            "is not supported for this target",
+        ),
+        (
+            ["run", "--opt-level", "0"],
+            "--count-memory is not supported with --profile",
+        ),
+    ];
+    for (options, message) in refused {
+        let mut command = Command::new(support::aic());
+        command.args(options).arg("--count-memory").arg(&program);
+        if options[0] == "run" {
+            command.arg("--profile");
+        }
+        let output = command.output().expect("run aic");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{options:?}: {stderr}");
+        assert!(stderr.contains(message), "{options:?}: {stderr}");
+    }
+}

@@ -37,6 +37,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 | Semantic compatibility gate | `aic diff --semantic <old> <new> --fail-on-breaking` | Exit `0`, `summary.breaking == 0` | Inspect `changes[]`, adjust API/contracts/effects |
 | Build artifact production | `aic build <entry> ...` | Exit `0`, artifact emitted | Re-run `aic check --json`; fix frontend/backend diagnostics |
 | Runtime confirmation | `aic run <entry> ...` | Exit `0` | Use sandbox/profile flags + `aic check --json` for root cause |
+| Memory cost of a change | `aic run --count-memory --count-memory-output <file> <entry>` before and after | `complete: true` in both reports, and the same `build` options | Compare `counts`: a `detach` or a `copy` that is new needs a look with `aic check --report-shares`. The counts are exact, so one run is enough |
 | Editor-assisted refactor loop | `aic lsp` | JSON-RPC initialize + diagnostics stream | Fall back to one-shot `check/fmt` commands |
 
 ## Machine-output expectations
@@ -55,6 +56,7 @@ These are the command outputs automation should parse directly:
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
 | `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`) |
 | `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`); failures report original spec-file spans and remediation hints on stderr |
+| `aic run --count-memory` | A file with `counts` and `counts_while_unwinding` of the run ([schema](schemas/memory-counts.schema.json), [meaning](../reference/memory-counts.md)). The output of the program stays as it is |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
 | `aic checkpoint --json` | Checkpoint JSON (`checkpoint`, `checkpoints[]`, `summary`, `files[]`, `restored_paths[]`) |
 | `aic session --json` | Session JSON (`session`, `sessions[]`, `locks[]`, `operations[]`, `conflicts[]`, `diagnostics[]`) |

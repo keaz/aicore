@@ -219,7 +219,7 @@ pub fn run_with_limits(
         limits: limits.cloned(),
         permissions: SandboxPermissions::allow_all(),
     };
-    run_with_policy(executable, args, &policy, None)
+    run_with_policy(executable, args, &policy, None, &[])
 }
 
 pub fn run_with_policy(
@@ -227,6 +227,7 @@ pub fn run_with_policy(
     args: &[String],
     policy: &SandboxPolicy,
     trace_id: Option<&str>,
+    variables: &[(&str, &Path)],
 ) -> anyhow::Result<ExitStatus> {
     policy.validate()?;
 
@@ -234,6 +235,7 @@ pub fn run_with_policy(
         let mut command = Command::new(executable);
         command.args(args);
         apply_policy_env(&mut command, policy, trace_id);
+        command.envs(variables.iter().copied());
         return Ok(Program::start(&mut command)?.wait()?);
     }
 
@@ -246,6 +248,7 @@ pub fn run_with_policy(
         command.arg(executable);
         command.args(args);
         apply_policy_env(&mut command, policy, trace_id);
+        command.envs(variables.iter().copied());
         return Ok(Program::start(&mut command)?.wait()?);
     }
 
@@ -253,6 +256,7 @@ pub fn run_with_policy(
     {
         let _ = executable;
         let _ = args;
+        let _ = variables;
         Err(anyhow::anyhow!(
             "sandbox profiles require Linux `prlimit`; use --sandbox none on this platform"
         ))

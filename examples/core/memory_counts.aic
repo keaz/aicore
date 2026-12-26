@@ -1,0 +1,38 @@
+module examples.core.memory_counts;
+
+// How many memory operations a program does, with `aic run --count-memory`.
+//
+// `sum` only reads the vector, so it borrows it: no reference is counted. The first
+// write to `next` finds that `values` has the same block. So it copies the block
+// (`detach`), and the other writes change it in place.
+//
+// Run: cargo run --quiet --bin aic -- run --count-memory examples/core/memory_counts.aic
+//
+// `memory-counts.json` then has these operations, among others:
+//   "allocate": {"count": 2, "bytes": 160}    `values` and the block that `next` got
+//   "copy": {"count": 1, "bytes": 64}         the 8 numbers in it
+//   "detach": {"count": 1}
+//   "retain": {"local": 1, ...}               `let mut next = values;`
+import std.io;
+import std.vec;
+
+fn sum(values: Vec[Int]) -> Int {
+    let mut total = 0;
+    for value in values {
+        total = total + value;
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut values = vec.new_vec_with_capacity(10);
+    for number in 1..=8 {
+        values = values.push(number);
+    };
+    let mut next = values;
+    for index in 0..8 {
+        next = next.set(index, values[index] + 1);
+    };
+    print_int(sum(next) - sum(values) + 34);
+    0
+}

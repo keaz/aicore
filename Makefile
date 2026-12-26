@@ -210,6 +210,7 @@ STD_AND_CLI_TESTS := \
 	deep_code_tests \
 	program_arguments_tests \
 	shift_tests \
+	memory_count_tests \
 	work_dir_tests
 
 test-std-and-cli:

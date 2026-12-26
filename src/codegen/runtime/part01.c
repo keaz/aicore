@@ -653,6 +653,260 @@ static int aic_rt_allocation_must_fail(void) {
 #define aic_rt_allocation_must_fail() 0
 #endif
 
+/*
+ * The counts of `aic run --count-memory` and `aic build --count-memory`, see
+ * docs/reference/memory-counts.md. In every other build the calls below are empty
+ * macros, so a program has no trace of them.
+ *
+ * All threads add to the same counters, so a thread that ends takes nothing with
+ * it. The report exists from the start of the program and says that it is not
+ * complete. The last step of the program replaces it.
+ */
+#ifdef AIC_RT_COUNT_MEMORY
+#if defined(AIC_RT_CHECK_LEAKS) || defined(_WIN32)
+#error "a build cannot count memory operations here"
+#endif
+
+/* Each operation of docs/adr/0004-cost-model.md, with what the report says about it. */
+#define AIC_RT_OPERATIONS(X) \
+    X(ALLOCATE, "allocate", "count") \
+    X(ALLOCATE_BYTES, "allocate", "bytes") \
+    X(REALLOCATE, "reallocate", "count") \
+    X(REALLOCATE_BYTES, "reallocate", "bytes") \
+    X(COPY, "copy", "count") \
+    X(COPY_BYTES, "copy", "bytes") \
+    X(DETACH, "detach", "count") \
+    X(RETAIN_LOCAL, "retain", "local") \
+    X(RETAIN_ATOMIC, "retain", "atomic") \
+    X(RETAIN_OWNER, "retain", "owner") \
+    X(RELEASE_LOCAL, "release", "local") \
+    X(RELEASE_ATOMIC, "release", "atomic") \
+    X(RELEASE_OWNER, "release", "owner") \
+    X(RELEASE_LAST, "release", "last") \
+    X(FREE, "free", "count") \
+    X(CHECK_UNIQUE, "check_unique", "count") \
+    X(CHECK_UNIQUE_YES, "check_unique", "unique") \
+    X(CROSS_THREAD_MARK, "cross_thread", "marked") \
+    X(CROSS_THREAD_COPY, "cross_thread", "copied") \
+    X(BOOKKEEPING, "bookkeeping", "count") \
+    X(BOOKKEEPING_BYTES, "bookkeeping", "bytes") \
+    X(STATIC_RETAIN, "static_data", "retain") \
+    X(STATIC_RELEASE, "static_data", "release")
+
+typedef enum {
+#define AIC_RT_OPERATION_ID(id, operation, field) AIC_RT_OP_##id,
+    AIC_RT_OPERATIONS(AIC_RT_OPERATION_ID)
+#undef AIC_RT_OPERATION_ID
+    AIC_RT_OP_COUNT
+} AicRtOperation;
+
+static const struct {
+    const char* operation;
+    const char* field;
+} aic_rt_operation_names[AIC_RT_OP_COUNT] = {
+#define AIC_RT_OPERATION_NAME(id, operation, field) {operation, field},
+    AIC_RT_OPERATIONS(AIC_RT_OPERATION_NAME)
+#undef AIC_RT_OPERATION_NAME
+};
+
+/* The compiler writes these: a JSON object that says what was built, and where
+ * the report goes when the environment does not say it. */
+extern const char aic_count_build[];
+extern const char aic_count_output[];
+
+static _Atomic int64_t aic_rt_conc_thread_count;
+static atomic_int aic_rt_tls_async_threads;
+static int aic_rt_panic_runs(void);
+
+/* What runs while a panic leaves functions has counters of its own. A number above
+ * INT64_MAX is an overflow. No counter gets so far that it starts again at 0. */
+enum { AIC_RT_COUNTS, AIC_RT_COUNTS_WHILE_UNWINDING, AIC_RT_COUNT_PARTS };
+static const char* const aic_rt_count_parts[AIC_RT_COUNT_PARTS] = {
+    "counts", "counts_while_unwinding"
+};
+static _Atomic uint64_t aic_rt_counts[AIC_RT_COUNT_PARTS][AIC_RT_OP_COUNT];
+static FILE* aic_rt_count_file;
+
+static _Atomic uint64_t* aic_rt_counts_now(void) {
+    return aic_rt_counts[aic_rt_panic_runs() ? AIC_RT_COUNTS_WHILE_UNWINDING : AIC_RT_COUNTS];
+}
+
+static void aic_rt_count(AicRtOperation operation, uint64_t n) {
+    (void)atomic_fetch_add_explicit(&aic_rt_counts_now()[operation], n, memory_order_relaxed);
+}
+
+static void aic_rt_count_allocate(size_t bytes) {
+    aic_rt_count(AIC_RT_OP_ALLOCATE, 1);
+    aic_rt_count(AIC_RT_OP_ALLOCATE_BYTES, bytes);
+}
+
+static void aic_rt_count_bookkeeping(size_t bytes) {
+    aic_rt_count(AIC_RT_OP_BOOKKEEPING, 1);
+    aic_rt_count(AIC_RT_OP_BOOKKEEPING_BYTES, bytes);
+}
+
+static void aic_rt_count_copy(size_t bytes) {
+    if (bytes > 0) {
+        aic_rt_count(AIC_RT_OP_COPY, 1);
+        aic_rt_count(AIC_RT_OP_COPY_BYTES, bytes);
+    }
+}
+
+static void aic_rt_count_less(AicRtOperation operation, uint64_t n) {
+    (void)atomic_fetch_sub_explicit(&aic_rt_counts_now()[operation], n, memory_order_relaxed);
+}
+
+/* The block of `bytes` that was just allocated takes the place of a smaller or
+ * larger one of the same owner. `releases` is 1 when a release of the old block
+ * follows: the owner goes on with the new one, so that is no `release`. */
+static void aic_rt_count_as_reallocate(size_t bytes, int releases) {
+    aic_rt_count_less(AIC_RT_OP_ALLOCATE, 1);
+    aic_rt_count_less(AIC_RT_OP_ALLOCATE_BYTES, bytes);
+    aic_rt_count(AIC_RT_OP_REALLOCATE, 1);
+    aic_rt_count(AIC_RT_OP_REALLOCATE_BYTES, bytes);
+    aic_rt_count_less(AIC_RT_OP_RELEASE_LOCAL, releases);
+    aic_rt_count_less(AIC_RT_OP_RELEASE_LAST, releases);
+}
+
+/* Generated code calls this when a write into a box finds another owner. */
+void aic_rt_count_detach(void) {
+    aic_rt_count(AIC_RT_OP_DETACH, 1);
+}
+
+/* Writes the names of the counts that are too large. Returns whether there are any. */
+static int aic_rt_count_write_overflows(FILE* out) {
+    const char* separator = "";
+    for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
+        for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
+            if (atomic_load(&aic_rt_counts[part][i]) > INT64_MAX) {
+                fprintf(
+                    out,
+                    "%s\"%s.%s.%s\"",
+                    separator,
+                    aic_rt_count_parts[part],
+                    aic_rt_operation_names[i].operation,
+                    aic_rt_operation_names[i].field
+                );
+                separator = ", ";
+            }
+        }
+    }
+    return separator[0] != '\0';
+}
+
+static void aic_rt_count_write_part(FILE* out, int part) {
+    const char* operation = NULL;
+    for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
+        const char* next = aic_rt_operation_names[i].operation;
+        if (operation == NULL || strcmp(operation, next) != 0) {
+            fprintf(out, "%s\n    \"%s\": {", operation == NULL ? "{" : "},", next);
+            operation = next;
+        } else {
+            fputs(", ", out);
+        }
+        uint64_t value = atomic_load(&aic_rt_counts[part][i]);
+        fprintf(
+            out,
+            "\"%s\": %" PRIu64,
+            aic_rt_operation_names[i].field,
+            value > INT64_MAX ? (uint64_t)INT64_MAX : value
+        );
+    }
+    fputs("}\n  }", out);
+}
+
+/* Replaces the report. `reason` is why it is not complete, or NULL. */
+static void aic_rt_count_report(const char* reason, int has_counts) {
+    FILE* out = aic_rt_count_file;
+    rewind(out);
+    int status = ftruncate(fileno(out), 0);
+    fprintf(
+        out,
+        "{\n  \"kind\": \"aicore_memory_counts\",\n  \"schema_version\": \"1.0\",\n"
+        "  \"build\": %s,\n  \"overflowed\": [",
+        aic_count_build
+    );
+    int has_overflow = aic_rt_count_write_overflows(out);
+    fprintf(
+        out,
+        "],\n  \"complete\": %s,\n  \"incomplete_reasons\": [",
+        reason == NULL && !has_overflow ? "true" : "false"
+    );
+    if (reason != NULL) {
+        fprintf(out, "\"%s\"%s", reason, has_overflow ? ", " : "");
+    }
+    fputs(has_overflow ? "\"overflow\"]" : "]", out);
+    for (int part = 0; part < AIC_RT_COUNT_PARTS; ++part) {
+        fprintf(out, ",\n  \"%s\": ", aic_rt_count_parts[part]);
+        if (has_counts) {
+            aic_rt_count_write_part(out, part);
+        } else {
+            fputs("null", out);
+        }
+    }
+    fputs("\n}\n", out);
+    if (fflush(out) != 0 || status != 0) {
+        fprintf(stderr, "AICore runtime: cannot write the memory counts: %s\n", strerror(errno));
+    }
+}
+
+/* A task that was joined can still clear up. One that nobody joined can run for
+ * ever, so this gives up after a second. */
+static int aic_rt_count_threads_run(void) {
+    struct timespec moment = {0, 1000 * 1000};
+    for (int waited_ms = 0; waited_ms < 1000; ++waited_ms) {
+        if (atomic_load(&aic_rt_conc_thread_count) == 0 &&
+            atomic_load(&aic_rt_tls_async_threads) == 0) {
+            return 0;
+        }
+        (void)nanosleep(&moment, NULL);
+    }
+    return 1;
+}
+
+static void aic_rt_count_end(void) {
+    aic_rt_count_report(aic_rt_count_threads_run() ? "threads_running" : NULL, 1);
+}
+
+/* Runs before `main`. The programs that this one starts must not write to its
+ * report, so they do not get the variable. */
+__attribute__((constructor)) static void aic_rt_count_start(void) {
+    const char* path = getenv("AIC_COUNT_MEMORY_OUTPUT");
+    if (path == NULL || path[0] == '\0') {
+        path = aic_count_output;
+    }
+    aic_rt_count_file = path[0] == '\0' ? NULL : fopen(path, "we");
+    if (aic_rt_count_file == NULL) {
+        if (path[0] != '\0') {
+            fprintf(stderr, "AICore runtime: cannot write `%s`: %s\n", path, strerror(errno));
+        }
+        return;
+    }
+    (void)unsetenv("AIC_COUNT_MEMORY_OUTPUT");
+    /* For tests: every count starts near the largest one. */
+    if (getenv("AIC_TEST_COUNT_OVERFLOW") != NULL) {
+        for (int i = 0; i < AIC_RT_OP_COUNT; ++i) {
+            atomic_store(&aic_rt_counts[AIC_RT_COUNTS][i], (uint64_t)INT64_MAX - 1);
+        }
+    }
+    aic_rt_count_report("interrupted", 0);
+    (void)atexit(aic_rt_count_end);
+}
+
+/* Copies one value, whose size is known from its type. That is no `copy` of the
+ * contents of a block, so nothing counts it. */
+static void aic_rt_copy_value(void* out, const void* value, size_t size) {
+    memcpy(out, value, size);
+}
+#else
+#define aic_rt_copy_value(out, value, size) memcpy((out), (value), (size))
+#define aic_rt_count(operation, n) ((void)0)
+#define aic_rt_count_allocate(bytes) ((void)0)
+#define aic_rt_count_bookkeeping(bytes) ((void)0)
+#define aic_rt_count_copy(bytes) ((void)0)
+#define aic_rt_count_as_reallocate(bytes, releases) ((void)0)
+#endif
+
 /* The allocator of the C library. The runtime uses it for its own lists and
  * tables. Values of the program live in counted blocks, see there: `malloc` and
  * `free` get another meaning below. */
@@ -669,6 +923,7 @@ static AIC_RT_INLINE void* aic_rt_sys_try_realloc(void* ptr, size_t size) {
 }
 
 static void* aic_rt_sys_malloc(size_t size) {
+    aic_rt_count_bookkeeping(size);
     void* ptr = aic_rt_sys_try_malloc(size);
     if (ptr == NULL && size != 0) {
         aic_rt_out_of_memory(1, size);
@@ -677,6 +932,7 @@ static void* aic_rt_sys_malloc(size_t size) {
 }
 
 static void* aic_rt_sys_calloc(size_t count, size_t size) {
+    aic_rt_count_bookkeeping(count * size);
     void* ptr = aic_rt_sys_try_calloc(count, size);
     if (ptr == NULL && count != 0 && size != 0) {
         aic_rt_out_of_memory(count, size);
@@ -685,6 +941,7 @@ static void* aic_rt_sys_calloc(size_t count, size_t size) {
 }
 
 static void* aic_rt_sys_realloc(void* ptr, size_t size) {
+    aic_rt_count_bookkeeping(size);
     void* grown = aic_rt_sys_try_realloc(ptr, size);
     if (grown == NULL && size != 0) {
         aic_rt_out_of_memory(1, size);
@@ -904,6 +1161,17 @@ static int aic_rt_catch(void (*body)(void*), void* env) {
 static int aic_rt_is_unwinding(void) {
     return aic_rt_boundary != NULL && aic_rt_boundary->is_unwinding;
 }
+
+#ifdef AIC_RT_COUNT_MEMORY
+/* The same, also inside a `catch` of a `drop` method that a panic runs. */
+static int aic_rt_panic_runs(void) {
+    const AicRtBoundary* boundary = aic_rt_boundary;
+    while (boundary != NULL && !boundary->is_unwinding) {
+        boundary = boundary->outer;
+    }
+    return boundary != NULL;
+}
+#endif
 
 #ifndef _WIN32
 /* The unwinder asks before it leaves a frame. */
@@ -2025,6 +2293,7 @@ static AIC_RT_INLINE void* aic_rt_block_try_alloc(size_t bytes) {
     }
     block->count = 1;
     block->meta.committed = 0;
+    aic_rt_count_allocate(bytes);
     return block + 1;
 }
 
@@ -2045,11 +2314,13 @@ static void* aic_rt_block_calloc(size_t count, size_t bytes) {
         aic_rt_out_of_memory(count, bytes);
     }
     block->count = 1;
+    aic_rt_count_allocate(count * bytes);
     return block + 1;
 }
 
 static void aic_rt_block_free(void* ptr) {
     if (ptr != NULL) {
+        aic_rt_count(AIC_RT_OP_FREE, 1);
         aic_rt_sys_free(aic_rt_block_of(ptr));
     }
 }
@@ -2068,6 +2339,9 @@ static void* aic_rt_block_realloc(void* ptr, size_t bytes) {
     if (grown == NULL) {
         aic_rt_out_of_memory(1, bytes);
     }
+    aic_rt_count(AIC_RT_OP_REALLOCATE, 1);
+    aic_rt_count(AIC_RT_OP_REALLOCATE_BYTES, bytes);
+    aic_rt_count(AIC_RT_OP_FREE, 1);
     return grown + 1;
 }
 #endif
@@ -2109,6 +2383,19 @@ void aic_rt_heap_free(void* ptr) {
 #define calloc(count, size) aic_rt_block_calloc((count), (size))
 #define realloc(ptr, size) aic_rt_block_realloc((ptr), (size))
 #define free(ptr) aic_rt_block_free((ptr))
+#endif
+
+#ifdef AIC_RT_COUNT_MEMORY
+/* Whether `size` is a constant expression. The answer does not depend on what the
+ * optimizer knows. */
+#define AIC_RT_IS_CONSTANT(size) \
+    (sizeof(int) == sizeof(*(8 ? (void*)((intptr_t)(size) * 0) : (int*)8)))
+
+/* A copy of a constant size writes a number or a value, see aic_rt_copy_value. */
+#undef memcpy
+#define memcpy(out, in, size) \
+    (aic_rt_count_copy(AIC_RT_IS_CONSTANT(size) ? 0 : (size_t)(size)), \
+     memcpy((out), (in), (size)))
 #endif
 
 /*
@@ -2194,10 +2481,16 @@ static AicRtBlock* aic_rt_block_checked(const void* ptr, const char* operation) 
 static int aic_rt_block_count_down(AicRtBlock* block, int64_t count) {
     if (count >= 0) {
         block->count = count - 1;
+        aic_rt_count(AIC_RT_OP_RELEASE_LOCAL, 1);
+        aic_rt_count(AIC_RT_OP_RELEASE_LAST, count <= 1);
         return count <= 1;
     }
     /* Whoever drops the last reference has seen what all others did. */
-    return __atomic_sub_fetch(&block->count, 1, __ATOMIC_ACQ_REL) == AIC_RT_COUNT_SHARED;
+    int is_last =
+        __atomic_sub_fetch(&block->count, 1, __ATOMIC_ACQ_REL) == AIC_RT_COUNT_SHARED;
+    aic_rt_count(AIC_RT_OP_RELEASE_ATOMIC, 1);
+    aic_rt_count(AIC_RT_OP_RELEASE_LAST, is_last);
+    return is_last;
 }
 
 /* Elements whose release is not done yet. */
@@ -2366,6 +2659,7 @@ static void aic_rt_block_drop_reference(
     AicRtBlock* block = aic_rt_block_checked(ptr, "release");
     int64_t count = aic_rt_block_count(block);
     if (count == AIC_RT_COUNT_STATIC) {
+        aic_rt_count(AIC_RT_OP_STATIC_RELEASE, 1);
         return;
     }
     AicRtReleaseWork work = {AIC_RT_DROP_REFERENCE, ptr, 0, fn, elem_ops, elem_size};
@@ -2393,8 +2687,12 @@ void aic_rt_retain(void* ptr) {
     int64_t count = aic_rt_block_count(block);
     if (count >= 0) {
         block->count = count + 1;
+        aic_rt_count(AIC_RT_OP_RETAIN_LOCAL, 1);
     } else if (count != AIC_RT_COUNT_STATIC) {
         (void)__atomic_add_fetch(&block->count, 1, __ATOMIC_RELAXED);
+        aic_rt_count(AIC_RT_OP_RETAIN_ATOMIC, 1);
+    } else {
+        aic_rt_count(AIC_RT_OP_STATIC_RETAIN, 1);
     }
 }
 
@@ -2415,7 +2713,11 @@ void aic_rt_release(void* ptr, void (*release_fn)(void*)) {
 /* Whether the caller holds the only reference to the block and may change it.
  * This is never so for a block that several threads can see. */
 int64_t aic_rt_is_unique(const void* ptr) {
-    return ptr != NULL && aic_rt_block_count(aic_rt_block_checked(ptr, "is_unique")) == 1;
+    int is_unique =
+        ptr != NULL && aic_rt_block_count(aic_rt_block_checked(ptr, "is_unique")) == 1;
+    aic_rt_count(AIC_RT_OP_CHECK_UNIQUE, ptr != NULL);
+    aic_rt_count(AIC_RT_OP_CHECK_UNIQUE_YES, is_unique);
+    return is_unique;
 }
 
 void aic_rt_panic(
@@ -2483,8 +2785,8 @@ static int aic_rt_eq_defer(AicRtEqFn run, const void* left, const void* right, i
     }
     AicRtEqWork* work = &aic_rt_equals.items[aic_rt_equals.len++];
     work->run = run;
-    memcpy(work->left, left, (size_t)size);
-    memcpy(work->right, right, (size_t)size);
+    aic_rt_copy_value(work->left, left, (size_t)size);
+    aic_rt_copy_value(work->right, right, (size_t)size);
     return 1;
 }
 
@@ -2586,6 +2888,7 @@ static void aic_rt_shared_owner_remove(AicRtSharedOwner** link) {
 }
 
 static void aic_rt_shared_owner_add(int64_t key, AicRtOwnedFn fn) {
+    aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
     aic_rt_shared_owner_lock_acquire();
     AicRtSharedOwner** link = aic_rt_shared_owner_find(key, fn);
     if (*link == NULL) {
@@ -2602,6 +2905,7 @@ static void aic_rt_shared_owner_add(int64_t key, AicRtOwnedFn fn) {
 
 /* Removes one owner. Returns 0 when it was the last one. */
 static int aic_rt_shared_owner_drop(int64_t key, AicRtOwnedFn fn) {
+    aic_rt_count(AIC_RT_OP_RELEASE_OWNER, 1);
     /* Whoever has one of several owners got it after the count went up. */
     if (atomic_load_explicit(&aic_rt_shared_owner_count, memory_order_acquire) == 0) {
         return 0;
@@ -2874,6 +3178,13 @@ static void aic_rt_walk_remember(const AicRtWalkCopy* copy) {
     aic_rt_walks.copies_len += 1;
 }
 
+/* Ends the reference of a value that got a copy of the block. It is not the last
+ * one. */
+static void aic_rt_block_leave(AicRtBlock* block) {
+    block->count -= 1;
+    aic_rt_count(AIC_RT_OP_RELEASE_LOCAL, 1);
+}
+
 typedef enum {
     AIC_RT_BLOCK_DONE,  /* nothing to do, for the contents neither */
     AIC_RT_BLOCK_KEPT,  /* the block stays, the walk goes on with its contents */
@@ -2892,8 +3203,10 @@ static AicRtBlockStep aic_rt_block_hand_over(const void* ptr, int64_t mode) {
     }
     if (mode == AIC_RT_SHARE) {
         block->count = AIC_RT_COUNT_SHARED + count;
+        aic_rt_count(AIC_RT_OP_CROSS_THREAD_MARK, 1);
         return AIC_RT_BLOCK_KEPT;
     }
+    aic_rt_count(AIC_RT_OP_CROSS_THREAD_COPY, count != 1);
     return count == 1 ? AIC_RT_BLOCK_KEPT : AIC_RT_BLOCK_COPIED;
 }
 
@@ -2904,7 +3217,7 @@ void aic_rt_string_hand_over(void* slot, int64_t mode) {
         AicRtBlock* block = aic_rt_block_of(value->ptr);
         value->ptr = aic_rt_string_clone(value->ptr, value->len);
         value->cap = value->len;
-        block->count -= 1;
+        aic_rt_block_leave(block);
     }
 }
 
@@ -2939,7 +3252,7 @@ void aic_rt_box_hand_over(void* slot, int64_t mode) {
         if (ops->share != NULL) {
             ops->share(copy, ptr);
         } else {
-            memcpy(copy, ptr, (size_t)ops->size);
+            aic_rt_copy_value(copy, ptr, (size_t)ops->size);
         }
         *value = copy;
         AicRtReleaseFn release = (AicRtReleaseFn)ops->release;
@@ -2949,7 +3262,7 @@ void aic_rt_box_hand_over(void* slot, int64_t mode) {
             ops->ordered != 0
         };
         if (ops->hand_over == NULL) {
-            aic_rt_block_of(ptr)->count -= 1;
+            aic_rt_block_leave(aic_rt_block_of(ptr));
         } else {
             aic_rt_walk_remember(&entry);
         }
@@ -4381,7 +4694,7 @@ static void aic_rt_vec_fill_buffer(
     const AicRtElemOps* ops
 ) {
     if (keep > 0 && src != NULL) {
-        memcpy(out, src, keep * elem_size);
+        aic_rt_copy_value(out, src, keep * elem_size);
         aic_rt_vec_elems_retain(ops, out, keep, elem_size);
     }
     aic_rt_block_of(out)->meta.committed = (int64_t)keep;
@@ -4398,6 +4711,7 @@ static unsigned char* aic_rt_vec_copy_buffer(
 ) {
     unsigned char* out = aic_rt_vec_alloc_buffer(cap, elem_size);
     aic_rt_vec_fill_buffer(out, src, keep, elem_size, ops);
+    aic_rt_count_copy(keep * elem_size);
     return out;
 }
 
@@ -4415,6 +4729,7 @@ static void aic_rt_vec_move_into(
     int unique = before != NULL && aic_rt_is_unique(before);
     aic_rt_vec_fill_buffer(out, value->ptr, value->len, value->elem, unique ? NULL : ops);
     if (unique) {
+        aic_rt_count_as_reallocate(cap * value->elem, 1);
         AicRtBlock* block = aic_rt_block_of(before);
         if (aic_rt_vec_committed(block) == (int64_t)(value->offset + value->len)) {
             /* The elements moved; only skipped ones are left in the old buffer. */
@@ -4423,6 +4738,9 @@ static void aic_rt_vec_move_into(
             /* There are more behind them. A zeroed slot holds nothing. */
             memset(value->ptr, 0, value->len * value->elem);
         }
+    } else if (before != NULL) {
+        aic_rt_count(AIC_RT_OP_DETACH, 1);
+        aic_rt_count_copy(value->len * value->elem);
     }
     value->ptr = out;
     value->base = out;
@@ -4500,6 +4818,8 @@ static void aic_rt_vec_extend(
         int64_t count = aic_rt_block_count(block);
         /* Another thread can read the buffer, or append to it as well. */
         int is_shared = count < AIC_RT_COUNT_STATIC;
+        aic_rt_count(AIC_RT_OP_CHECK_UNIQUE, 1);
+        aic_rt_count(AIC_RT_OP_CHECK_UNIQUE_YES, count == 1);
         if (counted && aic_rt_vec_committed(block) != end && count == 1) {
             aic_rt_vec_trim_tail(value, ops);
         }
@@ -4552,6 +4872,7 @@ static void aic_rt_vec_extend_owned(AicVecParts* value, size_t need, const AicRt
     }
     aic_rt_vec_extend(value, need, ops, 1);
     if (base != NULL && value->base != base) {
+        aic_rt_count(AIC_RT_OP_DETACH, 1);
         /* Another thread can have dropped its reference in the meantime. Then this
          * is the last one, and a `drop` method can panic before the caller has
          * written the slots. A zeroed slot holds nothing. */
@@ -4660,7 +4981,7 @@ void aic_rt_vec_hand_over(
     if (step == AIC_RT_BLOCK_COPIED) {
         AicRtBlock* block = aic_rt_block_of(value.base);
         if (value.len == 0) {
-            block->count -= 1;
+            aic_rt_block_leave(block);
             aic_rt_vec_set_empty(&vec->ptr, &vec->len, &vec->cap);
             return;
         }
@@ -4679,7 +5000,7 @@ void aic_rt_vec_hand_over(
                 ops != NULL && ops->ordered != 0
             };
             if (ops == NULL || ops->hand_over == NULL) {
-                block->count -= 1;
+                aic_rt_block_leave(block);
             } else {
                 aic_rt_walk_remember(&entry);
             }
@@ -4751,7 +5072,8 @@ void aic_rt_vec_of(
         out_cap == NULL) {
         return;
     }
-    *out_ptr = aic_rt_vec_copy_buffer(value_ptr, 1, 1, elem_n, NULL);
+    *out_ptr = aic_rt_vec_alloc_buffer(1, elem_n);
+    aic_rt_vec_fill_buffer(*out_ptr, value_ptr, 1, elem_n, NULL);
     *out_len = 1;
     *out_cap = 1;
 }
@@ -4780,7 +5102,7 @@ int64_t aic_rt_vec_get(
     if (idx >= len_n || idx > SIZE_MAX / elem_n) {
         return 0;
     }
-    memcpy(out_value, ptr + (idx * elem_n), elem_n);
+    aic_rt_copy_value(out_value, ptr + (idx * elem_n), elem_n);
     return 1;
 }
 
@@ -4808,14 +5130,14 @@ void aic_rt_vec_push_counted(
     size_t need = value.len + 1;
     if (aic_rt_vec_extend_in_place(&value, need)) {
         /* No code of the program runs here, so no panic can come. */
-        memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+        aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
         *io_len = (int64_t)need;
         return;
     }
     AIC_RT_CHANGE_VEC(value, io_ptr, io_len, io_cap);
     AIC_RT_OWN_ELEM(added, ops, value_ptr);
     aic_rt_vec_extend_owned(&value, need, ops);
-    memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+    aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
     added.ops = NULL;
 }
@@ -4835,7 +5157,7 @@ int64_t aic_rt_vec_push(
     }
     size_t need = value.len + 1;
     aic_rt_vec_extend(&value, need, NULL, 0);
-    memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+    aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
     value.len = need;
     aic_rt_vec_store(&value, io_ptr, io_len, io_cap);
     return 0;
@@ -4913,7 +5235,7 @@ int64_t aic_rt_vec_set(
     aic_rt_vec_elem_hold(ops, value_ptr);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     if (ops == NULL) {
-        memcpy(slot, value_ptr, value.elem);
+        aic_rt_copy_value(slot, value_ptr, value.elem);
     } else {
         aic_rt_swap(slot, unused.slot, value.elem);
     }
@@ -4943,7 +5265,7 @@ void aic_rt_vec_insert(
     size_t need = value.len + 1;
     if (idx == value.len) {
         aic_rt_vec_extend_owned(&value, need, ops);
-        memcpy(value.ptr + (value.len * value.elem), value_ptr, value.elem);
+        aic_rt_copy_value(value.ptr + (value.len * value.elem), value_ptr, value.elem);
         value.len = need;
         added.ops = NULL;
         return;
@@ -4952,7 +5274,7 @@ void aic_rt_vec_insert(
     aic_rt_vec_take(&value, min_cap, ops);
     unsigned char* slot = value.ptr + (idx * value.elem);
     memmove(slot + value.elem, slot, (value.len - idx) * value.elem);
-    memcpy(slot, value_ptr, value.elem);
+    aic_rt_copy_value(slot, value_ptr, value.elem);
     value.len = need;
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + need);
     added.ops = NULL;
@@ -5059,7 +5381,7 @@ int64_t aic_rt_vec_take_at(
     AIC_RT_OWN_ELEM(taken, ops, out_value);
     int unique = aic_rt_vec_start_removal(&value, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
-    memcpy(out_value, slot, value.elem);
+    aic_rt_copy_value(out_value, slot, value.elem);
     if (unique) {
         /* A zeroed slot holds nothing. */
         memset(slot, 0, value.elem);
@@ -5100,8 +5422,8 @@ int64_t aic_rt_vec_swap_remove(
     aic_rt_vec_take(&value, value.cap, ops);
     unsigned char* slot = value.ptr + ((size_t)index * value.elem);
     value.len -= 1;
-    memcpy(out_value, slot, value.elem);
-    memcpy(slot, value.ptr + (value.len * value.elem), value.elem);
+    aic_rt_copy_value(out_value, slot, value.elem);
+    aic_rt_copy_value(slot, value.ptr + (value.len * value.elem), value.elem);
     aic_rt_block_of(value.base)->meta.committed = (int64_t)(value.offset + value.len);
     aic_rt_vec_end_removal(&value, ops);
     taken.ops = NULL;
@@ -5284,6 +5606,7 @@ void aic_rt_vec_append(
             /* The elements move; a zeroed slot holds nothing. */
             memset((unsigned char*)(uintptr_t)other_ptr, 0, other_len_n * value.elem);
         } else {
+            aic_rt_count_copy(other_len_n * value.elem);
             aic_rt_vec_elems_retain(ops, tail, other_len_n, value.elem);
         }
         value.len = need;

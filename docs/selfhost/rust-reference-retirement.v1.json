@@ -345,6 +345,7 @@
         "src/conformance.rs",
         "src/context_query.rs",
         "src/context_query/pages.rs",
+        "src/count_memory.rs",
         "src/coverage.rs",
         "src/daemon.rs",
         "src/diag_fixes.rs",

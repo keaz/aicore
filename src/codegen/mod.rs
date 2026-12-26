@@ -20,6 +20,7 @@ use crate::projection;
 use crate::telemetry;
 
 mod runtime;
+pub use self::memory_counts::{code_fingerprint, count_memory};
 use self::runtime::runtime_c_source;
 
 pub(crate) mod divisor_facts;
@@ -73,6 +74,7 @@ mod generator_string_math;
 mod generator_tail_call;
 mod generator_text;
 mod generator_traits;
+mod memory_counts;
 mod panic_place;
 mod reach;
 mod unwind;
@@ -2439,9 +2441,39 @@ pub struct RuntimeInstrumentationOptions {
     pub check_leaks: bool,
     pub asan: bool,
     pub tsan: bool,
+    /// For code that [`count_memory`] changed.
+    pub count_memory: bool,
 }
 
 impl RuntimeInstrumentationOptions {
+    /// What the environment asks for. The gates build programs with these checks.
+    pub fn from_env() -> Self {
+        Self {
+            check_leaks: env_flag_enabled("AIC_CHECK_LEAKS"),
+            asan: env_flag_enabled("AIC_ASAN"),
+            tsan: env_flag_enabled("AIC_TSAN"),
+            count_memory: false,
+        }
+    }
+
+    /// Why a build cannot count memory operations, if that is so.
+    pub fn problem_of_counting(
+        self,
+        target_triple: Option<&str>,
+        artifact: ArtifactKind,
+    ) -> Option<&'static str> {
+        if !self.count_memory {
+            None
+        } else if self.check_leaks || self.asan || self.tsan {
+            Some("--count-memory cannot run together with another check of memory or threads")
+        } else if artifact == ArtifactKind::Obj {
+            Some("--count-memory needs the runtime, which an object file does not have")
+        } else if target_is_wasm(target_triple) || target_is_windows(target_triple) {
+            Some("--count-memory is not supported for this target")
+        } else {
+            None
+        }
+    }
     /// The attribute that makes LLVM instrument a function. Clang sets it for
     /// C code only.
     fn sanitizer_attribute(self) -> Option<&'static str> {
@@ -2572,7 +2604,7 @@ pub fn compile_with_clang_artifact_with_options(
         work_dir,
         artifact,
         options,
-        runtime_instrumentation_from_env(),
+        RuntimeInstrumentationOptions::from_env(),
     )
 }
 
@@ -2603,6 +2635,10 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     if runtime.asan && runtime.tsan {
         anyhow::bail!("AddressSanitizer and ThreadSanitizer cannot run together");
     }
+    let target_triple = options.target_triple.as_deref();
+    if let Some(problem) = runtime.problem_of_counting(target_triple, artifact) {
+        anyhow::bail!(problem);
+    }
     let started = Instant::now();
     let clang_bin = resolve_clang_binary()?;
     let toolchain = probe_toolchain(&clang_bin)?;
@@ -2619,7 +2655,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     let runtime_flags = runtime_compile_flags(runtime, can_unwind);
     let deterministic_path_flags = deterministic_source_path_flags(work_dir);
     let mut llvm_to_compile = llvm_ir.to_string();
-    if wasm_target || runtime.check_leaks || runtime.asan {
+    if wasm_target || runtime.check_leaks || runtime.asan || runtime.count_memory {
         llvm_to_compile = generator_memory::count_in_runtime(&llvm_to_compile);
     }
     if let Some(attribute) = runtime.sanitizer_attribute() {
@@ -2840,6 +2876,7 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
             ("check_leaks".to_string(), json!(runtime.check_leaks)),
             ("asan".to_string(), json!(runtime.asan)),
             ("tsan".to_string(), json!(runtime.tsan)),
+            ("count_memory".to_string(), json!(runtime.count_memory)),
         ]);
         if let Some(triple) = &options.target_triple {
             attrs.insert("target_triple".to_string(), json!(triple));
@@ -2848,14 +2885,6 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     });
 
     Ok(output_path.to_path_buf())
-}
-
-fn runtime_instrumentation_from_env() -> RuntimeInstrumentationOptions {
-    RuntimeInstrumentationOptions {
-        check_leaks: env_flag_enabled("AIC_CHECK_LEAKS"),
-        asan: env_flag_enabled("AIC_ASAN"),
-        tsan: env_flag_enabled("AIC_TSAN"),
-    }
 }
 
 fn env_flag_enabled(name: &str) -> bool {
@@ -2883,6 +2912,9 @@ fn runtime_compile_flags(
     }
     if runtime.check_leaks {
         flags.push("-DAIC_RT_CHECK_LEAKS=1");
+    }
+    if runtime.count_memory {
+        flags.push("-DAIC_RT_COUNT_MEMORY=1");
     }
     if runtime.asan {
         flags.push("-fsanitize=address");

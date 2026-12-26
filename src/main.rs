@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitStatus, Stdio};
 use std::time::Instant;
 
+mod count_memory;
 mod coverage;
 mod profile;
 
@@ -409,6 +410,9 @@ enum Command {
         verify_hash: Option<String>,
         #[arg(long)]
         manifest: Option<PathBuf>,
+        /// Build a program that counts its memory operations and writes a report when it ends
+        #[arg(long)]
+        count_memory: bool,
         /// Only for the maintainers of AICore: the compiler that builds the source of the self-host demonstrator. Every program needs `reference`, which is the default
         #[arg(long, value_enum)]
         compiler_mode: Option<BuildCompilerModeArg>,
@@ -548,6 +552,12 @@ struct RunArgs {
     profile: bool,
     #[arg(long, default_value = "profile.json", requires = "profile")]
     profile_output: PathBuf,
+    /// Count the memory operations of the program: allocations, copies, references.
+    #[arg(long, conflicts_with_all = ["check_leaks", "asan", "tsan"])]
+    count_memory: bool,
+    /// The file for the report of `--count-memory`
+    #[arg(long, value_name = "FILE", default_value = count_memory::DEFAULT_OUTPUT, requires = "count_memory")]
+    count_memory_output: PathBuf,
     #[arg(long)]
     check_leaks: bool,
     #[arg(long)]
@@ -2412,9 +2422,11 @@ fn run_cli() -> anyhow::Result<i32> {
             offline,
             verify_hash,
             manifest,
+            count_memory,
             compiler_mode,
         } => {
             let allow_controlled_default = !all_functions
+                && !count_memory
                 && build_request_supports_controlled_selfhost_default(
                     &input,
                     artifact,
@@ -2437,6 +2449,10 @@ fn run_cli() -> anyhow::Result<i32> {
             if build_mode_uses_selfhost(effective_compiler_mode) {
                 if all_functions {
                     eprintln!("self-host compiler build mode does not support --all-functions");
+                    return Ok(EXIT_USAGE_ERROR);
+                }
+                if count_memory {
+                    eprintln!("--count-memory needs --compiler-mode reference");
                     return Ok(EXIT_USAGE_ERROR);
                 }
                 return run_selfhost_build(
@@ -2471,6 +2487,16 @@ fn run_cli() -> anyhow::Result<i32> {
 
             if wasm_target && artifact != BuildArtifact::Exe {
                 eprintln!("--target wasm32 currently supports --artifact exe only");
+                return Ok(EXIT_USAGE_ERROR);
+            }
+            let runtime = RuntimeInstrumentationOptions {
+                count_memory,
+                ..RuntimeInstrumentationOptions::from_env()
+            };
+            if let Some(problem) =
+                runtime.problem_of_counting(target_triple.as_deref(), artifact.to_codegen())
+            {
+                eprintln!("{problem}");
                 return Ok(EXIT_USAGE_ERROR);
             }
 
@@ -2518,6 +2544,10 @@ fn run_cli() -> anyhow::Result<i32> {
                         }
                         if static_link {
                             eprintln!("--static-link is not supported for workspace builds");
+                            return Ok(EXIT_USAGE_ERROR);
+                        }
+                        if count_memory {
+                            eprintln!("--count-memory is not supported for workspace builds");
                             return Ok(EXIT_USAGE_ERROR);
                         }
 
@@ -2647,8 +2677,21 @@ fn run_cli() -> anyhow::Result<i32> {
                                 default_build_output_name(&input, artifact, target)
                             });
                             let work = WorkDir::new("build")?;
-                            compile_with_clang_artifact_with_options(
-                                &llvm.llvm_ir,
+                            let counted = count_memory.then_some(count_memory::CountedBuild {
+                                front: &front,
+                                input: &input,
+                                artifact: artifact.to_codegen(),
+                                target: &target_label,
+                                opt_level: effective_opt_level,
+                                count_every_copy: false,
+                                default_output: Some(count_memory::DEFAULT_OUTPUT),
+                            });
+                            let llvm_ir = match &counted {
+                                Some(build) => build.instrument(&llvm.llvm_ir)?,
+                                None => llvm.llvm_ir,
+                            };
+                            compile_with_clang_artifact_with_options_and_runtime(
+                                &llvm_ir,
                                 &out,
                                 work.path(),
                                 artifact.to_codegen(),
@@ -2659,6 +2702,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                     static_link,
                                     link,
                                 },
+                                runtime,
                             )?;
                             if let Some(message) = process_built_artifact(
                                 &input,
@@ -2708,8 +2752,21 @@ fn run_cli() -> anyhow::Result<i32> {
                     let out = output
                         .unwrap_or_else(|| default_build_output_name(&input, artifact, target));
                     let work = WorkDir::new("build")?;
-                    compile_with_clang_artifact_with_options(
-                        &llvm.llvm_ir,
+                    let counted = count_memory.then_some(count_memory::CountedBuild {
+                        front: &front,
+                        input: &input,
+                        artifact: artifact.to_codegen(),
+                        target: &target_label,
+                        opt_level: effective_opt_level,
+                        count_every_copy: false,
+                        default_output: Some(count_memory::DEFAULT_OUTPUT),
+                    });
+                    let llvm_ir = match &counted {
+                        Some(build) => build.instrument(&llvm.llvm_ir)?,
+                        None => llvm.llvm_ir,
+                    };
+                    compile_with_clang_artifact_with_options_and_runtime(
+                        &llvm_ir,
                         &out,
                         work.path(),
                         artifact.to_codegen(),
@@ -2720,6 +2777,7 @@ fn run_cli() -> anyhow::Result<i32> {
                             static_link,
                             link,
                         },
+                        runtime,
                     )?;
                     if let Some(message) = process_built_artifact(
                         &input,
@@ -3392,6 +3450,7 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
         (options.asan, "--asan"),
         (options.tsan, "--tsan"),
         (options.count_every_copy, "--count-every-copy"),
+        (options.count_memory, "--count-memory"),
     ];
     for (is_set, flag) in not_with_profile {
         if options.profile && is_set {
@@ -3413,9 +3472,12 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
 
     let runtime = RuntimeInstrumentationOptions {
         check_leaks: options.check_leaks,
-        asan: options.asan || (!options.tsan && env_flag_enabled("AIC_RUN_ASAN")),
+        asan: options.asan
+            || (!options.tsan && !options.count_memory && env_flag_enabled("AIC_RUN_ASAN")),
         tsan: options.tsan,
+        count_memory: options.count_memory,
     };
+    let counts = std::path::absolute(&options.count_memory_output)?;
     let work = WorkDir::new("run")?;
     let out = work.path().join("aicore_run_bin");
     let build_code = build_file(options, &policy, opt_level, &out, &work, runtime)?;
@@ -3424,7 +3486,16 @@ fn run_program(options: &RunArgs) -> anyhow::Result<RunEnd> {
     }
     let trace_id = telemetry::current_trace_id();
     let execute_started = Instant::now();
-    let status = run_with_policy(&out, &options.args, &policy, Some(&trace_id))?;
+    let variables: &[(&str, &Path)] = match options.count_memory {
+        true => &[(count_memory::OUTPUT_VARIABLE, &counts)],
+        false => &[],
+    };
+    let status = run_with_policy(&out, &options.args, &policy, Some(&trace_id), variables)?;
+    if options.count_memory {
+        if let Some(problem) = count_memory::problem_of_report(&counts) {
+            eprintln!("aic run: {problem}");
+        }
+    }
     let attrs = BTreeMap::from([
         (
             "input".to_string(),
@@ -5036,8 +5107,25 @@ fn build_file(
         }
     };
 
+    let mut llvm_ir = llvm.llvm_ir;
+    if runtime.count_memory {
+        let host_target = host_build_target().map_or_else(
+            || host_target_label().to_string(),
+            |target| target.canonical_label().to_string(),
+        );
+        let build = count_memory::CountedBuild {
+            front: &front,
+            input,
+            artifact: ArtifactKind::Exe,
+            target: &host_target,
+            opt_level,
+            count_every_copy: options.count_every_copy,
+            default_output: None,
+        };
+        llvm_ir = build.instrument(&llvm_ir)?;
+    }
     compile_with_clang_artifact_with_options_and_runtime(
-        &llvm.llvm_ir,
+        &llvm_ir,
         output,
         work.path(),
         ArtifactKind::Exe,

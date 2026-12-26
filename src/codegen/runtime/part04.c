@@ -251,6 +251,7 @@ int64_t aic_rt_conc_arc_clone(int64_t handle, int64_t* out_handle) {
         return 1;
     }
     slot->ref_count += 1;
+    aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
     aic_rt_slot_unlock(slot);
     if (out_handle != NULL) {
         *out_handle = handle;
@@ -2591,6 +2592,7 @@ static void aic_rt_net_async_abandon(AicNetAsyncOp* op, int64_t op_handle) {
 static void aic_rt_net_async_op_retain(int64_t op_handle) {
     AIC_RT_USE_NET_OP(op, op_handle);
     if (op != NULL) {
+        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&op->owned_slot.owners, 1, memory_order_relaxed);
     }
 }
@@ -5128,6 +5130,7 @@ void aic_rt_async_op_retain(int64_t id) {
     }
     AIC_RT_USE_TLS_OP(op, id);
     if (op != NULL) {
+        aic_rt_count(AIC_RT_OP_RETAIN_OWNER, 1);
         (void)atomic_fetch_add_explicit(&op->owned_slot.owners, 1, memory_order_relaxed);
     }
 }

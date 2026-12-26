@@ -609,7 +609,7 @@ fn runtime_compile_flags_include_asan_and_leak_switches() {
     let options = RuntimeInstrumentationOptions {
         check_leaks: true,
         asan: true,
-        tsan: false,
+        ..RuntimeInstrumentationOptions::default()
     };
     let flags = runtime_compile_flags(options, true);
     assert!(flags.contains(&"-DAIC_RT_CHECK_LEAKS=1"));
@@ -620,9 +620,8 @@ fn runtime_compile_flags_include_asan_and_leak_switches() {
 #[test]
 fn runtime_compile_flags_include_the_thread_sanitizer() {
     let options = RuntimeInstrumentationOptions {
-        check_leaks: false,
-        asan: false,
         tsan: true,
+        ..RuntimeInstrumentationOptions::default()
     };
     let flags = runtime_compile_flags(options, false);
     assert_eq!(flags, ["-fsanitize=thread", "-fno-omit-frame-pointer"]);

@@ -1,0 +1,183 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/memory-counts.schema.json",
+  "title": "AICore memory counts",
+  "description": "The report of `aic run --count-memory` and of a program from `aic build --count-memory`. See docs/reference/memory-counts.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schema_version",
+    "build",
+    "complete",
+    "incomplete_reasons",
+    "overflowed",
+    "counts",
+    "counts_while_unwinding"
+  ],
+  "properties": {
+    "kind": { "const": "aicore_memory_counts" },
+    "schema_version": { "const": "1.0" },
+    "build": { "$ref": "#/definitions/build" },
+    "complete": {
+      "description": "Whether the counts have every operation of the run, each with its exact number.",
+      "type": "boolean"
+    },
+    "incomplete_reasons": {
+      "description": "`interrupted`: the program did not get to its end, and there are no counts. `threads_running`: other threads still ran at the end. `overflow`: a number was too large.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["interrupted", "threads_running", "overflow"] }
+    },
+    "overflowed": {
+      "description": "The numbers that were too large, for example `counts.copy.bytes`. The report has 9223372036854775807 there.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^counts(_while_unwinding)?\\.[a-z_]+\\.[a-z]+$"
+      }
+    },
+    "counts": {
+      "description": "The operations of the run without those in `counts_while_unwinding`.",
+      "$ref": "#/definitions/counts_or_null"
+    },
+    "counts_while_unwinding": {
+      "description": "The operations while a panic leaves functions, with the `drop` methods that it runs.",
+      "$ref": "#/definitions/counts_or_null"
+    }
+  },
+  "if": { "properties": { "incomplete_reasons": { "contains": { "const": "interrupted" } } } },
+  "then": { "properties": { "counts": { "type": "null" }, "counts_while_unwinding": { "type": "null" } } },
+  "else": { "properties": { "counts": { "type": "object" }, "counts_while_unwinding": { "type": "object" } } },
+  "definitions": {
+    "number": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "build": {
+      "description": "What was built. It has no text and no value of the program.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "input_fingerprint",
+        "code_fingerprint",
+        "compiler_version",
+        "revision",
+        "target",
+        "profile",
+        "opt_level",
+        "count_every_copy"
+      ],
+      "properties": {
+        "input": { "type": "string" },
+        "input_fingerprint": {
+          "description": "Of the source of the program, its packages and `std`. It does not depend on the folder.",
+          "$ref": "#/definitions/sha256"
+        },
+        "code_fingerprint": {
+          "description": "Of the code that the compiler wrote and of the runtime. It changes with the compiler too.",
+          "$ref": "#/definitions/sha256"
+        },
+        "compiler_version": { "type": "string" },
+        "revision": {
+          "description": "The commit that is checked out in the project, or null without git. The files can have changes that are not in it.",
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40,64}$"
+        },
+        "target": { "type": "string" },
+        "profile": { "enum": ["program", "library"] },
+        "opt_level": { "enum": ["O0", "O1", "O2", "O3"] },
+        "count_every_copy": { "type": "boolean" }
+      }
+    },
+    "counts_or_null": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/counts" }] },
+    "requests": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "bytes"],
+      "properties": {
+        "count": { "$ref": "#/definitions/number" },
+        "bytes": { "$ref": "#/definitions/number" }
+      }
+    },
+    "count": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count"],
+      "properties": { "count": { "$ref": "#/definitions/number" } }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allocate",
+        "reallocate",
+        "copy",
+        "detach",
+        "retain",
+        "release",
+        "free",
+        "check_unique",
+        "cross_thread",
+        "bookkeeping",
+        "static_data"
+      ],
+      "properties": {
+        "allocate": { "$ref": "#/definitions/requests" },
+        "reallocate": { "$ref": "#/definitions/requests" },
+        "copy": { "$ref": "#/definitions/requests" },
+        "detach": { "$ref": "#/definitions/count" },
+        "retain": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["local", "atomic", "owner"],
+          "properties": {
+            "local": { "$ref": "#/definitions/number" },
+            "atomic": { "$ref": "#/definitions/number" },
+            "owner": { "$ref": "#/definitions/number" }
+          }
+        },
+        "release": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["local", "atomic", "owner", "last"],
+          "properties": {
+            "local": { "$ref": "#/definitions/number" },
+            "atomic": { "$ref": "#/definitions/number" },
+            "owner": { "$ref": "#/definitions/number" },
+            "last": { "$ref": "#/definitions/number" }
+          }
+        },
+        "free": { "$ref": "#/definitions/count" },
+        "check_unique": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "unique"],
+          "properties": {
+            "count": { "$ref": "#/definitions/number" },
+            "unique": { "$ref": "#/definitions/number" }
+          }
+        },
+        "cross_thread": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["marked", "copied"],
+          "properties": {
+            "marked": { "$ref": "#/definitions/number" },
+            "copied": { "$ref": "#/definitions/number" }
+          }
+        },
+        "bookkeeping": { "$ref": "#/definitions/requests" },
+        "static_data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["retain", "release"],
+          "properties": {
+            "retain": { "$ref": "#/definitions/number" },
+            "release": { "$ref": "#/definitions/number" }
+          }
+        }
+      }
+    }
+  }
+}

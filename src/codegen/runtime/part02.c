@@ -2176,7 +2176,7 @@ static AIC_RT_INLINE void aic_rt_map_copy(void* out, const void* in, int64_t siz
     } else if (size == (int64_t)sizeof(AicString)) {
         memcpy(out, in, sizeof(AicString));
     } else {
-        memcpy(out, in, (size_t)size);
+        aic_rt_copy_value(out, in, (size_t)size);
     }
 }
 
@@ -2344,13 +2344,15 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
         memset(next.index, 0, index_len * sizeof(uint32_t));
     }
     if (slot->len == slot->used && slot->len > 0) {
-        memcpy(storage, slot->entries, slot->len * entry_size);
-        memcpy(next.hashes, slot->hashes, slot->len * sizeof(uint64_t));
+        aic_rt_copy_value(storage, slot->entries, slot->len * entry_size);
+        aic_rt_copy_value(next.hashes, slot->hashes, slot->len * sizeof(uint64_t));
         next.used = slot->len;
     } else {
         for (size_t i = 0; i < slot->used; ++i) {
             if (slot->hashes[i] != 0) {
-                memcpy(storage + next.used * entry_size, aic_rt_map_key_at(slot, i), entry_size);
+                aic_rt_copy_value(
+                    storage + next.used * entry_size, aic_rt_map_key_at(slot, i), entry_size
+                );
                 next.hashes[next.used] = slot->hashes[i];
                 next.used += 1;
             }
@@ -2360,6 +2362,9 @@ static AIC_RT_NOINLINE void aic_rt_map_rebuild(AicMapSlot* slot) {
         for (size_t i = 0; i < next.used; ++i) {
             aic_rt_map_index_add(&next, i);
         }
+    }
+    if (slot->entries != NULL) {
+        aic_rt_count_as_reallocate(index_at + index_len * sizeof(uint32_t), 0);
     }
     free(slot->entries);
     slot->entries = next.entries;
@@ -2656,7 +2661,7 @@ static int aic_rt_map_take(
         return 0;
     }
     size_t i = (size_t)found;
-    memcpy(out_entry, aic_rt_map_key_at(slot, i), (size_t)type->entry_size);
+    aic_rt_copy_value(out_entry, aic_rt_map_key_at(slot, i), (size_t)type->entry_size);
     if (slot->index != NULL) {
         aic_rt_map_index_remove(slot, i);
     }
@@ -2756,7 +2761,7 @@ static uint32_t* aic_rt_map_sorted_order(const AicMapSlot* slot) {
         from = sorted;
     }
     if (from != order) {
-        memcpy(order, from, len * sizeof(uint32_t));
+        aic_rt_copy_value(order, from, len * sizeof(uint32_t));
     }
     unfinished = NULL;
     return order;

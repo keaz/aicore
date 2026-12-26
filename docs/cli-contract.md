@@ -32,6 +32,10 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/query-response.schema.json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
 
+Published schema of the report of `aic run --count-memory`:
+
+- `docs/agent-tooling/schemas/memory-counts.schema.json`
+
 Published patch authoring schema:
 
 - `docs/agent-tooling/schemas/patch-request.schema.json`
@@ -259,6 +263,8 @@ Stable `run` flags include:
 - `--check-leaks` (tracks every heap block; exits non-zero on leaks, double release and use after free)
 - `--asan` (compile/run with AddressSanitizer: the generated code and the runtime)
 - `--tsan` (compile/run with ThreadSanitizer, which reports data races; not together with `--asan`)
+- `--count-memory` (counts allocations, copies and references, and writes a [report](reference/memory-counts.md) to a file; not together with `--check-leaks`, the sanitizers and `--profile`)
+- `--count-memory-output <FILE>` (the file for that report; the default is `memory-counts.json`)
 
 - `--release` and `--opt-level <LEVEL>` or `-O<LEVEL>`, as in `aic build`; also with `--profile`
 - `--propagate-exit-code` (end with the [exit code of the program](#exit-codes))
@@ -278,6 +284,7 @@ Environment toggles:
 
 - `AIC_LEAK_TRACE=1` lists the live blocks and `AIC_LEAK_STATS=1` prints allocation count and peak heap use, for `run --check-leaks`.
 - `AIC_RUN_ASAN=1` enables the same ASan path as `--asan`.
+- `AIC_COUNT_MEMORY_OUTPUT=<FILE>` is the file for the report of a program from `aic build --count-memory`. `aic run` sets it itself.
 - `AIC_ASAN=1` enables ASan for direct `aic build`/codegen compile paths, and `AIC_TSAN=1` enables ThreadSanitizer there.
 - `AIC_TEST_KEEP_HARNESS=1` keeps the folders of `#[test]` functions, one for each file with tests, with the generated program `test_case.aic`. They are in `.aic-cache/harness/aicore-attr-test/` of the package, or in `harness/aicore-attr-test/` of the temporary folder.
 
@@ -298,6 +305,7 @@ Stable `build` flags include:
 - `-O<LEVEL>` shorthand (for example `-O2`)
 - `--verify-hash <sha256>`
 - `--manifest <path>` (writes a [manifest of the build](#files-that-aic-build-and-aic-test-write); without it there is none)
+- `--count-memory` (the program [counts its memory operations](reference/memory-counts.md) and writes a report when it runs; for `exe` and `lib` of one program, not for a workspace, `wasm32` or Windows)
 
 `aic build` prints the warnings of the program to the standard error, and `built <path>` to the standard output. `aic run` prints no warnings, because the standard error belongs to the program: use `aic check` for them.
 
