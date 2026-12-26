@@ -304,9 +304,9 @@ const FOLLOWED: &[&str] = &[
     "share",
 ];
 
-/// The parts for Windows and for `--check-leaks` are left out. The checks for
-/// leaks do the same operations at the same places.
-const LEFT_OUT: &[&str] = &["_WIN32", "AIC_RT_CHECK_LEAKS"];
+/// The parts for Windows, for `--check-leaks` and for `--count-memory` are left out.
+/// The checks and the counters do the same operations at the same places.
+const LEFT_OUT: &[&str] = &["_WIN32", "AIC_RT_CHECK_LEAKS", "AIC_RT_COUNT_MEMORY"];
 
 /// What a function does itself and its calls do not tell.
 const OWN: &[(&str, &[Operation])] = &[
@@ -327,17 +327,16 @@ const OWN: &[(&str, &[Operation])] = &[
     ("aic_rt_vec_hand_over", &[Operation::Release]),
 ];
 
-/// The functions that write the count of a block: those above, a new block, and
-/// the steps of a release that `aic_rt_block_drop_reference` starts.
+/// The functions that write the count of a block: those above, a new block, the steps
+/// of a release that `aic_rt_block_drop_reference` starts, and the end of a reference
+/// when a walk gave the value a copy (see `OWN`).
 const COUNT_WRITERS: &[&str] = &[
     "aic_rt_block_try_alloc",
     "aic_rt_block_calloc",
     "aic_rt_block_count_down",
     "aic_rt_retain",
     "aic_rt_block_hand_over",
-    "aic_rt_string_hand_over",
-    "aic_rt_box_hand_over",
-    "aic_rt_vec_hand_over",
+    "aic_rt_block_leave",
 ];
 
 /// The numbers that threads change together and that do not count owners.
@@ -353,6 +352,10 @@ const OTHER_NUMBERS: &[&str] = &[
     "&slot->value",
     "&kept->len",
 ];
+
+/// They copy what their arguments say, see `copies_a_payload`. The second one is a copy
+/// that `--count-memory` does not count.
+const COPIES: &[&str] = &["memcpy", "aic_rt_copy_value"];
 
 /// Functions that move what they copy. The element comes from the stack.
 const MOVES_ONLY: &[&str] = &["aic_rt_vec_of"];
@@ -756,7 +759,7 @@ fn scan_body(
         }
         if is_call && is_field {
             call_pointer(name, function);
-        } else if is_call && name == "memcpy" {
+        } else if is_call && COPIES.contains(&name) {
             let close = matching_parenthesis(text, end).unwrap_or(text.len());
             if copies_a_payload(&text[end + 1..close]) {
                 function.costs.add(Operation::Copy, always);
