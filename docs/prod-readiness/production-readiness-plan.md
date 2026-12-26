@@ -1,6 +1,6 @@
 # What Is Missing Before AICore Is Production Ready: Study And Plan
 
-Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 8 and 9 and approved the proposed issues 1 to 6 for the first release. These are #557 to #562 now. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
+Status: proposal of 2026-12-26. The user has made the decisions 1, 3, 4, 8 and 9 and approved the proposed issues 1 to 6 for the first release. These are #557 to #562 now. The proposed issues 7 to 17 for version 1.0 are #564 to #574. They start after the first release. The rest is a proposal, and no issue exists for it yet. The programs ran with a compiler of 2026-12-25. Numbers such as `#476` are issues of this repository.
 
 Each statement comes from a program that I ran or a measurement, unless it has the mark *(read)*. That mark means: I saw it in a file or in the CI results, and did not run it. The mark *(estimate)* means: I calculated it from other numbers.
 
@@ -30,7 +30,7 @@ The recommended order:
 | Step | What | Issues below |
 |---|---|---|
 | Before the first release | Packages from git, processes without a shell, the last library parts out of the core, license and support documents, a release that users can verify, only the functions that a program needs | 1 to 6 (#557 to #562) |
-| Before version 1.0 | Speed of collections, build time, stack traces and debugger, small gaps of the language and `std`, documentation of `std`, a policy for language versions | 7 to 17 |
+| Before version 1.0 | Speed of collections, build time, stack traces and debugger, small gaps of the language and `std`, documentation of `std`, a policy for language versions | 7 to 17 (#564 to #574) |
 | After version 1.0 | The self-host compiler, WebAssembly in the browser, a registry on the network | 18 to 24 |
 
 Work that is already tracked stays where it is: the open issues for the first release (among them #553 to #562), green CI (#429), the first release (#476), the editor extension (#217), and the seven nightly runs for memory. The defects that this study found are in the defect list of the project, and other work fixes them. This report names them with "defect", and the list of issues does not repeat them.
@@ -389,77 +389,77 @@ The user approved these six on 2026-12-26. The GitHub issues have the full text,
 
 ### Before version 1.0
 
-#### 7. `[SPEED-T2]` A speed test that compares with the last version
+#### 7. `[SPEED-T2]` A speed test that compares with the last version (#564)
 
 - **Problem:** No test shows when a change makes programs slower.
 - **Scope:** The programs of part 3 in `benchmarks/`, with processor time or counted instructions, build time and size of the program. One command, and a report in the nightly run.
 - **Acceptance criteria:** Two runs of the same compiler differ by less than 5 %. A change that makes one program 20 % slower turns the nightly run red. The Rust programs are there for comparison.
 - **Priority:** high, as the first of the speed issues. **Size:** S to M. **Depends on:** nothing.
 
-#### 8. `[SPEED-T3]` Inline access to `Vec`, `Bytes` and `String`
+#### 8. `[SPEED-T3]` Inline access to `Vec`, `Bytes` and `String` (#565)
 
 - **Problem:** Rank 2 of part 3.
 - **Scope:** Reading, writing, `len` and the fast path of `push`, in the LLVM text. The slow paths (grow, copy, panic) stay in C.
 - **Acceptance criteria:** The enum program is at most 1.5 times slower than Rust, and the sieve at most 2 times. The memory gates pass. Each risk of [the table](#what-the-two-best-changes-can-break) has a test. The message and the position of an index error are unchanged.
 - **Priority:** high. **Size:** M. **Depends on:** 7. Useful before the measurement of #554.
 
-#### 9. `[SPEED-T4]` A prepared runtime, and optimization across the runtime
+#### 9. `[SPEED-T4]` A prepared runtime, and optimization across the runtime (#566)
 
 - **Problem:** Rank 3 of part 3.
 - **Scope:** `aic` ships the compiled runtime for debug and release, or keeps it in a cache. `--release` uses link-time optimization where the linker has it.
 - **Acceptance criteria:** A release build of a small program needs less than 1 s of processor time. The strings and enum programs reach the values of the column with `-flto`. A changed `clang` or runtime never uses an old file. Builds stay reproducible.
 - **Priority:** medium. **Size:** M. **Depends on:** 6, 7, decision 5.
 
-#### 10. `[DEBUG-T1]` Files and lines in stack traces, and variables in the debugger
+#### 10. `[DEBUG-T1]` Files and lines in stack traces, and variables in the debugger (#567)
 
 - **Problem:** A stack trace has names only, and lldb shows no variables. The lost frames, the missing file name in a panic and the missing line of a failed `assert` are defects that the sessions fix already.
 - **Scope:** Debug information for parameters, locals, structs, enums, `String` and `Vec`. A stack trace with file and line, on macOS and Linux.
 - **Acceptance criteria:** A test in lldb and gdb prints an `Int`, a `String`, a struct and an enum. The trace of a panic in the third function shows three lines of source.
 - **Priority:** high. **Size:** L. **Depends on:** the correction of the lost frames.
 
-#### 11. `[SPEED-T5]` An enum is as large as its largest variant
+#### 11. `[SPEED-T5]` An enum is as large as its largest variant (#568)
 
 - **Problem:** Rank 4 of part 3.
 - **Scope:** One area for the data of all variants. A small number for the variant, and no number where a pointer can show it (`Option[Box[T]]`).
 - **Acceptance criteria:** An enum with 7 variants has the size of the largest one plus at most 8 bytes. The limit of the code size test from #540 falls below 5,000 bytes on both processors. The memory gates pass.
 - **Priority:** medium. **Size:** L. **Depends on:** 7.
 
-#### 12. `[LANG-T1]` A constant as a pattern
+#### 12. `[LANG-T7]` A constant as a pattern (#569)
 
 - **Problem:** `match n { NOT_FOUND => .. }` is `E1245`. Programs repeat the number, and two places can become different.
 - **Scope:** A `const` of an integer, `Bool`, `Char` or `String` type as a pattern, also in ranges. A name that is not a constant stays a new variable. The compiler warns when a new variable looks like a constant that is not known.
 - **Acceptance criteria:** Missing and double cases are found with constants too. A constant with a wrong type is one error. `docs/reference` and the grammar have the rule.
 - **Priority:** medium. **Size:** S. **Depends on:** nothing.
 
-#### 13. `[STD-T2]` JSON errors name the field, and a field can have another name
+#### 13. `[STD-T6]` JSON errors name the field, and a field can have another name (#570)
 
 - **Problem:** The error is `MissingField` or `InvalidType`, without the place. A program cannot tell its user what is wrong. Names such as `userId` need a field with that name.
 - **Scope:** A path such as `notes[2].title` in the error. One attribute for the name of a field, which `Serialize` and `Deserialize` read.
 - **Acceptance criteria:** Tests for a missing field, a wrong type and a wrong number, each inside of a list and a struct. A renamed field works in both directions, and two equal names are an error.
 - **Priority:** medium. **Size:** M. **Depends on:** nothing.
 
-#### 14. `[SPEED-T6]` Faster sort, JSON and strings
+#### 14. `[SPEED-T6]` Faster sort, JSON and strings (#571)
 
 - **Problem:** Ranks 5 and 6 of part 3.
 - **Scope:** Measure again after 8 and 9. Then sort in place, read JSON without a new value for each token, and format numbers without 128 bits.
 - **Acceptance criteria:** Sort at most 3 times slower than Rust, JSON and strings at most 2 times. Equal elements keep their order.
 - **Priority:** medium. **Size:** M. **Depends on:** 7, 8, 9.
 
-#### 15. `[DOC-T1]` Real documentation for `std`, and two functions for editors
+#### 15. `[DOC-T6]` Real documentation for `std`, and two functions for editors (#572)
 
 - **Problem:** Hundreds of functions have only a placeholder text. An AI agent learns `std` from these texts. The language server has no "find all references" and no help for arguments.
 - **Scope:** For each public function: what it does, when it fails, and an example that the documentation test compiles. The modules that stay in `std` after #554 to #556 come first. The two functions of the language server.
 - **Acceptance criteria:** The list of placeholders is empty, and its check refuses new ones. "Find all references" finds the uses of a function in all files of a project.
 - **Priority:** medium. **Size:** L (many small parts). **Depends on:** #554 to #556.
 
-#### 16. `[LANG-T2]` A policy for language versions
+#### 16. `[LANG-T8]` A policy for language versions (#573)
 
 - **Problem:** No rule says how the language may change after the first release, and a program cannot say for which version it was written.
 - **Scope:** Version 0.x may break programs, with a migration note and an automatic `aic migrate` where possible. From 1.0, a program names its language version in `aic.toml`, and old versions stay valid. The parts of `std` have a mark for stable and unstable.
 - **Acceptance criteria:** A decision record. A test with a program of the last version for each later release. A warning for each function that goes away, one version earlier.
 - **Priority:** high for 1.0. **Size:** M. **Depends on:** the correction of the ignored `aic = ".."` in `aic.toml` (defect).
 
-#### 17. `[BUILD-T1]` Reuse the results of the last build
+#### 17. `[BUILD-T1]` Reuse the results of the last build (#574)
 
 - **Problem:** One changed line compiles the whole program again. The debug build of 44,000 lines needs 41 s.
 - **Scope:** One object for each module or package, with a key from its source and the interfaces that it uses. Packages from git are compiled once.
