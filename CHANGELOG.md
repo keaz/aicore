@@ -10,6 +10,7 @@ The first release. The language and the standard library can still change, and a
 
 - The compiler `aic` for Linux and macOS, with `check`, `build`, `run`, `test`, `fmt`, `doc` and `migrate`, a language server, and commands for AI agents
 - Edits by an agent that cannot replace a change that it has not seen: `aic patch --protocol 1.1` applies only the edits of a preview of the present files ([guide](docs/agent-tooling/patch-authoring.md#apply-only-what-you-previewed))
+- Answers of `aic context` that say how many callers and dependencies are missing, with cursors for the rest: `--protocol 1.1` ([pages](docs/cli-contract.md#pages-of-aic-context))
 - A comparison of two versions of a program: `aic diff --semantic` finds what breaks the callers, and the functions that keep or copy more values than before ([kinds of changes](docs/agent-tooling/commands/aic-diff.md#output-model))
 - A language with types without `null`, traits, pattern matching, contracts, effects and capabilities, and memory that is freed without a garbage collector. The [status matrix](README.md#status) says what works and what is missing.
 - Values that change without a copy when they have one owner: elements of a `Vec`, fields, and a text that grows in a loop with `text += line` ([costs](docs/reference/memory.md#value-semantics-of-collections))

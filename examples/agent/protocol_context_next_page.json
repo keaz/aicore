@@ -1,0 +1,37 @@
+{
+  "protocol_version": "1.1",
+  "phase": "context",
+  "depth": 2,
+  "limit": 1,
+  "signature": "fn process_user(user: User) -> Result[Int, AppError] requires user.age >= 0 ensures true",
+  "target": {
+    "name": "process_user",
+    "kind": "function",
+    "signature": "fn process_user(user: User) -> Result[Int, AppError] requires user.age >= 0 ensures true",
+    "module": "demo.context.workflow",
+    "parameters": []
+  },
+  "callers": [
+    {
+      "name": "test_process_user_ok",
+      "signature": "fn test_process_user_ok() -> Int",
+      "module": "demo.context.tests",
+      "distance": 1
+    }
+  ],
+  "contracts": {
+    "requires": "user.age >= 0",
+    "ensures": "true"
+  },
+  "revision": "25dd1ca1b32c3066034e25374a0d937993cad38639d4aec0191c7f0543ec68a7",
+  "sections": {
+    "callers": {
+      "offset": 1,
+      "returned": 1,
+      "total": 3,
+      "complete": false,
+      "next_cursor": "callers.2.1b2e405045387353.a6b7b010e3a8a639",
+      "beyond_depth": false
+    }
+  }
+}

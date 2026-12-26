@@ -17,7 +17,7 @@ Machine-first reference for agent-native, IR-first compiler, diagnostic, and edi
 - [validate-call-response.schema.json](schemas/validate-call-response.schema.json)
 - [validate-type-response.schema.json](schemas/validate-type-response.schema.json)
 - [suggest-response.schema.json](schemas/suggest-response.schema.json)
-- [context-response.schema.json](schemas/context-response.schema.json)
+- [context-response.schema.json](schemas/context-response.schema.json), [context-response-1.1.schema.json](schemas/context-response-1.1.schema.json)
 - [query-response.schema.json](schemas/query-response.schema.json)
 - [symbols-response.schema.json](schemas/symbols-response.schema.json)
 - Patch authoring schema: [patch-request.schema.json](schemas/patch-request.schema.json), [patch-request-1.1.schema.json](schemas/patch-request-1.1.schema.json)

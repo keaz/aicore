@@ -204,10 +204,18 @@ enum Command {
         target: Vec<String>,
         #[arg(long, value_name = "N", default_value_t = 1, value_parser = parse_positive_usize)]
         depth: usize,
+        /// The largest number of dependencies, callers and related tests, each.
         #[arg(long, value_name = "N", value_parser = parse_positive_usize)]
         limit: Option<usize>,
+        /// Gives the next page of one section. The cursor is the `next_cursor` of an answer of
+        /// version 1.1. The target, the depth and the project have to be the same.
+        #[arg(long, value_name = "CURSOR")]
+        cursor: Option<context_query::Cursor>,
         #[arg(long, default_value = ".")]
         project: PathBuf,
+        /// The version of the JSON answer. From 1.1 on, it says how much of each section it has.
+        #[arg(long, value_name = "VERSION", default_value = "1.0", value_parser = parse_protocol_flag)]
+        protocol: &'static str,
         #[arg(long)]
         json: bool,
     },
@@ -1682,11 +1690,19 @@ fn run_cli() -> anyhow::Result<i32> {
             target,
             depth,
             limit,
+            cursor,
             project,
+            protocol,
             json,
         } => {
-            let report = match context_query::build_context_report(&project, &target, depth, limit)
-            {
+            let query = context_query::ContextQuery {
+                project: &project,
+                target: &target,
+                depth,
+                limit,
+                cursor: cursor.as_ref(),
+            };
+            let report = match context_query::build_context_report(query) {
                 Ok(report) => report,
                 Err(err) => {
                     eprintln!("context: {err:#}");
@@ -1694,6 +1710,12 @@ fn run_cli() -> anyhow::Result<i32> {
                 }
             };
             if json {
+                // Only a client that knows the pages has a cursor.
+                let has_pages = protocol != CLI_JSON_PROTOCOL_DEFAULT_VERSION || cursor.is_some();
+                let report = match has_pages {
+                    true => report,
+                    false => report.without_pages(),
+                };
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 println!("{}", context_query::format_context_report_text(&report));

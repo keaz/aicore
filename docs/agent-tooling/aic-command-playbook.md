@@ -9,7 +9,7 @@ Implementation source: `src/main.rs` (command surface), `docs/cli-contract.md` (
 1. Need parse/type/effect feedback: use `aic check --json`.
 2. Need fast hallucination-prevention checks before drafting a call/type: use `aic validate-call`, `aic validate-type`, or `aic suggest --partial`.
 3. Need deterministic edits from diagnostics: use `aic diag apply-fixes --dry-run --json`.
-4. Need focused transitive context around a symbol: use `aic context --for function <name> --depth <n> --limit <n> --json`.
+4. Need focused transitive context around a symbol: use `aic context --for function <name> --depth <n> --limit <n> --protocol 1.1 --json`. Before you change a function, look at `sections.callers`: `complete` is `false` when callers are missing, and `--cursor <next_cursor>` gives the next ones.
 5. Need a spec-first implementation preview: use `aic synthesize --from spec <name> --project . --json`.
 6. Need deterministic harness fixtures from contracts/types/effects: use `aic testgen --strategy <strategy> --for <selector> --project . --json`.
 7. Need a reversible workspace snapshot before or after edits: use `aic checkpoint create --project . --json`, then `aic checkpoint diff`/`restore`.
@@ -53,7 +53,7 @@ These are the command outputs automation should parse directly:
 | `aic validate-type` | Fast-path type conformance JSON (`canonical`, `named_types`, `modules`: where the type can be written, `diagnostics`) |
 | `aic suggest --partial` | Ranked symbol candidate JSON (`candidate_count`, `candidates[]`) |
 | `aic diag apply-fixes --json` | Autofix plan/apply JSON (`ok`, `applied_edits`, `conflicts`, `applied_count`, `skipped_count`, `skipped`) |
-| `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`) |
+| `aic context --json` | Context window JSON (`signature`, `target`, `dependencies`, `callers`, `contracts`, `related_tests`; with `--protocol 1.1` also `sections`, `revision`, `skipped_files`) |
 | `aic synthesize --json` | Spec-first artifact JSON (`spec_file`, `artifacts[]`, `notes[]`); failures report original spec-file spans and remediation hints on stderr |
 | `aic testgen --json` | Harness-generation JSON (`strategy`, `seed`, `target`, `artifacts[]`, `notes[]`) |
 | `aic checkpoint --json` | Checkpoint JSON (`checkpoint`, `checkpoints[]`, `summary`, `files[]`, `restored_paths[]`) |
@@ -100,7 +100,7 @@ Reasoning metadata notes:
 | `aic validate-call <target> --arg <type> ... [--project <path>] [--offline]` | Fast-path callable existence and argument compatibility check | JSON validation report |
 | `aic validate-type <type_expr> [--project <path>] [--offline]` | Fast-path type-expression parsing and symbol visibility check | JSON validation report |
 | `aic suggest --partial <text> [--project <path>] [--limit <n>]` | Ranked symbol suggestion for partial/hallucinated names | JSON candidate report |
-| `aic context --for ... [--depth N] [--limit N] [--json]` | Focused transitive symbol context window | Text/JSON context report |
+| `aic context --for ... [--depth N] [--limit N] [--cursor C] [--protocol V] [--json]` | Focused transitive symbol context window | Text/JSON context report |
 | `aic query [--kind ... --name ... --module ... --strict-index]` | Semantic symbol retrieval by kind/name/module/effects/contracts/generics with partial-index visibility (`files_scanned/indexed/skipped`, `skipped_files[]`) | Text/JSON query envelope |
 | `aic symbols [--format text|json] [--strict-index]` | Full workspace symbol export with contract-aware records and partial-index warnings | Text/JSON symbols envelope |
 | `aic scaffold struct|enum|fn|match|test ...` | Generate compile-clean boilerplate templates for the selected target | Text/JSON scaffold payload |

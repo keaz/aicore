@@ -344,6 +344,7 @@
         "src/condition_ranges.rs",
         "src/conformance.rs",
         "src/context_query.rs",
+        "src/context_query/pages.rs",
         "src/coverage.rs",
         "src/daemon.rs",
         "src/diag_fixes.rs",

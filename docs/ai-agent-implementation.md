@@ -663,7 +663,7 @@ Diagnostics:
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
-- `docs/agent-tooling/schemas/context-response.schema.json`
+- `docs/agent-tooling/schemas/context-response.schema.json`, `docs/agent-tooling/schemas/context-response-1.1.schema.json`
 - `docs/agent-tooling/schemas/query-response.schema.json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
 - Protocol guide:
@@ -2621,6 +2621,13 @@ uses `if` and `exit 1`.
 - Receipts (#588, `src/patch_protocol/receipt.rs`): `receipt_of` collects what the last document depended on: the texts in `PatchedProject::files`, the files that the type checks read (`PatchedProject::checked`), `package_files`, and all sources when an operation searches its symbol. An apply compares three times: `check_document` before the planning, so that the answer names the changed files and not an operation that does not fit any more; `check_same` after it, which finds a file that the receipt does not have; and `check_files` in `write_files`, when only the renames are left. A new thing that decides an edit has to go into the receipt. `StagedWrite::replace` looks at the text of a file once more after it moved the file away.
 - Text that goes into a file gets its indentation from `indent_lines`, which leaves the lines inside a string as they are.
 - Tests: `src/patch_protocol/tests.rs` (`with_fault` makes a write fail at a chosen step, or changes a file at this moment), `patch_command_*` in `tests/e7_cli_tests.rs`, and `a_merge_sees_the_files_and_items_that_documents_add` in `src/session.rs`. Example: `examples/e7/patch_protocol/patches/new_file_patch.json`.
+
+## Pages of `aic context` (#589)
+
+- `src/context_query.rs` makes the whole report. `src/context_query/pages.rs` cuts it: `Cutter::cut` gets each section after the sorting and gives the page, its counts and the cursor of the next page. The parameter modes come after that, for the functions of the page only.
+- A cursor is `<section>.<offset>.<query>.<state>`. `query` is a digest of the entry file, the target and the depth. `state` is a digest of the version of `aic`, of `revision`, and of the entries of the section in their order. The entries are in it because a file can change between the analysis and `revision_of`. A new option that changes the entries has to go into `query`.
+- `CallGraph::reach` finds what a list of functions leaves out: functions one call farther than the depth, and modules that the symbol index of the project does not have.
+- `ContextReport` always has the pages, and the text output shows them. `without_pages` gives the answer of version 1.0.
 
 ## Comments and Examples of Std (#534)
 

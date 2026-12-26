@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context};
 use serde::Serialize;
 
 use crate::ast;
+use crate::cli_contract::CLI_JSON_PROTOCOL_DEFAULT_VERSION;
 use crate::driver::{run_frontend_with_options, FrontendOptions, FrontendOutput};
 use crate::effect_docs::{effects_at, EffectDoc};
 use crate::effects::KNOWN_EFFECTS;
@@ -15,7 +16,7 @@ use crate::lsp_names::{files_of_items, item_with_code_of, written_functions};
 use crate::machine_paths::canonical_machine_path;
 use crate::ownership::{self, ParameterMode};
 use crate::package_loader::ON_DISK;
-use crate::package_workflow::collect_project_sources;
+use crate::package_workflow::{collect_project_sources, package_files};
 use crate::parameter_modes::ModeIndex;
 use crate::parser;
 use crate::project_root::{find_manifest_root, find_project_root, project_dir};
@@ -23,7 +24,16 @@ use crate::span::Span;
 use crate::symbol_query::{self, SymbolKind, SymbolRecord};
 use crate::toolchain::default_std_root_for_tools;
 
-const CONTEXT_PROTOCOL_VERSION: &str = "1.0";
+mod pages;
+
+pub use pages::{ContextPages, Cursor, Page, Section};
+use pages::{Cutter, Reach};
+
+/// The version whose reports have [`ContextPages`].
+const PAGED_PROTOCOL_VERSION: &str = "1.1";
+
+/// How many files with errors the text output names.
+const SHOWN_SKIPPED_FILES: usize = 3;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ContextTarget {
@@ -96,10 +106,39 @@ pub struct ContextReport {
     pub limit: Option<usize>,
     pub signature: String,
     pub target: ContextTarget,
-    pub dependencies: Vec<ContextDependency>,
-    pub callers: Vec<ContextCaller>,
+    /// A report for a cursor has only the section of the cursor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<Vec<ContextDependency>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callers: Option<Vec<ContextCaller>>,
     pub contracts: ContextContracts,
-    pub related_tests: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related_tests: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub pages: Option<ContextPages>,
+}
+
+impl ContextReport {
+    /// The report for a client that knows version 1.0 only.
+    pub fn without_pages(mut self) -> Self {
+        self.protocol_version = CLI_JSON_PROTOCOL_DEFAULT_VERSION.to_string();
+        self.pages = None;
+        self
+    }
+}
+
+/// What `aic context` is asked for.
+#[derive(Debug, Clone, Copy)]
+pub struct ContextQuery<'a> {
+    /// A folder or the file of a program.
+    pub project: &'a Path,
+    /// The words of a selector, such as `function` and `map.size`.
+    pub target: &'a [String],
+    /// The number of calls that a function can be away.
+    pub depth: usize,
+    /// The number of entries that a section can have.
+    pub limit: Option<usize>,
+    pub cursor: Option<&'a Cursor>,
 }
 
 #[derive(Debug, Clone)]
@@ -109,14 +148,15 @@ struct TargetSelector {
     module: Option<String>,
 }
 
-/// The context of a function or a type. `project` is a folder or the file of a
-/// program.
-pub fn build_context_report(
-    project: &Path,
-    target_tokens: &[String],
-    depth: usize,
-    limit: Option<usize>,
-) -> anyhow::Result<ContextReport> {
+/// The context of a function or a type.
+pub fn build_context_report(query: ContextQuery) -> anyhow::Result<ContextReport> {
+    let ContextQuery {
+        project,
+        target: target_tokens,
+        depth,
+        limit,
+        cursor,
+    } = query;
     if depth == 0 {
         bail!("--depth must be greater than 0");
     }
@@ -127,7 +167,7 @@ pub fn build_context_report(
     let selector = parse_target_selector(target_tokens)?;
     let root = find_project_root(project);
     let project_root = project_dir(&root);
-    let mut symbols = symbol_query::list_symbols(project_root)?;
+    let (mut symbols, mut skipped_files) = symbol_query::list_symbols_and_skipped(project_root)?;
     let mut roots = vec![project_root.to_path_buf()];
     let is_project_target = symbols
         .iter()
@@ -138,10 +178,11 @@ pub fn build_context_report(
         // `map.close_map` or `std.map.close_map`: `std` is not a part of the
         // project, and the project does not have to use the module yet.
         let std_root = default_std_root_for_tools()?;
-        let std_symbols = symbol_query::list_symbols(&std_root)?;
+        let (std_symbols, skipped) = symbol_query::list_symbols_and_skipped(&std_root)?;
         let found = std_target_selector(&std_symbols, &selector);
         if found.is_some() {
             symbols.extend(std_symbols);
+            skipped_files.extend(skipped);
             roots.push(std_root);
         }
         found
@@ -161,8 +202,11 @@ pub fn build_context_report(
             None => Ok(front),
         });
     let mut declared_effects = None;
+    let mut files: BTreeSet<PathBuf> = package_files(project_root).into_iter().collect();
     match front {
         Ok(front) => {
+            files.extend(front.module_files.values().map(PathBuf::from));
+            files.insert(PathBuf::from(&front.file));
             declared_effects = declared_effects_of(&front, &target_symbol);
             modes.add(&front);
             call_graph.add_program(&front);
@@ -174,6 +218,9 @@ pub fn build_context_report(
     }
     for root in &roots {
         call_graph.add_files(root, &symbols)?;
+        let mut sources = Vec::new();
+        collect_project_sources(root, &mut sources)?;
+        files.extend(sources);
     }
     let functions: BTreeMap<FunctionKey, &SymbolRecord> = symbols
         .iter()
@@ -211,7 +258,12 @@ pub fn build_context_report(
         }
     }
 
+    let mut called_reach = Reach::default();
+    let mut caller_reach = Reach::default();
     if target_symbol.kind == SymbolKind::Function {
+        let reach = |graph| call_graph.reach(graph, &target_key, depth, &functions);
+        called_reach = reach(&call_graph.callees);
+        caller_reach = reach(&call_graph.callers);
         for (key, distance) in distances(&call_graph.callees, &target_key, depth) {
             if let Some(symbol) = functions.get(&key) {
                 dependencies.push(ContextDependency {
@@ -278,16 +330,18 @@ pub fn build_context_report(
             && lhs.signature == rhs.signature
     });
 
-    let callers = if target_symbol.kind == SymbolKind::Function {
+    let callers_within = |depth| {
         let mut rows = Vec::new();
-        for (key, distance) in distances(&call_graph.callers, &target_key, depth) {
-            if let Some(symbol) = functions.get(&key) {
-                rows.push(ContextCaller {
-                    name: symbol.name.clone(),
-                    signature: symbol.signature.clone(),
-                    module: symbol.module.clone(),
-                    distance,
-                });
+        if target_symbol.kind == SymbolKind::Function {
+            for (key, distance) in distances(&call_graph.callers, &target_key, depth) {
+                if let Some(symbol) = functions.get(&key) {
+                    rows.push(ContextCaller {
+                        name: symbol.name.clone(),
+                        signature: symbol.signature.clone(),
+                        module: symbol.module.clone(),
+                        distance,
+                    });
+                }
             }
         }
         rows.sort_by(|lhs, rhs| {
@@ -299,15 +353,38 @@ pub fn build_context_report(
         });
         rows.dedup();
         rows
-    } else {
-        Vec::new()
     };
-
-    let mut related_tests = collect_related_tests(&symbols, &target_symbol.name, &callers);
-    truncate_if_needed(&mut dependencies, limit);
-    truncate_if_needed(&mut related_tests, limit);
-    let mut callers = callers;
-    truncate_if_needed(&mut callers, limit);
+    let callers = callers_within(depth);
+    let tests_of =
+        |callers: &[ContextCaller]| collect_related_tests(&symbols, &target_symbol.name, callers);
+    let related_tests = tests_of(&callers);
+    let test_reach = Reach {
+        beyond_depth: tests_of(&callers_within(usize::MAX)).len() > related_tests.len(),
+        ..Reach::default()
+    };
+    let mut cutter = Cutter {
+        limit,
+        cursor,
+        query: pages::digest(&(
+            canonical_machine_path(entry),
+            target_symbol.kind,
+            &target_symbol.module,
+            target_symbol.full_name(),
+            depth,
+        )),
+        pages: ContextPages {
+            revision: pages::revision_of(files),
+            sections: BTreeMap::new(),
+            // The answer that has the cursor has them too.
+            skipped_files: match cursor {
+                None => skipped_files,
+                Some(_) => Vec::new(),
+            },
+        },
+    };
+    let mut dependencies = cutter.cut(Section::Dependencies, dependencies, called_reach)?;
+    let callers = cutter.cut(Section::Callers, callers, caller_reach)?;
+    let related_tests = cutter.cut(Section::RelatedTests, related_tests, test_reach)?;
 
     // Only the functions that the report shows need modes.
     let mut target_symbol = target_symbol;
@@ -316,7 +393,7 @@ pub fn build_context_report(
         .into_iter()
         .filter(|symbol| {
             symbol.kind == SymbolKind::Function
-                && dependencies.iter().any(|dependency| {
+                && dependencies.iter().flatten().any(|dependency| {
                     dependency.name == symbol.name
                         && dependency.module == symbol.module
                         && dependency.signature == symbol.signature
@@ -324,7 +401,7 @@ pub fn build_context_report(
         })
         .collect();
     symbol_query::complete_parameter_modes(&mut modes, &mut called);
-    for dependency in &mut dependencies {
+    for dependency in dependencies.iter_mut().flatten() {
         dependency.parameters = called
             .iter()
             .find(|symbol| {
@@ -337,7 +414,7 @@ pub fn build_context_report(
     }
 
     Ok(ContextReport {
-        protocol_version: CONTEXT_PROTOCOL_VERSION.to_string(),
+        protocol_version: PAGED_PROTOCOL_VERSION.to_string(),
         phase: "context".to_string(),
         depth,
         limit,
@@ -364,6 +441,7 @@ pub fn build_context_report(
             invariant: target_symbol.invariant.clone(),
         },
         related_tests,
+        pages: Some(cutter.pages),
     })
 }
 
@@ -419,49 +497,91 @@ pub fn format_context_report_text(report: &ContextReport) -> String {
         }
     }
 
-    if report.dependencies.is_empty() {
-        lines.push("dependencies: none".to_string());
-    } else {
-        lines.push(format!("dependencies ({}):", report.dependencies.len()));
-        for dependency in &report.dependencies {
-            lines.push(format!(
-                "  [d{} {}] {} {}",
-                dependency.distance,
-                dependency.relation,
-                dependency.kind.as_str(),
-                qualified_name(&dependency.module, &dependency.name)
-            ));
-            for param in dependency.parameters.iter().flatten() {
-                lines.push(format!("      {} {}", param.name, param.describe()));
-            }
-            let doc = dependency.doc.iter().flat_map(|doc| doc.lines());
-            lines.extend(doc.map(|line| format!("      {line}")));
+    let mut add_section = |section, name, entries: Option<Vec<String>>| {
+        lines.extend(section_text(report.pages.as_ref(), section, name, entries));
+    };
+    let dependency = |dependency: &ContextDependency| {
+        let mut text = format!(
+            "  [d{} {}] {} {}",
+            dependency.distance,
+            dependency.relation,
+            dependency.kind.as_str(),
+            qualified_name(&dependency.module, &dependency.name)
+        );
+        for param in dependency.parameters.iter().flatten() {
+            text += &format!("\n      {} {}", param.name, param.describe());
         }
-    }
-
-    if report.callers.is_empty() {
-        lines.push("callers: none".to_string());
-    } else {
-        lines.push(format!("callers ({}):", report.callers.len()));
-        for caller in &report.callers {
-            lines.push(format!(
-                "  [d{}] {}",
-                caller.distance,
-                qualified_name(&caller.module, &caller.name)
-            ));
+        for line in dependency.doc.iter().flat_map(|doc| doc.lines()) {
+            text += &format!("\n      {line}");
         }
-    }
+        text
+    };
+    let dependencies = report.dependencies.as_ref();
+    let dependencies = dependencies.map(|all| all.iter().map(dependency).collect());
+    add_section(Section::Dependencies, "dependencies", dependencies);
+    let caller = |caller: &ContextCaller| {
+        let name = qualified_name(&caller.module, &caller.name);
+        format!("  [d{}] {name}", caller.distance)
+    };
+    let callers = report.callers.as_ref();
+    let callers = callers.map(|all| all.iter().map(caller).collect());
+    add_section(Section::Callers, "callers", callers);
+    let tests = report.related_tests.as_ref();
+    let tests = tests.map(|all| all.iter().map(|name| format!("  {name}")).collect());
+    add_section(Section::RelatedTests, "related_tests", tests);
 
-    if report.related_tests.is_empty() {
-        lines.push("related_tests: none".to_string());
-    } else {
-        lines.push(format!("related_tests ({}):", report.related_tests.len()));
-        for test_name in &report.related_tests {
-            lines.push(format!("  {test_name}"));
+    let skipped = report.pages.iter().flat_map(|pages| &pages.skipped_files);
+    let skipped: Vec<String> = skipped
+        .map(|it| format!("  {}: {}", it.file, it.summary))
+        .collect();
+    if !skipped.is_empty() {
+        let count = skipped.len();
+        lines.push(format!(
+            "files with errors, which the report leaves out ({count}):"
+        ));
+        lines.extend(skipped.into_iter().take(SHOWN_SKIPPED_FILES));
+        if count > SHOWN_SKIPPED_FILES {
+            lines.push(format!("  and {} more", count - SHOWN_SKIPPED_FILES));
         }
     }
 
     lines.join("\n")
+}
+
+/// The lines of a section, or none when the report does not have it.
+fn section_text(
+    pages: Option<&ContextPages>,
+    section: Section,
+    name: &str,
+    entries: Option<Vec<String>>,
+) -> Vec<String> {
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+    let page = pages.and_then(|pages| pages.sections.get(&section));
+    let mut lines = vec![match page {
+        _ if entries.is_empty() => format!("{name}: none"),
+        Some(page) if page.returned < page.total => {
+            let (first, last) = (page.offset + 1, page.offset + page.returned);
+            format!("{name} ({first} to {last} of {}):", page.total)
+        }
+        _ => format!("{name} ({}):", entries.len()),
+    }];
+    lines.extend(entries);
+    let Some(page) = page else {
+        return lines;
+    };
+    if let Some(cursor) = &page.next_cursor {
+        lines.push(format!("  the next ones: --cursor {cursor}"));
+    }
+    if !page.reach.excluded_modules.is_empty() {
+        let modules = page.reach.excluded_modules.join(", ");
+        lines.push(format!("  not listed: functions of {modules}"));
+    }
+    if page.reach.beyond_depth {
+        lines.push("  a greater --depth gives more".to_string());
+    }
+    lines
 }
 
 fn parse_target_selector(tokens: &[String]) -> anyhow::Result<TargetSelector> {
@@ -655,6 +775,8 @@ struct CallGraph {
     callers: BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
     /// The calls whose function the type checker knows: file, start and end.
     checked: BTreeSet<(String, usize, usize)>,
+    /// The module of each file.
+    modules: BTreeMap<String, String>,
 }
 
 impl CallGraph {
@@ -665,8 +787,38 @@ impl CallGraph {
         callers.insert(caller.clone());
     }
 
+    /// What a list of the functions that `target` reaches in `graph` leaves out: `graph`
+    /// is one of the two maps, and `listed` has the functions that can be in the list.
+    fn reach(
+        &self,
+        graph: &BTreeMap<FunctionKey, BTreeSet<FunctionKey>>,
+        target: &FunctionKey,
+        depth: usize,
+        listed: &BTreeMap<FunctionKey, &SymbolRecord>,
+    ) -> Reach {
+        let mut found = distances(graph, target, depth.saturating_add(1));
+        found.insert(target.clone(), 0);
+        found.retain(|function, _| listed.contains_key(function));
+        let near = found.iter().filter(|(_, distance)| **distance < depth);
+        let next = near.flat_map(|(function, _)| graph.get(function).into_iter().flatten());
+        let excluded = next.filter(|function| !listed.contains_key(*function));
+        let module_of = |(file, _): &FunctionKey| self.modules.get(file).unwrap_or(file).clone();
+        Reach {
+            beyond_depth: found.values().any(|distance| *distance > depth),
+            excluded_modules: excluded
+                .map(module_of)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        }
+    }
+
     /// Adds the calls that the type checker found in a program.
     fn add_program(&mut self, front: &FrontendOutput) {
+        for (module, file) in &front.module_files {
+            let file = canonical_machine_path(Path::new(file));
+            self.modules.insert(file, module.clone());
+        }
         let files: Vec<String> = files_of_items(front)
             .iter()
             .map(|file| file.to_string_lossy().into_owned())
@@ -722,6 +874,9 @@ impl CallGraph {
             else {
                 continue;
             };
+            if let Some(module) = &program.module {
+                self.modules.insert(file.clone(), module.path.join("."));
+            }
             let imports = program.imports.iter().map(|it| it.path.join("."));
             let scope = Scope {
                 functions: &functions,
@@ -1241,19 +1396,44 @@ fn relation_rank(relation: &str) -> usize {
     }
 }
 
-fn truncate_if_needed<T>(items: &mut Vec<T>, limit: Option<usize>) {
-    if let Some(limit) = limit {
-        items.truncate(limit);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use tempfile::tempdir;
 
-    use super::build_context_report;
+    use std::path::Path;
+
+    use super::{ContextQuery, ContextReport, Cursor, Section};
+
+    fn build_context_report(
+        project: &Path,
+        target: &[String],
+        depth: usize,
+        limit: Option<usize>,
+    ) -> anyhow::Result<ContextReport> {
+        super::build_context_report(ContextQuery {
+            project,
+            target,
+            depth,
+            limit,
+            cursor: None,
+        })
+    }
+
+    impl ContextReport {
+        fn dependencies(&self) -> &[super::ContextDependency] {
+            self.dependencies.as_deref().expect("dependencies")
+        }
+
+        fn callers(&self) -> &[super::ContextCaller] {
+            self.callers.as_deref().expect("callers")
+        }
+
+        fn related_tests(&self) -> &[String] {
+            self.related_tests.as_deref().expect("related tests")
+        }
+    }
 
     fn write_context_fixture(root: &std::path::Path) {
         fs::create_dir_all(root.join("src")).expect("mkdir src");
@@ -1364,31 +1544,31 @@ mod tests {
         assert!(report.signature.contains("fn process_user"));
         assert!(
             report
-                .dependencies
+                .dependencies()
                 .iter()
                 .any(|dependency| dependency.name == "User"
                     && dependency.relation == "signature_type")
         );
         assert!(report
-            .dependencies
+            .dependencies()
             .iter()
             .any(|dependency| dependency.name == "validate_user" && dependency.relation == "call"));
         assert!(report
-            .dependencies
+            .dependencies()
             .iter()
             .any(|dependency| dependency.name == "normalize_age"
                 && dependency.relation == "call"
                 && dependency.distance == 2));
         assert!(report
-            .callers
+            .callers()
             .iter()
             .any(|caller| caller.name == "orchestrate" && caller.distance == 1));
         assert!(report
-            .callers
+            .callers()
             .iter()
             .any(|caller| caller.name == "test_process_user_ok" && caller.distance == 1));
         assert!(report
-            .related_tests
+            .related_tests()
             .iter()
             .any(|name| name.ends_with(".test_process_user_ok")));
     }
@@ -1399,11 +1579,11 @@ mod tests {
         let target = ["function".to_string(), target.to_string()];
         let report = build_context_report(project, &target, 1, None).expect("context");
         let name = |module: &Option<String>, name: &str| super::qualified_name(module, name);
-        let callees = report.dependencies.iter();
+        let callees = report.dependencies().iter();
         let callees = callees.filter(|it| it.relation == "call");
         (
             callees.map(|it| name(&it.module, &it.name)).collect(),
-            (report.callers.iter().map(|it| name(&it.module, &it.name))).collect(),
+            (report.callers().iter().map(|it| name(&it.module, &it.name))).collect(),
         )
     }
 
@@ -1607,10 +1787,251 @@ mod tests {
         .expect("context report");
 
         assert_eq!(report.limit, Some(2));
-        assert_eq!(report.dependencies.len(), 2);
-        assert_eq!(report.callers.len(), 2);
-        assert_eq!(report.related_tests.len(), 1);
-        assert_eq!(report.dependencies[0].name, "AppError");
-        assert_eq!(report.dependencies[1].name, "User");
+        assert_eq!(report.dependencies().len(), 2);
+        assert_eq!(report.callers().len(), 2);
+        assert_eq!(report.related_tests().len(), 1);
+        assert_eq!(report.dependencies()[0].name, "AppError");
+        assert_eq!(report.dependencies()[1].name, "User");
+    }
+
+    /// The entries of a section with their modules.
+    fn entries(report: &ContextReport, section: Section) -> Option<Vec<String>> {
+        let name = |module: &Option<String>, name: &str| super::qualified_name(module, name);
+        match section {
+            Section::Dependencies => {
+                let all = report.dependencies.as_ref()?;
+                Some(all.iter().map(|it| name(&it.module, &it.name)).collect())
+            }
+            Section::Callers => {
+                let all = report.callers.as_ref()?;
+                Some(all.iter().map(|it| name(&it.module, &it.name)).collect())
+            }
+            Section::RelatedTests => report.related_tests.clone(),
+        }
+    }
+
+    const SECTIONS: [Section; 3] = [
+        Section::Dependencies,
+        Section::Callers,
+        Section::RelatedTests,
+    ];
+
+    fn page_of(report: &ContextReport, section: Section) -> &super::Page {
+        &report.pages.as_ref().expect("pages").sections[&section]
+    }
+
+    /// The report for `cursor`, or the error.
+    fn next_page(
+        project: &Path,
+        target: &str,
+        depth: usize,
+        limit: Option<usize>,
+        cursor: &str,
+    ) -> Result<ContextReport, String> {
+        let cursor: Cursor = cursor.parse()?;
+        super::build_context_report(ContextQuery {
+            project,
+            target: &[target.to_string()],
+            depth,
+            limit,
+            cursor: Some(&cursor),
+        })
+        .map_err(|error| error.to_string())
+    }
+
+    /// Follows the cursors of each section and compares all pages with the report without a
+    /// limit.
+    fn check_pages(project: &Path, target: &str, depth: usize) {
+        let whole = build_context_report(project, &[target.to_string()], depth, None);
+        let whole = whole.expect("the whole report");
+        for limit in [1, 2, 3, usize::MAX] {
+            let first = build_context_report(project, &[target.to_string()], depth, Some(limit));
+            let first = first.expect("the first page");
+            for section in SECTIONS {
+                let expected = entries(&whole, section).expect("a section");
+                let mut found = entries(&first, section).expect("a section");
+                let mut page = page_of(&first, section).clone();
+                while let Some(cursor) = &page.next_cursor {
+                    assert!(!page.complete);
+                    let next = next_page(project, target, depth, Some(limit), cursor);
+                    let next = next.expect("the next page");
+                    for other in SECTIONS {
+                        assert_eq!(entries(&next, other).is_some(), other == section);
+                    }
+                    page = page_of(&next, section).clone();
+                    assert_eq!(page.offset, found.len());
+                    found.extend(entries(&next, section).expect("a section"));
+                }
+                assert!(page.complete);
+                assert_eq!((page.total, &found), (expected.len(), &expected));
+            }
+        }
+    }
+
+    #[test]
+    fn a_limited_report_says_how_much_it_has() {
+        let project = tempdir().expect("tempdir");
+        write_context_fixture(project.path());
+        let target = ["process_user".to_string()];
+        let report = build_context_report(project.path(), &target, 2, Some(1)).expect("context");
+        let counts = SECTIONS.map(|section| {
+            let page = page_of(&report, section);
+            assert_eq!(page.complete, page.next_cursor.is_none());
+            (page.offset, page.returned, page.total, page.complete)
+        });
+        assert_eq!(
+            counts,
+            [(0, 1, 4, false), (0, 1, 3, false), (0, 1, 1, true)]
+        );
+        check_pages(project.path(), "process_user", 2);
+        let far = ["normalize_age".to_string()];
+        let far = build_context_report(project.path(), &far, 1, None).expect("context");
+        let tests = page_of(&far, Section::RelatedTests);
+        assert!(tests.total == 0 && tests.reach.beyond_depth);
+        // The limit is the size of the section, and there is nothing in a section.
+        let report = build_context_report(project.path(), &target, 2, Some(3)).expect("context");
+        assert!(page_of(&report, Section::Callers).complete);
+        check_pages(project.path(), "User", 1);
+        // A cursor without a limit gives the rest.
+        let cursor = page_of(&report, Section::Dependencies).next_cursor.clone();
+        let cursor = cursor.expect("a cursor");
+        let rest = next_page(project.path(), "process_user", 2, None, &cursor).expect("the rest");
+        let page = page_of(&rest, Section::Dependencies);
+        assert_eq!((page.offset, page.returned, page.complete), (3, 1, true));
+        // An older client sees nothing of this.
+        let old = serde_json::to_value(report.without_pages()).expect("json");
+        assert_eq!(old["protocol_version"], "1.0");
+        for field in ["sections", "revision", "skipped_files"] {
+            assert!(old.get(field).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn pages_keep_equal_names_of_different_modules_apart() {
+        let project = tempdir().expect("tempdir");
+        let mut files = vec![(
+            "src/base.aic".to_string(),
+            "module demo.base;\npub fn get() -> Int { 1 }\n".to_string(),
+        )];
+        let mut main = "module demo.main;\n".to_string();
+        for name in ["d", "b", "a", "c"] {
+            let text = format!(
+                "module demo.{name};\nimport demo.base;\npub fn run() -> Int {{ base.get() }}\n"
+            );
+            files.push((format!("src/{name}.aic"), text));
+            main += &format!("import demo.{name};\n");
+        }
+        main += "fn main() -> Int { a.run() + b.run() + c.run() + d.run() }\n";
+        files.push(("src/main.aic".to_string(), main));
+        let files: Vec<_> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        write_files(project.path(), &files);
+        let target = ["demo.base.get".to_string()];
+        let report = build_context_report(project.path(), &target, 1, None).expect("context");
+        let callers = ["a", "b", "c", "d"].map(|name| format!("demo.{name}.run"));
+        assert_eq!(entries(&report, Section::Callers), Some(callers.to_vec()));
+        check_pages(project.path(), "demo.base.get", 1);
+        check_pages(project.path(), "main", 2);
+    }
+
+    #[test]
+    fn a_cursor_belongs_to_one_query_and_one_state_of_the_files() {
+        let project = tempdir().expect("tempdir");
+        let root = project.path();
+        write_context_fixture(root);
+        let target = ["process_user".to_string()];
+        let first = build_context_report(root, &target, 2, Some(1)).expect("context");
+        let cursor = page_of(&first, Section::Callers)
+            .next_cursor
+            .clone()
+            .expect("a cursor");
+        let error = |target, depth, cursor: &str| {
+            next_page(root, target, depth, Some(1), cursor).expect_err("an error")
+        };
+        for (target, depth) in [("validate_user", 2), ("process_user", 1)] {
+            assert!(error(target, depth, &cursor).contains("belongs to another query"));
+        }
+        // Another section has other entries, and a section has an end.
+        let other = cursor.replace("callers.1", "dependencies.1");
+        assert!(error("process_user", 2, &other).contains("is out of date"));
+        let far = cursor.replace("callers.1", "callers.3");
+        assert!(error("process_user", 2, &far).contains("is out of date"));
+        for wrong in [
+            "",
+            "callers",
+            "callers.1",
+            "callers.1.0.0",
+            "next.1",
+            &cursor[1..],
+        ] {
+            assert!(wrong.parse::<Cursor>().is_err(), "{wrong}");
+        }
+        for (from, to) in [
+            ("callers.1", "callers.0"),
+            ("callers.1", "callers.-1"),
+            ("callers", "calls"),
+        ] {
+            assert!(cursor.replace(from, to).parse::<Cursor>().is_err(), "{to}");
+        }
+        assert_eq!(
+            cursor.parse::<Cursor>().expect("a cursor").to_string(),
+            cursor
+        );
+
+        // A file that is no part of the program does not matter. A source file does.
+        fs::write(root.join("README.md"), "text").expect("a file");
+        next_page(root, "process_user", 2, Some(1), &cursor).expect("the next page");
+        let more = "module demo.context.more;\nfn other() -> Int { 1 }\n";
+        fs::write(root.join("src/more.aic"), more).expect("a file");
+        assert!(error("process_user", 2, &cursor).contains("is out of date"));
+        fs::remove_file(root.join("src/more.aic")).expect("no file");
+        next_page(root, "process_user", 2, Some(1), &cursor).expect("the next page");
+    }
+
+    #[test]
+    fn a_report_says_what_it_leaves_out() {
+        let project = tempdir().expect("tempdir");
+        write_files(
+            project.path(),
+            &[
+                (
+                    "src/main.aic",
+                    "module demo.main;\nimport std.string;\n\
+                     fn size(text: String) -> Int { string.len(text) }\n\
+                     fn twice(text: String) -> Int { size(text) * 2 }\n\
+                     fn main() -> Int { twice(\"ab\") }\n",
+                ),
+                (
+                    "src/broken.aic",
+                    "module demo.broken;\nfn wrong( -> Int { size(\"\") }\n",
+                ),
+            ],
+        );
+        let report = |depth| {
+            let target = ["size".to_string()];
+            build_context_report(project.path(), &target, depth, None).expect("context")
+        };
+        let near = report(1);
+        let callers = page_of(&near, Section::Callers);
+        assert!(callers.complete && callers.reach.beyond_depth);
+        let dependencies = page_of(&near, Section::Dependencies);
+        assert!(!dependencies.reach.beyond_depth);
+        assert_eq!(dependencies.reach.excluded_modules, ["std.string"]);
+        assert!(!page_of(&report(2), Section::Callers).reach.beyond_depth);
+        // `twice` and `main` are no tests.
+        assert!(!page_of(&near, Section::RelatedTests).reach.beyond_depth);
+        let skipped = &near.pages.as_ref().expect("pages").skipped_files;
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].file.ends_with("src/broken.aic"));
+        let text = super::format_context_report_text(&near);
+        for part in [
+            "not listed: functions of std.string",
+            "a greater --depth gives more",
+            "broken.aic",
+        ] {
+            assert!(text.contains(part), "{part} is not in:\n{text}");
+        }
     }
 }

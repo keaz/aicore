@@ -291,8 +291,10 @@ fn contract_negotiation_selects_compatible_version() {
     let contract: Value = serde_json::from_slice(&out.stdout).expect("contract json");
     assert_eq!(contract["protocol"]["compatible"], true);
     assert_eq!(contract["protocol"]["selected_version"], "1.1");
-    let newer = &contract["schemas"]["patch"]["newer_versions"]["1.1"];
-    assert!(repo_root().join(newer.as_str().expect("a path")).exists());
+    for phase in ["context", "patch"] {
+        let newer = &contract["schemas"][phase]["newer_versions"]["1.1"];
+        assert!(repo_root().join(newer.as_str().expect("a path")).exists());
+    }
 }
 
 #[test]
@@ -902,6 +904,60 @@ fn context_json_validates_against_published_schema() {
         context_compiled.validate(&context_json).is_ok(),
         "context response does not satisfy schema"
     );
+}
+
+#[test]
+fn context_pages_validate_against_their_schema() {
+    let schema = "docs/agent-tooling/schemas/context-response-1.1.schema.json";
+    let context = |more: &[&str]| -> Value {
+        let mut args = vec!["context", "--project", "examples/e7/context_query"];
+        args.extend([
+            "--for",
+            "function",
+            "process_user",
+            "--depth",
+            "2",
+            "--json",
+        ]);
+        args.extend(more);
+        let out = run_aic(&args);
+        assert_eq!(out.status.code(), Some(0), "{more:?}");
+        serde_json::from_slice(&out.stdout).expect("context json")
+    };
+    let first = context(&["--protocol", "1.1", "--limit", "1"]);
+    assert_valid_against_schema(schema, &first, "the first page");
+    let cursor = first["sections"]["callers"]["next_cursor"].as_str();
+    let next = context(&["--limit", "1", "--cursor", cursor.expect("a cursor")]);
+    assert_valid_against_schema(schema, &next, "the next page");
+
+    // The fixtures are these two answers. The digests depend on the folder and the compiler.
+    for (answer, name) in [(first, "pages"), (next, "next_page")] {
+        let fixture = read_json(&format!("examples/agent/protocol_context_{name}.json"));
+        assert_valid_against_schema(schema, &fixture, name);
+        for field in [
+            "target",
+            "dependencies",
+            "callers",
+            "related_tests",
+            "limit",
+        ] {
+            assert_eq!(answer.get(field), fixture.get(field), "{name}: {field}");
+        }
+        let counts = |answer: &Value| -> Vec<(String, Value, Value, Value)> {
+            let sections = answer["sections"].as_object().expect("sections").iter();
+            let count = |(name, page): (&String, &Value)| {
+                let (returned, total) = (page["returned"].clone(), page["total"].clone());
+                (name.clone(), returned, total, page["complete"].clone())
+            };
+            sections.map(count).collect()
+        };
+        assert_eq!(counts(&answer), counts(&fixture), "{name}");
+    }
+
+    let mut wrong = context(&["--protocol", "1.1", "--limit", "1"]);
+    wrong["sections"]["callers"]["complete"] = Value::Bool(true);
+    let schema = JSONSchema::compile(&read_json(schema)).expect("a schema");
+    assert!(schema.validate(&wrong).is_err());
 }
 
 #[test]

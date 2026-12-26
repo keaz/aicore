@@ -1,0 +1,410 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://aicore.dev/schemas/agent/context-response-1.1.schema.json",
+  "title": "AIC Context Response v1.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "phase",
+    "depth",
+    "signature",
+    "target",
+    "contracts",
+    "revision",
+    "sections"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": "1.1"
+    },
+    "phase": {
+      "const": "context"
+    },
+    "depth": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "signature": {
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/context_target"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/context_dependency"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "callers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/context_caller"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "contracts": {
+      "$ref": "#/$defs/context_contracts"
+    },
+    "related_tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Missing when the answer is for a cursor of another section."
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The digest of all files that the answer depends on. Two answers with the same revision are about the same files."
+    },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "How much of each section the answer has. An answer for a cursor has only the section of the cursor.",
+      "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/page"
+        },
+        "callers": {
+          "$ref": "#/$defs/page"
+        },
+        "related_tests": {
+          "$ref": "#/$defs/page"
+        }
+      }
+    },
+    "skipped_files": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The files with errors. The answer has nothing of what they contain. An answer for a cursor does not repeat them.",
+      "items": {
+        "$ref": "#/$defs/skipped_file"
+      }
+    }
+  },
+  "$defs": {
+    "symbol_kind": {
+      "type": "string",
+      "enum": [
+        "function",
+        "struct",
+        "enum",
+        "variant",
+        "trait",
+        "impl",
+        "module",
+        "effect",
+        "type",
+        "const"
+      ]
+    },
+    "parameter_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "mode",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "borrows",
+            "takes"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "enum": [
+            "unique",
+            "data",
+            "generic"
+          ],
+          "description": "unique: the caller loses a value that is taken. data: a value that is taken gets a second owner when the caller uses it again. generic: the type argument decides."
+        },
+        "only_if_result_kept": {
+          "type": "boolean",
+          "description": "The result contains the parameter, so the value is taken only when the caller keeps the result."
+        },
+        "uses_up": {
+          "type": "boolean",
+          "description": "The function uses up a shared value, such as close_sender: the caller cannot use the variable afterwards, but copies stay valid."
+        },
+        "changes": {
+          "type": "boolean",
+          "description": "The function changes a Map or Set in the parameter, and the caller sees the change."
+        },
+        "implementations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The method is called through a trait; the mode covers this number of implementations in the program."
+        }
+      }
+    },
+    "context_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "signature"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
+        }
+      }
+    },
+    "context_dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "signature",
+        "relation",
+        "distance"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/symbol_kind"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string",
+          "description": "The `///` text of a declared effect."
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "relation": {
+          "type": "string",
+          "enum": [
+            "signature_type",
+            "call",
+            "effect"
+          ]
+        },
+        "distance": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "What the function does with each parameter that is not plain. Missing when the modes are unknown: the file has errors, or no type implements the trait method.",
+          "items": {
+            "$ref": "#/$defs/parameter_mode"
+          }
+        }
+      }
+    },
+    "context_caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "signature",
+        "distance"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "distance": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "context_contracts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requires": {
+          "type": "string"
+        },
+        "ensures": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "returned",
+        "total",
+        "complete",
+        "beyond_depth"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The entries of the section before this page."
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The entries on this page."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All entries of the section at this depth."
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "No entry of the section comes after this page."
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^(dependencies|callers|related_tests)\\.[1-9][0-9]*\\.[0-9a-f]{16}\\.[0-9a-f]{16}$",
+          "description": "The value of --cursor for the next page."
+        },
+        "beyond_depth": {
+          "type": "boolean",
+          "description": "A greater depth gives more entries."
+        },
+        "excluded_modules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Modules outside of the project, such as those of std, with functions that belong to the section and are not in it."
+        }
+      },
+      "if": {
+        "properties": {
+          "complete": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "next_cursor"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "next_cursor"
+          ]
+        }
+      }
+    },
+    "skipped_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "error_count",
+        "code_count",
+        "codes",
+        "summary"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "error_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

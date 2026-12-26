@@ -28,7 +28,7 @@ Published parse/check/build/fix/testgen/session/patch/validate/suggest/context/q
 - `docs/agent-tooling/schemas/validate-call-response.schema.json`
 - `docs/agent-tooling/schemas/validate-type-response.schema.json`
 - `docs/agent-tooling/schemas/suggest-response.schema.json`
-- `docs/agent-tooling/schemas/context-response.schema.json`
+- `docs/agent-tooling/schemas/context-response.schema.json`, and `docs/agent-tooling/schemas/context-response-1.1.schema.json` with `--protocol 1.1`
 - `docs/agent-tooling/schemas/query-response.schema.json`
 - `docs/agent-tooling/schemas/symbols-response.schema.json`
 
@@ -654,6 +654,8 @@ JSON payload:
 - `contracts` (`requires`, `ensures`, `invariant`)
 - `related_tests[]`
 
+`--limit <n>` gives the first `n` entries of `dependencies[]`, `callers[]` and `related_tests[]`, each. In version `1.0` the answer does not say that entries are missing. Use [version 1.1](#pages-of-aic-context) for that.
+
 A declared effect of the target is a dependency with the relation `effect`, and `doc` is its `///` text. `--for "effect db"` shows the effect itself.
 
 When the project has no such function, the target is looked up in `std`: `map.close_map` and `std.map.close_map` both work, also without a project.
@@ -664,6 +666,53 @@ Functions of two modules can have one name, and each has its own dependencies an
 
 - A method that several types of the visible modules have is listed for each of them. The same is true for a call through a trait, also in the program.
 - A `for` loop, `v[i]` and a list literal use functions of `std` without a call in the text. They are listed only for the program.
+
+### Pages of `aic context`
+
+With `--protocol 1.1`, the answer says how much of each section it has:
+
+```bash
+aic context --project examples/e7/context_query --for function process_user --depth 2 --limit 1 --protocol 1.1 --json
+```
+
+```json
+"sections": {
+  "dependencies": { "offset": 0, "returned": 1, "total": 4, "complete": false, "next_cursor": "dependencies.1.…", "beyond_depth": false },
+  "callers": { "offset": 0, "returned": 1, "total": 3, "complete": false, "next_cursor": "callers.1.…", "beyond_depth": false },
+  "related_tests": { "offset": 0, "returned": 1, "total": 1, "complete": true, "beyond_depth": false }
+}
+```
+
+- `total`: the entries of the section at this depth, without the limit
+- `offset` and `returned`: the entries before this page, and the entries on it
+- `complete`: no entry comes after this page. Exactly then there is no `next_cursor`
+- `beyond_depth`: a greater `--depth` gives more entries. `--depth` counts calls. The types in the signature of the target are always there, and their fields are not followed.
+- `excluded_modules[]`: modules outside of the project, such as `std.string`, whose functions the target or a listed function calls. Their functions are not in the section. Ask for one of them with `--for std.string.len`. In `callers` these are modules that the index of the project leaves out and that call a listed function, such as those of `generated.testgen`. The field is missing when there are none
+
+Two more fields are about the whole answer:
+
+- `revision`: a digest of all files that the answer depends on: the sources of the project, the files of the program with those of packages and of `std`, `aic.toml`, `aic.lock` and `aic.workspace.toml`
+- `skipped_files[]`: files with errors, as in `aic query`. Their functions are in no section and in no `total`, so callers can be missing even when `complete` is `true`. The field is missing when there are none, and in the answer for a cursor. The text output names three of them
+
+`--cursor <next_cursor>` gives the next page. Repeat the target, `--depth` and `--project`:
+
+```bash
+aic context --project examples/e7/context_query --for function process_user --depth 2 --limit 1 --cursor <next_cursor> --json
+```
+
+- The answer has only the section of the cursor, always in version `1.1`. The other sections are missing in the answer and in `sections`.
+- All pages together are the section without a limit: each entry once, in the same order.
+- `--limit` can be different for each page. Without it, the page has the rest of the section.
+- A cursor belongs to one state of the project. After a change of a file that the answer depends on, the command gives no answer, the exit status `1` and the text `the cursor is out of date`. Start again without a cursor. A cursor of another target, depth or project has the exit status `1` too, with `the cursor belongs to another query`.
+- Do not take a cursor apart or build one. Its form can change.
+
+A limit has to be at least `1`. `--limit 0`, a limit that is no number, and a text that is no cursor are usage errors (exit status `2`). A limit that is larger than a section gives the whole section.
+
+Each call reads and checks the project again, so a page takes as long as the whole report. Pages make the answers small, not the work. Take the largest limit that fits.
+
+The text output, without `--json`, always has the same information: `callers (1 to 1 of 3):`, the cursor, the modules that are not listed, and files with errors.
+
+[`examples/agent/all_callers.py`](../examples/agent/all_callers.py) gets all callers of a function in this way, and starts again when the project changes.
 
 ## `aic synthesize` output modes
 

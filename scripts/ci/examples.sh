@@ -1895,6 +1895,13 @@ fi
     "${AIC[@]}" context --project "examples/e7/context_query" --for function process_user --depth 2 --limit 3 --json >"$ARTIFACT_DIR/context_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/context_report.json" >/dev/null
     grep -q '"phase": "context"' "$ARTIFACT_DIR/context_report.json"
+    # All callers of a function, one on each page.
+    python3 examples/agent/all_callers.py "${AIC[0]}" "examples/e7/context_query" process_user 2 1 >"$ARTIFACT_DIR/all_callers.txt"
+    diff - "$ARTIFACT_DIR/all_callers.txt" <<'EOF'
+1 demo.context.app.orchestrate
+1 demo.context.tests.test_process_user_ok
+2 demo.context.app.main
+EOF
     "${AIC[@]}" query --project "examples/e7/symbol_query" --kind function --name 'validate*' --module demo.search --effects io --has-contract --generic-over T --limit 10 --json >"$ARTIFACT_DIR/query_report.json"
     python3 -m json.tool "$ARTIFACT_DIR/query_report.json" >/dev/null
     "${AIC[@]}" symbols --project "examples/e7/symbol_query" --json >"$ARTIFACT_DIR/symbols_report.json"

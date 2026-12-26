@@ -1,0 +1,65 @@
+{
+  "protocol_version": "1.1",
+  "phase": "context",
+  "depth": 2,
+  "limit": 1,
+  "signature": "fn process_user(user: User) -> Result[Int, AppError] requires user.age >= 0 ensures true",
+  "target": {
+    "name": "process_user",
+    "kind": "function",
+    "signature": "fn process_user(user: User) -> Result[Int, AppError] requires user.age >= 0 ensures true",
+    "module": "demo.context.workflow",
+    "parameters": []
+  },
+  "dependencies": [
+    {
+      "name": "AppError",
+      "kind": "enum",
+      "signature": "enum AppError { InvalidInput }",
+      "module": "demo.context.workflow",
+      "relation": "signature_type",
+      "distance": 1
+    }
+  ],
+  "callers": [
+    {
+      "name": "orchestrate",
+      "signature": "fn orchestrate() -> Int",
+      "module": "demo.context.app",
+      "distance": 1
+    }
+  ],
+  "contracts": {
+    "requires": "user.age >= 0",
+    "ensures": "true"
+  },
+  "related_tests": [
+    "demo.context.tests.test_process_user_ok"
+  ],
+  "revision": "25dd1ca1b32c3066034e25374a0d937993cad38639d4aec0191c7f0543ec68a7",
+  "sections": {
+    "dependencies": {
+      "offset": 0,
+      "returned": 1,
+      "total": 4,
+      "complete": false,
+      "next_cursor": "dependencies.1.1b2e405045387353.ec58a0a169b3fc24",
+      "beyond_depth": false
+    },
+    "callers": {
+      "offset": 0,
+      "returned": 1,
+      "total": 3,
+      "complete": false,
+      "next_cursor": "callers.1.1b2e405045387353.a6b7b010e3a8a639",
+      "beyond_depth": false
+    },
+    "related_tests": {
+      "offset": 0,
+      "returned": 1,
+      "total": 1,
+      "complete": true,
+      "beyond_depth": false
+    }
+  }
+}

@@ -846,7 +846,9 @@ fn cli_help_snapshots_are_stable() {
         "--for <TARGET>...",
         "--depth <N>",
         "--limit <N>",
+        "--cursor <CURSOR>",
         "--project <PROJECT>",
+        "--protocol <VERSION>",
         "--json",
     ] {
         assert!(
@@ -1560,6 +1562,74 @@ fn context_command_applies_limit_and_reports_stable_invalid_targets() {
     assert!(
         stderr.contains("context: unknown context target `missing_target`"),
         "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn context_command_gives_the_pages_of_a_section() {
+    let project = tempdir().expect("tempdir");
+    write_context_fixture(project.path());
+    let context = |more: &[&str]| {
+        let mut args = vec!["context", "--for", "process_user", "--depth", "2"];
+        args.extend(more);
+        run_aic_in_dir(project.path(), &args)
+    };
+    let json = |more: &[&str]| -> Value {
+        let out = context(&[more, &["--json"]].concat());
+        assert_eq!(out.status.code(), Some(0), "{more:?}");
+        serde_json::from_slice(&out.stdout).expect("context json")
+    };
+
+    // A client that does not ask for the version sees no new field.
+    let old = json(&["--limit", "1"]);
+    assert_eq!(old["protocol_version"], "1.0");
+    assert!(old.get("sections").is_none() && old.get("revision").is_none());
+
+    let whole = json(&["--protocol", "1.1"]);
+    let mut answer = json(&["--protocol", "1.1", "--limit", "1"]);
+    assert_eq!(answer["protocol_version"], "1.1");
+    assert_eq!(answer["sections"]["related_tests"]["complete"], true);
+    let mut callers = Vec::new();
+    let mut first_cursor = None;
+    loop {
+        callers.extend(answer["callers"].as_array().expect("callers").clone());
+        let page = &answer["sections"]["callers"];
+        assert_eq!(page["total"], 3);
+        let Some(cursor) = page["next_cursor"].as_str().map(str::to_string) else {
+            assert_eq!(page["complete"], true);
+            break;
+        };
+        answer = json(&["--cursor", &cursor, "--limit", "1"]);
+        assert_eq!(answer["protocol_version"], "1.1");
+        assert!(answer.get("dependencies").is_none());
+        first_cursor.get_or_insert(cursor);
+    }
+    assert_eq!(Value::from(callers), whole["callers"]);
+
+    let text = |more: &[&str]| String::from_utf8_lossy(&context(more).stdout).into_owned();
+    assert!(text(&["--limit", "1"]).contains("callers (1 to 1 of 3):"));
+    assert!(text(&[]).contains("callers (3):"));
+    let cursor = first_cursor.expect("a cursor");
+    let rest = text(&["--cursor", &cursor]);
+    assert!(rest.contains("callers (2 to 3 of 3):") && !rest.contains("dependencies"));
+
+    for wrong in [
+        ["--limit", "0"],
+        ["--limit", "-1"],
+        ["--cursor", "callers.1"],
+    ] {
+        assert_eq!(context(&wrong).status.code(), Some(2), "{wrong:?}");
+    }
+    let main = project.path().join("src/main.aic");
+    let newer = fs::read_to_string(&main).expect("main") + "fn more() -> Int { orchestrate() }\n";
+    fs::write(&main, newer).expect("a newer main");
+    let stale = context(&["--cursor", &cursor, "--json"]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(stale.stdout.is_empty());
+    let error = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        error.contains("context: the cursor is out of date"),
+        "{error}"
     );
 }
 

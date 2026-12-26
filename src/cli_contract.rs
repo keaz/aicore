@@ -112,7 +112,15 @@ pub static COMMAND_CONTRACTS: &[CommandContract] = &[
     CommandContract {
         name: "context",
         description: "Emit minimal dependency/caller/contracts context for a target symbol",
-        stable_flags: &["--for", "--depth", "--limit", "--project", "--json"],
+        stable_flags: &[
+            "--for",
+            "--depth",
+            "--limit",
+            "--cursor",
+            "--project",
+            "--protocol",
+            "--json",
+        ],
         output_modes: &["text", "json"],
     },
     CommandContract {
@@ -580,11 +588,18 @@ pub static SURFACE_SCHEMA_CONTRACTS: &[SurfaceSchemaContract] = &[
 ];
 
 /// The schemas of the versions after 1.0, by phase.
-pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[(
-    "patch",
-    CLI_JSON_PROTOCOL_CURRENT_VERSION,
-    "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
-)];
+pub static NEWER_SCHEMAS: &[(&str, &str, &str)] = &[
+    (
+        "context",
+        CLI_JSON_PROTOCOL_CURRENT_VERSION,
+        "docs/agent-tooling/schemas/context-response-1.1.schema.json",
+    ),
+    (
+        "patch",
+        CLI_JSON_PROTOCOL_CURRENT_VERSION,
+        "docs/agent-tooling/schemas/patch-response-1.1.schema.json",
+    ),
+];
 
 /// The version of a `--protocol` flag: the newest one that the caller can read.
 pub fn parse_protocol_flag(raw: &str) -> Result<&'static str, String> {
