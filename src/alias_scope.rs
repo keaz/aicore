@@ -14,6 +14,11 @@ use crate::ir;
 
 const ROOT_MODULE: &str = "<root>";
 
+/// The most parts of the types that take the place of the aliases in one type. A larger
+/// type keeps the names of the rest: each of `type B = (A, A); type C = (B, B); ..` is twice
+/// as large as the one before. The checker reports it (`E1381`).
+const MOST_PARTS: usize = 20_000;
+
 /// Which aliases [`AliasScope::expand`] replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpandedAliases {
@@ -42,6 +47,8 @@ pub struct AliasScope {
     /// The ambiguous aliases with a use that keeps the name, because it
     /// has the wrong number of arguments. The checker reports them.
     kept: BTreeSet<usize>,
+    /// How many parts [`AliasScope::expand`] has made so far.
+    parts: usize,
 }
 
 impl AliasScope {
@@ -122,6 +129,7 @@ impl AliasScope {
             current: 0,
             expanded: ExpandedAliases::Ambiguous,
             kept: BTreeSet::new(),
+            parts: 0,
         };
         scope.drop_cyclic();
         Some(scope)
@@ -167,9 +175,14 @@ impl AliasScope {
     /// `ty` in the current item with its aliases replaced; `None` when nothing
     /// changes.
     pub fn expand(&mut self, ty: &ast::TypeExpr) -> Option<ast::TypeExpr> {
+        self.parts = 0;
+        self.expand_part(ty)
+    }
+
+    fn expand_part(&mut self, ty: &ast::TypeExpr) -> Option<ast::TypeExpr> {
         if let ast::TypeKind::WithEffects { result, effects } = &ty.kind {
             let kind = ast::TypeKind::WithEffects {
-                result: Box::new(self.expand(result)?),
+                result: Box::new(self.expand_part(result)?),
                 effects: effects.clone(),
             };
             return Some(ast::TypeExpr {
@@ -180,12 +193,13 @@ impl AliasScope {
         let ast::TypeKind::Named { name, args } = &ty.kind else {
             return None;
         };
-        let new_args: Vec<_> = args.iter().map(|arg| self.expand(arg)).collect();
+        let new_args: Vec<_> = args.iter().map(|arg| self.expand_part(arg)).collect();
         let is_changed = new_args.iter().any(Option::is_some);
         let args: Vec<_> = (args.iter().zip(new_args))
             .map(|(arg, new)| new.unwrap_or_else(|| arg.clone()))
             .collect();
-        if let Some(alias) = self.alias_for(name) {
+        let is_too_large = self.parts > MOST_PARTS;
+        if let Some(alias) = self.alias_for(name).filter(|_| !is_too_large) {
             let (index, module) = (alias.index, alias.module.clone());
             if alias.generics.len() == args.len() {
                 let bindings: BTreeMap<_, _> = alias
@@ -195,6 +209,7 @@ impl AliasScope {
                     .zip(&args)
                     .collect();
                 let target = substitute(&alias.target, &bindings, ty.span);
+                self.parts += parts_of(&target);
                 // The target can name an alias that its own module sees.
                 return Some(self.expand_in(&module, &target).unwrap_or(target));
             }
@@ -213,7 +228,7 @@ impl AliasScope {
         let current = self.current;
         let item = (module.to_string(), self.items[current].1.clone());
         let before = std::mem::replace(&mut self.items[current], item);
-        let expanded = self.expand(ty);
+        let expanded = self.expand_part(ty);
         self.items[current] = before;
         expanded
     }
@@ -271,6 +286,15 @@ fn type_names_in<'a>(ty: &'a ast::TypeExpr, out: &mut BTreeSet<&'a str>) {
         args.iter().for_each(|arg| type_names_in(arg, out));
     } else if let ast::TypeKind::WithEffects { result, .. } = &ty.kind {
         type_names_in(result, out);
+    }
+}
+
+/// The number of types in `ty`, with itself.
+fn parts_of(ty: &ast::TypeExpr) -> usize {
+    1 + match &ty.kind {
+        ast::TypeKind::Named { args, .. } => args.iter().map(parts_of).sum(),
+        ast::TypeKind::WithEffects { result, .. } => parts_of(result),
+        _ => 0,
     }
 }
 

@@ -208,12 +208,11 @@ pub struct FrontendOptions {
     pub offline: bool,
 }
 
-/// Stack size for threads that run the compiler. The front end and code generator recurse once
-/// per nested expression, and an unoptimized build uses about 64 KiB of stack per level of
-/// `Checker::check_expr_with_expected`. A 40-term `a + b + ...` chain therefore needs more than
-/// the 2 MiB that Rust gives spawned threads (including test threads) and the 1 MiB of the
-/// Windows main thread.
-pub const COMPILER_THREAD_STACK_BYTES: usize = 64 * 1024 * 1024;
+/// Stack size for threads that run the compiler. The front end and the code generator call
+/// themselves for each level of a program. A build without optimization needs up to 190 KiB
+/// for a level, and a program has at most [`crate::parser::MOST_LEVELS`]. The system gives a
+/// thread the memory only for the part of its stack that it uses.
+pub const COMPILER_THREAD_STACK_BYTES: usize = 512 * 1024 * 1024;
 
 /// Runs `work` on a new thread named `name` with [`COMPILER_THREAD_STACK_BYTES`] of stack and
 /// returns its result. A panic in `work` is resumed on the calling thread. Returns an error only
@@ -458,6 +457,24 @@ fn run_frontend_passes(
         Some(&load.module_files),
         sources,
     );
+    if typecheck.is_stopped {
+        timings.typecheck_ms = elapsed_ms(typecheck_started);
+        diagnostics.append(&mut typecheck.diagnostics);
+        sort_diagnostics(&mut diagnostics);
+        return Ok(FrontendOutput {
+            ast,
+            ir,
+            resolution,
+            typecheck,
+            diagnostics,
+            item_modules,
+            has_tests,
+            module_files: load.module_files,
+            traits_of_paths,
+            file,
+            timings,
+        });
+    }
     let around = typecheck::drop_effects::Surroundings {
         resolution: &resolution,
         file: &file,
@@ -1873,7 +1890,7 @@ pub fn emit_ir_json(path: &Path) -> anyhow::Result<String> {
     if has_errors(&front.diagnostics) {
         anyhow::bail!("cannot emit IR with diagnostics errors")
     }
-    let json = serde_json::to_string_pretty(&front.ir)?;
+    let json = crate::json_text::to_indented(&front.ir)?;
     Ok(json)
 }
 

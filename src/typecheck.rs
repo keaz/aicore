@@ -30,6 +30,7 @@ mod capabilities;
 pub mod change_effect;
 mod constants;
 mod core_traits;
+mod declarations;
 mod derives;
 pub mod drop_effects;
 mod drop_shape;
@@ -63,12 +64,14 @@ mod std_fields;
 mod struct_values;
 mod supertraits;
 mod trait_methods;
+mod type_size;
 mod unknown_names;
 mod unused_results;
 
 use bound_calls::BoundCall;
 pub use capabilities::CapabilityUsage;
 pub(crate) use core_traits::impl_type_key;
+use declarations::Declarations;
 use effect_mismatch::Declared;
 use effect_names::with_clause_fix;
 use fn_effects::{effects_of, EffectVariables, Effects, Holders, Place};
@@ -141,6 +144,9 @@ enum IntegerLiteralValue {
 #[derive(Debug, Clone, Default)]
 pub struct TypecheckOutput {
     pub diagnostics: Vec<Diagnostic>,
+    /// The checker stopped at a type that is too large (`E1381`), so most of the program
+    /// has no types.
+    pub is_stopped: bool,
     pub function_effect_usage: BTreeMap<String, BTreeSet<String>>,
     pub function_effect_reasons: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// What the functions outside of `std` need in their `capabilities` clause.
@@ -764,6 +770,9 @@ struct Checker<'a> {
     /// Answers of `normalize_type` for types without an associated type, which only
     /// depend on the aliases.
     normalized_types: RefCell<HashMap<String, String>>,
+    has_too_large_type: Cell<bool>,
+    /// See [`Checker::stop_at_too_large_type`].
+    diagnostics_at_stop: Option<usize>,
     // Generic parameters of the declaration being checked (function, struct,
     // enum, trait, alias). Names in this set are valid type references.
     type_params_in_scope: BTreeSet<String>,
@@ -1064,7 +1073,7 @@ struct InlineContents {
 fn resolve_declaration<'a>(
     module: &str,
     ty: &str,
-    declarations: &'a BTreeMap<TypeKey, TypeDeclaration>,
+    declarations: &'a Declarations,
 ) -> Option<&'a TypeKey> {
     let base = base_type_name(ty);
     let find = |module: &str, name: &str| {
@@ -1075,7 +1084,7 @@ fn resolve_declaration<'a>(
     if let Some((module, name)) = base.rsplit_once('.') {
         return find(module, name);
     }
-    find(module, base).or_else(|| declarations.keys().find(|(_, name)| name == base))
+    find(module, base).or_else(|| declarations.named(base))
 }
 
 /// The type parameters of `owner` and the declarations that a value of type
@@ -1084,7 +1093,7 @@ fn inline_contents(
     module: &str,
     ty: &str,
     owner: &TypeDeclaration,
-    declarations: &BTreeMap<TypeKey, TypeDeclaration>,
+    declarations: &Declarations,
     inline_params: &BTreeMap<&TypeKey, BTreeSet<usize>>,
 ) -> InlineContents {
     let mut out = InlineContents::default();
@@ -1136,7 +1145,7 @@ fn part_text(part: &str, ty: &str, is_enum: bool) -> String {
 /// The enum and the variant whose `V { .. }` fields the struct `key` holds.
 fn variant_of_payload<'a>(
     key: &TypeKey,
-    declarations: &'a BTreeMap<TypeKey, TypeDeclaration>,
+    declarations: &'a Declarations,
 ) -> Option<(&'a str, &'a str)> {
     declarations
         .iter()
@@ -1647,6 +1656,8 @@ impl<'a> Checker<'a> {
             enforce_import_visibility: false,
             type_aliases,
             normalized_types: RefCell::default(),
+            has_too_large_type: Cell::default(),
+            diagnostics_at_stop: None,
             type_params_in_scope: BTreeSet::new(),
             type_param_bounds_in_scope: BTreeMap::new(),
             equal_types_in_scope: BTreeMap::new(),
@@ -1743,6 +1754,9 @@ impl<'a> Checker<'a> {
     }
 
     fn run(&mut self) {
+        if self.stop_at_large_declaration() {
+            return;
+        }
         self.check_no_null_boundary();
         self.projections = self.collect_projections();
         let declarations = self.type_declarations();
@@ -1877,6 +1891,9 @@ impl<'a> Checker<'a> {
                 ir::Item::Impl(def) => def.span,
                 ir::Item::Effect(def) => def.span,
             });
+            if self.diagnostics_at_stop.is_some() {
+                return;
+            }
         }
         self.enter_type_params(&[]);
         self.evaluate_compile_time_values();
@@ -1889,7 +1906,7 @@ impl<'a> Checker<'a> {
 
     /// The struct and enum declarations with the types of their fields and
     /// payloads, for the checks on recursive types.
-    fn type_declarations(&self) -> BTreeMap<TypeKey, TypeDeclaration> {
+    fn type_declarations(&self) -> Declarations {
         let mut out = BTreeMap::new();
         for ((module, name), info) in &self.resolution.module_struct_infos {
             let parts = info
@@ -1924,7 +1941,7 @@ impl<'a> Checker<'a> {
                 },
             );
         }
-        out
+        out.into()
     }
 
     /// The type `ty` as text, with the type aliases in it replaced.
@@ -1938,15 +1955,13 @@ impl<'a> Checker<'a> {
     /// `Option` and `Result`. A `Box`, a `Vec`, a function value or a `dyn`
     /// value keeps what it holds on the heap, so recursion through one of
     /// them is fine.
-    fn find_infinite_types(
-        declarations: &BTreeMap<TypeKey, TypeDeclaration>,
-    ) -> BTreeMap<TypeKey, InfiniteType> {
+    fn find_infinite_types(declarations: &Declarations) -> BTreeMap<TypeKey, InfiniteType> {
         // The type parameters each declaration contains without indirection:
         // `Pair[A, B]` contains `A` and `B`, `Vec[T]` does not contain `T`.
         let mut inline_params: BTreeMap<&TypeKey, BTreeSet<usize>> = BTreeMap::new();
         loop {
             let mut changed = false;
-            for (key, declaration) in declarations {
+            for (key, declaration) in declarations.iter() {
                 for (_, ty) in &declaration.parts {
                     let found =
                         inline_contents(&key.0, ty, declaration, declarations, &inline_params);
@@ -1961,7 +1976,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut edges: BTreeMap<&TypeKey, Vec<(TypeKey, &str, &str)>> = BTreeMap::new();
-        for (key, declaration) in declarations {
+        for (key, declaration) in declarations.iter() {
             for (part, ty) in &declaration.parts {
                 let found = inline_contents(&key.0, ty, declaration, declarations, &inline_params);
                 for next in found.declarations {
@@ -1969,6 +1984,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        declarations::keep_circles(&mut edges);
         let mut infinite = BTreeMap::new();
         for start in edges.keys() {
             if variant_of_payload(start, declarations).is_some() {
@@ -2018,12 +2034,10 @@ impl<'a> Checker<'a> {
     /// `D[P]` name the type `E[.. P ..]`, an edge leads from `P` to that
     /// parameter of `E`; it grows when the argument is more than `P` itself.
     /// The set of types is endless exactly when a cycle has a growing edge.
-    fn find_growing_types(
-        declarations: &BTreeMap<TypeKey, TypeDeclaration>,
-    ) -> BTreeMap<TypeKey, String> {
+    fn find_growing_types(declarations: &Declarations) -> BTreeMap<TypeKey, String> {
         type Node<'a> = (&'a TypeKey, usize);
         let mut edges: BTreeMap<Node, Vec<(Node, bool, String)>> = BTreeMap::new();
-        for (key, declaration) in declarations {
+        for (key, declaration) in declarations.iter() {
             for (part, ty) in &declaration.parts {
                 let mut stack = vec![ty.clone()];
                 while let Some(current) = stack.pop() {
@@ -2144,7 +2158,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Reports the declarations of `find_growing_types` (E1337).
-    fn report_growing_types(&mut self, declarations: &BTreeMap<TypeKey, TypeDeclaration>) -> bool {
+    fn report_growing_types(&mut self, declarations: &Declarations) -> bool {
         let growing = Self::find_growing_types(declarations);
         if growing.is_empty() {
             return false;
@@ -2659,6 +2673,14 @@ impl<'a> Checker<'a> {
     }
 
     fn finish(mut self) -> TypecheckOutput {
+        if let Some(count) = self.diagnostics_at_stop {
+            self.diagnostics.truncate(count);
+            return TypecheckOutput {
+                diagnostics: self.diagnostics,
+                is_stopped: true,
+                ..TypecheckOutput::default()
+            };
+        }
         self.report_open_calls();
         self.flush_deferred_holes();
         self.check_generic_core_bindings();
@@ -2738,6 +2760,7 @@ impl<'a> Checker<'a> {
         };
         TypecheckOutput {
             diagnostics: self.diagnostics,
+            is_stopped: false,
             function_effect_usage: self.effect_usage,
             function_effect_reasons: self.effect_reasons,
             capability_usage: self.capability_usage,
@@ -7028,6 +7051,9 @@ impl<'a> Checker<'a> {
         contract_mode: bool,
         expected_ty: Option<&str>,
     ) -> String {
+        if self.diagnostics_at_stop.is_some() {
+            return "<?>".to_string();
+        }
         if let Some((_, ty)) = self.receiver.as_ref().filter(|it| it.0 == expr.node) {
             return self.widened_type(expr, ty.clone(), expected_ty);
         }
@@ -7046,6 +7072,10 @@ impl<'a> Checker<'a> {
             contract_mode,
             expected_ty,
         );
+        let ty = self.limited(ty);
+        if self.stop_at_too_large_type(expr.span) {
+            return "<?>".to_string();
+        }
         if in_closure {
             if let Some(total) = self.total.as_mut() {
                 total.closure_depth -= 1;
@@ -9968,18 +9998,13 @@ impl<'a> Checker<'a> {
                     && !arms.iter().all(|arm| arm.body.has_untyped_number());
                 let mut literal_arms = Vec::new();
                 // Unguarded arms seen so far, as rows of the usefulness matrix.
-                let mut covered: Vec<Vec<match_usefulness::Pat>> = Vec::new();
+                let mut covered = match_usefulness::Arms::default();
 
                 for arm in arms {
                     let arm_pat = self.pattern_to_usefulness(&arm.pattern, &match_ty);
                     let redundant = !failed_scrutinee
                         && !is_hidden_type
-                        && !match_usefulness::is_useful(
-                            &covered,
-                            std::slice::from_ref(&arm_pat),
-                            &column,
-                            self,
-                        );
+                        && !covered.is_useful(&arm_pat, &column, self);
                     if redundant {
                         // The catch-all arm of a desugared `if let`,
                         // `while let` or `let ... else` is unreachable when
@@ -10044,7 +10069,7 @@ impl<'a> Checker<'a> {
                             );
                         }
                     } else {
-                        covered.push(vec![arm_pat]);
+                        covered.push(arm_pat);
                     }
                     let is_let_else =
                         desugared_arm_kind(&arm.pattern) == Some(DesugaredArm::LetElse);
@@ -14200,6 +14225,16 @@ impl<'a> Checker<'a> {
     /// Patterns that do not fit the scrutinee type (already reported by
     /// `check_pattern`) become wildcards so they add no spurious
     /// exhaustiveness or reachability diagnostics.
+    /// Whether a value of the type `ty` can have the constructor `ctor`.
+    fn has_constructor(&self, ty: &str, ctor: &match_usefulness::Ctor) -> bool {
+        // An enum can have thousands of variants, and a `match` a pattern for each.
+        if let (match_usefulness::Ctor::Variant(name), Some(info)) = (ctor, self.find_enum(ty)) {
+            return info.variants.contains_key(name);
+        }
+        let all = match_usefulness::PatternTypes::constructors(self, ty);
+        all.is_some_and(|all| all.contains(ctor))
+    }
+
     fn pattern_to_usefulness(&self, pattern: &ir::Pattern, ty: &str) -> match_usefulness::Pat {
         use match_usefulness::{Ctor, Pat};
         let ty = self.without_boxes(ty);
@@ -14288,10 +14323,7 @@ impl<'a> Checker<'a> {
                     let short = split_variant_path(name).map_or(name.as_str(), |(_, v)| v);
                     Ctor::Variant(short.to_string())
                 };
-                let Some(all) = match_usefulness::PatternTypes::constructors(self, &ty) else {
-                    return Pat::Wild;
-                };
-                if !all.contains(&ctor) {
+                if !self.has_constructor(&ty, &ctor) {
                     return Pat::Wild;
                 }
                 let fields = match_usefulness::PatternTypes::field_types(self, &ty, &ctor);
@@ -14333,7 +14365,7 @@ impl<'a> Checker<'a> {
         scrutinee_span: crate::span::Span,
         arms: &[ir::MatchArm],
         ty: &str,
-        covered: &[Vec<match_usefulness::Pat>],
+        covered: &match_usefulness::Arms,
     ) {
         let has_no_values = |info: &EnumInfo| info.variants.is_empty();
         let matched_enum = self.find_enum(&self.without_boxes(ty));
@@ -14341,8 +14373,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let column = vec![ty.to_string()];
-        let missing =
-            match_usefulness::missing_rows(covered, &column, self, match_usefulness::MAX_WITNESSES);
+        let missing = covered.missing(&column, self);
         if missing.is_empty() {
             return;
         }
@@ -16845,18 +16876,21 @@ impl<'a> Checker<'a> {
     fn normalize_type(&self, ty: &str) -> String {
         if projection::has_projection(ty) {
             // The bounds in scope decide.
-            return self.expand_aliases(ty, &mut BTreeSet::new());
+            return self.expanded_type(ty);
         }
         if let Some(known) = self.normalized_types.borrow().get(ty) {
             return known.clone();
         }
-        let normalized = self.expand_aliases(ty, &mut BTreeSet::new());
+        let normalized = self.expanded_type(ty);
         let mut known = self.normalized_types.borrow_mut();
         known.insert(ty.to_string(), normalized.clone());
         normalized
     }
 
-    fn expand_aliases(&self, ty: &str, visiting: &mut BTreeSet<String>) -> String {
+    fn expand_aliases(&self, ty: &str, visiting: &mut type_size::OpenAliases) -> String {
+        if visiting.is_too_large {
+            return "<?>".to_string();
+        }
         let base = base_type_name(ty);
         let canonical_base = canonical_builtin_type_name(base);
         let normalized_args = extract_generic_args(ty).map(|args| {
@@ -16901,6 +16935,7 @@ impl<'a> Checker<'a> {
         };
 
         visiting.remove(base);
+        visiting.is_too_large |= type_size::is_too_large(&expanded);
         expanded
     }
 

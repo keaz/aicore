@@ -203,6 +203,7 @@ STD_AND_CLI_TESTS := \
 	git_packages_tests \
 	weak_tests_tests \
 	other_languages_tests \
+	deep_code_tests \
 	work_dir_tests
 
 test-std-and-cli:

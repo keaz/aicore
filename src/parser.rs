@@ -16,8 +16,12 @@ use crate::suggest;
 mod clauses;
 mod effects;
 mod foreign_forms;
+mod levels;
 mod macros;
 mod newtypes;
+
+use levels::{Levels, TooDeep};
+pub use levels::{MOST_BLOCK_LEVELS, MOST_LEVELS, MOST_LOOP_LEVELS, MOST_TYPE_LEVELS};
 
 const TUPLE_INTERNAL_NAME: &str = "Tuple";
 /// Prefix of the temporary of a destructured tuple pattern in `let`.
@@ -500,6 +504,7 @@ struct Parser<'a> {
     steps: Cell<usize>,
     step_budget: usize,
     stuck_at: Cell<usize>,
+    levels: Levels,
     /// Byte offsets of `>` characters still to be consumed from a `>>` or
     /// `>>>` token that closed nested `<..>` type arguments (E1323).
     pending_angle_closes: Vec<usize>,
@@ -611,6 +616,7 @@ impl<'a> Parser<'a> {
             steps: Cell::new(0),
             step_budget,
             stuck_at: Cell::new(0),
+            levels: Levels::default(),
             pending_angle_closes: Vec::new(),
             at_return_type: false,
             in_ensures: false,
@@ -622,15 +628,29 @@ impl<'a> Parser<'a> {
             tokens: self.tokens.len(),
             steps: self.steps.get(),
             budget: self.step_budget,
-            budget_exhausted: self.budget_exhausted(),
+            budget_exhausted: self.budget_exhausted() && self.levels.too_deep.is_none(),
         }
     }
 
+    /// The parser reads nothing more: each token is the end of the file.
     fn budget_exhausted(&self) -> bool {
-        self.steps.get() > self.step_budget
+        self.steps.get() > self.step_budget || self.levels.too_deep.is_some()
     }
 
     fn parse_program(&mut self) -> Option<Program> {
+        let program = self.parse_items();
+        match self.levels.too_deep {
+            None => program,
+            Some(too_deep) => {
+                // What follows this error comes from the text that the parser did not read.
+                self.diagnostics.truncate(too_deep.diagnostics);
+                self.diagnostics.push(too_deep.error(self.file));
+                None
+            }
+        }
+    }
+
+    fn parse_items(&mut self) -> Option<Program> {
         let start = self.current_span().start;
         let module = if self.at_kind(|k| matches!(k, TokenKind::KwModule)) {
             self.bump();
@@ -3279,8 +3299,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_type(&mut self) -> Option<TypeExpr> {
-        let ty = self.parse_type_without_path()?;
-        self.parse_associated_path(ty)
+        self.nested_type(|parser| {
+            let ty = parser.parse_type_without_path()?;
+            parser.parse_associated_path(ty)
+        })
     }
 
     /// `::Item` after the type `owner`, as often as it is there.
@@ -3288,6 +3310,7 @@ impl<'a> Parser<'a> {
         while self.at_kind(|k| matches!(k, TokenKind::ColonColon)) {
             self.bump();
             let (name, span) = self.expect_ident("E1027", "expected path segment")?;
+            self.wrap_in_level();
             owner = TypeExpr {
                 span: Span::new(owner.span.start, span.end),
                 kind: TypeKind::Named {
@@ -3515,7 +3538,7 @@ impl<'a> Parser<'a> {
         // Inside a block, `{` starts block expressions and struct literals
         // again, also when the block is part of a head.
         let braces = std::mem::replace(&mut self.braces, BraceContext::Operand);
-        let block = self.parse_block_contents();
+        let block = self.nested_block(Self::parse_block_contents);
         self.braces = braces;
         block
     }
@@ -4185,7 +4208,7 @@ impl<'a> Parser<'a> {
             let (target, _) = self.expect_ident("E1060", "expected assignment target")?;
             (target, Vec::new())
         };
-        path.extend(self.parse_place_path()?);
+        path.extend(self.nested(Self::parse_place_path)?);
         Some((target, path))
     }
 
@@ -4194,6 +4217,7 @@ impl<'a> Parser<'a> {
     fn parse_place_path(&mut self) -> Option<Vec<PlaceProjection>> {
         let mut path = Vec::new();
         loop {
+            self.wrap_in_level();
             if self.at_kind(|k| matches!(k, TokenKind::Dot)) {
                 self.bump();
                 let token = self.current().clone();
@@ -4321,7 +4345,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self) -> Option<Expr> {
-        self.parse_range()
+        self.nested(Self::parse_range)
     }
 
     /// Range expressions bind loosest: `a..b`, `a..=b`, `a..`, `..b`,
@@ -4341,7 +4365,7 @@ impl<'a> Parser<'a> {
         let op_end = self.current_span().end;
         self.bump(); // .. or ..=
         let upper = if self.range_end_follows() {
-            Some(self.parse_or()?)
+            Some(self.nested(Self::parse_or)?)
         } else {
             None
         };
@@ -4394,236 +4418,114 @@ impl<'a> Parser<'a> {
             && self.at_kind(|k| matches!(k, TokenKind::LBrace)))
     }
 
-    fn parse_or(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_and()?;
-        while self.at_kind(|k| matches!(k, TokenKind::OrOr)) {
+    /// `first op next op next ..`, from the left. `op` gives the operator of a token.
+    fn parse_chain(
+        &mut self,
+        first: Expr,
+        op: fn(&TokenKind) -> Option<BinOp>,
+        next: fn(&mut Self) -> Option<Expr>,
+    ) -> Option<Expr> {
+        let mut expr = first;
+        while let Some(op) = op(&self.current().kind) {
             self.bump();
-            let rhs = self.parse_and()?;
+            let rhs = self.nested(next)?;
+            self.wrap_in_level();
             let span = expr.span.join(rhs.span);
+            let (lhs, rhs) = (Box::new(expr), Box::new(rhs));
             expr = Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::Or,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
+                kind: ExprKind::Binary { op, lhs, rhs },
                 span,
             };
         }
         Some(expr)
+    }
+
+    fn parse_or(&mut self) -> Option<Expr> {
+        let first = self.parse_and()?;
+        let op = |it: &TokenKind| matches!(it, TokenKind::OrOr).then_some(BinOp::Or);
+        self.parse_chain(first, op, Self::parse_and)
     }
 
     fn parse_and(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_bit_or()?;
-        while self.at_kind(|k| matches!(k, TokenKind::AndAnd)) {
-            self.bump();
-            let rhs = self.parse_bit_or()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::And,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_bit_or()?;
+        let op = |it: &TokenKind| matches!(it, TokenKind::AndAnd).then_some(BinOp::And);
+        self.parse_chain(first, op, Self::parse_bit_or)
     }
 
     fn parse_bit_or(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_bit_xor()?;
-        while self.at_kind(|k| matches!(k, TokenKind::Pipe)) {
-            self.bump();
-            let rhs = self.parse_bit_xor()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::BitOr,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_bit_xor()?;
+        let op = |it: &TokenKind| matches!(it, TokenKind::Pipe).then_some(BinOp::BitOr);
+        self.parse_chain(first, op, Self::parse_bit_xor)
     }
 
     fn parse_bit_xor(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_bit_and()?;
-        while self.at_kind(|k| matches!(k, TokenKind::Caret)) {
-            self.bump();
-            let rhs = self.parse_bit_and()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::BitXor,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_bit_and()?;
+        let op = |it: &TokenKind| matches!(it, TokenKind::Caret).then_some(BinOp::BitXor);
+        self.parse_chain(first, op, Self::parse_bit_and)
     }
 
     fn parse_bit_and(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_equality()?;
-        while self.at_kind(|k| matches!(k, TokenKind::Ampersand)) {
-            self.bump();
-            let rhs = self.parse_equality()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op: BinOp::BitAnd,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_equality()?;
+        let op = |it: &TokenKind| matches!(it, TokenKind::Ampersand).then_some(BinOp::BitAnd);
+        self.parse_chain(first, op, Self::parse_equality)
     }
 
     fn parse_equality(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_comparison()?;
-        loop {
-            let op = if self.at_kind(|k| matches!(k, TokenKind::EqEq)) {
-                Some(BinOp::Eq)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Ne)) {
-                Some(BinOp::Ne)
-            } else {
-                None
-            };
-            let Some(op) = op else { break };
-            self.bump();
-            let rhs = self.parse_comparison()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_comparison()?;
+        let op = |it: &TokenKind| match it {
+            TokenKind::EqEq => Some(BinOp::Eq),
+            TokenKind::Ne => Some(BinOp::Ne),
+            _ => None,
+        };
+        self.parse_chain(first, op, Self::parse_comparison)
     }
 
     fn parse_comparison(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_shift()?;
-        loop {
-            let op = if self.at_kind(|k| matches!(k, TokenKind::Lt)) {
-                Some(BinOp::Lt)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Le)) {
-                Some(BinOp::Le)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Gt)) {
-                Some(BinOp::Gt)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Ge)) {
-                Some(BinOp::Ge)
-            } else {
-                None
-            };
-            let Some(op) = op else { break };
-            self.bump();
-            let rhs = self.parse_shift()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_shift()?;
+        let op = |it: &TokenKind| match it {
+            TokenKind::Lt => Some(BinOp::Lt),
+            TokenKind::Le => Some(BinOp::Le),
+            TokenKind::Gt => Some(BinOp::Gt),
+            TokenKind::Ge => Some(BinOp::Ge),
+            _ => None,
+        };
+        self.parse_chain(first, op, Self::parse_shift)
     }
 
     fn parse_shift(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_term()?;
-        loop {
-            let op = if self.at_kind(|k| matches!(k, TokenKind::LShift)) {
-                Some(BinOp::Shl)
-            } else if self.at_kind(|k| matches!(k, TokenKind::RShift)) {
-                Some(BinOp::Shr)
-            } else if self.at_kind(|k| matches!(k, TokenKind::URShift)) {
-                Some(BinOp::Ushr)
-            } else {
-                None
-            };
-            let Some(op) = op else { break };
-            self.bump();
-            let rhs = self.parse_term()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_term()?;
+        let op = |it: &TokenKind| match it {
+            TokenKind::LShift => Some(BinOp::Shl),
+            TokenKind::RShift => Some(BinOp::Shr),
+            TokenKind::URShift => Some(BinOp::Ushr),
+            _ => None,
+        };
+        self.parse_chain(first, op, Self::parse_term)
     }
 
     fn parse_term(&mut self) -> Option<Expr> {
-        let mut expr = self.parse_factor()?;
-        loop {
-            let op = if self.at_kind(|k| matches!(k, TokenKind::Plus)) {
-                Some(BinOp::Add)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Minus)) {
-                Some(BinOp::Sub)
-            } else {
-                None
-            };
-            let Some(op) = op else { break };
-            self.bump();
-            let rhs = self.parse_factor()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let first = self.parse_factor()?;
+        let op = |it: &TokenKind| match it {
+            TokenKind::Plus => Some(BinOp::Add),
+            TokenKind::Minus => Some(BinOp::Sub),
+            _ => None,
+        };
+        self.parse_chain(first, op, Self::parse_factor)
     }
 
     fn parse_factor(&mut self) -> Option<Expr> {
         let first = self.block_statement;
-        let mut expr = self.parse_cast()?;
+        let expr = self.parse_cast()?;
         if first == Some(expr.span.start) && self.starts_deref_after_block(&expr) {
             return Some(expr);
         }
-        loop {
-            let op = if self.at_kind(|k| matches!(k, TokenKind::Star)) {
-                Some(BinOp::Mul)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Slash)) {
-                Some(BinOp::Div)
-            } else if self.at_kind(|k| matches!(k, TokenKind::Percent)) {
-                Some(BinOp::Mod)
-            } else {
-                None
-            };
-            let Some(op) = op else { break };
-            self.bump();
-            let rhs = self.parse_cast()?;
-            let span = expr.span.join(rhs.span);
-            expr = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    lhs: Box::new(expr),
-                    rhs: Box::new(rhs),
-                },
-                span,
-            };
-        }
-        Some(expr)
+        let op = |it: &TokenKind| match it {
+            TokenKind::Star => Some(BinOp::Mul),
+            TokenKind::Slash => Some(BinOp::Div),
+            TokenKind::Percent => Some(BinOp::Mod),
+            _ => None,
+        };
+        self.parse_chain(expr, op, Self::parse_cast)
     }
 
     /// `operand as Type`: binds tighter than binary operators and looser
@@ -4635,6 +4537,7 @@ impl<'a> Parser<'a> {
         while matches!(&self.current().kind, TokenKind::Ident(name) if name == "as") {
             self.bump();
             let ty = self.parse_type()?;
+            self.wrap_in_level();
             let span = Span::new(expr.span.start, ty.span.end);
             let callee = format!("{}{}", CAST_BUILTIN_PREFIX, type_repr_text(&ty));
             expr = Expr {
@@ -4669,7 +4572,7 @@ impl<'a> Parser<'a> {
             // `*b` is the value the box `b` holds.
             let start = self.current_span().start;
             self.bump();
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::FieldAccess {
@@ -4690,7 +4593,7 @@ impl<'a> Parser<'a> {
             } else {
                 false
             };
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::Borrow {
@@ -4702,7 +4605,7 @@ impl<'a> Parser<'a> {
         if self.at_kind(|k| matches!(k, TokenKind::KwAwait)) {
             let start = self.current_span().start;
             self.bump();
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::Await {
@@ -4713,7 +4616,7 @@ impl<'a> Parser<'a> {
         if self.at_kind(|k| matches!(k, TokenKind::Minus)) {
             let start = self.current_span().start;
             self.bump();
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::Unary {
@@ -4725,7 +4628,7 @@ impl<'a> Parser<'a> {
         if self.at_kind(|k| matches!(k, TokenKind::Bang)) {
             let start = self.current_span().start;
             self.bump();
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::Unary {
@@ -4737,7 +4640,7 @@ impl<'a> Parser<'a> {
         if self.at_kind(|k| matches!(k, TokenKind::Tilde)) {
             let start = self.current_span().start;
             self.bump();
-            let expr = self.parse_unary()?;
+            let expr = self.nested(Self::parse_unary)?;
             return Some(Expr {
                 span: Span::new(start, expr.span.end),
                 kind: ExprKind::Unary {
@@ -4849,6 +4752,15 @@ impl<'a> Parser<'a> {
         // `::[T, U]` before a call's arguments: explicit generic arguments.
         let mut type_args: Option<Vec<TypeExpr>> = None;
         loop {
+            let goes_on = |k: &TokenKind| {
+                matches!(
+                    k,
+                    TokenKind::LParen | TokenKind::Dot | TokenKind::LBracket | TokenKind::Question
+                )
+            };
+            if self.at_kind(goes_on) {
+                self.wrap_in_level();
+            }
             if type_args.is_none()
                 && self.at_kind(|k| matches!(k, TokenKind::ColonColon))
                 && matches!(
@@ -5007,6 +4919,7 @@ impl<'a> Parser<'a> {
                             return None;
                         };
                         self.bump();
+                        self.wrap_in_level();
                         let inner_span = Span::new(expr.span.start, span.end);
                         expr = Expr {
                             kind: ExprKind::FieldAccess {
@@ -5369,7 +5282,7 @@ impl<'a> Parser<'a> {
         let then_block = self.parse_block()?;
         if self.recover_elif_keyword() {
             // `elif` now reads as `if`: parse it as `else if`.
-            let nested = self.parse_if_expr()?;
+            let nested = self.nested(Self::parse_if_expr)?;
             let end = nested.span.end;
             return Some(Expr {
                 kind: ExprKind::If {
@@ -5404,7 +5317,7 @@ impl<'a> Parser<'a> {
         self.bump(); // else
 
         let else_block = if self.at_kind(|k| matches!(k, TokenKind::KwIf)) {
-            let nested = self.parse_if_expr()?;
+            let nested = self.nested(Self::parse_if_expr)?;
             Block {
                 span: nested.span,
                 stmts: Vec::new(),
@@ -5487,7 +5400,7 @@ impl<'a> Parser<'a> {
             );
         }
         self.refuse_loop_clauses("for")?;
-        let body = self.parse_block()?;
+        let body = self.nested_loop(Self::parse_block)?;
         // `for i in a..b` and `for i in a..=b` count directly; other
         // iterables (including `Range` values) use the iterator protocol.
         match split_range_call(iterable) {
@@ -5513,7 +5426,7 @@ impl<'a> Parser<'a> {
         let else_block = if self.at_kind(|k| matches!(k, TokenKind::KwElse)) {
             self.bump();
             if self.at_kind(|k| matches!(k, TokenKind::KwIf)) {
-                let nested = self.parse_if_expr()?;
+                let nested = self.nested(Self::parse_if_expr)?;
                 Block {
                     span: nested.span,
                     stmts: Vec::new(),
@@ -5572,7 +5485,7 @@ impl<'a> Parser<'a> {
         }
         let cond = self.parse_expr_before_block()?;
         let clauses = self.parse_loop_clauses()?;
-        let body = self.parse_block()?;
+        let body = self.nested_loop(Self::parse_block)?;
         let end = body.span.end;
         let (cond, body) = clauses.add_to(cond, body, self);
         Some(Expr {
@@ -5597,7 +5510,7 @@ impl<'a> Parser<'a> {
         )?;
         let scrutinee = self.parse_expr_without_struct_literals()?;
         self.refuse_loop_clauses("while let")?;
-        let body = self.parse_block()?;
+        let body = self.nested_loop(Self::parse_block)?;
         let span = Span::new(start, body.span.end);
         let body_span = body.span;
         let end_marker = Span::new(body_span.end, body_span.end);
@@ -5650,7 +5563,7 @@ impl<'a> Parser<'a> {
         let start = self.current_span().start;
         self.bump(); // loop
         self.refuse_loop_clauses("loop")?;
-        let body = self.parse_block()?;
+        let body = self.nested_loop(Self::parse_block)?;
         let end = body.span.end;
         Some(Expr {
             kind: ExprKind::Loop { body, label: None },
@@ -5860,11 +5773,21 @@ impl<'a> Parser<'a> {
         }
 
         let mut parser = Parser::new(self.file, tokens);
+        parser.levels.open = self.levels.open;
         parser.for_counter = self.for_counter;
         parser.tuple_binding_counter = self.tuple_binding_counter;
         parser.in_ensures = self.in_ensures;
 
         let expr = parser.parse_expr();
+        self.levels.height = self.levels.height.max(parser.levels.height);
+        if let Some(too_deep) = parser.levels.too_deep {
+            let diagnostics = self.diagnostics.len();
+            self.levels.too_deep = Some(TooDeep {
+                diagnostics,
+                ..too_deep
+            });
+            return None;
+        }
         if expr.is_some() && parser.at_kind(|k| matches!(k, TokenKind::Colon)) {
             let colon = parser.current_span().start - offset;
             // The text behind the colon is no code: `10f` in `:.10f` is no wrong number.
@@ -6793,6 +6716,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pattern(&mut self) -> Option<Pattern> {
+        self.nested(Self::parse_pattern_and_alternatives)
+    }
+
+    fn parse_pattern_and_alternatives(&mut self) -> Option<Pattern> {
         let mut patterns = vec![self.parse_pattern_atom()?];
         while self.at_kind(|k| matches!(k, TokenKind::Pipe)) {
             self.bump();
@@ -7676,10 +7603,10 @@ impl<'a> Parser<'a> {
         let last = self.tokens.len().saturating_sub(1);
         let steps = self.steps.get().saturating_add(1);
         self.steps.set(steps);
-        if steps > self.step_budget {
-            if steps == self.step_budget + 1 {
-                self.stuck_at.set(self.index.min(last));
-            }
+        if steps == self.step_budget + 1 {
+            self.stuck_at.set(self.index.min(last));
+        }
+        if self.budget_exhausted() {
             return &self.tokens[last];
         }
         &self.tokens[self.index.min(last)]

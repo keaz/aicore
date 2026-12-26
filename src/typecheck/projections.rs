@@ -218,13 +218,14 @@ impl Checker<'_> {
             return UNKNOWN.to_string();
         }
         self.projection_steps.set(steps + 1);
-        let found = self.expand_aliases(&next, &mut BTreeSet::new());
+        let found = self.expanded_type(&next);
         self.projection_steps.set(steps);
         found
     }
 
     /// Reports a type of the item with the span `span` that has no end (`E1347`).
     pub(super) fn report_endless_use(&mut self, span: crate::span::Span) {
+        self.stop_at_too_large_type(span);
         let Some(ty) = self.endless_type.take().filter(|_| !self.has_endless_types) else {
             return;
         };
