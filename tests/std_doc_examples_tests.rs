@@ -277,6 +277,7 @@ macro_rules! finished_modules {
 
 finished_modules! {
     bytes
+    concurrent
     env
     fs
     io
