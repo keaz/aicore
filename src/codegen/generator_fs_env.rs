@@ -192,12 +192,12 @@ impl<'a> Generator<'a> {
             "walk_dir"
                 if self.sig_matches_shape(name, &["String"], "Result[Vec[String], FsError]") =>
             {
-                Some(self.gen_fs_walk_dir_call(name, args, span, fctx))
+                Some(self.gen_fs_names_call(name, "walk_dir", args, span, fctx))
             }
             "list_dir"
                 if self.sig_matches_shape(name, &["String"], "Result[Vec[String], FsError]") =>
             {
-                Some(self.gen_fs_list_dir_call(name, args, span, fctx))
+                Some(self.gen_fs_names_call(name, "list_dir", args, span, fctx))
             }
             "open_read"
                 if self.sig_matches_shape(name, &["String"], "Result[FileHandle, FsError]") =>
@@ -1012,9 +1012,11 @@ impl<'a> Generator<'a> {
         self.wrap_fs_result(&result_ty, ok_payload, &err, span, fctx)
     }
 
-    pub(super) fn gen_fs_walk_dir_call(
+    /// `list_dir` and `walk_dir`: the runtime function `aic_rt_fs_<op_name>` returns a list of names.
+    pub(super) fn gen_fs_names_call(
         &mut self,
         name: &str,
+        op_name: &str,
         args: &[ir::Expr],
         span: crate::span::Span,
         fctx: &mut FnCtx,
@@ -1022,7 +1024,7 @@ impl<'a> Generator<'a> {
         if args.len() != 1 {
             self.diagnostics.push(Diagnostic::error(
                 "E5010",
-                "walk_dir expects one argument",
+                format!("{op_name} expects one argument"),
                 self.file,
                 span,
             ));
@@ -1032,86 +1034,7 @@ impl<'a> Generator<'a> {
         if path.ty != LType::String {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
-                "walk_dir expects String",
-                self.file,
-                args[0].span,
-            ));
-            return None;
-        }
-        let (ptr, len, cap) = self.string_parts(&path, args[0].span, fctx)?;
-        let count_slot = self.new_temp();
-        fctx.lines.push(format!("  {} = alloca i64", count_slot));
-        let err = self.new_temp();
-        fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_fs_walk_dir(i8* {}, i64 {}, i64 {}, i64* {})",
-            err, ptr, len, cap, count_slot
-        ));
-        let count = self.new_temp();
-        fctx.lines
-            .push(format!("  {} = load i64, i64* {}", count, count_slot));
-
-        let Some(result_ty) = self.fn_sig(name).map(|sig| sig.ret.clone()) else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5012",
-                format!("unknown function '{name}' in codegen"),
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        let (_, ok_ty, _, _, _) = self.result_layout_parts(&result_ty, span)?;
-        let LType::Struct(ok_layout) = ok_ty else {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "walk_dir expects Result[Vec[String], FsError] return type",
-                self.file,
-                span,
-            ));
-            return None;
-        };
-        let ok_payload = self.build_struct_value(
-            &ok_layout,
-            &[
-                Value {
-                    ty: LType::Int,
-                    repr: Some("0".to_string()),
-                },
-                Value {
-                    ty: LType::Int,
-                    repr: Some(count.clone()),
-                },
-                Value {
-                    ty: LType::Int,
-                    repr: Some(count),
-                },
-            ],
-            span,
-            fctx,
-        )?;
-        self.wrap_fs_result(&result_ty, ok_payload, &err, span, fctx)
-    }
-
-    pub(super) fn gen_fs_list_dir_call(
-        &mut self,
-        name: &str,
-        args: &[ir::Expr],
-        span: crate::span::Span,
-        fctx: &mut FnCtx,
-    ) -> Option<Value> {
-        if args.len() != 1 {
-            self.diagnostics.push(Diagnostic::error(
-                "E5010",
-                "list_dir expects one argument",
-                self.file,
-                span,
-            ));
-            return None;
-        }
-        let path = self.gen_expr(&args[0], fctx)?;
-        if path.ty != LType::String {
-            self.diagnostics.push(Diagnostic::error(
-                "E5011",
-                "list_dir expects String",
+                format!("{op_name} expects String"),
                 self.file,
                 args[0].span,
             ));
@@ -1126,8 +1049,8 @@ impl<'a> Generator<'a> {
             .push(format!("  {} = alloca i64", out_count_slot));
         let err = self.new_temp();
         fctx.lines.push(format!(
-            "  {} = call i64 @aic_rt_fs_list_dir(i8* {}, i64 {}, i64 {}, i8** {}, i64* {})",
-            err, ptr, len, cap, out_items_slot, out_count_slot
+            "  {} = call i64 @aic_rt_fs_{}(i8* {}, i64 {}, i64 {}, i8** {}, i64* {})",
+            err, op_name, ptr, len, cap, out_items_slot, out_count_slot
         ));
         let out_items = self.new_temp();
         fctx.lines.push(format!(

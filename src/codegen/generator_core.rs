@@ -415,7 +415,7 @@ impl<'a> Generator<'a> {
         text.push_str("declare i64 @aic_rt_fs_move(i8*, i64, i64, i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_fs_delete(i8*, i64, i64)\n");
         text.push_str("declare i64 @aic_rt_fs_metadata(i8*, i64, i64, i64*, i64*, i64*)\n");
-        text.push_str("declare i64 @aic_rt_fs_walk_dir(i8*, i64, i64, i64*)\n");
+        text.push_str("declare i64 @aic_rt_fs_walk_dir(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_fs_temp_file(i8*, i64, i64, i8**, i64*)\n");
         text.push_str("declare i64 @aic_rt_fs_temp_dir(i8*, i64, i64, i8**, i64*)\n\n");
         text.push_str("declare i64 @aic_rt_fs_read_bytes(i8*, i64, i64, i8**, i64*)\n");

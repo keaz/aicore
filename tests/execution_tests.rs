@@ -5617,6 +5617,47 @@ fn main() -> Int effects { io, fs, env } capabilities { io, fs, env  } {
 }
 
 #[test]
+fn exec_walk_dir_names_all_that_is_below_a_directory() {
+    let src = r#"
+import std.fs;
+import std.io;
+import std.testing;
+import std.vec;
+
+fn main() -> Int effects { io, fs, panic } capabilities { io, fs } {
+    assert(fs.mkdir_all("top/a/b").is_ok());
+    assert(fs.write_text("top/one.txt", "1").is_ok());
+    assert(fs.write_text("top/a/b/two.txt", "2").is_ok());
+    // A link is in the list, and the walk does not go through it.
+    assert(fs.create_symlink("a", "top/link").is_ok());
+
+    let Ok(names) = fs.walk_dir("top") else { panic("walk") };
+    for name in vec.sort(names, |a: String, b: String| -> Bool { a < b }) {
+        println_str(name);
+    }
+    // The end of the path does not change the names.
+    let Ok(same) = fs.walk_dir("top/") else { panic("walk") };
+    println_int(same.len);
+
+    assert(fs.mkdir("empty").is_ok());
+    let Ok(nothing) = fs.walk_dir("empty") else { panic("walk") };
+    println_int(nothing.len);
+
+    match fs.walk_dir("missing") { Err(NotFound) => println_str("not found"), _ => panic("walk") };
+    match fs.walk_dir("top/one.txt") { Err(_) => println_str("no directory"), _ => panic("walk") };
+    match fs.walk_dir("") { Err(InvalidInput) => println_str("invalid"), _ => panic("walk") };
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "a\na/b\na/b/two.txt\nlink\none.txt\n5\n0\nnot found\nno directory\ninvalid\n"
+    );
+}
+
+#[test]
 fn exec_fs_not_found_and_invalid_input_errors_are_stable() {
     let src = r#"
 import std.io;

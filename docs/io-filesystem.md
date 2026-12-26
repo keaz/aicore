@@ -72,7 +72,7 @@ Notes:
 - `exists` has no error value. It returns `false` when the program may not look at the disk (a sandbox profile, or a test of `aic test`, see [mocked IO](./examples/test-framework-workflow.md)), and writes a `sandbox_policy_violation` to standard error. `metadata` tells the two cases apart.
 - `read_bytes`, `write_bytes`, and `append_bytes` are the binary-oriented path helpers.
 - Always pair `open_*` with `file_close` in long-lived flows.
-- `walk_dir` returns a `Vec[String]` snapshot shape; `vec_len` is currently the primary utility in MVP.
+- `walk_dir` returns the names of everything below a directory, relative to it: `a`, `a/b.txt`. A directory comes before its content, and the order is not fixed otherwise. Links are in the list, and the walk does not follow them. A directory that the program cannot read ends the walk with its error.
 - `temp_file` and `temp_dir` return absolute paths.
 - `list_dir` returns concrete directory entry strings.
 - `create_symlink`, `read_symlink`, and `set_readonly` expose platform-sensitive path controls explicitly.

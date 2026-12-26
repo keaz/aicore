@@ -189,8 +189,7 @@ Notes:
 - File-handle table capacity is bounded (`1024` runtime slots).
 - `read_bytes` / `write_bytes` / `append_bytes` are the binary-oriented boundary APIs.
 - `open_*` and `file_*` are the current handle lifecycle APIs; always pair `open_*` with `file_close`.
-- `walk_dir` currently exposes count-only `Vec` payload semantics in codegen; use `vec_len(...)` as the stable operation.
-- `list_dir` returns concrete directory entry strings.
+- `list_dir` returns the names in one directory. `walk_dir` returns the names of everything below a directory, relative to it, such as `a/b.txt`. It lists links and does not follow them.
 - `temp_file` and `temp_dir` return absolute paths.
 - `create_symlink`, `read_symlink`, and `set_readonly` expose platform-sensitive path metadata controls explicitly.
 - `Dir` and `ReadDir` reach only the files below one directory, and a name that leads out gives `PermissionDenied`. [One directory only](io-filesystem.md#one-directory-only) lists their methods.

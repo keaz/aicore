@@ -47,82 +47,6 @@ int64_t aic_rt_fs_metadata(
     return 0;
 }
 
-int64_t aic_rt_fs_walk_dir(
-    const char* path_ptr,
-    int64_t path_len,
-    int64_t path_cap,
-    int64_t* out_count
-) {
-    (void)path_cap;
-    AIC_RT_SANDBOX_BLOCK_FS("walk_dir", 2);
-    if (out_count != NULL) {
-        *out_count = 0;
-    }
-    char* path = aic_rt_fs_copy_name(path_ptr, path_len);
-    if (path == NULL) {
-        return 4;
-    }
-    if (aic_rt_fs_invalid_input_path(path)) {
-        free(path);
-        return 4;
-    }
-
-#ifdef _WIN32
-    size_t n = strlen(path);
-    const char* suffix = (n > 0 && (path[n - 1] == '\\' || path[n - 1] == '/')) ? "*" : "\\*";
-    size_t pat_len = n + strlen(suffix) + 1;
-    char* pattern = (char*)malloc(pat_len);
-    snprintf(pattern, pat_len, "%s%s", path, suffix);
-
-    WIN32_FIND_DATAA entry;
-    HANDLE handle = FindFirstFileA(pattern, &entry);
-    free(pattern);
-    if (handle == INVALID_HANDLE_VALUE) {
-        DWORD err = GetLastError();
-        free(path);
-        return aic_rt_fs_map_win_error(err);
-    }
-
-    int64_t count = 0;
-    do {
-        const char* name = entry.cFileName;
-        if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
-            count += 1;
-        }
-    } while (FindNextFileA(handle, &entry) != 0);
-    FindClose(handle);
-    free(path);
-    if (out_count != NULL) {
-        *out_count = count;
-    }
-    return 0;
-#else
-    DIR* dir = opendir(path);
-    if (dir == NULL) {
-        int err = errno;
-        free(path);
-        return aic_rt_fs_map_errno(err);
-    }
-
-    int64_t count = 0;
-    struct dirent* entry = NULL;
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
-            count += 1;
-        }
-    }
-    int closed = closedir(dir);
-    free(path);
-    if (closed != 0) {
-        return aic_rt_fs_map_errno(errno);
-    }
-    if (out_count != NULL) {
-        *out_count = count;
-    }
-    return 0;
-#endif
-}
-
 int64_t aic_rt_fs_temp_file(
     const char* prefix_ptr,
     int64_t prefix_len,
@@ -833,6 +757,84 @@ int64_t aic_rt_fs_list_dir(
     free(path);
     return aic_rt_fs_list_entries(dir, out_ptr, out_count);
 #endif
+}
+
+/* Whether `path` is a directory and no link to one. */
+static int aic_rt_fs_is_real_dir(const char* path) {
+#ifdef _WIN32
+    DWORD attributes = GetFileAttributesA(path);
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+#else
+    struct stat info;
+    return lstat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+
+/* `parent`, a `/` when it does not end with a separator, and `name`. */
+static char* aic_rt_fs_join_path(const char* parent, const char* name) {
+    size_t parent_len = strlen(parent);
+    const char* separator =
+        parent_len > 0 && aic_rt_fs_is_sep(parent[parent_len - 1]) ? "" : "/";
+    size_t size = parent_len + strlen(separator) + strlen(name) + 1;
+    char* path = (char*)malloc(size);
+    snprintf(path, size, "%s%s%s", parent, separator, name);
+    return path;
+}
+
+/* The names of all that is below a directory, relative to it. The list is also the list of
+ * directories that the walk has still to read, so it needs no recursion and has one directory
+ * open at a time. */
+int64_t aic_rt_fs_walk_dir(
+    const char* path_ptr,
+    int64_t path_len,
+    int64_t path_cap,
+    char** out_ptr,
+    int64_t* out_count
+) {
+    AIC_RT_CLEAR_OUT(out_ptr);
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    AIC_RT_SANDBOX_BLOCK_FS("walk_dir", 2);
+    char* found = NULL;
+    int64_t found_count = 0;
+    int64_t result = aic_rt_fs_list_dir(path_ptr, path_len, path_cap, &found, &found_count);
+    if (result != 0) {
+        return result;
+    }
+    char* root = aic_rt_fs_copy_name(path_ptr, path_len);
+    AicString* items = (AicString*)found;
+    size_t len = (size_t)found_count;
+    size_t cap = len;
+    for (size_t i = 0; i < len && result == 0; ++i) {
+        char* path = aic_rt_fs_join_path(root, items[i].ptr);
+        if (aic_rt_fs_is_real_dir(path)) {
+            found = NULL;
+            found_count = 0;
+            result = aic_rt_fs_list_dir(path, (int64_t)strlen(path), 0, &found, &found_count);
+            AicString* below = (AicString*)found;
+            for (int64_t k = 0; k < found_count && result == 0; ++k) {
+                char* name = aic_rt_fs_join_path(items[i].ptr, below[k].ptr);
+                result = aic_rt_fs_push_string_item(&items, &len, &cap, name);
+                free(name);
+            }
+            aic_rt_fs_free_string_items(below, (size_t)found_count);
+            if (result == 1) {
+                /* Somebody deleted the directory in the meantime. */
+                result = 0;
+            }
+        }
+        free(path);
+    }
+    free(root);
+    if (result != 0) {
+        aic_rt_fs_free_string_items(items, len);
+        return result;
+    }
+    aic_rt_fs_write_string_items(out_ptr, out_count, items, len);
+    return 0;
 }
 
 int64_t aic_rt_fs_create_symlink(

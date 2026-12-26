@@ -55,7 +55,7 @@ Current additions include:
 Migration action:
 
 - use handle APIs for multi-step file workflows.
-- use `list_dir` for concrete entries; use `walk_dir` for count-oriented workflows.
+- use `list_dir` for the names in one directory, and `walk_dir` for everything below it. Before 0.1.0, `walk_dir` counted only the entries of the directory itself, and its list had no names.
 
 ### 3. `std.env`: process metadata and argv/env snapshots
 
