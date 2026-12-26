@@ -1,0 +1,50 @@
+import std.io;
+import std.vec;
+
+// Vectors with two owners in nested loops: the first write of a round copies, and the
+// others do not.
+
+struct Board {
+    rows: Vec[Vec[Int]],
+    moves: Int,
+}
+
+fn play(board: Board, turn: Int) -> Board {
+    let mut next = board;
+    for i in 0..8 {
+        next.rows[turn % 8][i] = next.rows[turn % 8][i] + turn;
+    };
+    next.moves = next.moves + 1;
+    next
+}
+
+fn sum(board: Board) -> Int {
+    let mut total = board.moves;
+    for row in board.rows {
+        for value in row {
+            total = total + value;
+        };
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut rows: Vec[Vec[Int]] = vec.new_vec();
+    for i in 0..8 {
+        let mut row: Vec[Int] = vec.new_vec();
+        for j in 0..8 {
+            row = row.push(i * j);
+        };
+        rows = rows.push(row);
+    };
+    let mut board = Board { rows: rows, moves: 0 };
+    let mut best = 0;
+    for turn in 0..500 {
+        let before = board;
+        let next = play(before, turn);
+        best = best + sum(next) - sum(before);
+        board = next;
+    };
+    print_int(best + sum(board));
+    0
+}

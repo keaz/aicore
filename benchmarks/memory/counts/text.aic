@@ -1,0 +1,30 @@
+import std.io;
+import std.string;
+import std.vec;
+
+// Texts that grow, and texts that are taken apart and put together again.
+
+fn line(n: Int) -> String {
+    let mut text = "";
+    for i in 0..20 {
+        text = text + f"{n + i},";
+    };
+    text
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for n in 0..200 {
+        let parts = split(line(n), ",");
+        let mut kept: Vec[String] = vec.new_vec();
+        for part in parts {
+            if len(part) > 1 {
+                kept = kept.push(to_upper(trim(part)));
+            };
+        };
+        let joined = join(kept, "; ");
+        total = total + len(joined) + len(replace(joined, ";", ""));
+    };
+    print_int(total);
+    0
+}

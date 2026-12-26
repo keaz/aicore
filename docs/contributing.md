@@ -69,6 +69,7 @@ make init
 - `make memory-fuzz`
 - `make memory-soak`
 - `make memory-speed`
+- `make memory-counts` (after a change that is right: `make memory-counts-update`)
 - `make agent-tasks-check`
 - `make solver-check`
 

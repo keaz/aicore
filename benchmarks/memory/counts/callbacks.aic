@@ -1,0 +1,48 @@
+import std.io;
+import std.string;
+import std.vec;
+
+// Functions as values: callbacks of `std`, a closure that a struct keeps, and one that
+// each round makes again.
+
+struct Rule {
+    name: String,
+    applies: Fn(Int) -> Bool,
+}
+
+fn rules(limit: Int) -> Vec[Rule] {
+    let names = ["small", "even", "all"];
+    [
+        Rule { name: names[0], applies: |n: Int| -> Bool { n < limit } },
+        Rule { name: names[1], applies: |n: Int| -> Bool { n % 2 == 0 } },
+        Rule { name: names[2], applies: |n: Int| -> Bool { len(names[2]) + n > 0 } },
+    ]
+}
+
+fn first_name(all: Vec[Rule], n: Int) -> String {
+    for rule in all {
+        if (rule.applies)(n) {
+            return rule.name;
+        };
+    };
+    ""
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut numbers: Vec[Int] = vec.new_vec();
+    for i in 0..100 {
+        numbers = numbers.push(i);
+    };
+    let kept = rules(10);
+    let mut total = 0;
+    for round in 0..200 {
+        let doubled = vec.map_vec(numbers, |n: Int| -> Int { n * 2 + round });
+        let odd = vec.filter_vec(doubled, |n: Int| -> Bool { n % 2 == 1 });
+        total = total + vec.fold_vec(odd, 0, |sum: Int, n: Int| -> Int { sum + n % 5 });
+        for n in numbers {
+            total = total + len(first_name(kept, n));
+        };
+    };
+    print_int(total);
+    0
+}

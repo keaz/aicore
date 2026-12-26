@@ -1,0 +1,50 @@
+import std.concurrent;
+import std.io;
+import std.string;
+import std.vec;
+
+// Values that go to other threads and come back: in closures, in channels and in an `Arc`.
+
+fn numbers(count: Int) -> Vec[Int] {
+    let mut made: Vec[Int] = vec.new_vec();
+    for i in 0..count {
+        made = made.push(i);
+    };
+    made
+}
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let kept = numbers(100);
+    let Ok(shared) = try_arc_new(["a", "b", f"c{1}"]) else { return 1; };
+    let mut total = 0;
+    for round in 0..20 {
+        let own = numbers(50);
+        let Ok(for_task) = try_arc_clone(shared) else { return 1; };
+        let task = try_spawn(|| -> Int {
+            let texts = match arc_get(for_task) {
+                Ok(value) => value,
+                Err(_) => vec.new_vec(),
+            };
+            kept.len() + own.len() + texts.len() + round
+        });
+        total = total + match task {
+            Ok(started) => join_value(started).unwrap_or(-1000000),
+            Err(_) => -1000000,
+        };
+        let made: Result[(Sender[Vec[String]], Receiver[Vec[String]]), ConcurrencyError] =
+            try_buffered_channel(4);
+        let Ok(ends) = made else { return 1; };
+        for i in 0..4 {
+            let _ = send(ends.0, [f"message {i}", "x"]);
+        };
+        for _ in 0..4 {
+            total = total + match recv(ends.1) {
+                Ok(texts) => len(texts[0]) + len(texts[1]),
+                Err(_) => -1000000,
+            };
+        };
+        total = total + kept[round];
+    };
+    print_int(total);
+    0
+}

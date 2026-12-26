@@ -1,0 +1,51 @@
+import std.io;
+import std.json;
+import std.string;
+import std.vec;
+
+// Text to JSON to structs and back: nested objects, arrays and texts.
+
+struct Item {
+    name: String,
+    count: Int,
+    tags: Vec[String],
+}
+
+struct Order {
+    id: Int,
+    items: Vec[Item],
+}
+
+fn order(id: Int) -> Order {
+    let mut items: Vec[Item] = vec.new_vec();
+    for i in 0..5 {
+        items = items.push(Item { name: f"item {i}", count: id + i, tags: [f"t{i}", "new"] });
+    };
+    Order { id: id, items: items }
+}
+
+fn round_trip(value: Order) -> Result[Order, JsonError] {
+    let text = stringify(encode(value)?)?;
+    let kind: Option[Order] = None;
+    decode_with(parse(text)?, kind)
+}
+
+fn weight(value: Order) -> Int {
+    let mut total = value.id;
+    for item in value.items {
+        total = total + item.count + len(item.name) + item.tags.len();
+    };
+    total
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut total = 0;
+    for id in 0..200 {
+        total = total + match round_trip(order(id)) {
+            Ok(value) => weight(value),
+            Err(_) => -1000000,
+        };
+    };
+    print_int(total);
+    0
+}

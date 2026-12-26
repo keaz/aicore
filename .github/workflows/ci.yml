@@ -206,8 +206,11 @@ jobs:
     needs: quality
     timeout-minutes: 120
     steps:
+      # `Memory counts` compares with an older commit.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -256,9 +259,26 @@ jobs:
           AIC_REQUIRE_SPEED_VERDICT: "1"
         run: make memory-speed
 
+      # A report: a program that needs more memory operations gives a warning, and the page
+      # of the run has a table. With AIC_REQUIRE_MEMORY_COUNTS=1 the step fails. A pull
+      # request is compared with its target, and a push with the commit before it.
+      - name: Memory counts
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        env:
+          AGAINST: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: make memory-counts
+
       - name: Agent task checks
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make agent-tasks-check
+
+      - name: Upload memory counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-counts-linux
+          path: target/e8/memory-counts.json
+          if-no-files-found: ignore
 
       # The result and the numbers. `memory-speed.py --accept` makes a baseline of
       # three of them, which a person reviews and commits.

@@ -12,11 +12,12 @@ The compiler decides where a value is freed, which names only borrow it, and whi
 | `make memory-fuzz` | 200 random programs with fixed seeds, and 100 that can panic, three builds | all of the first two rows, in combinations that nobody wrote by hand | mistakes of forms that the generator does not write |
 | `make memory-soak` | an HTTP server, 100,000 requests to each of two builds | memory that grows with the requests; one open handle or block among all requests; wrong answers | a leak of less than about one byte for each request that `--check-leaks` does not know |
 | `make memory-speed` | seven programs with many calls, loops, closures and vectors, `--release` | a wrong output; more than 20% more instructions or, on macOS, cycles than the baseline | other programs; a loss that takes less than 20%; a loss on a machine without a baseline |
+| `make memory-counts` | 13 programs with a fixed input, `--release` | each block, byte, copy and reference more than in the reviewed counts, with its place in the source; it only warns | work that is no memory operation; programs that no part of `benchmarks/memory/` is like |
 | `make test-tsan` (nightly) | the tests that start threads, with ThreadSanitizer | as `examples-tsan-check` | as `examples-tsan-check` |
 | `make memory-fuzz-nightly` | 100,000 random programs | as `make memory-fuzz` | as `make memory-fuzz` |
 | `make memory-soak-nightly` | the same server, 1,000,000 requests to each build | as `make memory-soak` | as `make memory-soak`, below about 0.1 bytes for each request |
 
-The first six are part of `make ci`.
+The first seven are part of `make ci`.
 
 ## Where the gates run
 
@@ -27,6 +28,7 @@ The first six are part of `make ci`.
 | `make test-tsan` | no | yes | each night |
 | soak test | 100,000 requests | 1,000,000 requests | 100,000 in `make ci`, 1,000,000 each night |
 | `make memory-speed` | instructions; fails without a result | instructions; fails without a result | instructions and cycles, on a processor with a baseline. The machines of GitHub do not count, so the result there is "unmeasured" |
+| `make memory-counts` | yes, also compared with the commit before | no | `make ci` |
 | `make agent-tasks-check` | yes | no | `make ci` |
 
 - `memory-linux` is a job of its own, and each gate in it runs also when another one fails. Before, the gates were the last steps of `tests-linux-full`, and one failing test skipped all of them.
@@ -214,6 +216,95 @@ python3 scripts/ci/memory-speed.py --accept speed/*/memory-speed.json
 
 `--accept` shows how far the counts of the runs are apart, and writes the middle one and the addresses of the runs into `benchmarks/memory/speed.json`. It refuses reports that are not from GitHub, have changed files or no numbers, are from different versions of clang, or differ by more than 2%. Then review the difference, say in the commit why the numbers change, and commit it. A run that failed only because of a loss has its numbers too, so an intended loss can become the new baseline.
 
+## Counts gate
+
+`make memory-counts` builds 13 programs with [`--count-memory`](../reference/memory-counts.md) and compares what they do with the reviewed counts in `benchmarks/memory/counts.json`. It takes about 15 seconds. The speed gate says that a program takes longer. This gate says which operations it does more often, and where, also when the loss is too small for the speed gate.
+
+The programs are the seven of the speed gate and these in `benchmarks/memory/counts/`:
+
+| Program | What it does |
+|---|---|
+| `callbacks` | functions as values: callbacks of `std.vec`, closures in structs, a closure in a loop |
+| `json` | text to JSON to nested structs and back |
+| `map` | a map with texts as keys that grows, changes and loses keys |
+| `shared_vector` | nested vectors with two owners in nested loops |
+| `tasks` | closures, channels and an `Arc` that go to other threads |
+| `text` | texts that grow in a loop, and texts that are taken apart and joined |
+
+### Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| same | Every count is the same. The places can be others; then the gate says so. |
+| better | At least one count fell, and none rose. |
+| worse | At least one count rose, also when others fell. |
+| not measured | There is no verdict, and the gate says why: the program does not build, fails or prints something else, its report is not complete, it has no reviewed counts, it changed after the review, or it is gone. |
+
+Below the verdict are the counts that changed, and the places in the source with their old and new counts, the largest change first. A place is a file, a function and the code, not a line number, so a new line above it changes nothing. `target/e8/memory-counts.json` has all of it.
+
+The last line is the result of the run:
+
+- `PASSED`: each program has a verdict, and no count rose above the limits.
+- `FAILED`: a count rose above the limits.
+- `UNMEASURED`: a program has no verdict.
+- `SKIPPED`: the system is not Linux or macOS.
+
+### When it stops a build
+
+All results but `PASSED` are warnings at first. With `AIC_REQUIRE_MEMORY_COUNTS=1` they are errors. To turn that on in CI, set the variable at the step `Memory counts` of `memory-linux`. Without the variable the gate still ends with an error when `counts.json` is missing or broken, and when the gate itself stops.
+
+A count is above the limits when it rose by **more than 1% and by at least 10 operations, or 1000 bytes**. For a count that was 0 only the second part counts.
+
+The limits are not there for noise, because the counts have none:
+
+| Compared | Runs on macOS | Runs on Linux | Different reports |
+|---|---|---|---|
+| each of the 13 programs, half without the optimizer and half with `--release` | 20 of each | 20 of each | none |
+| `tasks`, which has threads, several at the same time | 600 | 300 | none |
+| `json`, several at the same time | 200 | 0 | none |
+
+They leave room for a change that is right and costs a program a few operations at its start. What happens again and again in a program is far above them.
+
+`free`, `release.last` and `check_unique.unique` are not compared, because they follow from the other counts.
+
+### One file for all systems
+
+`counts.json` has no part for a system, a processor or a version of clang, because the compared counts do not depend on them:
+
+- The compiler decides about each copy and each reference before it knows the target. Clang cannot take an operation away, because the runtime counts it with an atomic addition.
+- The bytes of a block are the size of the elements. All supported targets with counts have pointers of 8 bytes and align each type in the same way. The only exception are `Int128` and `UInt128` on x86-64 with a clang before version 18, which aligns them to 8 bytes instead of 16. So the programs of this gate have no 128-bit integers.
+- The bytes of `bookkeeping` do depend on the system and the environment: the runtime keeps structs of the C library there, and a copy of the variable `AIC_SANDBOX_PROFILE`. They are not compared, only the number of these blocks.
+
+The table shows where the counts of all 13 programs were the same:
+
+| System | Processor | clang |
+|---|---|---|
+| macOS | arm64 | Homebrew 23.1.7 and 22, Apple 21.0.0 |
+| macOS with Rosetta | x86-64 | the same three |
+| Ubuntu 24.04 | arm64 | 18.1.3 |
+
+Linux on x86-64 comes with the first run of `memory-linux` on GitHub.
+
+When the same commit gives other counts on one system only, do not update the file from there: the gate would then fail on the others. Find the reason first. `machine` and `tools` in `target/e8/memory-counts.json` say where a report is from, and the places say which code does it. A program that depends on the system has to change. If the runtime has to do other work on one system, leave that count out in `COMPARED` of `memory-counts.py`, with the reason, as for the bytes of `bookkeeping`.
+
+### When the counts change
+
+1. Look at the places. A place in `std/` or in a program that you did not change means that the compiler or the runtime does more there.
+2. `aic run --count-memory benchmarks/memory/counts/NAME.aic` has the counts of all places of one program.
+3. When the new counts are right, or better, run `make memory-counts-update`. It prints each difference and writes `counts.json`, which has a line for each place. Commit the file together with the change, and give the reason for each count that rose in the message of the commit.
+
+`make memory-counts-update` writes nothing when one program has no counts, or prints something else than before. Then a program is wrong, and its counts say nothing. If the new output is right, change `output` in `counts.json` by hand first.
+
+A new program needs a `.aic` file in `benchmarks/memory/counts/` and an update. It has to do the same work in each run: no time, no random numbers, and no thread that is still running at the end. A change of a program needs an update too.
+
+**Going back.** `counts.json` belongs to the source of one commit, and nothing is kept outside of the repository. When a change is reverted, its counts are reverted with it.
+
+### Who accepts higher counts
+
+A change that needs more operations and updates `counts.json` in the same commit passes, because it agrees with itself. So CI also compares with the commit before it: the target of a pull request, or the last commit before a push. It takes the programs and the reviewed counts of that commit, and runs those programs with the new compiler and `std`. A count above the limits gives a warning, and the table on the page of the run shows it. The reviewer decides. On a developer machine, `make memory-counts AGAINST=main` does the same for the commit where the branch left `main`.
+
+CI never writes `counts.json`: `--update` refuses to run there. The job has no secrets, so it also runs for pull requests from forks.
+
 ## Test with AI agents
 
 `scripts/ci/agent-tasks.py` gives 29 small tasks to an AI agent, with the guide for agents and the compiler as its only help, and records for each task whether the result is right and how many versions of the program did not compile. It runs by hand, because it needs a model. With `--min-correct` and `--min-first-pass` it fails when the score is too low, and `results.json` says which tasks, compiler and model a run had. The [README of the tasks](../../benchmarks/agent-tasks/README.md) says how. `make agent-tasks-check`, part of `make ci`, tests only the tasks and the script, without a model and without a network: it takes about one minute.
@@ -229,6 +320,6 @@ Clang instruments a function only when it has the attribute `sanitize_address` o
 
 ## Cost
 
-`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds. The nightly workflow splits them into four parts.
+`make ci` takes about two minutes longer with these gates on a Mac with 14 cores. Each gate uses up to 8 processes. With `make -j ci`, or when other programs need the machine, set a smaller number: `AIC_GATE_JOBS=4 make ci`. On an overloaded machine the gates and tests with a time limit fail. One random case takes about 0.28 s of processor time with a release build of the compiler: 100,000 cases take 7.6 hours of processor time, or about two hours with four jobs. `make memory-soak` takes about one minute, half of it for the two builds of the server, and 1,000,000 requests take about four minutes. `make memory-speed` takes about 30 seconds, and `make memory-counts` about 15. The nightly workflow splits them into four parts.
 
 All gates start each program with a time limit, in a process group of its own, and remove its files. They compile the C runtime once for each set of flags (`scripts/ci/clang-with-cached-runtime.sh`).

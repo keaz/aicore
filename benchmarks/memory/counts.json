@@ -1,0 +1,368 @@
+{
+  "format": 1,
+  "programs": {
+    "benchmarks/memory/counts/callbacks.aic": {
+      "source": "e15303bc9d6034c873d7af3fab7bb6cf2ab5b36e01c138765f13379ced9250f4",
+      "output": "93000\n",
+      "counts": {
+        "blocks.count": 305,
+        "blocks.bytes": 9728,
+        "reallocate.count": 1507,
+        "reallocate.bytes": 597440,
+        "retain.local": 458200,
+        "release.local": 458505,
+        "check_unique.count": 78310,
+        "static_data.retain": 188003,
+        "static_data.release": 188006,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "callbacks.aic", "function": "first_name", "code": "for rule in all {", "counts": {"retain.local": 20000}},
+        {"file": "callbacks.aic", "function": "first_name", "code": "return rule.name;", "counts": {"release.local": 51000}},
+        {"file": "callbacks.aic", "function": "first_name", "code": "};", "counts": {"release.local": 18000, "static_data.release": 27000}},
+        {"file": "callbacks.aic", "function": "main", "code": "first_name(kept, n));", "counts": {"retain.local": 20000}},
+        {"file": "callbacks.aic", "function": "main", "code": "for n in numbers {", "counts": {"retain.local": 200}},
+        {"file": "callbacks.aic", "function": "main", "code": "let odd = vec.filter_vec(doubled, |n: Int| -> Bool { n % 2 == 1 });", "counts": {"release.local": 200}},
+        {"file": "callbacks.aic", "function": "main", "code": "numbers.push(i);", "counts": {"blocks.count": 1, "blocks.bytes": 32, "reallocate.count": 5, "reallocate.bytes": 1984, "check_unique.count": 104}},
+        {"file": "callbacks.aic", "function": "main", "code": "total = total + len(first_name(kept, n));", "counts": {"static_data.release": 20000}},
+        {"file": "callbacks.aic", "function": "main", "code": "total = total + vec.fold_vec(odd, 0, |sum: Int, n: Int| -> Int { sum + n % 5 });", "counts": {"release.local": 100}},
+        {"file": "callbacks.aic", "function": "main", "code": "}", "counts": {"release.local": 5, "static_data.release": 6}},
+        {"file": "callbacks.aic", "function": "main", "code": "};", "counts": {"release.local": 200}},
+        {"file": "callbacks.aic", "function": "rules", "code": "[", "counts": {"blocks.count": 1, "blocks.bytes": 40, "reallocate.count": 1, "reallocate.bytes": 160, "check_unique.count": 3}},
+        {"file": "callbacks.aic", "function": "rules", "code": "[\"small\", \"even\", \"all\"];", "counts": {"blocks.count": 1, "blocks.bytes": 24, "reallocate.count": 1, "reallocate.bytes": 96, "check_unique.count": 3}},
+        {"file": "callbacks.aic", "function": "rules", "code": "names[0], applies: |n: Int| -> Bool { n < limit } },", "counts": {"static_data.retain": 1}},
+        {"file": "callbacks.aic", "function": "rules", "code": "names[1], applies: |n: Int| -> Bool { n % 2 == 0 } },", "counts": {"static_data.retain": 1}},
+        {"file": "callbacks.aic", "function": "rules", "code": "names[2], applies: |n: Int| -> Bool { len(names[2]) + n > 0 } },", "counts": {"static_data.retain": 1}},
+        {"file": "callbacks.aic", "function": "rules", "code": "|n: Int| -> Bool { len(names[2]) + n > 0 } },", "counts": {"blocks.count": 1, "blocks.bytes": 24}},
+        {"file": "callbacks.aic", "function": "rules", "code": "|n: Int| -> Bool { n < limit } },", "counts": {"blocks.count": 1, "blocks.bytes": 8}},
+        {"file": "std/iterator.aic", "function": "LazyIter::next", "code": "IterStep {", "counts": {"retain.local": 29000, "static_data.retain": 47000}},
+        {"file": "std/iterator.aic", "function": "LazyIter::next", "code": "LazyIter {", "counts": {"retain.local": 47000}},
+        {"file": "std/iterator.aic", "function": "LazyIter::next", "code": "step_fn(self.state);", "counts": {"retain.local": 47000}},
+        {"file": "std/iterator.aic", "function": "LazyIter::next", "code": "}", "counts": {"release.local": 123000, "static_data.release": 47000}},
+        {"file": "std/iterator.aic", "function": "Vec::iter", "code": "LazyIter {", "counts": {"retain.local": 20000}},
+        {"file": "std/iterator.aic", "function": "Vec::iter", "code": "}", "counts": {"release.local": 20000}},
+        {"file": "std/iterator.aic", "function": "closure", "code": "vec_next(values)", "counts": {"retain.local": 47000}},
+        {"file": "std/iterator.aic", "function": "closure", "code": "},", "counts": {"release.local": 47000}},
+        {"file": "std/iterator.aic", "function": "vec_next", "code": "IterStep {", "counts": {"retain.local": 76000, "static_data.retain": 47000}},
+        {"file": "std/iterator.aic", "function": "vec_next", "code": "aic_vec_take_intrinsic(values, 0);", "counts": {"retain.local": 76000, "check_unique.count": 47000, "static_data.retain": 47000}},
+        {"file": "std/iterator.aic", "function": "vec_next", "code": "item, rest) = aic_vec_take_intrinsic(values, 0);", "counts": {"retain.local": 29000, "static_data.retain": 47000}},
+        {"file": "std/iterator.aic", "function": "vec_next", "code": "rest) = aic_vec_take_intrinsic(values, 0);", "counts": {"retain.local": 47000, "release.local": 76000, "static_data.release": 47000}},
+        {"file": "std/iterator.aic", "function": "vec_next", "code": "}", "counts": {"release.local": 123000, "static_data.release": 47000}},
+        {"file": "std/vec.aic", "function": "filter_vec", "code": "aic_vec_push_intrinsic(out, value) } else { out },", "counts": {"blocks.count": 100, "blocks.bytes": 3200, "reallocate.count": 500, "reallocate.bytes": 198400, "check_unique.count": 10400}},
+        {"file": "std/vec.aic", "function": "map_vec", "code": "aic_vec_push_intrinsic(out, mapper(value)),", "counts": {"blocks.count": 200, "blocks.bytes": 6400, "reallocate.count": 1000, "reallocate.bytes": 396800, "check_unique.count": 20800}}
+      ]
+    },
+    "benchmarks/memory/counts/json.aic": {
+      "source": "afba66b57e1f873c5e483fec82bd6813b368894db290a26c26de01623cc166c8",
+      "output": "129400\n",
+      "counts": {
+        "blocks.count": 20600,
+        "blocks.bytes": 1080010,
+        "reallocate.count": 7800,
+        "reallocate.bytes": 307000,
+        "copy.count": 20400,
+        "copy.bytes": 264225,
+        "release.local": 10000,
+        "check_unique.count": 5000,
+        "static_data.release": 1000,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "json.aic", "function": "main", "code": "match round_trip(order(id)) {", "counts": {"release.local": 4200}},
+        {"file": "json.aic", "function": "main", "code": "total = total + match round_trip(order(id)) {", "counts": {"release.local": 3200, "static_data.release": 1000}},
+        {"file": "json.aic", "function": "order", "code": "[f\"t{i}\", \"new\"] });", "counts": {"blocks.count": 1000, "blocks.bytes": 24000, "reallocate.count": 1000, "reallocate.bytes": 96000, "check_unique.count": 2000}},
+        {"file": "json.aic", "function": "order", "code": "f\"item {i}\", count: id + i, tags: [f\"t{i}\", \"new\"] });", "counts": {"blocks.count": 1000, "blocks.bytes": 7000, "copy.count": 1000, "copy.bytes": 1000}},
+        {"file": "json.aic", "function": "order", "code": "f\"t{i}\", \"new\"] });", "counts": {"blocks.count": 1000, "blocks.bytes": 3000, "copy.count": 1000, "copy.bytes": 1000}},
+        {"file": "json.aic", "function": "order", "code": "items = items.push(Item { name: f\"item {i}\", count: id + i, tags: [f\"t{i}\", \"new\"] });", "counts": {"release.local": 2000}},
+        {"file": "json.aic", "function": "order", "code": "items.push(Item { name: f\"item {i}\", count: id + i, tags: [f\"t{i}\", \"new\"] });", "counts": {"blocks.count": 200, "blocks.bytes": 44800, "reallocate.count": 200, "reallocate.bytes": 89600, "check_unique.count": 1000}},
+        {"file": "json.aic", "function": "order", "code": "i}\", \"new\"] });", "counts": {"blocks.count": 1000, "blocks.bytes": 2000, "copy.count": 1000, "copy.bytes": 1000}},
+        {"file": "json.aic", "function": "order", "code": "i}\", count: id + i, tags: [f\"t{i}\", \"new\"] });", "counts": {"blocks.count": 1000, "blocks.bytes": 2000, "copy.count": 1000, "copy.bytes": 1000}},
+        {"file": "json.aic", "function": "round_trip", "code": "decode_with(parse(text)?, kind)", "counts": {"blocks.count": 10000, "blocks.bytes": 673930, "reallocate.count": 6600, "reallocate.bytes": 121400, "copy.count": 1200, "copy.bytes": 9600, "check_unique.count": 2000}},
+        {"file": "json.aic", "function": "round_trip", "code": "encode(value)?)?;", "counts": {"blocks.count": 5000, "blocks.bytes": 216160, "copy.count": 14800, "copy.bytes": 143905}},
+        {"file": "json.aic", "function": "round_trip", "code": "let text = stringify(encode(value)?)?;", "counts": {"release.local": 200}},
+        {"file": "json.aic", "function": "round_trip", "code": "parse(text)?, kind)", "counts": {"blocks.count": 200, "blocks.bytes": 53560, "copy.count": 200, "copy.bytes": 53360}},
+        {"file": "json.aic", "function": "round_trip", "code": "stringify(encode(value)?)?;", "counts": {"blocks.count": 200, "blocks.bytes": 53560, "copy.count": 200, "copy.bytes": 53360}},
+        {"file": "json.aic", "function": "round_trip", "code": "}", "counts": {"release.local": 400}}
+      ]
+    },
+    "benchmarks/memory/counts/map.aic": {
+      "source": "0f954bd1ed9251f73350a099fdb68ad9f8a93ec9c5ecd9f5ebace1f8846e7ee8",
+      "output": "3300\n",
+      "counts": {
+        "blocks.count": 1083,
+        "blocks.bytes": 10140,
+        "reallocate.count": 4,
+        "reallocate.bytes": 11520,
+        "copy.count": 1080,
+        "copy.bytes": 2020,
+        "retain.local": 100,
+        "release.local": 1181,
+        "release.owner": 1,
+        "bookkeeping.count": 2
+      },
+      "places": [
+        {"file": "map.aic", "function": "main", "code": "f\"round {round}\", round);", "counts": {"blocks.count": 20, "blocks.bytes": 170, "copy.count": 20, "copy.bytes": 30}},
+        {"file": "map.aic", "function": "main", "code": "f\"word {i % 100}\";", "counts": {"blocks.count": 500, "blocks.bytes": 3950, "copy.count": 500, "copy.bytes": 950}},
+        {"file": "map.aic", "function": "main", "code": "f\"word {round}\");", "counts": {"blocks.count": 20, "blocks.bytes": 150, "copy.count": 20, "copy.bytes": 30}},
+        {"file": "map.aic", "function": "main", "code": "i % 100}\";", "counts": {"blocks.count": 500, "blocks.bytes": 1450, "copy.count": 500, "copy.bytes": 950}},
+        {"file": "map.aic", "function": "main", "code": "let word = f\"word {i % 100}\";", "counts": {"release.local": 500}},
+        {"file": "map.aic", "function": "main", "code": "map.entries(words) {", "counts": {"blocks.count": 2, "blocks.bytes": 4000, "retain.local": 100}},
+        {"file": "map.aic", "function": "main", "code": "map.insert(words, word, seen + 1);", "counts": {"blocks.count": 1, "blocks.bytes": 320, "reallocate.count": 4, "reallocate.bytes": 11520, "release.local": 400}},
+        {"file": "map.aic", "function": "main", "code": "map.new_map();", "counts": {"bookkeeping.count": 1}},
+        {"file": "map.aic", "function": "main", "code": "map.remove(words, f\"word {round}\");", "counts": {"release.local": 20}},
+        {"file": "map.aic", "function": "main", "code": "round}\");", "counts": {"blocks.count": 20, "blocks.bytes": 50, "copy.count": 20, "copy.bytes": 30}},
+        {"file": "map.aic", "function": "main", "code": "round}\", round);", "counts": {"blocks.count": 20, "blocks.bytes": 50, "copy.count": 20, "copy.bytes": 30}},
+        {"file": "map.aic", "function": "main", "code": "words = map.insert(words, f\"round {round}\", round);", "counts": {"release.local": 20}},
+        {"file": "map.aic", "function": "main", "code": "words = map.remove(words, f\"word {round}\");", "counts": {"release.local": 40}},
+        {"file": "map.aic", "function": "main", "code": "}", "counts": {"release.local": 100, "release.owner": 1}},
+        {"file": "map.aic", "function": "main", "code": "};", "counts": {"release.local": 101}}
+      ]
+    },
+    "benchmarks/memory/counts/shared_vector.aic": {
+      "source": "679c32685788a9ff578671dd3c7b2daca679b2808c33e37e3aea157807b1bee6",
+      "output": "1997784\n",
+      "counts": {
+        "blocks.count": 1009,
+        "blocks.bytes": 128352,
+        "reallocate.count": 9,
+        "reallocate.bytes": 704,
+        "copy.count": 1000,
+        "copy.bytes": 128000,
+        "detach.count": 1000,
+        "retain.local": 4500,
+        "release.local": 5509,
+        "check_unique.count": 10072,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "shared_vector.aic", "function": "main", "code": "best = best + sum(next) - sum(before);", "counts": {"release.local": 4500}},
+        {"file": "shared_vector.aic", "function": "main", "code": "play(before, turn);", "counts": {"retain.local": 500}},
+        {"file": "shared_vector.aic", "function": "main", "code": "print_int(best + sum(board));", "counts": {"release.local": 9}},
+        {"file": "shared_vector.aic", "function": "main", "code": "row.push(i * j);", "counts": {"blocks.count": 8, "blocks.bytes": 256, "reallocate.count": 8, "reallocate.bytes": 512, "check_unique.count": 64}},
+        {"file": "shared_vector.aic", "function": "main", "code": "rows.push(row);", "counts": {"blocks.count": 1, "blocks.bytes": 96, "reallocate.count": 1, "reallocate.bytes": 192, "check_unique.count": 8}},
+        {"file": "shared_vector.aic", "function": "play", "code": "next.rows[turn % 8][i] = next.rows[turn % 8][i] + turn;", "counts": {"blocks.count": 1000, "blocks.bytes": 128000, "copy.count": 1000, "copy.bytes": 128000, "detach.count": 1000, "retain.local": 4000, "release.local": 1000, "check_unique.count": 10000}}
+      ]
+    },
+    "benchmarks/memory/counts/tasks.aic": {
+      "source": "bd10fbf832ca862f61fedf16429ea546e8dd808b43c28c2106381c464a3289f1",
+      "output": "4240\n",
+      "counts": {
+        "blocks.count": 404,
+        "blocks.bytes": 31261,
+        "reallocate.count": 166,
+        "reallocate.bytes": 28960,
+        "copy.count": 202,
+        "copy.bytes": 24162,
+        "retain.local": 80,
+        "retain.atomic": 20,
+        "retain.owner": 40,
+        "release.local": 442,
+        "release.atomic": 22,
+        "release.owner": 101,
+        "check_unique.count": 1327,
+        "cross_thread.marked": 2,
+        "cross_thread.copied": 60,
+        "static_data.release": 82,
+        "bookkeeping.count": 65
+      },
+      "places": [
+        {"file": "std/concurrent.aic", "function": "arc_get", "code": "aic_conc_arc_get_value_intrinsic(a.handle, none_from_arc(a))", "counts": {"retain.atomic": 20}},
+        {"file": "std/concurrent.aic", "function": "store_payload_for_channel_int", "code": "aic_conc_payload_store_value_intrinsic(value) {", "counts": {"bookkeeping.count": 1}},
+        {"file": "std/concurrent.aic", "function": "try_arc_clone", "code": "aic_conc_arc_clone_intrinsic(a.handle) {", "counts": {"retain.owner": 20}},
+        {"file": "std/concurrent.aic", "function": "try_arc_new", "code": "aic_conc_arc_new_value_intrinsic(value) {", "counts": {"cross_thread.marked": 2, "bookkeeping.count": 1}},
+        {"file": "std/concurrent.aic", "function": "try_buffered_channel", "code": "aic_conc_channel_int_intrinsic(capacity) {", "counts": {"blocks.count": 20, "blocks.bytes": 640, "bookkeeping.count": 1}},
+        {"file": "std/concurrent.aic", "function": "try_spawn", "code": "aic_conc_spawn_fn_intrinsic(f)", "counts": {"blocks.count": 100, "blocks.bytes": 25760, "copy.count": 40, "copy.bytes": 24000, "retain.local": 60, "retain.owner": 20, "release.local": 140, "release.owner": 20, "cross_thread.copied": 60, "bookkeeping.count": 61}},
+        {"file": "std/concurrent.aic", "function": "try_spawn", "code": "}", "counts": {"release.local": 60, "release.owner": 20}},
+        {"file": "tasks.aic", "function": "closure", "code": "});", "counts": {"release.atomic": 20}},
+        {"file": "tasks.aic", "function": "main", "code": "1}\"]) else { return 1; };", "counts": {"blocks.count": 1, "blocks.bytes": 2, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "tasks.aic", "function": "main", "code": "[\"a\", \"b\", f\"c{1}\"]) else { return 1; };", "counts": {"blocks.count": 1, "blocks.bytes": 24, "reallocate.count": 1, "reallocate.bytes": 96, "check_unique.count": 3}},
+        {"file": "tasks.aic", "function": "main", "code": "[f\"message {i}\", \"x\"]);", "counts": {"blocks.count": 80, "blocks.bytes": 1920, "reallocate.count": 80, "reallocate.bytes": 7680, "check_unique.count": 160}},
+        {"file": "tasks.aic", "function": "main", "code": "f\"c{1}\"]) else { return 1; };", "counts": {"blocks.count": 1, "blocks.bytes": 3, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "tasks.aic", "function": "main", "code": "f\"message {i}\", \"x\"]);", "counts": {"blocks.count": 80, "blocks.bytes": 800, "copy.count": 80, "copy.bytes": 80}},
+        {"file": "tasks.aic", "function": "main", "code": "i}\", \"x\"]);", "counts": {"blocks.count": 80, "blocks.bytes": 160, "copy.count": 80, "copy.bytes": 80}},
+        {"file": "tasks.aic", "function": "main", "code": "let Ok(shared) = try_arc_new([\"a\", \"b\", f\"c{1}\"]) else { return 1; };", "counts": {"release.local": 1}},
+        {"file": "tasks.aic", "function": "main", "code": "let _ = send(ends.0, [f\"message {i}\", \"x\"]);", "counts": {"release.local": 80}},
+        {"file": "tasks.aic", "function": "main", "code": "total = total + match recv(ends.1) {", "counts": {"release.local": 160, "static_data.release": 80}},
+        {"file": "tasks.aic", "function": "main", "code": "|| -> Int {", "counts": {"blocks.count": 20, "blocks.bytes": 1280, "retain.local": 20}},
+        {"file": "tasks.aic", "function": "main", "code": "}", "counts": {"release.local": 1, "release.atomic": 2, "release.owner": 1, "static_data.release": 2}},
+        {"file": "tasks.aic", "function": "main", "code": "};", "counts": {"release.owner": 60}},
+        {"file": "tasks.aic", "function": "numbers", "code": "made.push(i);", "counts": {"blocks.count": 21, "blocks.bytes": 672, "reallocate.count": 85, "reallocate.bytes": 21184, "check_unique.count": 1164}}
+      ]
+    },
+    "benchmarks/memory/counts/text.aic": {
+      "source": "14216df5ef676d2271b43683b1b10731b097a1990754a12d66fdf69abafaa1ae",
+      "output": "31395\n",
+      "counts": {
+        "blocks.count": 21809,
+        "blocks.bytes": 339444,
+        "reallocate.count": 593,
+        "reallocate.bytes": 263424,
+        "copy.count": 42379,
+        "copy.bytes": 112354,
+        "release.local": 21809,
+        "check_unique.count": 12338,
+        "static_data.release": 200,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "text.aic", "function": "line", "code": "f\"{n + i},\";", "counts": {"blocks.count": 4000, "blocks.bytes": 64000, "copy.count": 4000, "copy.bytes": 10135, "release.local": 4000, "check_unique.count": 4000}},
+        {"file": "text.aic", "function": "line", "code": "n + i},\";", "counts": {"blocks.count": 4000, "blocks.bytes": 14135, "copy.count": 4000, "copy.bytes": 10135}},
+        {"file": "text.aic", "function": "line", "code": "text + f\"{n + i},\";", "counts": {"blocks.count": 919, "blocks.bytes": 36889, "copy.count": 4719, "copy.bytes": 30394, "release.local": 719, "check_unique.count": 4000, "static_data.release": 200}},
+        {"file": "text.aic", "function": "line", "code": "text = text + f\"{n + i},\";", "counts": {"release.local": 4000}},
+        {"file": "text.aic", "function": "main", "code": "join(kept, \"; \");", "counts": {"blocks.count": 200, "blocks.bytes": 17770, "copy.count": 7690, "copy.bytes": 17570}},
+        {"file": "text.aic", "function": "main", "code": "kept = kept.push(to_upper(trim(part)));", "counts": {"release.local": 3945}},
+        {"file": "text.aic", "function": "main", "code": "kept.push(to_upper(trim(part)));", "counts": {"blocks.count": 200, "blocks.bytes": 19200, "reallocate.count": 593, "reallocate.bytes": 263424, "check_unique.count": 4338}},
+        {"file": "text.aic", "function": "main", "code": "let parts = split(line(n), \",\");", "counts": {"release.local": 200}},
+        {"file": "text.aic", "function": "main", "code": "replace(joined, \";\", \"\"));", "counts": {"blocks.count": 200, "blocks.bytes": 14025, "copy.count": 3945, "copy.bytes": 13825}},
+        {"file": "text.aic", "function": "main", "code": "split(line(n), \",\");", "counts": {"blocks.count": 4400, "blocks.bytes": 115135, "copy.count": 4000, "copy.bytes": 10135}},
+        {"file": "text.aic", "function": "main", "code": "to_upper(trim(part)));", "counts": {"blocks.count": 3945, "blocks.bytes": 44265, "copy.count": 10080, "copy.bytes": 10080}},
+        {"file": "text.aic", "function": "main", "code": "total = total + len(joined) + len(replace(joined, \";\", \"\"));", "counts": {"release.local": 200}},
+        {"file": "text.aic", "function": "main", "code": "trim(part)));", "counts": {"blocks.count": 3945, "blocks.bytes": 14025, "copy.count": 3945, "copy.bytes": 10080}},
+        {"file": "text.aic", "function": "main", "code": "};", "counts": {"release.local": 8745}}
+      ]
+    },
+    "benchmarks/memory/speed/change_element.aic": {
+      "source": "956934b99f1966aeacdb677234e2829789cd9d1fe88c1b2aaf109cedaf2ea2d1",
+      "output": "8999\n",
+      "counts": {
+        "blocks.count": 1,
+        "blocks.bytes": 32,
+        "reallocate.count": 10,
+        "reallocate.bytes": 65472,
+        "release.local": 1,
+        "check_unique.count": 9003009,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "change_element.aic", "function": "main", "code": "items[i] = items[i] + 1;", "counts": {"check_unique.count": 9000000}},
+        {"file": "change_element.aic", "function": "main", "code": "vec.push(items, i);", "counts": {"blocks.count": 1, "blocks.bytes": 32, "reallocate.count": 10, "reallocate.bytes": 65472, "check_unique.count": 3009}},
+        {"file": "change_element.aic", "function": "main", "code": "}", "counts": {"release.local": 1}}
+      ]
+    },
+    "benchmarks/memory/speed/closure.aic": {
+      "source": "99b2634115aae5c411aea70c383051002aada36a4256ccd848fc7a1c282d678c",
+      "output": "29999991\n",
+      "counts": {
+        "blocks.count": 2,
+        "blocks.bytes": 9,
+        "copy.count": 2,
+        "copy.bytes": 2,
+        "release.local": 2,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "closure.aic", "function": "main", "code": "1}\";", "counts": {"blocks.count": 1, "blocks.bytes": 2, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "closure.aic", "function": "main", "code": "f\"word {1}\";", "counts": {"blocks.count": 1, "blocks.bytes": 7, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "closure.aic", "function": "main", "code": "let text = f\"word {1}\";", "counts": {"release.local": 1}},
+        {"file": "closure.aic", "function": "main", "code": "}", "counts": {"release.local": 1}}
+      ]
+    },
+    "benchmarks/memory/speed/for_in.aic": {
+      "source": "be1532c30af996f705649257b701b2e4912059713ab45d8108ba24c52cea9896",
+      "output": "209880000\n",
+      "counts": {
+        "blocks.count": 1,
+        "blocks.bytes": 32,
+        "reallocate.count": 10,
+        "reallocate.bytes": 65472,
+        "retain.local": 20000,
+        "release.local": 20001,
+        "check_unique.count": 3009,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "for_in.aic", "function": "main", "code": "for item in items {", "counts": {"retain.local": 20000}},
+        {"file": "for_in.aic", "function": "main", "code": "vec.push(items, i);", "counts": {"blocks.count": 1, "blocks.bytes": 32, "reallocate.count": 10, "reallocate.bytes": 65472, "check_unique.count": 3009}},
+        {"file": "for_in.aic", "function": "main", "code": "}", "counts": {"release.local": 1}},
+        {"file": "for_in.aic", "function": "main", "code": "};", "counts": {"release.local": 20000}}
+      ]
+    },
+    "benchmarks/memory/speed/pass_string.aic": {
+      "source": "78cfabdd3fa6fdefbd2a91a8518590b36bde705b0c577a07b68c22025a8c8b2f",
+      "output": "150000003\n",
+      "counts": {
+        "blocks.count": 2,
+        "blocks.bytes": 9,
+        "copy.count": 2,
+        "copy.bytes": 2,
+        "release.local": 2,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "pass_string.aic", "function": "main", "code": "1}\";", "counts": {"blocks.count": 1, "blocks.bytes": 2, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "pass_string.aic", "function": "main", "code": "f\"text {1}\";", "counts": {"blocks.count": 1, "blocks.bytes": 7, "copy.count": 1, "copy.bytes": 1}},
+        {"file": "pass_string.aic", "function": "main", "code": "let text = f\"text {1}\";", "counts": {"release.local": 1}},
+        {"file": "pass_string.aic", "function": "main", "code": "}", "counts": {"release.local": 1}}
+      ]
+    },
+    "benchmarks/memory/speed/push.aic": {
+      "source": "03a90e64be1041f725e4b5b1af2175697272ac5670dd629cb1bd6eb54e0ece8a",
+      "output": "17999970\n",
+      "counts": {
+        "blocks.count": 30,
+        "blocks.bytes": 960,
+        "reallocate.count": 510,
+        "reallocate.bytes": 251656320,
+        "release.local": 30,
+        "check_unique.count": 9000480,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "push.aic", "function": "main", "code": "vec.push(items, i);", "counts": {"blocks.count": 30, "blocks.bytes": 960, "reallocate.count": 510, "reallocate.bytes": 251656320, "check_unique.count": 9000480}},
+        {"file": "push.aic", "function": "main", "code": "};", "counts": {"release.local": 30}}
+      ]
+    },
+    "benchmarks/memory/speed/read_fields.aic": {
+      "source": "f1271fbbe3139910070d75d5e20c9065b18d77296d4d56cee89615878f8316a8",
+      "output": "322020000\n",
+      "counts": {
+        "blocks.count": 21001,
+        "blocks.bytes": 176532,
+        "reallocate.count": 3010,
+        "reallocate.bytes": 680832,
+        "copy.count": 18000,
+        "copy.bytes": 65340,
+        "release.local": 21001,
+        "check_unique.count": 9009,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "read_fields.aic", "function": "main", "code": "[f\"t{i}\", f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 72000, "reallocate.count": 3000, "reallocate.bytes": 288000, "check_unique.count": 6000}},
+        {"file": "read_fields.aic", "function": "main", "code": "f\"t{i}\", f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 16890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "f\"user {i}\", tags: [f\"t{i}\", f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 28890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 16890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "i}\", f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 13890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "i}\", tags: [f\"t{i}\", f\"u{i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 13890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "i}\"] });", "counts": {"blocks.count": 3000, "blocks.bytes": 13890, "copy.count": 3000, "copy.bytes": 10890}},
+        {"file": "read_fields.aic", "function": "main", "code": "users = vec.push(users, User { name: f\"user {i}\", tags: [f\"t{i}\", f\"u{i}\"] });", "counts": {"release.local": 9000}},
+        {"file": "read_fields.aic", "function": "main", "code": "vec.push(users, User { name: f\"user {i}\", tags: [f\"t{i}\", f\"u{i}\"] });", "counts": {"blocks.count": 1, "blocks.bytes": 192, "reallocate.count": 10, "reallocate.bytes": 392832, "check_unique.count": 3009}},
+        {"file": "read_fields.aic", "function": "main", "code": "}", "counts": {"release.local": 12001}}
+      ]
+    },
+    "benchmarks/memory/speed/structs.aic": {
+      "source": "0d7198659489d74082e0ac50fbe51ea1773b021b00fac7412246ced42a8f96ab",
+      "output": "3788890\n",
+      "counts": {
+        "blocks.count": 1500000,
+        "blocks.bytes": 17555560,
+        "reallocate.count": 300000,
+        "reallocate.bytes": 28800000,
+        "copy.count": 1200000,
+        "copy.bytes": 6755560,
+        "release.local": 1500000,
+        "check_unique.count": 600000,
+        "static_data.release": 300000,
+        "bookkeeping.count": 1
+      },
+      "places": [
+        {"file": "structs.aic", "function": "main", "code": "total = total + weight(row);", "counts": {"release.local": 900000, "static_data.release": 300000}},
+        {"file": "structs.aic", "function": "make_row", "code": "[f\"tag {i}\", \"static\"] }", "counts": {"blocks.count": 300000, "blocks.bytes": 7200000, "reallocate.count": 300000, "reallocate.bytes": 28800000, "check_unique.count": 600000}},
+        {"file": "structs.aic", "function": "make_row", "code": "f\"row {i}\", tags: [f\"tag {i}\", \"static\"] }", "counts": {"blocks.count": 300000, "blocks.bytes": 3188890, "copy.count": 300000, "copy.bytes": 1688890}},
+        {"file": "structs.aic", "function": "make_row", "code": "f\"tag {i}\", \"static\"] }", "counts": {"blocks.count": 300000, "blocks.bytes": 3188890, "copy.count": 300000, "copy.bytes": 1688890}},
+        {"file": "structs.aic", "function": "make_row", "code": "i}\", \"static\"] }", "counts": {"blocks.count": 300000, "blocks.bytes": 1988890, "copy.count": 300000, "copy.bytes": 1688890}},
+        {"file": "structs.aic", "function": "make_row", "code": "i}\", tags: [f\"tag {i}\", \"static\"] }", "counts": {"blocks.count": 300000, "blocks.bytes": 1988890, "copy.count": 300000, "copy.bytes": 1688890}},
+        {"file": "structs.aic", "function": "make_row", "code": "}", "counts": {"release.local": 600000}}
+      ]
+    }
+  }
+}

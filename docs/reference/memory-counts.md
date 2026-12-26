@@ -4,6 +4,8 @@
 
 The counts do not measure time. A program that counts is slower than a normal one. Measure its speed with a normal build.
 
+In this repository `make memory-counts` compares the counts of some programs with reviewed ones, see [Counts gate](../verification-quality/memory-gates.md#counts-gate).
+
 - [Get a report](#get-a-report)
 - [What the numbers mean](#what-the-numbers-mean)
 - [Where the operations are](#where-the-operations-are)

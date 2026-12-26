@@ -1,0 +1,29 @@
+import std.io;
+import std.map;
+import std.string;
+import std.vec;
+
+// A map with texts as keys that grows, changes and loses keys.
+
+fn main() -> Int effects { io } capabilities { io } {
+    let mut words: Map[String, Int] = map.new_map();
+    for i in 0..500 {
+        let word = f"word {i % 100}";
+        let seen = match map.get(words, word) {
+            Some(count) => count,
+            None => 0,
+        };
+        words = map.insert(words, word, seen + 1);
+    };
+    let mut total = 0;
+    for round in 0..20 {
+        words = map.insert(words, f"round {round}", round);
+        words = map.remove(words, f"word {round}");
+        total = total + map.size(words);
+    };
+    for entry in map.entries(words) {
+        total = total + entry.value + len(entry.key);
+    };
+    print_int(total);
+    0
+}
