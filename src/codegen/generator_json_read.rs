@@ -321,7 +321,7 @@ impl Generator<'_> {
     fn push_json_read_struct(
         &mut self,
         ty: &LType,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         lines: &mut Vec<String>,
     ) {
         let fields = self.json_fields(layout);
@@ -385,7 +385,7 @@ impl Generator<'_> {
     fn push_json_read_enum(
         &mut self,
         ty: &LType,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         error_ty: &LType,
         lines: &mut Vec<String>,
     ) -> Vec<String> {

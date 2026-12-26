@@ -105,7 +105,7 @@ impl Generator<'_> {
     }
     fn json_schema_for_struct(
         &mut self,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         name: &str,
         open: &mut Vec<String>,
     ) -> Option<String> {

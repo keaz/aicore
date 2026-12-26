@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -38,6 +39,7 @@ pub(crate) use self::generator_box::BOX_OWN;
 pub(crate) use self::generator_memory::PUT_OFF_LABEL;
 use self::objects::{Objects, Source};
 use self::panic_place::{modules_of_invariants, Callers, PanicPlace, SourceFiles};
+use self::type_names::TypeText;
 
 mod async_keep;
 mod c_callers;
@@ -90,6 +92,7 @@ mod memory_counts;
 mod objects;
 mod panic_place;
 mod reach;
+mod type_names;
 mod unwind;
 
 #[cfg(test)]
@@ -2135,14 +2138,26 @@ enum LType {
     /// with the value.
     Fn(String),
     DynTrait(String),
-    Struct(StructLayoutType),
-    Enum(EnumLayoutType),
+    Struct(Rc<StructLayoutType>),
+    Enum(Rc<EnumLayoutType>),
     Async(Box<LType>),
     /// `Ref[T]` or `RefMut[T]`: the address of a `T`.
     Ref {
         is_mutable: bool,
         target: Box<LType>,
     },
+}
+
+impl From<StructLayoutType> for LType {
+    fn from(layout: StructLayoutType) -> Self {
+        Self::Struct(Rc::new(layout))
+    }
+}
+
+impl From<EnumLayoutType> for LType {
+    fn from(layout: EnumLayoutType) -> Self {
+        Self::Enum(Rc::new(layout))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2159,6 +2174,7 @@ struct StructLayoutType {
     /// The type has a `Drop` impl: a hidden last field says whether a value
     /// still has to run `drop` (see `generator_memory`).
     drop_flag: bool,
+    llvm: TypeText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2173,6 +2189,7 @@ struct EnumLayoutType {
     variants: Vec<EnumVariantType>,
     /// As in `StructLayoutType`.
     drop_flag: bool,
+    llvm: TypeText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2589,6 +2606,7 @@ fn emit_llvm_with(
 ) -> Result<CodegenOutput, Vec<Diagnostic>> {
     let started = Instant::now();
     let template_lowered = crate::template_lowering::lower_template_literals(program);
+    type_names::start();
     let mut gen = Generator::new(&template_lowered, resolution, file, options);
     prepare(&mut gen);
     gen.generate();
@@ -4639,6 +4657,8 @@ struct Generator<'a> {
     generated_dyn_wrappers: BTreeSet<String>,
     call_sig_overrides: Vec<CallSigOverride>,
     type_module_stack: Vec<String>,
+    /// The types that `parse_type_repr` has read, for each module.
+    known_types: HashMap<String, HashMap<String, LType>>,
     /// Numeric parameter types of the arguments of the call being lowered,
     /// by argument node, while a builtin lowering may consume them. An
     /// argument generated without an expected type takes its parameter's
@@ -5666,7 +5686,7 @@ fn llvm_type(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8*, i8* }".to_string(),
         LType::Async(_) => "{ i8*, i8*, i8* }".to_string(),
         LType::Ref { target, .. } => format!("{}*", llvm_slot_type(target)),
-        LType::Struct(layout) => {
+        LType::Struct(layout) => layout.llvm.get_or_make(|| {
             let mut fields = layout
                 .fields
                 .iter()
@@ -5681,8 +5701,8 @@ fn llvm_type(ty: &LType) -> String {
                 fields.push(llvm_slot_type(&LType::Unit));
             }
             format!("{{ {} }}", fields.join(", "))
-        }
-        LType::Enum(layout) => {
+        }),
+        LType::Enum(layout) => layout.llvm.get_or_make(|| {
             let mut parts = Vec::new();
             parts.push("i32".to_string());
             for variant in &layout.variants {
@@ -5695,7 +5715,7 @@ fn llvm_type(ty: &LType) -> String {
                 parts.push(generator_memory::DROP_FLAG_TYPE.to_string());
             }
             format!("{{ {} }}", parts.join(", "))
-        }
+        }),
     }
 }
 
@@ -5761,53 +5781,7 @@ fn default_value(ty: &LType) -> String {
         LType::DynTrait(_) => "{ i8* null, i8* null }".to_string(),
         LType::Async(_) => "{ i8* null, i8* null, i8* null }".to_string(),
         LType::Ref { .. } => "null".to_string(),
-        LType::Struct(layout) => {
-            let mut fields = layout
-                .fields
-                .iter()
-                .map(|field| {
-                    format!(
-                        "{} {}",
-                        llvm_slot_type(&field.ty),
-                        slot_default_value(&field.ty)
-                    )
-                })
-                .collect::<Vec<_>>();
-            if layout.drop_flag {
-                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
-            }
-            if fields.is_empty() {
-                fields.push(format!(
-                    "{} {}",
-                    llvm_slot_type(&LType::Unit),
-                    slot_default_value(&LType::Unit)
-                ));
-            }
-            format!("{{ {} }}", fields.join(", "))
-        }
-        LType::Enum(layout) => {
-            let mut fields = vec!["i32 0".to_string()];
-            for variant in &layout.variants {
-                match &variant.payload {
-                    Some(payload) => {
-                        if *payload == LType::Unit {
-                            fields.push("i8 0".to_string());
-                        } else {
-                            fields.push(format!(
-                                "{} {}",
-                                llvm_type(payload),
-                                default_value(payload)
-                            ));
-                        }
-                    }
-                    None => fields.push("i8 0".to_string()),
-                }
-            }
-            if layout.drop_flag {
-                fields.push(format!("{} 0", generator_memory::DROP_FLAG_TYPE));
-            }
-            format!("{{ {} }}", fields.join(", "))
-        }
+        LType::Struct(_) | LType::Enum(_) => "zeroinitializer".to_string(),
     }
 }
 

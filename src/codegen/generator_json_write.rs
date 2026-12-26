@@ -446,7 +446,7 @@ impl Generator<'_> {
     fn push_json_write_enum(
         &mut self,
         ty: &LType,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         lines: &mut Vec<String>,
     ) {
         let all: Vec<_> = (layout.variants.iter().enumerate())

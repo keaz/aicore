@@ -963,7 +963,7 @@ impl<'a> Generator<'a> {
     /// The fields of the struct `value`, which keeps them.
     fn borrowed_fields(
         &mut self,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         value: &str,
         fctx: &mut FnCtx,
     ) -> Vec<Value> {

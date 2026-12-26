@@ -38,7 +38,7 @@ impl Generator<'_> {
     /// Adds `Point { x: 1, y: 2 }`, `Pair(1, 2)` or `Unit` to `%text`.
     pub(super) fn push_debug_struct(
         &mut self,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         value: &str,
         lines: &mut Vec<String>,
     ) {
@@ -49,7 +49,7 @@ impl Generator<'_> {
     fn push_debug_fields(
         &mut self,
         name: &str,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         value: &str,
         lines: &mut Vec<String>,
     ) {
@@ -78,7 +78,7 @@ impl Generator<'_> {
     }
 
     /// Adds `Dot`, `Circle(3)`, `Line(1, 2)` or `Move { x: 1 }` to `%text`.
-    pub(super) fn push_debug_enum(&mut self, layout: &EnumLayoutType, lines: &mut Vec<String>) {
+    pub(super) fn push_debug_enum(&mut self, layout: &Rc<EnumLayoutType>, lines: &mut Vec<String>) {
         let ty = LType::Enum(layout.clone());
         let base = base_type_name(&layout.repr);
         // `Line(A, B)` has a tuple as its payload. In the declaration it differs from
@@ -115,7 +115,7 @@ impl Generator<'_> {
     /// Code for each variant of the enum `%v`.
     fn push_variants(
         &mut self,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         lines: &mut Vec<String>,
         push_variant: impl Fn(&mut Self, usize, &EnumVariantType, &mut Vec<String>),
     ) {

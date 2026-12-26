@@ -3077,7 +3077,7 @@ impl<'a> Generator<'a> {
         &mut self,
         option_ty: &LType,
         span: crate::span::Span,
-    ) -> Option<(EnumLayoutType, LType, usize, usize)> {
+    ) -> Option<(Rc<EnumLayoutType>, LType, usize, usize)> {
         let LType::Enum(layout) = option_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",

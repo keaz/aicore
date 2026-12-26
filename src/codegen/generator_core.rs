@@ -123,6 +123,7 @@ impl<'a> Generator<'a> {
             generated_dyn_wrappers: BTreeSet::new(),
             call_sig_overrides: Vec::new(),
             type_module_stack: Vec::new(),
+            known_types: HashMap::new(),
             builtin_call_arg_types: BTreeMap::new(),
             generic_fn_numeric_params: BTreeMap::new(),
             memory_glue_fns: BTreeMap::new(),
@@ -149,6 +150,7 @@ impl<'a> Generator<'a> {
             let source_file = escape_llvm_string(self.file);
             text.push_str(&format!("source_filename = \"{}\"\n", source_file));
         }
+        text.push_str(&super::type_names::definitions());
         for decl in &self.llvm_intrinsic_decls {
             text.push_str(decl);
             text.push('\n');
@@ -2252,7 +2254,8 @@ impl<'a> Generator<'a> {
     }
 
     pub(super) fn async_await_storage_ty(&self) -> LType {
-        LType::Struct(StructLayoutType {
+        LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: "__AsyncAwaitStorage".to_string(),
             fields: vec![
@@ -2445,7 +2448,8 @@ impl<'a> Generator<'a> {
             local_types.insert(symbol, ty);
         }
 
-        let frame_ty = LType::Struct(StructLayoutType {
+        let frame_ty = LType::from(StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: frame_repr.to_string(),
             fields,
@@ -8870,6 +8874,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn closure_env_layout(&self, captures: &[(String, Local)]) -> StructLayoutType {
         StructLayoutType {
+            llvm: Default::default(),
             drop_flag: false,
             repr: "__ClosureEnv".to_string(),
             fields: captures
@@ -8896,7 +8901,7 @@ impl<'a> Generator<'a> {
             return ("null".to_string(), false);
         }
 
-        let env_ty = LType::Struct(self.closure_env_layout(captures));
+        let env_ty = LType::from(self.closure_env_layout(captures));
         let env_llvm = llvm_type(&env_ty);
         let can_borrow = self.last_uses.borrows().closures.contains(&node);
         let borrows = self.borrows_value(can_borrow, &env_ty) && !self.type_is_unique(&env_ty);
@@ -8952,7 +8957,7 @@ impl<'a> Generator<'a> {
                 .push("  %env_ignore = ptrtoint i8* %env to i64".to_string());
         } else {
             let env_layout = self.closure_env_layout(captures);
-            let env_ty = LType::Struct(env_layout);
+            let env_ty = LType::from(env_layout);
             let env_llvm = llvm_type(&env_ty);
             let env_ptr = self.new_temp();
             fctx.lines

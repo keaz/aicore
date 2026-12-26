@@ -454,7 +454,7 @@ impl Generator<'_> {
     fn push_arbitrary_variant(
         &mut self,
         ty: &LType,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         gen_ty: &LType,
         lines: &mut Vec<String>,
     ) {

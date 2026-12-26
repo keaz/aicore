@@ -10,6 +10,8 @@
 
 use std::collections::BTreeSet;
 
+use super::type_names;
+
 /// The first parameter of a function that returns through memory.
 const RESULT_PARAM: &str = "%tail_result";
 
@@ -70,7 +72,7 @@ pub(super) fn return_tail_calls_through_memory(lines: &mut Vec<String>) {
 /// Whether some target returns a `ty` through memory. One value fits into a
 /// register everywhere.
 fn is_large(ty: &str) -> bool {
-    ty.contains(',') || ty.contains("i128")
+    ty.contains(',') || ty.contains("i128") || type_names::has_name(ty)
 }
 
 fn through_memory_name(name: &str) -> String {

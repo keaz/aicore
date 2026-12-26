@@ -303,7 +303,8 @@ impl<'a> Generator<'a> {
             .get("encode_int")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -365,7 +366,8 @@ impl<'a> Generator<'a> {
             .get("encode_float")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -428,7 +430,8 @@ impl<'a> Generator<'a> {
             .get("encode_bool")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -486,7 +489,8 @@ impl<'a> Generator<'a> {
             .get("encode_string")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -533,7 +537,8 @@ impl<'a> Generator<'a> {
             .get("encode_null")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -759,7 +764,8 @@ impl<'a> Generator<'a> {
             .get("object_empty")
             .map(|sig| sig.ret.clone())
             .unwrap_or_else(|| {
-                LType::Struct(StructLayoutType {
+                LType::from(StructLayoutType {
+                    llvm: Default::default(),
                     drop_flag: false,
                     repr: "JsonValue".to_string(),
                     fields: Vec::new(),
@@ -1017,7 +1023,7 @@ impl<'a> Generator<'a> {
         &mut self,
         ty: &LType,
         span: crate::span::Span,
-    ) -> Option<(StructLayoutType, usize, usize, LType)> {
+    ) -> Option<(Rc<StructLayoutType>, usize, usize, LType)> {
         let LType::Struct(layout) = ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2062,7 +2068,7 @@ impl<'a> Generator<'a> {
         &mut self,
         result_ty: &LType,
         span: crate::span::Span,
-    ) -> Option<(EnumLayoutType, LType, LType, usize, usize)> {
+    ) -> Option<(Rc<EnumLayoutType>, LType, LType, usize, usize)> {
         let LType::Enum(layout) = result_ty else {
             self.diagnostics.push(Diagnostic::error(
                 "E5011",
@@ -2133,7 +2139,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn build_enum_variant(
         &mut self,
-        layout: &EnumLayoutType,
+        layout: &Rc<EnumLayoutType>,
         variant_index: usize,
         payload: Option<Value>,
         span: crate::span::Span,
@@ -2240,7 +2246,7 @@ impl<'a> Generator<'a> {
 
     pub(super) fn build_struct_value(
         &mut self,
-        layout: &StructLayoutType,
+        layout: &Rc<StructLayoutType>,
         field_values: &[Value],
         span: crate::span::Span,
         fctx: &mut FnCtx,

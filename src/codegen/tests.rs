@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use sha2::{Digest, Sha256};
@@ -3443,7 +3443,8 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
     };
     assert_eq!(slot_operand(&int, &LType::Int), "i64 %t1");
 
-    let layout = LType::Struct(StructLayoutType {
+    let layout = LType::from(StructLayoutType {
+        llvm: Default::default(),
         drop_flag: false,
         repr: "S".to_string(),
         fields: vec![
@@ -3458,7 +3459,7 @@ fn unit_slots_are_one_byte_and_unit_results_stay_void() {
         ],
     });
     assert_eq!(llvm_type(&layout), "{ i8, i64 }");
-    assert_eq!(default_value(&layout), "{ i8 0, i64 0 }");
+    assert_eq!(default_value(&layout), "zeroinitializer");
 }
 
 #[test]
@@ -4538,14 +4539,22 @@ fn main() -> Int { 0 }
             rest.split([',', ')']).next().expect(name).to_string()
         };
 
-        let mut constants = String::new();
+        let named = llvm.lines().filter_map(|line| line.split_once(" = type "));
+        let named: BTreeMap<&str, &str> = named.collect();
+        let definitions = named
+            .iter()
+            .map(|(name, ty)| format!("{name} = type {ty}\n"));
+        let mut constants: String = definitions.collect();
         let mut wanted = Vec::new();
         for line in llvm.lines() {
-            let Some((_, declared)) = line.split_once("@llvm.dbg.declare(metadata {") else {
+            let Some((_, declared)) = line.split_once("@llvm.dbg.declare(metadata ") else {
                 continue;
             };
-            let (ty, rest) = declared.split_once("}* %").expect("a type");
-            let ty = format!("{{{ty}}}");
+            let (ty, rest) = declared.split_once("* %").expect("a type");
+            let whole = named.get(ty).copied().unwrap_or(ty);
+            if !(whole.starts_with('{') && whole.ends_with('}')) {
+                continue;
+            }
             let variable = node(&field(rest, "metadata !"));
             let of_type = node(&field(variable, " type: !"));
             let (_, members) = of_type.split_once("elements: !{").expect("members");
@@ -4559,7 +4568,7 @@ fn main() -> Int { 0 }
             let mut values = vec![format!(
                 "i64 ptrtoint ({ty}* getelementptr ({ty}, {ty}* null, i32 1) to i64)"
             )];
-            for (index, part) in parts_of(&ty).iter().take(numbers.len() - 1).enumerate() {
+            for (index, part) in parts_of(whole).iter().take(numbers.len() - 1).enumerate() {
                 values.push(format!(
                     "i64 ptrtoint ({part}* getelementptr ({ty}, {ty}* null, i32 0, i32 {index}) to i64)"
                 ));
