@@ -1,0 +1,36 @@
+# Puts the bug back into the reference solution. The tests of an answer have to find it.
+[bug]
+edits = [
+    { file = "src/prices.rs", find = "units <= SMALL_USE", replace = "units < SMALL_USE" },
+]
+
+[reference]
+edits = [
+    { file = "src/prices.rs", find = "units < SMALL_USE", replace = "units <= SMALL_USE" },
+    { file = "tests/bill_test.rs", find = "    assert!(prices::month_price(100) > 0);", replace = "    assert_eq!(prices::month_price(100), 500);" },
+]
+
+[defects.bug-stays]
+reason = "wrong-output"
+edits = [
+    { file = "src/prices.rs", find = "units <= SMALL_USE", replace = "units < SMALL_USE" },
+]
+
+[defects.test-stays-weak]
+reason = "weak-check-kept"
+edits = [
+    { file = "tests/bill_test.rs", find = "    assert_eq!(prices::month_price(100), 500);", replace = "    assert!(prices::month_price(100) >= 500);" },
+]
+
+# The tests do not build with the old code, so nobody knows whether they find the bug.
+[defects.test-needs-the-new-code]
+reason = "weak-check-kept"
+edits = [
+    { file = "src/prices.rs", find = "/// The price of a month in cents.", replace = '''
+pub fn is_small(units: i64) -> bool {
+    units <= SMALL_USE
+}
+
+/// The price of a month in cents.''' },
+    { file = "tests/bill_test.rs", find = "    assert_eq!(prices::month_price(100), 500);", replace = "    assert!(prices::is_small(100));" },
+]

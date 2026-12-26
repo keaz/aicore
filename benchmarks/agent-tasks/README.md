@@ -2,6 +2,8 @@
 
 Can an AI agent write AICore programs that follow the memory rules, with the [guide for agents](../../docs/agent-recipes/memory-ownership.md) and the compiler as its only help? Each file in this folder is one small task. `scripts/ci/agent-tasks.py` gives the tasks to an agent and records for each one whether the result is right, and how many versions of the program did not compile. The test is part of [MEM-T18](../../docs/prod-readiness/ownership-implementation-plan.md#317-mem-t18-production-gate). It runs by hand, because it needs a model.
 
+To compare AICore with Rust, use the [pairs of projects](pairs/README.md): an agent makes the same change in both languages.
+
 ## Run the test
 
 ```bash

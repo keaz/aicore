@@ -1,0 +1,26 @@
+module parcels.hidden_check;
+
+import parcels.fees;
+import parcels.label;
+import parcels.parcel;
+import std.io;
+
+fn heavy(grams: Int) -> String {
+    let one = parcel.parcel(grams, 1);
+    let answer = if parcel.is_heavy(one) { "yes" } else { "no" };
+    f"{grams}: {answer} {fees.heavy_fee(one)}"
+}
+
+fn price(grams: Int, zone: Int) -> Int {
+    fees.price(parcel.parcel(grams, zone))
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(f"heavy {heavy(20000)}, {heavy(20001)}");
+    let (near, far) = (fees.zone_fee(1), fees.zone_fee(2));
+    println_str(f"zones {near} {far} {fees.zone_fee(3)} {fees.zone_fee(4)}");
+    println_str(f"price {price(1, 1)} {price(20001, 2)} {price(20001, 3)}");
+    println_str(label.text(parcel.parcel(20000, 4)));
+    println_str(label.text(parcel.parcel(20001, 1)));
+    0
+}

@@ -1,0 +1,9 @@
+module parcels.label;
+
+import parcels.fees;
+import parcels.parcel;
+
+/// One line for the label of a parcel.
+pub fn text(parcel: Parcel) -> String {
+    f"zone {parcel.zone}, {parcel.grams} g, {fees.price(parcel)} cents"
+}

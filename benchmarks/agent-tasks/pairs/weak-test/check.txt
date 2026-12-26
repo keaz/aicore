@@ -1,0 +1,8 @@
+0 500
+99 500
+100 500
+101 900
+100000 900
+June 100 units, 500 cents
+July 101 units, 900 cents
+year 1400 cents

@@ -1,0 +1,6 @@
+pen: count 6, orders 2, missing 2
+ink: count 2, orders 1, missing 0
+name,amount
+pen,5
+ink,2
+pen,1

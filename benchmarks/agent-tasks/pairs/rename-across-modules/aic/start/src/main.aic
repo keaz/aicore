@@ -1,0 +1,15 @@
+module stockroom.main;
+
+import std.io;
+import std.vec;
+import stockroom.orders;
+import stockroom.report;
+import stockroom.stock;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let items = [stock.item("pen", 5), stock.item("ink", 2), stock.item("pen", 1)];
+    let wanted = [orders.order("pen", 4), orders.order("pen", 4), orders.order("ink", 1)];
+    print_str(report.lines(items, wanted));
+    print_str(report.table(items));
+    0
+}

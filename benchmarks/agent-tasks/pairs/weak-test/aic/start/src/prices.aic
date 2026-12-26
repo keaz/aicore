@@ -1,0 +1,13 @@
+module tariff.prices;
+
+/// The most units of a month with the small price.
+const SMALL_USE: Int = 100;
+
+/// The price of a month in cents.
+pub fn month_price(units: Int) -> Int {
+    if units < SMALL_USE {
+        500
+    } else {
+        900
+    }
+}

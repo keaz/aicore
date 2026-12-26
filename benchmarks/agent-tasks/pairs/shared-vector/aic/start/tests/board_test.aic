@@ -1,0 +1,15 @@
+import board.cards;
+import board.sprint;
+import std.testing;
+import std.vec;
+
+#[test]
+fn a_done_card_says_so() -> () effects { panic } {
+    let list = [cards.card("a", 1, false), cards.card("b", 2, true)];
+    assert_eq(cards.text(list), "a 1, b 2 done");
+}
+
+#[test]
+fn a_history_starts_empty() -> () effects { panic } {
+    assert_eq(sprint.text(sprint.no_history()), "");
+}

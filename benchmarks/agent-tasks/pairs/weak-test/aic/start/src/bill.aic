@@ -1,0 +1,23 @@
+module tariff.bill;
+
+import tariff.prices;
+import tariff.usage;
+
+/// The price of all months together, in cents.
+pub fn total(months: Vec[Month]) -> Int {
+    let mut sum = 0;
+    for month in months {
+        sum += prices.month_price(month.units);
+    };
+    sum
+}
+
+/// The bill, with one line for each month.
+pub fn text(months: Vec[Month]) -> String {
+    let mut text = "";
+    for month in months {
+        let price = prices.month_price(month.units);
+        text = f"{text}{month.name} {month.units} units, {price} cents\n";
+    };
+    f"{text}year {total(months)} cents\n"
+}

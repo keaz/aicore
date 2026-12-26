@@ -111,12 +111,16 @@ def this_host() -> Host:
     return Host(name, counter, patterns, *rounds)
 
 
-def run(host: Host, program: Path, expected: str, must_count: bool) -> dict[str, int]:
+def run(
+    host: Host, program: Path, expected: str, must_count: bool, folder: Path | None = None
+) -> dict[str, int]:
     """Runs the program once and returns its counts. A wrong output is an error:
     a program that does something else has no useful count."""
     name = program.name
     try:
-        result = examples.run_aic(*host.counter, str(program), scratch=program.parent)
+        result = examples.run_aic(
+            *host.counter, str(program), scratch=program.parent, folder=folder
+        )
     except subprocess.TimeoutExpired as error:
         raise failed(f"{name} did not end after {error.timeout:.0f} s") from error
     output = result.stderr.decode("utf-8", "replace")

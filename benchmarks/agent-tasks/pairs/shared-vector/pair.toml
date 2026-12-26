@@ -1,0 +1,16 @@
+title = "Close a sprint without changing the past"
+kind = "shared-vector mutation"
+
+[aic]
+start = "wrong-output"
+signatures = '''
+cards.raise_open(board: RefMut[Board], step: Int) -> ()
+sprint.close(board: RefMut[Board], history: RefMut[History]) -> ()
+'''
+
+[rust]
+start = "wrong-output"
+signatures = '''
+cards::raise_open(board: &mut Board, step: i64)
+sprint::close(board: &mut Board, history: &mut History)
+'''

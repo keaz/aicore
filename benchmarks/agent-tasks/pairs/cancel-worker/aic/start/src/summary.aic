@@ -1,0 +1,16 @@
+module worker.summary;
+
+import std.string;
+import std.vec;
+
+/// What a worker did.
+pub struct Summary {
+    pub done: Vec[Int],
+}
+
+pub fn text(summary: Summary) -> String {
+    let numbers = vec.map_vec(summary.done, |id: Int| -> String {
+        f"{id}"
+    });
+    f"done [{string.join(numbers, " ")}]"
+}

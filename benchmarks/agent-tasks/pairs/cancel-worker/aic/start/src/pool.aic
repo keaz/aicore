@@ -1,0 +1,58 @@
+module worker.pool;
+
+import std.concurrent;
+import std.vec;
+import worker.summary;
+
+/// A worker does its jobs one after the other, next to the caller.
+pub struct Worker {
+    jobs: Sender[Int],
+    task: Task[Summary],
+}
+
+/// Starts a worker without jobs. It calls `work` for each job, and `at_end` once after the last
+/// one. `None` when the system has no room for another worker.
+pub fn start(
+    work: Fn(Int) -> () effects { concurrency },
+    at_end: Fn() -> () effects { concurrency },
+) -> Option[Worker] effects { concurrency } capabilities { concurrency } {
+    let Ok(jobs, waiting) = concurrent.try_buffered_channel::[Int](16) else {
+        return None;
+    };
+    let started = concurrent.try_spawn(|| -> Summary {
+        let mut done: Vec[Int] = [];
+        while let Ok(id) = concurrent.recv(waiting) {
+            work(id);
+            done = vec.push(done, id);
+        };
+        at_end();
+        Summary {done: done}
+    });
+    match started {
+        Ok(task) => Some(Worker {jobs: jobs, task: task}),
+        Err(_) => None,
+    }
+}
+
+/// Gives the worker another job. `false` when it takes no more.
+pub fn submit(worker: Worker, id: Int) -> Bool effects { concurrency } {
+    concurrent.send(worker.jobs, id).is_ok()
+}
+
+/// No more jobs come. The worker does the ones that it has.
+pub fn finish(worker: Worker) -> () effects { concurrency } {
+    let _ = concurrent.close_sender(worker.jobs);
+}
+
+/// Stops the worker early.
+pub fn cancel(worker: Worker) -> () effects { concurrency } {
+    finish(worker);
+}
+
+/// Waits until the worker has ended.
+pub fn wait(worker: Worker) -> Summary effects { concurrency } {
+    match concurrent.join(worker.task) {
+        Ok(summary) => summary,
+        Err(_) => Summary {done: []},
+    }
+}

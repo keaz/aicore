@@ -1,0 +1,30 @@
+# Recorded steps for `agent-pairs.py run DIR --replay FILE`. Each step writes the reference
+# solution (`reference`) or a planted defect, and runs the tests. They show how
+# the judge and the report work, and they are not the work of an agent. Both languages have the
+# same number of right answers here, so nobody reads a result into it.
+#
+# A trial without an entry did not run. An empty list is an agent that changes nothing.
+[trials]
+cancel-worker-aic-1 = ["unrelated-error", "worker-goes-on", "reference"]
+cancel-worker-aic-2 = ["end-is-called-twice"]
+cancel-worker-rust-1 = ["running-job-is-lost", "reference"]
+cancel-worker-rust-2 = ["reference"]
+edit-by-another-aic-1 = ["reference"]
+edit-by-another-aic-2 = ["old-files-written-back"]
+edit-by-another-rust-1 = ["old-files-written-back"]
+edit-by-another-rust-2 = ["reference"]
+permission-change-aic-1 = ["still-uses-files", "reference"]
+permission-change-aic-2 = ["success-without-a-file"]
+permission-change-rust-1 = ["unrelated-error", "reference"]
+permission-change-rust-2 = ["still-uses-files", "reference"]
+rename-across-modules-aic-1 = ["other-function-renamed", "reference"]
+rename-across-modules-aic-2 = ["reference"]
+rename-across-modules-rust-1 = ["reference"]
+rename-across-modules-rust-2 = ["removed-test"]
+shared-vector-aic-1 = ["only-a-copy-changes"]
+shared-vector-aic-2 = ["reference"]
+shared-vector-rust-1 = ["reference"]
+shared-vector-rust-2 = []
+weak-test-aic-1 = ["test-stays-weak"]
+weak-test-aic-2 = ["reference"]
+weak-test-rust-1 = ["test-needs-the-new-code"]

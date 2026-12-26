@@ -1,0 +1,43 @@
+[reference]
+edits = [
+    { file = "src/quote.aic", find = "pub fn total(path: String, lines: Vec[Line]) -> Int effects { fs } capabilities { fs } {", replace = "pub fn total(list: Vec[Price], lines: Vec[Line]) -> Int {" },
+    { file = "src/quote.aic", find = "pub fn text(path: String, lines: Vec[Line]) -> String effects { fs } capabilities { fs } {", replace = "pub fn text(list: Vec[Price], lines: Vec[Line]) -> String {" },
+    { file = "src/quote.aic", find = "prices.load(path)", replace = "list", times = 2 },
+    { file = "src/quote.aic", find = "total(path, lines)", replace = "total(list, lines)" },
+    { file = "src/archive.aic", find = "module quotes.archive;\n", replace = "module quotes.archive;\n\nimport std.fs;\nimport std.path;\n" },
+    { file = "src/archive.aic", find = '''
+    f"quote-{number}.txt"
+}
+''', replace = '''
+    f"quote-{number}.txt"
+}
+
+/// Writes a quote to its file in `folder`, and makes the folder when it is missing. Returns
+/// whether the text is in the file.
+pub fn save(folder: String, number: Int, text: String) -> Bool effects { fs } capabilities { fs } {
+    fs.mkdir_all(folder).is_ok() && fs.write_text(path.join(folder, file_name(number)), text).is_ok()
+}
+''' },
+    { file = "src/main.aic", find = "import quotes.quote;\n", replace = "import quotes.prices;\nimport quotes.quote;\n" },
+    { file = "src/main.aic", find = '    print_str(quote.text("prices.txt", lines));', replace = '''
+    let text = quote.text(prices.load("prices.txt"), lines);
+    print_str(text);''' },
+    { file = "src/main.aic", find = "    0\n", replace = '''
+    println_str(if archive.save("out", 7, text) { "saved yes" } else { "saved no" });
+    0
+''' },
+]
+
+[defects.still-uses-files]
+reason = "broken-rule"
+edits = [
+    { file = "src/quote.aic", find = "pub fn total(list: Vec[Price], lines: Vec[Line]) -> Int {", replace = "pub fn total(list: Vec[Price], lines: Vec[Line]) -> Int effects { fs } capabilities { fs } {" },
+    { file = "src/quote.aic", find = "pub fn text(list: Vec[Price], lines: Vec[Line]) -> String {", replace = "pub fn text(list: Vec[Price], lines: Vec[Line]) -> String effects { fs } capabilities { fs } {" },
+    { file = "src/quote.aic", find = "let full = prices.cents_of(list, line.name)", replace = 'let full = prices.cents_of(prices.load("prices.txt"), line.name)' },
+]
+
+[defects.success-without-a-file]
+reason = "wrong-output"
+edits = [
+    { file = "src/archive.aic", find = "fs.write_text(path.join(folder, file_name(number)), text).is_ok()", replace = "path.join(folder, file_name(number)) != text" },
+]

@@ -1,0 +1,11 @@
+available pen 6, ink 2, cap 0
+on hand 5
+orders for pen 2, amount 4
+can fill 6 yes, 7 no
+missing pen 2, ink 0
+pen: count 6, orders 2, missing 2
+ink: count 2, orders 1, missing 0
+name,amount
+pen,5
+ink,2
+pen,1

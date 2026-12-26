@@ -1,0 +1,29 @@
+module stockroom.hidden_check;
+
+import std.io;
+import std.vec;
+import stockroom.orders;
+import stockroom.reorder;
+import stockroom.report;
+import stockroom.stock;
+
+fn yes(is_so: Bool) -> String {
+    if is_so { "yes" } else { "no" }
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let items = [Item {name: "pen", on_hand: 5}, stock.item("ink", 2), stock.item("pen", 1)];
+    let wanted = [Order {name: "pen", amount: 4}, orders.order("pen", 4), orders.order("ink", 1)];
+    let pens = stock.available(items, "pen");
+    println_str(f"available pen {pens}, ink {stock.available(items, "ink")}, cap {stock.available(items, "cap")}");
+    println_str(f"on hand {items[0].on_hand}");
+    println_str(f"orders for pen {orders.count(wanted, "pen")}, amount {wanted[0].amount}");
+    let six = orders.can_fill(items, orders.order("pen", 6));
+    let seven = orders.can_fill(items, orders.order("pen", 7));
+    println_str(f"can fill 6 {yes(six)}, 7 {yes(seven)}");
+    let pen = reorder.missing(items, wanted, "pen");
+    println_str(f"missing pen {pen}, ink {reorder.missing(items, wanted, "ink")}");
+    print_str(report.lines(items, wanted));
+    print_str(report.table(items));
+    0
+}

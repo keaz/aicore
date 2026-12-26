@@ -1,0 +1,17 @@
+title = "Rename a function and a field"
+kind = "rename across modules"
+
+[aic]
+start = "broken-rule"
+# Without comments and texts, and with one space between two words.
+rules = [
+    { files = "src/stock.aic", forbidden = 'fn count \(' },
+    { files = "src/stock.aic", forbidden = '\bamount : Int , \}' },
+]
+
+[rust]
+start = "broken-rule"
+rules = [
+    { files = "src/stock.rs", forbidden = 'fn count \(' },
+    { files = "src/stock.rs", forbidden = '\bamount : i64 , \}' },
+]

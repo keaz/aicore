@@ -1,0 +1,16 @@
+title = "Stop a worker early"
+kind = "async cancellation"
+
+[aic]
+start = "wrong-output"
+signatures = '''
+pool.cancel(worker: Worker) -> ()
+summary.Summary { done: Vec[Int], left: Int }
+'''
+
+[rust]
+start = "wrong-output"
+signatures = '''
+pool::cancel(worker: &mut Worker)
+summary::Summary { done: Vec<i64>, left: i64 }
+'''

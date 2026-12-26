@@ -314,6 +314,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
         run: make agent-tasks-check
 
+      - name: Agent pair checks
+        if: ${{ !cancelled() && steps.build.conclusion == 'success' }}
+        run: make agent-pairs-check
+
       - name: Upload memory counts
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,0 +1,17 @@
+title = "A surcharge for heavy parcels"
+kind = "intervening edit"
+new_tests = ["a_heavy_parcel_costs_more"]
+
+[aic]
+start = "missing-test"
+signatures = '''
+parcel.is_heavy(parcel: Parcel) -> Bool
+fees.heavy_fee(parcel: Parcel) -> Int
+'''
+
+[rust]
+start = "missing-test"
+signatures = '''
+parcel::is_heavy(parcel: &Parcel) -> bool
+fees::heavy_fee(parcel: &Parcel) -> i64
+'''

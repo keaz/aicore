@@ -1,0 +1,55 @@
+module quotes.hidden_check;
+
+import quotes.archive;
+import quotes.prices;
+import quotes.quote;
+import std.fs;
+import std.io;
+import std.string;
+import std.vec;
+
+fn yes(is_so: Bool) -> String {
+    if is_so { "yes" } else { "no" }
+}
+
+fn total_only(list: Vec[Price], lines: Vec[Line]) -> Int {
+    quote.total(list, lines)
+}
+
+fn text_only(list: Vec[Price], lines: Vec[Line]) -> String {
+    quote.text(list, lines)
+}
+
+fn last_line(path: String) -> String effects { fs } capabilities { fs } {
+    match fs.read_text(path) {
+        Ok(text) => {
+            let lines = string.split(string.trim(text), "\n");
+            lines[vec.vec_len(lines) - 1]
+        },
+        Err(_) => "no file",
+    }
+}
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let _ = fs.write_text("hidden.txt", "pen 100\nbox 350\n");
+    let list = prices.load("hidden.txt");
+    let _ = fs.delete("hidden.txt");
+    let _ = fs.delete("prices.txt");
+    println_str(f"prices {vec.vec_len(list)}");
+    let lines = [
+        Line {name: "pen", pieces: 9},
+        Line {name: "pen", pieces: 10},
+        Line {name: "box", pieces: 1},
+    ];
+    println_str(f"without the file: total {total_only(list, lines)}");
+    let text = text_only(list, lines);
+    print_str(text);
+    println_str(f"nothing {total_only([], lines)}");
+    let first = archive.save("hidden/deep", 31, text);
+    println_str(f"saved {yes(first)}: {last_line("hidden/deep/quote-31.txt")}");
+    let second = archive.save("hidden/deep", 31, "short\n");
+    println_str(f"again {yes(second)}: {last_line("hidden/deep/quote-31.txt")}");
+    let _ = fs.write_text("hidden.txt", "a file");
+    println_str(f"a file is no folder: {yes(archive.save("hidden.txt", 31, text))}");
+    0
+}

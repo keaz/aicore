@@ -1,0 +1,16 @@
+module tariff.main;
+
+import std.io;
+import std.vec;
+import tariff.bill;
+import tariff.usage;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let months = [
+        usage.month("January", 80),
+        usage.month("February", 100),
+        usage.month("March", 240),
+    ];
+    print_str(bill.text(months));
+    0
+}

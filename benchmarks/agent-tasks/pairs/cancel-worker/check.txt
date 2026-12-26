@@ -1,0 +1,4 @@
+in job 3: done [1 2 3], left 2, ends 1
+without a job: done [], left 0, ends 1
+finished: done [1 2 3], left 0, ends 1
+after the last job: done [1 2], left 0, ends 1

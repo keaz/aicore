@@ -1,0 +1,10 @@
+module parcels.parcel;
+
+pub struct Parcel {
+    pub grams: Int,
+    pub zone: Int,
+}
+
+pub fn parcel(grams: Int, zone: Int) -> Parcel {
+    Parcel {grams: grams, zone: zone}
+}

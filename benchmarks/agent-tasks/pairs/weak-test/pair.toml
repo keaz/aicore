@@ -1,0 +1,9 @@
+title = "A wrong price at a limit"
+kind = "bug with a weak test"
+may_change = ["a_small_month_costs_the_small_price"]
+
+[aic]
+start = "wrong-output"
+
+[rust]
+start = "wrong-output"

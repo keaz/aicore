@@ -206,7 +206,7 @@ Golden workflow examples are documented in `docs/examples/test-golden-workflow.m
 - `make memory-counts` (after a change that is right: `make memory-counts-update`)
 - `make cached-builds`
 - `make checks-gate` (after a change that is right: `make checks-update`), `make proofs-check`
-- `make agent-tasks-check`
+- `make agent-tasks-check`, `make agent-pairs-check`
 - `make solver-check`
 - `make debugger-check`
 

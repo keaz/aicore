@@ -1,0 +1,10 @@
+module tariff.usage;
+
+pub struct Month {
+    pub name: String,
+    pub units: Int,
+}
+
+pub fn month(name: String, units: Int) -> Month {
+    Month {name: name, units: units}
+}

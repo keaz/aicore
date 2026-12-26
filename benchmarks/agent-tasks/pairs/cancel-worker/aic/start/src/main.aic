@@ -1,0 +1,36 @@
+module worker.main;
+
+import std.concurrent;
+import std.io;
+import std.vec;
+import worker.pool;
+import worker.summary;
+
+fn main() -> Int effects { concurrency, io } capabilities { concurrency, io } {
+    let Ok(started, is_started) = concurrent.try_buffered_channel::[Int](16) else {
+        return 1;
+    };
+    let Ok(go_on, may_go_on) = concurrent.try_buffered_channel::[Int](16) else {
+        return 1;
+    };
+    let created = pool.start(|id: Int| -> () {
+        let _ = concurrent.send(started, id);
+        let _ = concurrent.recv(may_go_on);
+    }, || -> () {
+        ()
+    });
+    let Some(worker) = created else {
+        return 1;
+    };
+    for id in [1, 2, 3, 4] {
+        pool.submit(worker, id);
+    };
+    // The worker ends job 1 and is in the middle of job 2 now.
+    let _ = concurrent.recv(is_started);
+    let _ = concurrent.send(go_on, 1);
+    let _ = concurrent.recv(is_started);
+    pool.cancel(worker);
+    let _ = concurrent.close_sender(go_on);
+    println_str(summary.text(pool.wait(worker)));
+    0
+}

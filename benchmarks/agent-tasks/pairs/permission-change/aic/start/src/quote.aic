@@ -1,0 +1,33 @@
+module quotes.quote;
+
+import quotes.prices;
+import std.vec;
+
+pub struct Line {
+    pub name: String,
+    pub pieces: Int,
+}
+
+/// The price of all lines in cents. From 10 pieces on, a line costs a tenth less.
+pub fn total(path: String, lines: Vec[Line]) -> Int effects { fs } capabilities { fs } {
+    let mut sum = 0;
+    for line in lines {
+        let full = prices.cents_of(prices.load(path), line.name) * line.pieces;
+        sum += if line.pieces >= 10 {
+            full - full / 10
+        } else {
+            full
+        };
+    };
+    sum
+}
+
+/// The quote for the customer.
+pub fn text(path: String, lines: Vec[Line]) -> String effects { fs } capabilities { fs } {
+    let mut text = "";
+    for line in lines {
+        let cents = prices.cents_of(prices.load(path), line.name);
+        text = f"{text}{line.pieces} {line.name} at {cents}\n";
+    };
+    f"{text}total {total(path, lines)}\n"
+}

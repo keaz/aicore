@@ -1,0 +1,42 @@
+module board.hidden_check;
+
+import board.cards;
+import board.sprint;
+import std.io;
+import std.vec;
+
+/// Many changes of one large list, for the measurement of the cost.
+fn sum_of_many() -> Int {
+    let mut board = Board {cards: []};
+    for number in 0..2000 {
+        board.cards = vec.push(board.cards, cards.card("x", number, number == 1000));
+    };
+    for _ in 0..200 {
+        cards.raise_open(&mut board, 3000);
+        cards.raise_open(&mut board, 1);
+    };
+    let mut sum = 0;
+    for card in board.cards {
+        sum += card.points;
+    };
+    sum
+}
+
+fn main() -> Int effects { io } capabilities { io } {
+    let list = [cards.card("a", 1, false), cards.card("b", 20, true), cards.card("c", 20, false)];
+    let other = Board {cards: list};
+    let mut board = Board {cards: list};
+    cards.raise_open(&mut board, 10);
+    println_str(f"raised: {cards.text(board.cards)}");
+    println_str(f"other board: {cards.text(other.cards)}");
+    let mut history = sprint.no_history();
+    sprint.close(&mut board, &mut history);
+    sprint.close(&mut board, &mut history);
+    print_str(sprint.text(history));
+    println_str(f"now: {cards.text(board.cards)}");
+    let mut empty = Board {cards: []};
+    cards.raise_open(&mut empty, 1);
+    println_str(f"empty: {cards.text(empty.cards)}");
+    println_str(f"sum {sum_of_many()}");
+    0
+}

@@ -1,0 +1,40 @@
+# The reference solution: these edits change the start project.
+[reference]
+edits = [
+    { file = "src/stock.aic", find = "    pub amount: Int,", replace = "    pub on_hand: Int," },
+    { file = "src/stock.aic", find = "Item {name: name, amount: amount}", replace = "Item {name: name, on_hand: amount}" },
+    { file = "src/stock.aic", find = "pub fn count(", replace = "pub fn available(" },
+    { file = "src/stock.aic", find = "sum += item.amount;", replace = "sum += item.on_hand;" },
+    { file = "src/orders.aic", find = "stock.count(", replace = "stock.available(" },
+    { file = "src/reorder.aic", find = "stock.count(", replace = "stock.available(" },
+    { file = "src/report.aic", find = "stock.count(", replace = "stock.available(" },
+    { file = "src/report.aic", find = "{item.amount}", replace = "{item.on_hand}" },
+    { file = "tests/stock_test.aic", find = "stock.count(", replace = "stock.available(", times = 2 },
+    { file = "tests/stock_test.aic", find = 'Item {name: "ink", amount: 2}', replace = 'Item {name: "ink", on_hand: 2}' },
+]
+
+# The planted defects: these edits change the reference solution.
+[defects.other-function-renamed]
+reason = "wrong-interface"
+edits = [
+    { file = "src/orders.aic", find = "pub fn count(", replace = "pub fn available(" },
+    { file = "src/report.aic", find = "orders.count(", replace = "orders.available(" },
+]
+
+[defects.printed-text-changed]
+reason = "wrong-output"
+edits = [
+    { file = "src/report.aic", find = "{name}: count {pieces}", replace = "{name}: available {pieces}" },
+]
+
+[defects.old-name-kept]
+reason = "broken-rule"
+edits = [
+    { file = "src/stock.aic", find = "/// The names that", replace = '''
+/// The old name of `available`.
+pub fn count(items: Vec[Item], name: String) -> Int {
+    available(items, name)
+}
+
+/// The names that''' },
+]

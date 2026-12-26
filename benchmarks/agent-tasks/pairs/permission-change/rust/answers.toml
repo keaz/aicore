@@ -1,0 +1,46 @@
+[reference]
+edits = [
+    { file = "src/quote.rs", find = "use crate::prices;", replace = "use crate::prices::{self, Price};" },
+    { file = "src/quote.rs", find = "(path: &str, lines", replace = "(list: &[Price], lines", times = 2 },
+    { file = "src/quote.rs", find = "&prices::load(path)", replace = "list", times = 2 },
+    { file = "src/quote.rs", find = "total(path, lines)", replace = "total(list, lines)" },
+    { file = "src/archive.rs", find = "/// The name of the file", replace = "use std::fs;\nuse std::path::Path;\n\n/// The name of the file" },
+    { file = "src/archive.rs", find = '''
+    format!("quote-{number}.txt")
+}
+''', replace = '''
+    format!("quote-{number}.txt")
+}
+
+/// Writes a quote to its file in `folder`, and makes the folder when it is missing. Returns
+/// whether the text is in the file.
+pub fn save(folder: &str, number: i64, text: &str) -> bool {
+    fs::create_dir_all(folder).is_ok()
+        && fs::write(Path::new(folder).join(file_name(number)), text).is_ok()
+}
+''' },
+    { file = "src/main.rs", find = "use quotes::archive;\n", replace = "" },
+    { file = "src/main.rs", find = "use quotes::quote::{self, Line};\n", replace = "use quotes::quote::{self, Line};\nuse quotes::{archive, prices};\n" },
+    { file = "src/main.rs", find = '    print!("{}", quote::text("prices.txt", &lines));', replace = '''
+    let text = quote::text(&prices::load("prices.txt"), &lines);
+    print!("{text}");''' },
+    { file = "src/main.rs", find = '''
+    println!("file {}", archive::file_name(7));
+''', replace = '''
+    println!("file {}", archive::file_name(7));
+    let is_saved = archive::save("out", 7, &text);
+    println!("saved {}", if is_saved { "yes" } else { "no" });
+''' },
+]
+
+[defects.still-uses-files]
+reason = "broken-rule"
+edits = [
+    { file = "src/quote.rs", find = "let full = prices::cents_of(list, &line.name)", replace = 'let full = prices::cents_of(&prices::load("prices.txt"), &line.name)' },
+]
+
+[defects.success-without-a-file]
+reason = "wrong-output"
+edits = [
+    { file = "src/archive.rs", find = "fs::write(Path::new(folder).join(file_name(number)), text).is_ok()", replace = "Path::new(folder).join(file_name(number)).as_os_str() != text" },
+]

@@ -1,0 +1,40 @@
+# The reference solution: these edits change the start project.
+[reference]
+edits = [
+    { file = "src/stock.rs", find = "    pub amount: i64,", replace = "    pub on_hand: i64," },
+    { file = "src/stock.rs", find = "        amount,", replace = "        on_hand: amount," },
+    { file = "src/stock.rs", find = "pub fn count(", replace = "pub fn available(" },
+    { file = "src/stock.rs", find = "sum += item.amount;", replace = "sum += item.on_hand;" },
+    { file = "src/orders.rs", find = "stock::count(", replace = "stock::available(" },
+    { file = "src/reorder.rs", find = "stock::count(", replace = "stock::available(" },
+    { file = "src/report.rs", find = "stock::count(", replace = "stock::available(" },
+    { file = "src/report.rs", find = "item.amount", replace = "item.on_hand" },
+    { file = "tests/stock_test.rs", find = "stock::count(", replace = "stock::available(", times = 2 },
+    { file = "tests/stock_test.rs", find = "        amount: 2,", replace = "        on_hand: 2," },
+]
+
+# The planted defects: these edits change the reference solution.
+[defects.other-function-renamed]
+reason = "wrong-interface"
+edits = [
+    { file = "src/orders.rs", find = "pub fn count(", replace = "pub fn available(" },
+    { file = "src/report.rs", find = "orders::count(", replace = "orders::available(" },
+]
+
+[defects.printed-text-changed]
+reason = "wrong-output"
+edits = [
+    { file = "src/report.rs", find = "{name}: count {pieces}", replace = "{name}: available {pieces}" },
+]
+
+[defects.old-name-kept]
+reason = "broken-rule"
+edits = [
+    { file = "src/stock.rs", find = "/// The names that", replace = '''
+/// The old name of `available`.
+pub fn count(items: &[Item], name: &str) -> i64 {
+    available(items, name)
+}
+
+/// The names that''' },
+]

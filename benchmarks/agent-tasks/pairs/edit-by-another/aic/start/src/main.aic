@@ -1,0 +1,12 @@
+module parcels.main;
+
+import parcels.label;
+import parcels.parcel;
+import std.io;
+
+fn main() -> Int effects { io } capabilities { io } {
+    println_str(label.text(parcel.parcel(800, 1)));
+    println_str(label.text(parcel.parcel(2000, 2)));
+    println_str(label.text(parcel.parcel(25000, 3)));
+    0
+}

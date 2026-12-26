@@ -1,0 +1,5 @@
+12 pen at 120
+2 ink at 450
+total 2196
+file quote-7.txt
+saved yes

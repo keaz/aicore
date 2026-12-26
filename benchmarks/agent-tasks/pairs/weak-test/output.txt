@@ -1,0 +1,4 @@
+January 80 units, 500 cents
+February 100 units, 500 cents
+March 240 units, 900 cents
+year 1900 cents

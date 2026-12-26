@@ -1,0 +1,5 @@
+heavy 20000: no 0, 20001: yes 900
+zones 0 250 700 950
+price 400 2350 2800
+zone 4, 20000 g, 2150 cents
+zone 1, 20001 g, 2100 cents, two people

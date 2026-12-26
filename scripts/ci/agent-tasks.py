@@ -22,7 +22,6 @@ has the files `run.json` and `results.json`.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import os
 import re
@@ -35,8 +34,9 @@ import traceback
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
+import agent_runs as runs
 import agent_task_record as record
 import example_programs as examples
 
@@ -47,10 +47,6 @@ GUIDE = examples.ROOT / "docs/agent-recipes/memory-ownership.md"
 END_OF_ANSWER = "// ---- The end of your code. The check puts other code below this line. ----"
 
 PROGRAM_SECONDS = 20
-AGENT_SECONDS = 900
-
-# The variable of an agent with the file for the numbers that only its runner knows.
-USAGE_FILE = "AIC_TRIAL_USAGE"
 
 # When this does not run, no answer can be judged.
 PROBE = """\
@@ -183,12 +179,6 @@ class BrokenCompiler(Exception):
     def __init__(self, reason: str, text: str) -> None:
         super().__init__(text)
         self.reason = reason
-
-
-def refuse(message: str) -> NoReturn:
-    """Ends like `argparse` for a command line that cannot work."""
-    print(f"agent-tasks: {message}", file=sys.stderr)
-    raise SystemExit(2)
 
 
 def read_task(path: Path) -> Task:
@@ -333,35 +323,16 @@ def self_test(options: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
-def version_of(aic: str) -> str:
-    with tempfile.TemporaryDirectory(prefix="aic-agent-task.") as scratch:
-        printed = examples.run_aic(aic, "--version", scratch=Path(scratch)).stdout
-    version = printed.decode("utf-8", "replace").strip()
-    return version if record.VERSION.fullmatch(version) else record.UNKNOWN
-
-
-def hash_of_std(folder: Path) -> str:
-    return record.hash_of_files(folder, folder.rglob("*"))
-
-
 def manifest_of(options: argparse.Namespace, tools: Path, chosen: list[Task]) -> dict[str, Any]:
     """Where the run comes from, for `run.json`."""
-    aic, root = tools / "aic", examples.ROOT
-    unknown = {"revision": record.UNKNOWN, "changed": record.UNKNOWN}
-    # Nobody knows what a compiler from somewhere else was built from.
-    sources = ("src", "Cargo.toml", "Cargo.lock")
-    built_from = unknown if options.aic else record.revision(root, *sources)
+    root = examples.ROOT
     files = {task.name: task.sha256 for task in chosen}
     return {
         "schema_version": record.SCHEMA_VERSION,
         "id": record.new_run_id(),
         "prepared": record.now(),
-        "compiler": {
-            "version": version_of(str(aic)),
-            **built_from,
-            "sha256": record.hash_of(aic.read_bytes()),
-        },
-        "std": {**record.revision(root, "std"), "sha256": hash_of_std(tools / "std")},
+        "compiler": runs.compiler_of(options, tools / "aic"),
+        "std": {**record.revision(root, "std"), "sha256": runs.hash_of_std(tools / "std")},
         "guide": {
             **record.revision(root, str(GUIDE.relative_to(root))),
             "sha256": record.hash_of(GUIDE.read_bytes()),
@@ -371,26 +342,18 @@ def manifest_of(options: argparse.Namespace, tools: Path, chosen: list[Task]) ->
             "sha256": record.hash_of(json.dumps(files, sort_keys=True).encode()),
             "files": files,
         },
-        "agent": {
-            "runner": options.runner or record.UNKNOWN,
-            "model": options.model or record.UNKNOWN,
-            "settings": dict(options.model_setting) or record.UNKNOWN,
-        },
+        "agent": runs.agent_of(options),
         "agent_seconds": getattr(options, "agent_seconds", record.UNKNOWN),
     }
 
 
 def prepare_run(options: argparse.Namespace) -> dict[str, Any]:
     """Makes the folders of the tasks, and returns the content of `run.json`."""
-    folder, chosen = options.folder.resolve(), read_tasks()
+    folder, chosen = runs.new_folder(options), read_tasks()
     if options.task:
         chosen = [task for task in chosen if task.name in options.task]
     if unknown := set(options.task or ()) - {task.name for task in chosen}:
-        refuse(f"no task {', '.join(sorted(unknown))}")
-    if folder.is_relative_to(examples.ROOT):
-        refuse("use a folder outside of the repository, without other help")
-    if folder.exists() and any(folder.iterdir()):
-        refuse(f"{folder} is not empty")
+        runs.refuse(f"no task {', '.join(sorted(unknown))}")
     tools = folder / "compiler"
     tools.mkdir(parents=True)
     aic = shutil.copy2(examples.compiler(options), tools / "aic")
@@ -431,45 +394,19 @@ def prepare(options: argparse.Namespace) -> int:
     return 0
 
 
-def stop_commands(log: Path) -> None:
-    """Stops what `./aic` still runs. It is not in the process group of the agent."""
-    for path in log.glob("*.pid"):
-        with contextlib.suppress(FileNotFoundError, ValueError):
-            examples.stop_group(int(path.read_text()))
-
-
 def run(options: argparse.Namespace) -> int:
     manifest, folder = prepare_run(options), options.folder.resolve()
     for name in manifest["tasks"]["files"]:
-        work, usage = folder / "tasks" / name, folder / "usage" / f"{name}.json"
-        usage.parent.mkdir(exist_ok=True)
-        date, started = record.now(), time.monotonic()
-        code: int | str = record.UNKNOWN
-        with (work / "TASK.md").open() as prompt, (work.parent / f"{name}.txt").open("w") as out:
-            agent = subprocess.Popen(
-                options.agent,
-                shell=True,
-                cwd=work,
-                env=dict(os.environ, **{USAGE_FILE: str(usage)}),
-                stdin=prompt,
-                stdout=out,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            try:
-                code = agent.wait(timeout=options.agent_seconds)
-            except subprocess.TimeoutExpired:
-                pass
-            finally:
-                examples.stop_group(agent.pid)
-                agent.wait()
-                stop_commands(folder / "log" / name)
-        seconds = time.monotonic() - started
-        end = "stopped" if code == record.UNKNOWN else "finished"
-        trial = {"started": date, "seconds": round(seconds, 1), "end": end, "exit_code": code}
+        trial = runs.run_agent(
+            options.agent,
+            work=folder / "tasks" / name,
+            output=folder / "tasks" / f"{name}.txt",
+            usage=folder / "usage" / f"{name}.json",
+            log=folder / "log" / name,
+            seconds=options.agent_seconds,
+        )
         record.write(folder / "trials" / f"{name}.json", trial)
-        shown = "stopped" if end == "stopped" else f"exit code {code}"
-        print(f"  {name}: {shown} after {seconds:.0f} s", flush=True)
+        print(f"  {name}: {runs.shown(trial)}", flush=True)
     # The agents could change the file, but not what this process knows.
     return score_run(options, manifest)
 
@@ -561,7 +498,7 @@ def score_name(aic: str, folder: Path, name: str, sha256: str, tasks: dict[str, 
 def score(options: argparse.Namespace) -> int:
     folder = options.folder.resolve()
     if not folder.is_dir():
-        refuse(f"{folder} is no folder")
+        runs.refuse(f"{folder} is no folder")
     try:
         manifest = record.read_manifest(options.manifest or folder / "run.json")
     except record.BrokenRecord as error:
@@ -576,7 +513,7 @@ def score_run(options: argparse.Namespace, manifest: dict[str, Any]) -> int:
     is_same = (
         aic.is_file()
         and record.hash_of(aic.read_bytes()) == manifest["compiler"]["sha256"]
-        and hash_of_std(std) == manifest["std"]["sha256"]
+        and runs.hash_of_std(std) == manifest["std"]["sha256"]
     )
     if not is_same:
         print("agent-tasks: the compiler is another one than in `prepare`", file=sys.stderr)
@@ -657,34 +594,16 @@ def main() -> int:
             command.add_argument("folder", type=Path)
         if function in (prepare, run):
             command.add_argument("--task", action="append", help="only this task; more than once")
-            for name in ("--runner", "--model"):
-                command.add_argument(name, type=record.identity, help="its name, for the record")
-            command.add_argument(
-                "--model-setting",
-                action="append",
-                default=[],
-                type=record.setting,
-                metavar="NAME=VALUE",
-                help="for the record, such as effort=high; more than once",
-            )
+            runs.add_agent_options(command)
         if function is run:
             command.add_argument("--agent", required=True, help="a shell command")
-            command.add_argument("--agent-seconds", type=int, default=AGENT_SECONDS)
+            command.add_argument("--agent-seconds", type=int, default=runs.AGENT_SECONDS)
         if function is score:
             command.add_argument(
                 "--manifest", type=Path, help="a copy of `run.json` that no agent can change"
             )
         if function in (run, score):
-            for name, what in (
-                ("--min-correct", "right answers"),
-                ("--min-first-pass", "right answers without a version that did not compile"),
-            ):
-                command.add_argument(
-                    name,
-                    type=record.percentage,
-                    metavar="PERCENT",
-                    help=f"fail with fewer {what}, in percent of all tasks, such as 95%%",
-                )
+            runs.add_minimum_options(command)
     options = parser.parse_args()
     try:
         return options.function(options)

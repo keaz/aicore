@@ -1,0 +1,39 @@
+import std.io;
+import std.string;
+import std.testing;
+import std.vec;
+import worker.pool;
+import worker.summary;
+
+#[test]
+fn a_finished_worker_does_all_its_jobs() -> ()
+    effects { concurrency, panic }
+    capabilities { concurrency }
+{
+    let Some(worker) = pool.start(|id: Int| -> () {
+        ()
+    }, || -> () {
+        ()
+    }) else {
+        panic("no worker")
+    };
+    assert(pool.submit(worker, 7));
+    assert(pool.submit(worker, 8));
+    pool.finish(worker);
+    let done = pool.wait(worker).done;
+    assert_eq(vec.vec_len(done), 2);
+    assert_eq(done[1], 8);
+}
+
+#[test]
+fn a_worker_without_jobs_ends() -> () effects { concurrency, panic } capabilities { concurrency } {
+    let Some(worker) = pool.start(|id: Int| -> () {
+        ()
+    }, || -> () {
+        ()
+    }) else {
+        panic("no worker")
+    };
+    pool.finish(worker);
+    assert(string.starts_with(summary.text(pool.wait(worker)), "done []"));
+}

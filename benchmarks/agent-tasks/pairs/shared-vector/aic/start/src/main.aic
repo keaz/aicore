@@ -1,0 +1,19 @@
+module board.main;
+
+import board.cards;
+import board.sprint;
+import std.io;
+import std.vec;
+
+fn main() -> Int effects { io } capabilities { io } {
+    let list = [
+        cards.card("login", 3, false),
+        cards.card("search", 5, true),
+        cards.card("export", 2, false),
+    ];
+    let board = Board {cards: list};
+    let history = sprint.no_history();
+    print_str(sprint.text(history));
+    println_str(f"now: {cards.text(board.cards)}");
+    0
+}

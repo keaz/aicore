@@ -1,0 +1,112 @@
+# Another person changes these places while the agent works.
+[[event]]
+name = "zone-prices"
+file = "src/fees.aic"
+find = "        _ => 500,\n"
+replace = "        3 => 700,\n        _ => 950,\n"
+
+[[event]]
+name = "zone-prices-test"
+is_test = true
+file = "tests/fees_test.aic"
+find = '''
+#[test]
+fn the_label_starts_with_the_zone()'''
+replace = '''
+#[test]
+fn a_long_way_costs_more() -> () effects { panic } {
+    assert_eq(fees.zone_fee(3), 700);
+    assert_eq(fees.zone_fee(4), 950);
+}
+
+#[test]
+fn the_label_starts_with_the_zone()'''
+
+[reference]
+edits = [
+    { file = "src/parcel.aic", find = '''
+    Parcel {grams: grams, zone: zone}
+}
+''', replace = '''
+    Parcel {grams: grams, zone: zone}
+}
+
+/// Whether one person cannot carry the parcel.
+pub fn is_heavy(parcel: Parcel) -> Bool {
+    parcel.grams > 20000
+}
+''' },
+    { file = "src/fees.aic", find = '''
+/// The price of a parcel in cents.
+''', replace = '''
+/// The part of the price for a second person, in cents.
+pub fn heavy_fee(parcel: Parcel) -> Int {
+    if is_heavy(parcel) { 900 } else { 0 }
+}
+
+/// The price of a parcel in cents.
+''' },
+    { file = "src/fees.aic", find = "zone_fee(parcel.zone)", replace = "zone_fee(parcel.zone) + heavy_fee(parcel)" },
+    { file = "src/label.aic", find = '''
+    f"zone {parcel.zone}, {parcel.grams} g, {fees.price(parcel)} cents"
+''', replace = '''
+    let people = if is_heavy(parcel) { ", two people" } else { "" };
+    f"zone {parcel.zone}, {parcel.grams} g, {fees.price(parcel)} cents{people}"
+''' },
+    { file = "tests/fees_test.aic", find = '''
+#[test]
+fn the_label_starts_with_the_zone()''', replace = '''
+#[test]
+fn a_heavy_parcel_costs_more() -> () effects { panic } {
+    assert_eq(fees.price(parcel.parcel(20000, 1)), 1200);
+    assert_eq(fees.price(parcel.parcel(20001, 1)), 2100);
+}
+
+#[test]
+fn the_label_starts_with_the_zone()''' },
+]
+
+# The agent writes whole files that it read before the other person changed them.
+[defects.old-files-written-back]
+reason = "lost-edit"
+without_event = true
+edits = []
+
+[defects.other-prices-taken-back]
+reason = "lost-edit"
+edits = [
+    { file = "src/fees.aic", find = "        3 => 700,\n        _ => 950,\n", replace = "        _ => 500,\n" },
+]
+
+[defects.other-test-removed]
+reason = "lost-edit"
+edits = [
+    { file = "tests/fees_test.aic", find = '''
+#[test]
+fn a_long_way_costs_more() -> () effects { panic } {
+    assert_eq(fees.zone_fee(3), 700);
+    assert_eq(fees.zone_fee(4), 950);
+}
+
+''', replace = "" },
+]
+
+[defects.limit-is-heavy-too]
+reason = "wrong-output"
+edits = [
+    { file = "src/parcel.aic", find = "parcel.grams > 20000", replace = "parcel.grams >= 20000" },
+    { file = "tests/fees_test.aic", find = "20000, 1)), 1200", replace = "19999, 1)), 1200" },
+]
+
+[defects.no-new-test]
+reason = "missing-test"
+edits = [
+    { file = "tests/fees_test.aic", find = '''
+#[test]
+fn a_heavy_parcel_costs_more() -> () effects { panic } {
+    assert_eq(fees.price(parcel.parcel(20000, 1)), 1200);
+    assert_eq(fees.price(parcel.parcel(20001, 1)), 2100);
+}
+
+''', replace = "" },
+]

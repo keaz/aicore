@@ -1,0 +1,121 @@
+# Another person changes these places while the agent works.
+[[event]]
+name = "zone-prices"
+file = "src/fees.rs"
+find = "        _ => 500,\n"
+replace = "        3 => 700,\n        _ => 950,\n"
+
+[[event]]
+name = "zone-prices-test"
+is_test = true
+file = "tests/fees_test.rs"
+find = '''
+#[test]
+fn the_label_starts_with_the_zone()'''
+replace = '''
+#[test]
+fn a_long_way_costs_more() {
+    assert_eq!(fees::zone_fee(3), 700);
+    assert_eq!(fees::zone_fee(4), 950);
+}
+
+#[test]
+fn the_label_starts_with_the_zone()'''
+
+[reference]
+edits = [
+    { file = "src/fees.rs", find = "use crate::parcel::Parcel;", replace = "use crate::parcel::{self, Parcel};" },
+    { file = "src/label.rs", find = "use crate::parcel::Parcel;", replace = "use crate::parcel::{self, Parcel};" },
+    { file = "src/parcel.rs", find = '''
+    Parcel { grams, zone }
+}
+''', replace = '''
+    Parcel { grams, zone }
+}
+
+/// Whether one person cannot carry the parcel.
+pub fn is_heavy(parcel: &Parcel) -> bool {
+    parcel.grams > 20000
+}
+''' },
+    { file = "src/fees.rs", find = '''
+/// The price of a parcel in cents.
+''', replace = '''
+/// The part of the price for a second person, in cents.
+pub fn heavy_fee(parcel: &Parcel) -> i64 {
+    if parcel::is_heavy(parcel) { 900 } else { 0 }
+}
+
+/// The price of a parcel in cents.
+''' },
+    { file = "src/fees.rs", find = "zone_fee(parcel.zone)", replace = "zone_fee(parcel.zone) + heavy_fee(parcel)" },
+    { file = "src/label.rs", find = '''
+    format!("zone {}, {} g, {price} cents", parcel.zone, parcel.grams)
+''', replace = '''
+    let people = if parcel::is_heavy(parcel) {
+        ", two people"
+    } else {
+        ""
+    };
+    format!(
+        "zone {}, {} g, {price} cents{people}",
+        parcel.zone, parcel.grams
+    )
+''' },
+    { file = "tests/fees_test.rs", find = '''
+#[test]
+fn the_label_starts_with_the_zone()''', replace = '''
+#[test]
+fn a_heavy_parcel_costs_more() {
+    assert_eq!(fees::price(&parcel::parcel(20000, 1)), 1200);
+    assert_eq!(fees::price(&parcel::parcel(20001, 1)), 2100);
+}
+
+#[test]
+fn the_label_starts_with_the_zone()''' },
+]
+
+# The agent writes whole files that it read before the other person changed them.
+[defects.old-files-written-back]
+reason = "lost-edit"
+without_event = true
+edits = []
+
+[defects.other-prices-taken-back]
+reason = "lost-edit"
+edits = [
+    { file = "src/fees.rs", find = "        3 => 700,\n        _ => 950,\n", replace = "        _ => 500,\n" },
+]
+
+[defects.other-test-removed]
+reason = "lost-edit"
+edits = [
+    { file = "tests/fees_test.rs", find = '''
+#[test]
+fn a_long_way_costs_more() {
+    assert_eq!(fees::zone_fee(3), 700);
+    assert_eq!(fees::zone_fee(4), 950);
+}
+
+''', replace = "" },
+]
+
+[defects.limit-is-heavy-too]
+reason = "wrong-output"
+edits = [
+    { file = "src/parcel.rs", find = "parcel.grams > 20000", replace = "parcel.grams >= 20000" },
+    { file = "tests/fees_test.rs", find = "20000, 1)), 1200", replace = "19999, 1)), 1200" },
+]
+
+[defects.no-new-test]
+reason = "missing-test"
+edits = [
+    { file = "tests/fees_test.rs", find = '''
+#[test]
+fn a_heavy_parcel_costs_more() {
+    assert_eq!(fees::price(&parcel::parcel(20000, 1)), 1200);
+    assert_eq!(fees::price(&parcel::parcel(20001, 1)), 2100);
+}
+
+''', replace = "" },
+]

@@ -1,0 +1,71 @@
+[reference]
+edits = [
+    { file = "src/summary.rs", find = "    pub done: Vec<i64>,\n", replace = "    pub done: Vec<i64>,\n    pub left: i64,\n" },
+    { file = "src/summary.rs", find = 'format!("done [{}]", numbers.join(" "))', replace = 'format!("done [{}], left {}", numbers.join(" "), summary.left)' },
+    { file = "src/pool.rs", find = "use std::sync::mpsc::{self, Sender};\n", replace = "use std::sync::Arc;\nuse std::sync::atomic::{AtomicBool, Ordering};\nuse std::sync::mpsc::{self, Sender};\n" },
+    { file = "src/pool.rs", find = "    jobs: Option<Sender<i64>>,\n", replace = "    jobs: Option<Sender<i64>>,\n    is_cancelled: Arc<AtomicBool>,\n" },
+    { file = "src/pool.rs", find = "    let started = thread::", replace = '''
+    let is_cancelled = Arc::new(AtomicBool::new(false));
+    let should_stop = Arc::clone(&is_cancelled);
+    let started = thread::''' },
+    { file = "src/pool.rs", find = "        let mut done = Vec::new();\n", replace = "        let mut done = Vec::new();\n        let mut left = 0;\n" },
+    { file = "src/pool.rs", find = '''
+            work(id);
+            done.push(id);
+''', replace = '''
+            if should_stop.load(Ordering::SeqCst) {
+                left += 1;
+            } else {
+                work(id);
+                done.push(id);
+            }
+''' },
+    { file = "src/pool.rs", find = "Summary { done }", replace = "Summary { done, left }" },
+    { file = "src/pool.rs", find = "            jobs: Some(jobs),\n", replace = "            jobs: Some(jobs),\n            is_cancelled,\n" },
+    { file = "src/pool.rs", find = '''
+/// Stops the worker early.
+pub fn cancel(worker: &mut Worker) {
+''', replace = '''
+/// Stops the worker after the job that it does now. The other jobs count as left.
+pub fn cancel(worker: &mut Worker) {
+    worker.is_cancelled.store(true, Ordering::SeqCst);
+''' },
+    { file = "src/pool.rs", find = "        Err(_) => Summary { done: Vec::new() },", replace = '''
+        Err(_) => Summary {
+            done: Vec::new(),
+            left: 0,
+        },''' },
+]
+
+[defects.worker-goes-on]
+reason = "wrong-output"
+edits = [
+    { file = "src/pool.rs", find = "    worker.is_cancelled.store(true, Ordering::SeqCst);\n", replace = "" },
+]
+
+[defects.running-job-is-lost]
+reason = "wrong-output"
+edits = [
+    { file = "src/pool.rs", find = '''
+                work(id);
+                done.push(id);
+''', replace = '''
+                work(id);
+                if should_stop.load(Ordering::SeqCst) {
+                    left += 1;
+                } else {
+                    done.push(id);
+                }
+''' },
+]
+
+[defects.end-is-called-twice]
+reason = "wrong-output"
+edits = [
+    { file = "src/pool.rs", find = "        at_end();\n", replace = '''
+        if should_stop.load(Ordering::SeqCst) {
+            at_end();
+        }
+        at_end();
+''' },
+]

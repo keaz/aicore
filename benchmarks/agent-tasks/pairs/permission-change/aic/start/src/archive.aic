@@ -1,0 +1,6 @@
+module quotes.archive;
+
+/// The name of the file for the quote with this number.
+pub fn file_name(number: Int) -> String {
+    f"quote-{number}.txt"
+}

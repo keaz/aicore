@@ -1,0 +1,25 @@
+module stockroom.orders;
+
+import std.vec;
+import stockroom.stock;
+
+pub struct Order {
+    pub name: String,
+    pub amount: Int,
+}
+
+pub fn order(name: String, amount: Int) -> Order {
+    Order {name: name, amount: amount}
+}
+
+/// How many orders ask for `name`.
+pub fn count(all: Vec[Order], name: String) -> Int {
+    vec.count(all, |order: Order| -> Bool {
+        order.name == name
+    })
+}
+
+/// Whether the stock is large enough for this order alone.
+pub fn can_fill(items: Vec[Item], order: Order) -> Bool {
+    stock.count(items, order.name) >= order.amount
+}

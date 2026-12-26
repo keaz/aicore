@@ -1,0 +1,21 @@
+import std.testing;
+import std.vec;
+import tariff.bill;
+import tariff.prices;
+import tariff.usage;
+
+#[test]
+fn a_small_month_costs_the_small_price() -> () effects { panic } {
+    assert_eq(prices.month_price(80), 500);
+    assert(prices.month_price(100) > 0);
+}
+
+#[test]
+fn a_large_month_costs_more() -> () effects { panic } {
+    assert_eq(prices.month_price(240), 900);
+}
+
+#[test]
+fn the_bill_adds_all_months() -> () effects { panic } {
+    assert_eq(bill.total([usage.month("May", 1), usage.month("June", 500)]), 1400);
+}

@@ -1,0 +1,26 @@
+import std.testing;
+import std.vec;
+import stockroom.orders;
+import stockroom.report;
+import stockroom.stock;
+
+fn shelves() -> Vec[Item] {
+    [stock.item("pen", 5), stock.item("ink", 2), stock.item("pen", 1)]
+}
+
+#[test]
+fn pieces_of_all_shelves_count() -> () effects { panic } {
+    assert_eq(stock.count(shelves(), "pen"), 6);
+    assert_eq(stock.count(shelves(), "cap"), 0);
+}
+
+#[test]
+fn an_order_needs_enough_pieces() -> () effects { panic } {
+    assert(orders.can_fill(shelves(), orders.order("pen", 6)));
+    assert(!orders.can_fill(shelves(), orders.order("pen", 7)));
+}
+
+#[test]
+fn the_table_has_a_line_for_each_shelf() -> () effects { panic } {
+    assert_eq(report.table([Item {name: "ink", amount: 2}]), "name,amount\nink,2\n");
+}

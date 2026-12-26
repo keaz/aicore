@@ -183,9 +183,11 @@ def run_aic(
     scratch: Path,
     timeout: float = TIMEOUT_SECONDS,
     env: dict[str, str] | None = None,
+    folder: Path | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Runs `aic` with its temporary files in `scratch`. Raises
-    `subprocess.TimeoutExpired` when it needs longer than `timeout` seconds.
+    """Runs `aic` in `folder`, or in the repository, with its temporary files in
+    `scratch`. Raises `subprocess.TimeoutExpired` when it needs longer than
+    `timeout` seconds.
 
     `aic` and all programs that it starts are one process group, and the whole
     group ends with the time limit or with the gate. If something kills the gate
@@ -194,7 +196,8 @@ def run_aic(
     limit = f'ulimit -t {int(timeout) * 2}; exec "$@"'
     process = subprocess.Popen(
         ["/bin/sh", "-c", limit, "sh", aic, *arguments],
-        cwd=ROOT,
+        # `last_release.py` changes `ROOT`, so it cannot be the default value above.
+        cwd=folder or ROOT,
         env=dict(
             os.environ,
             TMPDIR=str(scratch),

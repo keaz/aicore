@@ -1,0 +1,42 @@
+module quotes.prices;
+
+import std.fs;
+import std.string;
+import std.vec;
+
+pub struct Price {
+    pub name: String,
+    pub cents: Int,
+}
+
+/// Reads lines such as `pen 120`. Other lines do not count.
+pub fn parse(text: String) -> Vec[Price] {
+    let mut prices: Vec[Price] = [];
+    for line in string.split(text, "\n") {
+        let parts = string.split(line, " ");
+        if vec.vec_len(parts) == 2 {
+            if let Ok(cents) = string.parse_int(parts[1]) {
+                prices = vec.push(prices, Price {name: parts[0], cents: cents});
+            };
+        };
+    };
+    prices
+}
+
+/// The prices in a file. A file that cannot be read has no prices.
+pub fn load(path: String) -> Vec[Price] effects { fs } capabilities { fs } {
+    match fs.read_text(path) {
+        Ok(text) => parse(text),
+        Err(_) => [],
+    }
+}
+
+/// The price of one piece, or 0 for a name without a price.
+pub fn cents_of(prices: Vec[Price], name: String) -> Int {
+    for price in prices {
+        if price.name == name {
+            return price.cents;
+        };
+    };
+    0
+}

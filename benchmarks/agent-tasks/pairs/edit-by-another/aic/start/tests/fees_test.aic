@@ -1,0 +1,16 @@
+import parcels.fees;
+import parcels.label;
+import parcels.parcel;
+import std.string;
+import std.testing;
+
+#[test]
+fn a_light_parcel_is_cheap() -> () effects { panic } {
+    assert_eq(fees.weight_fee(1000), 400);
+    assert_eq(fees.weight_fee(1001), 650);
+}
+
+#[test]
+fn the_label_starts_with_the_zone() -> () effects { panic } {
+    assert(string.starts_with(label.text(parcel.parcel(500, 2)), "zone 2, 500 g"));
+}

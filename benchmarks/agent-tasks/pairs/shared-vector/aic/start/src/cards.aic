@@ -1,0 +1,30 @@
+module board.cards;
+
+import std.string;
+import std.vec;
+
+pub struct Card {
+    pub name: String,
+    pub points: Int,
+    pub is_done: Bool,
+}
+
+pub struct Board {
+    pub cards: Vec[Card],
+}
+
+pub fn card(name: String, points: Int, is_done: Bool) -> Card {
+    Card {name: name, points: points, is_done: is_done}
+}
+
+/// The cards in one line.
+pub fn text(cards: Vec[Card]) -> String {
+    let parts = vec.map_vec(cards, |card: Card| -> String {
+        if card.is_done {
+            f"{card.name} {card.points} done"
+        } else {
+            f"{card.name} {card.points}"
+        }
+    });
+    string.join(parts, ", ")
+}

@@ -1,0 +1,55 @@
+[reference]
+edits = [
+    { file = "src/cards.rs", find = "/// The cards in one line.", replace = '''
+/// Adds `step` to the points of each card that is not done.
+pub fn raise_open(board: &mut Board, step: i64) {
+    for card in Rc::make_mut(&mut board.cards) {
+        if !card.is_done {
+            card.points += step;
+        }
+    }
+}
+
+/// The cards in one line.''' },
+    { file = "src/sprint.rs", find = "use crate::cards::{self, Card};", replace = "use crate::cards::{self, Board, Card};" },
+    { file = "src/sprint.rs", find = "/// One line for each sprint", replace = '''
+/// Saves the cards as they are, and raises the open ones for the next sprint.
+pub fn close(board: &mut Board, history: &mut History) {
+    history.sprints.push(Rc::clone(&board.cards));
+    cards::raise_open(board, 1);
+}
+
+/// One line for each sprint''' },
+    { file = "src/main.rs", find = "let board =", replace = "let mut board =" },
+    { file = "src/main.rs", find = "    let history = sprint::no_history();\n", replace = '''
+    let mut history = sprint::no_history();
+    sprint::close(&mut board, &mut history);
+    sprint::close(&mut board, &mut history);
+''' },
+]
+
+[defects.only-a-copy-changes]
+reason = "wrong-output"
+edits = [
+    { file = "src/cards.rs", find = "    for card in Rc::make_mut(&mut board.cards) {", replace = "    for card in &mut (*board.cards).clone() {" },
+]
+
+[defects.saved-list-has-new-points]
+reason = "wrong-output"
+edits = [
+    { file = "src/sprint.rs", find = '''
+    history.sprints.push(Rc::clone(&board.cards));
+    cards::raise_open(board, 1);
+''', replace = '''
+    cards::raise_open(board, 1);
+    history.sprints.push(Rc::clone(&board.cards));
+''' },
+]
+
+[defects.last-card-is-left-out]
+reason = "wrong-output"
+edits = [
+    { file = "src/cards.rs", find = "    for card in Rc::make_mut(&mut board.cards) {", replace = '''
+    let last = board.cards.len().saturating_sub(1);
+    for card in &mut Rc::make_mut(&mut board.cards)[..last] {''' },
+]

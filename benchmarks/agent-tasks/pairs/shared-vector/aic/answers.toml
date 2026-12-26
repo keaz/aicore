@@ -1,0 +1,65 @@
+[reference]
+edits = [
+    { file = "src/cards.aic", find = "/// The cards in one line.", replace = '''
+/// Adds `step` to the points of each card that is not done.
+pub fn raise_open(board: RefMut[Board], step: Int) -> () {
+    for i in 0..vec.vec_len(board.cards) {
+        if !board.cards[i].is_done {
+            board.cards[i].points += step;
+        };
+    };
+}
+
+/// The cards in one line.''' },
+    { file = "src/sprint.aic", find = "/// One line for each sprint", replace = '''
+/// Saves the cards as they are, and raises the open ones for the next sprint.
+pub fn close(board: RefMut[Board], history: RefMut[History]) -> () {
+    history.sprints = vec.push(history.sprints, board.cards);
+    cards.raise_open(board, 1);
+}
+
+/// One line for each sprint''' },
+    { file = "src/main.aic", find = "let board =", replace = "let mut board =" },
+    { file = "src/main.aic", find = "    let history = sprint.no_history();\n", replace = '''
+    let mut history = sprint.no_history();
+    sprint.close(&mut board, &mut history);
+    sprint.close(&mut board, &mut history);
+''' },
+]
+
+[defects.only-a-copy-changes]
+reason = "wrong-output"
+edits = [
+    { file = "src/cards.aic", find = '''
+    for i in 0..vec.vec_len(board.cards) {
+        if !board.cards[i].is_done {
+            board.cards[i].points += step;
+        };
+    };
+''', replace = '''
+    let mut cards = board.cards;
+    for i in 0..vec.vec_len(cards) {
+        if !cards[i].is_done {
+            cards[i].points += step;
+        };
+    };
+''' },
+]
+
+[defects.saved-list-has-new-points]
+reason = "wrong-output"
+edits = [
+    { file = "src/sprint.aic", find = '''
+    history.sprints = vec.push(history.sprints, board.cards);
+    cards.raise_open(board, 1);
+''', replace = '''
+    cards.raise_open(board, 1);
+    history.sprints = vec.push(history.sprints, board.cards);
+''' },
+]
+
+[defects.last-card-is-left-out]
+reason = "wrong-output"
+edits = [
+    { file = "src/cards.aic", find = "0..vec.vec_len(board.cards) {", replace = "0..vec.vec_len(board.cards) - 1 {" },
+]

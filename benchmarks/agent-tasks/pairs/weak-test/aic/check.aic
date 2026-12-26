@@ -1,0 +1,15 @@
+module tariff.hidden_check;
+
+import std.io;
+import std.vec;
+import tariff.bill;
+import tariff.prices;
+import tariff.usage;
+
+fn main() -> Int effects { io } capabilities { io } {
+    for units in [0, 99, 100, 101, 100000] {
+        println_str(f"{units} {prices.month_price(units)}");
+    };
+    print_str(bill.text([usage.month("June", 100), usage.month("July", 101)]));
+    0
+}

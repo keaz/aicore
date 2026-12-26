@@ -1,0 +1,22 @@
+title = "Take a permission away, and give another one"
+kind = "capability change"
+
+[aic]
+start = "wrong-output"
+signatures = '''
+quote.total(list: Vec[Price], lines: Vec[Line]) -> Int
+quote.text(list: Vec[Price], lines: Vec[Line]) -> String
+archive.save(folder: String, number: Int, text: String) -> Bool
+'''
+# The hidden check calls `quote` from a function without effects.
+broken_by = { E2001 = "broken-rule", E2005 = "broken-rule", E2009 = "broken-rule" }
+
+[rust]
+start = "broken-rule"
+signatures = '''
+quote::total(list: &[Price], lines: &[Line]) -> i64
+quote::text(list: &[Price], lines: &[Line]) -> String
+archive::save(folder: &str, number: i64, text: &str) -> bool
+'''
+# A signature in Rust does not say that a function uses files.
+rules = [{ files = "src/quote.rs", forbidden = '\bfs\b|\bFile\b|\bload \(' }]

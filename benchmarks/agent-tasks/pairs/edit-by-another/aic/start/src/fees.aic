@@ -1,0 +1,28 @@
+module parcels.fees;
+
+import parcels.parcel;
+
+/// The part of the price for the weight, in cents.
+pub fn weight_fee(grams: Int) -> Int {
+    if grams <= 1000 {
+        400
+    } else if grams <= 5000 {
+        650
+    } else {
+        1200
+    }
+}
+
+/// The part of the price for the way, in cents.
+pub fn zone_fee(zone: Int) -> Int {
+    match zone {
+        1 => 0,
+        2 => 250,
+        _ => 500,
+    }
+}
+
+/// The price of a parcel in cents.
+pub fn price(parcel: Parcel) -> Int {
+    weight_fee(parcel.grams) + zone_fee(parcel.zone)
+}

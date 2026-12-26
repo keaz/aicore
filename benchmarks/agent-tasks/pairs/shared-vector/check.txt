@@ -1,0 +1,7 @@
+raised: a 11, b 20 done, c 30
+other board: a 1, b 20 done, c 20
+sprint 1: a 11, b 20 done, c 30
+sprint 2: a 12, b 20 done, c 31
+now: a 13, b 20 done, c 32
+empty: 
+sum 1201798800

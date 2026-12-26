@@ -1,0 +1,17 @@
+import quotes.archive;
+import quotes.prices;
+import std.testing;
+import std.vec;
+
+#[test]
+fn a_line_without_a_price_does_not_count() -> () effects { panic } {
+    let list = prices.parse("pen 120\n\nink\ncap much\nbox 7");
+    assert_eq(vec.vec_len(list), 2);
+    assert_eq(prices.cents_of(list, "box"), 7);
+    assert_eq(prices.cents_of(list, "ink"), 0);
+}
+
+#[test]
+fn each_quote_has_a_file_of_its_own() -> () effects { panic } {
+    assert_eq(archive.file_name(12), "quote-12.txt");
+}

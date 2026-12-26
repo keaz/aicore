@@ -1,0 +1,13 @@
+module quotes.main;
+
+import quotes.archive;
+import quotes.quote;
+import std.io;
+import std.vec;
+
+fn main() -> Int effects { fs, io } capabilities { fs, io } {
+    let lines = [Line {name: "pen", pieces: 12}, Line {name: "ink", pieces: 2}];
+    print_str(quote.text("prices.txt", lines));
+    println_str(f"file {archive.file_name(7)}");
+    0
+}

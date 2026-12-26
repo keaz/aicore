@@ -1,0 +1,10 @@
+prices 2
+without the file: total 2150
+9 pen at 100
+10 pen at 100
+1 box at 350
+total 2150
+nothing 0
+saved yes: total 2150
+again yes: short
+a file is no folder: no

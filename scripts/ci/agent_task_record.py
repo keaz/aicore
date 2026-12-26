@@ -182,6 +182,12 @@ REVISION = {
     "sha256": is_text(SHA256),
 }
 
+AGENT = {
+    "runner": known(is_text(IDENTITY)),
+    "model": known(is_text(IDENTITY)),
+    "settings": known(each(SETTING_NAME, is_text(SETTING_VALUE))),
+}
+
 # An agent could write into the file, so a file with another part is refused: its text
 # would get into the results.
 MANIFEST = {
@@ -192,11 +198,7 @@ MANIFEST = {
     "std": REVISION,
     "guide": REVISION,
     "tasks": {**REVISION, "files": each(TASK_NAME, is_text(SHA256))},
-    "agent": {
-        "runner": known(is_text(IDENTITY)),
-        "model": known(is_text(IDENTITY)),
-        "settings": known(each(SETTING_NAME, is_text(SETTING_VALUE))),
-    },
+    "agent": AGENT,
     "agent_seconds": known(is_count),
 }
 
@@ -208,10 +210,10 @@ TRIAL = {
 }
 
 
-def read_manifest(path: Path) -> dict[str, Any]:
+def read_manifest(path: Path, shape: dict[str, Any] = MANIFEST) -> dict[str, Any]:
     """`run.json`, or a copy of it that no agent can change."""
     manifest = read_object(path)
-    if not fits(manifest, MANIFEST):
+    if not fits(manifest, shape):
         raise BrokenRecord(f"{path.name} is not a record that `prepare` wrote")
     return manifest
 
@@ -252,6 +254,7 @@ def judge(
     trials: list[dict[str, Any]],
     minimum: Minimum,
     problem: str | None = None,
+    shape: dict[str, Any] = MANIFEST,
 ) -> dict[str, Any]:
     """`results.json`. All tasks of the run count, also those without an answer."""
     total = len(trials)
@@ -272,7 +275,7 @@ def judge(
         "schema_version": SCHEMA_VERSION,
         "run": {
             part: (manifest or {}).get(part, UNKNOWN)
-            for part in MANIFEST
+            for part in shape
             if part != "schema_version"
         },
         "minimum": {"correct": shown(minimum.correct), "first_pass": shown(minimum.first_pass)},
