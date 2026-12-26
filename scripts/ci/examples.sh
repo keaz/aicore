@@ -683,7 +683,6 @@ run_pass=(
   "examples/io/env_config.aic"
   "examples/io/subprocess_pipeline.aic"
   "examples/io/ffi_string_view_return_demo"
-  "examples/io/cli_flags.aic"
   "examples/io/exit_codes.aic"
   "examples/crypto/pg_scram_auth.aic"
   "examples/crypto/secure_token.aic"
@@ -1572,18 +1571,7 @@ case "$MODE" in
     expect_run_value "examples/io/tls_async_submit_wait.aic" "42"
     expect_run_value "examples/io/tls_metadata_pinning_scaffold.aic" "42"
     expect_run_value "examples/io/async_runtime_pressure_gating.aic" "42"
-expect_run_value "examples/io/cli_flags.aic" "hihi"
 expect_run_value "examples/crypto/secure_token.aic" "secure token ok"
-cli_flags_out="$("${AIC[@]}" run "examples/io/cli_flags.aic" -- -u -n 3 --word ab x y | tr -d '\r' | tail -n 1)"
-if [[ "$cli_flags_out" != "ABABAB X Y" ]]; then
-  echo "unexpected output for examples/io/cli_flags.aic with flags: got '$cli_flags_out'" >&2
-  exit 1
-fi
-if "${AIC[@]}" run "examples/io/cli_flags.aic" -- --times >"$EXAMPLE_OUT" 2>"$EXAMPLE_ERR"; then
-  echo "expected examples/io/cli_flags.aic to reject a flag without its value" >&2
-  exit 1
-fi
-grep -q "error: --times needs a value" "$EXAMPLE_ERR"
 expect_program_exit_code 0 "examples/io/exit_codes.aic" -- key "a key"
 expect_program_exit_code 1 "examples/io/exit_codes.aic" -- key "a lock"
 expect_program_exit_code 2 "examples/io/exit_codes.aic" --release

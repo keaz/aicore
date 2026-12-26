@@ -476,11 +476,11 @@ AICore's standard library is organized into focused modules for IO/filesystem, n
 - IO and filesystem: `std.io`, `std.fs`, `std.path`, `std.bytes`, `std.buffer`
 - Networking: `std.net`, `std.tls`. HTTP and routing are packages: [aicore-http](https://github.com/keaz/aicore-http) and [aicore-routing](https://github.com/keaz/aicore-routing)
 - Collections and text: `std.string`, `std.regex`, `std.json`, `std.vec`, `std.map`, `std.set`, `std.deque`, `std.box` (recursive types)
-- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.args` (command-line flags and help), `std.proc`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`
+- Runtime and utility: `std.concurrent`, `std.time`, `std.rand` (pseudo-random and OS-secure random), `std.env`, `std.proc`, `std.signal`, `std.option`, `std.panic` (goes on after a panic), `std.result`, `std.math`, `std.numeric`, `std.iterator`, `std.char`
 - Testing: `std.testing` (`assert`, `assert_eq`, `assert_ne` with structured failure reports)
 - Security and integrity: `std.crypto`
 
-Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([`retry`](https://github.com/keaz/aicore-retry)), configurations ([`config`](https://github.com/keaz/aicore-config)) and logs ([`log`](https://github.com/keaz/aicore-log)) are packages.
+Pools of connections ([`pool`](https://github.com/keaz/aicore-pool)), retries ([`retry`](https://github.com/keaz/aicore-retry)), configurations ([`config`](https://github.com/keaz/aicore-config)) logs ([`log`](https://github.com/keaz/aicore-log)) and options of the command line ([`args`](https://github.com/keaz/aicore-args)) are packages.
 
 ---
 
@@ -575,7 +575,7 @@ AICore is not production-ready yet and has no tagged release. This matrix descri
 | Panics | Partial | A panic prints a structured message, runs `drop` methods and closes handles on its way, and ends its task: `join_value` returns `Err(Panic)`. In `main` it ends the program. `panic.catch` lets a program go on after it, so a server can answer the other requests. No cleanup on Windows and WebAssembly, where every panic ends the program. | – |
 | Async and concurrency | Works | `async fn`, `await`, `Async[T]`, runtime-backed async I/O for net, TLS and fs; tasks, channels, locks and `Arc`, which close themselves and have no fixed limit. A value goes to another thread without a copy when nothing else uses its storage, and `Arc` shares one value between threads ([rules](docs/reference/memory.md#values-that-cross-threads)). | – |
 | Error handling | Works | `Result`, `Option` and `?` on both. `?` converts an error with an `impl IntoError` for the two types ([rules](docs/reference/core-traits.md#error-conversion)). | – |
-| Standard library | Partial | IO, filesystem, networking, TLS, JSON, regex, collections, time, random numbers (including OS-secure `secure_*`), `std.args`, `std.testing`. `Map` and `Set` take every key with `Hash` and `Eq`. | – |
+| Standard library | Partial | IO, filesystem, networking, TLS, JSON, regex, collections, time, random numbers (including OS-secure `secure_*`), `std.testing`. `Map` and `Set` take every key with `Hash` and `Eq`. | – |
 | Diagnostics | Works | Stable codes, JSON and SARIF output, answers for names and forms of other languages, `aic diag apply-fixes` (missing imports, missing match arms, effects), per-code `aic explain` text from [`docs/errors/catalog.md`](docs/errors/catalog.md). | – |
 | Agent tooling | Partial | `query`, `context`, `symbols`, `patch`, `checkpoint`, `validate-call`, `suggest-effects`, incremental daemon. `aic testgen` writes tests that call a function at the edges of its contracts and assert its `ensures` clauses ([rules](docs/cli-contract.md#aic-testgen-output-modes)). | – |
 | Testing | Works | `aic test`, `#[test]`, `#[property]` with values of all types and shrinking, `std.testing` assertions with structured failure reports. | – |

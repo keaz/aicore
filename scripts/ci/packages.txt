@@ -6,6 +6,7 @@
 # The address is one that `aic.toml` can have. The newest tag `v1.2.3` counts.
 # The settings are for all commands of the package. `aic test` refuses files, sockets
 # and processes, so a package whose tests use them needs `AIC_TEST_NO_REAL_IO=0`.
+args https://github.com/keaz/aicore-args
 config https://github.com/keaz/aicore-config
 http https://github.com/keaz/aicore-http AIC_TEST_NO_REAL_IO=0
 log https://github.com/keaz/aicore-log

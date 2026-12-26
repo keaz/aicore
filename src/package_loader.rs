@@ -1645,8 +1645,6 @@ main = "src/math.aic"
             ),
             ("import std.map;\n", "", with),
             ("import std.json;\n", "", without),
-            // It comes before `std.iterator` and imports `std.map`.
-            ("import std.args;\n", "", with),
             // It comes after `std.iterator`, so the loader needs a second try.
             ("import std.set;\n", "", with),
             ("import std.iterator;\n", "", with),

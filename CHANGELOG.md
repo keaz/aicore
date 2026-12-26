@@ -55,7 +55,7 @@ The [table of the standard library](docs/std-compatibility.md#migration-notes) h
 | A TLS client accepts only a certificate for the host that it wants. | [Check of the server name](docs/io-migration.md#13-a-tls-client-checks-the-name-of-the-server) |
 | `encode` writes the name of an enum variant into the JSON text, and not its number. This version reads both. | [JSON migration](docs/json-migration.md) |
 | A float prints as the shortest text that reads back. | Update files that a test compares. |
-| Parts of `std` that a package can do are gone, such as `std.error_context`, `IntChannel` and the framed reads of `std.net`. | `aic check` names what replaces each of them. |
+| Parts of `std` that a package can do are gone, such as `std.args`, `std.error_context`, `IntChannel` and the framed reads of `std.net`. | `aic check` names what replaces each of them. |
 | Arguments of the network, bytes and buffer functions have types with a fixed width, such as `UInt16`. | [Fixed-width migration](docs/fixed-width-primitives-migration.md) |
 
 **Tools**

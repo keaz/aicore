@@ -1,5 +1,3 @@
-std.args [env]
-  parse_env
 std.concurrent [-]
   arc_clone
   arc_get
