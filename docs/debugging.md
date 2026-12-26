@@ -47,7 +47,7 @@ AIC_BACKTRACE=1 target/debug/panic_line_map_dbg
 
 `AIC_BACKTRACE` follows `RUST_BACKTRACE`-style semantics: `0/false` disables, any other non-empty value enables.
 
-A trace has each function that is active, up to 64 of them. With `--release` a small function can be a part of its caller, and then only the caller is there. The functions of a program keep their frame pointer on macOS, which the trace needs. This costs 0% to 3% of the instructions in the programs that we measured.
+A trace has each call that is active, up to 64 of them. With `--release`, and with each `--opt-level` from 1 on, a function can be a part of its caller, and then only the caller is there. So a function that calls itself 20 times can have 19 lines, and `aic_main` can be a part of `main`. Which functions these are depends on the version of clang. The place in the first line of the message is always right. On Linux a trace has the addresses of the calls and not their names; `addr2line -f -e <program> <address>` finds the names. The functions of a program keep their frame pointer on macOS, which the trace needs. This costs 0% to 3% of the instructions in the programs that we measured.
 
 ## 2. LLDB workflow
 
