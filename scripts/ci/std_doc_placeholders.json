@@ -1,11 +1,6 @@
 {
-  "box": 1,
   "buffer": 333,
   "crypto": 106,
-  "panic": 1,
   "proc": 90,
-  "rand": 15,
-  "regex": 55,
-  "signal": 28,
   "tls": 319
 }

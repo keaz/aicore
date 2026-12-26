@@ -1,85 +1,60 @@
-/// The `std.signal` module provides standard-library `signal` APIs.
+/// Waits for the signals that ask a program to end, so that a server can finish its work first.
+///
+/// Register the signals at the start of `main`, before the program starts a task: only then every
+/// thread leaves the signals to `wait_for_signal`. After that, a signal no longer ends the program.
+/// A signal that comes before the call waits for it.
 ///
 /// ## Example
 /// ```aic
-/// import std.signal;
+/// import std.proc;
+/// import std.vec;
+/// assert(signal.register_shutdown_handlers().is_ok());
+/// // Start the server in a task here. This example sends the signal itself.
+/// let Ok(pid) = proc.current_pid() else { panic("no number") };
+/// assert(proc.run_program("kill", ["-TERM", f"{pid}"]).is_ok());
+/// match signal.wait_for_signal() {
+///     Ok(SigTerm) => println_str("finish the work"),
+///     _ => panic("another signal"),
+/// }
 /// ```
 module std.signal;
 
 import std.result;
 
-/// `Signal` is a `enum` in `std.signal`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Signal` through `std.signal` APIs.
-/// ```
+/// A signal that asks a program to end.
 enum Signal {
-    /// `SigInt` enum variant.
+    /// Ctrl+C in a terminal.
     SigInt,
-    /// `SigTerm` enum variant.
+    /// The usual way to end a service, and the one of `kill`.
     SigTerm,
-    /// `SigHup` enum variant.
+    /// The terminal is closed. Some services read their settings again instead.
     SigHup,
 }
 
-/// `SignalError` is a `enum` in `std.signal`.
-///
-/// ## Example
-/// ```aic
-/// // Use `SignalError` through `std.signal` APIs.
-/// ```
+/// Why a function of this module failed.
 enum SignalError {
-    /// `UnsupportedPlatform` enum variant.
+    /// The system has no such signals.
     UnsupportedPlatform,
-    /// `InvalidSignal` enum variant.
+    /// No signal is registered, or the runtime does not know this one.
     InvalidSignal,
-    /// `PermissionDenied` enum variant.
+    /// The sandbox or the system does not allow it.
     PermissionDenied,
-    /// `Internal` enum variant.
+    /// Another error of the system.
     Internal,
 }
 
-/// `aic_signal_register_intrinsic` in `std.signal`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.signal` and call `aic_signal_register_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `register`.
 intrinsic fn aic_signal_register_intrinsic(signal_code: Int) -> Result[Bool, SignalError] effects { proc };
 
-/// `aic_signal_wait_intrinsic` in `std.signal`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.signal` and call `aic_signal_wait_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `wait_for_signal`.
 intrinsic fn aic_signal_wait_intrinsic() -> Result[Int, SignalError] effects { proc };
 
-/// `signal_code` in `std.signal`.
+/// The number of the signal in the system: 2 for `SigInt`, 15 for `SigTerm`, and 1 for `SigHup`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.signal` and call `signal_code` with module-specific arguments.
+/// assert_eq(signal.signal_code(SigTerm), 15);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn signal_code(signal: Signal) -> Int {
     match signal {
         SigInt => 2,
@@ -88,18 +63,15 @@ fn signal_code(signal: Signal) -> Int {
     }
 }
 
-/// `signal_from_code` in `std.signal`.
+/// The signal with this number. Each number that is not 2 or 15 gives `SigHup`.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.signal` and call `signal_from_code` with module-specific arguments.
+/// match signal.signal_from_code(2) {
+///     SigInt => println_str("Ctrl+C"),
+///     _ => panic("another signal"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn signal_from_code(signal_code: Int) -> Signal {
     if signal_code == 2 {
         SigInt()
@@ -110,14 +82,25 @@ fn signal_from_code(signal_code: Int) -> Signal {
     }
 }
 
-/// Register one shutdown-related POSIX signal.
-/// Supported signals are SIGINT, SIGTERM, and SIGHUP.
+/// Keeps a signal for `wait_for_signal`, so that it no longer ends the program. Call it before the
+/// program starts a task: other threads that run already do not know of it.
+///
+/// `PermissionDenied` in a sandbox without `proc`.
+///
+/// ## Example
+/// ```aic
+/// assert(signal.register(SigHup).is_ok());
+/// ```
 fn register(signal: Signal) -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
     aic_signal_register_intrinsic(signal_code(signal))
 }
 
-/// Register SIGINT, SIGTERM, and SIGHUP.
-/// Returns the first error immediately.
+/// The same as `register`, for all three signals. It stops at the first error.
+///
+/// ## Example
+/// ```aic
+/// assert(signal.register_shutdown_handlers().is_ok());
+/// ```
 fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } capabilities { proc } {
     match register(SigHup()) {
         Err(err) => Err(err),
@@ -128,7 +111,21 @@ fn register_shutdown_handlers() -> Result[Bool, SignalError] effects { proc } ca
     }
 }
 
-/// Block until one registered signal arrives.
+/// Waits, without a limit, until one of the registered signals comes, and returns it.
+/// `InvalidSignal` when none is registered.
+///
+/// ## Example
+/// ```aic
+/// import std.proc;
+/// import std.vec;
+/// assert(signal.register(SigInt).is_ok());
+/// let Ok(pid) = proc.current_pid() else { panic("no number") };
+/// assert(proc.run_program("kill", ["-INT", f"{pid}"]).is_ok());
+/// match signal.wait_for_signal() {
+///     Ok(SigInt) => println_str("the user pressed Ctrl+C"),
+///     _ => panic("another signal"),
+/// }
+/// ```
 fn wait_for_signal() -> Result[Signal, SignalError] effects { proc } capabilities { proc } {
     match aic_signal_wait_intrinsic() {
         Ok(code) => Ok(signal_from_code(code)),

@@ -1,189 +1,144 @@
-/// The `std.rand` module provides pseudo-random numbers (`random_int`,
-/// `random_range`, `seed`) and secure random values from the operating
-/// system's cryptographically secure generator (`secure_bytes`, `secure_int`,
-/// `secure_range`).
+/// Random numbers, for games and tests, and for secrets.
 ///
-/// The pseudo-random functions are fast and reproducible (`seed`,
-/// `AIC_TEST_SEED`), and must not be used for keys, tokens or passwords. The
-/// secure functions read the operating system's generator on every call; they
-/// cannot be seeded and are not reproducible.
+/// `random_int`, `random_bool` and `random_range` are fast, and the same `seed` gives the same
+/// numbers again. Somebody who sees some of the numbers can compute the others, so never use them
+/// for a key, a token or a password.
+///
+/// `secure_bytes`, `secure_int` and `secure_range` ask the operating system in each call. Nobody
+/// can predict them, and nobody can repeat them.
 ///
 /// ## Example
 /// ```aic
-/// import std.rand;
+/// rand.seed(7);
+/// let first = rand.random_range(1, 7);
+/// assert(first >= 1 && first <= 6);
+/// rand.seed(7);
+/// assert_eq(rand.random_range(1, 7), first);
 /// ```
 module std.rand;
 
 import std.bytes;
 import std.result;
 
-/// Why a secure random function failed.
+/// Why a function for secure random values failed.
 enum RandError {
-    /// An argument is out of range: a negative byte count, or
-    /// `max_exclusive <= min_inclusive`.
+    /// A negative number of bytes, or a range without a number in it.
     InvalidInput,
-    /// The operating system's secure random source is unavailable or failed.
+    /// The operating system has no random values for the program.
     Unavailable,
-    /// Memory for the result could not be allocated.
+    /// The runtime could not make the result. The functions of this version never return it.
     Internal,
 }
 
-/// `aic_rand_seed_intrinsic` in `std.rand`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.rand` and call `aic_rand_seed_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `seed`.
 intrinsic fn aic_rand_seed_intrinsic(seed_value: Int) -> () effects { rand };
 
-/// `aic_rand_int_intrinsic` in `std.rand`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.rand` and call `aic_rand_int_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `random_int`.
 intrinsic fn aic_rand_int_intrinsic() -> Int effects { rand };
 
-/// `aic_rand_range_intrinsic` in `std.rand`.
+/// The runtime part of `random_range`.
+intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand };
+
+/// Sets the start of the numbers. All threads share one generator, so the same seed gives the same
+/// numbers only when the calls come in the same order.
+///
+/// A program that never calls it starts with the time. In `aic test`, the start is always the same,
+/// and the variable `AIC_TEST_SEED` chooses another one.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.rand` and call `aic_rand_range_intrinsic` with module-specific arguments.
+/// rand.seed(7);
+/// let first = rand.random_int();
+/// rand.seed(7);
+/// assert_eq(rand.random_int(), first);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_rand_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand };
-
-/// Set deterministic PRNG seed for reproducible sequences.
 fn seed(seed_value: Int) -> () effects { rand } capabilities { rand } {
     aic_rand_seed_intrinsic(seed_value)
 }
 
-/// Return a pseudo-random `Int` that is not negative. For negative values, use `random_range`.
+/// A number from 0 to the largest `Int`. Each one is equally likely. `random_range` also gives
+/// negative numbers.
+///
+/// ## Example
+/// ```aic
+/// assert(rand.random_int() >= 0);
+/// ```
 fn random_int() -> Int effects { rand } capabilities { rand } {
     aic_rand_int_intrinsic()
 }
 
-/// Return pseudo-random Bool.
+/// `true` or `false`, each as likely as the other.
+///
+/// ## Example
+/// ```aic
+/// let side = if rand.random_bool() { "heads" } else { "tails" };
+/// println_str(side);
+/// ```
 fn random_bool() -> Bool effects { rand } capabilities { rand } {
     random_int() % 2 != 0
 }
 
-/// Return a pseudo-random `Int` in `[min_inclusive, max_exclusive)`. Every value in the range is
-/// equally likely. The result is `min_inclusive` when `max_exclusive` is not above it.
+/// A number from `min_inclusive` to the one before `max_exclusive`. Each one is equally likely. The
+/// result is `min_inclusive` when `max_exclusive` is not above it.
+///
+/// ## Example
+/// ```aic
+/// let die = rand.random_range(1, 7);
+/// assert(die >= 1 && die <= 6);
+/// assert_eq(rand.random_range(5, 5), 5);
+/// ```
 fn random_range(min_inclusive: Int, max_exclusive: Int) -> Int effects { rand } capabilities { rand } {
     aic_rand_range_intrinsic(min_inclusive, max_exclusive)
 }
 
-/// `aic_rand_secure_bytes_intrinsic` in `std.rand`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.rand` and call `secure_bytes(count)` instead.
-/// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `InvalidInput` for a negative count, `Unavailable` when the OS source fails,
-/// `Internal` when memory cannot be allocated.
+/// The runtime part of `secure_bytes`.
 intrinsic fn aic_rand_secure_bytes_intrinsic(count: Int) -> Result[Bytes, RandError] effects { rand };
 
-/// `aic_rand_secure_int_intrinsic` in `std.rand`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.rand` and call `secure_int()` instead.
-/// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `Unavailable` when the OS source fails.
+/// The runtime part of `secure_int`.
 intrinsic fn aic_rand_secure_int_intrinsic() -> Result[Int, RandError] effects { rand };
 
-/// `aic_rand_secure_range_intrinsic` in `std.rand`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.rand` and call `secure_range(min_inclusive, max_exclusive)` instead.
-/// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `InvalidInput` when `max_exclusive <= min_inclusive`, `Unavailable` when the
-/// OS source fails.
+/// The runtime part of `secure_range`.
 intrinsic fn aic_rand_secure_range_intrinsic(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand };
 
-/// Return `count` bytes from the operating system's cryptographically secure
-/// generator. Use it for keys, nonces, salts and session tokens.
+/// `count` bytes from the operating system that nobody can predict. Use them for keys and tokens.
+/// For 0 the result is empty.
+///
+/// `InvalidInput` for a negative number, and `Unavailable` when the system has no random values.
 ///
 /// ## Example
 /// ```aic
-/// // let key = secure_bytes(32)?;
+/// import std.bytes;
+/// let Ok(key) = rand.secure_bytes(32) else { panic("no random values") };
+/// assert_eq(bytes.byte_len(key), 32);
 /// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `InvalidInput` for a negative count, `Unavailable` when the OS source fails,
-/// `Internal` when memory cannot be allocated. `secure_bytes(0)` is empty.
 fn secure_bytes(count: Int) -> Result[Bytes, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_bytes_intrinsic(count)
 }
 
-/// Return a secure random `Int`. Every value of `Int`, negative ones included,
-/// is equally likely.
+/// Any `Int`, also a negative one, that nobody can predict. Each one is equally likely.
+/// `Unavailable` when the system has no random values.
 ///
 /// ## Example
 /// ```aic
-/// // let id = secure_int()?;
+/// let Ok(id) = rand.secure_int() else { panic("no random values") };
+/// println_int(id);
 /// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `Unavailable` when the OS source fails.
 fn secure_int() -> Result[Int, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_int_intrinsic()
 }
 
-/// Return a secure random `Int` in `[min_inclusive, max_exclusive)`. Every
-/// value in the range is equally likely (no modulo bias).
+/// A number from `min_inclusive` to the one before `max_exclusive` that nobody can predict. Each
+/// one is equally likely.
+///
+/// `InvalidInput` when `max_exclusive` is not above `min_inclusive`, and `Unavailable` when the
+/// system has no random values.
 ///
 /// ## Example
 /// ```aic
-/// // let die = secure_range(1, 7)?;
+/// let Ok(digit) = rand.secure_range(0, 10) else { panic("no random values") };
+/// assert(digit >= 0 && digit <= 9);
+/// assert(rand.secure_range(5, 5).is_err());
 /// ```
-///
-/// ## Effects
-/// `rand`.
-///
-/// ## Errors
-/// `InvalidInput` when `max_exclusive <= min_inclusive`, `Unavailable` when the
-/// OS source fails.
 fn secure_range(min_inclusive: Int, max_exclusive: Int) -> Result[Int, RandError] effects { rand } capabilities { rand } {
     aic_rand_secure_range_intrinsic(min_inclusive, max_exclusive)
 }

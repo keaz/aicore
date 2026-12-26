@@ -276,6 +276,7 @@ macro_rules! finished_modules {
 }
 
 finished_modules! {
+    r#box
     bytes
     char
     concurrent
@@ -289,10 +290,14 @@ finished_modules! {
     math
     net
     option
+    panic
     path
+    rand
     range
+    regex
     result
     set
+    signal
     string
     time
     vec

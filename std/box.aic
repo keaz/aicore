@@ -1,70 +1,50 @@
-/// The `std.box` module provides `Box`, a value kept on the heap.
-///
-/// A type can contain itself only through a `Box` or a `Vec`, because the
-/// compiler has to know the size of each type.
+/// A value on the heap, for types that contain themselves. The compiler has to know the size of
+/// each type, so such a type needs a `Box` or a `Vec` in between.
 ///
 /// ## Example
 /// ```aic
-/// import std.box;
-///
 /// enum List {
 ///     Nil,
 ///     Cons(Int, Box[List]),
 /// }
-///
 /// fn sum(list: List) -> Int {
 ///     match list {
 ///         Nil => 0,
 ///         Cons(head, tail) => head + sum(*tail),
 ///     }
 /// }
+/// assert_eq(sum(Cons(1, box.new_box(Cons(2, box.new_box(Nil))))), 3);
 /// ```
 module std.box;
 
-/// `Box[T]` is one value of type `T` on the heap.
+/// One value of the type `T` on the heap.
 ///
-/// - `*b` is the value in the box `b`. It stays there while you only read it.
-/// - `*b = v` and `(*b).field = v` change the value. Other copies of the box
-///   keep the old value.
-/// - A pattern looks through a box: `Cons(head, Cons(second, _))` matches a
-///   list with two elements or more.
+/// `*b` is the value in the box `b`. It stays there while you only read it. `*b = v` and
+/// `(*b).field = v` change it, and other copies of the box keep the old value. A pattern looks
+/// through a box: `Cons(head, Cons(second, _))` matches a list with two items or more.
 ///
 /// ## Example
 /// ```aic
 /// let mut b = box.new_box(20);
+/// let before = b;
 /// *b = *b + 1;
-/// io.println_int(*b);
+/// assert_eq(*b, 21);
+/// assert_eq(*before, 20);
 /// ```
 struct Box[T] {
     aic_box_cell: Int,
 }
 
-/// `aic_box_new_intrinsic` in `std.box`.
-///
-/// ## Example
-/// ```aic
-/// // Use `box.new_box` instead.
-/// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// None.
+/// The runtime part of `new_box`.
 intrinsic fn aic_box_new_intrinsic[T](value: T) -> Box[T];
 
-/// Puts `value` into a new box, which owns it.
+/// A new box with `value`, which it owns.
 ///
 /// ## Example
 /// ```aic
-/// let list = Cons(1, box.new_box(Nil()));
+/// let b = box.new_box("tea");
+/// assert_eq(*b, "tea");
 /// ```
-///
-/// ## Effects
-/// None.
-///
-/// ## Errors
-/// None.
 fn new_box[T](value: T) -> Box[T] {
     aic_box_new_intrinsic(value)
 }

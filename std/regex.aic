@@ -1,8 +1,20 @@
-/// The `std.regex` module provides standard-library `regex` APIs.
+/// Search in a text with a regular expression.
+///
+/// The patterns are the extended ones of POSIX, from the C library of the system: `.`, `[a-z]`,
+/// `[^0-9]`, `[[:space:]]`, `*`, `+`, `?`, `{2,4}`, `(a|b)`, `^` and `$`. `\d`, `\w` and other
+/// short forms, look-around and names for groups are not part of them. Some systems know some of
+/// these, and others do not: write `[0-9]` for a digit. Of several matches at one place, the
+/// longest one counts.
+///
+/// In a text of AICore a `\` is `\\`, so the pattern for a point is `"\\."`.
+///
+/// Each call reads the pattern again. A pattern from outside can need very much time and memory.
 ///
 /// ## Example
 /// ```aic
-/// import std.regex;
+/// let Ok(year) = regex.compile("(19|20)[0-9]{2}") else { panic("bad pattern") };
+/// assert(regex.is_match(year, "in 1999").unwrap_or(false));
+/// assert_eq(regex.find(year, "in 1999").unwrap_or(""), "1999");
 /// ```
 module std.regex;
 
@@ -11,33 +23,24 @@ import std.result;
 import std.string;
 import std.vec;
 
-/// `RegexError` is a `enum` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Use `RegexError` through `std.regex` APIs.
-/// ```
+/// Why a function of this module failed.
 enum RegexError {
-    /// `InvalidPattern` enum variant.
+    /// The pattern is wrong, for example `(` without `)`.
     InvalidPattern,
-    /// `InvalidInput` enum variant.
+    /// The text or the pattern has a zero byte, the flags are not from this module, or the text is
+    /// not valid UTF-8 and the system refuses it.
     InvalidInput,
-    /// `NoMatch` enum variant.
+    /// `find` found no match.
     NoMatch,
-    /// `UnsupportedFeature` enum variant.
+    /// These flags do not work together.
     UnsupportedFeature,
-    /// `TooComplex` enum variant.
+    /// The pattern needs too much memory.
     TooComplex,
-    /// `Internal` enum variant.
+    /// Another error of the system.
     Internal,
 }
 
-/// `Regex` is a `struct` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Use `Regex` through `std.regex` APIs.
-/// ```
+/// A pattern with its flags. `compile` makes one and checks it.
 struct Regex {
     pattern: String,
     flags: Int,
@@ -45,20 +48,18 @@ struct Regex {
 
 /// One match of a pattern.
 ///
-/// `start` and `end` are byte indexes in the text, like the result of `string.index_of`, and the
-/// byte at `end` is the first one after the match. Use them with `byte_substring` of `std.bytes`,
-/// because `string.substring` counts characters.
+/// `start` and `end` count bytes, as `string.index_of` does, and the match ends before the byte
+/// `end`. Take the part with `byte_substring` of `std.bytes`, because `string.substring` counts
+/// characters.
 ///
 /// ## Example
 /// ```aic
 /// import std.bytes;
-/// import std.regex;
-///
 /// let text = "né: 42";
-/// let Ok(digits) = regex.compile("[0-9]+") else { return };
-/// let Ok(Some(m)) = regex.captures(digits, text) else { return };
-/// assert_eq(m.start, 5);
-/// assert_eq(bytes.byte_substring(text, m.start, m.end), "42");
+/// let Ok(digits) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// let Ok(Some(found)) = regex.captures(digits, text) else { panic("no match") };
+/// assert_eq(found.start, 5);
+/// assert_eq(bytes.byte_substring(text, found.start, found.end), "42");
 /// ```
 struct RegexMatch {
     /// The text of the match.
@@ -71,217 +72,174 @@ struct RegexMatch {
     end: Int,
 }
 
-/// `aic_regex_compile_intrinsic` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `aic_regex_compile_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `compile_with_flags`.
 intrinsic fn aic_regex_compile_intrinsic(pattern: String, flags: Int) -> Result[Regex, RegexError];
 
-/// `aic_regex_is_match_intrinsic` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `aic_regex_is_match_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `is_match`.
 intrinsic fn aic_regex_is_match_intrinsic(regex: Regex, text: String) -> Result[Bool, RegexError];
 
-/// `aic_regex_find_intrinsic` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `aic_regex_find_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `find`.
 intrinsic fn aic_regex_find_intrinsic(regex: Regex, text: String) -> Result[String, RegexError];
 
-/// `aic_regex_replace_intrinsic` in `std.regex`.
-///
-/// ## Example
-/// ```aic
-/// // Import `std.regex` and call `aic_regex_replace_intrinsic` with module-specific arguments.
-/// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// The runtime part of `replace`.
 intrinsic fn aic_regex_replace_intrinsic(regex: Regex, text: String, replacement: String) -> Result[String, RegexError];
 
-/// `aic_regex_captures_intrinsic` in `std.regex`.
+/// The runtime part of `captures`.
+intrinsic fn aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError];
+
+/// The runtime part of `find_all`.
+intrinsic fn aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError];
+
+/// The flags of `compile`: none.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `aic_regex_captures_intrinsic` with module-specific arguments.
+/// assert(regex.compile_with_flags("tea", regex.no_flags()).is_ok());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
-intrinsic fn aic_regex_captures_intrinsic(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError];
-
-/// The first match after a match that ended at the byte `after`, or the first match of all for
-/// -1. The runtime part of `find_all`.
-intrinsic fn aic_regex_captures_after_intrinsic(regex: Regex, text: String, after: Int) -> Result[Option[RegexMatch], RegexError];
-
-/// No regex flags.
 fn no_flags() -> Int {
     0
 }
 
-/// The pattern matches also with the other case of a letter, for example `é` with `É`.
+/// A letter in the pattern also matches its other case, for example `é` and `É`.
+///
+/// ## Example
+/// ```aic
+/// let Ok(tea) = regex.compile_with_flags("tea", regex.flag_case_insensitive()) else { panic("bad pattern") };
+/// assert(regex.is_match(tea, "TEA").unwrap_or(false));
+/// ```
 fn flag_case_insensitive() -> Int {
     1
 }
 
-/// Multi-line mode: ^ and $ match line boundaries.
+/// `^` and `$` also match at the start and the end of each line, and `.` and `[^a]` do not match
+/// the end of a line.
+///
+/// ## Example
+/// ```aic
+/// let Ok(todo) = regex.compile_with_flags("^todo", regex.flag_multiline()) else { panic("bad pattern") };
+/// assert(regex.is_match(todo, "done\ntodo").unwrap_or(false));
+/// ```
 fn flag_multiline() -> Int {
     2
 }
 
-/// Dot matches newline. Unsupported together with multi-line mode in this runtime.
+/// Says that `.` matches the end of a line too. It does so without this flag, as long as there is
+/// no `flag_multiline`. The two together are `UnsupportedFeature`.
+///
+/// ## Example
+/// ```aic
+/// let flags = regex.flag_multiline() + regex.flag_dot_matches_newline();
+/// assert(regex.compile_with_flags("a.b", flags).is_err());
+/// let Ok(any) = regex.compile_with_flags("a.b", regex.flag_dot_matches_newline()) else { panic("bad pattern") };
+/// assert(regex.is_match(any, "a\nb").unwrap_or(false));
+/// ```
 fn flag_dot_matches_newline() -> Int {
     4
 }
 
-/// `compile` in `std.regex`.
+/// Checks the pattern, for the other functions of this module. `InvalidPattern` when it is wrong,
+/// `InvalidInput` when it has a zero byte, and `TooComplex` when it needs too much memory.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `compile` with module-specific arguments.
+/// assert(regex.compile("[0-9]+").is_ok());
+/// assert(regex.compile("(").is_err());
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn compile(pattern: String) -> Result[Regex, RegexError] {
     compile_with_flags(pattern, no_flags())
 }
 
-/// `compile_with_flags` in `std.regex`.
+/// The same as `compile`, with flags. Add them for more than one: `regex.flag_case_insensitive() +
+/// regex.flag_multiline()`. The same flag twice is another flag.
+///
+/// `UnsupportedFeature` for flags that do not work together, and `InvalidInput` for a number that
+/// is no flag.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `compile_with_flags` with module-specific arguments.
+/// let flags = regex.flag_case_insensitive() + regex.flag_multiline();
+/// let Ok(todo) = regex.compile_with_flags("^todo", flags) else { panic("bad pattern") };
+/// assert(regex.is_match(todo, "done\nTODO").unwrap_or(false));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn compile_with_flags(pattern: String, flags: Int) -> Result[Regex, RegexError] {
     aic_regex_compile_intrinsic(pattern, flags)
 }
 
-/// `is_match` in `std.regex`.
+/// Whether the pattern matches somewhere in the text. For the whole text, begin the pattern with
+/// `^` and end it with `$`. `InvalidInput` for a text with a zero byte.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `is_match` with module-specific arguments.
+/// let Ok(number) = regex.compile("^[0-9]+$") else { panic("bad pattern") };
+/// assert(regex.is_match(number, "42").unwrap_or(false));
+/// assert(!regex.is_match(number, "42 km").unwrap_or(true));
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn is_match(regex: Regex, text: String) -> Result[Bool, RegexError] {
     aic_regex_is_match_intrinsic(regex, text)
 }
 
-/// `find` in `std.regex`.
+/// The text of the first match. `NoMatch` when there is none, and `InvalidInput` for a text with a
+/// zero byte. `captures` also gives its place and its groups.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `find` with module-specific arguments.
+/// let Ok(number) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// assert_eq(regex.find(number, "7 of 42").unwrap_or(""), "7");
+/// match regex.find(number, "none") {
+///     Err(NoMatch) => println_str("no number"),
+///     _ => panic("another result"),
+/// }
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn find(regex: Regex, text: String) -> Result[String, RegexError] {
     aic_regex_find_intrinsic(regex, text)
 }
 
-/// `replace` in `std.regex`.
+/// The text with `replacement` in place of the first match, or the text itself when there is no
+/// match. `replacement` goes in as it is: `$1` or `\\1` have no meaning in it. `InvalidInput` for a
+/// text with a zero byte.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `replace` with module-specific arguments.
+/// let Ok(number) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// assert_eq(regex.replace(number, "7 of 42", "#").unwrap_or(""), "# of 42");
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn replace(regex: Regex, text: String, replacement: String) -> Result[String, RegexError] {
     aic_regex_replace_intrinsic(regex, text, replacement)
 }
 
-/// `captures` in `std.regex`.
+/// The first match with its place and its groups, or `Ok(None)` when there is none. `InvalidInput`
+/// for a text with a zero byte.
 ///
 /// ## Example
 /// ```aic
-/// // Import `std.regex` and call `captures` with module-specific arguments.
+/// import std.vec;
+/// let Ok(pair) = regex.compile("([a-z]+)=([0-9]*)") else { panic("bad pattern") };
+/// let Ok(Some(found)) = regex.captures(pair, "set port=80") else { panic("no match") };
+/// assert_eq(found.full, "port=80");
+/// assert(found.groups == ["port", "80"]);
 /// ```
-///
-/// ## Effects
-/// See the function signature for required effects and capabilities.
-///
-/// ## Errors
-/// Returns module-defined error variants when the operation fails.
 fn captures(regex: Regex, text: String) -> Result[Option[RegexMatch], RegexError] {
     aic_regex_captures_intrinsic(regex, text)
 }
 
-/// All matches in the order of the text. Two matches never have a character in common, and the
-/// vector is empty when there is no match.
+/// All matches, in the order of the text. No two of them have a character in common, and the vector
+/// is empty when there is no match.
 ///
 /// `^` matches only at the start of the text, or of a line with `flag_multiline`, and not after
-/// each match. An empty match counts, except directly after another match: `b*` has the matches
-/// `""`, `"bb"` and `""` in `abba`, and none between `bb` and the last `a`.
+/// each match. An empty match counts, except directly after another match: in `abba`, `b*` has the
+/// matches `""`, `"bb"` and `""`.
+///
+/// `InvalidInput` for a text with a zero byte.
 ///
 /// ## Example
 /// ```aic
-/// import std.regex;
 /// import std.vec;
-///
-/// let Ok(digits) = regex.compile("[0-9]+") else { return };
-/// let Ok(found) = regex.find_all(digits, "7 é 42") else { return };
-/// assert_eq(vec.vec_len(found), 2);
+/// let Ok(digits) = regex.compile("[0-9]+") else { panic("bad pattern") };
+/// let Ok(found) = regex.find_all(digits, "7 é 42") else { panic("no search") };
+/// assert_eq(found.len, 2);
 /// assert_eq(found[1].full, "42");
 /// assert_eq(found[1].start, 5);
 /// ```
-///
-/// ## Errors
-/// `InvalidInput` for a text with a zero byte, and the errors of `compile`.
 fn find_all(regex: Regex, text: String) -> Result[Vec[RegexMatch], RegexError] {
     let mut found: Vec[RegexMatch] = vec.new_vec();
     let mut after = -1;
