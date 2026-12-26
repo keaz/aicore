@@ -460,6 +460,7 @@ memory-speed:
 
 agent-tasks-check:
 	python3 scripts/ci/agent-tasks.py self-test
+	python3 scripts/ci/test_agent_tasks.py
 
 integration-harness-offline:
 	python3 scripts/ci/integration-harness.py --mode offline
