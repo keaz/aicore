@@ -1585,7 +1585,7 @@ fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects 
     aic_net_tcp_send_intrinsic(stream.handle, payload.data)
 }
 
-/// `tcp_send_timeout` in `std.net`.
+/// Sends all bytes of `payload`, for at most `timeout_ms`, also when the peer does not read.
 ///
 /// ## Example
 /// ```aic
@@ -1596,7 +1596,8 @@ fn tcp_send(stream: TcpStream, payload: Bytes) -> Result[Int, NetError] effects 
 /// See the function signature for required effects and capabilities.
 ///
 /// ## Errors
-/// Returns module-defined error variants when the operation fails.
+/// `Timeout` when the time is over. Then the peer can have a part of the bytes, and nobody
+/// knows how many, so close the stream.
 fn tcp_send_timeout(stream: TcpStream, payload: Bytes, timeout_ms: Int) -> Result[Int, NetError] effects { net } {
     aic_net_tcp_send_timeout_intrinsic(stream.handle, payload.data, timeout_ms)
 }

@@ -642,7 +642,7 @@ Notes:
   - Supported and CI-smoke-backed: TCP loopback (`tcp_listen`, `tcp_local_addr`, `tcp_connect`, `tcp_accept`, `tcp_send`, `tcp_recv`, `tcp_close`) and async transport lifecycle (`async_accept_submit`, `async_tcp_recv_submit`, `async_wait_*`, `async_cancel_*`, `async_shutdown`) on the shared Windows backend.
   - Partial on Windows: UDP/DNS/socket tuning/shutdown/peer-address helpers are implemented in the shared runtime backend, but are not yet covered by Windows CI smoke; service libraries targeting Windows should keep typed fallbacks around those paths until broader validation lands.
   - Unsupported socket-option/platform paths return `NetError::Io` deterministically; invalid-handle/type misuse remains `NetError::InvalidInput`.
-- `tcp_send_timeout` and `tcp_stream_send_timeout` have one time limit for the whole text. After a `Timeout`, a part of the text can be sent already. `tcp_send` has no limit and waits until all is sent.
+- `tcp_send_timeout` and `tcp_stream_send_timeout` have one time limit for the whole text, also when the peer does not read, or reads slowly. After a `Timeout`, a part of the text can be sent already, so close the stream. `tcp_send` has no limit and waits until all is sent.
 - A receive with a limit of 0 bytes returns no bytes at once, and says nothing about the connection.
 - `net_format_host_port` writes an IPv6 address with brackets, `[::1]:80`. `net_parse_host_port` and the `*_endpoint` functions return its host without them.
 - `tcp_stream_recv_exact*` keeps reading until `expected_bytes` is satisfied or the deadline expires.

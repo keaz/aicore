@@ -5067,6 +5067,100 @@ fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, 
     );
 }
 
+/// A peer that does not read cannot hold the sender longer than the time limit, and the
+/// bytes of a send that waits several times for the peer arrive in order.
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn exec_net_tcp_send_timeout_counts_for_small_texts_and_slow_readers() {
+    let src = r#"
+import std.bytes;
+import std.concurrent;
+import std.io;
+import std.net;
+import std.result;
+import std.string;
+import std.time;
+import std.vec;
+
+fn send_until_timeout(stream: TcpStream, size: Int, limit_ms: Int) -> Bool effects { net, time } capabilities { time } {
+    let payload = bytes.from_string(string.repeat("a", size));
+    let start = time.monotonic_ms();
+    // The system takes a few megabytes at most before the peer has to read.
+    for _ in 0..40000 {
+        match tcp_send_timeout(stream, payload, limit_ms) {
+            Ok(_) => (),
+            Err(Timeout) => { return time.monotonic_ms() - start < 15000; },
+            Err(_) => { return false; },
+        };
+    };
+    false
+}
+
+fn read_slowly(address: String) -> Int effects { net, time } capabilities { net, time } {
+    let Ok(stream) = tcp_connect(address, 1000) else { return -1; };
+    let digits = string.repeat("0123456789", 6555);
+    let mut size = 0;
+    let mut reads = 0;
+    while let Ok(part) = tcp_recv(stream, 65536, 5000) {
+        let next = size % 10;
+        if part.data != bytes.byte_substring(digits, next, next + bytes.byte_len(part)) {
+            return -2;
+        };
+        size = size + bytes.byte_len(part);
+        reads = reads + 1;
+        if reads < 20 {
+            time.sleep_ms(10);
+        };
+    };
+    size
+}
+
+fn read_in_steps(address: String) -> Int effects { net, time } capabilities { net, time } {
+    let Ok(stream) = tcp_connect(address, 1000) else { return -1; };
+    let mut size = 0;
+    while let Ok(part) = tcp_recv(stream, 200000, 5000) {
+        size = size + bytes.byte_len(part);
+        time.sleep_ms(10);
+    };
+    size
+}
+
+fn main() -> Int effects { io, net, time, concurrency } capabilities { io, net, time, concurrency } {
+    let Ok(listener) = tcp_listen("127.0.0.1:0") else { return 1; };
+    let Ok(address) = tcp_local_addr(listener) else { return 1; };
+    for size in [100, 1024, 1025, 30000000] {
+        let Ok(_silent) = tcp_connect(address, 1000) else { return 1; };
+        let Ok(stream) = tcp_accept(listener, 1000) else { return 1; };
+        println_str(f"{size}: {send_until_timeout(stream, size, 300)}");
+    };
+    let Ok(reader) = try_spawn(|| -> Int { read_slowly(address) }) else { return 1; };
+    let Ok(stream) = tcp_accept(listener, 1000) else { return 1; };
+    let sent = tcp_send_timeout(stream, bytes.from_string(string.repeat("0123456789", 500000)), 20000);
+    println_str(f"sent {sent.unwrap_or(-1)}");
+    let _ = tcp_close(stream);
+    println_str(f"read {join_value(reader).unwrap_or(-3)}");
+    // This peer reads all the time, but it needs 2 seconds for the whole text.
+    let Ok(slow) = try_spawn(|| -> Int { read_in_steps(address) }) else { return 1; };
+    let Ok(stream) = tcp_accept(listener, 1000) else { return 1; };
+    let start = time.monotonic_ms();
+    let is_timeout = match tcp_send_timeout(stream, bytes.from_string(string.repeat("a", 40000000)), 500) {
+        Err(Timeout) => true,
+        _ => false,
+    };
+    println_str(f"steady reader: {is_timeout && time.monotonic_ms() - start < 1500}");
+    let _ = tcp_close(stream);
+    let _ = join_value(slow);
+    0
+}
+"#;
+    let (code, stdout, stderr) = compile_and_run(src);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        stdout,
+        "100: true\n1024: true\n1025: true\n30000000: true\nsent 5000000\nread 5000000\nsteady reader: true\n"
+    );
+}
+
 /// The size of a pipe is not known, and the one of a file in `/proc` is 0.
 #[cfg(unix)]
 #[test]
