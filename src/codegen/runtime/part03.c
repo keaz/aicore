@@ -1334,14 +1334,10 @@ typedef struct {
     int64_t cap;
 } AicRtText;
 
-void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
-    AicRtText* text = (AicRtText*)raw;
-    if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
-        return;
-    }
+/* Makes room for `len` more bytes and one, and returns the place for them. */
+static AIC_RT_INLINE char* aic_rt_text_room(AicRtText* text, int64_t len) {
     if (len >= INT64_MAX - text->len) {
         aic_rt_string_runtime_panic("debug", "ALLOC_FAILURE", "output-allocation");
-        return;
     }
     int64_t needed = text->len + len + 1;
     if (needed > text->cap) {
@@ -1357,7 +1353,15 @@ void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
         text->data = data;
         text->cap = cap;
     }
-    memcpy(text->data + text->len, ptr, (size_t)len);
+    return text->data + text->len;
+}
+
+void aic_rt_text_add(void* raw, const char* ptr, int64_t len) {
+    AicRtText* text = (AicRtText*)raw;
+    if (!aic_rt_string_slice_valid(ptr, len) || len == 0) {
+        return;
+    }
+    memcpy(aic_rt_text_room(text, len), ptr, (size_t)len);
     text->len += len;
 }
 

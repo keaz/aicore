@@ -6,7 +6,7 @@ text_of (aic_text_of)
   10:5 source
     release?, free?
   10:17 source
-    allocate, copy?, release?, free
+    allocate?, copy?, release?, free?
     2 times release?, free?
   11:5 source
     allocate?, copy?, free?

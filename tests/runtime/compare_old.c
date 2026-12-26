@@ -83,10 +83,12 @@ static TestText test_random_text(TestKind kind, size_t len) {
 
 #include "old_texts.c"
 #include "old_numbers.c"
+#include "old_json.c"
 
 int main(void) {
     test_texts();
     test_numbers();
+    test_json_texts();
     printf("the same\n");
     return 0;
 }

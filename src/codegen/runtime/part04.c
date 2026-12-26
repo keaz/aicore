@@ -6948,8 +6948,8 @@ typedef struct {
     int value_owned;
 } AicJsonObjectEntry;
 
-static int aic_rt_json_is_space(char ch) {
-    return ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t';
+static AIC_RT_INLINE int aic_rt_json_is_space(char ch) {
+    return (unsigned char)ch <= ' ' && (ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t');
 }
 
 static void aic_rt_json_skip_ws(const char* text, size_t len, size_t* pos) {

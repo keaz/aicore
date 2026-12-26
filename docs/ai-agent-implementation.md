@@ -1311,7 +1311,7 @@ Pick one of two protocols for a new table:
 | Variables | Why they are safe |
 |---|---|
 | `aic_rt_maps`, `aic_rt_buffers`, `aic_rt_fs_files`, `aic_rt_procs`, `aic_rt_conc_tasks`, `_channels`, `_mutexes`, `_rwlocks`, `_payloads`, `_arcs`, `_atomic_ints`, `_atomic_bools`, `aic_rt_conc_tls`, `aic_rt_net_sockets`, `aic_rt_net_async_ops`, `aic_rt_tls_streams`, `aic_rt_tls_async_ops` | Slot tables, atomics only. The slots follow a protocol above; the value of an atomic is atomic, and those of a thread-local belong to one thread each. |
-| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_vec_changes`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*` | One for each thread (`_Thread_local`). |
+| `aic_rt_map_kept`, `aic_rt_buffer_kept`, `aic_rt_releases`, `aic_rt_vec_changes`, `aic_rt_walks`, `aic_rt_equals`, `aic_rt_exposed_maps`, `aic_rt_json_last_error_*`, `aic_rt_json_calls` | One for each thread (`_Thread_local`). |
 | `aic_rt_argc`, `aic_rt_argv` | Written once by `main`, before any thread starts. |
 | `aic_rt_signal_mask*`, `aic_rt_signal_registered` | Lock `aic_rt_signal_lock`. The only signal handler of the runtime does nothing: a program reads signals with `sigwait`. |
 | The environment of the process (`getenv`, `setenv`, `environ`) | Lock `aic_rt_env_lock`. Use `aic_rt_env_read` or `aic_rt_env_copy`, not `getenv`. The lock is held for each `fork`. |
@@ -1320,6 +1320,7 @@ Pick one of two protocols for a new table:
 | `aic_rt_shared_owners`, `last_number` in `aic_rt_drop_flag_share` | Lock `aic_rt_shared_owner_lock`. `aic_rt_shared_owner_count` is atomic. |
 | `aic_rt_mock_*` | Lock `aic_rt_mock_lock`. |
 | `aic_rt_rand_state`, `aic_rt_tls_warned_insecure`, `aic_rt_fs_async_shutdown_requested` | Atomic. |
+| `aic_rt_json_has_limits` | Atomic. It is 1 after the limits for JSON have their values. |
 | `aic_rt_fs_file_table_limit`, `aic_rt_proc_table_limit`, `aic_rt_conc_*_limit`, `aic_rt_fs_async_op_limit`, `aic_rt_net_table_limit`, `aic_rt_net_async_*_limit`, `aic_rt_tls_*_limit`, `aic_rt_json_*_limit`, `aic_rt_tls_init_ok`, `aic_rt_net_winsock_ready` | Once. |
 | `aic_rt_conc_scopes` | A slot table of ids. The list of tasks, `closed` and `error` of a scope have the lock of the scope; `cancelled` is atomic. |
 | `aic_rt_conc_task_count`, `aic_rt_conc_thread_count`, `aic_rt_fs_async_count` | Atomic. |

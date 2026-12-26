@@ -224,9 +224,9 @@ fn no_allocation_of_an_example_fails_silently() {
     for name in [
         "core/try_reserve.aic",
         "data/config_json.aic",
+        "data/json_derive.aic",
         "data/map_headers.aic",
         "data/regex_capture_groups.aic",
-        "data/serde_models.aic",
         "io/atomic_counter_vs_mutex.aic",
         "io/structured_concurrency.aic",
     ] {
