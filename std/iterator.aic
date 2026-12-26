@@ -714,14 +714,15 @@ impl[T] Iterable[Vec[T]] {
 
 impl[K, V] Iterable[Map[K, V]] {
     type Item = MapEntry[K, V];
-    type State = Map[K, V];
+    type State = Vec[MapEntry[K, V]];
 
-    /// An iterator over the items.
-    fn iter(self: Map[K, V]) -> LazyIter[MapEntry[K, V], Map[K, V]] {
+    /// An iterator over the entries, in the order of `map.keys`.
+    fn iter(self: Map[K, V]) -> LazyIter[MapEntry[K, V], Vec[MapEntry[K, V]]] {
+        // The list is made once. `map_next` makes it for each entry.
         LazyIter {
-            state: self,
-            next_fn: |values: Map[K, V]| -> IterStep[MapEntry[K, V], Map[K, V]] {
-                map_next(values)
+            state: aic_map_entries_intrinsic(self),
+            next_fn: |entries: Vec[MapEntry[K, V]]| -> IterStep[MapEntry[K, V], Vec[MapEntry[K, V]]] {
+                vec_next(entries)
             },
         }
     }
@@ -729,14 +730,15 @@ impl[K, V] Iterable[Map[K, V]] {
 
 impl[T] Iterable[Set[T]] {
     type Item = T;
-    type State = Set[T];
+    type State = Vec[T];
 
-    /// An iterator over the items.
-    fn iter(self: Set[T]) -> LazyIter[T, Set[T]] {
+    /// An iterator over the items, in the order of `set.to_vec`.
+    fn iter(self: Set[T]) -> LazyIter[T, Vec[T]] {
+        // The list is made once. `set_next` makes it for each item.
         LazyIter {
-            state: self,
-            next_fn: |values: Set[T]| -> IterStep[T, Set[T]] {
-                set_next(values)
+            state: aic_map_keys_intrinsic(self.items),
+            next_fn: |items: Vec[T]| -> IterStep[T, Vec[T]] {
+                vec_next(items)
             },
         }
     }

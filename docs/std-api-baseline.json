@@ -4371,17 +4371,17 @@
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Map[K, V]] { type Item = MapEntry[K, V]; type State = Map[K, V]; };",
+      "signature": "Iterable[Map[K, V]] { type Item = MapEntry[K, V]; type State = Vec[MapEntry[K, V]]; };",
       "modes": {
-        "iter.self": "takes_if_result_kept"
+        "iter.self": "borrows"
       }
     },
     {
       "module": "std.iterator",
       "kind": "impl",
-      "signature": "Iterable[Set[T]] { type Item = T; type State = Set[T]; };",
+      "signature": "Iterable[Set[T]] { type Item = T; type State = Vec[T]; };",
       "modes": {
-        "iter.self": "takes_if_result_kept"
+        "iter.self": "borrows"
       }
     },
     {

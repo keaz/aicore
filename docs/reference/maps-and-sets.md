@@ -88,7 +88,7 @@ A generic function can use its type parameter as a key without a bound. Each cal
 
 ## Order
 
-`map.keys`, `map.values`, `map.entries`, `set.to_vec` and `debug()` use one order:
+`map.keys`, `map.values`, `map.entries`, `set.to_vec`, a `for` loop and `debug()` use one order:
 
 | Key type | Order |
 |---|---|
@@ -115,6 +115,8 @@ A generic function can use its type parameter as a key without a bound. Each cal
 | `close_map(m)` | Ends the map before its owner does | O(n) |
 
 `insert`, `remove` and `clear` change the map and return it: `m = map.insert(m, k, v);`. A function that does this with a map of its caller takes a `RefMut[Map[K, V]]` or returns the map, otherwise it is [`E1378`](./memory.md#changes-of-a-map-or-set-of-the-caller).
+
+`for entry in m { .. }` goes through `entries(m)`, and `for item in s { .. }` through `set.to_vec(s)`. The list is made once, before the first turn, so the body can change the map or set: `m = map.remove(m, entry.key);`. The loop does not see the change.
 
 A program that has no memory for a new entry [ends with a message](./memory.md#running-out-of-memory).
 

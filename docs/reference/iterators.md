@@ -25,6 +25,8 @@ Both traits have one type parameter and [associated types](./generics.md#associa
 Built-in implementations:
 
 - `Iterable` and `Iterator` for `Vec[T]`, `Set[T]` and `Deque[T]` (items `T`) and for `Map[K, V]` (items `MapEntry[K, V]`, with fields `key` and `value`)
+  - `iter()` of a `Map` or `Set` makes a list of the entries first, in the order of `map.entries` and `set.to_vec`. So a `for` loop does not use the map up, and its body can change the map: the loop goes on through the list. The state of the iterator is a `Vec`.
+  - `next` of a `Map` or `Set` makes this list in each call. A function with the bound `Iterator` that gets a large map is therefore slow: give it `m.iter()`, or use the bound `Iterable`.
 - `Iterator` for `LazyIter[T, S]`
 - `Iterator` for `Range[Int]`, in `std.range`. A `for` loop also iterates a `Range` of any other integer type or of `Char` (see below); the compiler steps those ranges itself, since std declares no `next` for them.
 

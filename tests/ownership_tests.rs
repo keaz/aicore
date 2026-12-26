@@ -220,8 +220,13 @@ fn a_handle_moves_once_on_every_path() {
             &["E1277 use of moved value 'f' [f: value moved here, into 'await']"],
         ),
         (
-            "for loop uses the map up",
+            "for loop only reads the map",
             "fn main() -> Int { let a = open(); let mut n = 0; for e in a { n += e.value; }; n + size_of(a) }",
+            &[],
+        ),
+        (
+            "for loop uses the vector of maps up",
+            "fn main() -> Int { let a = [open()]; let mut n = 0; for m in a { n += size_of(m); }; n + a.len() }",
             &["E1277 use of moved value 'a' [a: value moved here, into the `for` loop]"],
         ),
     ]);

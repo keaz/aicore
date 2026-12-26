@@ -191,7 +191,7 @@ fn main() -> Int {
 
 Do not wrap the value in a closure to get around the error: the closure keeps the value too, and taking it out is `E1327`.
 
-A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `maps` is gone. Use an index to keep it: `for i in 0..vec.vec_len(maps) { total = total + map.size(maps[i]); }`.
+A `for` loop takes a vector of unique values: after `for m in maps { .. }`, `maps` is gone. Use an index to keep it: `for i in 0..vec.vec_len(maps) { total = total + map.size(maps[i]); }`. A loop over a `Map` or `Set` only reads it: the map is still there after `for entry in m { .. }`.
 
 An element of a `Vec` also belongs to the `Vec`: `let m = maps[0];` only borrows it, and `map.close_map(m)` is then `E1327`. Take it out with a call that returns the element and the rest:
 

@@ -193,6 +193,48 @@ fn main() -> Int effects { io, env } capabilities { io, env } {
 }
 
 #[test]
+fn a_loop_over_a_map_can_change_the_map() {
+    let source = r#"
+fn renew(ages: RefMut[Map[String, Int]]) -> () effects { io } capabilities { io } {
+    for entry in *ages {
+        println_str(f"{entry.key} {entry.value} of {map.size(*ages)}");
+        *ages = map.insert(*ages, f"new {entry.key}", 0);
+        *ages = map.remove(*ages, "cy");
+    }
+}
+fn main() -> Int effects { io } capabilities { io } {
+    let mut ages: Map[String, Int] = map.new_map();
+    for name in ["cy", "al", "bo"] { ages = map.insert(ages, name, name.len()); }
+    let before = ages.iter();
+    renew(&mut ages);
+    println_int(map.size(ages));
+    println_int(before.collect().len);
+    let mut ids: Set[Int] = set.new_set();
+    for id in [3, 1, 2] { ids = set.add(ids, id); }
+    for id in ids {
+        println_int(id);
+        ids = set.discard(ids, 3);
+        ids = set.add(ids, id + 10);
+        if id == 2 { break; }
+    }
+    println_int(set.set_size(ids));
+    0
+}
+"#;
+    let expected = [
+        "al 2 of 3",
+        "bo 2 of 3",
+        "cy 2 of 4",
+        "5",
+        "3",
+        "1",
+        "2",
+        "4",
+    ];
+    assert_lines(&format!("{IMPORTS}{source}"), &expected);
+}
+
+#[test]
 fn a_generic_loop_ends_each_owner_once() {
     let source = r#"
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }

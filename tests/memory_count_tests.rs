@@ -331,6 +331,48 @@ fn threads_count_together_and_atomic_operations_apart() {
     assert!(sent.is_balanced());
 }
 
+/// The loop makes the list of the entries once. With a list for each entry, the time grew
+/// with the square of the size.
+#[test]
+fn a_loop_over_a_map_or_a_set_makes_one_list() {
+    let blocks = |size: usize, loops: &str| {
+        let body = format!(
+            "import std.deque;
+            import std.iterator;
+            import std.set;
+            fn main() -> Int {{
+                let mut ages: Map[Int, Int] = map.new_map();
+                let mut ids: Set[Int] = set.new_set();
+                let mut queue: Deque[Int] = deque.new_deque();
+                for n in 0..{size} {{
+                    ages = map.insert(ages, n, 1);
+                    ids = set.add(ids, n);
+                    queue = deque.push_back(queue, n);
+                }}
+                let mut turns = 0;
+                {loops}
+                if turns % {size} == 0 {{ 0 }} else {{ 1 }}
+            }}"
+        );
+        let counted = count_with(&body, &[], &[]);
+        let status = counted.output.status.code();
+        assert_eq!(status, Some(0), "{}", counted.stderr());
+        assert!(counted.is_balanced());
+        counted.number("allocate.count")
+    };
+    for loops in [
+        "for entry in ages { turns += entry.value; }",
+        "for id in ids { turns += 1; }",
+        "for item in queue { turns += 1; }",
+        "turns = ages.iter().skip(0).collect().len();",
+        "turns = ids.iter().skip(0).collect().len();",
+    ] {
+        let [small, large] = [10, 1000].map(|size| blocks(size, loops) - blocks(size, ""));
+        assert_eq!(small, large, "{loops}");
+        assert!(small <= 3, "{loops}: {small}");
+    }
+}
+
 #[test]
 fn a_handle_counts_each_of_its_owners_once() {
     let counted = count_with(
