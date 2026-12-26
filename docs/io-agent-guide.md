@@ -20,7 +20,7 @@ Declare effects before writing body logic.
 - `std.io` => `effects { io }`
 - `std.fs` => `effects { fs }`
 - `std.env` => `effects { env }` (and `fs` for cwd/home/temp_dir)
-- `std.proc` => `effects { proc, env }` for `run/spawn/pipe/...`
+- `std.proc` => `effects { proc, env }` for `run_program/spawn_program/pipe_programs/run/...`. Use the first three: no shell reads their arguments
 - `std.net` => `effects { net }`
 - `std.tls` => `effects { net }`
 - `std.time` => `effects { time }`

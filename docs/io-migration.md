@@ -74,6 +74,7 @@ Migration action:
 
 Current additions include:
 
+- `run_program(program, args)`, `pipe_programs(stages)` and `spawn_program(program, args)`, which use no shell, and the same with `RunOptions` (`run_program_with`, `pipe_programs_with`, `spawn_program_with`)
 - `run_with(command, RunOptions)`
 - `run_timeout(command, timeout_ms)`
 - `pipe_chain(stages)`
@@ -81,8 +82,9 @@ Current additions include:
 
 Migration action:
 
-- migrate one-off shell wrappers to `run`/`pipe`.
-- migrate workflow runners to `run_with` and typed `ProcOutput` handling.
+- migrate `run("tool " + text)` and `spawn("tool " + text)` to `run_program("tool", [text])` and `spawn_program("tool", [text])`. The shell can read `text` as a command.
+- migrate workflow runners to `run_program_with` and typed `ProcResult` handling.
+- keep `run`, `pipe` and `run_with` for a command that is a constant and needs the shell.
 
 ### 5. `std.time`: parse/format DateTime
 

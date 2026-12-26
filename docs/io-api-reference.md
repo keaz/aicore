@@ -309,6 +309,14 @@ struct RunOptions {
     timeout_ms: Int,
 }
 
+fn run_program(program: String, args: Vec[String]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn run_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe_programs(stages: Vec[Vec[String]]) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn pipe_programs_with(stages: Vec[Vec[String]], options: RunOptions) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { env, proc }
+fn spawn_program(program: String, args: Vec[String]) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }
+fn spawn_program_with(program: String, args: Vec[String], options: RunOptions) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }
+
+// These give their text to the shell.
 fn spawn(command: String) -> Result[ProcHandle, ProcError] effects { proc, env } capabilities { env, proc }
 fn wait(handle: ProcHandle) -> Result[ProcExitStatus, ProcError] effects { proc }
 fn kill(handle: ProcHandle) -> Result[Bool, ProcError] effects { proc }
@@ -323,12 +331,14 @@ fn pipe_chain(stages: Vec[String]) -> Result[ProcResult, ProcError] effects { pr
 
 Notes:
 
-- `run`/`pipe` success is about launch/execution plumbing; check `ProcResult.status` for command exit status.
+- Use the functions with `program` in their name. They take a list of arguments, and no shell reads it. The others give a text to the shell, so text from outside in it can start other commands. See [Programs and the Shell](io-process-env-path.md#programs-and-the-shell).
+- `Ok` says that the program ran. Its `status` says whether it did its work.
 - Public wrappers validate runtime `Int` values at boundary conversion points (`UInt32` process numbers and `Int32` exit status).
 - `spawn` returns the owner of the process. `wait` and `kill` take it over. When it goes away without them, the process runs on.
 - The number of running processes has no fixed limit of the runtime.
 - Windows caveats:
-  - Process APIs are available on Windows, but `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can still surface `ProcError::Io` for backend/runtime failures.
+  - The functions with a list of arguments do not work on Windows yet: `ProcError::Io`.
+  - The functions with the shell are available on Windows, but `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can still surface `ProcError::Io` for backend/runtime failures.
   - `wait`, `kill`, and `is_running` can surface `ProcError::UnknownProcess` when the handle is not valid on the current host.
   - `run_with` environment overrides currently reject entries containing `"` or line breaks with `ProcError::InvalidInput`.
   - Command behavior follows `cmd.exe /C` semantics for shell syntax and exit-status propagation.

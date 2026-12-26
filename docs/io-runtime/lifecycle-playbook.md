@@ -43,9 +43,10 @@ This document provides agent-focused lifecycle rules, capability boundaries, and
 
 ```aic
 import std.proc;
+import std.vec;
 
 fn run_or_fallback() -> ProcResult effects { proc, env } capabilities { proc, env } {
-    match run("cmd") {
+    match run_program("cmd", []) {
         Ok(out) => out,
         Err(_) => ProcResult { status: 1, stdout: "", stderr: "" },
     }

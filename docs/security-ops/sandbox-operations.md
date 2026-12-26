@@ -34,7 +34,7 @@ Disallowed operations emit machine-readable JSON on stderr:
 The runtime reads the policy from the variables `AIC_SANDBOX_*` one time, before `main` starts. When the policy denies something, nobody inside the program can change these variables:
 
 - `env.set` and `env.remove` return `PermissionDenied` for each name that begins with `AIC_SANDBOX_`.
-- `proc.run_with` returns `PermissionDenied` when `RunOptions.env` has such a name. So an AICore program that this program starts has the same limits.
+- Each function of `std.proc` that takes `RunOptions`, such as `run_with` and `run_program_with`, returns `PermissionDenied` when `env` has such a name. So an AICore program that this program starts has the same limits.
 
 The same is true for `AIC_TEST_NO_REAL_IO` in `aic test`. To let tests use real files, sockets and processes, set the variable outside: `AIC_TEST_NO_REAL_IO=0 aic test`.
 
@@ -43,7 +43,7 @@ The same is true for `AIC_TEST_NO_REAL_IO` in `aic test`. To let tests use real 
 The runtime of AICore makes these checks inside the program. The operating system does not know the permissions. It enforces only `limits`, and only on Linux.
 
 - **C functions.** `unsafe { unlink(path) }` with an `extern "C"` function deletes a file also when `fs` is `false`. Look for `extern "C"` before you run code that you do not trust.
-- **Other programs.** With `proc`, the program can start a shell, and a command such as `rm` or `curl` knows no policy. Set `proc` to `false` for code that you do not trust.
+- **Other programs.** With `proc`, the program can start a shell or a program such as `rm` or `curl`, and they know no policy. Set `proc` to `false` for code that you do not trust.
 
 For hostile code, use a container or a virtual machine too.
 

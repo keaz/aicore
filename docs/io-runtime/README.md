@@ -11,7 +11,7 @@ Use this when building CLI tools, network services, scheduled jobs, and concurre
 | `std.fs` | `fs` | text/byte read-write, file handles, directories, symlinks, readonly flags, metadata, temp paths, one directory as a value (`Dir`) | `FsError` |
 | `std.env` | `env` (+`fs` for cwd/home/temp_dir) | env get/set/remove, args snapshot, host metadata, working directory | `EnvError` |
 | `std.path` | none | path join/base/dir/ext/absolute checks | pure return values |
-| `std.proc` | `proc`, `env` | spawn/wait/kill/is_running/current_pid, run/run_with/run_timeout, pipe/pipe_chain | `ProcError` + exit status |
+| `std.proc` | `proc`, `env` | spawn/wait/kill/is_running/current_pid, run_program/pipe_programs/spawn_program (no shell), run/run_with/run_timeout, pipe/pipe_chain | `ProcError` + exit status |
 | `std.net` | `net` | TCP/UDP sockets, DNS lookup/reverse | `NetError` |
 | `std.time` | `time` | wall/monotonic clocks, sleep/deadline helpers | deterministic primitives |
 | `std.signal` | `proc` | register SIGINT/SIGTERM/SIGHUP handlers, block for shutdown signal | `SignalError` |
@@ -104,7 +104,7 @@ fn main() -> Int effects { io, net } capabilities { io, net } {
 - RAII scope-exit and early-return cleanup: `examples/io/raii_file_cleanup.aic`
 - `Drop` trait destructor dispatch on scope-exit and `?`: `examples/io/drop_trait_cleanup.aic`
 - CLI file pipeline: `examples/io/cli_file_pipeline.aic`
-- Subprocess orchestration: `examples/io/process_pipeline.aic`
+- Subprocess orchestration: `examples/io/run_program.aic`, `examples/io/subprocess_pipeline.aic`, `examples/io/process_pipeline.aic` (with the shell)
 - Networking TCP loopback: `examples/io/tcp_echo.aic`
 - Async worker-pool loopback: `examples/io/async_net_worker_pool.aic`
 - Async submit+await bridge (reactor polling): `examples/io/async_await_submit_bridge.aic`

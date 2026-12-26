@@ -100,20 +100,20 @@ Reference: `examples/io/env_config.aic`.
 
 ## 5. Subprocess Pipelines
 
-Use `run`/`pipe` for short commands, and `run_with` when cwd/env/stdin must be controlled.
+Use `run_program` for one program, `pipe_programs` for several, and the forms with `_with` for a folder, variables, an input or a time limit. No shell reads the arguments, so `file` can be any text.
 
 ```aic
 import std.proc;
 import std.vec;
 
-fn pipeline_demo() -> Result[ProcResult, ProcError] effects { proc, env } capabilities { proc, env } {
-    let mut stages: Vec[String] = vec.vec_of("printf 'hello'");
-    stages = vec.push(stages, "cat");
-    pipe_chain(stages)
+fn largest_lines(file: String) -> Result[ProcResult, ProcError] effects { proc, env } capabilities { proc, env } {
+    pipe_programs([["sort", "-rn", "--", file], ["head", "-n", "3"]])
 }
 ```
 
-Reference: `examples/io/subprocess_pipeline.aic`.
+`run`, `run_with` and `pipe_chain` give a text to the shell. Never put text from outside into it. See [Programs and the Shell](io-process-env-path.md#programs-and-the-shell).
+
+Reference: `examples/io/run_program.aic`, `examples/io/subprocess_pipeline.aic`.
 
 ## 6. Retry + Timeout
 
@@ -195,7 +195,7 @@ fn connect_or_skip(addr: String) -> Int effects { net } capabilities { net } {
 Current runtime caveats to account for:
 
 - Windows `std.net`: TCP loopback plus async accept/recv wait/cancel/shutdown client-transport paths are smoke-backed; UDP/DNS/socket-tuning share the backend but are not yet Windows-smoke-backed, and unsupported socket-option paths can surface `NetError::Io`.
-- Windows `std.proc`: `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can surface `ProcError::Io`; `wait`, `kill`, and `is_running` can surface `ProcError::UnknownProcess`.
+- Windows `std.proc`: the functions with a list of arguments are `ProcError::Io`; `spawn`, `run`, `run_with`, `run_timeout`, `pipe`, and `pipe_chain` can surface `ProcError::Io`; `wait`, `kill`, and `is_running` can surface `ProcError::UnknownProcess`.
 - Windows `std.signal`: unsupported and returns `SignalError::UnsupportedPlatform`.
 
 ## 10. A Server That Goes On After a Panic

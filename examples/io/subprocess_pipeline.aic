@@ -5,58 +5,56 @@ import std.proc;
 import std.string;
 import std.vec;
 
-fn fallback_output() -> ProcResult {
-    ProcResult {
-        status: proc_nonnegative_int_to_i32(99),
-        stdout: "",
-        stderr: "",
+fn output_of(result: Result[ProcResult, ProcError]) -> ProcResult {
+    match result {
+        Ok(value) => value,
+        Err(_) => ProcResult {
+            status: proc_nonnegative_int_to_i32(99),
+            stdout: "",
+            stderr: "",
+        },
     }
 }
 
-fn main() -> Int effects { io, proc, env } capabilities { io, proc, env  } {
-    let run_out = match run("printf 'hello'") {
-        Ok(value) => value,
-        Err(_) => fallback_output(),
-    };
-
-    let pipe_out = match pipe("printf 'alpha'", "cat") {
-        Ok(value) => value,
-        Err(_) => fallback_output(),
-    };
+fn main() -> Int effects { env, io, proc } capabilities { env, io, proc } {
+    let run_out = output_of(run_program("printf", ["hello"]));
+    let pipe_out = output_of(pipe_programs([["printf", "alpha"], ["cat"]]));
 
     let opts = RunOptions {
         stdin: "stdin-data",
         cwd: ".",
-        env: vec.vec_of("AIC_PIPE_TOKEN=ok"),
+        env: ["AIC_PIPE_TOKEN=ok"],
         timeout_ms: 0,
     };
+    // Only the shell knows variables and several commands in one text.
+    let with_out = output_of(run_with("printf \"$AIC_PIPE_TOKEN\"; printf ':'; cat", opts));
 
-    let with_out = match run_with(
-        "printf \"$AIC_PIPE_TOKEN\"; printf ':'; cat",
-        opts
-    ) {
-        Ok(value) => value,
-        Err(_) => fallback_output(),
+    let limit = RunOptions {stdin: "", cwd: "", env: [], timeout_ms: 50};
+    let timeout_out = output_of(run_program_with("sleep", ["2"], limit));
+
+    let chain_out = output_of(pipe_programs([["printf", "one"], ["cat"], ["tr", "a-z", "A-Z"]]));
+
+    let ok = if run_out.status == 0 && run_out.stdout == "hello" {
+        1
+    } else {
+        0
+    } + if pipe_out.status == 0 && pipe_out.stdout == "alpha" {
+        1
+    } else {
+        0
+    } + if with_out.status == 0 && with_out.stdout == "ok:stdin-data" {
+        1
+    } else {
+        0
+    } + if timeout_out.status == 124 {
+        1
+    } else {
+        0
+    } + if chain_out.status == 0 && chain_out.stdout == "ONE" {
+        1
+    } else {
+        0
     };
-
-    let timeout_out = match run_timeout("sleep 2", 50) {
-        Ok(value) => value,
-        Err(_) => fallback_output(),
-    };
-
-    let mut stages: Vec[String] = vec.vec_of("printf 'one'");
-    stages = vec.push(stages, "cat");
-    let chain_out = match pipe_chain(stages) {
-        Ok(value) => value,
-        Err(_) => fallback_output(),
-    };
-
-    let ok =
-        (if run_out.status == 0 && len(run_out.stdout) > 0 { 1 } else { 0 }) +
-        (if pipe_out.status == 0 && len(pipe_out.stdout) > 0 { 1 } else { 0 }) +
-        (if with_out.status == 0 && string.contains(with_out.stdout, "ok:stdin-data") { 1 } else { 0 }) +
-        (if timeout_out.status == 124 { 1 } else { 0 }) +
-        (if chain_out.status == 0 && string.contains(chain_out.stdout, "one") { 1 } else { 0 });
 
     if ok == 5 {
         print_int(42);

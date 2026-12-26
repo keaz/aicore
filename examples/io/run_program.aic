@@ -1,0 +1,60 @@
+module example.io.run_program;
+
+// Programs get a list of arguments here, and no shell reads it. So a text from
+// outside, such as a file name, is always one argument.
+
+import std.io;
+import std.proc;
+import std.string;
+import std.vec;
+
+fn reason(err: ProcError) -> String {
+    match err {
+        NotFound => "no such program or folder",
+        PermissionDenied => "no right to run it",
+        InvalidInput => "a text that no program can get",
+        Io => "the system does not start it",
+        UnknownProcess => "no such process",
+    }
+}
+
+fn show(what: String, result: Result[ProcResult, ProcError]) -> ()
+    effects { io }
+    capabilities { io }
+{
+    match result {
+        Ok(out) => println_str(f"{what}: {string.trim(out.stdout)} (status {out.status})"),
+        Err(err) => println_str(f"{what}: {reason(err)}"),
+    }
+}
+
+fn main() -> Int effects { env, io, proc } capabilities { env, io, proc } {
+    show("missing", run_program("no-such-program", ["a"]));
+    show("folder", run_program("/", []));
+
+    // The folder, the variables, the input and the time limit are in the options.
+    let options = RunOptions {
+        stdin: "pear\napple\n",
+        cwd: "/",
+        env: ["LC_ALL=C"],
+        timeout_ms: 60000,
+    };
+    show("sorted", run_program_with("sort", ["-r"], options));
+
+    // Each program reads the output of the one before.
+    show("pipe", pipe_programs([["echo", "one two"], ["tr", " ", "-"]]));
+
+    // In the background: it has the output of this program.
+    match spawn_program("sh", ["-c", "exit 3"]) {
+        Ok(process) => match wait(process) {
+            Ok(status) => println_str(f"background: status {status}"),
+            Err(err) => println_str(f"background: {reason(err)}"),
+        },
+        Err(err) => println_str(f"background: {reason(err)}"),
+    };
+
+    // With `run(f"echo converting {name}")`, the shell would run a second command.
+    let name = "photo.png; echo INJECTED";
+    show("name", run_program("echo", ["converting", name]));
+    0
+}
