@@ -148,20 +148,20 @@ impl FrontendOutput {
         self.lowered_for(ArtifactKind::Exe)
     }
 
-    /// Like `lowered`. C code can call the functions of an object file or a
-    /// library, except those of `std`, and hands its arguments over.
+    /// Like `lowered`. C code can call the `pub` functions of the entry package in
+    /// an object file or a library, and hands its arguments over.
     pub fn lowered_for(&self, artifact: ArtifactKind) -> ir::Program {
         let mut exported = BTreeSet::new();
         if artifact != ArtifactKind::Exe {
-            for (index, item) in self.ir.items.iter().enumerate() {
-                let module = self.item_modules.get(index).and_then(Option::as_ref);
-                let is_std = module.is_some_and(|module| module[0] == "std");
-                match item {
-                    ir::Item::Function(func) if !is_std => {
+            for (index, _) in self.package_items() {
+                match &self.ir.items[index] {
+                    ir::Item::Function(func)
+                        if func.visibility == ast::Visibility::Public
+                            && !func.is_extern
+                            && !func.is_intrinsic
+                            && func.generics.is_empty() =>
+                    {
                         exported.insert(func.symbol);
-                    }
-                    ir::Item::Impl(def) if !is_std => {
-                        exported.extend(def.methods.iter().map(|method| method.symbol));
                     }
                     _ => {}
                 }
@@ -1924,7 +1924,10 @@ pub fn build_with_artifact_options(
         &lowered,
         Some(&front.resolution),
         &path.to_string_lossy(),
-        CodegenOptions { debug_info },
+        CodegenOptions {
+            debug_info,
+            ..CodegenOptions::default()
+        },
     )
     .map_err(|_| anyhow::anyhow!("llvm codegen failed"))?;
 

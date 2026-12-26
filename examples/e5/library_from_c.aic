@@ -1,0 +1,45 @@
+// A library for a C program. C code can call the `pub` functions of the package:
+// `price` is `aic_price` there. The library has no other function that a C program
+// sees, and it has no code for `forgotten`, because nothing calls it.
+//
+//   aic build examples/e5/library_from_c.aic --artifact lib -o libprice.a
+//   clang examples/e5/library_from_c.c libprice.a -pthread -lm -o price
+//   ./price
+//
+// Prints:
+//   price 42
+//   total 126
+import std.vec;
+
+struct Order {
+    pieces: Int,
+    cents: Int,
+}
+
+impl Order {
+    // A method has no name for C code. A `pub` function calls it.
+    pub fn total(self) -> Int {
+        self.pieces * self.cents
+    }
+}
+
+fn with_tax(cents: Int) -> Int {
+    cents + cents / 5
+}
+
+fn forgotten(cents: Int) -> Int {
+    with_tax(cents) * 2
+}
+
+pub fn price(cents: Int) -> Int {
+    with_tax(cents)
+}
+
+pub fn total(pieces: Int, cents: Int) -> Int {
+    let orders = [Order {pieces: pieces, cents: price(cents)}, Order {pieces: 0, cents: 7}];
+    let mut sum = 0;
+    for order in orders {
+        sum = sum + order.total();
+    };
+    sum
+}

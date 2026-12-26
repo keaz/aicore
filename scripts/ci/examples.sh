@@ -58,6 +58,7 @@ check_pass=(
   "examples/e5/generic_pair.aic"
   "examples/e5/string_len.aic"
   "examples/e5/object_link_main.aic"
+  "examples/e5/library_from_c.aic"
   "examples/e5/panic_line_map.aic"
   "examples/e6/std_smoke.aic"
   "examples/e6/std_docs_walkthrough.aic"
@@ -1296,6 +1297,25 @@ check_build_artifact() {
   fi
 }
 
+# A C program `<path>.c` that calls the library `<path>.aic`.
+expect_c_program() {
+  in_parallel check_c_program "$@"
+}
+
+check_c_program() {
+  local path="$1"
+  local want="$2"
+  local name out
+  name="$(basename "$path")"
+  "${AIC[@]}" build "$path.aic" --artifact lib -o "$ARTIFACT_DIR/lib$name.a" >/dev/null
+  clang "$path.c" "$ARTIFACT_DIR/lib$name.a" -pthread -lm -o "$ARTIFACT_DIR/$name"
+  out="$("$ARTIFACT_DIR/$name" | tr '\n' ' ')"
+  if [[ "$out" != "$want " ]]; then
+    echo "unexpected output of $path.c: $out" >&2
+    exit 1
+  fi
+}
+
 expect_file_exists() {
   local path="$1"
   if [[ ! -f "$path" ]]; then
@@ -2039,6 +2059,7 @@ PY
     "${AIC[@]}" check "$MIGRATION_DIR/src/main.aic" >/dev/null
     expect_build_artifact "examples/e5/object_link_main.aic" "obj" "$ARTIFACT_DIR/object_link_main.o"
     expect_build_artifact "examples/e5/object_link_main.aic" "lib" "$ARTIFACT_DIR/libobject_link_main.a"
+    expect_c_program "examples/e5/library_from_c" "price 42 total 126"
     validate_wasm_example
     for entry in "${run_fail[@]}"; do
       file="${entry%%:*}"

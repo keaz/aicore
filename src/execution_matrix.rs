@@ -161,7 +161,10 @@ fn run_case(
         &lowered,
         Some(&front.resolution),
         &source_path.to_string_lossy(),
-        CodegenOptions { debug_info },
+        CodegenOptions {
+            debug_info,
+            ..CodegenOptions::default()
+        },
     )
     .map_err(|diags| anyhow::anyhow!("llvm generation failed: {diags:#?}"))?;
 

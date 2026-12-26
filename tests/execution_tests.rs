@@ -425,6 +425,7 @@ fn wait_for_local_tls_server(port: u16, server: &mut Child) {
     panic!("openssl s_server did not start listening on {addr}");
 }
 
+/// The module of a library: C code can call its `pub` functions.
 fn compile_to_llvm(path: &std::path::Path, source: &str) -> String {
     fs::write(path, source).expect("write source");
     let front = run_frontend(path).expect("frontend");
@@ -433,7 +434,7 @@ fn compile_to_llvm(path: &std::path::Path, source: &str) -> String {
         "diagnostics: {:#?}",
         front.diagnostics
     );
-    let lowered = front.lowered();
+    let lowered = front.lowered_for(ArtifactKind::Lib);
     let llvm = emit_llvm_with_resolution_and_options(
         &lowered,
         Some(&front.resolution),
@@ -3330,7 +3331,7 @@ fn m() -> String {
     g
 }
 
-fn m_ok() -> Int {
+pub fn m_ok() -> Int {
     if m() == "H x" { 42 } else { 0 }
 }
 "#;
@@ -13614,7 +13615,10 @@ fn main() -> Int effects { panic } {
     let llvm = emit_llvm_with_options(
         &lowered,
         &src.to_string_lossy(),
-        CodegenOptions { debug_info: true },
+        CodegenOptions {
+            debug_info: true,
+            ..CodegenOptions::default()
+        },
     )
     .expect("emit llvm");
 
@@ -16576,7 +16580,7 @@ fn exec_object_artifact_links_from_external_c_harness() {
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
-fn add(x: Int, y: Int) -> Int {
+pub fn add(x: Int, y: Int) -> Int {
     x + y
 }
 "#,
@@ -16649,7 +16653,7 @@ fn apply(f: Fn(Int) -> Int, x: Int) -> Int { f(x) }
 fn twice(x: Int) -> Int { apply(|n: Int| -> Int { n * 2 }, x) }
 fn keep(p: Probe) -> Probe { p }
 
-fn answer(first: Bool) -> Int {
+pub fn answer(first: Bool) -> Int {
     let name = pick(first);
     let probe = keep(Probe { name: name, id: 20 });
     let copy = keep(probe);
@@ -16748,9 +16752,9 @@ fn chain(n: Int) -> Chain {
     while i < n { c = Chain { tag: Tag { id: i }, next: Some(box.new_box(c)), last: Tag { id: 1000000 + i } }; i = i + 1; };
     c
 }
-fn list_sum(n: Int) -> Int { let l = build(n); let m = l; sum_list(l, 0) + sum_list(m, 0) }
-fn drop_tree(depth: Int) -> Int { let t = tree(depth, 1); 1 }
-fn drop_chain(n: Int) -> Int { let t = chain(n); 2 }
+pub fn list_sum(n: Int) -> Int { let l = build(n); let m = l; sum_list(l, 0) + sum_list(m, 0) }
+pub fn drop_tree(depth: Int) -> Int { let t = tree(depth, 1); 1 }
+pub fn drop_chain(n: Int) -> Int { let t = chain(n); 2 }
 fn grow(l: List) -> List { match l { Nil => Nil(), Cons(v, rest) => Cons(v + 1, rest), } }
 fn bump(b: Box[Int]) -> Box[Int] { let mut c = b; *c = *c + 1; c }
 struct Id { id: Int, other: Int, }
@@ -16762,8 +16766,8 @@ fn ids(n: Int, last: Int, other: Int) -> Ids {
     while i < n { l = More(Id { id: i, other: other }, box.new_box(l)); i = i + 1; };
     l
 }
-fn same(n: Int, last: Int) -> Int { if ids(n, 1, 2) == ids(n, last, 3) { 1 } else { 0 } }
-fn mixed(n: Int) -> Int { let l = build(n); let m = l; let a = grow(l); let b = box.new_box(n); let c = bump(b); sum_list(a, 0) + sum_list(m, 0) + *b + *c }
+pub fn same(n: Int, last: Int) -> Int { if ids(n, 1, 2) == ids(n, last, 3) { 1 } else { 0 } }
+pub fn mixed(n: Int) -> Int { let l = build(n); let m = l; let a = grow(l); let b = box.new_box(n); let c = bump(b); sum_list(a, 0) + sum_list(m, 0) + *b + *c }
 "#,
     );
     let obj = dir.path().join("boxes.o");
@@ -16823,7 +16827,7 @@ fn exec_library_artifacts_report_overflow_panics_without_the_runtime() {
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
-fn add(x: Int, y: Int) -> Int {
+pub fn add(x: Int, y: Int) -> Int {
     x + y
 }
 "#,
@@ -16883,7 +16887,7 @@ fn exec_static_library_artifact_links_from_external_c_harness() {
     let llvm_ir = compile_to_llvm(
         &src,
         r#"
-fn add(x: Int, y: Int) -> Int {
+pub fn add(x: Int, y: Int) -> Int {
     x + y
 }
 "#,

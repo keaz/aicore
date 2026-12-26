@@ -47,6 +47,7 @@ mod generator_derives;
 mod generator_dyn;
 mod generator_fs_dir;
 mod generator_fs_env;
+mod generator_functions;
 mod generator_io;
 mod generator_json_objects;
 mod generator_json_read;
@@ -2308,6 +2309,18 @@ pub struct CodegenOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CodegenOptions {
     pub debug_info: bool,
+    pub functions: FunctionSet,
+}
+
+/// Which functions the generated code has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FunctionSet {
+    /// Those that `main` and the exported functions reach.
+    #[default]
+    Reached,
+    /// All functions of all modules, as if C code could call each of them. So the code
+    /// generator reports its errors for functions that nothing calls, too.
+    All,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -2630,6 +2643,8 @@ pub fn compile_with_clang_artifact_with_options_and_runtime(
     } else {
         unwind::without_cleanup(&llvm_to_compile)
     };
+
+    llvm_to_compile = reach::only_reached(&llvm_to_compile);
 
     let has_runtime = !wasm_target && artifact != ArtifactKind::Obj;
     let tls_user = match has_runtime {
@@ -3602,12 +3617,21 @@ fn add_library_memory_fallback(llvm_ir: &str) -> String {
 }
 
 fn rewrite_wasm_entry_wrapper(llvm_ir: &str) -> String {
-    llvm_ir
+    let mut text = llvm_ir
         .replace("  call void @aic_rt_stack_ensure_min(i64 67108864)\n", "")
         .replace(
             "  call void @aic_rt_env_set_args(i32 %argc, i8** %argv)\n",
             "",
-        )
+        );
+    // The host can call it.
+    let main = text
+        .lines()
+        .find(|line| line.starts_with("define internal ") && line.contains(" @aic_main("))
+        .map(str::to_string);
+    if let Some(line) = main {
+        text = text.replacen(&line, &line.replacen("internal ", "", 1), 1);
+    }
+    text
 }
 
 fn ensure_parent_dir(path: &Path) -> anyhow::Result<()> {
@@ -4411,6 +4435,7 @@ struct Generator<'a> {
     source_files: SourceFiles,
     callers: Callers,
     debug: Option<debug_info::DebugInfo>,
+    functions: FunctionSet,
     diagnostics: Vec<Diagnostic>,
     out: Vec<String>,
     globals: Vec<String>,
@@ -4420,6 +4445,8 @@ struct Generator<'a> {
     fn_sigs: BTreeMap<String, FnSig>,
     fn_sigs_by_symbol: BTreeMap<ir::SymbolId, FnSig>,
     fn_llvm_names: BTreeMap<ir::SymbolId, String>,
+    /// The exported function that has the name without its module.
+    exported_names: BTreeMap<String, ir::SymbolId>,
     /// The function behind each LLVM name, except for generic instances.
     fn_symbols: BTreeMap<String, ir::SymbolId>,
     /// Declared name (`helper`, `Meter::read`) of every function and impl
@@ -5962,11 +5989,19 @@ fn main() -> Int {
         let lowered = lower_runtime_asserts(&ir);
         match emit_llvm(&lowered, "fixed_width_codegen.aic") {
             Ok(output) => {
-                assert!(output.llvm_ir.contains("define i64 @aic_main()"));
-                assert!(output.llvm_ir.contains("define i64 @aic_consume_i8(i8"));
-                assert!(output.llvm_ir.contains("define i64 @aic_consume_u16(i16"));
-                assert!(output.llvm_ir.contains("define i64 @aic_consume_i32(i32"));
-                assert!(output.llvm_ir.contains("define i64 @aic_consume_u64(i64"));
+                assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_consume_i8(i8"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_consume_u16(i16"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_consume_i32(i32"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_consume_u64(i64"));
             }
             Err(diags) => panic!("codegen diagnostics={diags:#?}"),
         }
@@ -5996,10 +6031,16 @@ fn main() -> Int {
         let lowered = lower_runtime_asserts(&ir);
         match emit_llvm(&lowered, "size_integer_codegen.aic") {
             Ok(output) => {
-                assert!(output.llvm_ir.contains("define i64 @aic_main()"));
-                assert!(output.llvm_ir.contains("define i64 @aic_keep_isize(i64"));
-                assert!(output.llvm_ir.contains("define i64 @aic_keep_usize(i64"));
-                assert!(output.llvm_ir.contains("define i64 @aic_keep_uint(i64"));
+                assert!(output.llvm_ir.contains("define internal i64 @aic_main()"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_keep_isize(i64"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_keep_usize(i64"));
+                assert!(output
+                    .llvm_ir
+                    .contains("define internal i64 @aic_keep_uint(i64"));
             }
             Err(diags) => panic!("codegen diagnostics={diags:#?}"),
         }

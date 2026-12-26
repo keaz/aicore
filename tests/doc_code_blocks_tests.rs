@@ -313,7 +313,15 @@ fn run_job(job: &Job, work_dir: &Path) -> Outcome {
             let obj = work_dir.join("block.o");
             let obj_arg = obj.to_str().expect("utf-8 path");
             let (build_ok, build_out) = run_aic(
-                &["build", file_arg, "--artifact", "obj", "-o", obj_arg],
+                &[
+                    "build",
+                    file_arg,
+                    "--artifact",
+                    "obj",
+                    "--all-functions",
+                    "-o",
+                    obj_arg,
+                ],
                 work_dir,
             );
             if build_ok {

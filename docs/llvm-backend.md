@@ -185,11 +185,39 @@ Artifact behavior:
 - `lib`: archives module object + runtime object into static library.
 - `obj` and `lib`: a module that can panic (integer overflow, division and bounds checks) gets a weak fallback `aic_rt_panic` that prints the panic line and exits with status 1, so a C program links the artifact without the runtime; a linked runtime's strong definition takes precedence. A module that copies or releases shared values (strings, closures, types with `Drop`) gets weak fallbacks of `aic_rt_retain`, `aic_rt_release`, `aic_rt_is_unique`, `aic_rt_heap_alloc`, `aic_rt_string_clone`, `aic_rt_box_release` and the other functions that a `Box` needs in the same way. They release a long list in a loop too. See `docs/reference/integer-arithmetic.md`.
 - `exe` and `lib`: the runtime C has OpenSSL in it only when the module can open a TLS connection. `src/codegen/reach.rs` follows the names in the finished module, from `main` or from the functions after a line `; exported`.
+- `obj` and `lib`: C code can call the [exported functions](#names-that-a-library-exports).
 - `exe` + `--target wasm32`: emits standalone `.wasm` with host-import runtime bindings (no runtime C object linked).
 
 ## Only the code that a program needs (`[SPEED-T1]`)
 
+A built program contains the functions that it uses, the functions that these use, and so on. This is the same for the code of the program, for `std`, for packages, for the C runtime and for static C libraries. So an `import` without a use adds nothing, and a generic function is there only for the types that the program reaches.
+
+- The code generator starts with `main`, or with the exported functions of a library. It writes a function when the text so far names it: in a call, in a closure, in the table of a `dyn` or `Box` value, or in the routine that calls a `drop` method. LLVM never sees the other functions.
+- All functions except `main` and the exported ones have the linkage `internal`. So LLVM can put a function into its only caller and leave it out.
 - The linker leaves out the functions and data of the C runtime and of static C libraries that nothing uses (`-dead_strip` on macOS, `--gc-sections` on Linux). A program that prints a number is smaller than 100 KB. `wasm-ld` does the same for WebAssembly. A C function that a program finds by its name at run time (`dlsym`) has no use that the linker sees: mark it with `__attribute__((used, retain))`.
+- `aic check` and `aic build` report the errors of the checker for all functions, also for those that nothing calls. The [errors of the code generator](diagnostic-codes.md) (`E5xxx`) are only for functions that the program reaches. `aic build --all-functions` translates all functions and reports them all. Use it to test a compiler or a package, not for a program that you ship.
+
+In a debug build, a stack trace has the same names as before. In a release build LLVM puts more functions into their callers, and those have no line of their own in a trace.
+
+### Names that a library exports
+
+`aic build --artifact lib` and `--artifact obj` export the `pub` functions of the package of the entry file. C code calls the function `name` as `aic_name`:
+
+```aic
+fn squared(x: Int) -> Int { x * x }
+
+pub fn area(side: Int) -> Int { squared(side) }
+```
+
+```c
+long aic_area(long side);
+```
+
+The example `examples/e5/library_from_c.aic` has the commands for a C program that calls a library.
+
+- Methods, generic functions, `pub(crate)` functions, and the functions of `std` and of other packages are not exported. Write a `pub` function that calls them.
+- When two modules of the package have a `pub` function with the same name, the one of the entry module gets the name. C code cannot call the other one by a name that stays the same.
+- The functions `aic_rt_*` belong to the compiler. They can change with each version.
 
 ## Optimization Levels (`[PERF-T1]`)
 
@@ -339,5 +367,6 @@ Default (without `--debug-info`) remains unchanged and omits debug metadata.
 - `examples/e5/generic_pair.aic`
 - `examples/e5/string_len.aic`
 - `examples/e5/object_link_main.aic`
+- `examples/e5/library_from_c.aic` with the C program `examples/e5/library_from_c.c`
 - `examples/e5/panic_line_map.aic`
 - `examples/interop/wasm_hello_world.aic`

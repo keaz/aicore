@@ -35,13 +35,13 @@ pub(super) fn own_value(release: &str, ty: &str, repr: &str) -> String {
 /// The function owns what is in the slot `ptr` from here on. An empty slot is
 /// zero, which `release` has to accept.
 pub(super) fn own_slot(release: &str, ty: &str, ptr: &str) -> String {
-    format!("{OWN}slot {ptr} {release} {ty}")
+    format!("{OWN}slot {ptr} @{release} {ty}")
 }
 
 /// The function has to call `release(operands)` from here on, also after a panic.
 /// `place` stands for that in `disown`.
 pub(super) fn own_call(place: &str, release: &str, operands: &str) -> String {
-    format!("{OWN}call {place} {release} {operands}")
+    format!("{OWN}call {place} @{release} {operands}")
 }
 
 /// The function does not own `place` any more: the register, slot or name of an
@@ -458,7 +458,8 @@ impl<'l> Item<'l> {
     fn of(line: &'l str) -> Option<Self> {
         let (kind, rest) = line.strip_prefix(OWN)?.split_once(' ')?;
         let (place, rest) = rest.split_once(' ')?;
-        let (release, operands) = rest.split_once(' ')?;
+        // The `@` makes it a use of the function for `reach`.
+        let (release, operands) = rest.strip_prefix('@')?.split_once(' ')?;
         Some(Self {
             place,
             release,

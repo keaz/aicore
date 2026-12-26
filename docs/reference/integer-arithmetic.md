@@ -173,7 +173,7 @@ with `write` (`_write` on Windows) and calls `exit(1)`. It runs no `drop`
 method, because C code has no place where a panic ends:
 
 ```c
-long aic_add(long x, long y);   /* fn add(x: Int, y: Int) -> Int { x + y } */
+long aic_add(long x, long y);   /* pub fn add(x: Int, y: Int) -> Int { x + y } */
 aic_add(INT64_MAX, 1);
 /* stderr: AICore panic at <file>:<line>:<column>: integer_overflow{op:add,type:Int}: Int addition overflows
    exit status: 1 */

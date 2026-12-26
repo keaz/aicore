@@ -13,9 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions};
+use aicore::codegen::{emit_llvm_with_resolution_and_options, CodegenOptions, FunctionSet};
 use aicore::diagnostics::Severity;
 use aicore::driver::{has_errors, run_frontend};
+
+/// The code generator also looks at the functions that nothing calls, as `aic check` does.
+const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
+    debug_info: false,
+    functions: FunctionSet::All,
+};
 
 /// Codegen diagnostics that may follow a clean `aic check`, with the reason
 /// in `docs/diagnostic-codes.md`. Keep this list in sync with that page.
@@ -62,7 +68,7 @@ fn codegen_codes_after_clean_check(path: &Path) -> Option<Vec<String>> {
         &lowered,
         Some(&front.resolution),
         &file,
-        CodegenOptions::default(),
+        ALL_FUNCTIONS,
     ) {
         Ok(output) => Some(
             void_value_uses(&output.llvm_ir)
@@ -177,7 +183,7 @@ fn codegen_error_codes(front: &aicore::driver::FrontendOutput, path: &Path) -> V
         &lowered,
         Some(&front.resolution),
         &path.to_string_lossy(),
-        CodegenOptions::default(),
+        ALL_FUNCTIONS,
     ) {
         Ok(_) => Vec::new(),
         Err(diagnostics) => diagnostics.into_iter().map(|diag| diag.code).collect(),
@@ -227,7 +233,7 @@ fn an_error_of_a_build_names_the_file_of_the_function() {
             &front.lowered(),
             Some(&front.resolution),
             &input.to_string_lossy(),
-            CodegenOptions::default(),
+            ALL_FUNCTIONS,
         );
         let errors = llvm
             .err()
@@ -1046,7 +1052,7 @@ fn llvm_ir_for(front: &aicore::driver::FrontendOutput, path: &Path) -> String {
         &lowered,
         Some(&front.resolution),
         &path.to_string_lossy(),
-        CodegenOptions::default(),
+        ALL_FUNCTIONS,
     )
     .unwrap_or_else(|diags| panic!("codegen diagnostics: {diags:#?}"))
     .llvm_ir

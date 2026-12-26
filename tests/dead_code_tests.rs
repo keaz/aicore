@@ -1,11 +1,15 @@
 //! A built program contains only the code that it needs (SPEED-T1).
 //!
-//! The tests look into the built files.
+//! The first tests count the functions in the LLVM text. The others look into the
+//! built files, and run programs whose functions only data refers to.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Output};
 
+use aicore::codegen::{emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions};
+use aicore::driver::{has_errors, run_frontend};
 use tempfile::{tempdir, TempDir};
 
 mod support;
@@ -38,6 +42,25 @@ impl Project {
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
+    /// The functions with code in the LLVM text of the program `file`, without the
+    /// routines that the compiler makes for the memory of values.
+    fn functions(&self, file: &str) -> BTreeSet<String> {
+        let path = self.root.path().join(file);
+        let front = run_frontend(&path).expect("read the program");
+        assert!(!has_errors(&front.diagnostics), "{:#?}", front.diagnostics);
+        let llvm = emit_llvm_with_resolution_and_options(
+            &front.lowered_for(ArtifactKind::Exe),
+            Some(&front.resolution),
+            &path.to_string_lossy(),
+            CodegenOptions::default(),
+        );
+        let text = llvm.expect("LLVM text").llvm_ir;
+        let lines = text.lines().filter(|line| line.starts_with("define "));
+        let names = lines.filter_map(|line| line.split_once('@')?.1.split_once('('));
+        let names = names.map(|(name, _)| name.to_string());
+        names.filter(|name| !name.starts_with("aic_mem_")).collect()
+    }
+
     /// The names in a built file, as `nm` shows them.
     fn symbols(&self, file: &str) -> String {
         let mut nm = Command::new("nm");
@@ -51,6 +74,75 @@ impl Project {
     }
 }
 
+fn names<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
+    names.map(str::to_string).into()
+}
+
+#[test]
+fn a_program_has_the_functions_that_it_uses_and_no_others() {
+    let main = |imports: &str, body: &str| {
+        format!(
+            "import std.io;\n{imports}\nfn main() -> Int effects {{ io }} capabilities {{ io }} {{\n    {body}\n    0\n}}\n"
+        )
+    };
+    let shapes = "module shapes.area;\n\npub fn area(side: Int) -> Int { square(side) }\nfn square(side: Int) -> Int { side * side }\npub fn volume(side: Int) -> Int { cube(side) }\nfn cube(side: Int) -> Int { side * square(side) }\npub fn first_of[T](first: T, _second: T) -> T { first }\n";
+    let project = Project::new(&[
+        (
+            "aic.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nmain = \"src/main.aic\"\n\n[dependencies]\nshapes = { path = \"deps/shapes\" }\n",
+        ),
+        (
+            "deps/shapes/aic.toml",
+            "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nmain = \"src/area.aic\"\n",
+        ),
+        ("deps/shapes/src/area.aic", shapes),
+        ("src/one.aic", &main("", "println_int(7);")),
+        (
+            "src/import.aic",
+            &main("import std.fs;\nimport std.string;\nimport shapes.area;\n", "println_int(7);"),
+        ),
+        (
+            "src/main.aic",
+            &main(
+                "import std.time;\nimport shapes.area;\n",
+                "println_int(time.days_in_year(area.area(3)));",
+            ),
+        ),
+        (
+            "src/generic.aic",
+            &main(
+                "import shapes.area;\n\nfn unused() -> String { area.first_of(\"a\", \"b\") }\n",
+                "println_int(area.first_of(3, 4));",
+            ),
+        ),
+    ]);
+    project.succeeds(&["lock", "."]);
+
+    let small = project.functions("src/one.aic");
+    assert_eq!(small, names(["aic_main", "main"]));
+    // An import without a use adds nothing.
+    assert_eq!(project.functions("src/import.aic"), small);
+    // One function of `std` and one of a package, with the functions that they call.
+    assert_eq!(
+        project.functions("src/main.aic"),
+        names([
+            "aic_area",
+            "aic_days_in_year",
+            "aic_is_leap_year",
+            "aic_main",
+            "aic_square",
+            "main"
+        ])
+    );
+    // A generic function for the one type that the program reaches.
+    assert_eq!(
+        project.functions("src/generic.aic"),
+        names(["aic_fn_first__of_SInt", "aic_main", "main"])
+    );
+    project.succeeds(&["build", "src/main.aic", "-o", "app"]);
+}
+
+/// `Circle`, `Lamp` and `thrice` have no use that `main` reaches.
 const ONLY_DATA_REFERS_TO_THEM: &str = r#"import std.box;
 import std.io;
 import std.vec;
@@ -100,6 +192,32 @@ fn main() -> Int effects { io } capabilities { io } {
 }
 "#;
 
+#[test]
+fn a_function_that_only_data_refers_to_stays() {
+    let project = Project::new(&[("data.aic", ONLY_DATA_REFERS_TO_THEM)]);
+    for level in ["-O0", "-O2"] {
+        let args = ["run", "data.aic", "--check-leaks", level];
+        assert_eq!(project.succeeds(&args), "9\n8\n105\n7\n");
+    }
+    let found = project.functions("data.aic");
+    for name in [
+        // Through the table of `dyn Shape`, a function value, a closure, and the
+        // routine that releases a `Box`.
+        "aic_Square__area",
+        "aic_squared",
+        "aic_twice",
+        "aic_above",
+        "aic_Door__drop",
+        "aic_closed",
+    ] {
+        assert!(found.contains(name), "{name}: {found:#?}");
+    }
+    for name in ["Circle", "Lamp", "no_lamp", "thrice"] {
+        let unused = found.iter().find(|function| function.contains(name));
+        assert_eq!(unused, None);
+    }
+}
+
 const PRINTS_ONE_NUMBER: &str = "import std.io;
 
 fn main() -> Int effects { io } capabilities { io } {
@@ -140,4 +258,100 @@ fn two_builds_of_a_program_have_equal_bytes() {
         };
         assert!(build("first") == build("second"), "{level}");
     }
+}
+
+const LIBRARY: &str = "import std.string;
+
+struct Point { x: Int }
+impl Point {
+    pub fn doubled(self) -> Int { self.x * 2 }
+}
+
+fn hidden(x: Int) -> Int { x * 2 }
+fn unused(x: Int) -> Int { hidden(x) }
+pub(crate) fn inside(x: Int) -> Int { x }
+pub fn same[T](x: T) -> T { x }
+
+pub fn answer(x: Int) -> Int { hidden(x) + Point { x: 1 }.doubled() }
+// `std.string` has a function with this name too.
+pub fn trim(x: Int) -> Int { string.len(string.trim(f\" {x} \")) }
+";
+
+/// The visible names of the program, not of the runtime, with the letter of `nm`.
+fn visible_functions(symbols: &str) -> BTreeSet<&str> {
+    let lines = symbols.lines().filter_map(|line| {
+        let (kind, name) = line.rsplit_once(' ')?;
+        let name = name.strip_prefix('_').unwrap_or(name);
+        let is_visible = ["T", "W"].iter().any(|letter| kind.ends_with(letter));
+        (is_visible && name.starts_with("aic_") && !name.starts_with("aic_rt_")).then_some(name)
+    });
+    lines.collect()
+}
+
+#[test]
+fn a_library_exports_the_pub_functions_of_its_package() {
+    let caller = "#include <stdio.h>
+long aic_answer(long);
+long aic_trim(long);
+int main(void) { printf(\"%ld %ld\\n\", aic_answer(20), aic_trim(1234)); return 0; }
+";
+    let project = Project::new(&[("api.aic", LIBRARY), ("caller.c", caller)]);
+    for (artifact, file) in [("lib", "libapi.a"), ("obj", "api.o")] {
+        project.succeeds(&["build", "api.aic", "--artifact", artifact, "-o", file]);
+        let symbols = project.symbols(file);
+        let visible = visible_functions(&symbols);
+        assert_eq!(visible, ["aic_answer", "aic_trim"].into(), "{file}");
+        assert!(!symbols.contains("aic_unused"), "{file}: {symbols}");
+    }
+
+    let mut clang = Command::new("clang");
+    let clang = clang.args(["caller.c", "libapi.a", "-pthread", "-lm", "-o", "caller"]);
+    let built = clang.current_dir(project.root.path()).output();
+    let built = built.expect("run clang");
+    assert!(built.status.success(), "{built:#?}");
+    let run = Command::new(project.root.path().join("caller")).output();
+    assert_eq!(run.expect("run the caller").stdout, b"42 4\n");
+}
+
+/// The object file has a panic function of its own for a program without the runtime.
+/// The one of the runtime has to replace it.
+#[test]
+fn the_panic_function_of_a_library_stays_weak_and_visible() {
+    let project = Project::new(&[("api.aic", LIBRARY)]);
+    project.succeeds(&["build", "api.aic", "--artifact", "obj", "-o", "api.o"]);
+    let mut nm = Command::new("nm");
+    if cfg!(target_os = "macos") {
+        nm.arg("-m");
+    }
+    let output = nm.arg("api.o").current_dir(project.root.path()).output();
+    let output = output.expect("run nm");
+    let symbols = String::from_utf8_lossy(&output.stdout);
+    let panic = symbols.lines().find(|line| line.ends_with("aic_rt_panic"));
+    let panic = panic.unwrap_or_else(|| panic!("{symbols}"));
+    let weak = match cfg!(target_os = "macos") {
+        true => "weak external",
+        false => " W ",
+    };
+    assert!(panic.contains(weak), "{panic}");
+}
+
+#[test]
+fn a_function_that_nothing_calls_is_still_checked() {
+    let wrong = "fn unused() -> Int { \"text\" }\nfn main() -> Int { 0 }\n";
+    // Only the code generator finds the endless list of types.
+    let endless = "fn far[T](x: T, n: Int) -> Int { if n == 0 { 0 } else { near(Some(x), n - 1) } }
+fn near[T](x: T, n: Int) -> Int { far(x, n) }
+fn unused() -> Int { far(1, 2) }
+fn main() -> Int { 0 }
+";
+    let project = Project::new(&[("wrong.aic", wrong), ("endless.aic", endless)]);
+    for command in ["check", "build"] {
+        let output = project.aic(&[command, "wrong.aic"]);
+        assert_eq!(output.status.code(), Some(1), "{output:#?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("error[E1202]"));
+    }
+    project.succeeds(&["build", "endless.aic", "-o", "endless"]);
+    let output = project.aic(&["build", "endless.aic", "--all-functions", "-o", "all"]);
+    assert_eq!(output.status.code(), Some(1), "{output:#?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("error[E5037]"));
 }

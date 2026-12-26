@@ -267,9 +267,15 @@ In `src/codegen/`:
 ### Artifact modes
 
 - `aic build --artifact exe|obj|lib`
+- `FrontendOutput::lowered_for` decides which functions a library exports: the `pub` functions of the entry package. They keep their plain name (`exported_names` in `src/codegen/generator_functions.rs`).
 
 ### Only the code that a program needs (`[SPEED-T1]`)
 
+- `Generator::define_reached` (`src/codegen/generator_functions.rs`) keeps a list of the functions that the program can have. It writes a function when the text so far has its name behind an `@`. New code that puts a pointer to a function into a value or a global needs nothing for it. The comment lines of `unwind` write the `@` too.
+- Look a function up by its symbol, and never expect that another function was generated before: the order follows the uses.
+- `reach::push_with_linkage` gives the linkage `internal` in `finish()`. Passes before it see `define` without a linkage, and passes on the finished text see both forms.
+- `reach::only_reached` runs last, before clang. It leaves out routines for memory that turned out to have no use.
+- `CodegenOptions::functions` is `FunctionSet::All` for `aic build --all-functions`, the tests that compare `aic check` with `aic build`, and the unit tests that read the text of a function. Then each function is visible, as if C code could call it. The option is part of the compiler and not of a package, because only the code generator can report its own errors.
 - The compiler passes `-dead_strip` or `--gc-sections` to the linker (`CompileOptions::dead_code_flag`). A function of the C runtime that only the linker would keep, such as one for `dlsym`, needs `__attribute__((used, retain))`. There is none today.
 - Tests: `tests/dead_code_tests.rs`
 
@@ -2575,7 +2581,7 @@ uses `if` and `exit 1`.
 
 ## Docs Match the Implementation (REL-T2, #475)
 
-- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
+- Doc code blocks: `tests/doc_code_blocks_tests.rs` takes every Markdown file that git tracks (`git ls-files`, so a developer's untracked notes never fail `make ci`; outside a git checkout it walks the directory tree instead), skips hidden directories, `target`, `graphify-out` and `node_modules`, and compiles each fenced block whose info string starts with `aic`. `aic` blocks must pass `aic check` and `aic build --artifact obj --all-functions`; `aic fragment` blocks are skipped on purpose; `aic error=E1234,E5678` blocks must fail `aic check` with each listed code. Any other word after `aic` fails the test. It runs the CLI binary (`CARGO_BIN_EXE_aic`) on up to 8 threads in a temporary directory, and `make docs-check` (part of `make ci`) runs it. `AIC_DOC_TEST_FILTER=<path substring>` limits it to some files. Author rules: `docs/contributing.md`, "Code blocks in docs".
 - When you change behaviour that a doc example shows, the doc test fails until the example is updated. Prefer a whole program over `fragment`; use `error=` for wrong examples so the code they show stays the code the compiler reports.
 - Links: `tests/doc_links_tests.rs`, also run by `make docs-check`, checks each link to a file or a heading of this repository in the pages of its list `PAGES`, and that `Cargo.toml`, the README, `COPYRIGHT.md` and the editor extension name the same license.
 - Grammar: `docs/grammar.ebnf` (`mvp-grammar-v8`, `GRAMMAR_VERSION` in `src/main.rs`) is checked by `tests/grammar_conformance_tests.rs`, also run by `make docs-check`: the EBNF file must be well formed (no undefined, duplicate or unreachable rules); every lexer keyword and `TokenKind` must appear in it (contextual keywords are listed in the test); 2000 programs generated from it with a fixed seed must parse with no error, and every alternative must be generated at least once; an Earley recognizer must accept every file under `examples/`, `tests/golden/` and `std/` that the parser accepts. Restrictions that EBNF cannot state are listed in the grammar header (rules L1 to L5). A parser change that adds syntax fails this test until the grammar has it.

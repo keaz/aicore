@@ -2043,7 +2043,7 @@ fn unit_extern_string_view_signatures_scalarize_raw_llvm_decls() {
     let src = r#"
 extern "C" fn c_strlen_view(s: String) -> Int effects { };
 
-fn main() -> Int { 0 }
+fn main() -> Int { unsafe { c_strlen_view("text") } }
 "#;
     let (program, diags) = parse(src, "extern_string_view.aic");
     assert!(diags.is_empty(), "parse diagnostics={diags:#?}");
@@ -2054,7 +2054,7 @@ fn main() -> Int { 0 }
         .contains("declare i64 @c_strlen_view(i8*, i64, i64)"));
     assert!(output
         .llvm_ir
-        .contains("define i64 @aic_c_strlen_view({ i8*, i64, i64 } %arg0)"));
+        .contains("define internal i64 @aic_c_strlen_view({ i8*, i64, i64 } %arg0)"));
 }
 
 #[test]
@@ -3355,9 +3355,15 @@ fn main() -> Int {
         out.diagnostics
     );
     let llvm = emit_llvm(&ir, "unit.aic").expect("emit llvm");
-    assert!(llvm.llvm_ir.contains("define i64 @aic_keep_isize(i64"));
-    assert!(llvm.llvm_ir.contains("define i64 @aic_keep_usize(i64"));
-    assert!(llvm.llvm_ir.contains("define i64 @aic_keep_uint(i64"));
+    assert!(llvm
+        .llvm_ir
+        .contains("define internal i64 @aic_keep_isize(i64"));
+    assert!(llvm
+        .llvm_ir
+        .contains("define internal i64 @aic_keep_usize(i64"));
+    assert!(llvm
+        .llvm_ir
+        .contains("define internal i64 @aic_keep_uint(i64"));
 }
 
 #[test]
@@ -10483,7 +10489,7 @@ fn main() -> Count {
         !llvm.llvm_ir.contains("__aic_const__"),
         "internal const pseudo-items must not be emitted as runtime functions"
     );
-    assert!(llvm.llvm_ir.contains("define i64 @aic_main()"));
+    assert!(llvm.llvm_ir.contains("define internal i64 @aic_main()"));
 }
 
 #[test]

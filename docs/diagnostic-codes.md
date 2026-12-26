@@ -270,7 +270,7 @@ Recent core-language additions:
 - `E5034`: backend cannot lower the referenced function as a first-class function value.
 - `E5035`: closure helper return type mismatch during backend lowering.
 - `E5036`: backstop for JSON encode/decode of a value without a JSON form, such as a function; the checker reports `E1319` first.
-- `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch.
+- `E5037`: generic instantiation exceeds the nesting depth limit (12) because of mutual polymorphic recursion that `E1293` does not catch. `aic build` reports it for functions that the program reaches, and `aic build --all-functions` for all.
 - `E5038`: backstop for a `let` whose initializer code generation could not lower without reporting why; it is reported at the `let` instead of dropping the binding or storing a default value.
 - `E5039`: an executable was asked for, but the entry file has no `main` function; build a library with `--artifact lib`, or run the tests with `aic test`.
 - `E5040`: the program can open a TLS connection, and the build finds no OpenSSL or no `pkg-config`.

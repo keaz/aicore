@@ -215,7 +215,7 @@ Every fenced code block whose info string starts with `aic` in a Markdown file t
 
 | Info string | Use it for | What the test does |
 |---|---|---|
-| `aic` | A whole program or module (imports, items, optionally `fn main`). | `aic check` must report no error, and `aic build --artifact obj` must succeed. |
+| `aic` | A whole program or module (imports, items, optionally `fn main`). | `aic check` must report no error, and `aic build --artifact obj --all-functions` must succeed. |
 | `aic fragment` | Code that is not a whole program: API signature listings, statements without a function, one file of a multi-file layout. | Skips the block on purpose. |
 | `aic error=E1234` | A deliberately wrong example. List every code it shows, comma-separated (`error=E1202,E1230`). | `aic check` must fail and report each listed code. |
 

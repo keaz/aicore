@@ -82,6 +82,7 @@ fn unit_extern_string_return_is_accepted_and_scalarized_in_llvm() {
 extern "C" fn ffi_string_banner() -> String effects { };
 
 fn main() -> Int {
+    let _out = unsafe { ffi_string_banner() };
     0
 }
 "#;

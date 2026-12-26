@@ -49,6 +49,7 @@ const MAIN: &str = r#"module app.main;
 
 import app.shapes;
 import std.io;
+import std.time;
 import std.vec;
 
 trait Drop[T] { fn drop(self: T) -> () effects { io } capabilities { io }; }
@@ -97,6 +98,7 @@ async fn main() -> Int effects { io } capabilities { io } {
     println_int(result); // row
     println_int(down(1000, 0)); // row
     println_int(await later(3)); // row
+    println_int(time.days_in_year(2024)); // row
     println_int(element([1, 2], 1)); // row
     println_int(element([1, 2], 5)); // row
     0
@@ -195,7 +197,10 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
         assert_eq!(wrong, None, "{file} has {last} lines");
     }
     // A function of `std` has the lines of its own file.
-    assert!(found.iter().any(|(name, _)| name == "vec.aic"), "{found:?}");
+    assert!(
+        found.iter().any(|(name, _)| name == "time.aic"),
+        "{found:?}"
+    );
 
     // Optimized code keeps the information.
     let optimized = rows(&build("optimized", &["--release"]));
@@ -223,6 +228,6 @@ fn a_finished_program_knows_the_lines_of_all_its_files() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout.split_whitespace().collect::<Vec<_>>(),
-        ["13", "18", "500500", "12", "79", "77", "2", "77"]
+        ["13", "18", "500500", "12", "366", "79", "77", "2", "77"]
     );
 }

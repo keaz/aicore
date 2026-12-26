@@ -450,7 +450,10 @@ impl DaemonState {
             &lowered,
             Some(&front.resolution),
             &input.to_string_lossy(),
-            CodegenOptions { debug_info },
+            CodegenOptions {
+                debug_info,
+                ..CodegenOptions::default()
+            },
         ) {
             Ok(v) => v,
             Err(diags) => return Ok(failed(&diags)),

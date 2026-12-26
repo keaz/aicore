@@ -278,6 +278,7 @@ Stable `build` flags include:
 - `--artifact` (`exe|obj|lib`; the default `exe` needs a `main` in the entry file, else `E5039`; `exe` and `lib` need OpenSSL and `pkg-config` when the program opens TLS connections, else `E5040`)
 - `--compiler-mode <mode>` (`reference|experimental|selfhost|supported|default|fallback`; only for the source of the self-host demonstrator, see below)
 - `--debug-info`
+- `--all-functions` (translates also the functions that nothing calls, and reports the `E5xxx` errors in them; without it a program has [only the code that it needs](llvm-backend.md#only-the-code-that-a-program-needs-speed-t1))
 - `--release` (defaults optimization level to `O2`)
 - `--opt-level <LEVEL>` (`0|1|2|3` or `O0|O1|O2|O3`)
 - `-O<LEVEL>` shorthand (for example `-O2`)

@@ -21,7 +21,7 @@ use aicore::cli_contract::{
 use aicore::codegen::{
     compile_with_clang_artifact_with_options, compile_with_clang_artifact_with_options_and_runtime,
     emit_llvm_with_resolution_and_options, ArtifactKind, CodegenOptions, CompileOptions,
-    LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
+    FunctionSet, LinkOptions, OptimizationLevel, RuntimeInstrumentationOptions,
 };
 use aicore::context_query;
 use aicore::daemon::{self, compute_input_fingerprint, DAEMON_PROTOCOL_VERSION};
@@ -384,6 +384,10 @@ enum Command {
         static_link: bool,
         #[arg(long)]
         debug_info: bool,
+        /// Translate all functions, also those that nothing calls. A build leaves them
+        /// out, so it does not report what the code generator cannot translate in them.
+        #[arg(long)]
+        all_functions: bool,
         #[command(flatten)]
         level: LevelArgs,
         #[arg(long)]
@@ -2362,23 +2366,25 @@ fn run_cli() -> anyhow::Result<i32> {
             target,
             static_link,
             debug_info,
+            all_functions,
             level,
             offline,
             verify_hash,
             manifest,
             compiler_mode,
         } => {
-            let allow_controlled_default = build_request_supports_controlled_selfhost_default(
-                &input,
-                artifact,
-                target,
-                static_link,
-                debug_info,
-                level,
-                offline,
-                &verify_hash,
-                &manifest,
-            );
+            let allow_controlled_default = !all_functions
+                && build_request_supports_controlled_selfhost_default(
+                    &input,
+                    artifact,
+                    target,
+                    static_link,
+                    debug_info,
+                    level,
+                    offline,
+                    &verify_hash,
+                    &manifest,
+                );
             let effective_compiler_mode =
                 match resolve_build_compiler_mode(compiler_mode, allow_controlled_default) {
                     Ok(mode) => mode,
@@ -2388,6 +2394,10 @@ fn run_cli() -> anyhow::Result<i32> {
                     }
                 };
             if build_mode_uses_selfhost(effective_compiler_mode) {
+                if all_functions {
+                    eprintln!("self-host compiler build mode does not support --all-functions");
+                    return Ok(EXIT_USAGE_ERROR);
+                }
                 return run_selfhost_build(
                     effective_compiler_mode,
                     input,
@@ -2410,6 +2420,13 @@ fn run_cli() -> anyhow::Result<i32> {
             let target_triple = target.map(|entry| entry.clang_triple().to_string());
             let wasm_target = target.map(BuildTarget::is_wasm).unwrap_or(false);
             let effective_opt_level = level.chosen().unwrap_or_default();
+            let codegen_options = CodegenOptions {
+                debug_info,
+                functions: match all_functions {
+                    true => FunctionSet::All,
+                    false => FunctionSet::Reached,
+                },
+            };
 
             if wasm_target && artifact != BuildArtifact::Exe {
                 eprintln!("--target wasm32 currently supports --artifact exe only");
@@ -2476,10 +2493,11 @@ fn run_cli() -> anyhow::Result<i32> {
                                 compute_package_checksum_for_path(&member.root)?;
                             let mut fingerprint = format!("self={source_fingerprint}\n");
                             fingerprint.push_str(&format!(
-                                "artifact={}\ntarget={}\ndebug_info={}\nopt_level={}\n",
+                                "artifact={}\ntarget={}\ndebug_info={}\nall_functions={}\nopt_level={}\n",
                                 workspace_artifact.as_str(),
                                 target_label,
                                 debug_info,
+                                all_functions,
                                 effective_opt_level.as_str()
                             ));
                             for dep in &member.workspace_dependencies {
@@ -2503,7 +2521,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 &lowered,
                                 Some(&front.resolution),
                                 &entry.to_string_lossy(),
-                                CodegenOptions { debug_info },
+                                codegen_options,
                             ) {
                                 Ok(v) => v,
                                 Err(diags) => {
@@ -2575,7 +2593,7 @@ fn run_cli() -> anyhow::Result<i32> {
                                 &lowered,
                                 Some(&front.resolution),
                                 &input.to_string_lossy(),
-                                CodegenOptions { debug_info },
+                                codegen_options,
                             ) {
                                 Ok(v) => v,
                                 Err(diags) => {
@@ -2637,7 +2655,7 @@ fn run_cli() -> anyhow::Result<i32> {
                         &lowered,
                         Some(&front.resolution),
                         &input.to_string_lossy(),
-                        CodegenOptions { debug_info },
+                        codegen_options,
                     ) {
                         Ok(v) => v,
                         Err(diags) => {
@@ -4968,7 +4986,7 @@ fn build_file(
         &lowered,
         Some(&front.resolution),
         &input.to_string_lossy(),
-        CodegenOptions { debug_info: false },
+        CodegenOptions::default(),
     ) {
         Ok(v) => v,
         Err(diags) => {

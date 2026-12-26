@@ -1,7 +1,6 @@
-//! Which functions a finished module can reach.
+//! Names in the text of a module: what a function reaches, and who sees it.
 //!
-//! A module has all functions of the modules that the program imports. A name
-//! in the text of a function or of a global counts as a use of it, so the
+//! A name in the text of a function or of a global counts as a use of it, so the
 //! answer is "yes" too often rather than too seldom.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -9,50 +8,115 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// The line before a function that C code can call, in an object file or a library.
 pub(super) const EXPORTED: &str = "; exported";
 
-/// Follows the names from `main` and the exported functions, and gives the
-/// first function that names one of `wanted`.
-pub(super) fn first_user_of<'ir>(llvm_ir: &'ir str, wanted: &[&str]) -> Option<&'ir str> {
-    let mut uses: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut pending = VecDeque::from(["main"]);
-    let mut function = None;
-    let mut is_exported = false;
-    for line in llvm_ir.lines() {
-        if line == "}" {
-            function = None;
-        } else if line == EXPORTED {
-            is_exported = true;
-        } else if line.starts_with("define ") || line.starts_with('@') {
-            let mut names = names_in(line);
-            let Some(name) = names.next() else { continue };
-            uses.entry(name).or_default().extend(names);
-            if line.starts_with("define ") {
-                function = Some(name);
-                if std::mem::take(&mut is_exported) {
-                    pending.push_back(name);
-                }
-            }
-        } else if let Some(function) = function {
-            let of_function = uses.entry(function).or_default();
-            of_function.extend(names_in(line));
-        }
-    }
-    let mut seen: HashSet<&str> = pending.iter().copied().collect();
-    while let Some(name) = pending.pop_front() {
-        for used in uses.get(name).into_iter().flatten() {
-            if wanted.contains(used) {
-                return Some(name);
-            }
-            if seen.insert(used) {
-                pending.push_back(used);
-            }
-        }
-    }
-    None
+/// The names that the functions and globals of a module use.
+#[derive(Default)]
+struct Uses<'ir> {
+    of: HashMap<&'ir str, Vec<&'ir str>>,
+    /// `main` and the exported functions.
+    roots: Vec<&'ir str>,
 }
 
-/// The names of functions and globals in a line, without the `@`. The text of a
+impl<'ir> Uses<'ir> {
+    fn in_lines(lines: impl Iterator<Item = &'ir str>) -> Self {
+        let mut uses = Self {
+            roots: vec!["main"],
+            ..Self::default()
+        };
+        let mut function = None;
+        let mut is_exported = false;
+        for line in lines {
+            if line == "}" {
+                function = None;
+            } else if line == EXPORTED {
+                is_exported = true;
+            } else if line.starts_with("define ") || line.starts_with('@') {
+                let mut names = names_in(line);
+                let Some(name) = names.next() else { continue };
+                uses.of.entry(name).or_default().extend(names);
+                if line.starts_with("define ") {
+                    function = Some(name);
+                    if std::mem::take(&mut is_exported) {
+                        uses.roots.push(name);
+                    }
+                }
+            } else if let Some(function) = function {
+                let of_function = uses.of.entry(function).or_default();
+                of_function.extend(names_in(line));
+            }
+        }
+        uses
+    }
+
+    /// Follows the names from the roots. Gives each reached name with one that uses it;
+    /// a root has none.
+    fn reached(&self) -> impl Iterator<Item = (&'ir str, Option<&'ir str>)> + '_ {
+        let mut seen: HashSet<&str> = self.roots.iter().copied().collect();
+        let mut pending: VecDeque<_> = self.roots.iter().map(|root| (*root, None)).collect();
+        std::iter::from_fn(move || {
+            let next = pending.pop_front()?;
+            for used in self.of.get(next.0).into_iter().flatten() {
+                if seen.insert(used) {
+                    pending.push_back((used, Some(next.0)));
+                }
+            }
+            Some(next)
+        })
+    }
+}
+
+/// The first function or global that names one of `wanted`.
+pub(super) fn first_user_of<'ir>(llvm_ir: &'ir str, wanted: &[&str]) -> Option<&'ir str> {
+    let uses = Uses::in_lines(llvm_ir.lines());
+    let mut reached = uses.reached();
+    reached.find_map(|(name, user)| user.filter(|_| wanted.contains(&name)))
+}
+
+/// The module without the functions and globals that nothing reaches. The generator can
+/// make a routine for a value that turns out to need none.
+pub(super) fn only_reached(llvm_ir: &str) -> String {
+    let uses = Uses::in_lines(llvm_ir.lines());
+    let reached: HashSet<&str> = uses.reached().map(|(name, _)| name).collect();
+    let is_reached = |line: &str| {
+        names_in(line)
+            .next()
+            .is_none_or(|name| reached.contains(name))
+    };
+    let mut text = String::with_capacity(llvm_ir.len());
+    let mut is_in_unused = false;
+    for line in llvm_ir.split_inclusive('\n') {
+        if line.starts_with("define ") {
+            is_in_unused = !is_reached(line);
+        }
+        if !is_in_unused && (!line.starts_with('@') || is_reached(line)) {
+            text.push_str(line);
+        }
+        is_in_unused &= line.trim_end() != "}";
+    }
+    text
+}
+
+/// Adds the lines of the functions to the text of the module. Only `main` and the
+/// exported functions are visible outside of it, so LLVM can put the others into
+/// their callers and leave them out.
+pub(super) fn push_with_linkage(lines: &[String], text: &mut String) {
+    let mut is_visible = false;
+    for line in lines {
+        let definition = line.strip_prefix("define ").filter(|rest| {
+            let has_linkage = rest.starts_with("internal ");
+            !has_linkage && !is_visible && names_in(rest).next() != Some("main")
+        });
+        match definition {
+            Some(rest) => text.extend(["define internal ", rest]),
+            None => text.push_str(line),
+        }
+        text.push('\n');
+        is_visible = line == EXPORTED;
+    }
+}
+
+/// The names of functions and globals in a text, without the `@`. The text of a
 /// constant has no names.
-fn names_in(line: &str) -> impl Iterator<Item = &str> {
+pub(super) fn names_in(line: &str) -> impl Iterator<Item = &str> {
     let mut rest = line;
     std::iter::from_fn(move || loop {
         let start = rest.find(['@', '"'])?;
@@ -80,7 +144,7 @@ fn names_in(line: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_user_of, names_in};
+    use super::{first_user_of, names_in, only_reached, push_with_linkage};
 
     #[test]
     fn names_are_not_taken_from_the_text_of_constants() {
@@ -132,5 +196,48 @@ define void @other() {
         // Only the next function is marked.
         let marked = "; exported\ndefine void @first() {\n}\n".to_string() + MODULE;
         assert_eq!(first_user_of(&marked, &["wanted"]), None);
+    }
+
+    #[test]
+    fn a_module_keeps_what_main_reaches() {
+        let text =
+            format!("{MODULE}define i32 @main() {{\n  %f = load void ()*, void ()** @table\n}}\n");
+        let kept = only_reached(&text);
+        assert!(kept.contains("@table = ") && kept.contains("define void @entry()"));
+        assert!(!kept.contains("@unused = ") && !kept.contains("define void @other()"));
+        assert_eq!(kept.matches("\n}\n").count(), 2, "{kept}");
+        // A declaration is no code.
+        assert!(kept.contains("declare void @wanted()"));
+
+        let marked = MODULE.replace("define void @other", "; exported\ndefine void @other");
+        let kept = only_reached(&marked);
+        assert!(kept.contains("define void @other()") && !kept.contains("@entry"));
+    }
+
+    #[test]
+    fn only_main_and_exported_functions_are_visible() {
+        let lines = [
+            "define i64 @helper() {",
+            "}",
+            "; exported",
+            "define i64 @api() {",
+            "}",
+            "define internal i64 @glue() {",
+            "}",
+            "define i32 @main() {",
+            "}",
+        ];
+        let mut text = String::new();
+        push_with_linkage(&lines.map(str::to_string), &mut text);
+        let defined = text.lines().filter(|line| line.starts_with("define "));
+        assert_eq!(
+            defined.collect::<Vec<_>>(),
+            [
+                "define internal i64 @helper() {",
+                "define i64 @api() {",
+                "define internal i64 @glue() {",
+                "define i32 @main() {",
+            ]
+        );
     }
 }

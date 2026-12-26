@@ -6,18 +6,30 @@ use tempfile::tempdir;
 
 use crate::{
     contracts::lower_runtime_asserts,
+    diagnostics::Diagnostic,
     driver::{has_errors, run_frontend, run_frontend_with_sources, FrontendOutput},
+    ir,
     ir_builder::build,
     parser::parse,
 };
 
 use super::{
-    add_function_attribute, add_library_panic_fallback, emit_llvm, emit_llvm_with_options,
+    add_function_attribute, add_library_panic_fallback, emit_llvm_with_options,
     ensure_supported_toolchain, ensure_supported_toolchain_with_pin, normalize_macos_uuid,
     parse_llvm_major, rewrite_wasm_entry_wrapper, runtime_c_source, runtime_compile_flags,
-    target_is_linux, target_is_wasm, CodegenOptions, CompileOptions, OptimizationLevel,
-    RuntimeInstrumentationOptions, ToolchainInfo,
+    target_is_linux, target_is_wasm, CodegenOptions, CodegenOutput, CompileOptions, FunctionSet,
+    OptimizationLevel, RuntimeInstrumentationOptions, ToolchainInfo,
 };
+
+/// Most programs here have no `main`, or functions that it does not call.
+const ALL_FUNCTIONS: CodegenOptions = CodegenOptions {
+    debug_info: false,
+    functions: FunctionSet::All,
+};
+
+fn emit_llvm(program: &ir::Program, file: &str) -> Result<CodegenOutput, Vec<Diagnostic>> {
+    emit_llvm_with_options(program, file, ALL_FUNCTIONS)
+}
 
 fn find_define_block<'a>(llvm: &'a str, symbol: &str) -> &'a str {
     llvm.split("\ndefine ")
@@ -1444,7 +1456,9 @@ value
         output.llvm_ir
     );
     assert!(
-        output.llvm_ir.contains("define i64 @__aic_async_poll_0"),
+        output
+            .llvm_ir
+            .contains("define internal i64 @__aic_async_poll_0"),
         "async lowering should materialize a generated poll helper for the future frame\nllvm={}",
         output.llvm_ir
     );
@@ -1831,7 +1845,10 @@ panic("boom");
     let output = emit_llvm_with_options(
         &lowered,
         &file.to_string_lossy(),
-        CodegenOptions { debug_info: true },
+        CodegenOptions {
+            debug_info: true,
+            ..ALL_FUNCTIONS
+        },
     )
     .expect("llvm");
 

@@ -1,4 +1,5 @@
 use super::debug_info::{attachment, DebugInfo};
+use super::generator_functions::exported_names;
 use super::generator_memory::GlueKind;
 use super::generator_place::Receiver;
 use super::*;
@@ -66,6 +67,8 @@ impl<'a> Generator<'a> {
             source_files: SourceFiles::new(entry_file),
             callers,
             debug,
+            functions: options.functions,
+            exported_names: exported_names(program, resolution, &function_modules_by_symbol),
             diagnostics: Vec::new(),
             out: Vec::new(),
             globals: Vec::new(),
@@ -695,10 +698,7 @@ impl<'a> Generator<'a> {
             text.push('\n');
         }
 
-        for line in &self.out {
-            text.push_str(&line);
-            text.push('\n');
-        }
+        super::reach::push_with_linkage(&self.out, &mut text);
 
         if let Some(debug) = &self.debug {
             if !self.out.is_empty() || !self.globals.is_empty() {
@@ -707,49 +707,6 @@ impl<'a> Generator<'a> {
             debug.push_metadata(&mut text);
         }
         text
-    }
-
-    pub(super) fn generate(&mut self) {
-        self.evaluate_all_consts();
-        self.collect_fn_sigs();
-        self.gen_extern_wrappers();
-
-        for item in &self.program.items {
-            if let ir::Item::Function(func) = item {
-                self.generate_function_item(func);
-            } else if let ir::Item::Impl(impl_def) = item {
-                for method in &impl_def.methods {
-                    self.generate_function_item(method);
-                }
-            }
-        }
-
-        self.gen_entry_wrapper();
-        self.flush_deferred_fn_defs();
-    }
-
-    pub(super) fn generate_function_item(&mut self, func: &ir::Function) {
-        if decode_internal_type_alias(&func.name).is_some()
-            || decode_internal_const(&func.name).is_some()
-        {
-            return;
-        }
-        if func.is_extern || func.is_intrinsic {
-            return;
-        }
-        if func.generics.is_empty() {
-            self.gen_function(func);
-            self.flush_deferred_fn_defs();
-        } else if let Some(instances) = self
-            .generic_fn_instances_by_symbol
-            .get(&func.symbol)
-            .cloned()
-        {
-            for instance in instances {
-                self.gen_monomorphized_function(func, &instance);
-                self.flush_deferred_fn_defs();
-            }
-        }
     }
 
     pub(super) fn collect_fn_sigs(&mut self) {
@@ -997,7 +954,9 @@ impl<'a> Generator<'a> {
             .resolution
             .and_then(|resolution| resolution.entry_main());
         let entry_main = entry_main.filter(|_| func.name == "main");
-        let has_plain_name = entry_main.map_or(*count == 0, |entry| entry == func.symbol);
+        // C code knows an exported function by its plain name.
+        let owner = entry_main.or_else(|| self.exported_names.get(&func.name).copied());
+        let has_plain_name = owner.map_or(*count == 0, |owner| owner == func.symbol);
         let llvm_name = if has_plain_name {
             mangle(&func.name)
         } else {
@@ -1090,18 +1049,7 @@ impl<'a> Generator<'a> {
             .unwrap_or_else(|| mangle(&func.name))
     }
 
-    pub(super) fn gen_extern_wrappers(&mut self) {
-        for item in &self.program.items {
-            let ir::Item::Function(func) = item else {
-                continue;
-            };
-            if func.is_extern {
-                self.with_file_of(func.symbol, |gen| gen.gen_extern_wrapper(func));
-            }
-        }
-    }
-
-    fn gen_extern_wrapper(&mut self, func: &ir::Function) {
+    pub(super) fn gen_extern_wrapper(&mut self, func: &ir::Function) {
         let Some(sig) = self.function_signature(func) else {
             return;
         };
@@ -1285,9 +1233,6 @@ impl<'a> Generator<'a> {
             return;
         };
         let llvm_name = self.llvm_name_for_function(func);
-        if self.program.ownership.exported.contains(&func.symbol) {
-            self.out.push(super::reach::EXPORTED.to_string());
-        }
         self.with_file_of(func.symbol, |gen| {
             gen.gen_function_with_signature(func, &sig, &llvm_name, None);
         });
