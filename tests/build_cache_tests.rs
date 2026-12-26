@@ -419,7 +419,9 @@ fn a_changed_program_in_parts_is_the_one_of_a_clean_build() {
         assert!(new <= most, "{name}: {new} new objects");
         let program = fs::read(project.path("program")).expect("read the program");
         let run = || {
-            let output = Command::new(project.path("program")).output().expect("run");
+            let mut command = Command::new(project.path("program"));
+            // A stack trace has addresses, and `RUST_BACKTRACE` turns it on too.
+            let output = command.env("AIC_BACKTRACE", "0").output().expect("run");
             let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
             (
                 text(&output.stdout),
