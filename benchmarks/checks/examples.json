@@ -153,6 +153,9 @@
     "examples.core.constant_memory::event": {"division": "1 2 of 2"},
     "examples.core.constant_memory::main": {"index": "of 2", "overflow": "2 4 of 4"}
   },
+  "examples/core/constant_patterns.aic": {
+    "examples.core.constant_patterns::next": {"overflow": "of 1"}
+  },
   "examples/core/contracts_with_references.aic": {
     "available": {"overflow": "of 1"},
     "main": {"requires": "of 1"},
@@ -1043,6 +1046,10 @@
   "examples/io/worker_pool.aic": {
     "run": {"overflow": "1 2 of 4"}
   },
+  "examples/ops/stack_trace/src/main.aic": {
+    "shop.stock::price_at": {"index": "of 1"},
+    "stack_trace.main::reduced": {"division": "1 of 1", "overflow": "of 3"}
+  },
   "examples/option_match.aic": {
     "examples.option_match::maybe_even": {"division": "1 of 1"}
   },
@@ -1170,8 +1177,8 @@
   },
   "examples/verify/solver_counterexamples.aic": {
     "examples.solver_counterexamples::average": {"division": "1 of 1"},
+    "examples.solver_counterexamples::left_after": {"ensures": "of 1", "overflow": "1 2 of 2"},
     "examples.solver_counterexamples::main": {"requires": "1 of 1"},
-    "examples.solver_counterexamples::reduced": {"division": "1 of 1", "ensures": "of 1", "overflow": "1 of 2"},
     "examples.solver_counterexamples::share": {"requires": "of 1"}
   },
   "examples/verify/solver_proofs.aic": {
@@ -1198,6 +1205,19 @@
     "examples.verify.trait_contracts::double": {"requires": "1 of 1"},
     "examples.verify.trait_contracts::main": {"requires": "1 2 3 4 of 4"},
     "examples.verify.trait_contracts::take_twice": {"overflow": "1 of 1", "requires": "1 2 of 2"}
+  },
+  "examples/verify/tried_calls.aic": {
+    "examples.tried_calls::average": {"division": "1 of 1"},
+    "examples.tried_calls::fifth_prime": {"index": "of 1"},
+    "examples.tried_calls::last": {"index": "1 of 1", "overflow": "1 of 1"},
+    "examples.tried_calls::main": {"requires": "2 of 2"},
+    "examples.tried_calls::reversed": {"ensures": "of 1", "index": "1 of 1", "overflow": "1 2 of 2"}
+  },
+  "examples/verify/tried_calls_invalid.aic": {
+    "examples.tried_calls_invalid::average": {"division": "of 1"},
+    "examples.tried_calls_invalid::fifth_prime": {"index": "of 1"},
+    "examples.tried_calls_invalid::last": {"index": "of 1"},
+    "examples.tried_calls_invalid::reversed": {"ensures": "of 1", "index": "1 of 1", "overflow": "1 2 of 2"}
   },
   "examples/verify/used_up_values.aic": {
     "verify.used_up_values::start": {"overflow": "of 1"}

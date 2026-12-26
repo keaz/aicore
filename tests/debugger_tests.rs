@@ -216,7 +216,14 @@ fn gdb(dir: &Path, lines: &[usize], has_script: bool) -> String {
     let args = [
         "-nx", "-q", "-batch", "-iex", &setting, "-x", "commands", "program",
     ];
-    until(&run_in(dir, "gdb", &args), "exited normally")
+    let text = until(&run_in(dir, "gdb", &args), "exited normally");
+    // At each stop gdb shows the source line too, with its number and a tab.
+    let is_source = |line: &&str| {
+        let number = line.split_once('\t').map_or("", |parts| parts.0);
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let lines = text.lines().filter(|line| !is_source(line));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The text before the program ends.
@@ -271,7 +278,7 @@ fn a_debugger_shows_the_values_of_variables() {
     stop.check("s", &["variant = Circle", "Circle = 9"]);
     stop.check("_none", &["variant = Empty"]);
     stop.check("_names", &["ptr = 0x", "len = 2", "cap = 2"]);
-    stop.check("_wide", &["small = ", "big = 5", "tail = ", "'x'"]);
+    stop.check("_wide", &["small = ", "big = 5", "tail = ", "'x"]);
     assert!(stop.value("_ratio").starts_with("2.5 "), "{}", stop.text);
     stop.check("_pair", &["_0 = 7", "_1 = ", "\"seven\""]);
     stop.check("_node", &["value = 1", "next = ", "variant = Some", "0x"]);

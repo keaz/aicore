@@ -168,7 +168,7 @@ enum Command {
             num_args = 0..=1,
             require_equals = true,
             default_missing_value = "open",
-            conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership"]
+            conflicts_with_all = ["sarif", "show_holes", "report_shares", "report_ownership", "show_panics"]
         )]
         show_checks: Option<ChecksForm>,
         /// Prove contracts with the program z3, and show arguments that break them
@@ -5562,17 +5562,14 @@ fn finalize_frontend_output(
         front.diagnostics.extend(warnings);
     }
     sort_diagnostics(&mut front.diagnostics);
-    let trials = match has_errors(&front.diagnostics) {
-        true => None,
-        false => {
-            if options.solver {
-                aicore::contracts::check_with_solver(&mut front);
-            }
-            Some(aicore::contracts::trial::check_by_running(
-                &mut front, trials,
-            ))
-        }
-    };
+    let has_no_errors = !has_errors(&front.diagnostics);
+    if options.solver && has_no_errors {
+        aicore::contracts::check_with_solver(&mut front);
+    }
+    // The list of the places has them all, also in a function that always fails. An error for
+    // this function would leave the list empty.
+    let runs = options.show_checks.is_none() && has_no_errors;
+    let trials = runs.then(|| aicore::contracts::trial::check_by_running(&mut front, trials));
     let shares =
         (options.report_shares && !has_errors(&front.diagnostics)).then(|| front.share_report());
     let checks = options

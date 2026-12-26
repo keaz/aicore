@@ -100,9 +100,12 @@ fn a_panic_in_the_third_function_shows_three_lines() {
     for name in ["pick", "twice", "aic_main"] {
         assert!(trace.contains(name), "{name}: {trace}");
     }
-    // The folders of the computer that built the program are not in the trace.
+    // The folders of the computer that built the program are not in the places. A line of
+    // Linux also has the path of the program that runs.
     let folder = program.dir.path().to_str().expect("path");
-    assert!(!trace.contains(folder), "{trace}");
+    let mut lines = trace.lines().map(str::trim_start);
+    let in_place = lines.find(|line| line.starts_with("at ") && line.contains(folder));
+    assert_eq!(in_place, None, "{trace}");
 }
 
 #[test]
@@ -189,12 +192,14 @@ fn a_changed_line_table_never_changes_the_panic() {
     let file = file_with_lines(&program.path);
     let table = line_table(&file);
     let good = fs::read(&file).expect("read the file");
+    let changed = program.dir.path().join("changed");
+    fs::copy(&file, &changed).expect("copy");
     let run_with = |bytes: &[u8]| {
-        // A new file, because the system keeps what it knows about a signed one.
+        fs::write(&changed, bytes).expect("write");
+        // A new file, because the system keeps what it knows about a signed one. This
+        // process does not write it, see `copy_compiler`.
         fs::remove_file(&file).expect("remove");
-        fs::write(&file, bytes).expect("write");
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("mode");
+        support::copy_compiler(&changed, &file);
         trace(&program.path)
     };
 

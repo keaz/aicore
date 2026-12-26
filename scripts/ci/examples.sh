@@ -1439,10 +1439,16 @@ expect_trace() {
 check_trace() {
   local file="$1"
   local want="$2"
-  local program out
+  local program out code=0
   program="$ARTIFACT_DIR/trace_$(basename "$(dirname "$(dirname "$file")")")"
   "${AIC[@]}" build "$file" --debug-info -o "$program" >/dev/null
-  out="$(AIC_BACKTRACE=1 "$program" 2>&1 >/dev/null | sed -n 's/^ *at //p' | tr '\n' ' ')"
+  # The program panics, so it ends with 1.
+  AIC_BACKTRACE=1 "$program" >/dev/null 2>"$EXAMPLE_ERR" || code=$?
+  out="$(sed -n 's/^ *at //p' "$EXAMPLE_ERR" | tr '\n' ' ')"
+  if (( code != 1 )); then
+    echo "$file ended with $code and not with 1" >&2
+    exit 1
+  fi
   if [[ "$out" != "$want " ]]; then
     echo "unexpected trace of $file: $out" >&2
     exit 1
