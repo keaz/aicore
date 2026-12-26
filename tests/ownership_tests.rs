@@ -1607,6 +1607,10 @@ pub fn finish(m: Map[String, Int]) -> Int { map.close_map(m); 1 }
 pub fn first[T](x: T, y: Int) -> T { x }
 pub fn ping(m: Map[String, Int], n: Int) -> Int { if n > 0 { pong(m, n - 1) } else { 0 } }
 fn pong(m: Map[String, Int], n: Int) -> Int { if n > 0 { ping(m, n - 1) } else { finish(m) } }
+trait Ending[T] { fn end_it(self: T) -> Int; }
+impl Ending[Map[Int, Int]] { fn end_it(self: Map[Int, Int]) -> Int { map.close_map(self); 1 } }
+impl Ending[Map[String, Int]] { fn end_it(self: Map[String, Int]) -> Int { map.close_map(self); 2 } }
+pub fn end_all[T: Ending](x: T) -> Int { x.end_it() }
 "#;
     let close =
         "map.aic: m: 'close_map' passes 'm' to 'aic_map_close_intrinsic' here, which takes it over";
@@ -1651,6 +1655,14 @@ fn pong(m: Map[String, Int], n: Int) -> Int { if n > 0 { ping(m, n - 1) } else {
                 "main.aic: a: value moved here, into 'ping'",
                 "store.aic: m: 'ping' passes 'm' to 'pong' here, and the last function of these calls, 'close_map', takes it over",
                 close,
+            ],
+        ),
+        (
+            "into a method of a trait, which has several implementations",
+            "fn main() -> Int { let a = open(); let n = store.end_all(a); n + map.size(a) }",
+            &[
+                "main.aic: a: value moved here, into 'end_all'",
+                "store.aic: x: 'end_all' passes 'x' to 'end_it' here, which takes it over",
             ],
         ),
         (

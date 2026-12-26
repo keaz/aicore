@@ -619,6 +619,9 @@ struct Taker {
     /// The parameter that gets the value. `None` when the body of the function
     /// is not known, or does not show where it keeps the value.
     param: Option<KeptParam>,
+    /// The call is one of a trait method, and `param` belongs to one of its
+    /// implementations, not always to the one that runs.
+    is_any_implementation: bool,
 }
 
 impl Taker {
@@ -627,6 +630,7 @@ impl Taker {
         Taker {
             name: name.to_string(),
             param: None,
+            is_any_implementation: false,
         }
     }
 }
@@ -1656,13 +1660,16 @@ impl<'a> Analysis<'a> {
             .find(|kept| self.kept_at.contains_key(kept))
     }
 
-    /// The parameter at the end of the calls that pass `kept` on.
+    /// The parameter at the end of the calls that pass `kept` on. A trait method ends
+    /// them, because its implementations can differ.
     fn last_kept_param(&self, kept: KeptParam) -> KeptParam {
         let mut last = kept;
         while let Some(KeptAt {
             how:
                 KeptHow::Moved(MovedHow::Call(Taker {
-                    param: Some(next), ..
+                    param: Some(next),
+                    is_any_implementation: false,
+                    ..
                 })),
             ..
         }) = self.kept_at.get(&last)
@@ -1692,7 +1699,8 @@ impl<'a> Analysis<'a> {
             }
             KeptHow::Ends => format!("'{function}' ends '{param}'"),
             KeptHow::Moved(MovedHow::Call(next)) => {
-                let is_next_last = next.param.is_none_or(|next| next == last);
+                let is_next_last =
+                    next.is_any_implementation || next.param.is_none_or(|next| next == last);
                 let end = if next.param.is_some_and(|next| next.returned) {
                     " and keeps the result, which contains it".to_string()
                 } else if is_next_last {
@@ -2394,12 +2402,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             format!(
                 "'{name}' uses up '{moved_name}'; use the value before the call, or assign a new value to '{moved_name}' first"
             ),
-            MovedHow::Call(Taker { name, param })
+            MovedHow::Call(Taker { name, param, .. })
                 if param.is_some_and(|kept| self.analysis.ends_param(kept)) =>
             {
                 format!("'{name}' ends '{moved_name}': use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first")
             }
-            MovedHow::Call(Taker { name, param }) => {
+            MovedHow::Call(Taker { name, param, .. }) => {
                 let help = format!(
                     "'{name}' takes over '{moved_name}'; use the value before the call, use what the call returns, or assign a new value to '{moved_name}' first"
                 );
@@ -2466,7 +2474,7 @@ impl<'w, 'a> Walker<'w, 'a> {
     /// Where the called function keeps the value. When it only passes the
     /// value on, also where the last function of these calls keeps it.
     fn notes_of_taker(&self, taker: &Taker) -> Vec<(String, Span, String)> {
-        let Some(first) = taker.param else {
+        let Some(first) = taker.param.filter(|_| !taker.is_any_implementation) else {
             return Vec::new();
         };
         let last = self.analysis.last_kept_param(first);
@@ -2499,6 +2507,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         MovedHow::Call(Taker {
             name: callee.name.clone(),
             param: self.analysis.kept_param(&callee.targets, index, returned),
+            is_any_implementation: callee.targets.len() > 1,
         })
     }
 

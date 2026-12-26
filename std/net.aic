@@ -79,8 +79,8 @@ struct TcpStream {
 }
 
 /// `UdpSocket` is a socket for single packets. It has one owner, and it closes
-/// when the owner goes away. `UdpSocket { handle: socket.handle }` is a second
-/// name for the socket, for example for another task. It never closes it.
+/// when the owner goes away. When several tasks use it, put it into an `Arc`, as
+/// a `TcpStream`.
 ///
 /// ## Example
 /// ```aic
